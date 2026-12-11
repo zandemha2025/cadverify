@@ -11,6 +11,7 @@
     h3 { font-size: 11px; margin: 9px 0 3px 0; }
     .sub { color: #555; margin: 0 0 8px 0; }
     table { border-collapse: collapse; width: 100%; margin: 3px 0 6px 0; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
     th, td { border: 1px solid #ccc; padding: 2px 4px; text-align: left; vertical-align: top; }
     .line-items th, .line-items td { padding: 2px 1px; }
     th { background: #f2f2f2; font-weight: 600; }
@@ -25,9 +26,9 @@
     .crossover { background: #eef4fb; border-left: 3px solid #2f5597; padding: 5px 8px; margin: 5px 0; }
     .disclaimer { margin-top: 6px; padding: 7px 9px; background: #fff3cd; border: 1px solid #ffe08a; border-radius: 4px; font-size: 9.5px; }
     /* Keep provenance in the reserved page margin, never on a page of its own. */
-    .footer { position: fixed; bottom: -9mm; left: 0; right: 0; padding-top: 5px; border-top: 1px solid #ccc; color: #777; font-size: 8.5px; }
+    .footer { position: fixed; bottom: -9mm; left: 0; right: 0; padding-top: 5px; border-top: 1px solid #ccc; color: #666; font-size: 8.5px; }
     .flag { color: #843c0c; font-weight: 600; }
-    .muted { color: #777; }
+    .muted { color: #666; }
     .pick { background: #eaf5ea; }
     .src { font-size: 8px; color: #555; }
     .avoid-break { page-break-inside: avoid; }
@@ -102,7 +103,7 @@
       &middot; <strong>Outcome updated:</strong> {{ governance.get('disposition_updated_at') }}
     {% endif %}
     {% if governance.get('approved_by_user_id') %}
-      &middot; <strong>Signed by user:</strong> {{ governance.get('approved_by_user_id') }}
+      &middot; <strong>Signed by:</strong> {{ signed_by or ('User ' ~ governance.get('approved_by_user_id')) }}
     {% endif %}
     {% if governance.get('approved_at') %}
       &middot; <strong>Signed at:</strong> {{ governance.get('approved_at') }}
@@ -122,7 +123,7 @@
   <h2>Geometry</h2>
   {% set geo = result.get('geometry', {}) %}
   <table>
-    <thead><tr><th>Volume</th><th>Surface area</th><th>Bounding box</th><th>Watertight</th><th>Faces</th></tr></thead>
+    <thead><tr><th>Volume</th><th>Surface area</th><th>Bounding box</th><th>Watertight</th><th>Mesh triangles</th></tr></thead>
     <tr>
       <td class="num">{{ geo_text.volume }}</td>
       <td class="num">{{ geo_text.area }}</td>

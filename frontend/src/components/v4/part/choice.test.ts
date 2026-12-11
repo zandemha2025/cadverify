@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseBody, earlierChoiceFrom, enginePick, followed, isChosen, pairAt, pickWhy, recordedChoice } from "./choice.ts";
+import { chooseBody, earlierChoiceFrom, enginePick, followed, isChosen, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice.ts";
+import type { CostDecisionGovernance } from "@/lib/api";
+import type { DecideOption } from "./model.ts";
 
 type AnyObj = Record<string, unknown>;
 
@@ -77,6 +79,38 @@ test("Make it this way records in-house only on a machine of yours that clears i
   const e = { process: "fdm", material: "PLA", quantity: 100 };
   assert.deepEqual(chooseBody(e, true), { disposition: "inhouse", process: "fdm", material: "PLA", quantity: 100 });
   assert.equal(chooseBody({ ...e, process: "mjf", material: "PP (Polypropylene)" }, false).disposition, "outside");
+});
+
+test("recorded state requires the exact outcome, process, material and quantity", () => {
+  const route = { process: "fdm", material: "PLA", quantity: 100 };
+  const option: DecideOption = { id: "outside-0", kind: "outside", label: "Make outside", sub: "", cost: 15.66, off: false, route };
+  const gov: CostDecisionGovernance = { user_disposition: "outside", disposition_basis: route, approval_status: "approved" };
+  assert.equal(isRecordedOption(gov, option, 100), true);
+  assert.equal(isRecordedOption(gov, { ...option, kind: "inhouse" }, 100), false);
+  assert.equal(isRecordedOption(gov, { ...option, route: { ...route, process: "mjf" } }, 100), false);
+  assert.equal(isRecordedOption(gov, { ...option, route: { ...route, material: "ABS" } }, 100), false);
+  assert.equal(isRecordedOption(gov, { ...option, route: { ...route, quantity: 1000 } }, 1000), false);
+  assert.equal(isRecordedOption(gov, option, 1000), false);
+  assert.equal(isRecordedOption(gov, { ...option, route: null }, 100), false);
+  assert.equal(isRecordedOption(gov, null, 100), false);
+  for (const basis of [null, { process: "fdm" }, { ...route, material: "" }, { ...route, quantity: undefined }]) {
+    const legacy = { ...gov, disposition_basis: basis } as CostDecisionGovernance;
+    assert.equal(isRecordedOption(legacy, option, 100), false, "legacy or incomplete basis never asserts recorded");
+    assert.equal(recordedChoice(legacy), null);
+  }
+  for (const kind of ["acquire", "redesign"] as const) {
+    assert.equal(isRecordedOption({ ...gov, user_disposition: kind }, { ...option, kind }, 100), true);
+    assert.equal(isRecordedOption({ ...gov, user_disposition: kind }, { ...option, kind, route: { ...route, material: "ABS" } }, 100), false);
+  }
+});
+
+test("a supplier outcome must match its saved quantity and current entered price", () => {
+  const option: DecideOption = { id: "supplier", kind: "supplier", label: "Keep buying", sub: "", cost: 20, off: false, route: null };
+  const gov = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100, usd_each: 20 } } as CostDecisionGovernance;
+  assert.equal(isRecordedOption(gov, option, 100), true);
+  assert.equal(isRecordedOption(gov, option, 1000), false);
+  assert.equal(isRecordedOption(gov, { ...option, cost: 25 }, 100), false);
+  assert.equal(isRecordedOption({ ...gov, disposition_basis: null }, option, 100), false);
 });
 
 test("a choice on an earlier check of the part is offered on the new record", () => {

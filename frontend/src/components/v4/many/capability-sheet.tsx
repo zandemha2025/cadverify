@@ -13,6 +13,7 @@ import { Thumb, errorText } from "./common";
 import { fetchUnlocked } from "./many-api";
 import type { Machine, MakeRow } from "./makeability";
 import { capCard, isoBox, type RankEntry } from "./tooling";
+import { capabilityEmpty } from "./capability-empty";
 
 export interface Ranking {
   ranking: RankEntry[];
@@ -154,9 +155,10 @@ function Card({ e, i, machines, open, onToggle }: { e: RankEntry; i: number; mac
   );
 }
 
-export function CapabilitySheet({ data, err, onRetry, machines }: { data: Ranking | null; err: string | null; onRetry: () => void; machines: Machine[] | null }) {
+export function CapabilitySheet({ data, err, onRetry, machines, evaluatedParts }: { data: Ranking | null; err: string | null; onRetry: () => void; machines: Machine[] | null; evaluatedParts: number | null }) {
   const [open, setOpen] = React.useState<number | null>(0);
   const s = data?.summary;
+  const empty = capabilityEmpty(machines?.length ?? null, evaluatedParts, s?.blocked_by_multiple_constraints ?? 0);
   return (
     <Sheet label="What would make more parts in-house">
       <div className="top">
@@ -187,12 +189,9 @@ export function CapabilitySheet({ data, err, onRetry, machines }: { data: Rankin
           </div>
         ) : data.ranking.length === 0 ? (
           <div className="empty">
-            <b>No single change unlocks a part</b>
-            <span>
-              {s && s.blocked_by_multiple_constraints > 0
-                ? `${s.blocked_by_multiple_constraints} ${s.blocked_by_multiple_constraints === 1 ? "part needs" : "parts need"} several changes; check each against a proposed machine.`
-                : "No part is blocked by one missing capability."}
-            </span>
+            <b>{empty.title}</b>
+            <span>{empty.detail}</span>
+            {empty.action ? <Link className="btn sm" href={empty.action === "machines" ? R.shop : R.check}>{empty.action === "machines" ? "Your machines" : "Check a part"}</Link> : null}
           </div>
         ) : (
           data.ranking.map((e, i) => (

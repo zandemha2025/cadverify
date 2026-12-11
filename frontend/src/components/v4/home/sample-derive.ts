@@ -122,7 +122,7 @@ export function sampleSummary(r: SampleRunLite): SampleSummary {
   const vol = cg?.volume_cm3 ?? (vg?.volume_mm3 != null ? vg.volume_mm3 / 1000 : null);
   if (vol != null) measured.push(["Volume", `${Math.round(vol * 100) / 100} cm³`]);
   const faces = cg?.face_count ?? vg?.faces;
-  if (faces != null) measured.push(["Faces", faces.toLocaleString("en-US")]);
+  if (faces != null) measured.push(["Mesh triangles", faces.toLocaleString("en-US")]);
   const tight = cg?.watertight ?? vg?.is_watertight;
   if (tight != null) measured.push(["Watertight", tight ? "Yes" : "No"]);
 

@@ -19,9 +19,11 @@ import { setPendingFile } from "./pending-file";
 import { Palette, PaletteProvider, searchWords, usePalette } from "./palette";
 import { cx } from "./ui";
 import { WorkBar } from "./work/work-bar";
+import { useFocusTrap } from "./moments/focus";
 import { checkBlockedLine } from "./viewer-access";
 import { primeLengthUnit } from "./units/use-units";
 import { navOverflow } from "./nav-overflow";
+import { readSingleKeyShortcuts, writeSingleKeyShortcuts } from "./single-key-shortcuts";
 
 /** The Pilot tag on a nav section; Many parts says what a work-email account gets free instead. */
 function navTag(key: string, usage: Usage | null): string {
@@ -77,7 +79,14 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const palette = usePalette();
   const fileRef = React.useRef<HTMLInputElement>(null);
   const [shortcuts, setShortcuts] = React.useState(false);
+  const [singleKeys, setSingleKeys] = React.useState(false);
   const [usage, setUsage] = React.useState<Usage | null>(null);
+
+  React.useEffect(() => setSingleKeys(readSingleKeyShortcuts()), []);
+  const changeSingleKeys = (enabled: boolean) => {
+    setSingleKeys(enabled);
+    writeSingleKeyShortcuts(enabled);
+  };
 
   const refreshUsage = React.useCallback(() => {
     fetch("/api/auth/me/usage")
@@ -157,7 +166,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         palette.setOpen(!palette.open);
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+      if (!singleKeys || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
       if (palette.open || shortcuts || document.querySelector(".ob [aria-modal='true']")) return;
       if (e.key === "?") {
         e.preventDefault();
@@ -172,7 +181,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [palette, shortcuts, router]);
+  }, [palette, shortcuts, singleKeys, router]);
 
   const section = sectionOf(pathname);
   return (
@@ -224,7 +233,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             }}
           />
           <Bell />
-          <AccountMenu usage={usage} orgs={orgs} setOrgs={setOrgs} onShortcuts={() => setShortcuts(true)} />
+          <AccountMenu usage={usage} orgs={orgs} setOrgs={setOrgs} singleKeys={singleKeys} onShortcuts={() => setShortcuts(true)} />
         </header>
         {upgraded ? (
           <div className="toast" role="status" style={{ position: "absolute", right: 20, top: 66, zIndex: 20 }}>
@@ -242,8 +251,8 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         ) : null}
         {children}
         <WorkBar />
-        <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} checkBlocked={checkBlocked} />
-        {shortcuts ? <Shortcuts onClose={() => setShortcuts(false)} /> : null}
+        <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} singleKeys={singleKeys} checkBlocked={checkBlocked} />
+        {shortcuts ? <Shortcuts onClose={() => setShortcuts(false)} singleKeys={singleKeys} onSingleKeysChange={changeSingleKeys} /> : null}
       </div>
     </ShellContext.Provider>
   );
@@ -280,11 +289,13 @@ function AccountMenu({
   usage,
   orgs,
   setOrgs,
+  singleKeys,
   onShortcuts,
 }: {
   usage: Usage | null;
   orgs: Orgs | null;
   setOrgs: (orgs: Orgs) => void;
+  singleKeys: boolean;
   onShortcuts: () => void;
 }) {
   const { user, signOut } = useAuth();
@@ -472,11 +483,12 @@ function AccountMenu({
             className="btn sm ghost"
             onClick={() => {
               setOpen(false);
+              buttonRef.current?.focus();
               onShortcuts();
             }}
             style={{ justifyContent: "space-between", color: "var(--ink)", margin: "0 2px", fontWeight: 400, fontSize: 13.5 }}
           >
-            Keyboard shortcuts<span style={{ color: "var(--ink3)", fontSize: 12.5 }}>?</span>
+            Keyboard shortcuts{singleKeys ? <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>?</span> : null}
           </button>
           {askOut ? (
             <div className="swap" role="alertdialog" aria-label="Sign out" style={{ margin: "4px 6px 2px", padding: "10px 12px", borderRadius: 12, background: "var(--bad-bg)", display: "flex", flexDirection: "column", gap: 8 }}>
@@ -513,39 +525,37 @@ const KEYS: [string, string[]][] = [
   ["Cost records", ["R"]],
   ["Programs", ["G"]],
   ["Machines and printers", ["M"]],
-  ["Make or buy, across parts", ["T"]],
+  ["Machine fit, across parts", ["T"]],
   ["Rates and actual costs", ["C"]],
   ["Fit in assembly", ["F"]],
 ];
 
-function Shortcuts({ onClose }: { onClose: () => void }) {
-  const closeRef = React.useRef<HTMLButtonElement>(null);
-  React.useEffect(() => {
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+function Shortcuts({ onClose, singleKeys, onSingleKeysChange }: { onClose: () => void; singleKeys: boolean; onSingleKeysChange: (enabled: boolean) => void }) {
+  const ref = React.useRef<HTMLElement>(null);
+  const onKeyDown = useFocusTrap(ref, onClose);
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 40, display: "grid", placeItems: "start center", paddingTop: 96 }}>
       <button type="button" tabIndex={-1} aria-hidden="true" onClick={onClose} style={{ position: "absolute", inset: 0, border: 0, background: "rgba(237,239,242,.55)", backdropFilter: "blur(2px)" }} />
-      <section role="dialog" aria-modal="true" aria-labelledby="ks-title" style={{ position: "relative", width: 560, maxWidth: "calc(100% - 32px)", background: "#fff", borderRadius: 20, border: "1px solid var(--rule)", boxShadow: "0 30px 80px rgba(20,24,31,.2)", padding: "18px 20px" }}>
+      <section ref={ref} role="dialog" aria-modal="true" aria-labelledby="ks-title" tabIndex={-1} onKeyDown={onKeyDown} style={{ position: "relative", width: 560, maxWidth: "calc(100% - 32px)", maxHeight: "calc(100dvh - 128px)", overflow: "auto", background: "#fff", borderRadius: 20, border: "1px solid var(--rule)", boxShadow: "0 30px 80px rgba(20,24,31,.2)", padding: "18px 20px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
           <div>
             <h1 className="ptitle" id="ks-title">
               Keyboard shortcuts
             </h1>
             <p className="pmeta" style={{ marginTop: 6 }}>
-              <span>Letter keys work outside text fields</span>
+              <span>Letter and ? keys are {singleKeys ? "on" : "off"}</span>
               <span>Esc closes whatever is on top</span>
             </p>
           </div>
-          <button ref={closeRef} className="btn sm" type="button" onClick={onClose} aria-label="Close keyboard shortcuts">
+          <button data-autofocus className="btn sm" type="button" onClick={onClose} aria-label="Close keyboard shortcuts">
             ✕
           </button>
         </div>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14, minHeight: 44, cursor: "pointer" }}>
+          <input type="checkbox" checked={singleKeys} onChange={(e) => onSingleKeysChange(e.target.checked)} aria-describedby="ks-preference" />
+          Single-key shortcuts
+        </label>
+        <p id="ks-preference" className="smeta">Saved in this browser. Search, Escape and arrow keys work either way.</p>
         <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "8px 16px", marginTop: 14, fontSize: 13.5 }}>
           {KEYS.map(([what, keys]) => (
             <React.Fragment key={what}>
@@ -561,7 +571,7 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <p className="smeta" style={{ marginTop: 14 }}>
-          Go-to keys don&apos;t fire inside dialogs or while ⌘, Ctrl or Alt is held.
+          When enabled, letter and ? keys work outside text fields and dialogs, without ⌘, Ctrl or Alt.
         </p>
       </section>
     </div>

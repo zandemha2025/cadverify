@@ -51,7 +51,7 @@ export function CantReadView({
       ? f.detail
       : "The file couldn’t be read.";
   const meta = open ? [edges != null ? plural(edges, "open edge") : "Open shell", dims ?? ""].filter(Boolean) : [problem === "unsupported" ? "Format not supported" : "Nothing checked"];
-  const fileMeta = open ? [dims, "open shell", v ? `${v.geometry.faces.toLocaleString("en-US")} faces` : null].filter(Boolean).join(" · ") : `${(session.file.name.split(".").pop() ?? "").toUpperCase()} · not checked`;
+  const fileMeta = open ? [dims, "open shell", v ? `${v.geometry.faces.toLocaleString("en-US")} mesh triangles` : null].filter(Boolean).join(" · ") : `${(session.file.name.split(".").pop() ?? "").toUpperCase()} · not checked`;
   return (
     <main className="world pv" aria-label="The file you dropped">
       <section className="stage" aria-label="The file you dropped">

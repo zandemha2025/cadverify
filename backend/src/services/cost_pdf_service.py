@@ -161,7 +161,8 @@ def stale_lines(governance: dict, rates: dict | None) -> list[str]:
 
 
 def build_cost_pdf_context(decision: CostDecision, outbound: dict | None = None,
-                           length_unit: str = "mm", rates: dict | None = None) -> dict:
+                           length_unit: str = "mm", rates: dict | None = None,
+                           signed_by: str | None = None) -> dict:
     """Assemble the Jinja render context from a persisted CostDecision.
 
     ``outbound`` makes the supplier's copy (RFQ package): ``decision.result_json``
@@ -196,6 +197,7 @@ def build_cost_pdf_context(decision: CostDecision, outbound: dict | None = None,
         "engine_version": decision.engine_version or _app_version,
         "mesh_hash": "" if outbound is not None else (decision.mesh_hash or "")[:12],
         "governance": gov,
+        "signed_by": signed_by if outbound is None else None,
         "outbound": outbound,
         # Which rate card priced it, and what makes it out of date (ce-10, ce-14).
         "rates": rates,
@@ -205,14 +207,15 @@ def build_cost_pdf_context(decision: CostDecision, outbound: dict | None = None,
 
 
 def render_cost_html(decision: CostDecision, outbound: dict | None = None,
-                     length_unit: str = "mm", rates: dict | None = None) -> str:
+                     length_unit: str = "mm", rates: dict | None = None,
+                     signed_by: str | None = None) -> str:
     """Render the cost report template to HTML (no WeasyPrint dependency).
 
     Exposed so tests can assert on rendered content without the system PDF
     libraries, and reused by the sync PDF renderer below.
     """
     template = _jinja_env.get_template("cost_report.html")
-    return template.render(**build_cost_pdf_context(decision, outbound, length_unit, rates))
+    return template.render(**build_cost_pdf_context(decision, outbound, length_unit, rates, signed_by))
 
 
 def _render_cost_pdf_sync(decision: CostDecision, html_str: str | None = None) -> bytes:
@@ -222,7 +225,7 @@ def _render_cost_pdf_sync(decision: CostDecision, html_str: str | None = None) -
     if html_str is None:
         html_str = render_cost_html(decision)
     # write_pdf() with no target returns the PDF's bytes (WeasyPrint is untyped).
-    return cast(bytes, HTML(string=html_str, base_url=str(_TEMPLATE_DIR)).write_pdf())
+    return cast(bytes, HTML(string=html_str, base_url=str(_TEMPLATE_DIR)).write_pdf(pdf_tags=True))
 
 
 def _fingerprint(html_str: str) -> str:
@@ -244,7 +247,8 @@ async def generate_cost_pdf(decision: CostDecision, html_str: str | None = None)
 
 
 async def cached_cost_pdf(decision: CostDecision, outbound: dict | None = None,
-                          length_unit: str = "mm", rates: dict | None = None) -> bytes:
+                          length_unit: str = "mm", rates: dict | None = None,
+                          signed_by: str | None = None) -> bytes:
     """Return this decision's cost-report PDF, rendering ONCE and caching bytes.
 
     Content-addressed: the cache key embeds a fingerprint of the rendered HTML,
@@ -253,7 +257,7 @@ async def cached_cost_pdf(decision: CostDecision, outbound: dict | None = None,
     hot path for BOTH the single-PDF download and every RFQ-package item, so a
     package download streams stored bytes with no per-request WeasyPrint render.
     """
-    html_str = render_cost_html(decision, outbound, length_unit, rates)
+    html_str = render_cost_html(decision, outbound, length_unit, rates, signed_by)
     key = _cache_key(decision.ulid, _fingerprint(html_str))
     store = _pdf_store()
     try:
@@ -318,9 +322,13 @@ async def get_or_generate_cost_pdf(
 
     # Which rate card priced it and which is in effect: an out-of-date record's PDF says so (ce-14).
     from src.services.rate_card_basis import basis_for
+    from src.services.signoff_service import names_for
 
     rates = (await basis_for(session, decision.org_id, [decision])).get(decision.ulid)
-    pdf_bytes = await cached_cost_pdf(decision, length_unit=await length_unit_for(session, user_id), rates=rates)
+    signer_id = decision.approved_by_user_id
+    names = await names_for(session, [signer_id])
+    signed_by = names.get(signer_id, "Deleted account") if signer_id is not None else None
+    pdf_bytes = await cached_cost_pdf(decision, length_unit=await length_unit_for(session, user_id), rates=rates, signed_by=signed_by)
     return pdf_bytes, decision.filename
 
 

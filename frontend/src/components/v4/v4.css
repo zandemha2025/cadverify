@@ -112,7 +112,8 @@
 @starting-style{.ob .toast{opacity:0;transform:translateY(10px)}}
 .ob .toast a{color:#C9D6FF}
 .ob .field{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ink2)}
-.ob .field input,.ob .field select,.ob .field textarea{height:38px;padding:0 11px;border:1px solid var(--rule2);border-radius:10px;background:#fff;font-size:14px;color:var(--ink)}
+.ob{--field-stroke:#858B94}
+.ob .field input,.ob .field select,.ob .field textarea{height:38px;padding:0 11px;border:1px solid var(--field-stroke);border-radius:10px;background:#fff;font-size:14px;color:var(--ink)}
 .ob .field textarea{height:auto;min-height:60px;padding:8px 11px;resize:vertical}
 .ob .seg{display:inline-flex;padding:3px;border-radius:999px;background:rgba(20,24,31,.06)}
 .ob .seg button{all:unset;height:30px;padding:0 12px;border-radius:999px;font-size:13px;font-weight:600;color:var(--ink2);cursor:pointer;transition:background-color 160ms ease,color 160ms ease}
@@ -279,3 +280,9 @@
 
 /* Keyboard hints (↑ ↓ move, ↵ open, esc) only on screens with a keyboard and a pointer (buyer-16). */
 @media (hover:none) and (pointer:coarse){.kb-only{display:none !important}}
+
+@media (pointer:coarse){
+.ob .bar{height:auto;min-height:56px}
+.ob .btn,.ob .btn.sm,.ob .pl,.ob .find,.ob .subnav a,.ob .seg button{min-height:44px}
+.ob .btn.av,.ob .btn.bell,.ob .btn.bell.sm{min-width:44px}
+}

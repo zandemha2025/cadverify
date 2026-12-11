@@ -9,7 +9,6 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  conditionsChangedSinceRun,
   draftFromServiceEnvironment,
   hasServiceConditions,
   saveServiceConditions,
@@ -21,12 +20,12 @@ import { envStrikes, readVerification } from "@/lib/verify/verification";
 import { R } from "../routes";
 import { ConfirmButton, cx } from "../ui";
 import { usePart } from "./ctx";
-import { recheckingLabel, useStoredRecheck } from "./recheck-state";
 import { MATERIAL_CLASS_LABEL, cheapestAt, money, priceAt, qtyWord } from "./model";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
 import { SpecsSection } from "./specs-section";
 import { normalizeSpecs, specLines } from "./specs";
 import { ReadOnlyLine, useReadOnly } from "../read-only";
+import { reconcileSavedDraft } from "./requirements-draft";
 
 const CLASSES: [string, string][] = [
   ["polymer", "Plastic"],
@@ -86,7 +85,6 @@ export function UseLayer() {
 export function UseSheet() {
   const p = usePart();
   const key = p.data.key;
-  const running = useStoredRecheck(key);
   const stored = React.useMemo(() => storedServiceEnvironment(p.data.context), [p.data.context]);
   const storedDraft = React.useMemo(() => draftFromServiceEnvironment(stored), [stored]);
   const [draft, setDraft] = React.useState<ServiceConditionsDraft>(storedDraft);
@@ -97,16 +95,21 @@ export function UseSheet() {
   // it-15/it-16: a viewer reads the conditions; the form and its Save aren't offered, one line says why.
   const ro = useReadOnly("change a part's conditions");
   const roCheck = useReadOnly("re-check parts");
-  React.useEffect(() => setDraft(storedDraft), [storedDraft]);
+  const previousStored = React.useRef(storedDraft);
+  React.useEffect(() => {
+    // Saving specs must not reset unsaved operating conditions.
+    const previous = previousStored.current;
+    setDraft((current) => reconcileSavedDraft(current, previous, storedDraft));
+    previousStored.current = storedDraft;
+  }, [storedDraft]);
   const parsed = serviceEnvironmentFromDraft(draft);
   const dirty = !sameDraft(draft, storedDraft);
-  const runEnv = p.data.runEnvironment ?? stored;
-  const stale = !!p.data.cost && conditionsChangedSinceRun(runEnv, p.data.context);
   const clearing = dirty && !hasServiceConditions(parsed.env) && hasServiceConditions(stored);
   const verification = readVerification(p.data.cost);
   const strikes = envStrikes(verification);
   const cls = p.data.cost?.material_class ?? p.session?.materialClass ?? "polymer";
   const curMat = pendMat ?? cls;
+  React.useEffect(() => setPendMat((pending) => pending === cls ? null : pending), [cls]);
 
   const save = async () => {
     if (!key || parsed.errors.length || !dirty) return;
@@ -118,6 +121,9 @@ export function UseSheet() {
       setErr(res.error ?? "The conditions weren't saved.");
       return;
     }
+    const savedDraft = draftFromServiceEnvironment(res.context ? storedServiceEnvironment(res.context) : parsed.env);
+    previousStored.current = savedDraft;
+    setDraft((current) => reconcileSavedDraft(current, storedDraft, savedDraft, draft));
     p.patchData({ context: res.context });
     p.toast({ text: hasServiceConditions(parsed.env) ? "Conditions saved with this part" : "Conditions cleared from this part" });
   };
@@ -147,30 +153,50 @@ export function UseSheet() {
       <SheetTop title="Specs and conditions" meta={`${specsSaved.length ? "Specs saved" : "No specs"} · ${hasServiceConditions(stored) ? "conditions saved" : "no service conditions"}`} figs={figs} sure="use" />
       <div className="scroll">
         <RunNotice />
-        {p.interrupted ? null : (
-          <div className="swap">
-            {stale ? (
-              <div className="note" role="status" style={{ borderColor: "#E9C46A" }}>
-                <b>The verdict on this page used the previous conditions</b>
-                <span>Methods, prices and machine fit update when the part is checked again with the saved conditions.</span>
-                <span>
-                  {roCheck ? (
-                    <ReadOnlyLine line={roCheck} style={{ margin: 0 }} />
-                  ) : p.canRecheck ? (
-                    <button className="btn sm ink" type="button" disabled={!!running} aria-live="polite" onClick={() => p.recheck()}>
-                      {running ? recheckingLabel(running.seconds) : "Re-verify with saved conditions"}
-                    </button>
-                  ) : (
-                    <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>Drop the file on the part to re-verify it with the saved conditions.</span>
-                  )}
-                </span>
-                {running ? <span style={{ color: "var(--ink2)", fontSize: 12.5 }}>{running.worker ? "On ScaleCAD’s worker, which has more time" : "From the file kept with this part"} · no check used</span> : null}
+          <div className="swap" style={{ display: p.interrupted ? "none" : undefined }}>
+            <div className="gh">
+              <span>
+                Material class <span className={cx("src", cls === "polymer" ? "s-typ" : "s-yours")} style={{ marginLeft: 6 }}>{cls === "polymer" ? "Default" : "Yours"}</span>
+              </span>
+              <span>each at {qtyWord(p.q)}</span>
+            </div>
+            <div role="radiogroup" aria-label="Material class" ref={radios}>
+              {CLASSES.map(([k, name], i) => {
+                const on = curMat === k;
+                const checked = k === cls;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    role="radio"
+                    className={cx("mrow", on && "on")}
+                    aria-checked={on}
+                    tabIndex={on ? 0 : -1}
+                    onClick={() => setPendMat(k === cls ? null : k)}
+                    onKeyDown={(e) => roving(e, i)}
+                  >
+                    <span className="sw" aria-hidden="true" style={checked ? undefined : { filter: "grayscale(1)", opacity: 0.6 }} />
+                    <span>
+                      <b>{name}</b>
+                      <small>{checked ? (c ? `This check · ${c.name.toLowerCase()} cheapest` : "This check · nothing priced") : "Not checked for this part yet"}</small>
+                    </span>
+                    <span className="c num">{checked ? (c ? `from ${money(priceAt(c, p.q))}` : "—") : roCheck ? "—" : "Re-check"}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {pendMat && roCheck ? (
+              <ReadOnlyLine line={roCheck} style={{ margin: "8px 12px 0" }} />
+            ) : pendMat ? (
+              <div style={{ display: "flex", gap: 8, padding: "8px 12px 0", alignItems: "center", flexWrap: "wrap" }}>
+                <button className="btn ink sm" type="button" disabled={!p.canRecheck} onClick={() => p.recheck({ materialClass: pendMat })}>
+                  Re-check in {(MATERIAL_CLASS_LABEL[pendMat] ?? pendMat).toLowerCase()}
+                </button>
+                <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{p.canRecheck ? "Methods, prices and machines update together · same file, no extra check" : "Drop the file on the part to re-check it in another material."}</span>
               </div>
             ) : null}
-            {/* Specs first (buyer-06, buyer-15): what a supplier is asked for, above the service conditions. */}
-            <SpecsSection />
             <div className="gh">
-              <span>Where it&apos;s used</span>
+              <span>Operating conditions</span>
               <span>{hasServiceConditions(stored) ? "Saved with this part" : "Not set"}</span>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 10, padding: "4px 12px 6px" }}>
@@ -238,10 +264,11 @@ export function UseSheet() {
                 {err}
               </p>
             ) : null}
+            <SpecsSection materialClass={curMat} />
             {strikes.length ? (
               <>
                 <div className="gh">
-                  <span>Ruled out by these conditions</span>
+                  <span>Ruled out by the checked conditions</span>
                   <span>{strikes.length}</span>
                 </div>
                 <div className="lines">
@@ -256,50 +283,8 @@ export function UseSheet() {
                 </div>
               </>
             ) : null}
-            <div className="gh">
-              <span>
-                Material class <span className={cx("src", cls === "polymer" ? "s-typ" : "s-yours")} style={{ marginLeft: 6 }}>{cls === "polymer" ? "Default" : "Yours"}</span>
-              </span>
-              <span>each at {qtyWord(p.q)}</span>
-            </div>
-            <div role="radiogroup" aria-label="Material class" ref={radios}>
-              {CLASSES.map(([k, name], i) => {
-                const on = curMat === k;
-                const checked = k === cls;
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    role="radio"
-                    className={cx("mrow", on && "on")}
-                    aria-checked={on}
-                    tabIndex={on ? 0 : -1}
-                    onClick={() => setPendMat(k === cls ? null : k)}
-                    onKeyDown={(e) => roving(e, i)}
-                  >
-                    <span className="sw" aria-hidden="true" style={checked ? undefined : { filter: "grayscale(1)", opacity: 0.6 }} />
-                    <span>
-                      <b>{name}</b>
-                      <small>{checked ? (c ? `This check · ${c.name.toLowerCase()} cheapest` : "This check · nothing priced") : "Not checked for this part yet"}</small>
-                    </span>
-                    <span className="c num">{checked ? (c ? `from ${money(priceAt(c, p.q))}` : "—") : roCheck ? "—" : "Re-check"}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {pendMat && roCheck ? (
-              <ReadOnlyLine line={roCheck} style={{ margin: "8px 12px 0" }} />
-            ) : pendMat ? (
-              <div style={{ display: "flex", gap: 8, padding: "8px 12px 0", alignItems: "center", flexWrap: "wrap" }}>
-                <button className="btn ink sm" type="button" disabled={!p.canRecheck} onClick={() => p.recheck({ materialClass: pendMat })}>
-                  Re-check in {(MATERIAL_CLASS_LABEL[pendMat] ?? pendMat).toLowerCase()}
-                </button>
-                <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{p.canRecheck ? "Methods, prices and machines update together · same file, no extra check" : "Drop the file on the part to re-check it in another material."}</span>
-              </div>
-            ) : null}
             <p style={{ margin: "10px 12px 0", color: "var(--ink3)", fontSize: 12.5 }}>Conditions are saved with this part and load next time it&apos;s opened. The material class is part of each check&apos;s record.</p>
           </div>
-        )}
       </div>
     </>
   );

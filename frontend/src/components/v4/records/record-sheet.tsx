@@ -90,6 +90,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const [busy, setBusy] = React.useState<string | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
   const [showSrc, setShowSrc] = React.useState(false);
+  const outcomeWhy = why ?? (route && locks.acquire ? `Acquire capability: ${locks.acquire}` : null);
   React.useEffect(() => setNote(detail.disposition_note ?? ""), [detail.disposition_note]);
   const dirty = note.trim() !== savedNote.trim();
   React.useEffect(() => {
@@ -251,6 +252,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                     className={cx("opt", on && "on", !!lock && "lock")}
                     aria-checked={on}
                     aria-disabled={!!lock || !!busy}
+                    aria-label={o.key === "acquire" && route && q != null ? `${o.label}: ${way(route.process)}, ${route.material}, ${parts(q)}` : undefined}
                     title={lock ?? undefined}
                     onClick={() => pick(o.key)}
                   >
@@ -260,9 +262,9 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                 );
               })}
             </div>
-            {why ? (
+            {outcomeWhy ? (
               <p className="why" role="status">
-                {why}
+                {outcomeWhy}
               </p>
             ) : null}
             <div className="tx">

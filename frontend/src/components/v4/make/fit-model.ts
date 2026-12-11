@@ -58,10 +58,10 @@ export function sizeText(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** "STL · 33,992 faces" once the preview reported a face count, else "STL · 1.2 MB". */
+/** "STL · 33,992 mesh triangles" once the preview reported a face count, else "STL · 1.2 MB". */
 export function fileSub(file: { name: string; size: number }, faces: number | null): string {
   const kind = fileKind(file.name);
-  return faces != null ? `${kind} · ${faces.toLocaleString("en-US")} faces` : `${kind} · ${sizeText(file.size)}`;
+  return faces != null ? `${kind} · ${faces.toLocaleString("en-US")} mesh triangles` : `${kind} · ${sizeText(file.size)}`;
 }
 
 export type Nudge = [string, string, string];

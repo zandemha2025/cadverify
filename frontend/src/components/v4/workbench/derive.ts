@@ -509,7 +509,7 @@ export function measureLine(issue: Issue, fmt: (i: Issue, f?: "measured_value" |
   if (m) return `Measured ${m}`;
   if (r) return `Needs ${r}`;
   const n = issue.affected_face_count;
-  if (n != null && n > 0) return `${n.toLocaleString("en-US")} faces`;
+  if (n != null && n > 0) return `${n.toLocaleString("en-US")} mesh triangles`;
   return "";
 }
 

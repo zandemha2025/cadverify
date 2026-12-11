@@ -9,7 +9,7 @@
  *
  * When free checks need a verified phone, the number typed here is the one
  * used: creating the account sends the code to it at once, and the phone check
- * opens on "Enter code". A part added on the sign-in screen (or here) waits on
+ * opens on "Enter code". A previously selected part waits on
  * this device and checks after the phone check, so nothing picked is lost.
  *
  * From an invite link (`?invite=`): the card names the organization, the role
@@ -27,7 +27,7 @@ import { isSupportedCad } from "@/lib/cad-file";
 import { browserPendingPartStore, holdPendingPart, PENDING_PART_MAX_BYTES } from "@/lib/pending-part";
 import { safeLocalPath } from "@/lib/safe-return-path";
 import { FORM_MAX_MB } from "@/lib/upload-limit";
-import { CAD_ACCEPT, takePendingFile } from "../pending-file";
+import { setPendingFile, takePendingFile } from "../pending-file";
 import { Chip } from "../ui";
 import { AuthCard, CardField } from "./auth-card";
 import { SignupDataNote } from "@/components/site/signup-data-note";
@@ -94,7 +94,6 @@ export function V4SignUp({
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [part, setPart] = React.useState<File | null>(null);
-  const [partError, setPartError] = React.useState<string | null>(null);
   const handed = React.useRef(false);
   const formRef = React.useRef<HTMLFormElement>(null);
 
@@ -102,7 +101,7 @@ export function V4SignUp({
     // Anything typed while the page was still loading stays.
     adoptTyped(formRef.current, { name: setName, email: setEmail, phone: setPhone, password: setPassword });
     setHydrated(true);
-    // A part added on the sign-in screen comes along (once, even under Strict Mode).
+    // A previously selected part comes along (once, even under Strict Mode).
     if (handed.current) return;
     handed.current = true;
     const file = takePendingFile();
@@ -125,13 +124,6 @@ export function V4SignUp({
       live = false;
     };
   }, [inviteToken]);
-
-  function pick(file: File | undefined) {
-    if (!file) return;
-    const problem = partProblem(file);
-    setPartError(problem);
-    if (!problem) setPart(file);
-  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -206,7 +198,7 @@ export function V4SignUp({
       links={
         <>
           {ssoLoginPath ? <a href={ssoLoginPath}>Sign in with SSO</a> : null}
-          <Link href={`/login${explicitNext ? `?next=${encodeURIComponent(explicitNext)}` : ""}`}>Have an account? Sign in</Link>
+          <Link href={`/login${explicitNext ? `?next=${encodeURIComponent(explicitNext)}` : ""}`} onClick={() => part && setPendingFile(part)}>Have an account? Sign in</Link>
         </>
       }
     >
@@ -258,38 +250,11 @@ export function V4SignUp({
           hint="8–128 characters, with a letter and a number"
           onChange={(e) => setPassword(e.target.value)}
         />
-        {inviteToken ? null : <div className="heldrow" aria-live="polite">
-          {part ? (
-            <>
-              <span>
-                <b>{part.name}</b> · held on this device · checks after sign-up
-              </span>
-              <button className="btn ghost sm" type="button" onClick={() => setPart(null)}>
-                Remove
-              </button>
-            </>
-          ) : (
-            <>
-              <span>Add a part to check first (optional)</span>
-              <label className="btn ghost sm filebtn">
-                Add part
-                <input
-                  type="file"
-                  accept={CAD_ACCEPT}
-                  aria-label="Add a part to check after sign-up"
-                  onChange={(e) => {
-                    pick(e.target.files?.[0]);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            </>
-          )}
-        </div>}
-        {partError ? (
-          <span className="hintx bad" role="alert">
-            {partError}
-          </span>
+        {!inviteToken && part ? (
+          <div className="heldrow" aria-live="polite">
+            <span><b>{part.name}</b> · checks after sign-up</span>
+            <button className="btn ghost sm" type="button" onClick={() => setPart(null)}>Remove</button>
+          </div>
         ) : null}
       </form>
     </AuthCard>

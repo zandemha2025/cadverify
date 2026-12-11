@@ -224,7 +224,7 @@ export function FirstHome({
               </section>
             </div>
             <p className="nb-five">
-              Every check answers <b>Make</b> how <b>Cost</b> how many <b>Use</b> where <b>Shop</b> your machines <b>Decide</b> what next
+              Every check covers <b>Process</b> how to make it <b>Cost</b> price by quantity <b>Specs</b> material and requirements <b>In-house</b> your machines <b>Decision</b> what next
             </p>
           </div>
         ) : (

@@ -53,7 +53,7 @@ export function plural(n: number, one: string, many?: string): string {
 /* ── methods ────────────────────────────────────────────────────────────── */
 
 export type Family = "print" | "machine" | "form";
-export type Verdict = "ok" | "warn" | "bad" | "out" | "unk";
+export type Verdict = "ok" | "warn" | "material" | "bad" | "out" | "unk";
 export type Kind = "thin" | "support" | "reach" | "draft";
 
 export const FAMILY_LABEL: Record<Family, string> = {
@@ -65,6 +65,7 @@ export const FAMILY_LABEL: Record<Family, string> = {
 export const VERDICT_LABEL: Record<Verdict, string> = {
   ok: "Can make",
   warn: "Check first",
+  material: "Needs another material",
   bad: "Can't as drawn",
   out: "Ruled out",
   unk: "Not checked",
@@ -274,15 +275,18 @@ export function buildMethods(input: PartInputs): Method[] {
     const dfm = (ps?.verdict ?? (feas?.verdict as ProcessScore["verdict"] | undefined) ?? null) as Method["dfm"];
     const score = ps?.score ?? feas?.score ?? null;
     const blocker = issues.find((i) => i.severity === "error")?.message ?? feas?.blockers?.[0] ?? null;
+    const runsClass = feas?.runs_class === false ? false : !cannotRunClass(code, info, cost?.material_class ?? null);
     let verdict: Verdict;
     if (excluded) verdict = "out";
-    else if (dfm === "fail" || fit?.verdict === "not_makeable" || universalError) verdict = "bad";
+    else if (dfm === "fail" || dfmFailureReason(fit) || universalError) verdict = "bad";
     else if (withheld) verdict = "out";
+    else if (!runsClass) verdict = "material";
+    else if (fit?.verdict === "not_makeable") verdict = "bad";
     else if (issues.some((i) => i.severity === "warning" && /_UNVERIFIED$/.test(i.code))) verdict = "warn";
     else if (dfm == null && prices.size === 0) verdict = "unk";
     else verdict = "ok";
     const inHouse =
-      fit && (fit.verdict === "makeable_in_house" || fit.verdict === "makeable_with_secondary_op") && verdict !== "bad" && verdict !== "out"
+      fit && (fit.verdict === "makeable_in_house" || fit.verdict === "makeable_with_secondary_op") && (verdict === "ok" || verdict === "warn")
         ? fit.best_machine ?? null
         : null;
     const anyPrice = [...prices.values()][0];
@@ -312,7 +316,7 @@ export function buildMethods(input: PartInputs): Method[] {
       material: materialText(code, info, anyPrice?.material ?? null, cost?.material_class ?? null, !!cost),
       bestOf: best != null && score === best ? scores.size : null,
       notPricedReason: prices.size === 0 ? feas?.not_priced_reason ?? null : null,
-      runsClass: feas?.runs_class === false ? false : !cannotRunClass(code, info, cost?.material_class ?? null),
+      runsClass,
     });
   }
   // ce-05: one material basis. A row priced in another grade than the one most rows use
@@ -344,7 +348,7 @@ export function canMakeCount(methods: Method[]): number {
   return methods.filter((m) => (m.verdict === "ok" || m.verdict === "warn") && m.runsClass !== false).length;
 }
 
-const VERDICT_ORDER: Verdict[] = ["ok", "warn", "unk", "bad", "out"];
+const VERDICT_ORDER: Verdict[] = ["ok", "warn", "material", "unk", "bad", "out"];
 
 /** Collapse unpriced metal-only methods the board shows as one row (plastic parts). */
 export function groupUnpriced(methods: Method[]): Method[] {
@@ -395,7 +399,7 @@ export function priceAt(m: Method, q: number): number | null {
 
 /** A method can be ranked on price when it has a price and isn't ruled out. */
 export function isPriced(m: Method): boolean {
-  return m.prices.size > 0 && m.verdict !== "out";
+  return m.prices.size > 0 && m.verdict !== "out" && m.verdict !== "material" && m.runsClass !== false;
 }
 
 /** A method you could order today: priced, not ruled out, not blocked by DFM. */
@@ -517,6 +521,10 @@ export function priceMeta(m: Method, q: number): string | null {
 export function methodWhy(m: Method, materialClass: string | null): string {
   if (m.excludedReason) return m.excludedReason;
   if (m.blockedReason) return m.blockedReason;
+  if (m.runsClass === false) {
+    const material = materialClass ? (MATERIAL_CLASS_LABEL[materialClass] ?? materialClass).toLowerCase() : "the checked material";
+    return `${m.dfm === "pass" ? "Shape checks pass, but this process" : m.dfm === "issues" ? "Shape checked, but this process" : "This process"} can't run ${material}. Choose a compatible material in Specs and re-check.`;
+  }
   if (m.notPricedReason) return m.notPricedReason;
   if (m.members.length > 1 && m.prices.size === 0 && materialClass === "polymer") return "Priced once you choose a metal.";
   if (m.finding) return m.finding.text;
@@ -914,7 +922,7 @@ export function machineViews(machines: OwnedMachine[], methods: Method[], cost: 
     const routeMat = method?.prices.get(q)?.material ?? method?.material ?? null;
     const fit = verification?.per_route?.[mc.process] ?? null;
     const fitsHere = !!fit && (fit.verdict === "makeable_in_house" || fit.verdict === "makeable_with_secondary_op") && (!fit.best_machine || fit.best_machine === mc.name);
-    const materialOk = fitsHere ? true : cls ? declared.length === 0 ? null : declared.includes(cls) || (!!routeMat && declared.includes(routeMat.toLowerCase())) : null;
+    const materialOk = method?.runsClass === false ? false : fitsHere ? true : cls ? declared.length === 0 ? null : declared.includes(cls) || (!!routeMat && declared.includes(routeMat.toLowerCase())) : null;
     const failures: FitFailure[] = fit?.failures ?? [];
     const kind = MACHINE_KIND[mc.process] ?? methodName(mc.process);
     const sub = [kind, mc.hourly_rate_usd != null ? `$${trimNum(mc.hourly_rate_usd, 2)}/h` : null, mc.max_workpiece_kg != null ? `${trimNum(mc.max_workpiece_kg, 0)} kg max` : null]
@@ -923,7 +931,7 @@ export function machineViews(machines: OwnedMachine[], methods: Method[], cost: 
     const checkParts: string[] = [];
     if (sizeOk != null) checkParts.push(`Size ${sizeOk ? "✓" : "✗ too big"}`);
     if (fit && (fit.verdict === "makeable_in_house" || fit.verdict === "makeable_with_secondary_op") && fit.best_machine === mc.name) checkParts.push("weight ✓");
-    if (materialOk != null && cls) checkParts.push(`material ${materialOk ? "✓" : "✗ not declared"}`);
+    if (materialOk != null && cls) checkParts.push(`material ${materialOk ? "✓" : method?.runsClass === false ? "✗ incompatible" : "✗ not declared"}`);
     if (method && method.dfm === "fail") checkParts.push("shape ✗");
     let tone: MachineView["tone"] = "unk";
     let verdict = "Not checked";
@@ -937,6 +945,10 @@ export function machineViews(machines: OwnedMachine[], methods: Method[], cost: 
       tone = "bad";
       verdict = "Can't";
       why = method.blockedReason ?? "Not makeable as drawn on this route.";
+    } else if (method?.runsClass === false) {
+      tone = "warn";
+      verdict = VERDICT_LABEL.material;
+      why = methodWhy(method, cls);
     } else if (materialOk === false && cls && !fitsHere) {
       tone = "warn";
       verdict = "Not set up";
@@ -1016,7 +1028,7 @@ export function decideOptions(methods: Method[], cost: CostReport | null, q: num
     const e = inHouse.prices.get(q)!;
     opts.push({ id: "inhouse", kind: "inhouse", label: "Make in-house", sub: `${inHouse.inHouse} · ${inHouse.short} ${e.material} · ${days(e.lead_time?.low_days, e.lead_time?.high_days)}`, cost: e.unit_cost_usd, off: false, route: route(e) });
   } else {
-    const unconfirmed = methods.find((m) => m.fit?.verdict === "unknown" && m.fit.best_machine && m.verdict !== "bad" && m.verdict !== "out");
+    const unconfirmed = methods.find((m) => m.fit?.verdict === "unknown" && m.fit.best_machine && (m.verdict === "ok" || m.verdict === "warn"));
     const sub = unconfirmed
       ? `Can't confirm on your ${unconfirmed.fit!.best_machine}: ${unconfirmed.fit!.failures.map(gapText).join(" · ")}`
       : machinesDeclared
@@ -1036,17 +1048,23 @@ export function decideOptions(methods: Method[], cost: CostReport | null, q: num
   const qs = quantitiesOf(cost);
   const qMax = qs[qs.length - 1];
   const toolingMax = tooling?.prices.get(qMax) ?? null;
+  const recommendation = d?.recommendation?.[String(q)];
+  const fallback = (cost?.estimates ?? []).filter((e) => e.quantity === q && e.process === (recommendation?.process ?? d?.make_now_process) && e.material === (recommendation?.material ?? d?.make_now_material));
+  const defaultRoute = fallback.length === 1 ? route(fallback[0]) : null;
+  const toolingReady = !!tooling && d?.tooling_dfm_ready === true && isWorkable(tooling);
   let acquireSub: string;
-  if (tooling && d?.crossover_qty) acquireSub = `${tooling.name} pays back from about ${qtyWord(Math.round(d.crossover_qty))} parts`;
-  else if (inHouse) acquireSub = `Not needed now: your ${inHouse.inHouse} can make it`;
-  else acquireSub = "Add the capability to make it in-house";
-  opts.push({ id: "acquire", kind: "acquire", label: "Acquire capability", sub: acquireSub, cost: null, off: false, route: route(toolingAtQ) });
+  if (tooling && !isPriced(tooling)) acquireSub = `${VERDICT_LABEL[tooling.verdict]}. ${methodWhy(tooling, cost?.material_class ?? null)}`;
+  else if (tooling && d?.crossover_qty) acquireSub = `${toolingReady ? "" : "Needs redesign first. "}${tooling.name}: tooling cost crossover at about ${qtyWord(Math.round(d.crossover_qty))} parts${toolingReady ? "" : " after redesign"}. Machine purchase payback isn't calculated.`;
+  else if (tooling && !toolingReady) acquireSub = `Needs redesign first. ${tooling.blockedReason ?? "This tooling route isn't ready."} Machine purchase payback isn't calculated.`;
+  else if (inHouse) acquireSub = `Not needed now: your ${inHouse.inHouse} can make it. Machine purchase payback isn't calculated.`;
+  else acquireSub = "Evaluate the capability to make it in-house. Machine purchase payback isn't calculated.";
+  opts.push({ id: "acquire", kind: "acquire", label: "Acquire capability", sub: acquireSub, cost: null, off: tooling ? !toolingReady : !defaultRoute, route: route(toolingAtQ) ?? defaultRoute });
   const blocked = methods.filter((m) => m.verdict === "bad" && m.members.length === 1);
   let redesignSub: string;
   if (tooling && d && !d.tooling_dfm_ready && toolingMax) redesignSub = `Fix what blocks ${tooling.name.toLowerCase()}: ${money(toolingMax.unit_cost_usd)} each at ${qtyWord(qMax)}`;
   else if (blocked.length) redesignSub = `Fix what blocks ${joinWords(blocked.slice(0, 3).map((m) => m.name.toLowerCase()))}`;
   else redesignSub = "Not needed: nothing is blocked as drawn";
-  opts.push({ id: "redesign", kind: "redesign", label: "Redesign", sub: redesignSub, cost: null, off: false, route: tooling && !d?.tooling_dfm_ready ? route(toolingAtQ) : null });
+  opts.push({ id: "redesign", kind: "redesign", label: "Redesign", sub: redesignSub, cost: null, off: false, route: (tooling && !d?.tooling_dfm_ready ? route(toolingAtQ) : null) ?? defaultRoute });
   return opts;
 }
 
@@ -1141,11 +1159,12 @@ export function progressSteps(p: ProgressInput): Step[] {
 /* ── answers (the Ask dock and the search palette) ─────────────────────── */
 
 export interface Answer {
-  tag: "Computed" | "Not computable";
+  tag: "Computed" | "Not computable" | "Next step";
   title: string;
   rows: { k: string; v: string }[];
   text: string;
   link?: { label: string; href: string };
+  action?: "materials" | "processes";
 }
 
 export function routesAnswer(methods: Method[], q: number): Answer | null {
@@ -1177,6 +1196,8 @@ export function verdictAnswer(methods: Method[], validation: ValidationResult | 
   const blocked = singles.filter((m) => m.verdict === "bad").map((m) => m.name);
   const gp = singles.find((m) => m.geometryPick);
   const rows = [{ k: "Can make", v: `${can.length} of ${singles.length} processes` }];
+  const materialOnly = singles.filter((m) => m.verdict === "material");
+  if (materialOnly.length) rows.push({ k: "Needs another material", v: `${materialOnly.length} processes` });
   if (gp) rows.push({ k: "Highest design score", v: `${gp.name}, DFM ${gp.score?.toFixed(1) ?? "—"}` });
   if (cost?.routing) rows.push({ k: "Typical for the shape", v: `${methodName(cost.routing.recommended_process)}, confidence ${cost.routing.confidence.toFixed(1)}` });
   if (blocked.length) rows.push({ k: "Blocked", v: joinWords([...new Set(blocked)].slice(0, 4)) });
@@ -1188,7 +1209,7 @@ export function methodAnswer(m: Method, q: number, materialClass: string | null)
   const rows = [{ k: "Verdict", v: VERDICT_LABEL[m.verdict] }];
   if (m.score != null) rows.push({ k: "DFM score", v: m.score.toFixed(1) });
   const p = priceAt(m, q);
-  if (p != null && m.verdict !== "out") rows.push({ k: `Each at ${qtyWord(q)}`, v: money(p) });
+  if (p != null && isPriced(m)) rows.push({ k: `Each at ${qtyWord(q)}`, v: money(p) });
   return { tag: "Computed", title: m.name, rows, text: methodWhy(m, materialClass) };
 }
 
@@ -1218,14 +1239,24 @@ export const REFUSAL: Answer = {
   tag: "Not computable",
   title: "Not in the model",
   rows: [],
-  text: "ScaleCAD prices from geometry, materials and rates, not from market behaviour. Ask about processes, cost drivers, lead time, materials or quantity.",
+  text: "That question has no computed answer here. Open Process to inspect the checked routes, or ask “lead time”, “cost drivers” or “cheapest at 100”. For another material, ask “change material”.",
+  action: "processes",
 };
 
-export type AskRoute = { kind: "method"; code: string } | { kind: "lead" } | { kind: "drivers" } | { kind: "routes"; qty: number | null } | { kind: "why" } | { kind: "saved" } | { kind: "refuse" };
+export const MATERIAL_GUIDANCE: Answer = {
+  tag: "Next step",
+  title: "Check another material",
+  rows: [],
+  text: "Open Specs, choose a material class, then select Re-check. That checks processes, prices and machines together using the same file. Your question hasn't changed this check.",
+  action: "materials",
+};
+
+export type AskRoute = { kind: "method"; code: string } | { kind: "materials" } | { kind: "lead" } | { kind: "drivers" } | { kind: "routes"; qty: number | null } | { kind: "why" } | { kind: "saved" } | { kind: "refuse" };
 
 /** Keyword routing of a typed ask to an answer this part's results can give. */
 export function routeAsk(text: string, methods: Method[]): AskRoute {
   const t = text.toLowerCase();
+  if (/\bmaterials?\b|\balumin(?:um|ium)\b|\b(?:steel|stainless|titanium|plastic|polymer|brass|copper|pla|abs|petg)\b|\b(?:in|from|of|use|using|try|switch to)\s+(?:nylon|resin)\b/.test(t)) return { kind: "materials" };
   const num = t.match(/(\d[\d,]*)\s*(k\b)?/);
   const qty = num ? Number(num[1].replace(/,/g, "")) * (num[2] ? 1000 : 1) : null;
   const alias: [RegExp, string][] = [

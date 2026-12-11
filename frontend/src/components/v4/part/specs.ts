@@ -65,6 +65,21 @@ export const HEAT_TREATMENTS: [string, string][] = [
   ["case_harden", "Case hardening"],
   ["hip", "HIP"],
 ];
+
+/** Advisory material limits from part_specs._OP_MATERIALS; the engine still checks each actual route and grade. */
+export function specMaterialHint(op: string, materialClass: string): string | null {
+  const metals = ["aluminum", "steel", "stainless", "titanium", "nickel", "cobalt", "copper", "zinc"];
+  const rules: Record<string, [string[], string]> = {
+    anodize_ii: [["aluminum"], "needs aluminum"],
+    anodize_iii: [["aluminum"], "needs aluminum"],
+    passivate: [["stainless"], "needs stainless steel"],
+    solution_age: [["aluminum", "stainless", "titanium", "nickel"], "needs an age-hardening alloy"],
+    quench_temper: [["steel", "stainless"], "needs hardenable steel"],
+    case_harden: [["steel"], "needs steel"],
+  };
+  const rule = rules[op] ?? (["electropolish", "powder_coat", "plating", "stress_relief", "hip"].includes(op) ? [metals, "needs metal"] as const : null);
+  return rule && !rule[0].includes(materialClass) ? rule[1] : null;
+}
 export const INSPECTIONS: [string, string][] = [
   ["fai_as9102", "First article, AS9102"],
   ["cmm_report", "CMM report"],

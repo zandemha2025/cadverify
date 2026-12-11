@@ -14,6 +14,12 @@ import {
   machineViews,
   makeRows,
   methodWhy,
+  methodAnswer,
+  isPriced,
+  isWorkable,
+  VERDICT_LABEL,
+  MATERIAL_GUIDANCE,
+  REFUSAL,
   modelPrice,
   otherQtyNote,
   shouldCostWords,
@@ -170,7 +176,9 @@ test("unpriced metal-only methods collapse into one row; rows rank cheapest firs
   const metal = grouped.find((m) => m.code === "group:metalprint")!;
   assert.equal(metal.name, "Metal printing, 2 ways");
   assert.deepEqual(metal.scoreRange, [0.8, 0.9]);
-  assert.equal(methodWhy(metal, "polymer"), "Priced once you choose a metal.");
+  assert.equal(metal.verdict, "material");
+  assert.equal(VERDICT_LABEL[metal.verdict], "Needs another material");
+  assert.match(methodWhy(metal, "polymer"), /Shape checked, but this process can't run plastic.*Specs and re-check/);
   const rows = makeRows(grouped, 10);
   assert.equal(rows[0].kind, "group");
   assert.equal(rows[0].right, "each at 10");
@@ -324,6 +332,28 @@ test("decide offers the real routes and binds each to an exact estimate", () => 
   assert.equal(none[0].sub, "No machines declared yet");
 });
 
+test("tooling crossover is conditional on readiness and never claims machine purchase payback", () => {
+  const f = fixture();
+  const options = () => decideOptions(buildMethods(f), f.cost, 10, 3);
+  const acquire = () => options().find((o) => o.kind === "acquire")!;
+  assert.equal(acquire().off, true);
+  assert.match(acquire().sub, /Needs redesign first.*tooling cost crossover at about 40 parts after redesign/);
+  assert.match(acquire().sub, /Machine purchase payback isn't calculated/);
+  assert.equal(options().find((o) => o.kind === "redesign")!.off, false);
+  const molding = f.validation.process_scores.find((s: { process: string }) => s.process === "injection_molding");
+  molding.verdict = "pass";
+  molding.issues = [];
+  assert.equal(acquire().off, true, "the decision's false tooling readiness still blocks acquisition after shape checks pass");
+  f.cost.decision.tooling_dfm_ready = true;
+  assert.equal(acquire().off, false);
+  assert.doesNotMatch(acquire().sub, /redesign/);
+  assert.match(acquire().sub, /tooling cost crossover/);
+  f.cost.decision.tooling_process = null;
+  f.cost.decision.crossover_qty = null;
+  assert.deepEqual(acquire().route, { process: "dlp", material: "Standard Resin", quantity: 10 }, "generic acquisition still records an exact estimate");
+  assert.deepEqual(options().find((o) => o.kind === "redesign")!.route, acquire().route);
+});
+
 test("progress reports each stage from real responses, and stops at an open shell", () => {
   const f = fixture();
   const base = { fileName: "block.iges", sample: false, validation: null, cost: null, costError: null, geometryInvalid: null, done: false };
@@ -356,6 +386,14 @@ test("typed asks route to answers this part can give, or a refusal", () => {
   assert.deepEqual(routeAsk("cheapest at 1,000", methods), { kind: "routes", qty: 1000 });
   assert.deepEqual(routeAsk("why this verdict", methods), { kind: "why" });
   assert.deepEqual(routeAsk("supplier pricing pressure", methods), { kind: "refuse" });
+  for (const question of ["What material should I use?", "Can I make this in aluminum?", "what about aluminium?", "steel at 1,000", "switch to nylon", "CNC in titanium?"]) {
+    assert.deepEqual(routeAsk(question, methods), { kind: "materials" }, question);
+  }
+  assert.equal(MATERIAL_GUIDANCE.tag, "Next step");
+  assert.equal(MATERIAL_GUIDANCE.action, "materials");
+  assert.match(MATERIAL_GUIDANCE.text, /choose a material class.*Re-check/);
+  assert.equal(REFUSAL.action, "processes");
+  assert.match(REFUSAL.text, /cost drivers/);
 });
 
 test("a whole-file error (an open shell) stops every method, even one whose own score passed", () => {
@@ -521,8 +559,35 @@ test("one material basis: rows say when they're priced in another grade, and can
   assert.equal(by("sand_casting").material, "Ductile Iron, not Mild Steel: the closest grade it runs");
   assert.match(methodWhy(by("investment_casting"), "steel"), /^No steel grade is on file for investment casting/);
   assert.equal(by("fdm").runsClass, false);
+  assert.equal(by("fdm").verdict, "material");
+  assert.equal(methodAnswer(by("fdm"), 100, "steel").rows[0].v, "Needs another material");
   // FDM passes DFM but can't run steel: it isn't one of the processes that can make it.
   assert.equal(canMakeCount(methods.filter((m) => m.members.length === 1)), 4);
+});
+
+test("material incompatibility prevents selection and machine fit without hiding DFM or exclusions", () => {
+  const f = fixture();
+  f.cost.estimates.push(est("dmls", "Steel", 10, 1));
+  f.cost.verification.per_route.dmls = { verdict: "makeable_in_house", best_machine: "Metal printer", failures: [] };
+  const by = () => buildMethods(f).find((m) => m.code === "dmls")!;
+  assert.equal(by().verdict, "material", "legacy reports without runs_class use process/material compatibility");
+  assert.equal(by().inHouse, null);
+  assert.equal(isPriced(by()), false);
+  assert.equal(isWorkable(by()), false);
+  assert.equal(cheapestAt([by()], 10), null);
+  assert.equal(canMakeCount([by()]), 0);
+  assert.equal(methodAnswer(by(), 10, "polymer").rows.some((r) => r.k.startsWith("Each")), false);
+  const machine = { ...f.machines[0], process: "dmls", name: "Metal printer" };
+  assert.equal(machineViews([machine], [by()], f.cost, 10, [20, 15, 10])[0].verdict, "Needs another material");
+  const score = f.validation.process_scores.find((s: { process: string }) => s.process === "dmls");
+  score.verdict = "fail";
+  score.issues = [issue("THIN_WALL", "error", "Wall is too thin")];
+  assert.equal(by().verdict, "bad");
+  assert.equal(methodWhy(by(), "polymer"), "Wall is too thin");
+  f.cost.estimates.at(-1).environment_excluded = true;
+  f.cost.estimates.at(-1).environment_exclusion_reason = "Service temperature exceeds the limit";
+  assert.equal(by().verdict, "out");
+  assert.equal(methodWhy(by(), "polymer"), "Service temperature exceeds the limit");
 });
 
 test("a part opens at its yearly quantity when its record priced it (op-08)", () => {

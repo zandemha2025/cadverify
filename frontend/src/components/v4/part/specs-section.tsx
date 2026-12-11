@@ -12,7 +12,6 @@ import * as React from "react";
 import "./specs.css";
 import { ConfirmButton, cx } from "../ui";
 import { usePart } from "./ctx";
-import { recheckingLabel, useStoredRecheck } from "./recheck-state";
 import { costLines, methodName, money, qtyWord } from "./model";
 import {
   CERTIFICATIONS,
@@ -29,6 +28,7 @@ import {
   pmiBlock,
   sameSpecs,
   specExclusions,
+  specMaterialHint,
   specLines,
   specsChangedSinceRun,
   specsFromDraft,
@@ -38,26 +38,32 @@ import {
 import { savePartSpecs } from "./specs-api";
 import { ReadOnlyLine, useReadOnly } from "../read-only";
 import { useUnits } from "../units/use-units";
+import { reconcileSavedDraft } from "./requirements-draft";
 
-function Pick({ label, options, values, onToggle, derived }: { label: string; options: [string, string][]; values: string[]; onToggle: (v: string) => void; derived?: string[] }) {
+function Pick({ label, options, values, onToggle, derived, materialClass }: { label: string; options: [string, string][]; values: string[]; onToggle: (v: string) => void; derived?: string[]; materialClass?: string }) {
+  const hints = options.map(([key, name]) => ({ key, name, hint: materialClass ? specMaterialHint(key, materialClass) : null })).filter((x) => x.hint);
+  const hintId = React.useId();
   return (
     <div className="pickset" role="group" aria-label={label}>
       <span className="lab">{label}</span>
       {options.map(([k, name]) => {
         const auto = !values.includes(k) && !!derived?.includes(k);
         const on = values.includes(k) || auto;
+        const hint = hints.find((h) => h.key === k)?.hint;
         return (
-          <button key={k} type="button" aria-pressed={on} onClick={() => onToggle(k)} title={auto ? "From the declared finish or heat treatment" : undefined}>
+          <button key={k} type="button" aria-pressed={on} onClick={() => onToggle(k)} aria-describedby={hints.some((h) => h.key === k) ? hintId : undefined} title={auto ? "From the declared finish or heat treatment" : undefined}>
             {name}
             {auto ? <span className="from">from the specs</span> : null}
+            {hint ? <span className="from"> {hint}</span> : null}
           </button>
         );
       })}
+      {hints.length ? <p className="spec-hint" id={hintId}>Material notes refer to the selected material class. You can keep these choices for a material change; re-check after saving to see which routes meet them.</p> : null}
     </div>
   );
 }
 
-export function SpecsSection() {
+export function SpecsSection({ materialClass }: { materialClass: string }) {
   const p = usePart();
   const { unit } = useUnits();
   const key = p.data.key;
@@ -66,7 +72,13 @@ export function SpecsSection() {
   const [draft, setDraft] = React.useState<SpecsDraft>(storedDraft);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState<string | null>(null);
-  React.useEffect(() => setDraft(storedDraft), [storedDraft]);
+  const previousStored = React.useRef(storedDraft);
+  React.useEffect(() => {
+    // Saving conditions must not reset unsaved finish, inspection or tolerance edits.
+    const previous = previousStored.current;
+    setDraft((current) => reconcileSavedDraft(current, previous, storedDraft));
+    previousStored.current = storedDraft;
+  }, [storedDraft]);
   const parsed = specsFromDraft(draft);
   const dirty = !sameSpecs(parsed.specs, stored) || (!!draft.ra.trim() && !!parsed.errors.length);
   const clearing = dirty && !hasSpecs(parsed.specs) && hasSpecs(stored);
@@ -76,7 +88,6 @@ export function SpecsSection() {
   const set = (patch: Partial<SpecsDraft>) => setDraft((d) => ({ ...d, ...patch }));
   // it-15/it-16: a viewer reads the specs; the controls are off and one line says why, never a Save that's refused.
   const ro = useReadOnly("change a part's specs");
-  const roCheck = useReadOnly("re-check parts");
 
   const save = async () => {
     if (!key || parsed.errors.length || !dirty) return;
@@ -88,6 +99,9 @@ export function SpecsSection() {
       setErr(res.error);
       return;
     }
+    const savedDraft = draftFrom(res.context ? normalizeSpecs(res.context.part_specs) : parsed.specs);
+    previousStored.current = savedDraft;
+    setDraft((current) => reconcileSavedDraft(current, storedDraft, savedDraft, draft));
     p.patchData({ context: res.context });
     const marked = res.markedStale ? ` · ${res.markedStale === 1 ? "1 saved record" : `${res.markedStale} saved records`} marked out of date` : "";
     p.toast({ text: (parsed.specs ? "Specs saved with this part" : "Specs cleared from this part") + marked });
@@ -98,7 +112,6 @@ export function SpecsSection() {
   const added = costLines(est).filter((l) => l.key.startsWith("spec_"));
   const specDays = (est?.lead_time?.components as Record<string, number> | undefined)?.specs ?? null;
   const must = mustHold(stored);
-  const running = useStoredRecheck(key);
   // GD&T the engine read from the file itself (AP242 PMI). Absent on non-STEP
   // files and wherever that reading isn't available, so the block simply
   // doesn't render: never a guess standing in for a reading.
@@ -107,7 +120,7 @@ export function SpecsSection() {
   return (
     <>
       <div className="gh">
-        <span>Specs</span>
+        <span>Advanced specifications</span>
         <span>{hasSpecs(stored) ? "Saved with this part" : "Not set"}</span>
       </div>
       {pmi ? (
@@ -124,26 +137,10 @@ export function SpecsSection() {
           {pmi.note ? <span style={{ display: "block", width: "100%", fontSize: 12, color: "var(--ink3)" }}>{pmi.note}</span> : null}
         </div>
       ) : null}
-      {stale ? (
-        <div className="note" role="status" style={{ borderColor: "#E9C46A" }}>
-          <b>The prices on this page used {hasSpecs(p.data.cost?.specs?.declared) ? "the previous specs" : "no specs"}</b>
-          <span>Methods, prices and machine fit update when the part is checked again with the saved specs.</span>
-          <span>
-            {roCheck ? (
-              <ReadOnlyLine line={roCheck} style={{ margin: 0 }} />
-            ) : p.canRecheck ? (
-              <button className="btn sm ink" type="button" disabled={!!running} aria-live="polite" onClick={() => p.recheck()}>
-                {running ? recheckingLabel(running.seconds) : "Re-verify with saved specs"}
-              </button>
-            ) : (
-              <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>Drop the file on the part to re-verify it with the saved specs.</span>
-            )}
-          </span>
-          {running ? <span style={{ color: "var(--ink2)", fontSize: 12.5 }}>{running.worker ? "On ScaleCAD’s worker, which has more time" : "From the file kept with this part"} · no check used</span> : null}
-        </div>
-      ) : null}
       <fieldset disabled={!!ro} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-      <Pick label="Surface finish" options={FINISHES} values={draft.finishes} onToggle={(v) => set({ finishes: toggle(draft.finishes, v, "finishes") })} />
+      <details className="spec-group">
+        <summary>Surface finish and roughness</summary>
+      <Pick label="Surface finish" options={FINISHES} materialClass={materialClass} values={draft.finishes} onToggle={(v) => set({ finishes: toggle(draft.finishes, v, "finishes") })} />
       <div className="ra-row">
         <label className="field">
           Roughness, Ra
@@ -160,12 +157,21 @@ export function SpecsSection() {
       <p id="ra-hint" style={{ margin: "-4px 12px 6px", color: "var(--ink3)", fontSize: 12 }}>
         The roughest the part may be, on every surface. 1 µin = 0.0254 µm.
       </p>
-      <Pick label="Heat treatment" options={HEAT_TREATMENTS} values={draft.heat} onToggle={(v) => set({ heat: toggle(draft.heat, v) })} />
+      </details>
+      <details className="spec-group">
+        <summary>Heat treatment</summary>
+      <Pick label="Heat treatment" options={HEAT_TREATMENTS} materialClass={materialClass} values={draft.heat} onToggle={(v) => set({ heat: toggle(draft.heat, v) })} />
+      </details>
+      <details className="spec-group">
+        <summary>Inspection and supplier certifications</summary>
       <Pick label="Inspection beyond standard" options={INSPECTIONS} values={draft.inspection} onToggle={(v) => set({ inspection: toggle(draft.inspection, v) })} />
       <Pick label="Whoever makes it must hold" options={CERTIFICATIONS} values={draft.certs} onToggle={(v) => set({ certs: toggle(draft.certs, v) })} />
       {draft.certs.includes("nadcap") ? (
         <Pick label="NADCAP for" options={NADCAP_PROCESSES} values={draft.nadcap} derived={derived} onToggle={(v) => set({ nadcap: toggle(draft.nadcap, v) })} />
       ) : null}
+      </details>
+      <details className="spec-group">
+        <summary>General tolerance</summary>
       <div className="pickset" role="group" aria-label="General tolerance">
         <span className="lab">General tolerance, where the drawing gives none</span>
         <button type="button" aria-pressed={draft.tolKind === "none"} onClick={() => set({ tolKind: "none" })}>
@@ -198,6 +204,7 @@ export function SpecsSection() {
       {draft.tolKind !== "none" ? (
         <p style={{ margin: "-4px 12px 6px", color: "var(--ink3)", fontSize: 12 }}>Goes to the supplier with the specs. The price doesn&apos;t use it.</p>
       ) : null}
+      </details>
       {parsed.errors.length && (draft.ra.trim() || draft.certs.includes("nadcap") || draft.tolKind === "pm") ? (
         <p role="alert" style={{ margin: "0 12px 6px", color: "var(--bad)", fontSize: 12.5 }}>
           {parsed.errors.join(" ")}

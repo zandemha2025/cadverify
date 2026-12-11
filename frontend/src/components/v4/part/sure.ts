@@ -57,7 +57,7 @@ function shapeItem(i: SureInput): SureItem | null {
   if (!dims) return null;
   const faces = g?.faces ?? i.cost?.geometry.face_count ?? null;
   const tight = g?.is_watertight ?? i.cost?.geometry.watertight ?? null;
-  return { kind: "file", k: "Shape", v: [`measured from your file: ${dims}`, faces != null ? `${faces.toLocaleString("en-US")} faces` : null, tight == null ? null : tight ? "closed solid" : "not a closed solid"].filter(Boolean).join(", ") };
+  return { kind: "file", k: "Shape", v: [`measured from your file: ${dims}`, faces != null ? `${faces.toLocaleString("en-US")} mesh triangles` : null, tight == null ? null : tight ? "closed solid" : "not a closed solid"].filter(Boolean).join(", ") };
 }
 
 function materialItem(i: SureInput): SureItem {
@@ -95,7 +95,7 @@ function costItems(i: SureInput): { items: SureItem[]; line: string | null; typi
   for (const d of e.drivers) n[srcOf(d.provenance).kind] += 1;
   const total = e.drivers.length;
   if (total) {
-    items.push({ kind: "file", k: "From your file", v: n.file ? `${plural(n.file, "cost input")} (volume, size, faces)` : "no cost input marked as measured" });
+    items.push({ kind: "file", k: "From your file", v: n.file ? `${plural(n.file, "cost input")} (volume, size, mesh triangles)` : "no cost input marked as measured" });
     items.push({ kind: "yours", k: "From your shop or you", v: n.yours ? `${plural(n.yours, "cost input")} (your rates or machines)` : "none yet" });
     items.push({ kind: "typ", k: "Typical defaults", v: plural(n.typ, "cost input") });
   }

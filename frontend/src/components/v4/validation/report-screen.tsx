@@ -87,7 +87,7 @@ export function ReportScreen({ run }: { run: string | null }) {
       <div className="val-bar val-noprint">
         <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <Link className="btn sm" href={back}>
-            {run ? "Back to the run" : "Back to Make or buy"}
+            {run ? "Back to the run" : "Back to Machine fit"}
           </Link>
           {run ? (
             <Link className="btn sm ghost" href={reportHref(null)}>

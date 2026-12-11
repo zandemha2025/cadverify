@@ -26,9 +26,10 @@ import { ToolingSheet } from "./tooling-sheet";
 import { fetchBucket, fetchMachines, fetchRollup, type Rollup } from "./many-api";
 import { bucketDef, cheaperToBuy, cheaperToBuyText, costLabel, countOf, isStale, orderedBuckets, reasonOf, wallTooThin, type Machine, type MakeRow } from "./makeability";
 import { listBatches } from "@/lib/api/batch";
+import { NEW_RUN_HREF } from "./catalog-routes";
 
 export const TRIAGE_GATE = {
-  title: "Make or buy",
+  title: "Machine fit",
   slot: "Your whole catalog",
   tab: 1,
   features: [
@@ -40,7 +41,7 @@ export const TRIAGE_GATE = {
 };
 
 export function TriageScreen() {
-  // Make or buy is the catalog run's result: open to pilot and to work-email
+  // Machine fit is open to pilot and to work-email
   // accounts on their free run; personal email keeps single checks.
   const catalog = useCatalogAccess();
   const [refused, setRefused] = React.useState(false);
@@ -53,6 +54,7 @@ export function TriageScreen() {
   const [cap, setCap] = React.useState<Ranking | null>(null);
   const [capErr, setCapErr] = React.useState<string | null>(null);
   const [machines, setMachines] = React.useState<Machine[] | null>(null);
+  const [machinesErr, setMachinesErr] = React.useState<string | null>(null);
   const [bucket, setBucket] = React.useState<string | null>(null);
   const [rows, setRows] = React.useState<MakeRow[] | null>(null);
   const [cursor, setCursor] = React.useState<string | null>(null);
@@ -91,7 +93,7 @@ export function TriageScreen() {
       setRoll(await fetchRollup());
     } catch (e) {
       if (isPaidAccessError(e)) gate();
-      setRollErr(errorText(e, "Make or buy didn’t load."));
+      setRollErr(errorText(e, "Machine fit didn’t load."));
     }
   }, [gate]);
 
@@ -101,6 +103,16 @@ export function TriageScreen() {
       (r) => setCap(r as unknown as Ranking),
       (e) => setCapErr(errorText(e, "Capability changes didn’t load.")),
     );
+  }, []);
+
+  const loadMachines = React.useCallback(async () => {
+    setMachinesErr(null);
+    try {
+      setMachines(await fetchMachines());
+    } catch (e) {
+      setMachines(null);
+      setMachinesErr(errorText(e, "Your machines didn’t load."));
+    }
   }, []);
 
   const loadDeclared = React.useCallback(() => {
@@ -118,8 +130,8 @@ export function TriageScreen() {
     void loadRoll();
     loadCap();
     loadDeclared();
-    fetchMachines().then(setMachines, () => setMachines([]));
-  }, [loadRoll, loadCap, loadDeclared]);
+    void loadMachines();
+  }, [loadRoll, loadCap, loadDeclared, loadMachines]);
 
   const summary = (roll?.summary ?? {}) as Record<string, unknown>;
   const keys = roll ? orderedBuckets(roll.buckets, summary) : [];
@@ -233,9 +245,9 @@ export function TriageScreen() {
   const importLabel = importing ? "Importing…" : "Import BOM CSV";
 
   return (
-    <ManyWorld label="Make or buy">
+    <ManyWorld label="Machine fit">
       <div className="pagehead">
-        <h1 className="ptitle">Make or buy</h1>
+        <h1 className="ptitle">Machine fit</h1>
         <p className="pmeta" style={{ marginTop: 6 }}>
           {roll ? (
             <>
@@ -300,20 +312,20 @@ export function TriageScreen() {
             {" "}
             {lastRun ? (
               <>
-                Whether to make or buy, by cost and against what you pay, is on the run:{" "}
+                Compare make-or-buy costs against what you pay:{" "}
                 <Link className="lk" href={R.batch(lastRun.id)}>
                   {lastRun.name}
                 </Link>
                 .
               </>
             ) : (
-              "Whether to make or buy, by cost, is on a catalog run’s page."
+              <>For a make-or-buy cost comparison, <Link className="lk" href={NEW_RUN_HREF}>start a catalog run</Link>.</>
             )}
           </p>
         {rollErr && !roll ? (
           <Panel>
             <Empty
-              title="Make or buy didn’t load"
+              title="Machine fit didn’t load"
               actions={
                 <button className="btn sm" type="button" onClick={() => void loadRoll()}>
                   Try again
@@ -571,7 +583,17 @@ export function TriageScreen() {
           }}
         />
       ) : (
-        <CapabilitySheet data={cap} err={capErr} onRetry={loadCap} machines={machines} />
+        <CapabilitySheet
+          data={cap}
+          err={capErr ?? machinesErr ?? rollErr}
+          onRetry={() => {
+            if (capErr) loadCap();
+            if (machinesErr) void loadMachines();
+            if (rollErr) void loadRoll();
+          }}
+          machines={machines}
+          evaluatedParts={roll ? Math.max(0, total - countOf(summary, "unknown") - countOf(summary, "geometry_invalid")) : null}
+        />
       )}
       {toastNode}
     </ManyWorld>

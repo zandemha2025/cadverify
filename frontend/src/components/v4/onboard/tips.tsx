@@ -147,7 +147,7 @@ export function Tips({
       title: "Drag to turn it",
       text: (
         <>
-          Or select the part and use <kbd>←</kbd> <kbd>→</kbd>.{faces ? ` It’s drawn from your file’s real shell, ${faces.toLocaleString("en-US")} faces.` : " It’s drawn from your file."}
+          Or select the part and use <kbd>←</kbd> <kbd>→</kbd>.{faces ? ` It’s drawn from your file’s real shell, ${faces.toLocaleString("en-US")} mesh triangles.` : " It’s drawn from your file."}
         </>
       ),
       live: `Tip ${num.n} of ${num.of}: drag to turn it.`,
@@ -166,7 +166,7 @@ export function Tips({
     body = {
       id: "nb-tip2",
       title: "Problems are lit on the part",
-      text: `${kind ? `${KIND_WORD[kind]} marks ` : ""}${what}${n ? ` on ${n.toLocaleString("en-US")} faces` : ""}${sel ? `, for ${sel.name.toLowerCase()}` : ""}. Pick another way on the right to light its problems.`,
+      text: `${kind ? `${KIND_WORD[kind]} marks ` : ""}${what}${n ? ` on ${n.toLocaleString("en-US")} mesh triangles` : ""}${sel ? `, for ${sel.name.toLowerCase()}` : ""}. Pick another way on the right to light its problems.`,
       live: `Tip ${num.n} of ${num.of}: problems are lit on the part.`,
     };
     // At the pin; without one on screen, at the part itself (its faces are lit).

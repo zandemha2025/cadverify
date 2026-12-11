@@ -62,7 +62,7 @@ test("file kinds and units", () => {
   assert.equal(fileKind("x.stp"), "STEP");
   assert.equal(fileKind("x.igs"), "IGES");
   assert.equal(fileSub({ name: "b.stl", size: 1536 }, null), "STL · 2 KB");
-  assert.equal(fileSub({ name: "b.stl", size: 1536 }, 33992), "STL · 33,992 faces");
+  assert.equal(fileSub({ name: "b.stl", size: 1536 }, 33992), "STL · 33,992 mesh triangles");
   assert.equal(fileSub({ name: "a.step", size: 3 * 1024 * 1024 }, null), "STEP · 3.0 MB");
 });
 

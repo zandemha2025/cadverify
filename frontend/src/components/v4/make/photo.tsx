@@ -249,7 +249,7 @@ export function PhotoScreen() {
             <div className="ph">
               <h2 id="mk-mesh">Reconstructed mesh</h2>
               <span>
-                {levelWord(vm.confidenceLevel)} confidence · {vm.faceCount.toLocaleString("en-US")} faces
+                {levelWord(vm.confidenceLevel)} confidence · {vm.faceCount.toLocaleString("en-US")} mesh triangles
               </span>
             </div>
             <div style={{ padding: "0 12px 12px" }}>
@@ -423,7 +423,7 @@ export function PhotoScreen() {
             <div className="prog4">
               <b>Reconstruction result</b>
               <span>
-                {levelWord(vm.confidenceLevel)} confidence ({Math.round(vm.confidencePercent)}%) · {vm.faceCount.toLocaleString("en-US")} faces
+                {levelWord(vm.confidenceLevel)} confidence ({Math.round(vm.confidencePercent)}%) · {vm.faceCount.toLocaleString("en-US")} mesh triangles
               </span>
               {partial ? <span style={{ color: "var(--warn)" }}>Completed with limited output. Review the mesh before using its analysis.</span> : null}
               {err ? (

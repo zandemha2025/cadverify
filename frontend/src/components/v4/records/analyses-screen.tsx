@@ -198,7 +198,7 @@ export function AnalysesScreen() {
                         <span style={{ minWidth: 0 }}>
                           <b>{r.filename}</b>
                           <small>
-                            {num(r.face_count)} faces · best fit: {r.best_process ? wayLower(r.best_process) : "none"}
+                            {num(r.face_count)} mesh triangles · best fit: {r.best_process ? wayLower(r.best_process) : "none"}
                           </small>
                         </span>
                         <span className="dur">

@@ -159,7 +159,7 @@ test("outcome locks mirror the server: in-house needs your route, outside needs 
   const f = outcomeLocks(r, forging, 10, false);
   assert.match(f.outside ?? "", /can't make the part as drawn/);
   assert.equal(f.redesign, null);
-  assert.equal(f.acquire, null);
+  assert.match(f.acquire ?? "", /needs redesign first/);
   const die = { ...forging, process: "die_casting", est: r.estimates.find((e) => e.process === "die_casting")! };
   const { supplier: keepDie, ...onDie } = outcomeLocks(r, die, 10, false);
   assert.ok(Object.values(onDie).every((v) => v && /rule out/.test(v)));
@@ -169,6 +169,23 @@ test("outcome locks mirror the server: in-house needs your route, outside needs 
   assert.equal(keepDie, null);
   assert.equal(keepNone, null);
   assert.match(outcomeLocks(r, null, null, false).supplier ?? "", /No priced quantity/);
+});
+
+test("acquisition uses the selected route's readiness, not another tooling candidate", () => {
+  const r = report();
+  const route = routeOptions(r, 10)[1];
+  assert.equal(outcomeLocks(r, route, 10, false).acquire, null, "a passing non-tooling route stays available even when forging needs redesign");
+  const tooling = { ...r, decision: { ...r.decision!, tooling_process: route.process, tooling_dfm_ready: false } };
+  assert.match(outcomeLocks(tooling, route, 10, false).acquire ?? "", /not been confirmed ready/);
+  tooling.decision.tooling_dfm_ready = true;
+  assert.equal(outcomeLocks(tooling, route, 10, false).acquire, null);
+  const excluded = { ...route, est: { ...route.est!, spec_excluded: true } };
+  const locks = outcomeLocks(r, excluded, 10, false);
+  assert.match(locks.acquire ?? "", /specs rule out/);
+  assert.match(locks.inhouse ?? "", /specs rule out/);
+  assert.match(locks.outside ?? "", /specs rule out/);
+  assert.equal(locks.redesign, null, "Redesign remains available to resolve the specification conflict");
+  assert.equal(locks.supplier, null, "buying from the current supplier names no computed route");
 });
 
 test("cost inputs keep only dollar drivers and say where each came from", () => {

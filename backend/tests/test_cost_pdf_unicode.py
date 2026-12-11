@@ -6,6 +6,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -21,6 +22,7 @@ SPECIAL_NOTE = (
 def _decision():
     return SimpleNamespace(
         ulid="01TESTCOSTPDFUNICODE0000000",
+        org_id="org-local-pdf-test",
         filename="unicode.step",
         file_type="step",
         label=None,
@@ -39,6 +41,58 @@ def _decision():
         stale_at=None,
         stale_reason=None,
     )
+
+
+def test_cost_pdf_names_signer_and_labels_mesh_geometry_without_exposing_them_to_supplier():
+    decision = _decision()
+    decision.result_json = {"geometry": {"face_count": 185308}}
+    signer = "Dana <QA> & Review"
+
+    html = render_cost_html(decision, signed_by=signer)
+    assert "Signed by:</strong> Dana &lt;QA&gt; &amp; Review" in html
+    assert "User 42" not in html
+    assert "<th>Mesh triangles</th>" in html
+    assert '<td class="num">185,308</td>' in html
+
+    supplier = render_cost_html(decision, outbound={}, signed_by=signer)
+    assert "Signed by:" not in supplier
+    assert "Dana" not in supplier
+    assert "QA edit" not in supplier
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("people,expected", [([(42, "Dana Reviewer", "qa@example.com")], "Dana Reviewer"), ([], "Deleted account")])
+async def test_owned_pdf_resolves_signer_before_rendering(monkeypatch, people, expected):
+    from src.services import cost_pdf_service as service, length_units, rate_card_basis
+
+    decision = _decision()
+    record = MagicMock()
+    record.scalar_one_or_none.return_value = decision
+    names = MagicMock()
+    names.all.return_value = people
+    session = AsyncMock()
+    session.execute.side_effect = [record, names]
+    monkeypatch.setattr(rate_card_basis, "basis_for", AsyncMock(return_value={}))
+    monkeypatch.setattr(length_units, "length_unit_for", AsyncMock(return_value="mm"))
+    render = AsyncMock(return_value=b"%PDF-test")
+    monkeypatch.setattr(service, "cached_cost_pdf", render)
+
+    assert await service.get_or_generate_cost_pdf(decision.ulid, 42, session) == (b"%PDF-test", decision.filename)
+    assert render.await_args.kwargs["signed_by"] == expected
+
+
+def test_cost_pdf_has_accessibility_tags(tmp_path):
+    pdfinfo = shutil.which("pdfinfo")
+    if not pdfinfo:
+        pytest.skip("pdfinfo is required for PDF accessibility-tag regression coverage")
+
+    decision = _decision()
+    pdf_path = tmp_path / "tagged-cost.pdf"
+    pdf_path.write_bytes(_render_cost_pdf_sync(decision, render_cost_html(decision, signed_by="Dana Reviewer")))
+    info = subprocess.run([pdfinfo, str(pdf_path)], check=True, capture_output=True, text=True).stdout
+    assert any(line.split(":", 1)[-1].strip() == "yes" for line in info.splitlines() if line.startswith("Tagged:"))
+    structure = subprocess.run([pdfinfo, "-struct", str(pdf_path)], check=True, capture_output=True, text=True).stdout
+    assert "H1" in structure and "Table" in structure
 
 
 def test_cost_pdf_keeps_special_note_symbols_inline(tmp_path):
@@ -93,6 +147,33 @@ def test_cost_pdf_explains_asymptotic_split_and_repeats_table_headers(tmp_path):
     line_item_pages = [p for p in pages if "2.83" in p]
     assert len(line_item_pages) >= 2
     assert all("Σ unit" in p for p in line_item_pages), "repeat line-item headings too"
+
+
+def test_cost_pdf_keeps_table_row_together_at_page_boundary(tmp_path):
+    pdftotext = shutil.which("pdftotext")
+    if not pdftotext:
+        pytest.skip("pdftotext is required for PDF row-pagination regression coverage")
+
+    decision = _decision()
+    decision.result_json = {"estimates": [{
+        "process": "mjf", "material": "ROWSTART " + "nylon powder resin " * 20 + "ROWEND", "quantity": 50,
+        "unit_cost_usd": 3.8, "fixed_cost_usd": 0, "variable_cost_usd": 3.48,
+        "line_items": {"material": 0.01, "machine": 0.61, "labor": 2.83, "setup": 0.35},
+    }] * 8}
+    pdf_path = tmp_path / "whole-rows.pdf"
+    pdf_path.write_bytes(_render_cost_pdf_sync(decision, render_cost_html(decision)))
+    pages = subprocess.run(
+        [pdftotext, "-layout", str(pdf_path), "-"],
+        check=True, capture_output=True, text=True,
+    ).stdout.split("\f")
+
+    # A multiline material and its numeric cost must stay on the same page.
+    # Stop before provenance, which names the material without pricing it.
+    assert len(pages) > 3
+    table_text = "\f".join(pages).split("Per-Process Estimates (should-cost, USD)", 1)[1]
+    table_pages = table_text.split("Cost Drivers & Provenance", 1)[0].split("\f")
+    assert sum(p.count("ROWSTART") for p in table_pages) == 16  # Two matrices.
+    assert all(p.count("ROWSTART") == p.count("ROWEND") == p.count("$3.80") for p in table_pages), "keep each table row on one page"
 
 
 def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path):
