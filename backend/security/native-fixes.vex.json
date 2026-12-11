@@ -2,7 +2,7 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/zandemha2025/cadverify/blob/main/backend/security/native-fixes.vex.json",
   "author": "ScaleCad",
-  "timestamp": "2026-12-11T21:26:00Z",
+  "timestamp": "2026-12-11T21:37:00Z",
   "version": 7,
   "statements": [
     {
@@ -11,7 +11,7 @@
       },
       "products": [
         {
-          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify1"
+          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify2"
         }
       ],
       "status": "fixed",
@@ -23,7 +23,7 @@
       },
       "products": [
         {
-          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify1"
+          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify2"
         }
       ],
       "status": "fixed",
@@ -77,11 +77,11 @@
       },
       "products": [
         {
-          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify1"
+          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify2"
         }
       ],
       "status": "fixed",
-      "status_notes": "expat DoS via improper memory tracking (CVE-2026-113351) is fixed upstream in the release line shipped as Debian sid source 2.10.0-1; trixie remains vulnerable (Debian marks it <no-dsa>, minor issue), so the native-security stage builds expat from Debian source 2.11.0-2 with the +cadverify1 local revision. The image build's installed-library regression checks still exercise libexpat.so.1. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-113351."
+      "status_notes": "expat DoS via improper memory tracking (CVE-2026-113351) is fixed upstream in the release line shipped as Debian sid source 2.10.0-1; trixie remains vulnerable (Debian marks it <no-dsa>, minor issue), so the native-security stage builds expat from Debian source 2.11.0-2 with the +cadverify2 local revision. The image build's installed-library regression checks still exercise libexpat.so.1. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-113351."
     },
     {
       "vulnerability": {
@@ -102,11 +102,11 @@
       },
       "products": [
         {
-          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify1"
+          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify2"
         }
       ],
       "status": "fixed",
-      "status_notes": "expat DoS via delayed entity expansion is fixed upstream in expat 2.10.0 (libexpat PR #1433), and included in Debian source 2.11.0-2, which the native-security stage rebuilds with the +cadverify1 local revision. Trivy's Debian data marks trixie (2.9.0-1~deb13u1) vulnerable and does not recognize the locally revised build as the fixed source. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-115506."
+      "status_notes": "expat DoS via delayed entity expansion is fixed upstream in expat 2.10.0 (libexpat PR #1433), and included in Debian source 2.11.0-2, which the native-security stage rebuilds with the +cadverify2 local revision. Trivy's Debian data marks trixie (2.9.0-1~deb13u1) vulnerable and does not recognize the locally revised build as the fixed source. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-115506."
     },
     {
       "vulnerability": {
@@ -120,6 +120,18 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
       "status_notes": "Heap buffer overflow in sqlite3changeset_apply(), the session extension (replication changesets). libsqlite3-0 ships only as a python:3.12-slim base dependency (the _sqlite3 stdlib module); the application uses PostgreSQL exclusively and never opens a session, builds a changeset or calls changeset_apply, so the vulnerable code path never executes. Debian tracks this as a minor issue with no DSA for trixie (fixed only in sid 3.54.1-2); like the CVE-2026-119374 statement, version-less so it applies to whatever unfixed trixie build the base carries. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-119379."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-137992"
+      },
+      "products": [
+        {
+          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify2"
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "The native package build applies the upstream libexpat fix accaab524822d6191bc2ddbeeb7f01e0a56c37fc with a pinned SHA-256 digest and zero patch fuzz. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-137992."
     }
   ]
 }

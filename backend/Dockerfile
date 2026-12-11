@@ -50,6 +50,8 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.s
     && apt-get install -y --no-install-recommends build-essential dpkg-dev fakeroot \
     && apt-get build-dep -y --no-install-recommends \
        expat=2.11.0-2 libx11=2:1.8.12-1 libxrender=1:0.9.12-1
+ADD --checksum=sha256:55350bc82eeb09b0626bda68f590ebdeafc271b064b947e7cbd40e4924df2351 \
+    https://github.com/libexpat/libexpat/commit/accaab524822d6191bc2ddbeeb7f01e0a56c37fc.patch /patches/expat.patch
 ADD --checksum=sha256:dd9ecf20d2ca40c7ec3d8cdf3727c729f9fae3b6cc010e9436f152ae7cd6da31 \
     https://gitlab.freedesktop.org/xorg/lib/libx11/-/merge_requests/309.patch /patches/x11.patch
 ADD --checksum=sha256:565e816e88ca223cebc6f833cfcfa63d20aaa22c8293d878bdd059910c4a66fc \
@@ -117,6 +119,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # not_affected statement in security/native-fixes.vex.json, because FTS5 never
 # executes in this image.
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    libc6 \
+    libc-bin \
+    libzstd1 \
     openssl \
     libssl3t64 \
     perl-base \
@@ -135,6 +140,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libbrotli1 \
     apt \
     zlib1g \
+    && for package in libc6 libc-bin; do \
+         dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.41-12+deb13u6' || exit 1; \
+       done \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1' \
     && for package in openssl libssl3t64 openssl-provider-legacy; do \
          dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.7-1~deb13u3' || exit 1; \
        done \
