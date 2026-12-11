@@ -2,24 +2,26 @@
 # Actual upstream remediation, not a vulnerability waiver. See native-fixes.vex.json.
 set -eu
 mkdir -p /patched
-for spec in expat=2.10.0-1 libx11=2:1.8.12-1 libxrender=1:0.9.12-1; do
+for spec in expat=2.11.0-2 libx11=2:1.8.12-1 libxrender=1:0.9.12-1; do
     name=${spec%%=*}
     version=${spec#*=}
     mkdir -p "/build/$name"
     cd "/build/$name"
     apt-get source "$spec"
     cd "$name-"*/
+    revision=1
     case "$name" in
+        expat) patch --fuzz=0 -p1 < /patches/expat.patch; revision=2 ;;
         libx11) patch --fuzz=0 -p1 < /patches/x11.patch ;;
         libxrender) patch --fuzz=0 -p1 < /patches/xrender.patch ;;
     esac
     # The local revision identifies exactly these patched binaries in the SBOM.
-    python - "$name" "$version" <<'PY'
+    python - "$name" "${version}+cadverify${revision}" <<'PY'
 import pathlib
 import sys
 name, version = sys.argv[1:]
 p = pathlib.Path('debian/changelog')
-p.write_text(f'''{name} ({version}+cadverify1) unstable; urgency=high
+p.write_text(f'''{name} ({version}) unstable; urgency=high
 
   * Rebuild with upstream fixes for the CadVerify production image.
 

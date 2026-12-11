@@ -346,7 +346,7 @@ function RepairAfter({ run, mesh, problem, shell, flash }: { run: Extract<Repair
   const rows: Row[] = [
     ["Closed solid", before?.geometry.is_watertight ? "yes" : "no", after?.geometry.is_watertight ? "yes" : "no", after?.geometry.is_watertight ? "ok" : "bad"],
     ...(d.openings ? [["Open edges", d.openings.open_edges.toLocaleString("en-US"), "0", "ok"] as Row] : []),
-    ["Faces", d.original_faces?.toLocaleString("en-US") ?? "—", d.repaired_faces?.toLocaleString("en-US") ?? "—", ""],
+    ["Mesh triangles", d.original_faces?.toLocaleString("en-US") ?? "—", d.repaired_faces?.toLocaleString("en-US") ?? "—", ""],
     ["Volume", d.original_volume_mm3 != null ? `${Math.round(d.original_volume_mm3).toLocaleString("en-US")} mm³` : "unknown", d.repaired_volume_mm3 != null ? `${Math.round(d.repaired_volume_mm3).toLocaleString("en-US")} mm³${pct != null ? ` · ${signedPct(pct)}` : ""}` : "—", changedShape ? "warn" : ""],
     ["Verdict", v?.original_verdict ?? "—", v?.repaired_verdict ?? "—", v?.repaired_verdict === "fail" ? "bad" : "ok"],
     ["Processes that can make it", `${canMake(mBefore.map((m) => ({ ...m, verdict: before?.geometry.is_watertight === false ? "bad" : m.verdict })))} of ${total}`, `${canMake(mAfter)} of ${total}`, "ok"],
@@ -416,8 +416,8 @@ function RepairAfter({ run, mesh, problem, shell, flash }: { run: Extract<Repair
       ];
   const body = (
     <Pair
-      a={{ title: "Before", right: "your file", url: mesh.url, kind: mesh.kind, highlight: pinFor(problem, "1", mesh.faceSpace === "analysis" && !!mesh.faceHash && mesh.faceHash === p.data.validation?.analysis_mesh_hash), tagHead: "Your file", tagText: [problem?.where, `${(d.original_faces ?? before?.geometry.faces ?? 0).toLocaleString("en-US")} faces`, d.original_volume_mm3 != null ? `${Math.round(d.original_volume_mm3).toLocaleString("en-US")} mm³ with its openings capped flat` : null].filter(Boolean).join(" · "), tagCls: "", aria: `Your file, ${problem?.where ?? "open shell"}. Drag, or use the arrow keys, to turn both.` }}
-      b={{ title: "After", right: "repaired copy", url: run.url || null, kind: "stl", highlight: null, tagHead: "Repaired copy", tagText: [after?.geometry.is_watertight ? "Closed" : "Still open", `${(d.repaired_faces ?? 0).toLocaleString("en-US")} faces`, d.repaired_volume_mm3 != null ? `${Math.round(d.repaired_volume_mm3).toLocaleString("en-US")} mm³${pct != null ? `, ${signedPct(pct)}` : ""}` : null].filter(Boolean).join(" · "), tagCls: changedShape ? "warn" : "ok", aria: "The repaired copy. Drag, or use the arrow keys, to turn both." }}
+      a={{ title: "Before", right: "your file", url: mesh.url, kind: mesh.kind, highlight: pinFor(problem, "1", mesh.faceSpace === "analysis" && !!mesh.faceHash && mesh.faceHash === p.data.validation?.analysis_mesh_hash), tagHead: "Your file", tagText: [problem?.where, `${(d.original_faces ?? before?.geometry.faces ?? 0).toLocaleString("en-US")} mesh triangles`, d.original_volume_mm3 != null ? `${Math.round(d.original_volume_mm3).toLocaleString("en-US")} mm³ with its openings capped flat` : null].filter(Boolean).join(" · "), tagCls: "", aria: `Your file, ${problem?.where ?? "open shell"}. Drag, or use the arrow keys, to turn both.` }}
+      b={{ title: "After", right: "repaired copy", url: run.url || null, kind: "stl", highlight: null, tagHead: "Repaired copy", tagText: [after?.geometry.is_watertight ? "Closed" : "Still open", `${(d.repaired_faces ?? 0).toLocaleString("en-US")} mesh triangles`, d.repaired_volume_mm3 != null ? `${Math.round(d.repaired_volume_mm3).toLocaleString("en-US")} mm³${pct != null ? `, ${signedPct(pct)}` : ""}` : null].filter(Boolean).join(" · "), tagCls: changedShape ? "warn" : "ok", aria: "The repaired copy. Drag, or use the arrow keys, to turn both." }}
     />
   );
   const sheet = (
@@ -695,7 +695,7 @@ function ServerAfter({ run, mesh, problem, shell }: { run: Extract<ServerRun, { 
   }
   const rows: Row[] = [
     ["Processes that can make it", `${r.original.methods_can_make.count} of ${r.original.methods_can_make.of}`, `${fixed.methods_can_make.count} of ${fixed.methods_can_make.of}`, fixed.methods_can_make.count > r.original.methods_can_make.count ? "ok" : fixed.methods_can_make.count < r.original.methods_can_make.count ? "bad" : ""],
-    ["Faces", r.original.faces?.toLocaleString("en-US") ?? "—", fixed.faces?.toLocaleString("en-US") ?? "—", ""],
+    ["Mesh triangles", r.original.faces?.toLocaleString("en-US") ?? "—", fixed.faces?.toLocaleString("en-US") ?? "—", ""],
     ["Volume", r.original.volume_mm3 != null ? `${Math.round(r.original.volume_mm3).toLocaleString("en-US")} mm³` : "—", fixed.volume_mm3 != null ? `${Math.round(fixed.volume_mm3).toLocaleString("en-US")} mm³${pct != null ? ` · ${sign(pct)}` : ""}` : "—", changed ? "warn" : ""],
     ["Verdict", r.verification?.original_verdict ?? "—", r.verification?.fixed_verdict ?? "—", ""],
     ...priceRows,
@@ -745,8 +745,8 @@ function ServerAfter({ run, mesh, problem, shell }: { run: Extract<ServerRun, { 
   };
   const body = (
     <Pair
-      a={{ title: "Before", right: "your file", url: mesh.url, kind: mesh.kind, highlight: pinFor(pB, "1", alignedB), tagHead: "Your file", tagText: [r.original.faces != null ? `${r.original.faces.toLocaleString("en-US")} faces` : null, r.original.volume_mm3 != null ? `${Math.round(r.original.volume_mm3).toLocaleString("en-US")} mm³` : null, pB?.where].filter(Boolean).join(" · "), tagCls: "", aria: "Your file. Drag, or use the arrow keys, to turn both." }}
-      b={{ title: "After", right: "fixed copy", url: after?.url ?? null, loading: after === null, kind: "glb", highlight: pA ? pinFor(pA, "1", !!after?.aligned) : null, tagHead: "Fixed copy", tagText: [fixed.faces != null ? `${fixed.faces.toLocaleString("en-US")} faces` : null, fixed.volume_mm3 != null ? `${Math.round(fixed.volume_mm3).toLocaleString("en-US")} mm³${pct != null ? `, ${sign(pct)}` : ""}` : null, o.chip.toLowerCase()].filter(Boolean).join(" · "), tagCls: r.outcome === "cleared" && !changed ? "ok" : "warn", aria: "The fixed copy. Drag, or use the arrow keys, to turn both." }}
+      a={{ title: "Before", right: "your file", url: mesh.url, kind: mesh.kind, highlight: pinFor(pB, "1", alignedB), tagHead: "Your file", tagText: [r.original.faces != null ? `${r.original.faces.toLocaleString("en-US")} mesh triangles` : null, r.original.volume_mm3 != null ? `${Math.round(r.original.volume_mm3).toLocaleString("en-US")} mm³` : null, pB?.where].filter(Boolean).join(" · "), tagCls: "", aria: "Your file. Drag, or use the arrow keys, to turn both." }}
+      b={{ title: "After", right: "fixed copy", url: after?.url ?? null, loading: after === null, kind: "glb", highlight: pA ? pinFor(pA, "1", !!after?.aligned) : null, tagHead: "Fixed copy", tagText: [fixed.faces != null ? `${fixed.faces.toLocaleString("en-US")} mesh triangles` : null, fixed.volume_mm3 != null ? `${Math.round(fixed.volume_mm3).toLocaleString("en-US")} mm³${pct != null ? `, ${sign(pct)}` : ""}` : null, o.chip.toLowerCase()].filter(Boolean).join(" · "), tagCls: r.outcome === "cleared" && !changed ? "ok" : "warn", aria: "The fixed copy. Drag, or use the arrow keys, to turn both." }}
     />
   );
   const sheet = (

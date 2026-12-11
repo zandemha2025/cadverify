@@ -202,13 +202,13 @@ function RepairBody({ P, file, close }: { P: Problem; file: File | null; close: 
         ? [
             { k: edges ? `Closing the ${edges} open edges` : "Closing the open shell", s: "joins faces that touch, then trimesh, then MeshFix", c: "now" },
             { k: "Checking the repaired copy", s: "the same processes as an upload", c: "wait" },
-            { k: "Comparing both shapes", s: "faces, volume and verdict", c: "wait" },
+            { k: "Comparing both shapes", s: "mesh triangles, volume and verdict", c: "wait" },
           ]
         : rr.s === "fixed"
           ? [
               { k: kind === "closed_changed" ? "Closed, with a change in shape" : "Closed", s: how, c: kind === "closed_changed" ? "bad" : "done" },
               { k: "Checked the repaired copy", s: `verdict ${rr.r.repair_verification?.repaired_verdict ?? "—"}, was ${rr.r.repair_verification?.original_verdict ?? "—"} · no check used`, c: "done" },
-              { k: rr.saved ? "Saved as a new part" : "Both shapes ready to compare", s: rr.saved ? `${rr.saved.filename}, linked to your file` : "faces, volume and verdict", c: "done" },
+              { k: rr.saved ? "Saved as a new part" : "Both shapes ready to compare", s: rr.saved ? `${rr.saved.filename}, linked to your file` : "mesh triangles, volume and verdict", c: "done" },
             ]
           : rr.s === "failed"
             ? [{ k: head?.title ?? "Not repaired", s: how, c: "bad" }]
@@ -353,7 +353,7 @@ function RepairBody({ P, file, close }: { P: Problem; file: File | null; close: 
           <span />
         </div>
         <div className="kv">
-          <span>Faces</span>
+          <span>Mesh triangles</span>
           <b className="num" style={big ? { color: "var(--bad)" } : undefined}>
             {faces != null ? `${faces.toLocaleString("en-US")} of ${REPAIR_MAX_FACES.toLocaleString("en-US")}` : `up to ${REPAIR_MAX_FACES.toLocaleString("en-US")}`}
             {kept ? ` · a large kept file: up to ${WORKER_REPAIR_MAX_FACES.toLocaleString("en-US")}, on ScaleCAD’s worker` : ""}

@@ -41,7 +41,7 @@ export async function generateMetadata({
       title: `${data.filename} - DFM Analysis`,
       openGraph: {
         title: `${data.filename} - DFM Analysis`,
-        description: `Verdict: ${data.verdict} | ${processCount} processes evaluated | ${data.face_count} faces`,
+        description: `Verdict: ${data.verdict} | ${processCount} processes evaluated | ${data.face_count} mesh triangles`,
         type: "article",
         siteName: "ScaleCAD",
       },

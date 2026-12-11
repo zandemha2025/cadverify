@@ -50,6 +50,7 @@ import { UnitSwitch } from "../units/unit-switch";
 import { dims as unitDims, volume as unitVolume } from "../units/units";
 import { useUnits } from "../units/use-units";
 import { busyView } from "./busy-state";
+import { decisionNote, savedDecisionNote, type DecisionNoteDraft } from "./decision-note";
 
 const PartViewer = dynamic(() => import("./viewer"), { ssr: false });
 
@@ -141,6 +142,7 @@ export function PartView({
   const [costPick, setCostPick] = React.useState<string | null>(null);
   const [machinePick, setMachinePick] = React.useState<string | null>(null);
   const [decidePick, setDecidePick] = React.useState<string | null>(null);
+  const [decisionDraft, setDecisionDraft] = React.useState<DecisionNoteDraft | null>(null);
   const [toastState, setToastState] = React.useState<Toast | null>(null);
   const [xray, setXray] = React.useState(false);
   const [hint, setHint] = React.useState(true);
@@ -598,6 +600,10 @@ export function PartView({
         {fixOn ? <FixStage has3d={has3d} part="key" /> : null}
 
         <aside className="sheet" aria-label="The answer">
+          {/* Switching questions about this part must not discard its unsaved requirements. */}
+          <div key={data.key ?? data.fileName} style={{ display: lens === "use" && !fixOn && !bodiesOn ? "contents" : "none" }}>
+            <UseSheet />
+          </div>
           {fixOn && fx.value.view?.kind === "problem" ? (
             <ProblemSheet />
           ) : fixOn && fx.value.view?.kind === "all" ? (
@@ -609,11 +615,15 @@ export function PartView({
           ) : lens === "cost" ? (
             <CostSheet />
           ) : lens === "use" ? (
-            <UseSheet />
+            null
           ) : lens === "shop" ? (
             <ShopSheet />
           ) : (
-            <DecideSheet />
+            <DecideSheet
+              note={decisionNote(decisionDraft, data.decisionId, data.decision?.disposition_note)}
+              onNoteChange={(text) => setDecisionDraft({ recordId: data.decisionId, text })}
+              onNoteSaved={(submitted) => setDecisionDraft((draft) => savedDecisionNote(draft, data.decisionId, submitted))}
+            />
           )}
           {fixOn || bodiesOn ? null : <AskDock />}
         </aside>

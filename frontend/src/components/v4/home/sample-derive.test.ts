@@ -33,7 +33,7 @@ test("sample summary reads the run", () => {
   ]);
   assert.deepEqual(s.firstIssue, { way: "Filament printing (FDM/FFF)", tone: "warn", chip: "Warning", text: "Aspect ratio 8.3 : 1 is over the 8 : 1 limit. Split it, brace it or reorient it." });
   assert.equal(s.cantText, "Turning: not a round part. Injection molding, Die casting: no draft on the straight walls.");
-  assert.deepEqual(s.measured, [["Size", "50 × 40 × 6 mm"], ["Volume", "5.95 cm³"], ["Faces", "20"], ["Watertight", "Yes"]]);
+  assert.deepEqual(s.measured, [["Size", "50 × 40 × 6 mm"], ["Volume", "5.95 cm³"], ["Mesh triangles", "20"], ["Watertight", "Yes"]]);
   assert.equal(s.ratesNote, "Costs use typical rates, not supplier quotes.");
   assert.equal(sampleBarLine(s), "sample-routing-bracket.stl · 2 of 5 can make it · saved to Records");
 });

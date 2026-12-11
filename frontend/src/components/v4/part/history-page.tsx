@@ -245,7 +245,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                     <span>Closed solid</span>
                     <b>{(g?.is_watertight ?? cg?.watertight) == null ? "—" : g?.is_watertight ?? cg?.watertight ? "✓ watertight" : "✗ not watertight"}</b>
                     <span>Measured</span>
-                    <b>from the file, {(g?.faces ?? cg?.face_count ?? 0).toLocaleString("en-US")} faces</b>
+                    <b>from the file, {(g?.faces ?? cg?.face_count ?? 0).toLocaleString("en-US")} mesh triangles</b>
                     <span>File</span>
                     <b>
                       {(latest?.file_type ?? row?.file_type ?? "").toUpperCase()} · {kept ? "kept with the record · " : ""}fingerprint <span className="mono">{partKey.slice(0, 8)}</span>

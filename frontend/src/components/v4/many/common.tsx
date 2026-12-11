@@ -127,7 +127,7 @@ export function PilotGate({
   slot: string;
   features: { title: string; text: string; tone: string }[];
   inputs: string[];
-  /** Which Many parts tab is current (0 Batches, 1 Make or buy, 2 Imports). */
+  /** Which Many parts tab is current (0 Batches, 1 Machine fit, 2 Imports). */
   tab?: number;
 }) {
   return (

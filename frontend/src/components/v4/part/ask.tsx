@@ -14,6 +14,7 @@ import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
 import {
   REFUSAL,
+  MATERIAL_GUIDANCE,
   driversAnswer,
   leadAnswer,
   methodAnswer,
@@ -88,12 +89,13 @@ export function AskDock() {
     e.preventDefault();
     const q = String(new FormData(e.currentTarget).get("q") ?? "").trim();
     if (!q) return;
-    // "How many setups on the lathe, and what are the step diameters?" gets those facts, not a verdict card.
-    if (machineQuestion(q) && facts) return setAns({ key: "typed", a: machineAnswer(facts) });
     const r = routeAsk(q, p.methods);
+    // Material changes need a re-check; dimensions and setups otherwise use this check's facts.
+    if (r.kind !== "materials" && machineQuestion(q) && facts) return setAns({ key: "typed", a: machineAnswer(facts) });
     const qq = r.kind === "routes" ? nearestComputed(p.qs, r.qty, p.q) : p.q;
     let a: Answer | null = null;
-    if (r.kind === "method") {
+    if (r.kind === "materials") a = MATERIAL_GUIDANCE;
+    else if (r.kind === "method") {
       const m = p.methods.find((x) => x.code === r.code);
       a = m ? methodAnswer(m, p.q, p.data.cost?.material_class ?? null) : null;
     } else if (r.kind === "lead") a = leadAnswer(p.methods, p.q);
@@ -133,6 +135,11 @@ export function AskDock() {
             </span>
           ))}
           {a ? <span style={{ fontSize: 13 }}>{inText(a.text, unit)}</span> : null}
+          {a?.action ? (
+            <span><button className="btn sm" type="button" onClick={() => { p.setLens(a.action === "materials" ? "use" : "make"); setAns(null); }}>
+              {a.action === "materials" ? "Choose material in Specs" : "Open Process"}
+            </button></span>
+          ) : null}
           {a?.link ? (
             <span>
               <Link className="btn sm" href={a.link.href}>

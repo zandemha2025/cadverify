@@ -142,7 +142,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             <small>{plural(ways.length, "process", "processes")} checked</small>
           </div>
           <div className="fig">
-            <span>Faces</span>
+            <span>Mesh triangles</span>
             <b className="num">{num(g?.faces ?? detail.face_count)}</b>
             <small>{g ? (g.is_watertight ? "Watertight" : "Not watertight") : "—"}</small>
           </div>
@@ -423,7 +423,7 @@ function BeforeAfter({ before, after }: { before: ValidationResult; after: Valid
   const rows: [string, string, string][] = [
     ["Verdict", verdict(before.overall_verdict), after ? verdict(after.overall_verdict) : "—"],
     ["Watertight", before.geometry.is_watertight ? "Yes" : "No", after ? (after.geometry.is_watertight ? "Yes" : "No") : "—"],
-    ["Faces", num(before.geometry.faces), after ? num(after.geometry.faces) : "—"],
+    ["Mesh triangles", num(before.geometry.faces), after ? num(after.geometry.faces) : "—"],
     ["Mesh issues", num(before.universal_issues.filter((i) => REPAIRABLE.has(i.code)).length), after ? num(after.universal_issues.filter((i) => REPAIRABLE.has(i.code)).length) : "—"],
     ["Processes that can make it", `${canMake(before)} of ${before.process_scores.length}`, after ? `${canMake(after)} of ${after.process_scores.length}` : "—"],
   ];

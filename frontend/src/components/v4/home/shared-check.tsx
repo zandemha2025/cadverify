@@ -24,7 +24,7 @@ export function SharedCheck({ data }: { data: SharedAnalysis }) {
   const facts = [
     sizeText(g.bounding_box_mm),
     g.volume_mm3 != null ? `${(Math.round((g.volume_mm3 / 1000) * 100) / 100).toLocaleString("en-US")} cm³` : "",
-    faces != null ? `${faces.toLocaleString("en-US")} faces` : "",
+    faces != null ? `${faces.toLocaleString("en-US")} mesh triangles` : "",
     g.is_watertight == null ? "" : g.is_watertight ? "watertight" : "not watertight",
   ]
     .filter(Boolean)

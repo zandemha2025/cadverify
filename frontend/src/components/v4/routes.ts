@@ -55,7 +55,7 @@ export type NavSection = "home" | "parts" | "many" | "make" | "shop" | "account"
 export const NAV: { key: NavSection; label: string; href: string; pilot?: boolean }[] = [
   { key: "home", label: "Home", href: R.home },
   { key: "parts", label: "Parts", href: R.parts },
-  { key: "many", label: "Make or buy", href: R.triage },
+  { key: "many", label: "Machine fit", href: R.triage },
   { key: "shop", label: "Your shop", href: R.shop },
   { key: "make", label: "Design tools", href: R.studio },
 ];
@@ -72,7 +72,7 @@ export const TABS: Record<Exclude<NavSection, "home">, { label: string; href: st
   ],
   many: [
     { label: "Batches", href: R.many },
-    { label: "Make or buy", href: R.triage },
+    { label: "Machine fit", href: R.triage },
     { label: "Imports", href: R.imports },
   ],
   make: [

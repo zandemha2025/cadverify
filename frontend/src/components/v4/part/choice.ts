@@ -8,7 +8,7 @@
  * under `node --test` (choice.test.ts). Every number is the engine's.
  */
 import type { CostDecisionGovernance, CostDecisionSummary, CostEstimate, CostOptionPair, CostOptionSide, CostPickBasis, CostReport } from "@/lib/api";
-import { days, methodName, money, qtyWord } from "./model.ts";
+import { days, methodName, money, qtyWord, type DecideOption } from "./model.ts";
 
 /** Within this share of the buy price (or a cent) making and buying are a tie: either way, no saving (backend decision.TIE_PCT). */
 export const TIE_PCT = 2;
@@ -47,8 +47,17 @@ export interface Choice {
 export function recordedChoice(gov: CostDecisionGovernance | null | undefined): Choice | null {
   const kind = gov?.user_disposition;
   const b = gov?.disposition_basis;
-  if ((kind !== "inhouse" && kind !== "outside") || !b?.process) return null;
+  if ((kind !== "inhouse" && kind !== "outside") || !b?.process || !b.material || !Number.isInteger(b.quantity) || b.quantity <= 0) return null;
   return { process: b.process, material: b.material, quantity: b.quantity, kind, at: gov?.disposition_updated_at ?? null };
+}
+
+/** A recorded outcome belongs to its exact route and quantity, never just its outcome label. */
+export function isRecordedOption(gov: CostDecisionGovernance | null | undefined, option: DecideOption | null, q: number): boolean {
+  const b = gov?.disposition_basis;
+  if (!option || option.kind !== gov?.user_disposition || !b || !Number.isInteger(b.quantity) || b.quantity <= 0 || b.quantity !== q) return false;
+  if (option.kind === "supplier") return b.supplier === true && (b.usd_each ?? null) === option.cost;
+  const r = option.route;
+  return !!r && !!b.process && !!b.material && !b.supplier && r.process === b.process && r.material === b.material && r.quantity === b.quantity;
 }
 
 /** The process the page follows at q: yours when you chose one, else ScaleCAD's pick. */

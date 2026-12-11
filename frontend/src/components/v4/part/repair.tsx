@@ -222,7 +222,7 @@ export function RepairView({ session, onPick, onBack }: { session: CheckSession;
             ‹ Parts
           </Link>
           <h1 title={session.file.name}>{session.file.name}</h1>
-          <span className="num">{[dims, "open shell", edges != null ? plural(edges, "open edge") : null, v ? `${v.geometry.faces.toLocaleString("en-US")} faces` : null].filter(Boolean).join(" · ")}</span>
+          <span className="num">{[dims, "open shell", edges != null ? plural(edges, "open edge") : null, v ? `${v.geometry.faces.toLocaleString("en-US")} mesh triangles` : null].filter(Boolean).join(" · ")}</span>
           <span>Nothing is priced from a shape that isn&apos;t closed</span>
         </div>
         {!fixed || !fixed.url ? (
@@ -325,7 +325,7 @@ export function RepairView({ session, onPick, onBack }: { session: CheckSession;
                 {[
                   ["Closed solid", "no", rv?.geometry.is_watertight ? "yes" : "—"],
                   ...(d?.openings ? [["Open edges", d.openings.open_edges.toLocaleString("en-US"), "0"]] : []),
-                  ["Faces", d?.original_faces?.toLocaleString("en-US") ?? "—", d?.repaired_faces?.toLocaleString("en-US") ?? "—"],
+                  ["Mesh triangles", d?.original_faces?.toLocaleString("en-US") ?? "—", d?.repaired_faces?.toLocaleString("en-US") ?? "—"],
                   ["Volume", d?.original_volume_mm3 != null ? `${mm3(d.original_volume_mm3)} capped` : "—", `${mm3(d?.repaired_volume_mm3)}${pct != null ? ` · ${signedPct(pct)}` : ""}`],
                   ["Verdict", fixed.r.repair_verification?.original_verdict ?? "—", fixed.r.repair_verification?.repaired_verdict ?? "—"],
                   ["Repair", "", [d?.welded_edges ? `welded ${d.welded_edges.toLocaleString("en-US")} edges` : null, d?.tier ? `mesh repair, ${d.tier}` : "mesh repair", d?.duration_ms != null ? `${(d.duration_ms / 1000).toFixed(1)} s` : null].filter(Boolean).join(" · ")],

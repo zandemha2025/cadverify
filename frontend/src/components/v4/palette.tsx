@@ -12,6 +12,7 @@ import { useAuth } from "@/components/ui/auth-provider";
 import { API_BASE } from "@/lib/api-base";
 import { R } from "./routes";
 import { cx } from "./ui";
+import { useFocusTrap } from "./moments/focus";
 import { findParts, findRecords, looksLikeQuestion, searchWords, type SearchPart } from "./palette-search";
 
 export { searchWords };
@@ -84,7 +85,7 @@ const GO: [string, string, string, string?, string[]?][] = [
   ["DFM checks", "Every manufacturability check, newest first", R.analyses, undefined, ["analyses"]],
   ["Programs", "Parts by program and yearly volume", R.programs, "G"],
   ["Machines and printers", "Your shop", R.shop, "M"],
-  ["Make or buy", "In-house, outside or invest, across parts", R.triage, "T", ["triage"]],
+  ["Machine fit", "Which parts fit your machines, across the catalog", R.triage, "T", ["triage", "make or buy"]],
   ["Rates and actual costs", "Rates in effect, logged jobs, changes to review", R.rates, "C", ["real costs"]],
   ["RFQ packages", "Ask suppliers to quote: parts, specs, quantities and CAD", R.packages, undefined, ["supplier packages", "rfq", "quote", "packages"]],
   ["Share links", "Every public link you made: what it shows, when it ends, switch it off", R.links, undefined, ["share", "revoke", "links", "public link", "switch off", "supplier link"]],
@@ -97,7 +98,7 @@ const GO: [string, string, string, string?, string[]?][] = [
   ["Notifications", "Inbox", R.notifications],
 ];
 
-export function Palette({ onPickFile, onShortcuts, checkBlocked = null }: { onPickFile: () => void; onShortcuts: () => void; checkBlocked?: string | null }) {
+export function Palette({ onPickFile, onShortcuts, singleKeys, checkBlocked = null }: { onPickFile: () => void; onShortcuts: () => void; singleKeys: boolean; checkBlocked?: string | null }) {
   const { open, setOpen, extra, currentPart } = usePalette();
   const { signOut } = useAuth();
   const router = useRouter();
@@ -108,13 +109,14 @@ export function Palette({ onPickFile, onShortcuts, checkBlocked = null }: { onPi
   const [pkgs, setPkgs] = React.useState<Pkg[] | null>(null);
   const [parts, setParts] = React.useState<SearchPart[] | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
-  const returnTo = React.useRef<HTMLElement | null>(null);
+  const dialogRef = React.useRef<HTMLElement>(null);
+  const close = React.useCallback(() => setOpen(false), [setOpen]);
+  const onDialogKeyDown = useFocusTrap(dialogRef, close, open);
 
   // Opening starts with an empty box, once. It used to clear the box again each time one of the
   // lists below arrived, so on a slow phone "plate" typed straight away became "ate" (buyer-16).
   React.useEffect(() => {
     if (!open) return;
-    returnTo.current = document.activeElement as HTMLElement | null;
     setQuery("");
     setSel(-1);
   }, [open]);
@@ -158,11 +160,6 @@ export function Palette({ onPickFile, onShortcuts, checkBlocked = null }: { onPi
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
-
-  const close = React.useCallback(() => {
-    setOpen(false);
-    returnTo.current?.focus?.();
-  }, [setOpen]);
 
   const q = query.trim().toLowerCase();
   const hit = (...xs: (string | undefined)[]) => !q || xs.some((x) => x?.toLowerCase().includes(q));
@@ -231,6 +228,10 @@ export function Palette({ onPickFile, onShortcuts, checkBlocked = null }: { onPi
   const exact = q ? flat.findIndex((f) => f.label.toLowerCase() === q || !!f.alias?.includes(q)) : -1;
   const cur = Math.min(sel < 0 ? Math.max(exact, 0) : sel, Math.max(0, flat.length - 1));
 
+  React.useEffect(() => {
+    if (open) dialogRef.current?.querySelector(`#v4-pal-${cur}`)?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [open, cur]);
+
   const activate = (it: PaletteItem | undefined) => {
     if (!it) return;
     if (it.answer) {
@@ -250,7 +251,7 @@ export function Palette({ onPickFile, onShortcuts, checkBlocked = null }: { onPi
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 50 }}>
       <button type="button" tabIndex={-1} aria-hidden="true" onClick={close} style={{ position: "absolute", inset: 0, border: 0, padding: 0, background: "rgba(237,239,242,.55)", backdropFilter: "blur(2px)", cursor: "default" }} />
-      <section role="dialog" aria-modal="true" aria-label="Search and commands" style={{ position: "absolute", left: "50%", top: 96, width: 680, maxWidth: "calc(100% - 32px)", transform: "translateX(-50%)", background: "#fff", borderRadius: 20, border: "1px solid var(--rule)", boxShadow: "0 30px 80px rgba(20,24,31,.20)", overflow: "hidden", display: "flex", flexDirection: "column", maxHeight: "min(780px, calc(100dvh - 140px))" }}>
+      <section ref={dialogRef} role="dialog" aria-modal="true" aria-label="Search and commands" tabIndex={-1} onKeyDown={onDialogKeyDown} style={{ position: "absolute", left: "50%", top: 96, width: 680, maxWidth: "calc(100% - 32px)", transform: "translateX(-50%)", background: "#fff", borderRadius: 20, border: "1px solid var(--rule)", boxShadow: "0 30px 80px rgba(20,24,31,.20)", overflow: "hidden", display: "flex", flexDirection: "column", maxHeight: "min(780px, calc(100dvh - 140px))" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 16px", height: 60, borderBottom: "1px solid var(--rule)" }}>
           <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.7" />
@@ -258,7 +259,7 @@ export function Palette({ onPickFile, onShortcuts, checkBlocked = null }: { onPi
           </svg>
           <input
             ref={inputRef}
-            autoFocus
+            data-autofocus
             type="text"
             value={query}
             aria-label={words.box}
@@ -281,9 +282,6 @@ export function Palette({ onPickFile, onShortcuts, checkBlocked = null }: { onPi
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 activate(flat[cur]);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                close();
               }
             }}
             style={{ flex: 1, height: 58, border: 0, outline: 0, fontSize: 17, background: "transparent" }}
@@ -315,7 +313,7 @@ export function Palette({ onPickFile, onShortcuts, checkBlocked = null }: { onPi
                         <b style={{ fontSize: 14 }}>{it.label}</b>
                         {it.sub ? <small>{it.sub}</small> : null}
                       </span>
-                      {it.key ? (
+                      {it.key && singleKeys ? (
                         <kbd style={{ marginLeft: "auto", fontFamily: "inherit", fontSize: 12, color: "var(--ink2)", border: "1px solid var(--rule2)", borderRadius: 6, padding: "1px 6px", background: "#fff" }}>{it.key}</kbd>
                       ) : null}
                     </div>

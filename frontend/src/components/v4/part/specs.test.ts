@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { derivedNadcap, draftFrom, mustHold, normalizeSpecs, parseRa, raText, sameSpecs, specExclusions, specLines, specsChangedSinceRun, specsFromDraft, toggle, toleranceText } from "./specs.ts";
+import { derivedNadcap, draftFrom, mustHold, normalizeSpecs, parseRa, raText, sameSpecs, specExclusions, specLines, specMaterialHint, specsChangedSinceRun, specsFromDraft, toggle, toleranceText } from "./specs.ts";
 
 test("stored specs normalize: duplicates and standard inspection drop, Ra keeps its unit", () => {
   assert.equal(normalizeSpecs(null), null);
@@ -40,6 +40,19 @@ test("as machined and the named finishes exclude each other", () => {
   assert.deepEqual(toggle(["as_machined"], "anodize_ii", "finishes"), ["anodize_ii"]);
   assert.deepEqual(toggle(["as9100"], "itar"), ["as9100", "itar"]);
   assert.deepEqual(toggle(["as9100", "itar"], "as9100"), ["itar"]);
+});
+
+test("material incompatibility is explained without rejecting specs for a planned material change", () => {
+  assert.equal(specMaterialHint("anodize_ii", "polymer"), "needs aluminum");
+  assert.equal(specMaterialHint("anodize_ii", "aluminum"), null);
+  assert.equal(specMaterialHint("passivate", "aluminum"), "needs stainless steel");
+  assert.equal(specMaterialHint("passivate", "stainless"), null);
+  assert.equal(specMaterialHint("hip", "polymer"), "needs metal");
+  assert.equal(specMaterialHint("bead_blast", "polymer"), null);
+  assert.equal(specMaterialHint("solution_age", "steel"), "needs an age-hardening alloy");
+  assert.equal(specMaterialHint("solution_age", "titanium"), null);
+  const draft = { ...draftFrom(null), finishes: toggle([], "anodize_ii", "finishes") };
+  assert.deepEqual(specsFromDraft(draft), { specs: { finishes: ["anodize_ii"] }, errors: [] });
 });
 
 test("what whoever makes it must hold, NADCAP named by the special process", () => {

@@ -287,7 +287,7 @@ export function routeOptions(r: CostReport | null | undefined, q: number | null)
   return out;
 }
 
-/** Why each outcome can't be recorded on a route (null = allowed). Mirrors the server's rules. */
+/** Why each outcome can't be recorded on a route (null = allowed). */
 export function outcomeLocks(r: CostReport | null | undefined, route: RouteOption | null, q: number | null, hasMine: boolean): Record<OutcomeKey, string | null> {
   const none = q == null ? "No priced quantity on this record." : `No computed price at ${num(q)}. Pick another quantity.`;
   // Keep buying from our supplier needs no route of ScaleCAD's, only a quantity.
@@ -296,10 +296,13 @@ export function outcomeLocks(r: CostReport | null | undefined, route: RouteOptio
   if (!r || !route || !route.est) return all(none);
   if (r.status === "GEOMETRY_INVALID") return all("The file's geometry didn't pass, so no outcome can be recorded. Check a repaired file.");
   if (route.est.environment_excluded) return all("The part's conditions rule out this route. Pick a route that survives them.");
+  if (route.est.spec_excluded) return { ...all("The part's specs rule out this route. Record Redesign, or pick a route that meets them."), redesign: null };
   const out = all(null);
   if (!route.mine) out.inhouse = `Make in-house needs a route on your machines.${hasMine ? " Pick your machine's route above." : " None of yours can make this record."}`;
-  else if (!dfmOk(route.est)) out.inhouse = "This route doesn't pass the design checks, so Make in-house stays locked. Record Redesign, Make outside or Acquire capability.";
+  else if (!dfmOk(route.est)) out.inhouse = "This route doesn't pass the design checks, so Make in-house stays locked. Record Redesign, or pick a route that passes.";
   if (!dfmOk(route.est)) out.outside = "This route can't make the part as drawn. Record Redesign for it, or pick a route that passes.";
+  if (!dfmOk(route.est)) out.acquire = "This route needs redesign first. Record Redesign, then check the revised file before acquiring capability.";
+  else if (route.process === r.decision?.tooling_process && r.decision.tooling_dfm_ready !== true) out.acquire = "This tooling route has not been confirmed ready. Re-check it before acquiring capability.";
   return out;
 }
 

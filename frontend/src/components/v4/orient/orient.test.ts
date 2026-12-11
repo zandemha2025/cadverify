@@ -224,7 +224,7 @@ test("before and after a re-check: findings, methods and prices from the two res
   const row = (what: string) => cmp.rows.find((r) => r.what === what);
   assert.deepEqual(row("Up (the file's axis)"), { what: "Up (the file's axis)", before: "+Z", now: "+Y", tone: "" });
   assert.deepEqual(row("Height"), { what: "Height", before: "45 mm", now: "40 mm", tone: "ok" });
-  assert.deepEqual(row("Faces needing support"), { what: "Faces needing support", before: "28,242 faces", now: "None", tone: "ok" });
+  assert.deepEqual(row("Mesh triangles needing support"), { what: "Mesh triangles needing support", before: "28,242 mesh triangles", now: "None", tone: "ok" });
   assert.deepEqual(cmp.findings.cleared, ["28242 faces (22.6%) exceed 45° overhang threshold for fdm. Supports required."]);
   assert.deepEqual(cmp.findings.added, []);
   assert.equal(cmp.methods.before, 1);

@@ -105,7 +105,7 @@ export function CostLayer() {
           ))}
           {chart.crossoverX != null && d?.crossover_qty ? (
             <span className="num" style={{ position: "absolute", left: chart.crossoverX, top: 18, transform: "translateX(6px)", fontSize: 11.5, color: "#7A4FD6", whiteSpace: "nowrap" }}>
-              {crossName} crossover ≈ {qtyWord(Math.round(d.crossover_qty))}
+              {crossName} tooling crossover ≈ {qtyWord(Math.round(d.crossover_qty))}{d.tooling_dfm_ready ? "" : " · after redesign"}
             </span>
           ) : null}
           <span style={{ position: "absolute", left: 40, top: 376, display: "flex", gap: 16, fontSize: 11.5, color: "var(--ink3)" }}>
@@ -234,8 +234,7 @@ export function costTop(p: ReturnType<typeof usePart>, sel: Method | null): { ti
   const e = sel?.prices.get(p.q) ?? null;
   if (!sel || !e) return { title: "Cost per part", meta: "Machine time, material and price by process · model estimates, not quotes", figs: [] };
   const r = routeResources(e, p.data.cost?.geometry?.volume_cm3 ?? null);
-  const d = p.data.cost?.decision ?? null;
-  const own = ownershipOf(sel, r, p.data.machines, d?.tooling_process === sel.code ? d.crossover_qty : null);
+  const own = ownershipOf(sel, r, p.data.machines);
   const figs: FigItem[] = [];
   const many = p.q > 1 ? ` for ${qtyWord(p.q)}` : "";
   figs.push({
@@ -296,12 +295,12 @@ function insightOf(p: ReturnType<typeof usePart>, fx: ReturnType<typeof useFix>)
   const qs = p.qs;
   const qMax = qs[qs.length - 1];
   const tooling = d?.tooling_process ? p.methods.find((m) => m.code === d.tooling_process) ?? null : null;
-  if (tooling && d?.crossover_qty) {
+  if (tooling && isPriced(tooling) && d?.crossover_qty) {
     const atMax = priceAt(tooling, qMax);
-    const blocked = tooling.verdict === "bad";
+    const blocked = tooling.verdict === "bad" || !d.tooling_dfm_ready;
     return {
-      title: `${tooling.name} is cheaper from about ${qtyWord(Math.round(d.crossover_qty))} parts`,
-      text: `${atMax != null ? `${money(atMax)} each at ${qtyWord(qMax)} by ${tooling.name.toLowerCase()}` : tooling.name}${blocked ? `, once what blocks it is fixed (${tooling.blockedReason ?? "see Process"})` : ""}. Below that the tooling doesn’t pay back.`,
+      title: `${tooling.name} ${blocked ? "could be cheaper after redesign" : "is cheaper"} from about ${qtyWord(Math.round(d.crossover_qty))} parts`,
+      text: `${atMax != null ? `${money(atMax)} each at ${qtyWord(qMax)} by ${tooling.name.toLowerCase()}` : tooling.name}${blocked ? `, once what blocks it is fixed (${tooling.blockedReason ?? "see Process"})` : ""}. This crossover covers tooling cost; machine purchase payback isn't calculated.`,
       btn: blocked ? "Show what blocks it" : "See it in Process",
       go: () => {
         p.setSel(tooling.code);
@@ -367,7 +366,7 @@ export function CostSheet() {
   const vol = cost?.geometry?.volume_cm3 ?? null;
   const pf = priceFigs(p);
   const selRes = routeResources(selEst, vol);
-  const own = sel && selEst ? ownershipOf(sel, selRes, p.data.machines, d?.tooling_process === sel.code ? d.crossover_qty : null) : null;
+  const own = sel && selEst ? ownershipOf(sel, selRes, p.data.machines) : null;
   const annualRes = annual != null && p.qs.includes(annual) && cheapestAt(p.methods, annual) ? routeResources(cheapestAt(p.methods, annual)!.prices.get(annual), vol) : null;
   return (
     <>
@@ -473,7 +472,7 @@ export function CostSheet() {
                     ? "Add your machines and their rates: a route on a machine you own is priced at its running cost, with the machine itself already paid for."
                     : own.kind === "unconfirmed"
                       ? `${own.s[0].toUpperCase()}${own.s.slice(1)}. Declare what it needs in Your shop, or check the part again, to price it at your running cost.`
-                      : `${own.s[0].toUpperCase()}${own.s.slice(1)}. ScaleCAD doesn’t price machines, so no purchase cost or payback is shown for one${d?.tooling_process === sel.code && d.crossover_qty ? "; the payback above is the mold or die against routes without tooling" : ""}.`}
+                      : `${own.s[0].toUpperCase()}${own.s.slice(1)}. ScaleCAD doesn’t price machines, so no purchase cost or payback is shown for one${d?.tooling_process === sel.code && d.crossover_qty ? "; the crossover above compares mold or die cost against routes without tooling" : ""}.`}
                 </span>
                 <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   {own.kind === "no_machines" ? (
@@ -557,24 +556,24 @@ export function CostSheet() {
                   </button>
                   {tooling ? (
                     <button className="btn sm" type="button" aria-expanded={toolOpen} onClick={() => setToolOpen((o) => !o)}>
-                      Tooling payback
+                      Tooling cost crossover
                     </button>
                   ) : null}
                 </span>
                 {toolOpen && tooling ? (
                   <>
                     <span className="kv swap" style={{ padding: "4px 0 0" }}>
-                      <span>{tooling.verdict === "bad" ? `${tooling.name}, after redesign` : tooling.name}</span>
+                      <span>{tooling.verdict === "bad" || !d?.tooling_dfm_ready ? `${tooling.name}, after redesign` : tooling.name}</span>
                       <b className="num">{tMax ? `${money(tMax.unit_cost_usd)} at ${qtyWord(qMax)}` : "—"}</b>
                       <span>Crossover against no-tooling routes</span>
                       <b className="num">{d?.crossover_qty ? `≈ ${qtyWord(Math.round(d.crossover_qty))} parts` : "None found"}</b>
                       <span>Tooling, spread over the order</span>
                       <b className="num">{tMax ? `≈ ${money(tMax.fixed_cost_usd)}` : "—"}</b>
                       <span>Ready to quote today</span>
-                      <b>{d?.tooling_dfm_ready ? "Yes" : `No: ${tooling.blockedReason ?? "blocked by DFM"}`}</b>
+                      <b>{d?.tooling_dfm_ready && (tooling.verdict === "ok" || tooling.verdict === "warn") ? "Yes" : `No: ${tooling.blockedReason ?? "blocked by DFM"}`}</b>
                     </span>
                     <span>
-                      <Link href={R.triage}>Weigh buying the capability</Link>
+                      <Link href={R.triage}>Check machine fit across your parts</Link>
                     </span>
                   </>
                 ) : null}

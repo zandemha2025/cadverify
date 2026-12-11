@@ -47,7 +47,7 @@ RUN mkdir -p /app/.next/cache && chown -R node:node /app
 # 2026-11-14: musl 1.2.6-r3 (CVE-2026-107891) and zlib 1.3.2-r1
 # (CVE-2026-85091) added; the base digest was refreshed the same day, so
 # these upgrades are belt-and-braces against a stale mirror.
-RUN apk upgrade --no-cache libcrypto3 libssl3 musl zlib \
+RUN apk upgrade --no-cache libcrypto3 libssl3 musl zlib busybox busybox-binsh ssl_client \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /root/.npm
 
 USER node

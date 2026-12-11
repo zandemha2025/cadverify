@@ -40,11 +40,11 @@ import { shortWhy } from "./machine-rank";
 import { WAITING_FOR_ROOM, busyView, serverStepText, viewStep } from "./busy-state";
 
 function chipTone(m: Method): string {
-  return m.verdict === "out" ? "c-bad" : m.verdict === "unk" ? "c-unk" : `c-${m.verdict}`;
+  return m.verdict === "out" ? "c-bad" : m.verdict === "material" ? "c-warn" : m.verdict === "unk" ? "c-unk" : `c-${m.verdict}`;
 }
 
 export function costCell(m: Method, q: number, opts: { pricing: boolean; costOff: boolean }): string {
-  if (m.verdict === "out") return "—";
+  if (m.verdict === "out" || m.runsClass === false) return "—";
   if (opts.costOff) return m.prices.size ? "Not priced" : "Not priced";
   if (opts.pricing) return "Pricing…";
   const p = priceAt(m, q);
@@ -438,7 +438,7 @@ function Detail({ m, pricing, ch }: { m: Method; pricing: boolean; ch: ReturnTyp
   const [noteOpen, setNoteOpen] = React.useState(false);
   const kind = m.finding?.kind ?? null;
   const lit = !!kind && (m.finding?.faces.length ?? 0) > 0;
-  const price = !pricing && !p.costOff ? priceMeta(m, p.q) : null;
+  const price = !pricing && !p.costOff && m.runsClass !== false ? priceMeta(m, p.q) : null;
   const meta = [dfmMeta(m), price].filter(Boolean).join(" · ");
   const why = inText(plainNumbers(methodWhy(m, p.data.cost?.material_class ?? null)), unit);
   return (
@@ -458,6 +458,7 @@ function Detail({ m, pricing, ch }: { m: Method; pricing: boolean; ch: ReturnTyp
         </span>
       ) : null}
       <span style={{ color: "var(--ink3)" }}>{meta}</span>
+      {m.verdict === "material" ? <span><button className="btn sm" type="button" onClick={() => p.setLens("use")}>Choose material in Specs</button></span> : null}
       {m.members.length > 1 ? <span style={{ color: "var(--ink3)" }}>{m.members.map(methodName).join(", ")}</span> : null}
       {!p.checking ? <ChooseRow m={m} ch={ch} /> : null}
       {(lit && p.canTurn) || (problem && !p.checking && !noteOnly) ? (

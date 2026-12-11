@@ -997,7 +997,7 @@ def test_exports_preserve_exact_approval_governance(client, real_result_json):
     assert "Decision Governance" in html
     assert "Outcome basis:" in html and "quantity 5000" in html and "PA12" in html
     assert "Status:</strong> approved" in html
-    assert "Signed by user:</strong> 42" in html
+    assert "Signed by:</strong> User 42" in html
     assert approved_at.isoformat() in html
     # JSON/CSV above preserve the exact emoji presentation selector. The PDF
     # intentionally uses the inline text glyph so WeasyPrint cannot float the

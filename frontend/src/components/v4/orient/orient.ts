@@ -530,8 +530,8 @@ export function compare(before: Side, now: Side, q: number, process: string | nu
     const sb = support(b);
     const sn = support(n);
     if (sb || sn) {
-      const words = (i: typeof sb) => (i ? `${(i.affected_face_count ?? i.affected_faces_sample?.length ?? 0).toLocaleString("en-US")} faces` : "None");
-      rows.push({ what: "Faces needing support", before: words(sb), now: words(sn), tone: !sn ? "ok" : !sb ? "bad" : "" });
+      const words = (i: typeof sb) => (i ? `${(i.affected_face_count ?? i.affected_faces_sample?.length ?? 0).toLocaleString("en-US")} mesh triangles` : "None");
+      rows.push({ what: "Mesh triangles needing support", before: words(sb), now: words(sn), tone: !sn ? "ok" : !sb ? "bad" : "" });
       const vb = cb?.support?.[process]?.volume_cm3;
       const vn = cn?.support?.[process]?.volume_cm3;
       if (vb != null && vn != null) {
@@ -543,13 +543,13 @@ export function compare(before: Side, now: Side, q: number, process: string | nu
     const db = draft(b);
     const dn = draft(n);
     if (db || dn) {
-      const words = (i: typeof db) => (i ? `${(i.affected_face_count ?? 0).toLocaleString("en-US")} faces` : "None");
+      const words = (i: typeof db) => (i ? `${(i.affected_face_count ?? 0).toLocaleString("en-US")} mesh triangles` : "None");
       rows.push({ what: "Walls without draft", before: words(db), now: words(dn), tone: !dn ? "ok" : !db ? "bad" : (dn.affected_face_count ?? 0) < (db.affected_face_count ?? 0) ? "ok" : "" });
     }
     const uc = (s: typeof b) => s?.issues.find((i) => i.code === "UNDERCUT_MOLDING");
     if (uc(b) || uc(n)) {
-      const words = (i: ReturnType<typeof uc>) => (i ? `${(i.affected_face_count ?? 0).toLocaleString("en-US")} faces` : "None");
-      rows.push({ what: "Undercut faces", before: words(uc(b)), now: words(uc(n)), tone: !uc(n) ? "ok" : !uc(b) ? "bad" : "" });
+      const words = (i: ReturnType<typeof uc>) => (i ? `${(i.affected_face_count ?? 0).toLocaleString("en-US")} mesh triangles` : "None");
+      rows.push({ what: "Undercut mesh triangles", before: words(uc(b)), now: words(uc(n)), tone: !uc(n) ? "ok" : !uc(b) ? "bad" : "" });
     }
     if (b && n && b.verdict !== n.verdict) rows.push({ what: `${processName(process)} check`, before: b.verdict, now: n.verdict, tone: n.verdict === "pass" ? "ok" : n.verdict === "fail" ? "bad" : "" });
   }

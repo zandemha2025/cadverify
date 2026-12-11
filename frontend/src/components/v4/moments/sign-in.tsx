@@ -5,8 +5,8 @@
  * POST /api/auth/login (password, when AUTH_MODE allows it), POST
  * /api/auth/magic/start (email link, only with a Turnstile site key and a
  * passed security check), the SSO path when one is configured, safe `next`
- * return paths, and the optional part held on this device (IndexedDB, keyed
- * to the email, picked up once after sign-in).
+ * return paths, and any previously selected part (IndexedDB, keyed to the
+ * email, picked up once after sign-in).
  */
 import * as React from "react";
 import Link from "next/link";
@@ -16,13 +16,12 @@ import { isSupportedCad } from "@/lib/cad-file";
 import { browserPendingPartStore, holdPendingPart, PENDING_PART_MAX_BYTES } from "@/lib/pending-part";
 import { safeLocalPath } from "@/lib/safe-return-path";
 import { FORM_MAX_MB } from "@/lib/upload-limit";
-import { CAD_ACCEPT, setPendingFile } from "../pending-file";
-import { Chip, cx } from "../ui";
+import { setPendingFile, takePendingFile } from "../pending-file";
+import { Chip } from "../ui";
 import { adoptTyped } from "./early-typing";
 import { tierHint } from "./email-tier";
 import { V4_HELD_PART, V4_HOME, v4Landing } from "./landing";
 import { twoStepHref } from "@/components/two-step/href";
-import { PartGlyph } from "./phone-gate";
 import { SecurityCheck } from "./turnstile";
 import "./moments.css";
 
@@ -74,26 +73,23 @@ export function V4SignIn({
   const [token, setToken] = React.useState<string | null>(null);
   const [resetSignal, setResetSignal] = React.useState(0);
   const [part, setPart] = React.useState<File | null>(null);
-  const [partError, setPartError] = React.useState<string | null>(null);
   const [heldSent, setHeldSent] = React.useState(false);
   // The address the API mailed the link to (lowercased, "+tag" dropped), never the typed one.
   const [sentTo, setSentTo] = React.useState<string | null>(null);
-  const [dragging, setDragging] = React.useState(false);
+  const handed = React.useRef(false);
   const emailRef = React.useRef<HTMLInputElement>(null);
+  const passwordRef = React.useRef<HTMLInputElement>(null);
   const formRef = React.useRef<HTMLFormElement>(null);
 
   React.useEffect(() => {
     // Anything typed while the page was still loading stays.
     adoptTyped(formRef.current, { email: setEmail, password: setPassword });
     setHydrated(true);
+    if (handed.current) return;
+    handed.current = true;
+    const file = takePendingFile();
+    if (file && !partProblem(file)) setPart(file);
   }, []);
-
-  function pick(file: File | undefined) {
-    if (!file) return;
-    const problem = partProblem(file);
-    setPartError(problem);
-    if (!problem) setPart(file);
-  }
 
   const hint = tierHint(email, freeChecks);
   const tierShort = hint.tone === "warn" ? `${freeChecks.personal}, personal email` : hint.tone === "ok" ? `${freeChecks.work}, work email` : null;
@@ -111,7 +107,7 @@ export function V4SignIn({
         setError(authErrorMessage(res.status, data, "Invalid email or password."));
         return;
       }
-      // A part added here checks itself first, for this account only.
+      // A previously selected part checks first, for this account only.
       const held = part ? await holdPendingPart(browserPendingPartStore(), part, email) : false;
       const landing = held ? V4_HELD_PART : next;
       // Two-step sign-in: the password was right; the code comes next.
@@ -166,6 +162,7 @@ export function V4SignIn({
     }
     if (step === "password" && !password) {
       setError("Enter your password.");
+      passwordRef.current?.focus();
       return;
     }
     if (step === "password") void signInWithPassword();
@@ -181,80 +178,7 @@ export function V4SignIn({
         : ["A new email creates an account", "No credit card"];
 
   return (
-    <main
-      id="main"
-      className="world mo-x1"
-      aria-label="Sign in"
-      onDragOver={(e) => {
-        if (!canSignIn || step === "sent") return;
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={(e) => {
-        if (!canSignIn || step === "sent") return;
-        e.preventDefault();
-        setDragging(false);
-        pick(e.dataTransfer.files?.[0]);
-      }}
-    >
-      <section className="stage" aria-label="Your part, waiting">
-        {canSignIn && step !== "sent" ? (
-          part ? (
-            <div className="wait swap">
-              <span className="held">
-                <i aria-hidden="true" />
-                Held on this device
-              </span>
-              <div className="pic" aria-hidden="true">
-                <span className="shade" />
-                <PartGlyph />
-              </div>
-              <b>{part.name}</b>
-              <span>Checks after sign-in</span>
-              {step === "password" ? (
-                <button className="btn ghost sm" type="button" onClick={() => setPart(null)}>
-                  Remove
-                </button>
-              ) : null}
-            </div>
-          ) : (
-            <div className="wait swap">
-              <label className={cx("drop1", dragging && "drag")}>
-                <input
-                  type="file"
-                  accept={CAD_ACCEPT}
-                  onChange={(e) => {
-                    pick(e.target.files?.[0]);
-                    e.target.value = "";
-                  }}
-                />
-                <b>Add a part (optional)</b>
-                <span>STEP, STL or IGES · held on this device · checks after sign-in</span>
-              </label>
-              {partError ? (
-                <span className="err" role="alert">
-                  {partError}
-                </span>
-              ) : null}
-            </div>
-          )
-        ) : step === "sent" && heldSent && part ? (
-          <div className="wait swap">
-            <span className="held">
-              <i aria-hidden="true" />
-              Held on this device
-            </span>
-            <div className="pic" aria-hidden="true">
-              <span className="shade" />
-              <PartGlyph />
-            </div>
-            <b>{part.name}</b>
-            <span>Checks after you open the link</span>
-          </div>
-        ) : null}
-      </section>
-
+    <main id="main" className="world mo-x1" aria-label="Sign in">
       <aside className="sheet" aria-label="Sign in">
         {step !== "sent" ? (
           <div className="swap" style={{ display: "flex", flexDirection: "column" }}>
@@ -290,6 +214,7 @@ export function V4SignIn({
                       placeholder="you@company.com"
                       value={email}
                       aria-invalid={error === "Enter your email address." ? true : undefined}
+                      aria-describedby={error === "Enter your email address." ? "signin-error" : undefined}
                       onChange={(e) => {
                         setEmail(e.target.value);
                         if (error) setError(null);
@@ -306,11 +231,14 @@ export function V4SignIn({
                         Password
                         <input
                           id="password"
+                          ref={passwordRef}
                           name="password"
                           type="password"
                           autoComplete="current-password"
                           required
                           value={password}
+                          aria-invalid={error === "Enter your password." ? true : undefined}
+                          aria-describedby={error === "Enter your password." ? "signin-error" : undefined}
                           onChange={(e) => {
                             setPassword(e.target.value);
                             if (error) setError(null);
@@ -333,38 +261,16 @@ export function V4SignIn({
                           if (t && error === "Complete the security check first.") setError(null);
                         }}
                       />
-                      <div className="heldrow">
-                        {part ? (
-                          <>
-                            <span>
-                              <b>{part.name}</b> · held on this device
-                            </span>
-                            <button className="btn ghost sm" type="button" onClick={() => setPart(null)}>
-                              Remove
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <span>No part held</span>
-                            <label className="btn ghost sm filebtn">
-                              Add part
-                              <input
-                                type="file"
-                                accept={CAD_ACCEPT}
-                                aria-label="Add part"
-                                onChange={(e) => {
-                                  pick(e.target.files?.[0]);
-                                  e.target.value = "";
-                                }}
-                              />
-                            </label>
-                          </>
-                        )}
-                      </div>
                     </>
                   )}
+                  {part ? (
+                    <div className="heldrow">
+                      <span><b>{part.name}</b> · checks after sign-in</span>
+                      <button className="btn ghost sm" type="button" onClick={() => setPart(null)}>Remove</button>
+                    </div>
+                  ) : null}
                   {error ? (
-                    <p className="err" role="alert">
+                    <p id="signin-error" className="err" role="alert">
                       {error}
                     </p>
                   ) : notice ? (
@@ -391,7 +297,7 @@ export function V4SignIn({
                     </>
                   ) : null}
                   <span className="links">
-                    {/* A part added here comes along to sign-up and checks after it. */}
+                    {/* A previously selected part comes along to sign-up. */}
                     <Link href={signupHref} onClick={() => part && setPendingFile(part)}>
                       New here? Create an account
                     </Link>
@@ -429,8 +335,7 @@ export function V4SignIn({
             </div>
             <div className="sent">
               <div className="kv" style={{ padding: 0 }}>
-                <span>Part</span>
-                <b>{heldSent ? "Held on this device" : "None"}</b>
+                {heldSent ? <><span>Part</span><b>Held on this device</b></> : null}
                 {tierShort ? (
                   <>
                     <span>Free checks</span>

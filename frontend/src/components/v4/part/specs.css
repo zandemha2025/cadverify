@@ -6,6 +6,11 @@
 .ob .pickset button:active{transform:scale(.97)}
 .ob .pickset button:focus-visible{outline:2px solid var(--file);outline-offset:1px}
 .ob .pickset button .from{font-weight:500;opacity:.7;margin-left:4px}
+.ob .spec-group{border-top:1px solid var(--rule);padding:0 0 6px}
+.ob .spec-group summary{cursor:pointer;padding:10px 12px;font-size:13px;font-weight:600}
+.ob .spec-group summary:focus-visible{outline:2px solid var(--file);outline-offset:-2px}
+.ob .spec-group .pickset button{height:auto;min-height:28px;max-width:100%;padding-top:5px;padding-bottom:5px}
+.ob .spec-hint{width:100%;margin:2px 0 0;color:var(--ink2);font-size:12px;line-height:1.5}
 @media (hover:hover) and (pointer:fine){
   .ob .pickset button:hover{background:rgba(20,24,31,.1)}
   .ob .pickset button[aria-pressed="true"]:hover{background:var(--ink)}

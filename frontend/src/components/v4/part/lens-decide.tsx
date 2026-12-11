@@ -4,18 +4,18 @@
 import * as React from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
-import { createRfqPackage, downloadRfqPackage } from "@/lib/api";
+import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } from "@/lib/api";
 import { partFacts, shareRecord } from "../records/api";
 import { ShareDialog } from "../share/share-dialog";
 import { madeText } from "../share/words";
 import { R } from "../routes";
 import { cx } from "../ui";
 import { usePart } from "./ctx";
-import { days, decideOptions, methodName, money, qtyWord, shortId, type DecideOption } from "./model";
+import { days, decideOptions, isWorkable, methodName, money, qtyWord, shortId, type DecideOption } from "./model";
 import { putDisposition, reloadDecision } from "./api";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
 import { useMachineViews } from "./lens-shop";
-import { enginePick, pairAt, pickWhy } from "./choice";
+import { enginePick, isRecordedOption, pairAt, pickWhy } from "./choice";
 import { SignOff } from "./signoff";
 import { mustHold, normalizeSpecs } from "./specs";
 import { hoursText, massText, routeResources, runLine } from "./resources";
@@ -57,15 +57,16 @@ function useRouteRes() {
 function useOptions() {
   const p = usePart();
   const bp = p.data.decision?.disposition_basis?.process ?? null;
+  const bm = p.data.decision?.disposition_basis?.material ?? null;
   const kind = p.data.decision?.user_disposition ?? null;
   const price = p.data.context?.buy_price ?? null;
   return React.useMemo(() => {
     const opts: Option[] = decideOptions(p.methods, p.data.cost, p.q, p.data.machines.length);
-    // A process chosen in Make ("Make it this way") that isn't one of the listed outcomes: list it too, so the saved one shows.
-    if ((kind === "inhouse" || kind === "outside") && bp && !opts.some((o) => o.kind === kind && o.route?.process === bp)) {
+    // A route chosen in Process ("Make it this way") that isn't one of the listed outcomes: list its exact material too.
+    if ((kind === "inhouse" || kind === "outside") && bp && bm && !opts.some((o) => o.kind === kind && o.route?.process === bp && o.route.material === bm)) {
       const m = p.methods.find((x) => x.code === bp);
-      const e = m?.prices.get(p.q);
-      if (m && e) {
+      const e = p.data.cost?.estimates.find((x) => x.process === bp && x.material === bm && x.quantity === p.q && !x.environment_excluded && !x.spec_excluded && x.dfm_ready && x.dfm_verdict !== "fail");
+      if (m && e && isWorkable(m) && (kind !== "inhouse" || m.inHouse)) {
         const where = kind === "inhouse" ? `${m.inHouse ?? "your machine"} · ` : `${m.name} · `;
         const at = opts.findIndex((o) => o.kind === "acquire");
         opts.splice(at < 0 ? opts.length : at, 0, {
@@ -91,17 +92,19 @@ function useOptions() {
       route: null,
     });
     return opts;
-  }, [p.methods, p.data.cost, p.q, p.data.machines.length, kind, bp, price]);
+  }, [p.methods, p.data.cost, p.q, p.data.machines.length, kind, bp, bm, price]);
 }
 
 /** The option the record's saved outcome points at, if it's on the list. */
-function savedOption(opts: Option[], disposition: string | null | undefined, basis: { process: string } | null | undefined): Option | null {
-  if (!disposition) return null;
-  const same = opts.filter((o) => o.kind === disposition);
-  const exact = same.find((o) => o.route && basis && o.route.process === basis.process);
+function savedOption(opts: Option[], gov: CostDecisionGovernance | null | undefined, q: number): Option | null {
+  const exact = opts.find((o) => isRecordedOption(gov, o, q));
   if (exact) return exact;
-  // A recorded route that isn't priced at this quantity: don't stand another route in for it.
-  return basis?.process && (disposition === "inhouse" || disposition === "outside") ? null : same[0] ?? null;
+  const basis = gov?.disposition_basis;
+  if (!basis) return null;
+  // Keep the same route selected at another quantity, but it is an unrecorded selection there.
+  return opts.find((o) => o.kind === gov?.user_disposition && (o.kind === "supplier"
+    ? basis.supplier === true
+    : !!basis.process && !!basis.material && o.route?.process === basis.process && o.route.material === basis.material)) ?? null;
 }
 
 /** The option ScaleCAD's pick at this quantity lands on (in-house when its rule keeps your machine). */
@@ -132,20 +135,20 @@ export function useDecideState() {
   const p = usePart();
   const opts = useOptions();
   const gov = p.data.decision;
-  const saved = savedOption(opts, gov?.user_disposition, gov?.disposition_basis ?? null);
+  const saved = savedOption(opts, gov, p.q);
   const { option: picked, keepBuying } = pickAt(p, opts);
   // Nothing recorded yet: ScaleCAD's pick is preselected, one click to record or another to change.
   const chosen = opts.find((o) => o.id === p.decidePick) ?? saved ?? (gov?.user_disposition ? null : picked) ?? null;
-  return { opts, gov, saved, chosen, picked, keepBuying, setPick: p.setDecidePick };
+  const isSaved = isRecordedOption(gov, chosen, p.q);
+  return { opts, gov, saved, chosen, picked, keepBuying, isSaved, setPick: p.setDecidePick };
 }
 
 export function DecideTicket() {
   const p = usePart();
-  const { chosen, gov, picked } = useDecideState();
+  const { chosen, gov, picked, isSaved } = useDecideState();
   const resOf = useRouteRes();
   const { unit } = useUnits();
   if (p.lens !== "decide" || p.interrupted) return null;
-  const isSaved = !!gov?.user_disposition && !!chosen && chosen.kind === gov.user_disposition;
   const env = p.data.runEnvironment;
   const lead = !isSaved && chosen && chosen.id === picked?.id && !p.decidePick ? "ScaleCAD’s pick · " : "";
   // On your machine the run's machine time leads and the running cost follows; outside, the price leads.
@@ -166,7 +169,7 @@ export function DecideTicket() {
       <span style={{ color: "var(--ink2)", fontSize: 13.5 }}>
         {inText(facts.join(" · "), unit)}{env && (env.sour_service || env.corrosive || env.max_temp_c != null) ? " · for the declared service conditions" : ""}
       </span>
-      {isSaved ? <span className="stamp">Recorded on the part&apos;s record</span> : null}
+      {isSaved ? <span className="stamp">Recorded on the part&apos;s record</span> : <span style={{ color: "var(--ink3)", fontSize: 13 }}>{chosen ? "Selection not recorded" : "No recorded selection at this quantity"}</span>}
       {isSaved && gov?.approval_status === "approved" ? (
         <span className="stamp" style={gov.is_stale ? { background: "#FBF3DC", color: "var(--ink)" } : undefined}>
           {gov.is_stale ? "Signed off, now out of date" : `Signed off${gov.signoff?.by ? ` by ${gov.signoff.by}` : ""}`}
@@ -176,33 +179,23 @@ export function DecideTicket() {
   );
 }
 
-export function DecideSheet() {
+export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string; onNoteChange: (note: string) => void; onNoteSaved: (submitted: string) => void }) {
   const p = usePart();
   const { user } = useAuth();
-  const { opts, gov, chosen, picked, keepBuying, setPick } = useDecideState();
+  const { opts, gov, chosen, picked, keepBuying, isSaved, setPick } = useDecideState();
   const views = useMachineViews();
   const resOf = useRouteRes();
-  const [note, setNote] = React.useState<string>(gov?.disposition_note ?? "");
-  const [noteDirty, setNoteDirty] = React.useState(false);
+  const noteDirty = note !== (gov?.disposition_note ?? "");
   const [busy, setBusy] = React.useState<string | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
   const [askW, setAskW] = React.useState(false);
   const readOnly = useReadOnly("record a part's decision");
   const groupRef = React.useRef<HTMLDivElement>(null);
   const id = p.data.decisionId;
-  React.useEffect(() => {
-    setNote(gov?.disposition_note ?? "");
-    setNoteDirty(false);
-  }, [gov?.disposition_note, gov?.user_disposition]);
 
   const oqOff = !!p.oq && Number(p.oq) > 0 && !p.qs.includes(Number(p.oq));
   const offAt = oqOff || p.costOff || !p.data.cost;
   const loadErr = !!p.data.decisionError;
-  const isSaved =
-    !!gov?.user_disposition && !!chosen && chosen.kind === gov.user_disposition &&
-    (chosen.kind === "supplier"
-      ? (gov.disposition_basis?.quantity ?? null) === p.q
-      : !chosen.route || !gov.disposition_basis || (chosen.route.process === gov.disposition_basis.process && gov.disposition_basis.quantity === p.q));
   const saveOff = !chosen || chosen.off || offAt || loadErr || !id || (isSaved && !noteDirty) || !!busy;
   const saveLabel = isSaved && noteDirty ? "Save note" : isSaved ? "Recorded" : "Record decision";
 
@@ -214,7 +207,7 @@ export function DecideSheet() {
       const wasSaved = isSaved;
       const res = await putDisposition(id, { disposition: chosen.kind, note, quantity: p.q, process: chosen.route?.process, material: chosen.route?.material });
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
-      setNoteDirty(false);
+      onNoteSaved(note);
       p.toast({ text: wasSaved ? `Note saved to record ${shortId(id)}` : `Recorded on record ${shortId(id)}`, link: { label: "Open", href: R.record(id) } });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "The outcome wasn't saved.");
@@ -229,6 +222,7 @@ export function DecideSheet() {
     try {
       const res = await putDisposition(id, { disposition: null });
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
+      onNoteSaved(note);
       setPick(null);
       setAskW(false);
       p.toast({ text: "Decision withdrawn. The record stays." });
@@ -311,19 +305,19 @@ export function DecideSheet() {
           : chosen.kind === "supplier"
             ? { text: "nothing changes with your supplier. The record keeps the quantity and what you pay today, so the answer can be checked again when either changes." }
             : chosen.kind === "acquire"
-              ? { text: "weigh the machine against your other parts.", link: "Parts it would unlock", href: R.triage }
-              : { text: "fix what blocks it (see Make), then check the revised file." };
+              ? { text: "check which parts fit the capability, then assess machine purchase costs and utilization separately.", link: "Check machine fit", href: R.triage }
+              : { text: "fix what blocks it (see Process), then check the revised file." };
   const basis = gov?.disposition_basis;
   // The part's yearly quantity from its parts list: the run's answer is at it (op-08).
   const yearly = yearlyOf(p.data.context);
   const yearlyPriced = yearly != null && p.qs.includes(yearly);
   const specsMust = mustHold(normalizeSpecs(p.data.context?.part_specs ?? null));
   const recText = gov?.user_disposition
-    ? `${LABEL[gov.user_disposition] ?? gov.user_disposition}${basis && !basis.supplier ? `, ${methodName(basis.process).toLowerCase()}` : ""} · ${gov.disposition_updated_at ? new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : ""} · ${basis?.quantity ? `${qtyWord(basis.quantity)} parts · ` : ""}${basis?.supplier && basis.usd_each != null ? `${money(basis.usd_each)} each · ` : ""}${shortId(id)}`
+    ? `Recorded: ${LABEL[gov.user_disposition] ?? gov.user_disposition}${basis && !basis.supplier ? `, ${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : ""} · ${gov.disposition_updated_at ? new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : ""} · ${basis?.quantity ? `${qtyWord(basis.quantity)} parts · ` : "quantity not recorded · "}${basis?.supplier && basis.usd_each != null ? `${money(basis.usd_each)} each · ` : ""}${shortId(id)}`
     : "";
   return (
     <>
-      <SheetTop title="Decision" meta={`Owner ${owner} · recorded on this part’s record`} figs={figs} sure="decide" />
+      <SheetTop title="Decision" meta={`Owner ${owner} · ${isSaved ? "recorded on this part’s record" : "selection not recorded"}`} figs={figs} sure="decide" />
       <div className="scroll">
         <RunNotice />
         {p.interrupted ? null : (
@@ -411,7 +405,7 @@ export function DecideSheet() {
                   </button>
                 </div>
               ) : null}
-              {!askW && !loadErr ? (
+              {!askW && !loadErr && isSaved ? (
                 <SignOff id={id} gov={gov ?? null} onChange={(patch) => p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...patch } : null })} />
               ) : null}
               {askW ? (
@@ -447,10 +441,7 @@ export function DecideSheet() {
                   disabled={!!readOnly}
                   value={note}
                   placeholder="In-house for the first 10 while we compare binder jetting. Revisit at 100."
-                  onChange={(e) => {
-                    setNote(e.target.value);
-                    setNoteDirty(true);
-                  }}
+                  onChange={(e) => onNoteChange(e.target.value)}
                 />
               </label>
               {readOnly ? <ReadOnlyLine line={readOnly} style={{ margin: 0 }} /> : null}

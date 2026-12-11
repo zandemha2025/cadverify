@@ -9,36 +9,45 @@ import * as React from "react";
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
-export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, onEscape: () => void) {
+export function trapFocus(e: React.KeyboardEvent, root: HTMLElement | null, onEscape: () => void) {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    onEscape();
+    return;
+  }
+  if (e.key !== "Tab" || !root) return;
+  const active = root.ownerDocument.activeElement;
+  const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null || el === active);
+  if (!items.length) {
+    e.preventDefault();
+    root.focus();
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const outsideSequence = !items.includes(active as HTMLElement);
+  if (e.shiftKey && (active === first || outsideSequence)) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && (active === last || outsideSequence)) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, onEscape: () => void, open = true) {
   React.useEffect(() => {
+    if (!open) return;
     const back = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
+    const first = ref.current?.querySelector<HTMLElement>("[data-autofocus]") ?? ref.current;
+    first?.focus();
     return () => {
       if (back && document.contains(back)) back.focus();
     };
-  }, [ref]);
+  }, [ref, open]);
   return React.useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onEscape();
-        return;
-      }
-      if (e.key !== "Tab" || !ref.current) return;
-      const items = Array.from(ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null || el === document.activeElement);
-      if (!items.length) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey && (active === first || active === ref.current)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    },
+    (e: React.KeyboardEvent) => trapFocus(e, ref.current, onEscape),
     [ref, onEscape],
   );
 }

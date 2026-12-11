@@ -20,6 +20,9 @@ import { shopChangeText, shopChangedSince, type ShopChange } from "./shop-change
 import { ReadOnlyLine, useReadOnly } from "../read-only";
 import { busyView, sheetRunNotice, viewStep } from "./busy-state";
 import { BusyNotice } from "./busy-notice";
+import { requirementsStatus } from "./requirements";
+import { normalizeSpecs, runSpecs, specLines } from "./specs";
+import { recheckingLabel, useStoredRecheck } from "./recheck-state";
 
 export interface FigItem {
   k: string;
@@ -125,9 +128,40 @@ export function RunNotice() {
     <>
       <BodiesNotice />
       <RunState />
+      <RequirementsNotice />
       <ShopNotice />
       <RatesNotice />
     </>
+  );
+}
+
+/** Saved inputs changed; every answer keeps its checked basis until the next result arrives. */
+function RequirementsNotice() {
+  const p = usePart();
+  const status = requirementsStatus(p.data);
+  const ro = useReadOnly("re-check parts");
+  const running = useStoredRecheck(p.data.key);
+  if (!status || p.interrupted) return null;
+  const { changed, conditionsUnconfirmed } = status;
+  const checked = [p.data.source === "saved" || !p.data.runEnvironment ? "conditions not recorded on this saved check" : envLine(p.data.runEnvironment) ?? "no conditions", ...specLines(runSpecs(p.data.cost))];
+  const saved = [envLine(p.data.context?.service_environment) ?? "no conditions", ...specLines(normalizeSpecs(p.data.context?.part_specs))];
+  return (
+    <div className="note swap" role="status" style={{ marginTop: 8, borderColor: "#E9C46A" }}>
+      <b>{changed ? `Result uses previous ${changed}` : "Saved conditions are not confirmed by this result"}</b>
+      {changed ? <span>Saved {changed} have changed. Process, cost, machine fit and decision still use the previous check.</span> : null}
+      {conditionsUnconfirmed ? <span>This saved result is out of date and does not record its checked conditions. Re-check to confirm that process, cost, machine fit and decision use the conditions saved now.</span> : null}
+      <details>
+        <summary>Saved versus checked requirements</summary>
+        <p>Checked: {checked.join(" · ")}{!runSpecs(p.data.cost) ? " · no specs" : ""}.</p>
+        <p>Saved: {saved.join(" · ")}{!normalizeSpecs(p.data.context?.part_specs) ? " · no specs" : ""}.</p>
+      </details>
+      {ro ? <ReadOnlyLine line={ro} style={{ margin: 0 }} /> : p.canRecheck ? (
+        <span><button className="btn sm ink" type="button" disabled={!!running || p.checking} onClick={() => p.recheck()}>
+          {running ? recheckingLabel(running.seconds) : p.checking ? "Re-checking…" : "Re-check saved requirements"}
+        </button></span>
+      ) : <span>Drop the file on the part to re-check the saved requirements.</span>}
+      {running ? <span>{running.worker ? "On ScaleCAD’s worker, which has more time" : "From the file kept with this part"} · no check used</span> : null}
+    </div>
   );
 }
 
