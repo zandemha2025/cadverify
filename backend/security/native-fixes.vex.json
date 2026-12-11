@@ -11,11 +11,11 @@
       },
       "products": [
         {
-          "@id": "pkg:deb/debian/libexpat1@2.10.0-1%2Bcadverify1"
+          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify1"
         }
       ],
       "status": "fixed",
-      "status_notes": "Built from Debian expat 2.10.0-1 source on trixie, containing upstream UTF-16 validation fix 0cfd15bdf4b2c22d6b0df73610709dfb60921091 and regression tests 28fcfba540f6933aa8904a1514c4811713d2ab72. Runtime installed-library regression check is mandatory."
+      "status_notes": "Built from Debian expat 2.11.0-2 source on trixie, containing upstream UTF-16 validation fix 0cfd15bdf4b2c22d6b0df73610709dfb60921091 and regression tests 28fcfba540f6933aa8904a1514c4811713d2ab72. Runtime installed-library regression check is mandatory."
     },
     {
       "vulnerability": {
@@ -23,11 +23,11 @@
       },
       "products": [
         {
-          "@id": "pkg:deb/debian/libexpat1@2.10.0-1%2Bcadverify1"
+          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify1"
         }
       ],
       "status": "fixed",
-      "status_notes": "Built from Debian expat 2.10.0-1 source on trixie, containing upstream buffer-length validation fix 4d9b1c499ecb66323260a7274edcf86c5eab0517. The image build exercises the installed libexpat.so.1 and requires XML_ParseBuffer to reject oversized lengths before and after a valid parse chunk. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-77214."
+      "status_notes": "Built from Debian expat 2.11.0-2 source on trixie, containing upstream buffer-length validation fix 4d9b1c499ecb66323260a7274edcf86c5eab0517. The image build exercises the installed libexpat.so.1 and requires XML_ParseBuffer to reject oversized lengths before and after a valid parse chunk. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-77214."
     },
     {
       "vulnerability": {
@@ -77,11 +77,11 @@
       },
       "products": [
         {
-          "@id": "pkg:deb/debian/libexpat1@2.10.0-1%2Bcadverify1"
+          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify1"
         }
       ],
       "status": "fixed",
-      "status_notes": "expat DoS via improper memory tracking (CVE-2026-113351) is fixed upstream in the release line shipped as Debian sid source 2.10.0-1; trixie remains vulnerable (Debian marks it <no-dsa>, minor issue), so the native-security stage now builds expat from sid source 2.10.0-1 (up from 2.9.0-1) with the +cadverify1 local revision. The image build's installed-library regression checks still exercise libexpat.so.1. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-113351."
+      "status_notes": "expat DoS via improper memory tracking (CVE-2026-113351) is fixed upstream in the release line shipped as Debian sid source 2.10.0-1; trixie remains vulnerable (Debian marks it <no-dsa>, minor issue), so the native-security stage builds expat from Debian source 2.11.0-2 with the +cadverify1 local revision. The image build's installed-library regression checks still exercise libexpat.so.1. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-113351."
     },
     {
       "vulnerability": {
@@ -102,11 +102,11 @@
       },
       "products": [
         {
-          "@id": "pkg:deb/debian/libexpat1@2.10.0-1%2Bcadverify1"
+          "@id": "pkg:deb/debian/libexpat1@2.11.0-2%2Bcadverify1"
         }
       ],
       "status": "fixed",
-      "status_notes": "expat DoS via delayed entity expansion is fixed upstream in expat 2.10.0 (libexpat PR #1433), which Debian ships as sid source 2.10.0-1 -- exactly the source the native-security stage rebuilds with the +cadverify1 local revision. Trivy's Debian data marks trixie (2.9.0-1~deb13u1) vulnerable and does not recognize the locally revised build as the fixed source. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-115506."
+      "status_notes": "expat DoS via delayed entity expansion is fixed upstream in expat 2.10.0 (libexpat PR #1433), and included in Debian source 2.11.0-2, which the native-security stage rebuilds with the +cadverify1 local revision. Trivy's Debian data marks trixie (2.9.0-1~deb13u1) vulnerable and does not recognize the locally revised build as the fixed source. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-115506."
     },
     {
       "vulnerability": {
