@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/zandemha2025/cadverify/blob/main/backend/security/native-fixes.vex.json",
   "author": "ScaleCad",
-  "timestamp": "2026-11-14T08:00:00Z",
-  "version": 6,
+  "timestamp": "2026-12-11T21:26:00Z",
+  "version": 7,
   "statements": [
     {
       "vulnerability": {
