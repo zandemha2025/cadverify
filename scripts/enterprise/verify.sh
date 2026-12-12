@@ -30,10 +30,13 @@ git rev-parse HEAD >"$out/base.txt"
 cd backend
 run -m alembic upgrade head >"$out/migrate.log" 2>&1
 run -m pytest -q tests/test_rfq_release_pg.py tests/test_rfq_supplier_copy_pg.py tests/test_supplier_links_pg.py \
-    tests/test_usages_pg.py tests/test_usage_preview_pg.py tests/test_supplier_evidence_pg.py tests/test_buyer_comparison_pg.py \
-    tests/test_planning_api_pg.py tests/test_planning_engine.py \
-    tests/test_import_staging.py tests/test_import_staging_pg.py tests/test_tenant_controls_pg.py \
-    tests/test_processor_policy_pg.py tests/test_pressure_upload_pg.py tests/test_pressure_referral.py tests/test_route_scope.py \
+    tests/test_usages_pg.py tests/test_usage_preview_pg.py tests/test_usage_transition_pg.py tests/test_org_gate_toctou_pg.py \
+    tests/test_supplier_evidence_pg.py tests/test_buyer_comparison_pg.py tests/test_supplier_access_lifecycle_pg.py \
+    tests/test_supplier_study.py tests/test_supplier_holdout_gate.py tests/test_commercial_legacy_pg.py tests/test_commercial_report_pg.py \
+    tests/test_planning_*.py tests/test_quality_cases_pg.py tests/test_engineering_checks_pg.py \
+    tests/test_import_staging.py tests/test_import_staging_pg.py tests/test_import_reconciliation.py tests/test_fusion_exports_pg.py \
+    tests/test_tenant_controls_pg.py tests/test_tenant_processors.py tests/test_tenant_workload_pg.py tests/test_processor_policy_pg.py \
+    tests/test_pressure_upload_pg.py tests/test_pressure_referral.py tests/test_pressure_screen.py tests/test_route_scope.py \
     tests/test_share_replace_pg.py tests/test_quote_back.py tests/test_part_context_api.py tests/test_outbound_copies_pg.py | tee "$out/api.log"
 grep -Eq '^[0-9]+ passed in' "$out/api.log"
 if [[ ${2:-all} == api ]]; then exit 0; fi
