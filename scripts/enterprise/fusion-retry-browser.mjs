@@ -11,10 +11,12 @@ fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 assert.equal(fs.readdirSync(dir).length, 0, "Choose an empty proof directory");
 
 const browser = await chromium.launch({ headless: true });
+const checks = [];
 const frames = [];
 const errors = [];
 try {
   for (const width of [320, 960]) {
+    const passed = (label) => checks.push([width + "px · " + label, true]);
     const page = await browser.newPage({ viewport: { width, height: 720 } });
     page.setDefaultTimeout(3500);
     page.on("pageerror", (e) => errors.push(e.message));
@@ -27,6 +29,7 @@ try {
       await page.screenshot({ path: path.join(dir, key + ".png"), fullPage: true });
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), key + " overflow");
       frames.push(key);
+      passed(name + " fits the viewport");
     };
     const click = (name) => page.getByRole("button", { name, exact: true }).click();
     const last = () => page.evaluate(() => window.commands.at(-1));
@@ -79,6 +82,7 @@ try {
       await show({ view: "unconfirmed", ...sample, ...values, retry_after_s: 5 });
     };
     await submit();
+    passed("Material and quantity checks precede explicit confirmation");
     await frame("unconfirmed");
     await page.getByText("Receipt unconfirmed").waitFor();
     const text = await page.locator("main").innerText();
@@ -86,6 +90,7 @@ try {
       assert(text.includes(value), "Missing retry detail " + value);
     }
     assert.equal(await page.locator("main b, input, select").count(), 0);
+    passed("The receipt displays immutable settings and file identity");
     await click("Retry same export");
     assert.deepEqual(await last(), { action: "retry", body: {} });
     await show({
@@ -102,6 +107,7 @@ try {
     await frame("result");
     await click("Open saved record");
     assert.deepEqual(await last(), { action: "open", body: {} });
+    passed("Retry and reopen pass no replacement data or destination");
     await click("Close result");
     await show({ view: "start" });
     await submit();
@@ -114,11 +120,12 @@ try {
     await click("Preview export");
     await page.getByText(/Fusion bridge disconnected/).waitFor();
     assert(!(await page.locator("main").innerText()).includes("SENSITIVE"));
+    passed("Cancel discards the copy and a rejected bridge hides its error details");
     await frame("disconnected");
     await page.close();
   }
   assert.deepEqual(errors, []);
-  fs.writeFileSync(path.join(dir, "results.json"), JSON.stringify({ frames, errors }, null, 2));
+  fs.writeFileSync(path.join(dir, "results.json"), JSON.stringify({ checks, frames, errors }, null, 2));
   console.log("Verified local palette, synthetic bridge,", frames.length, "frames");
 } finally {
   await browser.close();
