@@ -278,7 +278,7 @@ async def restore_current(lab, buyers, old, approved, expected, monkeypatch, rep
     report["restored_download_sha256"] = await download(supplier, approved, mesh, "C")
     path = API + "/" + approved["usage_id"]
     assert (await owner.get(path + "/source?expected_version=1")).content == data
-    check = await post(owner, path + "/decisions", cmd(rerun=True))
+    check = await post(owner, path + "/decisions", cmd(rerun=True, expected_decision_id=approved["decision_id"]))
     assert check["snapshot"]["result"]["estimates"] and not check["release_ready"]
     await deny(supplier, approved)
 
