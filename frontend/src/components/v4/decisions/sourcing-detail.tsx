@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { R } from "../routes";
+import { entryUrl } from "./evidence-model";
 import { Back, Badge, DownloadFile, Problem, ScreenTitle, Waiting } from "./components";
 import { useRead } from "./data";
 import { stamp, titleCase } from "./domain";
@@ -141,6 +142,11 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
           <Link className="btn" href={sourceUsage(current.usage_id)}>
             Compare bids
           </Link>
+          {current.status === "quoted" && (
+            <Link className="btn" href={entryUrl(current.usage_id, current.id)}>
+              Record this bid
+            </Link>
+          )}
           <Link className="btn" href={sourceUsage(current.usage_id, current.id)}>
             Review replacement
           </Link>

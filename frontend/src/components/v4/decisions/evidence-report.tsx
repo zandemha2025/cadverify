@@ -1,0 +1,337 @@
+"use client";
+import Link from "next/link";
+import { useState, type FormEvent } from "react";
+import { Badge, Empty, Field, Problem, Save, Waiting } from "./components";
+import { submit, useOperation, useRead } from "./data";
+import { stamp, titleCase } from "./domain";
+import {
+  fitsPath,
+  receiptUrl,
+  trainingCandidate,
+  type Evidence,
+  type Fit,
+  type Impact,
+  type Metric,
+  type Report,
+} from "./evidence-model";
+import { Facts, SourceData } from "./facts";
+import { supplier, textField } from "./sourcing-model";
+
+const pct = (n: number | null) =>
+  n == null ? "Unknown" : (n * 100).toLocaleString("en-US", { maximumFractionDigits: 2 }) + "%";
+function Statistics({ value }: { value: Metric }) {
+  return (
+    <Facts
+      values={{
+        matched: value.count,
+        relative_count: value.relative_count,
+        median_absolute_error: pct(value.median_absolute),
+        p90_absolute_error: pct(value.p90_absolute),
+        mean_signed_error: pct(value.signed_bias),
+        interval_count: value.interval_count,
+        interval_coverage: pct(value.interval_coverage),
+      }}
+    />
+  );
+}
+export function PrivateReport() {
+  const data = useRead<Report>(supplier + "/report");
+  const report = data.data;
+  if (!report) return data.loading ? <Waiting /> : <Problem error={data.error} retry={data.retry} />;
+  return (
+    <div className="desk-stack">
+      <section className="desk-panel">
+        <h2>Private comparisons</h2>
+        <p>
+          Each comparison needs a matching prediction, source and permission. Relative error uses the observed value
+          as the denominator. Quotes, orders and actuals are separate. These observations cannot validate the pricing
+          model.
+        </p>
+        {Object.entries(report.metrics)
+          .filter(([, v]) => v.count > 0)
+          .map(([key, value]) => (
+            <div key={key} className="desk-event">
+              <h3>
+                {titleCase(key)} · {value.count} matched
+              </h3>
+              <Statistics value={value} />
+            </div>
+          ))}
+        {!Object.values(report.metrics).some((v) => v.count) && (
+          <p className="desk-note">No comparable observations. Accuracy is unknown.</p>
+        )}
+        <h3>Excluded records by reason</h3>
+        {Object.keys(report.exclusions).length ? (
+          <Facts values={report.exclusions} />
+        ) : (
+          <p>No exclusions recorded.</p>
+        )}
+        <h3>Missing predictions</h3>
+        {Object.keys(report.missing_predictions).length ? (
+          <Facts values={report.missing_predictions} />
+        ) : (
+          <p>None recorded.</p>
+        )}
+        {report.breakdown.length > 0 && (
+          <details className="desk-fold">
+            <summary>Breakdown by process, supplier, period and dataset</summary>
+            {report.breakdown.map((r) => (
+              <div className="desk-event" key={JSON.stringify([r.group, r.value, r.metric])}>
+                <b dir="auto">
+                  {titleCase(r.group)} · {r.value} · {titleCase(r.metric)}
+                </b>
+                <Statistics value={r} />
+              </div>
+            ))}
+          </details>
+        )}
+      </section>
+      <section className="desk-panel">
+        <h2>Quantity reconciliation</h2>
+        {!report.lots.length && <p>No eligible lot data.</p>}
+        <ol className="desk-list">
+          {report.lots.map((lot) => (
+            <li key={lot.id}>
+              <div className="desk-spread">
+                <Link href={receiptUrl(lot.id)}>{lot.id}</Link>
+                <Badge
+                  status={
+                    lot.difference ? "quantity_difference" : lot.fully_reconciled ? "reconciled" : "missing_stages"
+                  }
+                />
+              </div>
+              <Facts
+                values={{
+                  ...lot.quantities,
+                  currency: lot.currency,
+                  tooling_once: lot.tooling_once,
+                  day_basis: lot.lead_basis,
+                }}
+              />
+            </li>
+          ))}
+        </ol>
+      </section>
+    </div>
+  );
+}
+function FitRow({ fit, changed }: { fit: Fit; changed: () => void }) {
+  const op = useOperation();
+  const submitReview = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    void op.run(
+      () =>
+        submit(fitsPath + "/" + fit.id + "/review", {
+          decision: textField(form, "action"),
+          reason: textField(form, "reason"),
+          fingerprint: fit.fingerprint,
+        }),
+      changed,
+    );
+  };
+  return (
+    <article className="desk-panel desk-stack">
+      <div className="desk-spread">
+        <h3>
+          {fit.process} · {fit.model_version}
+        </h3>
+        <Badge status={fit.status} />
+      </div>
+      <p dir="auto">{fit.reason}</p>
+      <Facts
+        values={{
+          distinct_designs: fit.independent_cad_count,
+          private_factor: fit.factor,
+          reviewer: fit.reviewed_by,
+          reviewed_at: fit.reviewed_at && stamp(fit.reviewed_at),
+        }}
+      />
+      <small>
+        Fingerprint <code>{fit.fingerprint}</code>
+      </small>
+      <details className="desk-fold">
+        <summary>Recompute from {fit.inputs.length} inputs</summary>
+        <p>
+          For each drawing take the median ratio of observed to estimated cost. Then take the median across drawings.
+        </p>
+        <ul className="desk-list">
+          {fit.inputs.map((input) => (
+            <li key={input.id}>
+              <Link href={receiptUrl(input.id)}>{input.id}</Link>
+              <p>
+                Observed USD {input.actual} · Estimated USD {input.baseline}
+              </p>
+              <small>
+                SHA-256 <code>{input.fingerprint}</code>
+              </small>
+            </li>
+          ))}
+        </ul>
+      </details>
+      {fit.status === "quarantined" && (
+        <p className="desk-warning">The permissions, approvals or calculation changed. The factor is withheld.</p>
+      )}
+      {fit.may_review && fit.status !== "rolled_back" && (
+        <form className="desk-stack" onSubmit={submitReview}>
+          <Field label="Study decision">
+            <select name="action" required defaultValue="">
+              <option value="">Choose a decision</option>
+              {fit.status === "pending" && <option value="approve">Approve this private calculation</option>}
+              <option value="rollback">Roll back this calculation</option>
+            </select>
+          </Field>
+          <Field label="Study review reason">
+            <input name="reason" maxLength={160} required dir="auto" />
+          </Field>
+          <Problem error={op.error} />
+          <div className="desk-actions">
+            <Save busy={op.busy} label="Record study review" />
+          </div>
+        </form>
+      )}
+    </article>
+  );
+}
+export function Studies({ records }: { records: Evidence[] }) {
+  const [revision, refresh] = useState(0);
+  const fits = useRead<{ fits: Fit[] }>(fitsPath, revision);
+  const op = useOperation();
+  const options = records.filter(trainingCandidate);
+  const [selected, choose] = useState<string[]>([]);
+  const renew = () => refresh((r) => r + 1);
+  function calculate(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const reason = textField(new FormData(form), "reason");
+    void op.run(
+      () => submit(fitsPath, { evidence_ids: selected, reason }),
+      () => {
+        choose([]);
+        form.reset();
+        renew();
+      },
+    );
+  }
+  return (
+    <div className="desk-stack">
+      <p className="desk-note">
+        Private calculations only. Neither approval nor rollback changes production prices. Withdrawing a source puts
+        its dependent calculations on hold.
+      </p>
+      {!!options.length ? (
+        <form onSubmit={calculate} className="desk-panel desk-stack">
+          <h2>Compare a private calibration</h2>
+          <p>
+            Choose approved actual costs from one site, process, material class and model version. Only working
+            records with explicit training rights appear.
+          </p>
+          {options.map((r) => (
+            <label key={r.id} className="desk-check">
+              <input
+                type="checkbox"
+                checked={selected.includes(r.id)}
+                onChange={(e) =>
+                  choose(e.target.checked ? [...selected, r.id] : selected.filter((id) => id !== r.id))
+                }
+              />
+              <span dir="auto">
+                {r.reference} · {r.site} · {r.process} · USD {r.price}
+              </span>
+            </label>
+          ))}
+          <Field label="Reason for study">
+            <input name="reason" required maxLength={160} dir="auto" />
+          </Field>
+          <Problem error={op.error} />
+          <div className="desk-actions">
+            <Save
+              busy={op.busy}
+              label="Calculate private factor"
+              disabled={!selected.length || selected.length > 250}
+            />
+          </div>
+        </form>
+      ) : (
+        <Empty title="No eligible inputs to fit">
+          <p>
+            Study inputs require independently accepted actual costs, permission for training and write access. Trials
+            and held-out results stay separate.
+          </p>
+        </Empty>
+      )}
+      {fits.loading && <Waiting />}
+      <Problem error={fits.error} retry={fits.retry} />
+      {fits.data?.fits.map((f) => (
+        <FitRow key={f.id} fit={f} changed={renew} />
+      ))}
+    </div>
+  );
+}
+
+export function Lineage() {
+  const data = useRead<Impact>(supplier + "/impact");
+  const op = useOperation();
+  const [note, feedback] = useState("");
+  const result = data.data;
+  if (!result) return data.loading ? <Waiting /> : <Problem error={data.error} retry={data.retry} />;
+  const { legacy } = result;
+  const unknown = legacy.decisions.filter((r) => r.impact === "unknown" && !r.stale);
+  function quarantine(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const reason = textField(new FormData(e.currentTarget), "reason");
+    void op.run(
+      () => submit<{ stale: string[] }>(supplier + "/impact/quarantine", { fingerprint: legacy.fingerprint, reason }),
+      (r) => {
+        feedback(String(r.stale.length) + " decisions marked stale.");
+        data.retry();
+      },
+    );
+  }
+  return (
+    <div className="desk-stack">
+      {note && (
+        <p className="desk-note" role="status">
+          {note}
+        </p>
+      )}
+      <section className="desk-panel">
+        <h2>Prior cost decisions</h2>
+        <p>
+          Scope includes this workspace’s existing decisions and PDFs still in the local cache. Downloaded copies
+          cannot be counted or recalled.
+        </p>
+        <Facts
+          values={{
+            decisions: legacy.decisions.length,
+            unresolved: unknown.length,
+            calibration: legacy.bundle.status,
+            blockers: result.promotion_blockers,
+          }}
+        />
+        <h3>Historical records by source</h3>
+        <Facts values={legacy.sources} />
+        <SourceData label="Inspect all affected decision IDs, versions and hashes" value={legacy} />
+      </section>
+      {!!unknown.length && (
+        <form className="desk-panel desk-stack" onSubmit={quarantine}>
+          <h2>Quarantine historical results</h2>
+          <p className="desk-warning">
+            This marks {unknown.length} unresolved decisions as stale throughout the workspace. Original values remain
+            available for audit.
+          </p>
+          <Field label="Reason for quarantine">
+            <input name="reason" required maxLength={160} dir="auto" />
+          </Field>
+          <label className="desk-check">
+            <input type="checkbox" required />I reviewed the affected decisions and approve marking them stale.
+          </label>
+          <Problem error={op.error} />
+          <div className="desk-actions">
+            <Save busy={op.busy} label="Quarantine affected results" />
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
