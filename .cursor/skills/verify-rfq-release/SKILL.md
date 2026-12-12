@@ -10,17 +10,17 @@ Use disposable local data. Keep invitation IDs, cookies and public links out of 
 ## Reproduce
 
 1. At the repository root run `scripts/enterprise/prove.sh`. It checks the digest of TLC 1.7.4. Set `TLA2TOOLS` to an offline copy or use the default Java 11+, curl and shasum setup.
-2. In the printed evidence directory, read `fixed.log`, `named.log` and `authority.log`. Require no errors and an empty queue in all three. Each of eleven broken configurations must violate its own invariant.
+2. In the printed evidence directory, read `fixed.log`, `named.log` and `authority.log`. Require no errors and an empty queue in all three. Each of twelve broken configurations must violate its own invariant.
 3. Set `PROOF` to that directory. Generate the charts with PStack statechart.
 
 ```sh
 cd "$PROOF"
-for cfg in Release Broken RetireLink CheckArchive NamedRelease CheckIdentity CheckAgain CheckDuplicate CheckTarget \
+for cfg in Release Broken RetireLink CheckArchive NamedRelease CheckIdentity CheckAgain CheckDuplicate CheckTarget CheckSlot \
   ReleaseAuthority CheckReviewer CheckIssuer CheckCurrent CheckEvidence
 do
   case "$cfg" in
     Release|Broken|RetireLink|CheckArchive) model=Release; view=release ;;
-    NamedRelease|CheckIdentity|CheckAgain|CheckDuplicate|CheckTarget) model=NamedRelease; view=named ;;
+    NamedRelease|CheckIdentity|CheckAgain|CheckDuplicate|CheckTarget|CheckSlot) model=NamedRelease; view=named ;;
     *) model=ReleaseAuthority; view=authority ;;
   esac
   "$HOME/.agents/skills/statechart/scripts/statechart" "$model.tla" --config "$cfg.cfg" \
@@ -33,10 +33,10 @@ done
 
 ## Source map and limits
 
-Last reviewed source is `2f387782a0994c69662002f8e2a159f6cd9160fb`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
+Last reviewed source is `31a3b5f028fc448ba8af3869bda148507157ab5d`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
 
 ```sh
-git diff 2f387782a0994c69662002f8e2a159f6cd9160fb -- \
+git diff 31a3b5f028fc448ba8af3869bda148507157ab5d -- \
   backend/src/api/{rfq_packages,supplier_evidence,tenant_controls,usages}.py \
   backend/src/services/{supplier_inbox,supplier_links,rfq_package_service,share_links,share_service,quote_back}.py \
   backend/src/services/{release_programs,tenant_controls,part_context_service,part_signature_service}.py \
@@ -56,12 +56,13 @@ git diff 2f387782a0994c69662002f8e2a159f6cd9160fb -- \
 
 ### NamedRelease
 
-`NamedCurrentOnly` covers the 16 combinations of ZIP, CAD, price and reply rights on a single invitation. Preview is required. Only time advances while a locked invitation prepares a file. A replacement starts a separate run. The model treats a closure as one operation and models the target bid and retry identity as Boolean matches. It does not simulate multiple bid versions or calculate a digest.
+`NamedCurrentOnly` covers the 16 combinations of ZIP, CAD, price and reply rights on a single invitation. Preview is required. Only time advances while a locked invitation prepares a file. The model tracks one competing request for the same facility contact and use after revocation. Each new invitation’s own access checks start a separate run. The model treats a closure as one operation and models the target bid and retry identity as Boolean matches. It does not simulate multiple bid versions or calculate a digest.
 
 | Step | Implementation |
 | --- | --- |
 | Init, Immediate | `supplier_inbox.issue` freezes one usage, recipient and facility. `authorize`, `_verify` and `_scope` bind identity, permission, manifest and current authority. |
 | Lapse | `usage_access.require_usage`, `usage_reviews.require_release` and `_verify` recheck policy, issuer, account, contact, expiry, revision, approvals and evidence. |
+| Fresh, Renew | `_prepare` serializes the issuance path per organization, recipient, facility and usage. `preview` and `issue` call `_require_current_slot`. An identical active request can recover its original receipt. An older request cannot replace a different current one. Check concurrent behavior in PostgreSQL separately. |
 | Close | `respond` permits a decline before the first bid or a withdrawal against the current bid. The compatibility path accepts an omitted target only for an uncorrected bid. Disputes use the same target test on the buyer route. |
 | Replay | `authorize` and `_verify` require the same named actor and invitation, key and body, including the submitted bid identifier. They recheck live authority. `respond` returns the original receipt. All new actions, file reads and previews remain closed. |
 | Start, Finish, Refuse | `supplier_inbox.download` checks permission both before and after preparation. |
@@ -91,6 +92,7 @@ In an isolated archive disable one guard at a time. Require the indicated test t
 | CheckAgain | Request, expire, release | Skip the second `authorize` in `download`. `test_expiry_during_archive_preparation_denies_release` gets 200. |
 | CheckDuplicate | Close, retry with changes | Skip `previous.body` comparison in `_verify`. `test_terminal_action_can_recover_only_its_own_acknowledgement[decline]` exposes a 409 conflict to a different command on a closed request. Expect 404. |
 | CheckTarget | Close the wrong bid | Skip the `expected_offer_id` comparison in `respond`. `test_late_or_legacy_action_cannot_target_a_correction[withdraw]` closes a corrected bid from a stale tab. |
+| CheckSlot | Revoke, issue again, renew old | Skip the other invitation check in `_require_current_slot`. `test_renewal_of_older_revoked_request_cannot_fork_an_active_invitation` now permits a second preview. The concurrent HTTP test also submits both commands. |
 | CheckReviewer | Conflicted approval | Skip the other-seat conflict check. `test_overlapping_seat_assignments_do_not_allow_two_signatures_by_one_reviewer` accepts a second signature. |
 | CheckIssuer | Three approvals, conflicted issuer | Ignore earlier editors in `require_release`. `test_previous_editor_cannot_release_when_policy_requires_independence` accepts that issuer. |
 | CheckCurrent | Three approvals, authority loss, release | Remove the live seat lookup. `test_legacy_record_drift_cannot_reassign_a_signed_scope_or_seat[delegation]` accepts a different seat's grant. |

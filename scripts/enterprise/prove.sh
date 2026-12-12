@@ -32,7 +32,7 @@ grep 'distinct states' fixed.log | tail -1
 named_tlc() {
     java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -config "$1" NamedRelease.tla
 }
-for guard in CheckIdentity CheckAgain CheckDuplicate CheckTarget; do
+for guard in CheckIdentity CheckAgain CheckDuplicate CheckTarget CheckSlot; do
     sed "s/$guard = TRUE/$guard = FALSE/" NamedRelease.cfg > "$guard.cfg"
     if named_tlc "$guard.cfg" > "$guard.log" 2>&1; then echo "Control $guard unexpectedly passed"; exit 1; fi
     grep -F 'Invariant NamedCurrentOnly is violated' "$guard.log"

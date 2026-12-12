@@ -8,7 +8,7 @@ Follow the [local setup](../../.cursor/skills/verify-scalecad/SKILL.md). From th
 
 ```sh
 (cd backend && PYTHONPATH=. "$PYTHON" -m pytest -q \
-  tests/test_supplier_evidence_pg.py tests/test_buyer_comparison_pg.py \
+  tests/test_supplier_evidence_pg.py tests/test_supplier_retry_pg.py tests/test_buyer_comparison_pg.py \
   tests/test_groundtruth_api.py tests/test_actuals_api.py \
   tests/test_supplier_integrity_pg.py tests/test_confidence_sources.py \
   tests/test_outbound_copies.py tests/test_outbound_copies_pg.py \
@@ -26,10 +26,14 @@ Use a fresh loopback stack with a production build of V4, the legacy Verify work
 
 ```sh
 out=$(mktemp -d)
-for journey in supplier evidence job fabrication commercial progress; do
+for journey in supplier evidence job fabrication commercial progress fusion-retry; do
   E2E_ARTIFACT_DIR="$out/$journey" node "scripts/enterprise/$journey-browser.mjs" || exit 1
 done
 ```
+
+In `supplier`, compare the request ID and exact submission on a lost response. Repeat for a bid, a withdrawal and a decline. Keep a second tab on the original offer while correcting the first. A stale dispute must leave the correction eligible. [Recovery tests](../../backend/tests/test_supplier_retry_pg.py) also race two issuers for one contact and use. Only one invitation may remain current.
+
+In `fusion-retry`, Chromium opens the local palette with a simulated host. Inspect the file digest, quantities, material and site at 320 and 960 pixels. An interrupted confirmation must offer a retry with no editable fields. The packaged HTTP test separately drops a real loopback response after the server saves the receipt, retries the original file and opens the resulting record as its owner.
 
 In `evidence`, try a dated CAD-to-USD conversion outside its period. The preview must stay closed. Supply an end date covering the source, then check the reviewer's conversion source and price per accepted unit. Withdraw permission after review. The study must hide its factor and input prices through reload and rollback. [Receipt checks](../../backend/tests/test_supplier_integrity_pg.py) also reserve evaluation files across renamed references. [Job checks](../../backend/tests/test_confidence_sources.py) exercise missing geometry, excluded operations and an unusable residual that previously collapsed a stated ±35% range to zero.
 

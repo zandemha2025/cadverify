@@ -1,9 +1,14 @@
 export const title = "When can the named recipient receive the request?"
 export const state = (v) => v.unsafe ? "Unauthorized transfer" :
+  v.mode === "other" ? "New invitation active" :
+  v.mode === "revoked" ? "Original revoked" :
+  v.mode === "superseded" ? "Replaced" :
   v.mode === "closed" ? "Reply closed" :
   v.mode === "active" ? (v.pending === "idle" ? "Invitation open" : "Preparing file") :
   v.pending === "idle" ? "Invitation blocked" : "Expired during preparation"
 export const step = (a, _from, to) => ({
+  Fresh: "Issue after revocation",
+  Renew: to.unsafe ? "Reopen alongside a newer request" : "Replace with approval",
   Close: to.unsafe ? "Close the wrong bid" : "Decline or withdraw the reviewed bid",
   Replay: to.unsafe ? "Accept a different command" : "Recover the original receipt",
   Immediate: to.unsafe ? "Open a forwarded request" : "Read or reply with permission",

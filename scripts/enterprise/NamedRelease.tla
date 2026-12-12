@@ -1,5 +1,5 @@
 --------------------------- MODULE NamedRelease ----------------------------
-CONSTANT CheckIdentity, CheckAgain, CheckDuplicate, CheckTarget
+CONSTANT CheckIdentity, CheckAgain, CheckDuplicate, CheckTarget, CheckSlot
 Rights == {"zip", "cad", "price", "reply"}
 Causes == {"review", "contact", "revision", "issuer", "revoked", "expired", "quality", "policy"}
 VARIABLES mode, rights, pending, unsafe
@@ -36,6 +36,14 @@ Replay == \E sameRequest \in BOOLEAN :
 Lapse == /\ (Current \/ mode = "closed")
          /\ mode' \in IF pending = "idle" THEN Causes ELSE {"expired"}
          /\ UNCHANGED <<rights, pending, unsafe>>
+Fresh == /\ mode = "revoked" /\ pending = "idle"
+         /\ mode' = "other"
+         /\ UNCHANGED <<rights, pending, unsafe>>
+Renew == /\ mode \in {"active", "closed", "revoked", "other"} /\ pending = "idle"
+         /\ mode # "other" \/ ~CheckSlot
+         /\ mode' = "superseded"
+         /\ unsafe' = (mode = "other")
+         /\ UNCHANGED <<rights, pending>>
 Finish == /\ pending # "idle"
           /\ (~CheckAgain \/ Allowed(pending))
           /\ unsafe' = ~(Current /\ pending \in rights)
@@ -45,6 +53,6 @@ Refuse == /\ pending # "idle" /\ ~Current /\ CheckAgain
           /\ pending' = "idle"
           /\ UNCHANGED <<mode, rights, unsafe>>
 Closed == /\ ~Current /\ pending = "idle" /\ UNCHANGED vars
-Next == Close \/ Replay \/ Immediate \/ Start \/ Lapse \/ Finish \/ Refuse \/ Closed
+Next == Fresh \/ Renew \/ Close \/ Replay \/ Immediate \/ Start \/ Lapse \/ Finish \/ Refuse \/ Closed
 NamedCurrentOnly == ~unsafe
 ===========================================================================
