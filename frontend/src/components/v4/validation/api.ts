@@ -76,8 +76,8 @@ export type Mapping = {
   date_order: "mdy" | "dmy";
   process_map: Record<string, string>;
   test: boolean;
-  /** What the file's numbers are (op-18): what we paid a supplier, or what it cost us to make. A row's Kind wins. */
-  source?: "made" | "bought";
+  /** File default for blank Kind cells. */
+  source?: "made" | "bought" | "quoted";
   /** Why ScaleCAD guessed it ("it has a Vendor column"), until the person chooses. */
   source_guess?: string | null;
 };
@@ -112,6 +112,7 @@ export type PreviewRow = {
 };
 
 export type Preview = {
+  preview_sha256: string;
   file: { name: string; kind: "csv" | "xlsx"; rows: number; notes: string[] };
   headers: string[];
   sample: string[][];
@@ -124,7 +125,7 @@ export type Preview = {
   rows: PreviewRow[];
 };
 
-export type ImportResult = { imported: number; parts: number; test: number; bought?: number; made?: number; rows: number; not_imported: { line: number | null; status?: string; reason: string }[] };
+export type ImportResult = { imported: number; replayed?: number; parts: number; test: number; bought?: number; made?: number; rows: number; not_imported: { line: number | null; status?: string; reason: string }[] };
 
 function form(file: File, mapping: Mapping | null, choices: Record<string, string> | null): FormData {
   const f = new FormData();
@@ -138,8 +139,10 @@ export function previewActuals(file: File, mapping: Mapping | null, choices: Rec
   return call("/actuals/preview", { method: "POST", body: form(file, mapping, choices) });
 }
 
-export function importActuals(file: File, mapping: Mapping, choices: Record<string, string>): Promise<ImportResult> {
-  return call("/actuals/import", { method: "POST", body: form(file, mapping, choices) });
+export function importActuals(file: File, mapping: Mapping, choices: Record<string, string>, preview: string): Promise<ImportResult> {
+  const body = form(file, mapping, choices);
+  body.append("preview_sha256", preview);
+  return call("/actuals/import", { method: "POST", body });
 }
 
 /* ---------------- accuracy ---------------- */
@@ -225,7 +228,8 @@ export type Summary = {
   rates_priced?: number[];
   /** What the figures above summarize: your own job costs against ScaleCAD's estimate. */
   population?: string;
-  quoted?: Summary['bought'];
+  quoted?: Summary["bought"];
+  supplier_excluded?: { invoice: number; quote: number };
   supplier_validation?: false;
   bought?: { population: string; actuals: number; compared: number; not_compared: number; parts: number; enough: boolean; cost: Stats };
 };

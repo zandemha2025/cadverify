@@ -96,5 +96,6 @@ def test_the_template_leads_with_the_answer_and_never_splits_a_row():
     assert "tr { page-break-inside: avoid; break-inside: avoid; }" in html
     assert "<td>Dana Ruiz</td>" in html and "at 120" in html
     # One actual is counted, not judged.
-    assert "not enough to say how accurate ScaleCAD is for you (8 or more give a fair picture)" in html
+    assert "Descriptive comparisons require 8 parts." in html
+    assert "a fair picture" not in html
     assert "median error" not in html

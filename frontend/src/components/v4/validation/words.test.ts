@@ -101,3 +101,9 @@ test("a supplier quote cannot be described as an invoice, a payment or a model v
   assert.match(words, /7 supplier quotes/);
   assert.doesNotMatch(words, /invoice|paid|fair picture|validated/i);
 });
+
+test("excluded supplier source types remain distinct from paid amounts and from machine adjustments", async () => {
+  const { boughtLine } = await import("./words.ts");
+  const summary = { supplier_excluded: { invoice: 2, quote: 1 } } as unknown as Summary;
+  assert.equal(boughtLine(summary), "2 unverified supplier invoices excluded from summary figures. 1 unverified supplier quote excluded from summary figures. Supplier records stay outside machine calibration.");
+});

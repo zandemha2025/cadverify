@@ -12,7 +12,7 @@ import * as React from "react";
 import { Dialog } from "../shop/common";
 import { PROCS } from "../shop/shop-derive";
 import { cx } from "../ui";
-import { importActuals, previewActuals, type FieldKey, type ImportResult, type Mapping, type PartPick, type Preview, type PreviewRow } from "./api";
+import { ActualsApiError, importActuals, previewActuals, type FieldKey, type ImportResult, type Mapping, type PartPick, type Preview, type PreviewRow } from "./api";
 import { basisWord, hoursWord, methodWord, moneyWord } from "./words";
 import "./validation.css";
 
@@ -28,7 +28,7 @@ const DETAILS: { key: FieldKey; label: string }[] = [
   { key: "date", label: "Date" },
   { key: "reference", label: "Job, PO or invoice no." },
   { key: "notes", label: "Notes" },
-  { key: "kind", label: "Kind (actual, quote, test)" },
+  { key: "kind", label: "Kind (actual, invoice, quote or test)" },
 ];
 
 const letter = (i: number) => {
@@ -68,6 +68,8 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
   const [mapping, setMapping] = React.useState<Mapping | null>(null);
   const [choices, setChoices] = React.useState<Record<string, string>>({});
   const [loading, setLoading] = React.useState(true);
+  const [refresh, setRefresh] = React.useState(0);
+  const [stale, setStale] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [importing, setImporting] = React.useState(false);
   const [filter, setFilter] = React.useState<Filter>("all");
@@ -88,7 +90,8 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
           (p) => {
             if (my !== seq.current) return;
             setPreview(p);
-            setError(null);
+            setStale(!p.preview_sha256);
+            setError(p.preview_sha256 ? null : "The preview could not be confirmed. Refresh before importing.");
             setLoading(false);
             if (!mapping) {
               fromServer.current = true;
@@ -97,6 +100,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
           },
           (e) => {
             if (my !== seq.current) return;
+            setStale(true);
             setError(e instanceof Error ? e.message : "The file couldn’t be read.");
             setLoading(false);
           }
@@ -105,7 +109,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
       mapping ? 250 : 0
     );
     return () => clearTimeout(t);
-  }, [file, mapping, choices]);
+  }, [file, mapping, choices, refresh]);
 
   const m = mapping;
   const s = preview?.summary;
@@ -147,14 +151,19 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
   const unresolved = (preview?.rows ?? []).filter((r) => r.status === "ambiguous").length;
 
   const doImport = async () => {
-    if (!m) return;
+    if (!m || !preview?.preview_sha256 || loading || stale || importing) return;
     setImporting(true);
     setError(null);
     try {
-      const r = await importActuals(file, m, choices);
+      const r = await importActuals(file, m, choices, preview.preview_sha256);
       onImported(r);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The import didn’t finish. Nothing was saved.");
+      if (e instanceof ActualsApiError && e.status > 0 && e.status < 500) {
+        setStale(true);
+        setError(e.message);
+      } else {
+        setError("The import result is unknown. Retry the same rows to check which entries are already present.");
+      }
     } finally {
       setImporting(false);
     }
@@ -163,7 +172,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
   const footer =
     step === "columns" ? (
       <>
-        <button className="btn ink sm" type="button" onClick={() => setStep("rows")} disabled={!preview || loading}>
+        <button className="btn ink sm" type="button" onClick={() => setStep("rows")} disabled={!preview || loading || stale}>
           {preview ? `Check ${preview.summary.rows} ${preview.summary.rows === 1 ? "row" : "rows"}` : "Reading…"}
         </button>
         <button className="btn sm" type="button" onClick={onClose}>
@@ -175,7 +184,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
       </>
     ) : (
       <>
-        <button className="btn ink sm" type="button" onClick={() => void doImport()} disabled={!ready || importing || loading}>
+        <button className="btn ink sm" type="button" onClick={() => void doImport()} disabled={!ready || importing || loading || stale || !preview?.preview_sha256}>
           {importing ? "Importing…" : `Import ${ready} ${ready === 1 ? "row" : "rows"}`}
         </button>
         <button className="btn sm" type="button" onClick={() => setStep("columns")} disabled={importing}>
@@ -199,7 +208,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
           <span>{step === "rows" ? <b>2 Rows</b> : "2 Rows"}</span>
         </p>
         <p className="fh" style={{ margin: 0 }}>
-          <b style={{ color: "var(--ink)" }}>{file.name}</b>
+          <b dir="auto" style={{ color: "var(--ink)", overflowWrap: "anywhere" }}>{file.name}</b>
           {preview ? ` · ${preview.file.rows} ${preview.file.rows === 1 ? "row" : "rows"} · ${preview.file.kind === "xlsx" ? "first sheet of the workbook" : "CSV"} · ${preview.parts_checked} checked ${preview.parts_checked === 1 ? "part" : "parts"} to match against` : ""}
         </p>
         {preview?.file.notes.map((n) => (
@@ -210,7 +219,8 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
         {error ? (
           <div className="banner bad" role="alert">
             <span>
-              <b>{preview ? "Couldn’t update." : "This file can’t be read."}</b> {error}
+              <b>{preview ? "Couldn’t confirm." : "This file can’t be read."}</b> {error}
+              {stale && <button className="btn sm" type="button" disabled={loading} onClick={() => setRefresh((n) => n + 1)}>Refresh preview</button>}
             </span>
           </div>
         ) : null}
@@ -244,23 +254,21 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
             <div className="val-map">
               <p className="val-grp">What these numbers are</p>
               <div className="field" style={{ gridColumn: "1 / -1" }}>
-                <span className="seg" role="radiogroup" aria-label="What these numbers are" style={{ width: "fit-content", maxWidth: "100%", whiteSpace: "nowrap" }}>
-                  {(
-                    [
-                      ["bought", "What we paid a supplier"],
-                      ["made", "What it cost us to make"],
-                    ] as const
-                  ).map(([k, l]) => (
-                    <button key={k} type="button" role="radio" className={cx((m.source ?? "made") === k && "on")} aria-checked={(m.source ?? "made") === k} onClick={() => setMapping({ ...m, source: k, source_guess: null })}>
-                      {l}
-                    </button>
-                  ))}
-                </span>
+                <label htmlFor={`${ids}-source`}>Source for rows without a kind</label>
+                <select
+                  id={`${ids}-source`}
+                  value={m.source ?? "made"}
+                  onChange={(event) => setMapping({ ...m, source: event.target.value as Mapping["source"], source_guess: null })}
+                >
+                  <option value="made">In-house job</option>
+                  <option value="bought">Supplier invoice or PO receipt</option>
+                  <option value="quoted">Supplier quote</option>
+                </select>
                 <span className="fh">
-                  {(m.source ?? "made") === "bought"
-                    ? "Invoices or PO receipts: compared with ScaleCAD’s outside price at the same quantity, never with the cost of making it on your machines, and never used to calibrate them."
-                    : "Your own jobs: compared with ScaleCAD’s estimate for the method and quantity; these can calibrate future estimates."}
-                  {m.source_guess ? ` Chosen because ${m.source_guess}; change it if that’s wrong.` : ""} A Kind column, when you pick one, decides row by row.
+                  {m.source === "made" || !m.source
+                    ? "Eligible shop jobs can adjust future estimates."
+                    : "Supplier amounts stay out of machine calibration."}
+                  {m.source_guess ? ` Check this choice. ScaleCAD suggested it because ${m.source_guess}.` : ""} A Kind column takes precedence. Unrecognized values require review. Practice rows stay excluded.
                 </span>
               </div>
               <p className="val-grp">Which part (one is enough; more narrow it down)</p>
@@ -426,6 +434,8 @@ function RowView({ r, parts, choice, onChoose }: { r: PreviewRow; parts: PartPic
     v.hours_each != null ? `${hoursWord(v.hours_each)} each` : null,
     v.cost_each != null ? `${moneyWord(v.cost_each)} each` : null,
   ].filter(Boolean);
+  const origin = v.test ? "Practice" : v.source_type === "quote" ? "Supplier quote"
+    : v.source_type === "invoice" ? "Invoice or PO receipt" : v.source_type === "unknown" ? "Source unknown" : "In-house job";
   const tone = r.status === "matched" ? "c-ok" : r.status === "ambiguous" ? "c-warn" : r.status === "error" ? "c-bad" : "c-unk";
   const word = r.status === "matched" ? (v.test ? "Matched · test" : "Matched") : r.status === "ambiguous" ? "Choose" : r.status === "error" ? "Problem" : "Not matched";
   const sid = `row-${r.line}`;
@@ -433,7 +443,8 @@ function RowView({ r, parts, choice, onChoose }: { r: PreviewRow; parts: PartPic
     <div className="val-row" role="listitem">
       <span className="ln">Row {r.line}</span>
       <span>
-        <b>{who}</b>
+        <b dir="auto" style={{ overflowWrap: "anywhere" }}>{who}</b>
+        <small>{origin}</small>
         <small>{[...nums, v.process ? methodWord(v.process) : null, v.machine, v.date].filter(Boolean).join(" · ")}</small>
       </span>
       <span>

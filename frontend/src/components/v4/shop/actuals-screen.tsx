@@ -159,8 +159,10 @@ export function ActualsScreen() {
         {banner?.kind === "imported" ? (
           <Banner tone={banner.r.not_imported.length ? "warn" : "ok"} onDismiss={() => setBanner(null)}>
             <b>
-              {banner.r.imported} {banner.r.imported === 1 ? "actual" : "actuals"} imported for {banner.r.parts} {banner.r.parts === 1 ? "part" : "parts"}
-              {banner.r.test ? ` (${banner.r.test} test)` : ""}
+              {banner.r.imported} new {banner.r.imported === 1 ? "entry" : "entries"}
+              {banner.r.imported ? ` for ${banner.r.parts} ${banner.r.parts === 1 ? "part" : "parts"}` : ""}
+              {banner.r.test ? ` · ${banner.r.test} test or unverified` : ""}
+              {banner.r.replayed ? ` · ${banner.r.replayed} already present` : ""}
               {banner.r.bought ? ` · ${banner.r.bought === banner.r.imported ? "all" : banner.r.bought} supplier records excluded from calibration` : ""}
               {banner.r.not_imported.length ? ` · ${banner.r.not_imported.length} not imported` : ""}
             </b>

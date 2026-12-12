@@ -117,6 +117,7 @@ async def import_actuals(
     file: UploadFile = File(...),
     mapping: Optional[str] = Form(None),
     choices: Optional[str] = Form(None),
+    preview_sha256: str | None = Form(None, pattern=r"^[0-9a-f]{64}$"),
     user: AuthedUser = Depends(require_org_writer),
     session: AsyncSession = Depends(get_db_session),
 ):
@@ -124,14 +125,17 @@ async def import_actuals(
     data = await _read(file)
     try:
         out = await svc.import_rows(session, org_id, user.user_id, file.filename or "actuals.csv", data,
-                                    _json_form(mapping, "mapping"), _json_form(choices, "choices"))
+                                    _json_form(mapping, "mapping"), _json_form(choices, "choices"), preview_sha256)
+    except svc.PreviewChanged as exc:
+        raise HTTPException(status_code=409, detail={"code": "preview_changed", "message": str(exc)}) from exc
     except svc.TableError as exc:
         raise HTTPException(status_code=422, detail={"code": "unreadable", "message": str(exc)})
     from src.services.audit_service import emit_event
 
     await emit_event(session, user.user_id, "actuals.imported", "ground_truth", None,
                      {"org_id": org_id, "imported": out["imported"], "parts": out["parts"],
-                      "test": out["test"], "rows": out["rows"]}, org_id=org_id)
+                      "test": out["test"], "rows": out["rows"], "replayed": out["replayed"],
+                      "not_imported": len(out["not_imported"])}, org_id=org_id)
     await session.commit()
     return out
 

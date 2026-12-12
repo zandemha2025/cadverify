@@ -178,7 +178,7 @@ export function PrivateReport() {
                     single charge in the original currency.
                   </p>
                   {!!lot.missing_observations?.length && (
-                    <p className="desk-note">Missing from the job record · {lot.missing_observations.map(measureName).join(" · ")}</p>
+                    <p>Missing from the job record · {lot.missing_observations.map(measureName).join(" · ")}</p>
                   )}
                   {lot.decision_id && (
                     <Facts values={{
@@ -229,7 +229,7 @@ function FitRow({ fit, changed }: { fit: Fit; changed: () => void }) {
       <Facts
         values={{
           distinct_designs: fit.independent_cad_count,
-          private_factor: fit.factor,
+          private_factor: fit.factor ?? "Withheld",
           reviewer: fit.reviewed_by,
           reviewed_at: fit.reviewed_at && stamp(fit.reviewed_at),
         }}

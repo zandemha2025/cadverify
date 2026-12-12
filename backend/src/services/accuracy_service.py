@@ -502,6 +502,10 @@ def summarize(rows: list[dict]) -> dict:
         "compared": len(compared),
         "not_compared": len(real) - len(compared),
         "test": len(rows) - len(everything),
+        "supplier_excluded": {
+            source: sum(1 for r in rows if r.get("test") and r.get("source_type") == source)
+            for source in ("invoice", "quote")
+        },
         "bought": _supplier_summary(everything, "invoice"),
         "quoted": _supplier_summary(everything, "quote"),
         "supplier_validation": False,

@@ -198,18 +198,22 @@
 
   <h2>Checked against your actuals</h2>
   {% set a = r.accuracy %}
-  {% set b = a.bought or {} %}
-  {% if b.actuals %}
-  <p><strong>What you paid suppliers</strong> against ScaleCAD's outside price at the same quantity:
-    {% if r.bought_shown and b.cost.n %}median difference {{ b.cost.median_abs_pct | round | int }}% on {{ b.parts }} parts, worst {{ b.cost.worst_pct | pct }}{% if b.cost.with_range %}; {{ b.cost.inside }} of {{ b.cost.with_range }} inside ScaleCAD's range{% endif %}.
-    {% else %}{{ b.actuals }} {{ 'invoice' if b.actuals == 1 else 'invoices' }} on {{ b.parts }} {{ 'part' if b.parts == 1 else 'parts' }} compared: not enough to say how close ScaleCAD's outside prices are ({{ a.min_parts }} parts or more give a fair picture).{% endif %}
-  </p>
-  {% endif %}
-  {% if not a.parts and b.actuals %}
-  <p><strong>What you made</strong>: no job of your own is logged yet, so how accurate ScaleCAD's in-house estimates are isn't known. Log a few made in-house to find out.</p>
-  {% endif %}
+  {% for kind, source, name in [('bought', 'invoice', 'invoice'), ('quoted', 'quote', 'quote')] %}
+    {% set b = a.get(kind) or {} %}
+    {% if b.actuals %}
+    <p><strong>{{ b.actuals }} supplier {{ name }}{{ '' if b.actuals == 1 else 's' }}</strong>.
+      {{ b.compared }} matched {{ "this run's" if a.record_basis == 'run' else 'the latest' }} outside estimate at the same quantity.
+      {% if b.enough and b.cost.n %}Median absolute error was {{ b.cost.median_abs_pct | round | int }}% across {{ b.parts }} parts.
+      {% if b.cost.with_range %}{{ b.cost.inside }} of {{ b.cost.with_range }} fell inside ScaleCAD's range.{% endif %}
+      {% endif %}
+    </p>
+    {% endif %}
+    {% set excluded = (a.get('supplier_excluded') or {}).get(source, 0) %}
+    {% if excluded %}<p>{{ excluded }} unverified supplier {{ name }}{{ '' if excluded == 1 else 's' }} excluded from summary figures.</p>{% endif %}
+  {% endfor %}
   {% if a.parts and not r.accuracy_shown %}
-  <p><strong>What you made</strong>: {{ a.parts }} {{ 'part has' if a.parts == 1 else 'parts have' }} actuals: not enough to say how accurate ScaleCAD is for you ({{ a.min_parts }} or more give a fair picture), so no accuracy figure is given yet.</p>
+  <p><strong>In-house jobs</strong> cover {{ a.parts }} {{ 'part' if a.parts == 1 else 'parts' }}.
+    Descriptive comparisons require {{ a.min_parts }} parts.</p>
   {% endif %}
   {% if a.parts and r.accuracy_shown %}
   <p><strong>What you made</strong>: {{ a.population }}.</p>
@@ -240,7 +244,7 @@
   {% endif %}
   {% endif %}
   {% if r.calibration %}
-  <div class="note">Calibration in effect: applied {{ (r.calibration.applied_at or '')[:10] }}{% if r.calibration.applied_by %} by {{ r.calibration.applied_by }}{% endif %}, for {% for p, f in r.calibration.factors.items() %}{{ p | proc }}{% if f.hours %}, machine time {{ f.hours | factor }}{% endif %}{% if f.cost %}, cost {{ f.cost | factor }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}.</div>
+  <div class="note">Current shop adjustment for new estimates, applied {{ (r.calibration.applied_at or '')[:10] }}{% if r.calibration.applied_by %} by {{ r.calibration.applied_by }}{% endif %}, for {% for p, f in r.calibration.factors.items() %}{{ p | proc }}{% if f.hours %}, machine time {{ f.hours | factor }}{% endif %}{% if f.cost %}, cost {{ f.cost | factor }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}.</div>
   {% endif %}
   <div class="note{% if not a.enough %} warn{% endif %}">
     <ul class="caveats">

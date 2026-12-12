@@ -684,7 +684,17 @@ async def ingest_record(
     session: AsyncSession, org_id: str, user_id: Optional[int], payload: dict,
     *, parts_dir: Optional[str] = None,
 ) -> GroundTruthRecordRow:
-    """Insert ONE org-scoped ground-truth record.
+    """Keep explicit editor corrections separate from replayable file imports."""
+    row, _ = await ingest_with_receipt(session, org_id, user_id, payload, parts_dir=parts_dir,
+                                       replace_unreferenced=True)
+    return row
+
+
+async def ingest_with_receipt(
+    session: AsyncSession, org_id: str, user_id: int | None, payload: dict,
+    *, parts_dir: str | None = None, replace_unreferenced: bool = False,
+) -> tuple[GroundTruthRecordRow, bool]:
+    """Return the stored row and whether this request created it.
 
     Validates through the ``GroundTruthRecord`` dataclass first, so the API can
     never persist a record the costing layer would reject (positive cost,
@@ -839,13 +849,15 @@ async def ingest_record(
                   "actual_setup_hours", "actual_labor_hours", "actual_inspection_hours",
                   "actual_cycle_seconds", "machine", "notes", "part_number", "match_basis")
         if all(getattr(row, field) == getattr(prior, field) for field in fields):
-            return prior
+            return prior, False
         if ref:
             raise ValueError("This reference already has a different value. Give the correction a new reference.")
+        if not replace_unreferenced:
+            raise ValueError("An earlier entry without a reference differs. Give this job a distinct reference.")
         await session.delete(prior)
     session.add(row)
     await session.flush()
-    return row
+    return row, True
 
 
 async def calibration_summary(session: AsyncSession, org_id: str) -> dict[str, int]:

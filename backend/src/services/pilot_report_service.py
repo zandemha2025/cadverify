@@ -434,23 +434,19 @@ def caveats(summary: dict, scope_kind: str, calibration: Optional[dict]) -> list
     if n == 0:
         out.append("No actuals from your shop are matched to these parts yet, so ScaleCAD's accuracy on them isn't known.")
     elif not summary.get("enough"):
-        out.append(f"{n} {'part' if n == 1 else 'parts'} with actuals: not enough to say how accurate ScaleCAD is for you; "
-                   f"{summary.get('min_parts')} or more give a fair picture.")
+        out.append(f"{n} {'part' if n == 1 else 'parts'} with actuals: not enough to say how accurate ScaleCAD is for you. "
+                   f"Descriptive comparisons require {summary.get('min_parts')} parts.")
     else:
         out.append(f"Checked against your actuals on {n} parts.")
     if summary.get("test"):
         t = summary["test"]
-        out.append(f"{t} test {'row is' if t == 1 else 'rows are'} shown in Actual costs but not counted here.")
-    out.append("What you made is compared with ScaleCAD's estimate for the same part, method and quantity, before any "
-               "calibration; what you paid a supplier with ScaleCAD's outside price at the same quantity, never with "
-               "the cost of making it.")
-    bought = summary.get("bought") or {}
-    if bought.get("actuals"):
-        out.append(f"{bought['actuals']} supplier {'invoice is' if bought['actuals'] == 1 else 'invoices are'} "
-                   "kept apart from the figures for what you made, and none of them calibrates your machines.")
+        out.append(f"{t} test or unverified {'row is' if t == 1 else 'rows are'} excluded from these figures.")
+    out.append("In-house jobs use the estimate for the same part, method and quantity before any calibration.")
+    out.append("Quotes and invoices are separate comparisons against outside estimates. "
+               "Neither proves payment, calibrates your machines or establishes supplier pricing accuracy.")
     if calibration:
-        out.append("A calibration from your actuals is applied to new estimates; figures here are from before it, "
-                   "and its effect was measured with each part held out.")
+        out.append("The current shop adjustment applies to new estimates. "
+                   "The comparison uses the original estimate for each job.")
     if scope_kind == "all":
         out.append("Hours, material and cost for all parts are at each part's yearly quantity where it has one "
                    "its record priced, else at the quantity its page opens at.")

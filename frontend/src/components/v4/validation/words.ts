@@ -77,6 +77,10 @@ export function boughtLine(s: Summary | null): string | null {
     const errors = row.enough ? ` Median absolute error was ${absPct(row.cost.median_abs_pct)} across ${partsWord(row.parts)}.` : "";
     lines.push(`${label}. ${matches}.${errors}`);
   }
+  for (const name of ["invoice", "quote"] as const) {
+    const count = s?.supplier_excluded?.[name];
+    if (count) lines.push(`${count} unverified supplier ${name}${count === 1 ? "" : "s"} excluded from summary figures.`);
+  }
   return lines.length ? lines.join(" ") + " Supplier records stay outside machine calibration." : null;
 }
 

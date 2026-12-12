@@ -366,4 +366,90 @@ await checkWorkspace(async (workspace) => {
     );
   }
   rec("An older record never invents measurements or prints NaN", unavailable);
+
+  // Real signed prepare/commit. The response is lost after the first commit reaches PostgreSQL.
+  await p.goto("/app/shop/actuals");
+  await noClip(p, 390);
+  const entries = [
+    ["unknown vendor estimate", "USD", "محاكاة"],
+    ["synthetic quote", "USD", "演習"],
+    ["", "USD", "example-quote"],
+    ["actual", "CAD", "unconverted"],
+    ["invoice", "USD", "example-invoice"],
+  ];
+  const sheetBytes = ["File hash,Qty,Cost each,Currency,Process,Reference,Kind", ...entries.map(
+    ([kind, currency, reference], i) => [fx.cad, 100, 31 + i, currency, "3-axis mill", reference, kind].join(","),
+  )].join("\n");
+  const responseFor = (endpoint) => p.waitForResponse(
+    (r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/actuals/" + endpoint),
+  );
+  const initial = responseFor("preview");
+  await p.getByLabel("Choose a CSV or Excel file of your actuals").setInputFiles({
+    name: "تدريب-" + "架空".repeat(25) + ".csv", mimeType: "text/csv", buffer: Buffer.from(sheetBytes),
+  });
+  const draft = await (await initial).json();
+  rec(
+    "Preview holds unknown origins and foreign currency",
+    draft.summary.matched === 3 && draft.summary.error === 2 && draft.summary.test === 1 &&
+      draft.rows[0].errors[0].includes("Kind") && draft.rows[3].errors[0].includes("US dollars"),
+  );
+  const dialog = p.getByRole("dialog");
+  const source = dialog.getByRole("combobox", { name: "Source for rows without a kind" });
+  const reviewRows = dialog.getByRole("button", { name: "Check 5 rows" });
+  await source.waitFor();
+  await p.route("**/actuals/preview", (route) => route.abort("failed"), { times: 1 });
+  await source.selectOption("quoted");
+  const refresh = dialog.getByRole("button", { name: "Refresh preview" });
+  await refresh.waitFor();
+  rec("A failed refresh disables the previous preview", await reviewRows.isDisabled());
+  await refresh.scrollIntoViewIfNeeded();
+  await view(p, "preview-failed-390");
+  const changed = responseFor("preview");
+  await refresh.press("Enter");
+  const reviewed = await (await changed).json();
+  rec("File defaults cannot replace explicit practice and invoice labels",
+      reviewed.rows[1].values.test && reviewed.rows[2].values.source_type === "quote" &&
+      reviewed.rows[4].values.source_type === "invoice" && reviewed.preview_sha256 !== draft.preview_sha256);
+  await reviewRows.press("Enter");
+  await dialog.getByText("Supplier quote", { exact: true }).waitFor();
+  await dialog.getByText("Source unknown", { exact: true }).waitFor();
+  const sendRows = dialog.getByRole("button", { name: "Import 3 rows" });
+  for (const width of [1280, 320, 390]) {
+    await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    const fits = await dialog.evaluate((panel) => [...panel.querySelectorAll("button, .val-row, select")].every(
+      (node) => node.clientWidth === 0 || node.scrollWidth <= node.clientWidth + 1,
+    ));
+    rec("Actuals review fits " + width + "px", fits);
+  }
+  await view(p, "preview-390");
+  let committed;
+  await p.route("**/actuals/import", async (route) => {
+    const reply = await route.fetch();
+    committed = await reply.json();
+    await route.abort("failed");
+  }, { times: 1 });
+  await sendRows.press("Enter");
+  await dialog.getByText("The import result is unknown.", { exact: false }).first().waitFor();
+  rec(
+    "Lost reply follows a real three-row commit",
+    committed?.imported === 3 && committed.test === 1 && committed.bought === 2 && committed.not_imported.length === 2,
+  );
+  await view(p, "unknown-reply-390");
+  const replay = await clickFor(p, "Import 3 rows", "/actuals/import");
+  await main.getByText("3 already present", { exact: false }).first().waitFor();
+  rec(
+    "Retry counts existing entries without duplicating the import",
+    replay.imported === 0 && replay.replayed === 3 && replay.parts === 0 && replay.not_imported.length === 2,
+  );
+  await view(p, "replay-390");
+  const after = await req(p, "ground-truth/calibration/summary");
+  rec("Replayed examples and supplier amounts never calibrate", after.data.eligible === 2 && after.data.logged === 12);
+  await p.goto("/app/many/report");
+  const deferred = p.getByText("1 unverified supplier quote excluded", { exact: false });
+  await deferred.first().scrollIntoViewIfNeeded();
+  rec(
+    "Report separates unverified invoices and quotes",
+    (await deferred.first().innerText()).includes("1 unverified supplier invoice excluded"),
+  );
+  await view(p, "report-exclusions-390");
 });

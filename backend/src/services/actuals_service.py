@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import hashlib
 import io
+import json
 import math
 import os
 import re
@@ -68,7 +70,7 @@ FIELDS: dict[str, str] = {
     "date": "Date",
     "reference": "Job, PO or invoice no.",
     "notes": "Notes",
-    "kind": "Kind (actual, quote, test)",
+    "kind": "Kind (actual, invoice, quote or test)",
 }
 
 IDENTITY_FIELDS = ("part", "file_name", "part_number", "file_hash")
@@ -493,40 +495,40 @@ def date_order_of(values: Iterable[str]) -> str:
     return "mdy"
 
 
-_TEST_KINDS = {"test", "demo", "synthetic", "seed", "stand_in", "stand-in", "standin", "sample", "made up", "made-up", "fake"}
-_KIND_MAP = {"actual": "actual", "job": "actual", "invoice": "invoice", "quote": "quote", "pilot": "pilot"}
-# What a Kind cell says about who made the part (op-18): bought from a supplier, or made by us.
-_BOUGHT_WORDS = re.compile(r"\b(invoice|supplier|vendor|po|purchase[ds]?|purchase order|receipt|received|bought|buy)\b", re.I)
-_MADE_WORDS = re.compile(r"\b(job|work order|wo|in[\s-]*house|made|production|shop|internal|actual)\b", re.I)
-SOURCES = ("made", "bought")
-SOURCE_WORDS = {"made": "What it cost us to make", "bought": "What we paid a supplier"}
+_TEST_KINDS = re.compile(
+    r"\b(test|demo|synthetic|seed|stand[ -]?in|sample|made[ -]?up|fake|fictional|simulated|simulation|practice|training)\b"
+)
+_MADE = {"actual", "job", "work order", "wo", "production", "in-house", "in house", "made", "internal", "shop",
+         "actual cost", "shop job", "job cost", "internal job", "in-house job"}
+_INVOICED = {"invoice", "supplier invoice", "vendor invoice", "po receipt", "purchase order receipt"}
+_QUOTES = {"quote", "quotation", "supplier quote", "supplier quotation", "vendor quote", "vendor quotation"}
+SOURCES = ("made", "bought", "quoted")
 
 
 def kind_of(raw: str, default: str = "actual") -> tuple[str, bool]:
-    """(source_type, is_test) for a 'kind' cell; a blank cell takes ``default`` (the file's choice).
-
-    ``invoice`` / ``quote`` are what the org paid (or was quoted by) a supplier;
-    ``actual`` / ``pilot`` are what making it cost the org itself.
-    """
-    v = (raw or "").strip().lower()
-    if not v:
+    """Only a blank cell inherits the file's choice. Never infer a purchase from a vendor name."""
+    value = " ".join((raw or "").strip().lower().replace("_", " ").split())
+    if not value:
         return default, False
-    if v in _TEST_KINDS or "test" in v or "made up" in v or "demo" in v:
+    if _TEST_KINDS.search(value):
         return "demo", True
-    if v in _KIND_MAP:
-        return _KIND_MAP[v], False
-    if "quote" in v:
-        return "quote", False
-    if _BOUGHT_WORDS.search(v):
-        return "invoice", False
-    if _MADE_WORDS.search(v):
+    if value in _MADE:
         return "actual", False
-    return default, False
+    if value in _INVOICED:
+        return "invoice", False
+    if value in _QUOTES:
+        return "quote", False
+    if value == "pilot":
+        return "pilot", False
+    return "unknown", False
 
 
 def guess_source(headers: list[str]) -> tuple[Optional[str], Optional[str]]:
     """Whether a file reads as supplier invoices or the shop's own job costs, from its headers:
     ``("bought", "it has a Vendor column")``, ``("made", ...)`` or ``(None, None)``."""
+    for h in headers:
+        if re.search(r"\b(quote|quotation|quoted)\b", _norm_header(h)):
+            return "quoted", f"it has a {h.strip()} column"
     for h in headers:
         n = _norm_header(h)
         if re.search(r"\b(vendor|supplier|po|po number|purchase order|receipt|receipt date|qty received|invoice)\b", n):
@@ -705,17 +707,22 @@ def _cap(s: str) -> str:
 async def load_part_index(session: AsyncSession, org_id: str) -> PartIndex:
     """The caller org's checked parts: newest record per file hash, with part numbers."""
     from src.db.models import Batch, BatchItem, CostDecision, PartSignature
+    from src.services.cost_decision_service import current_price_clause
+    from src.services.usage_access import is_controlled_many
 
     rows = (await session.execute(
         select(CostDecision.mesh_hash, CostDecision.ulid, CostDecision.filename, CostDecision.label,
                CostDecision.created_at, CostDecision.make_now_process,
                CostDecision.result_json["material_class"].astext)
-        .where(CostDecision.org_id == org_id)
+        .where(CostDecision.org_id == org_id, current_price_clause())
         .distinct(CostDecision.mesh_hash)
         .order_by(CostDecision.mesh_hash, CostDecision.created_at.desc(), CostDecision.id.desc())
     )).all()
     parts: dict[str, PartRef] = {}
+    controlled = await is_controlled_many(session, org_id, (row.mesh_hash for row in rows))
     for mesh_hash, ulid, filename, label, created_at, pick, material in rows:
+        if mesh_hash in controlled:
+            continue
         p = PartRef(key=mesh_hash, file_name=filename or "", record_id=ulid, label=label,
                     checked_at=created_at.isoformat() if created_at else None,
                     material_class=material or None, pick=pick)
@@ -735,7 +742,7 @@ async def load_part_index(session: AsyncSession, org_id: str) -> PartIndex:
         select(BatchItem.filename, CostDecision.mesh_hash, Batch.manifest_json)
         .join(Batch, Batch.id == BatchItem.batch_id)
         .join(CostDecision, CostDecision.id == BatchItem.cost_decision_id)
-        .where(Batch.org_id == org_id, CostDecision.org_id == org_id)
+        .where(Batch.org_id == org_id, CostDecision.org_id == org_id, current_price_clause())
         .limit(20000)
     )).all():
         meta = ((manifest or {}).get("catalog") or {}).get("items") or {}
@@ -766,14 +773,13 @@ class Mapping:
     date_order: str = "mdy"                # mdy | dmy
     process_map: dict[str, str] = field(default_factory=dict)   # raw (lower) -> process | "pick"
     test: bool = False                     # every row is a test number (stand-in)
-    # What the file's numbers are (op-18): "bought" (what we paid a supplier: invoices, PO
-    # receipts) or "made" (what it cost us to make). A row's own Kind cell wins.
+    # An explicit Kind cell overrides the file's choice.
     source: str = "made"
     source_guess: Optional[str] = None     # why it was guessed, said in the dialog
 
     @property
     def default_kind(self) -> str:
-        return "invoice" if self.source == "bought" else "actual"
+        return {"bought": "invoice", "quoted": "quote"}.get(self.source, "actual")
 
     @classmethod
     def from_json(cls, d: Optional[dict], table: Table) -> "Mapping":
@@ -807,6 +813,8 @@ class Mapping:
             if v in KNOWN_PROCESSES or v == "pick":
                 pm[str(k).strip().lower()] = v
         source = d.get("source")
+        if source is not None and source not in SOURCES:
+            raise TableError("Choose a shop job, supplier invoice or supplier quote for rows without a Kind.")
         return cls(columns=cols, hours_unit=unit if unit in ("h", "min") else "h",
                    date_order=order if order in ("mdy", "dmy") else "mdy",
                    process_map=pm, test=bool(d.get("test")),
@@ -882,7 +890,19 @@ class RowResult:
 def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dict],
                   choices: Optional[dict] = None) -> list[RowResult]:
     """Parse and match every row. ``choices`` maps a line to a part key or 'skip'."""
+    from src.imports.practice import MARKER
+
     choices = {str(k): v for k, v in (choices or {}).items()}
+    headers = [_norm_header(h) for h in table.headers]
+    # Keep declared provenance even if a later mapping omits or relabels the column.
+    kind_names = dict(_HEADER_ALIASES)["kind"]
+    kinds = {i for i, key in enumerate(headers) if key in kind_names}
+    if "kind" in m.columns:
+        kinds.add(m.columns["kind"])
+    test_flags = [i for i, key in enumerate(headers) if key in ("stand in", "synthetic", "training", "test only")]
+    practice = m.test or _norm_header(MARKER) in headers
+    currencies = [i for i, key in enumerate(headers) if key in ("currency", "currency code", "cost currency",
+                                                               "price currency", "iso currency", "ccy")]
     out: list[RowResult] = []
     for row, line in zip(table.rows, table.lines):
         errors: list[str] = []
@@ -924,8 +944,9 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
         ckey = "cost_each" if "cost_each" in m.columns else ("cost_total" if "cost_total" in m.columns else None)
         if ckey:
             raw_c = _cell(row, m, ckey)
-            if raw_c and _OTHER_CURRENCY.search(raw_c):
-                errors.append(f"Cost '{raw_c}' isn't in US dollars; ScaleCAD compares costs in US dollars")
+            if raw_c and (_OTHER_CURRENCY.search(raw_c) or _OTHER_CURRENCY.search(table.headers[m.columns[ckey]])
+                          or any(row[i].strip().upper() not in ("USD", "US DOLLAR", "US DOLLARS") for i in currencies)):
+                errors.append("Confirm the cost in US dollars before importing. Check the currency and conversion first.")
             else:
                 try:
                     c = parse_number(raw_c)
@@ -967,9 +988,16 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
             except (ValueError, OverflowError):
                 warnings.append(f"Date '{raw_d}' couldn't be read; imported without a date")
 
-        source_type, is_test = kind_of(_cell(row, m, "kind"), m.default_kind)
-        if m.test:
-            source_type, is_test = "demo", True
+        declared = {kind_of(row[i])[0] for i in kinds if row[i].strip()}
+        flagged = any(row[i].strip().lower() not in ("", "false", "no", "0") for i in test_flags)
+        if practice or flagged or "demo" in declared:
+            source_type = "demo"
+        elif len(declared) > 1 or "unknown" in declared:
+            source_type = "unknown"
+            errors.append("Check the Kind column. Use actual, invoice, quote or test and resolve conflicting labels.")
+        else:
+            source_type = next(iter(declared), m.default_kind)
+        is_test = source_type == "demo"
 
         ids = {k: _cell(row, m, k) for k in IDENTITY_FIELDS if k in m.columns}
         match = match_identity(ids, index)
@@ -1031,6 +1059,20 @@ def summarize(results: list[RowResult]) -> dict:
     return n
 
 
+class PreviewChanged(ValueError):
+    """The proposed writes no longer match the preview the user inspected."""
+
+
+def _preview_digest(org_id: str, data: bytes, results: list[RowResult]) -> str:
+    # The upload alone cannot identify the selected CAD, method, source or unit basis.
+    value = [org_id, hashlib.sha256(data).hexdigest(), [
+        (r.line, r.status, r.values, r.match.basis, (r.part.key, r.part.record_id, r.part.file_name,
+                                                  r.part.material_class) if r.part else None)
+        for r in results
+    ]]
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
 async def preview(session: AsyncSession, org_id: str, filename: str, data: bytes,
                   mapping: Optional[dict], choices: Optional[dict]) -> dict:
     # Reading and matching are CPU work: off the event loop.
@@ -1040,6 +1082,7 @@ async def preview(session: AsyncSession, org_id: str, filename: str, data: bytes
     machines = await load_machines(session, org_id)
     results = await asyncio.to_thread(evaluate_rows, table, m, index, machines, choices)
     return {
+        "preview_sha256": await asyncio.to_thread(_preview_digest, org_id, data, results),
         "file": {"name": filename, "kind": table.kind, "rows": len(table.rows), "notes": table.notes},
         "headers": table.headers,
         "sample": table.rows[:5],
@@ -1058,8 +1101,8 @@ def to_payload(r: RowResult) -> dict:
     """A matched row as a ground-truth create payload (see groundtruth_service.ingest_record)."""
     v = r.values
     p = r.part
-    if p is None:  # only matched rows, which carry their part, become payloads
-        raise RuntimeError(f"line {r.line} has no matched part")
+    if p is None or r.status != "matched" or v.get("source_type") not in {"actual", "pilot", "invoice", "quote", "demo"}:
+        raise ValueError(f"Check the part and source on line {r.line}.")
     from src.services.groundtruth_service import KNOWN_MATERIAL_CLASSES
 
     material = p.material_class if p and p.material_class in KNOWN_MATERIAL_CLASSES else "polymer"
@@ -1072,7 +1115,7 @@ def to_payload(r: RowResult) -> dict:
         "actual_machine_hours": v.get("hours_each"),
         "material_class": material,
         "source": source[:500],
-        "source_type": v.get("source_type") or "actual",
+        "source_type": v["source_type"],
         "vendor_quote_id": (v.get("reference") or None),
         "invoice_date": v.get("date"),
         "evidence_sha256": p.key,
@@ -1085,7 +1128,8 @@ def to_payload(r: RowResult) -> dict:
 
 
 async def import_rows(session: AsyncSession, org_id: str, user_id: Optional[int], filename: str,
-                      data: bytes, mapping: Optional[dict], choices: Optional[dict]) -> dict:
+                      data: bytes, mapping: Optional[dict], choices: Optional[dict],
+                      preview_sha256: str | None = None) -> dict:
     """Import every matched row without errors; report the rest. Caller commits."""
     from src.services import groundtruth_service as gts
 
@@ -1094,28 +1138,34 @@ async def import_rows(session: AsyncSession, org_id: str, user_id: Optional[int]
     index = await load_part_index(session, org_id)
     machines = await load_machines(session, org_id)
     results = await asyncio.to_thread(evaluate_rows, table, m, index, machines, choices)
+    if preview_sha256 is not None and preview_sha256 != await asyncio.to_thread(_preview_digest, org_id, data, results):
+        raise PreviewChanged("The file or its matches changed. Refresh the preview and review the rows again.")
     ready = [r for r in results if r.status == "matched" and r.part is not None]
-    imported = 0
+    created = []
+    replayed = 0
     failed: list[dict] = []
     for r in ready:
         try:
             async with session.begin_nested():
-                await gts.ingest_record(session, org_id, user_id, to_payload(r))
-            imported += 1
+                saved, inserted = await gts.ingest_with_receipt(session, org_id, user_id, to_payload(r))
+            if inserted:
+                created.append((saved.evidence_sha256, saved.source_type, saved.stand_in))
+            else:
+                replayed += 1
         except (ValueError, KeyError) as exc:
             failed.append({"line": r.line, "reason": str(exc)})
     left = [
         {"line": r.line, "status": r.status, "reason": "; ".join(r.errors) or r.match.reason}
         for r in results if not (r.status == "matched" and r.part is not None)
     ]
+    supplier = {"invoice", "quote"}
     return {
-        "imported": imported,
-        "parts": len({r.part.key for r in ready if r.part is not None}),  # every ready row has one
-        "test": sum(1 for r in ready if r.values.get("test")),
-        # Supplier invoices are graded against ScaleCAD's buy price; only made-in-house rows calibrate.
-        "bought": sum(1 for r in ready if r.values.get("source_type") in ("invoice", "quote")),
-        "made": sum(1 for r in ready if r.values.get("source_type") not in ("invoice", "quote")
-                    and not r.values.get("test")),
+        "imported": len(created),
+        "replayed": replayed,
+        "parts": len({key for key, _, _ in created}),
+        "test": sum(1 for _, origin, demo in created if demo and origin not in supplier),
+        "bought": sum(1 for _, origin, _ in created if origin in supplier),
+        "made": sum(1 for _, origin, demo in created if origin not in supplier and not demo),
         "not_imported": left + failed,
         "rows": len(results),
     }
