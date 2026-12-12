@@ -7,7 +7,7 @@ from .common import allocate, unique
 from .schedule import schedule
 
 
-def _capital(cash, schedule_result):
+def _capital(cash, schedule_result, require_booking):
     candidates, conflicts = unique(cash.get("candidates", []))
     booked = set(schedule_result["sequence"])
     blocked = {r["id"] for r in schedule_result["unbooked"]}
@@ -21,7 +21,7 @@ def _capital(cash, schedule_result):
             required = machine.get("requires", {}).get(order, order)
             if not qualified or key in conflicts or required in blocked:
                 continue
-            if order in machine.get("requires", {}) and required not in booked:
+            if (require_booking or order in machine.get("requires", {})) and required not in booked:
                 continue
             if order not in ownership:
                 picked.append(order)
@@ -31,7 +31,7 @@ def _capital(cash, schedule_result):
     initial = [cash.get("capital_cents"), *cash.get("initial_extras", {}).values()]
     annual = [orders.get(key) for key in ownership]
     unknown = [key for key in ownership if orders.get(key) is None]
-    net = None if None in annual + costs or conflicts else sum(annual) - sum(costs)
+    net = None if None in annual + costs or conflicts or schedule_result["conflicts"] else sum(annual) - sum(costs)
     investment = None if None in initial else sum(initial)
     payback = investment / net if investment is not None and net is not None and net > 0 else None
     if payback is not None and payback.is_integer():
@@ -48,6 +48,7 @@ def _capital(cash, schedule_result):
         )
     return {
         "allocations": offers,
+        "unassigned_orders": sorted(set(orders) - ownership.keys()),
         "annual_net_cents": net,
         "initial_cents": investment,
         "payback_years": payback,
@@ -182,7 +183,9 @@ def _family(parts, occurrences, economics):
         "automatic_substitution": False,
         "affected": sorted(affected),
         "affected_occurrences": [x["id"] for x in occurrences if x["child"] in affected],
-        "net_cents": gross - sum(costs) if comparable and gross is not None and None not in costs else None,
+        "net_cents": gross - sum(costs)
+        if comparable and not unknown and gross is not None and None not in costs
+        else None,
     }
 
 
@@ -228,14 +231,14 @@ def _ledger(data):
     return out
 
 
-def portfolio(case):
+def portfolio(case, *, require_booking=True):
     plan = schedule(case)
     risk = _sourcing(case)
     family = _family(case.get("parts", []), case.get("occurrences", []), case.get("family_cost", {}))
     exception = case.get("exception")
     return {
         **plan,
-        **_capital(case.get("cash") or {}, plan),
+        **_capital(case.get("cash") or {}, plan, require_booking),
         **risk,
         **family,
         **_ledger(case.get("ledger") or {}),

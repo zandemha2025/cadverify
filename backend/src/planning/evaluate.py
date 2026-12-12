@@ -185,8 +185,26 @@ def _portfolio_metrics(case, data):
     ]
 
 
+def _reference_matches(sector, case, ref):
+    if not ref or not ref["active"]:
+        return False
+    if sector == "tooling":
+        return ref["site"] == case["facility"]["site"] and any(
+            (row["mesh"], row["revision"]) == (ref["mesh_hash"], ref["revision"]) for row in case["uses"]
+        )
+    return (ref["site"], ref["part_number"], ref["duty"], ref["mesh_hash"], ref["revision"]) in {
+        (row["site"], row["part"], row["duty"], row["geometry"], row["revision"])
+        for row in case["usages"]
+        if row["criticality"] == "noncritical"
+        and row["duty"] == case["scope"]["duty"]
+        and row.get("match", "id") == "id"
+    }
+
+
 def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
     case = inputs[sector]
+    reference = (basis or {}).get("usage")
+    bound = reference is None or _reference_matches(sector, case, reference)
     plan = inputs["portfolio"]
     totals = portfolio(plan)
     if sector == "tooling":
@@ -206,7 +224,7 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
             )
         summary = "Check tooling before the run." if issues else "A tooling option fits the modeled limits."
     else:
-        result = spares(case)
+        result = spares(case, require_match=True, bound=bound)
         issues = list(result["blockers"])
         metrics = _spare_metrics(case, result) if result["scope_eligible"] else []
         summary = "Review supply and inventory." if result["scope_eligible"] else "Use outside this trial."
@@ -235,7 +253,31 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
         "Times are elapsed minutes from one origin. The scheduler tries the first feasible slot in priority order.",
         "Sector and portfolio cases are separate comparisons. Their costs and capacity are never added.",
     ]
-    if basis and basis.get("usage"):
+    result["reference_matches"] = bound if reference else None
+    if reference:
+        if not bound:
+            issues.append(
+                blocker(
+                    "scope",
+                    "Linked usage differs from this scenario.",
+                    "Design owner",
+                    "Check site, usage, duty, revision and geometry before comparing.",
+                )
+            )
+        receipts = basis.get("receipts", [])
+        metrics.append(
+            metric(
+                "Reviewed records for linked usage",
+                len(receipts),
+                "records",
+                "Supplier evidence register",
+                "Usage revision " + reference["revision"],
+                "Authorized planning records only",
+            )
+        )
+        assumptions.append(
+            "Supplier references establish provenance only. No quoted price replaces the entered estimates."
+        )
         assumptions.append("The part reference is controlled. Its review does not qualify these assumptions.")
         issues.append(
             blocker(

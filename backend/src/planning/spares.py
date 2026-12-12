@@ -214,6 +214,42 @@ def _economics(case):
     }
 
 
+def _alternatives(case, candidates, calendar):
+    rows = []
+    baseline = case["cost"]
+    for option in case.get("alternatives", []):
+        extras = [
+            option[field + "_cents"]
+            for field in ("carrying", "qualification", "freight", "disposal", "interruption")
+        ]
+        reason = None
+        if option["currency"] != baseline["currency"] or option["quantity"] != baseline["quantity"]:
+            reason = "terms differ"
+        elif option["valid_through"] < case["review_day"]:
+            reason = "expired"
+        elif option["route"] != "stock" and option.get("plant") not in candidates:
+            reason = "site ineligible"
+        elif option["route"] == "on_demand" and (
+            calendar["unbooked"] or calendar["conflicts"] or not case.get("calendar")
+        ):
+            reason = "delivery unconfirmed"
+        elif option["unit_cents"] is None or None in extras:
+            reason = "costs incomplete"
+        total = None if reason else option["unit_cents"] * option["quantity"] + sum(extras)
+        rows.append(
+            {
+                "route": option["route"],
+                "plant": option.get("plant"),
+                "total_cents": total,
+                "reason": reason,
+                "estimated_delta_cents": baseline["baseline_cents"] - total
+                if total is not None and baseline.get("baseline_cents") is not None
+                else None,
+            }
+        )
+    return rows
+
+
 def _load(case):
     free = case["free_minutes"]
     jobs = case["jobs"]
@@ -224,32 +260,45 @@ def _load(case):
             None if free.get(resource) is None or None in needs else max(0, sum(needs) - free[resource])
         )
     windows = {r: [[0, n]] if n else [] for r, n in free.items()}
+    timing = case.get("calendar") or {}
     operations = []
     for i, job in enumerate(jobs):
         if any(value is None for value in overload.values()):
             break
         start = 0
         previous = []
-        for end in sorted({n for n in job.values() if n}):
+        elevations = sorted({n for n in job.values() if n})
+        for end in elevations:
             key = f"order-{i + 1}-{end}"
             operations.append(
                 {
                     "id": key,
                     "minutes": end - start,
                     "resources": [r for r, n in job.items() if n >= end],
-                    "ready": 0,
+                    "ready": timing.get("ready", 0),
+                    "material_ready": timing.get("material_ready", 0),
+                    "skills": timing.get("required_skills", {}) if not previous else {},
+                    "setup_min": timing.get("setup_min", 0) if not previous else 0,
+                    "transfer_min": timing.get("transport_min", 0) if end == elevations[-1] else 0,
+                    "external": timing.get("external", False) and not previous,
+                    "lead_min": timing.get("lead_min") if not previous else 0,
                     "after": previous,
                     "priority": i,
-                    "due": max(free.values()),
+                    "due": timing.get("due", max(free.values())),
                 }
             )
             start, previous = end, [key]
-    return overload, schedule({"calendars": windows, "jobs": operations})
+    return overload, schedule({"calendars": windows, **timing, "jobs": operations})
 
 
-def spares(case):
+def spares(case, *, require_match=False, bound=True):
     inventory = _inventory(case)
     uses, allowed = _scope(case)
+    if require_match:
+        matches = [
+            item for item in uses if item["status"] == "review" and item["key"][2] == case["baseline"]["drawing"]
+        ]
+        allowed = allowed and bound and len(matches) == 1
     source = case.get("source", {})
     accepted = source.get("kind") == "synthetic"
     reconciled = bool(
@@ -287,9 +336,19 @@ def spares(case):
         )
     if not evidence["packet_current"]:
         flag("Independent reviews missing or stale.", "Engineering", "Review the frozen drawing and scope.")
-    if any(v is None or v > 0 for v in overload.values()):
+    if calendar["unbooked"] or calendar["conflicts"] or any(v is None or v > 0 for v in overload.values()):
         flag("Not enough confirmed capacity.", "Planner", "Check the limiting resource or change the due date.")
-    if case.get("cost", {}).get("price_cents") is None:
+    economics = (
+        _economics(case)
+        if allowed
+        else {
+            "break_even_each_cents": None,
+            "simulated_delta_cents": None,
+            "realized_savings": None,
+            "official_score": None,
+        }
+    )
+    if allowed and economics["simulated_delta_cents"] is None:
         flag("No comparable supplier price.", "Buyer", "Request a scoped offer before comparing cost.")
     if inventory["first_shortage"]:
         flag(
@@ -300,7 +359,7 @@ def spares(case):
     return {
         **inventory,
         **evidence,
-        **_economics(case),
+        **economics,
         "uses": uses,
         "scope_eligible": allowed,
         "source_accepted": accepted,
@@ -308,6 +367,7 @@ def spares(case):
         "reconciled": reconciled,
         "plant_holds": holds,
         "eligible_plants": candidates if allowed else [],
+        "alternatives": _alternatives(case, candidates, calendar) if allowed else [],
         "overload_min": overload,
         "capacity": calendar,
         "blockers": issues,

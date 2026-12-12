@@ -316,7 +316,35 @@ class Lot(Input):
     reviewer: Name
 
 
+class SpareSchedule(Calendar):
+    ready: Count
+    due: Positive
+    material_ready: Count | None
+    setup_min: Count
+    transport_min: Count
+    skills: dict[Name, list[Name]] = {}
+    required_skills: dict[Name, Name] = {}
+    external: bool = False
+    lead_min: Count | None = None
+
+
+class Alternative(Input):
+    route: Literal["stock", "original", "local", "on_demand"]
+    plant: Name | None = None
+    quantity: Positive
+    currency: Currency
+    valid_through: Count
+    unit_cents: Cents | None
+    carrying_cents: Cents | None
+    qualification_cents: Cents | None
+    freight_cents: Cents | None
+    disposal_cents: Cents | None
+    interruption_cents: Cents | None
+
+
 class Spares(Input):
+    calendar: SpareSchedule | None = None
+    alternatives: list[Alternative] = Field(default_factory=list, max_length=32)
     scope: Scope
     usages: list[Use] = Field(min_length=1, max_length=1000)
     baseline: Baseline
@@ -360,6 +388,11 @@ class FamilyUse(Input):
 
 
 class Facility(Input):
+    permissions: list[Literal["trial", "prototype", "production"]] = []
+    external_id: Name | None = None
+    entity: Name | None = None
+    reviewer: Name | None = None
+    evidence_digest: Name | None = None
     site: Name
     qualified_site: Name | None
     scope: Name
@@ -394,6 +427,11 @@ class Reservation(Input):
 
 
 class Tool(Input):
+    owner: Name | None = None
+    custodian: Name | None = None
+    machines: list[Name] = []
+    remaining_book_cents: Cents | None = None
+    sunk_cents: Cents | None = None
     serial: Name
     enabled_sides: list[Literal["L", "R"]] = Field(max_length=2)
     rated: Positive
@@ -438,6 +476,11 @@ class Applicability(Input):
 
 
 class Transfer(Input):
+    inspection: Literal["pass", "fail"] | None = None
+    authorized_by: Name | None = None
+    departed_day: Count = 0
+    received_day: Count = 0
+    installed_day: Count = 0
     insert: Name
     reviewed_insert: Name
     first_article: Literal["pass", "fail"] | None
@@ -493,6 +536,7 @@ class PairCount(Input):
 
 
 class Option(Input):
+    fee_included: bool = False
     action: Literal["reuse", "refurbish", "replace", "second tool", "outsource"]
     fee_cents: Cents | None
     stop_min: Count
@@ -503,6 +547,19 @@ class Option(Input):
 
 
 class ProductionCalendar(Calendar):
+    material_ready: Count | None = None
+    skills: dict[Name, list[Name]] = {}
+    required_skills: dict[Name, Name] = {}
+    packing_min: Count = 0
+    freight_min: Count = 0
+    receiving_min: Count = 0
+
+    @model_validator(mode="after")
+    def reserve_physical_tool(self):
+        if self.tool not in self.resources:
+            raise ValueError("Include the physical tool in every booking.")
+        return self
+
     resources: Resources
     tool: Name
     ready: Count

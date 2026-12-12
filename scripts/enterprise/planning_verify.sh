@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+python=${PYTHON:-"$PWD/backend/.venv/bin/python"}
+[[ -x "$python" && "$python" == /* ]] || { echo "Set PYTHON to the absolute path to your backend Python" >&2; exit 1; }
+out=$(mktemp -d /tmp/sc-planning-proof.XXXXXX)
+scratch=$(mktemp -d /tmp/sc-planning-db.XXXXXX)
+echo "Evidence in $out"
+cleanup() {
+    if [[ -f "$scratch/db/postmaster.pid" ]]; then
+        pg_ctl -D "$scratch/db" -m fast -w stop >/dev/null || return 1
+    fi
+    rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+git rev-parse HEAD >"$out/base.txt"
+initdb -U proof -A trust -D "$scratch/db" -E UTF8 --locale=C >"$scratch/init.log"
+pg_ctl -D "$scratch/db" -o "-k $scratch -h ''" -l "$scratch/pg.log" -w start
+run() {
+    env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" PYTHONPATH=".:${EXTRA_PYTHONPATH:-}" DB_POOL=null \
+        DATABASE_URL="postgresql+asyncpg://proof@/postgres?host=$scratch" SOURCE_ARTIFACT_BLOB_DIR="$scratch/blobs" \
+        RATE_LIMIT_DISABLED=1 PYTHONDONTWRITEBYTECODE=1 LANG=en_US.UTF-8 "$python" "$@"
+}
+run -m unittest discover -s scripts/enterprise -p 'test_lab.py' 2>&1 | tee "$out/lab.log"
+run scripts/enterprise/planning_benchmark.py "$@" >"$out/timing.json"
+cd backend
+run -m alembic upgrade 0067_planning >"$out/migrate.log" 2>&1
+run -m alembic downgrade 0066_part_usages >>"$out/migrate.log" 2>&1
+run -m alembic upgrade head >>"$out/migrate.log" 2>&1
+run -m pytest -q tests/test_planning_api_pg.py tests/test_planning_engine.py | tee "$out/tests.log"
+grep -Eq '^[0-9]+ passed in' "$out/tests.log"

@@ -4,7 +4,7 @@ import json
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 from ulid import ULID
@@ -12,6 +12,7 @@ from ulid import ULID
 from src.auth.rbac import OrgAuthContext
 from src.db.planning import Scenario, ScenarioReview, ScenarioRevision
 from src.services.audit_service import append_audit_entry
+from src.services.supplier_evidence import query_planning_evidence
 from src.services.usage_access import lock_key, now, permitted, principal, require_usage
 
 from .common import digest
@@ -62,7 +63,26 @@ async def _basis(session, ctx, usage_id, expected_version=None, *, action="read"
     usage["revision"] = item["design"]["revision"]
     usage["part_number"] = item["design"]["part_number"]
     usage["requirements"] = {k: item["requirements"].get(k) for k in ("material", "grade", "process", "quantity")}
-    return {"usage": usage}
+    evidence = await query_planning_evidence(session, ctx.org_id, usage_id, item["version"])
+    receipts = [
+        {
+            k: row[k]
+            for k in (
+                "id",
+                "source",
+                "valid_until",
+                "quantity",
+                "unit",
+                "currency",
+                "process",
+                "site",
+                "revision",
+                "scope_sha256",
+            )
+        }
+        for row in evidence
+    ]
+    return {"usage": usage, "receipts": receipts}
 
 
 async def _calculate(sector, inputs, basis):
@@ -233,6 +253,27 @@ async def scenarios(session, ctx, offset, limit, *, exceptions=False):
         if exceptions:
             item["exception"] = rev.inputs["portfolio"]["exception"]
         items.append(item)
+    if exceptions and items:
+        history = ScenarioRevision
+        issue_id = history.inputs["portfolio"]["exception"]["id"].astext.label("issue_id")
+        timeline = await session.execute(
+            select(
+                history.scenario_id,
+                issue_id,
+                func.min(history.recorded_at),
+                func.max(history.recorded_at),
+                func.count(history.version),
+            )
+            .where(history.org_id == ctx.org_id, history.scenario_id.in_([i["id"] for i in items]))
+            .group_by(history.scenario_id, "issue_id")
+        )
+        events = {(sid, ident): (opened, last, count) for sid, ident, opened, last, count in timeline}
+        for item in items:
+            record = item["exception"]
+            opened, last, count = events[(item["id"], record["id"])]
+            item["opened_at"] = opened
+            item["observed_revisions"] = count
+            item["resolution_seconds"] = None if record["state"] == "open" else (last - opened).total_seconds()
     return items
 
 
@@ -258,7 +299,11 @@ def _check_exception(inputs, version, previous):
     prior = previous.inputs["portfolio"].get("exception") if previous else None
     if prior and prior["state"] == "open" and (not record or record["id"] != prior["id"]):
         raise HTTPException(409, "Resolve or withdraw the existing exception first")
-    if not record or prior == record:
+    if not record:
+        return
+    if prior == record:
+        if prior["state"] != "open" and previous.inputs != inputs:
+            raise HTTPException(409, "Recheck the exception against the changed inputs")
         return
     if record["version"] != version or record["apply_to"] != version:
         raise HTTPException(409, "Exception must target the new scenario version")

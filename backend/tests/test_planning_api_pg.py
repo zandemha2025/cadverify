@@ -15,10 +15,12 @@ from src.db.engine import get_session_factory
 from src.db.planning import Scenario, ScenarioRevision
 from src.planning.samples import inputs_for
 
+from tests import test_supplier_evidence_pg as supplier
 from tests import test_usages_pg
 from tests.test_usages_pg import API, body, cmd, grant, post
 
 plant = test_usages_pg.plant
+evidence_plant = supplier.plant
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -181,6 +183,8 @@ async def test_exceptions_preserve_failed_state_and_scope_blocks_packet(planning
     issue["evidence"] = "Inspection record A"
     resolved = await post(owner, path + "/revisions", change)
     assert resolved["version"] == 2 and resolved["status"] == "hold"
+    (item,) = (await owner.get(BASE + "/exceptions")).json()["exceptions"]
+    assert item["observed_revisions"] == 2 and item["resolution_seconds"] >= 0
     assert (await owner.get(path + "?version=1")).json()["inputs"]["portfolio"]["exception"]["state"] == "open"
 
 
@@ -229,3 +233,24 @@ async def test_controlled_scope_is_revocable_and_cannot_upgrade_assumptions(plan
     assert (await owner.post(path + "/revisions", json=data)).status_code == 409
     next_rev = await post(owner, path + "/revisions", {**data, "usage_version": 2})
     assert next_rev["usage_version"] == 2 and next_rev["reviews"] == []
+
+
+async def test_accepted_scope_is_rechecked_without_promoting_sample_prices(evidence_plant):
+    data = evidence_plant
+    data["app"].include_router(router, prefix=BASE)
+    async with supplier.client(data, "buyer") as buyer, supplier.client(data, "purchasing") as reviewer:
+        staged = supplier.success(await buyer.post("/imports/preview", json={"rows": [supplier.receipt(data)]}))
+        supplier.success(await buyer.post(f"/imports/{staged['id']}/commit"))
+        (row,) = supplier.success(await buyer.get("/register"))["records"]
+        url = f"/register/{row['id']}/review"
+        supplier.success(await reviewer.post(url, json={"decision": "accepted", "reason": "Recorded test"}))
+        saved = await post(buyer, SCENARIOS, new("spares", usage_id=data["usage_id"], usage_version=1))
+        assert saved["synthetic"] and not saved["stale"]
+        (metric,) = [m for m in saved["report"]["metrics"] if m["label"] == "Reviewed records for linked usage"]
+        assert metric["value"] == "1" and saved["report"]["sector"]["simulated_delta_cents"] is None
+        supplier.success(await reviewer.post(url, json={"decision": "withdrawn", "reason": "Test change"}))
+        path = SCENARIOS + "/" + saved["id"]
+        assert (await buyer.get(path)).json()["stale"]
+        assert (await buyer.get(path + "/packet")).status_code == 409
+        replay = (await buyer.post(path + "/replay")).json()
+        assert replay["matches"] and replay["stale"]

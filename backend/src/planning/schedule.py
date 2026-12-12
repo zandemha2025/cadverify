@@ -126,6 +126,13 @@ def schedule(case):
         busy[r].append((start, end))
         free[r] = _without(free.get(r, []), start, end)
     jobs, duplicates = unique(case.get("jobs", []))
+    requested = 0
+    for job in jobs.values():
+        units = job.get("units", 1)
+        batch = job.get("batch_size", units)
+        requested += min((units + batch - 1) // batch, 256)
+    if requested > 4096:
+        raise ValueError("Split the plan into groups of at most 4096 transfer batches.")
     conflicts.extend(duplicates)
     assignments = {}
     failed = {}

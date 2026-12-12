@@ -14,6 +14,8 @@ def _facility(site):
     if site.get("status") != "active" or site.get("expires") is None:
         return "unknown"
     days = [site[k] for k in ("order_day", "transfer_day", "run_day") if k in site]
+    if any(end <= start for start, end in site.get("suspensions", [])):
+        raise ValueError("A suspension must have a positive duration.")
     if days != sorted(days) or days[0] < site.get("effective_day", 0):
         return "unknown"
     if site["expires"] < days[-1]:
@@ -54,7 +56,9 @@ def _cycle_ledger(tool):
             if not transit:
                 conflicts.append(key)
             transit = False
-    bookings = sorted(tool.get("reservations", []), key=lambda x: x["start"])
+    reservations, disputed = unique(tool.get("reservations", []))
+    conflicts.extend(disputed)
+    bookings = sorted(reservations.values(), key=lambda x: x["start"])
     end = 0
     for b in bookings:
         if b["start"] < end or b["end"] <= b["start"]:
@@ -95,7 +99,10 @@ def _uses(case, tool):
             )
         )
         groups[ident].add(use["side"])
-        if use.get("fixture_revision", use["revision"]) != tool["revision"]:
+        if (
+            use.get("fixture_revision", use["revision"]) != tool["revision"]
+            or case.get("transfer", {}).get("insert", tool["revision"]) != tool["revision"]
+        ):
             changed.append(use["id"])
         if use["unit"] != "pair" and use.get("pieces_per_pair") != 2:
             conflicts.append(use["id"])
@@ -159,6 +166,11 @@ def _transfer(data, site, tool):
         or tool["retired"]
         or tool["in_transit"]
     ):
+        return False
+    if "inspection" in data and data["inspection"] != "pass":
+        return False
+    dates = [data[key] for key in ("departed_day", "received_day", "installed_day") if key in data]
+    if dates != sorted(dates) or (dates and dates[-1] > site["run_day"]):
         return False
     sample, production = data.get("sample", {}), data.get("production", {})
     return sample == production or bool(data.get("change_reason") and data.get("change_reviewed"))
@@ -233,6 +245,9 @@ def _option_schedule(case, starts, option):
                 "resources": calendar["resources"],
                 "units": quantity,
                 "ready": calendar["ready"],
+                "after": [tasks[-1]["id"]] if tasks else [],
+                "material_ready": calendar.get("material_ready", 0),
+                "skills": calendar.get("required_skills", {}),
                 "due": calendar["due"],
                 "setup_min": case["setup_min_per_size"] + (option["stop_min"] if not tasks else 0),
                 "minutes_per_unit": case["minutes_per_start"],
@@ -243,7 +258,7 @@ def _option_schedule(case, starts, option):
         )
     reservations = [
         {"resource": calendar["tool"], "start": b["start"], "end": b["end"]}
-        for b in case["tool"].get("reservations", ())
+        for b in unique(case["tool"].get("reservations", ()))[0].values()
     ]
     return schedule({**calendar, "jobs": tasks, "commitments": [*calendar.get("commitments", ()), *reservations]})
 
@@ -274,10 +289,18 @@ def tooling(case):
         )
     if extended:
         eligibility = _facility(site)
+        if "permissions" in site and any(row["intent"] not in site["permissions"] for row in case["uses"]):
+            eligibility = "denied"
+        if site.get("market") and any(row["market"] != site["market"] for row in case["uses"]):
+            eligibility = "unknown"
+        if site.get("process") and case.get("process") != site["process"]:
+            eligibility = "unknown"
+        if tool.get("machines") and site.get("line") not in tool["machines"]:
+            eligibility = "unknown"
         life = _cycle_ledger(tool)
         uses = _uses(case, tool)
         missing = _chemistry(case, site)
-        received = _transfer(case.get("transfer"), site, life)
+        received = _transfer(case.get("transfer"), site, life) and tool.get("site", site["site"]) == site["site"]
         comparable = _bid(case.get("bid"), site, pairs, tool["revision"])
         for held, code, message, owner, action in (
             (
@@ -338,20 +361,25 @@ def tooling(case):
     options = []
     for opt in case["options"]:
         mins = runtime + opt["stop_min"]
-        fee = opt["fee_cents"]
+        fee = 0 if opt.get("fee_included") else opt["fee_cents"]
         extras = [amount for key, amount in opt.get("charges", {}).items() if key not in opt.get("included", [])]
         total = base + fee + sum(extras) if fee is not None and None not in extras and not review else None
         life = opt["available_cycles"]
         if extended and opt["action"] in ("reuse", "refurbish"):
             life = min(life, details["available_cycles"] + opt.get("restored_cycles", 0))
         calendar = _option_schedule(case, starts, opt)
+        if calendar is not None:
+            shipping = sum(case["calendar"].get(k, 0) for k in ("packing_min", "freight_min", "receiving_min"))
+            completion = max((row["available"] for row in calendar["assignments"]), default=0)
+            calendar["arrival_min"] = None if calendar["unbooked"] else completion + shipping
+            calendar["late"] = completion + shipping > case["calendar"]["due"]
         feasible = (
             not issues
             and mins <= free
             and total is not None
             and total <= target
             and cycles <= life
-            and (calendar is None or not (calendar["unbooked"] or calendar["conflicts"]))
+            and (calendar is None or not (calendar["unbooked"] or calendar["conflicts"] or calendar["late"]))
         )
         options.append(
             {

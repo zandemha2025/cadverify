@@ -147,7 +147,12 @@ async def packet(
 ):
     item = await service.detail(session, ctx, scenario_id)
     sector = item["report"]["sector"]
-    if item["stale"] or not sector.get("scope_eligible", True) or sector.get("process_review"):
+    if (
+        item["stale"]
+        or not sector.get("scope_eligible", True)
+        or sector.get("process_review")
+        or sector.get("reference_matches") is False
+    ):
         raise HTTPException(409, "Scope is outside the trial or the reference has changed")
     response.headers["Content-Disposition"] = (
         f'attachment; filename="simulation-{item["id"]}-v{item["version"]}.json"'
