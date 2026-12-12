@@ -47,7 +47,16 @@ class Design(_Body):
     valid_to: AwareDatetime | None = None
 
 
+class Fabrication(_Body):
+    assembly_sha256: Digest
+    lot: Count
+    shop_process: Name
+    inspection: Name
+    breakdown_sha256: Digest
+
+
 class Requirements(_Body):
+    fabrication: Fabrication | None = None
     quantity: Count | None = None
     annual_volume: Count | None = None
     parent_assembly: Name | None = None
@@ -143,6 +152,16 @@ async def create_usage(
 ):
     uid = await service.create_usage(session, ctx, body.model_dump(mode="json"))
     return await reviews.detail(session, ctx, uid)
+
+
+@router.get("/impact")
+@limiter.limit("120/hour")
+async def usage_impact(
+    request: Request, response: Response, mesh_hash: Digest,
+    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    session: AsyncSession = Depends(get_db_session),
+):
+    return await service.impact(session, ctx, mesh_hash)
 
 
 @router.get("/{usage_id}")

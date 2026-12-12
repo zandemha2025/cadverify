@@ -295,6 +295,13 @@ def _package_refs(package: RfqPackage, hashes: set[str], decision_ulids: set[str
 
 
 async def _gather(session: AsyncSession, org_id: str, hashes: list[str], *, lock: bool) -> PartRows:
+    from src.services.usage_access import is_controlled_many, lock_key
+
+    if lock:
+        for mesh in sorted(hashes):
+            await lock_key(session, "mesh", org_id, mesh)
+    if await is_controlled_many(session, org_id, hashes):
+        raise HTTPException(status_code=404, detail="No part with this fingerprint in your organization.")
     rows = PartRows(org_id=org_id, root=hashes[0], hashes=hashes, copies=hashes[1:])
     a_stmt = select(Analysis).where(Analysis.org_id == org_id, Analysis.mesh_hash.in_(hashes))
     d_stmt = select(CostDecision).where(CostDecision.org_id == org_id, CostDecision.mesh_hash.in_(hashes))

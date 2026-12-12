@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import BigInteger, and_, or_, select, text
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.rbac import OrgAuthContext
@@ -102,7 +103,8 @@ async def permitted(session: AsyncSession, ctx: OrgAuthContext, *, usage_id: str
 
 
 def usage_rows(org_id: str | None):
-    return (select(PartUsage, UsageDesign, RevisionArtifact, UsageRequirements, User.full_name)
+    assignee = aliased(User)
+    return (select(PartUsage, UsageDesign, RevisionArtifact, UsageRequirements, User.full_name, assignee.full_name)
             .join(UsageDesign, and_(UsageDesign.org_id == PartUsage.org_id, UsageDesign.id == PartUsage.design_id))
             .join(RevisionArtifact, and_(RevisionArtifact.org_id == PartUsage.org_id,
                   RevisionArtifact.design_id == PartUsage.design_id, RevisionArtifact.mesh_hash == PartUsage.mesh_hash,
@@ -110,11 +112,12 @@ def usage_rows(org_id: str | None):
             .join(UsageRequirements, and_(UsageRequirements.org_id == PartUsage.org_id,
                   UsageRequirements.usage_id == PartUsage.id, UsageRequirements.version == PartUsage.version))
             .outerjoin(User, User.id == PartUsage.owner)
+            .outerjoin(assignee, assignee.id == UsageRequirements.document["assignee"].astext.cast(BigInteger))
             .where(PartUsage.org_id == org_id))
 
 
 def usage_data(row: Any, actions: dict[str, UsageGrant]) -> dict:
-    usage, design, artifact, req, label = row
+    usage, design, artifact, req, label, assignee_label = row
     instant = now()
     document = req.document
     active = (usage.active and design.valid_from <= instant and
@@ -136,6 +139,8 @@ def usage_data(row: Any, actions: dict[str, UsageGrant]) -> dict:
         "source_time": req.created_at.isoformat(), "source": design.source, "active": active,
         "owner": usage.owner, "owner_label": label or f"Member {usage.owner}",
         "assignee": document.get("assignee") or usage.owner, "due_date": document.get("due_date"),
+        "assignee_label": (assignee_label or f"Member {document['assignee']}") if document.get("assignee")
+                           else label or f"Member {usage.owner}",
         "permissions": sorted(actions),
     }
 

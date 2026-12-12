@@ -3,23 +3,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from ulid import ULID
 
 from src.auth.rbac import OrgAuthContext
 from src.costing.part_specs import normalize_part_specs
-from src.db.models import Analysis, CostDecision, Membership, User
+from src.db.models import Analysis, BatchItem, CostDecision, Membership, User
 from src.db.usages import (
     PartUsage, RevisionArtifact, UsageCommand, UsageDesign, UsageGrant, UsageRequirements,
 )
 from src.services.audit_service import append_audit_entry
 from src.services.part_context_service import normalize_buy_price, validate_context
 from src.services.usage_access import (
-    POLICY_VERSION, SEATS, lock_key, missing, now, principal, require_usage,
+    POLICY_VERSION, SEATS, lock_key, missing, now, permitted, principal, require_usage,
 )
 
 
@@ -36,6 +37,8 @@ def digest(document: dict) -> str:
 async def command(session: AsyncSession, ctx: OrgAuthContext, operation: str, body: dict,
                   scope: str = "") -> tuple[UsageCommand, bool]:
     """Serialize duplicate commands. Replays always re-enter current access checks."""
+    if os.getenv("USAGE_WRITES_FROZEN") == "1":
+        raise HTTPException(503, "Usage changes are paused during recovery")
     if not ctx.org_id:
         raise missing()
     fingerprint = digest({"operation": operation, "scope": scope, "body": body})
@@ -58,7 +61,19 @@ async def record(session: AsyncSession, cmd: UsageCommand, usage_id: str, versio
     await append_audit_entry(
         session, cmd.actor, f"usage.{cmd.operation}", "usage", usage_id,
         {"version": version, "receipt": cmd.id, "record": result_id, "key_id": cmd.api_key_id}, org_id=cmd.org_id)
+    if cmd.operation in ("edit", "revoke"):
+        await alert_owner(session, cmd.org_id, usage_id, cmd.actor, version)
     await session.flush()
+
+
+async def alert_owner(session: AsyncSession, org: str, usage_id: str, actor: int, version: int) -> None:
+    from src.services.notification_service import emit_notification
+
+    await emit_notification(session, org_id=org, actor_user_id=actor, kind="usage.review",
+                            source_type="usage", source_id=usage_id, severity="cond", dest="records",
+                            title="Recheck this usage before release",
+                            body="Requirements or authority changed. Inspect the current review status.",
+                            metadata={"version": version})
 
 
 async def next_requirements(session: AsyncSession, usage: PartUsage, author: int, fields: dict,
@@ -81,6 +96,10 @@ async def next_requirements(session: AsyncSession, usage: PartUsage, author: int
             document.pop(key, None)
         else:
             document[key] = value
+    fabrication = document.get("fabrication")
+    if fabrication and (fabrication["assembly_sha256"] != usage.mesh_hash or
+                        fabrication["lot"] != document.get("quantity") or document.get("process") != "weldment_fab"):
+        raise HTTPException(422, "Fabrication must match the assembly digest, route and lot")
     dates = [document.get(key) for key in ("valid_from", "valid_to")]
     if dates[0] and dates[1] and datetime.fromisoformat(dates[0]) >= datetime.fromisoformat(dates[1]):
         raise HTTPException(422, "Invalid requirement effectivity")
@@ -126,29 +145,60 @@ async def _design(session: AsyncSession, cmd: UsageCommand, data: dict, mesh_has
     return design
 
 
-async def create_usage(session: AsyncSession, ctx: OrgAuthContext, body: dict) -> str:
-    member, role, writable = await principal(session, ctx.org_id, ctx.user_id, ctx.api_key_id, lock=True)
+async def _mapping_owner(session: AsyncSession, ctx: OrgAuthContext, *, lock: bool) -> Membership:
+    member, role, writable = await principal(session, ctx.org_id, ctx.user_id, ctx.api_key_id, lock=lock)
     if not writable or ctx.api_key_id or member.org_role != "admin" or role == "superadmin":
         raise HTTPException(403, "A customer administrator must map the design")
+    return member
+
+
+async def _check_source(session: AsyncSession, ctx: OrgAuthContext, mesh: str) -> bool:
+    sources = (CostDecision.__table__, Analysis.__table__)
+    if not await session.scalar(select(or_(*(select(t.c.id).where(
+            t.c.org_id == ctx.org_id, t.c.mesh_hash == mesh).exists() for t in sources)))):
+        raise missing()
+    existing = (await session.scalars(select(PartUsage.id).where(
+        PartUsage.org_id == ctx.org_id, PartUsage.mesh_hash == mesh, PartUsage.design_id.is_not(None)))).all()
+    if existing:
+        grants = await permitted(session, ctx)
+        if not any("admin" in grants.get(uid, {}) for uid in existing):
+            raise missing()
+    return bool(existing)
+
+
+async def impact(session: AsyncSession, ctx: OrgAuthContext, mesh: str) -> dict:
+    await _mapping_owner(session, ctx, lock=False)
+    controlled = await _check_source(session, ctx, mesh)
+    counts = {}
+    links = 0
+    for name, model in (("analyses", Analysis), ("decisions", CostDecision)):
+        c = model.__table__.c
+        active = and_(c.is_public, c.share_short_id.is_not(None), c.share_revoked_at.is_(None),
+                      or_(c.share_expires_at.is_(None), c.share_expires_at > now()))
+        total, shared = (await session.execute(select(func.count(), func.count().filter(active)).where(
+            c.org_id == ctx.org_id, c.mesh_hash == mesh))).one()
+        counts[name] = total
+        links += shared
+    item, analysis, cost = BatchItem.__table__.c, Analysis.__table__.c, CostDecision.__table__.c
+    batches = await session.scalar(select(func.count(item.batch_id.distinct())).where(
+        item.org_id == ctx.org_id, or_(
+            item.analysis_id.in_(select(analysis.id).where(analysis.org_id == ctx.org_id, analysis.mesh_hash == mesh)),
+            item.cost_decision_id.in_(select(cost.id).where(cost.org_id == ctx.org_id, cost.mesh_hash == mesh)))))
+    return {**counts, "controlled": controlled, "active_links": 0 if controlled else links,
+            "affected_batches": batches,
+            "warning": "Hash-only access, old links, batches and packets stop working. Copies already downloaded "
+                       "cannot be recalled. Assign readers and reviewers for each usage."}
+
+
+async def create_usage(session: AsyncSession, ctx: OrgAuthContext, body: dict) -> str:
+    member = await _mapping_owner(session, ctx, lock=True)
     cmd, replay = await command(session, ctx, "create", body)
     if replay:
         await require_usage(session, ctx, cmd.usage_id)
         return cmd.usage_id
     mesh = body["mesh_hash"]
     await lock_key(session, "mesh", cmd.org_id, mesh)
-    # A hash supplied by a client is not evidence of ownership.
-    sources = (CostDecision.__table__, Analysis.__table__)
-    if not await session.scalar(select(or_(*(select(t.c.id).where(
-            t.c.org_id == cmd.org_id, t.c.mesh_hash == mesh).exists() for t in sources)))):
-        raise missing()
-    existing = (await session.scalars(select(PartUsage.id).where(
-        PartUsage.org_id == cmd.org_id, PartUsage.mesh_hash == mesh, PartUsage.design_id.is_not(None)))).all()
-    if existing:
-        from src.services.usage_access import permitted
-
-        grants = await permitted(session, ctx)
-        if not any("admin" in grants.get(uid, {}) for uid in existing):
-            raise missing()
+    await _check_source(session, ctx, mesh)
     design = await _design(session, cmd, body["design"], mesh)
     keys = {k: body[k] for k in ("program", "site", "occurrence", "duty", "variant")}
     if await session.scalar(select(PartUsage.id).filter_by(org_id=cmd.org_id, design_id=design.id, **keys)):

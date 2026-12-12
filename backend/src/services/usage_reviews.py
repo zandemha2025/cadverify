@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 from datetime import datetime
 
 from fastapi import HTTPException, UploadFile
@@ -17,7 +18,7 @@ from src.db.usages import DecisionUsage, UsageGrant, UsageRequirements, UsageRev
 from src.services.usage_access import (
     POLICY_VERSION, SEATS, live_grants, missing, now, permitted, read_usage_artifact, require_usage, usage_data, usage_rows,
 )
-from src.services.usage_service import command, digest, grant_data, record
+from src.services.usage_service import alert_owner, command, digest, grant_data, record
 
 
 async def _price(session: AsyncSession, ctx: OrgAuthContext, item: dict, inputs: dict) -> dict:
@@ -120,15 +121,22 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview], li
     expired = not item["active"]
     if expired:
         issues["expired"] = "Usage outside its effective period"
+    estimate = None
     if snapshot["reference_only"]:
         issues["reference"] = "Reference only. Run this usage before review."
     else:
         inputs = snapshot["inputs"]
         estimates = snapshot["result"].get("estimates") or []
-        route = next((e for e in estimates if e.get("process") == inputs["process"]
-                      and e.get("quantity") == inputs["quantity"]), None)
-        if not route or route.get("unit_cost_usd") is None or route.get("dfm_ready") is False:
-            issues["route"] = "Requested route has no eligible estimate at this quantity"
+        routes = [e for e in estimates if e.get("process") == inputs["process"]
+                  and e.get("quantity") == inputs["quantity"] and (e.get("unit_cost_usd") or 0) > 0
+                  and e.get("dfm_ready") is not False and not e.get("spec_excluded")
+                  and e.get("route_complete") is not False and not e.get("missing_operations")]
+        if len(routes) != 1:
+            issues["route"] = "Requested route has no single complete estimate at this quantity"
+        elif not expired and not stale and "integrity" not in issues:
+            estimate = {"process": inputs["process"], "quantity": inputs["quantity"],
+                        "unit_cost_usd": routes[0]["unit_cost_usd"], "engine_version": snapshot["engine_version"],
+                        "calculated_at": decision.created_at, "exclusions": routes[0].get("exclusions") or []}
     latest = {e.seat: e for e in events}
     accepted: set[int] = set()
     missing_seats = []
@@ -155,7 +163,7 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview], li
     return {"id": decision.id, "snapshot_hash": decision.snapshot_hash, "snapshot": snapshot,
             "author": decision.author, "created_at": decision.created_at, "version": decision.version,
             "reason_code": next(iter(issues), "reviewed"), "status": status, "missing_seats": missing_seats, "blockers": reasons, "release_ready": not reasons,
-            "reviews": [_review_data(e) for e in events]}
+            "estimate": estimate, "reviews": [_review_data(e) for e in events]}
 
 
 async def _decisions(session: AsyncSession, org: str, items: dict[str, dict], *, history: bool = False,
@@ -223,12 +231,21 @@ async def review(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, deci
                         exception_scope=body.get("exception_scope"), valid_until=until)
     session.add(event)
     await record(session, cmd, usage_id, item["version"], event.id)
-    return await decision_detail(session, item, decision_id)
+    result = await decision_detail(session, item, decision_id)
+    if event.action in ("reject", "withdraw"):
+        await alert_owner(session, cmd.org_id, usage_id, cmd.actor, item["version"])
+    elif result["release_ready"]:
+        from src.services.notification_service import resolve_by_source
+
+        await resolve_by_source(session, org_id=cmd.org_id, source_type="usage", source_id=usage_id)
+    return result
 
 
 async def require_release(session: AsyncSession, ctx: OrgAuthContext, usage_id: str,
                           decision_id: str, snapshot_hash: str) -> dict:
     """Buyer authority only. The supplier service also verifies facility and named recipient."""
+    if os.getenv("USAGE_WRITES_FROZEN") == "1":
+        raise HTTPException(503, "Controlled releases are paused during recovery")
     item = await require_usage(session, ctx, usage_id, "release", lock=True)
     result = await decision_detail(session, item, decision_id, lock=True)
     if not result["release_ready"] or result["snapshot_hash"] != snapshot_hash:
@@ -250,7 +267,11 @@ def _queue_item(item: dict, decision: dict | None) -> dict:
         next_action = "Review decision"
     elif "write" in actions and item["active"]:
         next_action = "Run decision" if not decision or status == "superseded" else "Review requirements"
+    estimate = decision.get("estimate") if decision else None
     return {**item, "decision": decision, "blockers": reasons, "status": status,
+            "estimate": estimate, "currency": "USD" if estimate else None,
+            "price_basis": "per part at the requested quantity" if estimate else None,
+            "price_reason": None if estimate else reasons[0],
             "reason_code": code, "reason": reasons[0] if reasons else "Internal reviews complete", "next_action": next_action}
 
 

@@ -43,7 +43,7 @@ async def list_notifications(
     rows, has_more = await svc.list_notifications(
         session,
         org_id=org_id,
-        user_id=user.user_id,
+        user_id=user.user_id, api_key_id=user.api_key_id,
         status=status,
         unread=unread_only,
         dismissed=dismissed,
@@ -77,7 +77,7 @@ async def mark_notification_read(
     row, read_at, dismissed_at = await svc.mark_read(
         session,
         org_id=org_id,
-        user_id=user.user_id,
+        user_id=user.user_id, api_key_id=user.api_key_id,
         notification_id=notification_id,
     )
     await session.commit()
@@ -106,7 +106,7 @@ async def dismiss_notification(
     row, read_at, dismissed_at = await svc.dismiss_notification(
         session,
         org_id=org_id,
-        user_id=user.user_id,
+        user_id=user.user_id, api_key_id=user.api_key_id,
         notification_id=notification_id,
     )
     await session.commit()
@@ -135,7 +135,7 @@ async def restore_notification(
     row, read_at, dismissed_at = await svc.restore_notification(
         session,
         org_id=org_id,
-        user_id=user.user_id,
+        user_id=user.user_id, api_key_id=user.api_key_id,
         notification_id=notification_id,
     )
     await session.commit()
@@ -164,7 +164,7 @@ async def mark_all_notifications_read(
         count, read_at = await svc.mark_all_read(
             session,
             org_id=org_id,
-            user_id=user.user_id,
+            user_id=user.user_id, api_key_id=user.api_key_id,
         )
         await session.commit()
     return {
