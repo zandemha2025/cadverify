@@ -27,6 +27,12 @@ pytestmark = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _local_direct_uploads(monkeypatch, stores):
+    # An explicit deployment override otherwise takes precedence over the fixture's store.
+    monkeypatch.setenv("DIRECT_UPLOAD_LOCAL_ROOT", str(stores / "objects" / "direct-uploads"))
+
+
 @pytest_asyncio.fixture
 async def world(stores):
     data = await setup._world(stores)
