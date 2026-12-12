@@ -1,0 +1,26 @@
+{
+  "purpose": "synthetic workflow rehearsal",
+  "spares": {
+    "usages": [
+      {"org":"demo", "part":"Tag-A", "revision":"B", "site":"A", "duty":"indoor", "geometry":"holder01", "criticality":"noncritical"},
+      {"org":"demo", "part":"Tag-B", "revision":"B", "site":"B", "duty":"outdoor", "geometry":"holder01", "criticality":null}
+    ],
+    "stock": {"on_hand":6,"reserved":2,"events":[[10,-5],[12,1]]},
+    "review_day":10,
+    "commodity":"DEMO-COM-01",
+    "plants":[{"name":"X","approved_for":"DEMO-COM-01","valid_through":9},{"name":"Y","approved_for":"DEMO-COM-02","valid_through":30}],
+    "free_minutes":{"mill":240,"operator":300,"inspection":60},
+    "jobs":[{"mill":180,"operator":160,"inspection":20},{"mill":180,"operator":160,"inspection":20}],
+    "supplier_price_cents": null,
+    "purchase_cost_cents": null
+  },
+  "tooling":{
+    "accepted_pairs":{"S":60,"M":120}, "paired_yield_percent":90,
+    "shift_min":480,"committed_min":90,"minutes_per_start":2,"setup_min_per_size":15,
+    "cost_cents_per_start":80,"setup_cents_per_size":1500,"target_cents_per_pair":150,
+    "options":[
+      {"action":"refurbish","fee_cents":9000,"stop_min":120,"available_cycles":360},
+      {"action":"replace","fee_cents":30000,"stop_min":0,"available_cycles":500}
+    ]
+  }
+}
