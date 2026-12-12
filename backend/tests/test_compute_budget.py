@@ -64,7 +64,7 @@ def test_bad_or_extreme_values_fall_back_or_clamp(monkeypatch):
 def _host(monkeypatch, cpus, *, affinity=None, cgroup=None, tmp_path=None):
     """A host of ``cpus`` CPUs, this process allowed on ``affinity`` of them, in a cgroup with ``cgroup`` (cpu.max)."""
     monkeypatch.setattr(cb.os, "cpu_count", lambda: cpus)
-    monkeypatch.setattr(cb.os, "sched_getaffinity", lambda _pid: set(range(affinity or cpus or 1)))
+    monkeypatch.setattr(cb.os, "sched_getaffinity", lambda _pid: set(range(affinity or cpus or 1)), raising=False)
     if cgroup is None:
         monkeypatch.setattr(cb, "CGROUP_CPU_FILES", ())
         monkeypatch.setattr(cb, "CGROUP_V1_CPU_FILES", ("/nonexistent/quota", "/nonexistent/period"))
