@@ -30,6 +30,8 @@ git rev-parse HEAD >"$out/base.txt"
 cd backend
 run -m alembic upgrade head >"$out/migrate.log" 2>&1
 run -m pytest -q tests/test_rfq_release_pg.py tests/test_rfq_supplier_copy_pg.py tests/test_supplier_links_pg.py \
+    tests/test_usages_pg.py tests/test_usage_preview_pg.py tests/test_supplier_evidence_pg.py \
+    tests/test_planning_api_pg.py tests/test_planning_engine.py \
     tests/test_share_replace_pg.py tests/test_quote_back.py tests/test_part_context_api.py tests/test_outbound_copies_pg.py | tee "$out/api.log"
 grep -Eq '^[0-9]+ passed in' "$out/api.log"
 if [[ ${2:-all} == api ]]; then exit 0; fi
