@@ -222,15 +222,17 @@
     "artifact": "closed-on-denial.png"
   },
   "evidence": {
-    "minimum": 66,
+    "minimum": 78,
     "required": [
       "Three independent signatures",
-      "Withdrawn receipt excluded"
+      "Withdrawn receipt excluded",
+      "History retains approval and rollback without the former prices",
+      "Exclusions link to the withdrawn receipt without returning its price"
     ],
     "artifact": "quarantined.png"
   },
   "commercial": {
-    "minimum": 83,
+    "minimum": 90,
     "required": [
       "Setup counts only the one eligible cost",
       "Prior approval remains in audit history",
@@ -238,15 +240,20 @@
       "An older record never invents measurements or prints NaN",
       "A fresh read keeps the first search for approved",
       "A fresh read keeps the first search for out of date",
-      "A fresh read keeps the first search for quarantined"
+      "A fresh read keeps the first search for quarantined",
+      "Retirement targets the displayed adjustment and never republishes a held factor",
+      "Held run blocks report.pdf",
+      "Retry keeps export unavailable on a held run"
     ],
     "artifact": "history-320.png"
   },
   "job": {
-    "minimum": 32,
+    "minimum": 35,
     "required": [
       "Supplier scope and full observations persisted under independent approval",
-      "Observed timing stays separate from blinded evidence"
+      "Observed timing stays separate from blinded evidence",
+      "Missing delivered cost stays separate from a measured zero",
+      "Job detail identifies both the original source and the estimate"
     ],
     "artifact": "job-comparison.png"
   },
