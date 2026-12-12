@@ -1,7 +1,7 @@
 --------------------------- MODULE NamedRelease ----------------------------
 CONSTANT CheckIdentity, CheckAgain
 Rights == {"zip", "cad", "price", "reply"}
-Causes == {"review", "contact", "revision", "issuer", "revoked", "expired"}
+Causes == {"review", "contact", "revision", "issuer", "revoked", "expired", "quality", "policy"}
 VARIABLES mode, rights, pending, unsafe
 vars == <<mode, rights, pending, unsafe>>
 Init == /\ mode = "active"
