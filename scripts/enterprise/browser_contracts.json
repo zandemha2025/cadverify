@@ -389,5 +389,21 @@
       "Renewed download matches the original bytes"
     ],
     "artifact": "renewed-320.png"
+  },
+  "retention": {
+    "minimum": 49,
+    "required": [
+      "A held preview can be checked again without reloading",
+      "A late hold preserves the same receipt and stored bytes",
+      "A hold is distinct from a retry",
+      "Release lets the same receipt remove the mesh",
+      "A receipt rendered without new fields makes no completion claim",
+      "organization pending does not claim full disposal",
+      "The deleting administrator can still check the pending receipt",
+      "Organization closure revokes the other member's session",
+      "Account closure revokes the old session",
+      "Authenticated part removal displays its own confirmed receipt"
+    ],
+    "artifact": "held.png"
   }
 }
