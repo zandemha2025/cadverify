@@ -26,7 +26,7 @@ from sqlalchemy import select
 
 from src.db.engine import get_session_factory
 from src.db.models import Job
-from src.jobs.stored_check_tasks import _BIG_MAX_TRIANGLES, _claimable, _Failed, _give_memory_back, _now, _Progress
+from src.jobs.stored_check_tasks import _BIG_MAX_TRIANGLES, _check_authority, _claimable, _Failed, _give_memory_back, _now, _Progress
 
 logger = logging.getLogger("cadverify.kept_part_tasks")
 
@@ -108,6 +108,8 @@ async def run_kept_part(ctx: dict, job_ulid: str) -> dict:
     progress.start()
     result: dict[str, Any] = {"action": action, "mesh_hash": digest}
     try:
+        async with get_session_factory()() as session:
+            await _check_authority(session, user)
         # -- sizing ------------------------------------------------------
         await progress.stage("sizing")
         info = await kept.kept_source_info(org_id, digest)
@@ -132,6 +134,7 @@ async def run_kept_part(ctx: dict, job_ulid: str) -> dict:
             await progress.stage(stage, part_filename=name, part_bytes=info.size, memory=result["memory"])
             with larger_limits(budget_sec=budget_sec, max_triangles=_BIG_MAX_TRIANGLES, max_bytes=uploads.part_max_size_bytes()):
                 async with get_session_factory()() as session:
+                    await _check_authority(session, user)
                     try:
                         if action == kept.RECHECK:
                             from src.api.part_recheck import recheck_kept
@@ -153,6 +156,7 @@ async def run_kept_part(ctx: dict, job_ulid: str) -> dict:
                             raise _Failed("JOB_UNKNOWN", "This job asked for something the worker doesn't do. Nothing was charged.")
                     except HTTPException as exc:
                         raise _http_failure(exc, str(action)) from exc
+                    await _check_authority(session, user)
                     await session.commit()
         summary, open_hash = _summary(str(action), report)
         result.update(result=jsonable_encoder(report), summary=summary, open_hash=open_hash or digest)

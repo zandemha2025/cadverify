@@ -86,6 +86,8 @@ async def run_design_generation_job(ctx: dict, job_ulid: str) -> dict:
 
 async def _run_design_generation_job(job_ulid: str) -> dict:
     """Generate one revision without holding a DB connection during CAD work."""
+    from src.services.tenant_jobs import permitted
+
     session_factory = get_session_factory()
     async with session_factory() as session:
         job = (
@@ -126,6 +128,9 @@ async def _run_design_generation_job(job_ulid: str) -> dict:
             job.completed_at = datetime.now(timezone.utc)
             await session.commit()
             return {"code": "DESIGN_PROJECT_NOT_FOUND"}
+        if not await permitted(session, job.org_id, job.user_id):
+            await session.rollback()
+            return await _mark_failed(job_ulid, "ACCESS_WITHDRAWN", "Access changed before generation.")
         now = datetime.now(timezone.utc)
         job.status = "running"
         job.started_at = now
@@ -197,6 +202,10 @@ async def _run_design_generation_job(job_ulid: str) -> dict:
             return {"code": "DESIGN_ROW_DISAPPEARED"}
         if job.status == "done":
             return job.result_json or {"status": "done"}
+        if not await permitted(session, job.org_id, job.user_id):
+            await session.rollback()
+            await asyncio.to_thread(store.delete_prefix, prefix)
+            return await _mark_failed(job_ulid, "ACCESS_WITHDRAWN", "Access changed during generation.")
         revision = (
             await session.execute(
                 select(DesignRevision).where(

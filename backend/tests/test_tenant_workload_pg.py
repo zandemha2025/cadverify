@@ -121,3 +121,23 @@ async def test_duplicate_kept_task_and_exhausted_requeues_are_uncharged(world, m
         status = (await buyer.get("/api/v1/checks/" + too_many)).json()
         assert status["status"] == "failed" and not status["error"]["charged"]
     assert reads["n"] == 1 and await _count("SELECT count(*) FROM trial_checks WHERE user_id=:u", u=uid) == 0
+
+
+@pytest.mark.parametrize("policy", [{"mode": "restricted"}, {"incident_hold": True}])
+async def test_policy_changed_after_queue_refuses_before_any_source_read(world, monkeypatch, policy):
+    from src.jobs.stored_check_tasks import run_stored_check
+    from src.db.engine import get_session_factory
+    from src.db.tenant_controls import TenantPolicy
+
+    reads = _count_reads(monkeypatch)
+    uid, digest = world["uid"], world["parts"]["solid"]
+    async with _client(world["app"], uid) as buyer:
+        check = (await buyer.post(f"/api/v1/parts/{digest}/recheck?material_class=aluminum&qty=17")).json()["check_id"]
+        async with get_session_factory()() as db, db.begin():
+            db.add(TenantPolicy(org_id=world["org"], version=1, audit_salt=os.urandom(32), retention={},
+                                profile={"mode": "standard", "incident_hold": False, **policy}))
+        result = await run_stored_check({"pool": world["pool"]}, check)
+        assert result == {"ok": False, "code": "ACCESS_WITHDRAWN"}
+        assert reads["n"] == 0
+        assert await _count("SELECT count(*) FROM trial_checks WHERE user_id=:u", u=uid) == 0
+        assert await _count("SELECT count(*) FROM cost_decisions WHERE user_id=:u", u=uid) == 0

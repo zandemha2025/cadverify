@@ -63,6 +63,13 @@ class _Failed(Exception):
         self.charged = charged
 
 
+async def _check_authority(session, user) -> None:
+    from src.services.tenant_jobs import permitted
+
+    if not await permitted(session, user.org_id, user.user_id, user.api_key_id):
+        raise _Failed("ACCESS_WITHDRAWN", "Access changed while the check was queued or running.")
+
+
 async def _patch(job_ulid: str, **fields: Any) -> None:
     """Merge fields into the job's result_json (its own short transaction)."""
     import json
@@ -418,6 +425,8 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
     op: Optional[str] = None
     user = AuthedUser(user_id=meta["user_id"], api_key_id=0, key_prefix="worker", role="analyst", org_id=meta["org_id"])
     try:
+        async with get_session_factory()() as session:
+            await _check_authority(session, user)
         if params.get("source") == svc.SOURCE_LINK:
             # -- fetching (a share link) ---------------------------------
             path, name = await _fetch_link(job_ulid, params, upload, progress, result)
@@ -471,6 +480,8 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
             await room.take(need)
         await _patch(job_ulid, waiting_for_room=False)
 
+        async with get_session_factory()() as session:
+            await _check_authority(session, user)
         data = await asyncio.to_thread(lambda: open(path, "rb").read())
         mesh_hash = hashlib.sha256(data).hexdigest()
         result["mesh_hash"] = mesh_hash
@@ -497,6 +508,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
                                   str(detail.get("message") or exc.detail), charged=False) from exc
                 if not isinstance(run, analysis_service.AnalysisRun) or run.analysis_id is None:
                     raise _Failed("CHECK_FAILED", "The analysis finished without a saved record.")
+                await _check_authority(session, user)
                 await session.commit()  # the analysis and the kept source, durable before pricing
                 result["analysis_row_id"] = run.analysis_id
                 result["analysis_timings_ms"] = run.stage_timings_ms
@@ -541,6 +553,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
                     else:
                         message = detail.get("message") if detail else exc.detail
                         result["cost_error"] = str(message or "Pricing didn't finish.")
+                await _check_authority(session, user)
                 await session.commit()  # the cost decision
                 if check_id:
                     await finish_check(user.user_id, check_id, "cost", "cost_error" not in result)

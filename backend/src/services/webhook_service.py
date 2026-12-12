@@ -250,6 +250,13 @@ async def deliver_webhook(
         await session.commit()
         return True
 
+    from src.services.tenant_jobs import permitted
+
+    if not await permitted(session, batch.org_id, batch.user_id, batch.api_key_id):
+        delivery.status = "failed"
+        delivery.last_attempt_at = datetime.now(timezone.utc)
+        await session.commit()
+        return False
     try:
         secret, plaintext_row = open_webhook_secret(batch.webhook_secret)
     except WebhookSecretUnreadable:

@@ -28,6 +28,7 @@ from sqlalchemy.exc import (
 
 from src.auth.require_api_key import AuthedUser
 from src.db.engine import get_session_factory
+from src.services.tenant_jobs import permitted as worker_permitted
 from src.db.models import Batch, BatchItem, DirectUpload
 from src.services import compute_budget
 from src.services.batch_service import BATCH_ITEM_MAX_ATTEMPTS
@@ -496,6 +497,12 @@ async def prepare_direct_upload_batch(ctx: dict, upload_ulid: str) -> None:
                 code="DIRECT_UPLOAD_BATCH_MISSING",
                 message="The batch attached to this direct upload no longer exists.",
             )
+            return
+        if batch.status not in _TERMINAL_BATCH_STATUSES and not await worker_permitted(
+                session, batch.org_id, batch.user_id, batch.api_key_id):
+            await session.rollback()
+            await _terminalize_direct_upload_preparation(
+                upload_ulid, code="ACCESS_WITHDRAWN", message="Access changed before preparation.")
             return
         if batch.status == "completed" and upload.status == "prepared":
             upload.status = "consumed"
@@ -1055,6 +1062,12 @@ async def _coordinator_tick(ctx: dict, batch_ulid: str) -> bool:
             logger.info(
                 "Batch %s already %s; coordinator stopping", batch_ulid, batch.status
             )
+            return False
+
+        if not await worker_permitted(session, batch.org_id, batch.user_id, batch.api_key_id):
+            batch.status = "failed"
+            batch.completed_at = datetime.now(timezone.utc)
+            await session.commit()
             return False
 
         # First tick: pending -> processing. total_items is authoritative from the
@@ -2379,6 +2392,13 @@ async def _run_batch_item(ctx: dict, item_ulid: str) -> None:
                 batch.ulid,
                 batch.status,
             )
+            return
+        if not await worker_permitted(session, batch_org_id, batch_user_id, batch_api_key_id):
+            item.status = "skipped"
+            item.completed_at = datetime.now(timezone.utc)
+            item.lease_started_at = None
+            item.error_message = "Access changed before processing."
+            await session.commit()
             return
         # Claim one bounded delivery attempt. Coordinator publication normally
         # sets this first; max(..., 1) supports legacy/test rows already queued.
