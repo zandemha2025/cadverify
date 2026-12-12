@@ -140,6 +140,23 @@ cat "$out/results.json"
 
 The [calendar and ledger tests](../../backend/tests/test_planning_portfolio.py) compare 480 staffing cases and 640 possible moves with minute-by-minute enumeration. Full returns retain the costs and withhold any attributed benefit. The [integrity checks](../../backend/tests/test_planning_integrity_pg.py) require a rerun before using a legacy result that overlooked an unavailable shift. All postings are invented and the exercise cannot approve savings or reserve factory time.
 
+### Trace an outage, an assembly change and a stock hold
+
+Use the [signed local setup](industry-verification.md#reproduce-the-checks) with full Chromium. The [disruption exercise](../../scripts/enterprise/disruption-browser.mjs) runs with invented data and saves six versions of the outage and four of the inventory case. A signed-in planner can try both examples without supplier contacts or price files.
+
+```sh
+out=$(mktemp -d)
+E2E_ARTIFACT_DIR="$out" node scripts/enterprise/disruption-browser.mjs
+cat "$out/results.json"
+```
+
+1. Open **Review a shared supplier outage**. Under **Finance → Supply risk**, site X takes out both suppliers because they depend on the same mill. All ten units are uncovered. Clear the outage. At site Y, give Two a separate machine and subcontractor. Three days from review day 12 puts recovery on day 15. Validity through day 13 still leaves four units short. Day 15 restores coverage.
+2. Select **Legal parent** and **Spend**. Remove Two’s parent and rerun. The missing assignment accounts for $40 of $100. Group 1 has 60%. The largest share and concentration stay unknown. Give Two a different parent. **Eligible capacity** now shows six and five of eleven units, even though only ten are assigned. Squared shares sum to 0.50413223. Shared resources count once. An unnamed machine cannot add to a site total. This is a first-fit exercise within each operation, based on the dependencies you enter.
+3. Under **Assembly impact**, compare the opposite hands. Set both to L. Clearing certification on both parts still blocks comparison. Restore `DEMO spec`, then add link `o-2` from `assembly` to `Press`. Both affected links appear. With $10 gross and $5.20 of costs, the modeled net is $4.80. Raise commitments from $0.50 to $6.50. The result becomes a $1.20 cost. A cycle back to `left` removes the comparison. No substitution is authorized.
+4. Save that version without the cycle. In **Exceptions**, filter this page by **Quality** and **Needs escalation**. Day 10 is overdue on review day 12. Assign the follow-up to Quality, enter Plant lead as the new escalation contact, and set day 16. Close with `LAB-04` and reopen. Reusing `lab-04` fails with HTTP 409 and leaves version 5 open. `LAB-06` closes version 6. The inbox shows one correction. These actions record a handoff locally. A reference alone provides no evidence of acceptance by the recipient.
+5. Open **Reconcile inventory and four routes**. Add a five-piece reservation named `crew-1` on day 11. Check **Source stock totals** against the exercise controls of three movements and −5 closing pieces. A mismatch or a receipt from a different location withholds inventory valuation and proposed lots. In a real review obtain those totals from the independent stock record.
+6. Use a minimum lot of one and alternative lead times of 1, 3 and 21 days. After the day 10 trigger, available stock drops to −6 on day 11 and rises to −5 on day 12. Reaching one piece takes seven pieces on day 11 or six on day 13. Day 31 falls beyond the horizon and has no estimate. Issue three against `crew-1` on day 12 and reverse the issue on day 13. Increase the control count for each movement. The reservation falls to two and returns to five. Free stock closes at −5 in both versions. No stock moves or orders are placed.
+
 ### Reconciliation and timing receipt
 
 The [benchmark](../../scripts/enterprise/planning_benchmark.py) uses seed 71401. The 100 jobs use 10 machine, operator and tool sets over 14 shifts. The original aggregate case and the new per-order case share job definitions. The checks independently sum each batch, reject overlaps and missed deadlines, verify one attribution per order and require the exception to remain visible.
@@ -157,3 +174,7 @@ In an isolated copy of `b63475fa`, weakening eight checks caused 13 failures amo
 For the planning changes through `49eb82a4`, 180 planning tests, 12 form checks and 437 signed browser checks passed on disposable local services. The latter include 59 in the plant exercise. The browser checked a 320-pixel right-to-left layout and native 200% desktop zoom. An isolated copy with checks weakened for staffing, proposed openings, duplicate references and fully returned units failed seven of 41 portfolio tests.
 
 Using the same synthetic inputs as `2195677e`, nine measured runs yielded medians of 1.033 ms before and 1.073 ms after for 100 jobs, and 1.402 ms before and 1.273 ms after for their postings. Input and output fingerprints matched for both workloads. Process high-water memory after the posting case was 50,954,240 bytes. These measurements exclude browser, database and network time.
+
+For the changes through `7c71caf3`, 190 planning tests, 14 form tests and 538 signed browser checks passed. The 69 disruption checks include 320-pixel right-to-left layout, 200% desktop zoom, replay and denial in another organization. In a separate copy, five weakened guards caused five failures in 49 [portfolio tests](../../backend/tests/test_planning_portfolio.py). They caught recovery after expiry, missing certification, duplicate machine capacity, a receipt from another location and use of the trigger balance instead of the arrival balance.
+
+Against `b959713c`, nine warm runs gave local medians of 1.392 ms before and 1.272 ms after for 100 jobs, and 1.542 ms before and 1.603 ms after for postings. The input and result fingerprints matched on all five benchmark fixtures. These measurements concern the calculation process only.
