@@ -35,12 +35,23 @@
       "known": {
         "type": "published_pmi_plus_baseline",
         "published": "drawing pin ⌀35 +0/-0.2 (asserted in tests/test_gdt_extractor.py against the NIST drawing)",
-        "baseline_date": "2026-11-17",
-        "baseline_engine": "main@4bda8d2b",
+        "baseline_date": "2026-12-12",
+        "baseline_engine": "10533752, primary adaptive mesh, Gmsh 4.15.2 on Linux x86-64",
+        "solid_reference": {
+          "method": "OCP STEPControl, one valid source solid, BRepGProp.VolumeProperties, scripts/enterprise/nist.py",
+          "volume_mm3": 14644823.305612635,
+          "centre_mm": [-2.2926445062, -1.3634516708, -32.2974417786]
+        },
+        "uniform_retry": {
+          "baseline_date": "2026-11-17",
+          "baseline_engine": "main@4bda8d2b",
+          "volume_mm3": 14653193.9,
+          "faces": 101416
+        },
         "asserts": {
           "bbox_mm": [800.0, 450.0, 150.0],
-          "volume_mm3": 14653193.9,
-          "faces": 101416,
+          "volume_mm3": 14652188.6,
+          "faces": 107764,
           "watertight": true,
           "has_pmi": true
         },

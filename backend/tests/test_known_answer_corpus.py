@@ -20,6 +20,7 @@ references it.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 from pathlib import Path
 
@@ -83,6 +84,25 @@ class TestCorpusMeasurement:
             assert mesh.is_watertight is a["watertight"], f
             checked += 1
         assert checked >= 3, "expected at least three real-file corpus entries"
+
+    @pytest.mark.parametrize("rung", [0, 1], ids=["adaptive", "uniform-recovery"])
+    def test_ctc_01_keeps_both_meshes_close_to_the_source_solid(self, rung):
+        from src.parsers.step_mesher import mesh_single_rung_from_bytes
+
+        case = next(e for e in _manifest()["entries"] if "nist_ctc_01" in e["file"])
+        path = ASSETS / "known-answer" / case["file"]
+        raw = gzip.decompress(path.read_bytes())
+        assert hashlib.sha256(raw).hexdigest() == case["provenance"]["member_sha256"]
+        known = case["known"]
+        baseline = known["uniform_retry" if rung else "asserts"]
+        solid = known["solid_reference"]
+        mesh = mesh_single_rung_from_bytes(raw, path.stem, rung)
+        assert mesh.is_volume and mesh.body_count == 1 and mesh.euler_number == -18
+        assert mesh.extents == pytest.approx(known["asserts"]["bbox_mm"], abs=0.001)
+        assert mesh.center_mass == pytest.approx(solid["centre_mm"], abs=0.02)
+        assert mesh.volume == pytest.approx(solid["volume_mm3"], rel=0.0007)
+        assert mesh.volume == pytest.approx(baseline["volume_mm3"], rel=0.0001)
+        assert len(mesh.faces) == pytest.approx(baseline["faces"], rel=known["tolerance"]["faces_pct"] / 100)
 
     def test_nist_entry_pins_its_published_pmi_reference(self):
         e = next(x for x in _manifest()["entries"] if "nist" in x["file"])
