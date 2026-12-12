@@ -57,7 +57,7 @@ function controls({ inputs, sector }: Simulation) {
       "Leave the price blank to compare the break-even point without a supplier quote.",
     );
     for (const key of Object.keys((readPath(inputs, ["spares", "free_minutes"]) as Inputs) ?? {}))
-      capacity(["spares", "free_minutes", key], titleCase(key) + " free minutes");
+      capacity(["spares", "free_minutes", key], titleCase(key) + " free minutes", "count", true);
     const currency = String(readPath(inputs, ["spares", "cost", "currency"]) ?? "USD");
     for (const [key, label] of [
       ["price_cents", "Assumed unit price"],
@@ -67,6 +67,14 @@ function controls({ inputs, sector }: Simulation) {
     ]) {
       capacity(["spares", "cost", key], label + " · " + currency, "amount", true);
     }
+    const jobs = group(
+      "Job durations",
+      "The simple exercise opens each station at minute zero. Each job uses its stations together, then frees each station as its work ends.",
+    );
+    rowsAt(inputs, ["spares", "jobs"]).forEach((job, i) => {
+      for (const key of Object.keys(job))
+        jobs(["spares", "jobs", i, key], "Job " + (i + 1) + " · " + key + " minutes", "count", true);
+    });
     const plant = group(
       "Facility eligibility",
       "Approval must cover this commodity, site and day. Changing a field here only changes the exercise.",
@@ -91,15 +99,26 @@ function controls({ inputs, sector }: Simulation) {
     main(["tooling", "target_cents_per_pair"], "Target per pair · USD", "amount");
     const options = group(
       "Tool life and alternatives",
-      "Compare each alternative separately. Each fee applies to this order once.",
+      "Each fee applies once. A zero charge means no extra cost. Clear a charge to test an unknown amount.",
     );
+    options(["tooling", "minutes_per_start"], "Minutes per start");
+    options(["tooling", "cost_cents_per_start"], "Cost per start · USD", "amount");
+    options(["tooling", "setup_cents_per_size"], "Setup cost per size · USD", "amount");
     options(["tooling", "tool", "counter"], "Recorded cycles");
     options(["tooling", "tool", "reserved"], "Reserved cycles");
     options(["tooling", "tool", "rated"], "Rated life in cycles");
     options(["tooling", "setup_min_per_size"], "Setup minutes per size");
     rowsAt(inputs, ["tooling", "options"]).forEach((r, i) => {
       const prefix = titleCase(String(r.action));
-      options(["tooling", "options", i, "fee_cents"], prefix + " fee · USD", "amount", true);
+      if (!r.fee_included)
+        options(["tooling", "options", i, "fee_cents"], prefix + " fee · USD", "amount", true);
+      if (!(Array.isArray(r.included) && r.included.includes("freight")))
+        options(
+          ["tooling", "options", i, "charges", "freight"],
+          prefix + " additional freight · USD",
+          "amount",
+          true,
+        );
       options(["tooling", "options", i, "stop_min"], prefix + " stopped minutes");
       options(["tooling", "options", i, "available_cycles"], prefix + " cycles available");
     });
@@ -422,44 +441,46 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion }: P
         if (!(field instanceof HTMLSelectElement) || field.name) mark();
       }}
     >
-      <div className="desk-spread">
-        <h2>Assumptions</h2>
-        <button
-          type="button"
-          className="btn sm"
-          disabled={busy || dirty}
-          onClick={() => {
-            toggle((v) => !v);
-            report("");
-          }}
-        >
-          {raw ? "Use form" : "Edit all inputs"}
-        </button>
-      </div>
-      {raw ? (
-        <Field
-          label="Full scenario inputs · JSON"
-          hint="Use synthetic values only. Monetary fields ending in cents and the ledger baseline are in minor units."
-        >
-          <textarea
-            className="plan-json"
-            dir="ltr"
-            name="advanced"
-            rows={18}
-            required
-            spellCheck={false}
-            defaultValue={JSON.stringify(plan.inputs, null, 2)}
-          />
-        </Field>
-      ) : (
-        <>
-          {groups.map((group, index) => (
-            <PagedFields key={group.label} group={group} index={index} inputs={plan.inputs} />
-          ))}
-          <Trial inputs={plan.inputs} />
-          <IssueFields mark={mark} issue={issue} />
-        </>
-      )}
+      <fieldset className="plan-inputs" disabled={busy}>
+        <div className="desk-spread">
+          <h2>Assumptions</h2>
+          <button
+            type="button"
+            className="btn sm"
+            disabled={busy || dirty}
+            onClick={() => {
+              toggle((v) => !v);
+              report("");
+            }}
+          >
+            {raw ? "Use form" : "Edit all inputs"}
+          </button>
+        </div>
+        {raw ? (
+          <Field
+            label="Full scenario inputs · JSON"
+            hint="Use synthetic values only. Monetary fields ending in cents and the ledger baseline are in minor units."
+          >
+            <textarea
+              className="plan-json"
+              dir="ltr"
+              name="advanced"
+              rows={18}
+              required
+              spellCheck={false}
+              defaultValue={JSON.stringify(plan.inputs, null, 2)}
+            />
+          </Field>
+        ) : (
+          <>
+            {groups.map((group, index) => (
+              <PagedFields key={group.label} group={group} index={index} inputs={plan.inputs} />
+            ))}
+            <Trial inputs={plan.inputs} />
+            <IssueFields mark={mark} issue={issue} />
+          </>
+        )}
+      </fieldset>
       {message && (
         <div className="desk-problem" role="alert">
           {message}

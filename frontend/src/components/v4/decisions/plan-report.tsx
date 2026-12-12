@@ -302,6 +302,9 @@ function Tools({ plan }: { plan: Simulation }) {
               <Badge status={row.plan} />
             </div>
             <strong>{moneyOutput(row.total_cents)}</strong>
+            {row.fee_ceiling_cents !== undefined && (
+              <p>Maximum separate fee · {moneyOutput(row.fee_ceiling_cents)}</p>
+            )}
             <p>
               {moneyOutput(row.rounded_pair_cents)} per accepted pair · {moneyOutput(row.variance_cents)}{" "}
               versus target
@@ -706,7 +709,15 @@ export function PlanReportView({
           />
         </>
       )}
-      {tab === "Finance" && <Ledger plan={plan} />}
+      {tab === "Finance" && (
+        <>
+          <p className="desk-note">
+            Portfolio figures use separate example orders. A change to one part or tool does not update those
+            orders.
+          </p>
+          <Ledger plan={plan} />
+        </>
+      )}
       {tab === "Sources" && (
         <>
           <ReviewTrail plan={plan} />

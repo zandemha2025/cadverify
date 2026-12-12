@@ -9,6 +9,7 @@ import { R } from "../routes";
 import { Back, Badge, DownloadFile, Empty, Field, Problem, Save, ScreenTitle, Waiting } from "./components";
 import { useOperation, useRead } from "./data";
 import { age, safeId, stamp, titleCase, type Action, type Usage } from "./domain";
+import { PlanGuide } from "./plan-guide";
 import { PlanFields } from "./plan-fields";
 import { PlanReportView } from "./plan-report";
 import { sectors, type Inputs, type Saved, type Sector, type Simulation, type Summary } from "./simulation";
@@ -84,6 +85,9 @@ function Library({ usage }: { usage: Usage | null }) {
           <Link href={R.queue + "?usage=" + usage.id}>Back to decision</Link>
         </div>
       )}
+      <p className="desk-note">
+        Start with the supplied numbers. No supplier list, paid data or connection to a factory is needed.
+      </p>
       <div className="plan-examples">
         {(Object.keys(sectors) as Sector[]).map((k) => (
           <section className="desk-panel" key={k}>
@@ -91,12 +95,12 @@ function Library({ usage }: { usage: Usage | null }) {
             <h2>
               {k === "spares"
                 ? "Will stock last until the next receipt?"
-                : "Can the tool finish the order on time?"}
+                : "Will refurbishment fit the shift and budget?"}
             </h2>
             <p>
               {k === "spares"
-                ? "Test a noncritical spare across two sites. Check demand, approvals, capacity and the break-even price."
-                : "Change paired yield, try another shift and compare refurbishment with a replacement for each size."}
+                ? "Move a delivery forward, check when the crew and machine overlap, then find the most you could pay for a label holder."
+                : "See how many attempts it takes to make usable pairs. Change the shift length and find the highest refurbishment fee that meets the target."}
             </p>
             <div className="desk-actions">
               <Link href={samplePath(k, usage?.id)} className="btn ink">
@@ -387,11 +391,13 @@ function SavedReview({
 type Example = Simulation & { title: string };
 function Model({
   start,
+  guided,
   saved,
   usage,
   reload,
 }: {
   start: Example;
+  guided: boolean;
   saved?: Saved;
   usage: Usage | null;
   reload: () => void;
@@ -423,7 +429,7 @@ function Model({
       }
     });
   }
-  function preview(values: Inputs) {
+  function preview(values: Inputs, guidedTrial = false) {
     void request.run(
       () =>
         request.submit<Simulation>("/planning/preview", { sector: start.sector, inputs: values, ...linked }),
@@ -432,7 +438,7 @@ function Model({
         setResult(value);
         mark(false);
         bump((n) => n + 1);
-        openPanel("result");
+        if (!guidedTrial) openPanel("result");
         confirm(false);
       },
     );
@@ -497,7 +503,13 @@ function Model({
           . Resolve the source issue before recording a review.
         </p>
       )}
-      {saved?.stale && !saved.held_sources?.length && (
+      {saved?.reprice && (
+        <p className="desk-warning">
+          This older fee limit omitted individual option charges. Run the scenario again and save a new
+          version before using that amount.
+        </p>
+      )}
+      {saved?.stale && !saved.reprice && !saved.held_sources?.length && (
         <p className="desk-warning">
           The saved reference is out of date. Its earlier reviews cannot be used. Inspect the current
           requirements and run a new simulation.
@@ -527,6 +539,14 @@ function Model({
           usage={usage}
           reload={reload}
           changed={dirty || result.input_sha256 !== saved.input_sha256 || title !== saved.title}
+        />
+      )}
+      {guided && (
+        <PlanGuide
+          plan={result}
+          preview={(values) => preview(values, true)}
+          busy={request.busy}
+          dirty={dirty}
         />
       )}
       <div className="desk-selector plan-mobile">
@@ -566,7 +586,13 @@ function Model({
           {canSave && (
             <form className="desk-panel plan-save" onSubmit={save}>
               <Field label="Scenario name">
-                <input value={title} maxLength={160} required onChange={(e) => name(e.target.value)} />
+                <input
+                  value={title}
+                  disabled={request.busy}
+                  maxLength={160}
+                  required
+                  onChange={(e) => name(e.target.value)}
+                />
               </Field>
               <Save
                 label={saved ? "Save new version" : "Save scenario"}
@@ -636,6 +662,7 @@ export function Planning() {
     <Model
       key={[path, related, version].join("/")}
       start={data.data}
+      guided={!!sector && !reference.data}
       usage={reference.data}
       saved={id ? (data.data as Saved) : undefined}
       reload={data.retry}

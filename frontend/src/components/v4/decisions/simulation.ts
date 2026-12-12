@@ -159,7 +159,14 @@ export type SectorResult = {
   scope_eligible?: boolean;
   process_review?: boolean;
   reference_matches?: boolean;
-  capacity?: CalendarResult;
+  capacity?: CalendarResult & {
+    required_minutes?: Record<string, number>;
+    combined_window_min?: number;
+    window_conflict?: { job: number; resource: string; end: number } | null;
+  };
+  first_shortage?: { day: number; units: number } | null;
+  break_even_each_cents?: number | null;
+  simulated_delta_cents?: number | null;
   timeline?: { day: number; balance: number; change: number; gap: number }[];
   plant_holds?: Record<string, string>;
   eligible_plants?: string[];
@@ -171,6 +178,8 @@ export type SectorResult = {
   options?: {
     action: string;
     required_min: number;
+    fee_ceiling_cents?: number | null;
+    shift_needed_min?: number;
     short_min: number;
     total_cents: number | null;
     rounded_pair_cents?: number | null;
@@ -244,6 +253,7 @@ export type Saved = Simulation & {
   updated_at: string;
   stale: boolean;
   held_sources: string[];
+  reprice: boolean;
   integrity: boolean;
   review_sha256: string;
   review_state: "unassigned" | "pending" | "reviewed" | "rejected" | "lapsed" | "stale";
