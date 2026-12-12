@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 from src.planning.common import digest
 from src.planning.contracts import Facility, ToolPlan
 from src.planning.evaluate import evaluate
-from src.planning.examples import portfolio, trial
+from src.planning.examples import portfolio, posted_orders, trial
 from src.planning.samples import inputs_for
 from src.planning.tooling import _facility
 
@@ -68,8 +68,25 @@ def verify_portfolio(report, case):
                 busy[asset].append((start, end))
     selected = [order for row in data["allocations"] for order in row["orders"]]
     assert sorted(selected) == sorted(jobs) and data["annual_net_cents"] == 20000
-    assert data["accepted"] == 8 and data["actual_cents"] == 15000 and data["simulated_benefit_cents"] == 1000
-    assert sum(data["allocated_cents"].values()) == 2000 and data["residual_cents"] == 0
+    if plan["ledger"].get("lines"):
+        assert data["matched_postings"] and len(data["order_ledger"]) == 100
+        actual = sum(job["units"] for job in jobs.values()) * 1400 - 5000 + 3383
+        assert data["accepted"] == sum(job["units"] for job in jobs.values()) - 10
+        assert data["actual_cents"] == actual
+        assert data["simulated_benefit_cents"] == data["accepted"] * 2000 - actual
+        assert sum(data["allocated_cents"].values()) == 3383
+        assert {r["order"]: r["units"] for r in data["order_ledger"]} == {
+            key: job["units"] for key, job in jobs.items()
+        }
+        assert all(r["variance_cents"] == 0 for r in data["order_ledger"])
+    else:
+        assert (
+            data["accepted"] == 8
+            and data["actual_cents"] == 15000
+            and data["simulated_benefit_cents"] == 1000
+        )
+        assert sum(data["allocated_cents"].values()) == 2000
+    assert data["residual_cents"] == 0
     assert any(row["code"] == "exception" for row in report["blockers"])
 
 
@@ -132,11 +149,14 @@ def main():
     parser.add_argument("--runs", type=int, choices=range(5, 51), default=9)
     args = parser.parse_args()
     plan = portfolio()
+    postings = posted_orders()
+    assert plan["portfolio"]["jobs"] == postings["portfolio"]["jobs"]
     process = inputs_for("tooling")
     process["tooling"]["process"] = "unsupported_foam"
     checks = {
         "N01_N02_N05_N08": measure(large_import(), import_records, check_import, 5000, args.runs),
         "N03_N04_N06_P01_P07": measure(plan, run, lambda r: verify_portfolio(r, plan), 2000, args.runs),
+        "P06_postings": measure(postings, run, lambda r: verify_portfolio(r, postings), 2000, args.runs),
         "N07_engine_only": measure(trial(100), run, check_family, 2000, args.runs),
         "N09": measure(process, lambda x: [run(x)["sector"] for _ in range(100)], check_process, 1000, args.runs),
     }

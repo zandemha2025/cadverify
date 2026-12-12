@@ -15,13 +15,14 @@ def _orders(data, allocated):
         return results, "Specify comparable baseline terms."
     for key, row in sorted(rows.items()):
         accepted = row["units"] - row["returned"]
+        matched = all(row[k] == data[k] for k in ("currency", "period", "terms"))
         actual = row["invoice_cents"] - row["credit_cents"] + allocated[key]
         control = row.get("posted_cents")
         variance = actual - control if control is not None else None
         reason = None
         if row["reference"] in seen:
             reason = "Duplicate posting reference."
-        elif any(row[k] != data[k] for k in ("currency", "period", "terms")):
+        elif not matched:
             reason = "Posting currency, period or terms differ."
         elif accepted < 0 or actual < 0:
             reason = "Returns or credits exceed receipts or charges."
@@ -35,8 +36,8 @@ def _orders(data, allocated):
                 **row,
                 "accepted": accepted,
                 "shared_cents": allocated[key],
-                "actual_cents": actual,
-                "variance_cents": variance,
+                "actual_cents": actual if matched else None,
+                "variance_cents": variance if matched else None,
                 "difference_cents": None if reason else accepted * data["baseline_each"] - actual,
                 "reason": reason,
             }
@@ -50,6 +51,8 @@ def _orders(data, allocated):
             ) + "."
     if data.get("expected_actual_cents") is None:
         return results, "Supply a finance control total for this period."
+    if sum(row["posted_cents"] for row in rows.values()) != data["expected_actual_cents"]:
+        return results, "Order postings do not reconcile to the period control total."
     return results, None
 
 

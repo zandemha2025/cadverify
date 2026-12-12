@@ -208,6 +208,7 @@ def _reference_matches(sector, case, ref):
         (row["site"], row["part"], row["duty"], row["geometry"], row["revision"])
         for row in case["usages"]
         if row["criticality"] == "noncritical"
+        and all(row.get(k) == ref.get(k) for k in ("program", "occurrence", "variant"))
         and row["duty"] == case["scope"]["duty"]
         and row.get("match", "id") == "id"
     }

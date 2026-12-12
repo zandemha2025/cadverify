@@ -256,3 +256,102 @@ def test_unverified_differences_are_explained(key, value):
     assert result.get("ledger_hold") and result["simulated_benefit_cents"] is None
     if key == "allocation":
         assert result["residual_cents"] == 2010
+
+
+def test_posted_orders_match_all_100_jobs_and_reconcile_by_minor_unit():
+    data = preview_body("portfolio-100")["inputs"]
+    result = run(data)
+    assert len(result["order_ledger"]) == 100 and result["matched_postings"]
+    orders = {j["id"]: j["units"] for j in data["portfolio"]["jobs"]}
+    assert {r["order"]: r["units"] for r in result["order_ledger"]} == orders
+    assert sum(orders.values()) - 10 == result["accepted"]
+    assert result["actual_cents"] == sum(orders.values()) * 1400 - 500 * 10 + 3383
+    ledger = data["portfolio"]["ledger"]
+    ledger["lines"][40]["posted_cents"] += 1
+    ledger["lines"][41]["posted_cents"] -= 1
+    assert run(data)["matched_postings"]
+    ledger["lines"][40]["posted_cents"] += 1
+    ledger["lines"][41]["posted_cents"] -= 1
+    assert not run(data)["matched_postings"]
+
+
+def test_expiry_or_suspension_cannot_be_avoided_by_a_sibling_name():
+    data = preview_body("spares-replay")["inputs"]
+    case = data["spares"]
+    right = case["plants"][1]
+    case["plants"].append({**right, "name": "other registration"})
+    right["suspensions"] = [[12, 14]]
+    result = report(data)["sector"]
+    assert not result["eligible_plants"] and result["arrival_min"] is None
+
+
+def test_forbidden_scope_has_no_replenishment_plan_or_reorder_advice():
+    data = preview_body("spares-replay")["inputs"]
+    assert report(data)["sector"]["replenishment_scenarios"]
+    data["spares"]["scope"]["criticality"] = "unknown"
+    sector = report(data)["sector"]
+    assert sector["scope_eligible"] is False and not sector["replenishment_scenarios"]
+
+
+def test_reversed_receipts_do_not_distort_arrival_history():
+    data = inventory(
+        [
+            {"id": "A", "kind": "receipt", "day": 20, "quantity": 5, "ordered_day": 1, "promised_day": 5},
+            {"id": "R", "kind": "reversal", "day": 23, "quantity": -5, "reverses": "A"},
+            {"id": "B", "kind": "receipt", "day": 25, "quantity": 5, "ordered_day": 20, "promised_day": 25},
+        ]
+    )
+    sector = report(data)["sector"]
+    assert sector["end_balance"] == 15 and sector["lead_samples"] == 1
+    assert sector["median_lead_days"] == 5 and not sector["late_deliveries"]
+
+
+def test_unconverted_order_does_not_combine_foreign_cash_or_show_a_variance():
+    data = outage()
+    data["portfolio"]["ledger"]["lines"][0]["currency"] = "EUR"
+    order = run(data)["order_ledger"][0]
+    assert order["reason"] and order["variance_cents"] is None and order["actual_cents"] is None
+
+
+def test_100_equal_mispostings_can_break_period_control():
+    data = preview_body("portfolio-100")["inputs"]
+    lines = data["portfolio"]["ledger"]["lines"]
+    for line in lines:
+        line["posted_cents"] += 1
+    result = run(data)
+    assert not result["matched_postings"] and "period" in result["ledger_hold"]
+
+
+def test_distinct_equipment_occurrences_are_not_duplicates_or_a_single_decision():
+    data = preview_body("spares-replay")["inputs"]
+    uses = data["spares"]["usages"]
+    uses.append({**uses[0], "equipment": "another rack", "occurrence": "02"})
+    result = report(data)["sector"]
+    assert result["uses"][0]["key"] != result["uses"][2]["key"]
+    assert not result["scope_eligible"] and result["break_even_each_cents"] is None
+
+
+@pytest.mark.parametrize("key", ["program", "occurrence", "variant"])
+def test_a_known_drawing_and_geometry_cannot_borrow_a_different_usage(key):
+    data = preview_body("spares-replay")["inputs"]
+    use = data["spares"]["usages"][0]
+    use["variant"] = "original"
+    usage = {
+        "active": True,
+        "site": use["site"],
+        "duty": use["duty"],
+        "part_number": use["part"],
+        "mesh_hash": use["geometry"],
+        "revision": use["revision"],
+        "program": use["program"],
+        "occurrence": use["occurrence"],
+        "variant": use["variant"],
+        "id": "fixture",
+        "version": 1,
+    }
+    result = evaluate("spares", data, {"usage": usage})
+    assert result["sector"]["reference_matches"]
+    usage[key] = "different"
+    status = evaluate("spares", data, {"usage": usage})["sector"]
+    assert not status["reference_matches"] and not status["scope_eligible"]
+    assert status["break_even_each_cents"] is None

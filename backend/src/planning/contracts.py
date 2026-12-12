@@ -260,6 +260,7 @@ class Scope(Input):
 
 
 class Use(Input):
+    variant: Name | None = None
     program: Name | None = None
     equipment: Name | None = None
     occurrence: Name | None = None

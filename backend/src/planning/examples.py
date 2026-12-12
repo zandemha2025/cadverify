@@ -56,6 +56,51 @@ def portfolio():
     return case
 
 
+def posted_orders():
+    inputs = portfolio()
+    plan = inputs["portfolio"]
+    terms = {"currency": "USD", "period": "2026-Q4", "terms": "DEMO delivered"}
+    lines = []
+    for index, job in enumerate(plan["jobs"]):
+        returned = int(index % 10 == 0)
+        invoice = 1400 * job["units"]
+        credit = 500 * returned
+        lines.append(
+            {
+                **terms,
+                "order": job["id"],
+                "reference": "DEMO-" + job["id"],
+                "units": job["units"],
+                "returned": returned,
+                "invoice_cents": invoice,
+                "credit_cents": credit,
+                "posted_cents": invoice - credit + (34 if index < 83 else 33),
+            }
+        )
+    total = sum(job["units"] for job in plan["jobs"])
+    plan["ledger"].update(
+        **terms,
+        units=total,
+        returned=10,
+        invoice_cents=1400 * total,
+        credit_cents=5000,
+        setup_cents=2003,
+        expected_actual_cents=1400 * total - 5000 + 3383,
+        allocation={job["id"]: 1 for job in plan["jobs"]},
+        charges=[
+            {"id": "freight", "amount": 100},
+            {"id": "inspection", "amount": 230},
+            {"id": "rework", "amount": 200},
+            {"id": "qualification", "amount": 500},
+            {"id": "implementation", "amount": 150},
+            {"id": "tooling", "amount": 200},
+            {"id": "tax", "amount": 120, "included": True},
+        ],
+        lines=lines,
+    )
+    return inputs
+
+
 def _spares(outage):
     inputs = inputs_for("spares")
     case = inputs["spares"]
@@ -63,7 +108,7 @@ def _spares(outage):
     if outage:
         case["outage_site"] = "Y"
     for item in case["usages"]:
-        item.update(program="Storage", equipment="Rack-" + item["site"], occurrence="01")
+        item.update(program="Storage", variant="base", equipment="Rack-" + item["site"], occurrence="01")
     check = {"id": "length", "method": "DEMO gauge", "unit": "um", "specification": "DEMO-2026"}
     case["baseline"].update(
         heat_treatment="as received",
@@ -483,7 +528,7 @@ def preview_body(name: str) -> dict:
     if name.startswith("spares-"):
         return {"sector": "spares", "inputs": _spares(name == "spares-outage")}
     if name == "portfolio-100":
-        inputs = portfolio()
+        inputs = posted_orders()
     elif name == "portfolio-exception":
         inputs = _exception()
     elif name == "tooling-family-100":

@@ -90,7 +90,13 @@ def _inventory(case):
         elif kind in ("reservation", "backorder"):
             open_holds[key] = -quantity
         posted[key] = movement
-        if not original and quantity > 0 and kind in ("receipt", None):
+        changes[movement["day"]] += delta
+    for key, movement in posted.items():
+        if (
+            not movement.get("reverses")
+            and movement["quantity"] > 0
+            and movement.get("kind") in ("receipt", None)
+        ):
             if movement.get("ordered_day") is not None:
                 if movement["ordered_day"] > movement["day"]:
                     raise ValueError("Receipt precedes the order.")
@@ -98,7 +104,6 @@ def _inventory(case):
             promised = movement.get("promised_day")
             if promised is not None and movement["day"] > promised:
                 late.append({"id": key, "late_days": movement["day"] - promised})
-        changes[movement["day"]] += delta
     if stock.get("expiry_day") is not None:
         changes[stock["expiry_day"]] -= stock.get("expired_units", 0)
     horizon = stock.get("horizon_day", max([case["review_day"], *changes]))
@@ -178,15 +183,18 @@ def _scope(case):
     references = defaultdict(set)
     for use in case["usages"]:
         identity = tuple(
-            use.get(k) for k in ("org", "part", "revision", "site", "program", "equipment", "occurrence")
+            use.get(k)
+            for k in ("org", "part", "revision", "site", "program", "equipment", "occurrence", "variant")
         )
         references[identity].add((use["duty"], use["criticality"], use["geometry"]))
     for use in case["usages"]:
         identity = tuple(
-            use.get(k) for k in ("org", "part", "revision", "site", "program", "equipment", "occurrence")
+            use.get(k)
+            for k in ("org", "part", "revision", "site", "program", "equipment", "occurrence", "variant")
         )
-        key = tuple(use[k] for k in ("org", "part", "revision", "site", "duty"))
-        if not all(isinstance(k, str) and k.strip() for k in key) or key in seen:
+        required = tuple(use[k] for k in ("org", "part", "revision", "site", "duty"))
+        key = required + identity[4:]
+        if not all(isinstance(k, str) and k.strip() for k in required) or key in seen:
             raise ValueError("Missing or repeated usage identity")
         seen.add(key)
         ok = (
@@ -212,7 +220,11 @@ def _qualification(case, day):
     suspended = {
         r["site"]
         for r in case["plants"]
-        if r.get("site") and r.get("status") in ("suspended", "revoked", "denied")
+        if r.get("site")
+        and (
+            r.get("status") in ("suspended", "revoked", "denied")
+            or any(start <= day < end for start, end in r.get("suspensions", []))
+        )
     }
     for name, plant in plants.items():
         if any(end <= start for start, end in plant.get("suspensions", [])):
@@ -221,10 +233,10 @@ def _qualification(case, day):
             holds[name] = "conflicting records"
         elif plant.get("status", "active") != "active":
             holds[name] = plant["status"]
-        elif plant.get("site") in suspended:
-            holds[name] = "conflicting facility status"
         elif any(start <= day < end for start, end in plant.get("suspensions", [])):
             holds[name] = "suspended"
+        elif plant.get("site") in suspended:
+            holds[name] = "conflicting facility status"
         elif case.get("item") and (not plant.get("qualified_site") or not plant.get("qualification")):
             holds[name] = "missing approval scope"
         elif plant.get("valid_through") is None:
@@ -452,6 +464,8 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
             item for item in uses if item["status"] == "review" and item["key"][2] == case["baseline"]["drawing"]
         ]
         allowed = allowed and bound and len(matches) == 1
+    if not allowed:
+        inventory["replenishment_scenarios"] = []
     source = case.get("source", {})
     accepted = source.get("kind") == "synthetic"
     reconciled = bool(

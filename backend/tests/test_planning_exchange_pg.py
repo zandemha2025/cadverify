@@ -58,6 +58,12 @@ async def test_synchronized_local_packet_and_superseded_drawing(exchange, plant)
     case = example["inputs"]["spares"]
     case["usages"][0].update(site=usage["site"], geometry=mesh, part=authority["part_id"])
     payload = {**example, "usage_id": usage["id"], "usage_version": 1, "title": "Source alignment"}
+    mismatch = await post(
+        owner, "/api/v1/planning/preview", {k: v for k, v in payload.items() if k != "title"}, 200
+    )
+    assert not mismatch["report"]["sector"]["reference_matches"]
+    assert mismatch["report"]["sector"]["break_even_each_cents"] is None
+    case["usages"][0].update({k: usage[k] for k in ("program", "variant", "occurrence")})
     saved = await post(owner, SCENARIOS, payload)
     assert saved["report"]["sector"]["reference_matches"]
     assert {row["source"] for row in saved["evidence"]["sources"]} == set(audit)
