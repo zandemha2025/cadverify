@@ -16,7 +16,7 @@ node --test frontend/src/components/v4/decisions/simulation.test.ts
 For the browser runs, use the [local signed-in setup](../../.cursor/skills/verify-scalecad/SKILL.md#signed-in-browser) and a V4 production build on loopback. Set `APP_URL`, `API_URL`, `DATABASE_URL` and the absolute path to `PYTHON`. Each driver creates fresh synthetic accounts. Read its `results.json`, screenshots and any failure before interpreting the result.
 
 ```sh
-for driver in planning-browser planning-transfer-browser planning-timing
+for driver in planning-browser planning-portfolio-browser planning-transfer-browser planning-timing
 do
   out=$(mktemp -d)
   echo "$driver → $out"
@@ -24,7 +24,7 @@ do
 done
 ```
 
-The [planning driver](../../scripts/enterprise/planning-browser.mjs) changes all eight examples. The [transfer driver](../../scripts/enterprise/planning-transfer-browser.mjs) checks the review controls with separate authenticated people represented by scripted accounts. The [timing driver](../../scripts/enterprise/planning-timing.mjs) verifies the exact visible list after a revision change. These scripted trials provide no independent human acceptance or accessibility assessment.
+The [planning driver](../../scripts/enterprise/planning-browser.mjs) changes all eight examples. The [transfer driver](../../scripts/enterprise/planning-transfer-browser.mjs) checks the review controls with separate authenticated people represented by scripted accounts. The [timing driver](../../scripts/enterprise/planning-timing.mjs) verifies the exact visible list after a revision change. The [portfolio driver](../../scripts/enterprise/planning-portfolio-browser.mjs) exercises the [100-order reconciliation](planning-evidence.md#reconciliation-and-timing-receipt). These scripted trials provide no independent human acceptance or accessibility assessment.
 
 ## Noncritical spare
 
@@ -32,12 +32,12 @@ The [spares engine](../../backend/src/planning/spares.py) owns the dates, stock,
 
 | Case | What to test and observe | Boundary |
 | --- | --- | --- |
-| A01 | `test_one_source_and_one_use_per_limit` adds conflicting duty data at the same occurrence. The server withholds the threshold and eligible plants. The signed packet route also denies an excluded scope. | Only the allowlisted noncritical label-holder trial is in scope. Pressure, lifting, safety and unknown duties stay out. |
-| A02 | `test_synchronized_local_packet_and_superseded_drawing` maps source IDs to one usage and version. The transfer driver creates two independent uses of one mesh. Replaying the same staged rows applies zero changes. | Matching filenames grant no authority. A buyer needs to validate the actual source mappings. |
+| A01 | `test_one_source_and_one_use_per_limit` adds conflicting duty data at the same occurrence. The server withholds the threshold and eligible plants. The signed packet route denies an excluded scope and the preview withholds replenishment suggestions. | Only the allowlisted noncritical label-holder trial is in scope. Pressure, lifting, safety and unknown duties stay out. |
+| A02 | `test_synchronized_local_packet_and_superseded_drawing` maps source IDs to one usage and version. The transfer driver creates two independent uses of one mesh. Replaying the same staged rows applies zero changes. Changing only the program, occurrence or variant invalidates the linked comparison. | Matching filenames grant no authority. A buyer needs to validate the actual source mappings. |
 | A03 | Edit the tolerance in the synchronized test. The old record remains readable with historical reviews, its packet returns 409 and the new version needs new reviews. The expanded baseline digest covers drawing, use, geometry, inspection, instructions, specification and BOM. | Each new comparison needs a released source baseline. |
 | A04 | `test_synchronized_spare_records_and_single_source_removal` counts the repeated issue once. Four available pieces fall to minus one on day 10 and return to zero on day 12. The late receipt and first shortfall both remain visible. The location, reversal and missing-period cases test reconciliation. | Demand history and actual lead-time distributions are unavailable. |
 | A05 | `test_each_inspection_requirement_needs_valid_dated_evidence` varies unit, reviewer, date, site and result. In the browser, 30,051 micrometres exceeds the 30,050 limit by one. The lot stays held. Removing reviewer independence in a disposable copy fails the preparer test. | The [quality workflow](quality-evidence.md) needs independently verified documents and measurement methods. No material or duty rating follows. |
-| A06 | `test_dated_facility_release_and_alternative_horizon` suspends Y on the proposed release day. A previously in-scope site drops out. Wrong commodity, expiry and aliases with conflicting status also block. | The fictional classification and dates cannot establish plant approval. |
+| A06 | `test_dated_facility_release_and_alternative_horizon` suspends Y on the proposed release day. A previously in-scope site drops out. Wrong commodity, expiry and aliases with conflicting status or a dated suspension also block. | The fictional classification and dates cannot establish plant approval. |
 | A07 | Remove Y, then restore it. Arrival changes from unknown to one elapsed day in the fixture. `test_dated_transport_and_site_eligibility_control_the_comparison` removes a mill slot and then sets an unknown outside queue. Both prevent an on-demand total. | Shift calendars and transport need dated shop evidence. |
 | A08 | Compare stock, original, local and on-demand routes. A different horizon excludes a route. The synthetic local route has a $9.57 ceiling per unit if price alone is absent. Removing freight suppresses that ceiling. | Cash and timing are assumptions. No source order or measured benefit follows. |
 | A09 | Clear the origin reference. Documented local spend moves from $30 to $0. `test_origin_reclassification_preserves_total_and_rejects_expiry` checks expiry and category changes against the $100 total. | A local reseller address supplies no origin proof. The system awards no official localization score. |

@@ -18,7 +18,7 @@ python scripts/enterprise/planning_examples.py portfolio-100 --evaluate
 PYTHON="$PWD/backend/.venv/bin/python" scripts/enterprise/planning_verify.sh --runs 35
 ```
 
-The [verification script](../../scripts/enterprise/planning_verify.sh) needs local PostgreSQL tools on PATH and a migrated application environment's Python dependencies. It starts its own socket-only database, exercises migrations, runs the signed API tests and removes its database. It prints the private report directory. Pass `--baseline /path/to/earlier/timing.json` to compare the same synthetic inputs. A change greater than 20% in the median warrants investigation. The 100-use server measurement excludes UI rendering.
+The [verification script](../../scripts/enterprise/planning_verify.sh) needs local PostgreSQL tools on PATH and a migrated application environment's Python dependencies. It starts its own socket-only database, exercises migrations, runs the signed API tests and removes its database. It prints the private report directory. Pass `--baseline /path/to/earlier/timing.json` to compare the same synthetic inputs. A median slowdown above 20% warrants investigation. The 100-use server measurement excludes UI rendering.
 
 | Example ID | Change one input | Observable outcome |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ The [verification script](../../scripts/enterprise/planning_verify.sh) needs loc
 | `tooling-actuals` | Change the matched invoice revision to A in both repeated rows | The known $0.01 per-pair overrun becomes unknown. One wrong-revision invoice was already excluded. |
 | `tooling-review` | Supply a passing inspection on the fictional process | Trial data still require process review. Option cost remains unknown. |
 | `portfolio-100` | Remove all shifts from `mill-0` | Jobs on the removed resource leave the feasible set. No second machine may claim the same booked benefit. |
-| `portfolio-exception` | Remove `outage_site` | Capacity returns. The open exception remains overdue until the owner addresses it. |
+| `portfolio-exception` | Remove `outage_site` | Six of ten units return through one shared mill. The open exception remains overdue until the owner addresses it. |
 
 ## What the checks cover
 
@@ -72,14 +72,34 @@ See the [tooling engine](../../backend/src/planning/tooling.py), [family calcula
 
 ### Portfolio
 
-See the [scheduler](../../backend/src/planning/schedule.py), [portfolio calculations](../../backend/src/planning/portfolio.py), [exception history](../../backend/src/planning/service.py) and [workload checks](../../scripts/enterprise/planning_benchmark.py).
+Use **Decisions → Planning** with a disposable organization. Open **Review a shared supplier outage** for the cost, risk and exception exercises. **Schedule 100 orders across 14 shifts** opens a separate schedule with one posting for every job. **Reconcile inventory and four routes** has the stock events. After editing, choose **Run scenario**. The **Finance** tab shows the denominator and the individual exclusions. Saving records an immutable version.
 
-| ID | Executable check | Remaining boundary |
+Follow the [signed browser setup](industry-verification.md#reproduce-the-checks). The [main planning driver](../../scripts/enterprise/planning-browser.mjs) covers the shared window, alternate, outage, conflicting save and currency controls. The [portfolio driver](../../scripts/enterprise/planning-portfolio-browser.mjs) checks corrections and individual orders. Run it with a fresh artifact directory on the local stack.
+
+```sh
+out=$(mktemp -d)
+E2E_ARTIFACT_DIR="$out" node scripts/enterprise/planning-portfolio-browser.mjs
+cat "$out/results.json"
+```
+
+The [portfolio tests](../../backend/tests/test_planning_portfolio.py) vary each guard independently. The [decision cases](../../backend/tests/test_planning_decisions.py) cover the interactive scheduler and finance totals. The [signed API suite](../../backend/tests/test_planning_api_pg.py) verifies persistence and access.
+
+| Package and code | Reproduce and check | Remaining boundary |
 | --- | --- | --- |
-| P01 | 441 bounded calendar pairs agree with exhaustive enumeration. A failed transfer batch cannot consume a slot. The seeded workload checks 100 jobs on 10 resource sets and 14 shifts. | Priority-first scheduling has no general optimality guarantee. |
-| P02 | `_capital` counts only scheduled, qualified demand once per order and booked job. It separates initial and annual charges, nonpositive returns and discounted flows. | Finance must supply comparable flows and its discount rate. |
-| P03 | `_sourcing` groups spend, capacity and demand by ownership, operation, site, region and subcontractor. An outage removes shared subcontractors. | Missing ownership or recovery information limits concentration and timing claims. |
-| P04 | `_family` traverses occurrences, flags cycles and mirrors, and withholds net benefit when requirements or costs are missing. | No automatic substitution. The PLM owner controls release. |
-| P05 | `_inventory` models shelf life, quarantine, minimum stock, simulated lead times, lots, holding expense and confirmed interruption exposure. | No stock change is authorized. Replenishment distributions need history and service tests. |
-| P06 | `_ledger` reconciles ten units, two returns, one setup and a partial credit. It checks dated comparability and allocation residuals. | Approved estimates and realized benefits remain empty without controlled finance evidence. |
-| P07 | The exception inbox records owner, due date, escalation, stale version, resolution evidence, elapsed time and observed revision count. Dropping an open exception fails. | One exception per scenario revision. Corrections use a new revision and preserve history. |
+| P01 · [Schedule](../../backend/src/planning/schedule.py) | The engine checks 441 small calendar pairs against exhaustive search. Two 180-minute jobs cannot share a 240-minute resource window. A three-unit job split into two batches misses minute 249, frees both windows and fits by minute 250. Moving a job, removing an operator and choosing an alternate show the displaced jobs. A concurrent save returns 409. | Priority, due date and ID determine first feasible placement. The check establishes no general optimum. Unknown outside queues withhold delivery. No real booking occurs. |
+| P02 · [Capital](../../backend/src/planning/portfolio.py) | In **Investment assumptions**, select the extra shift. Set annual staffing to $25. The $300 gross benefit less $46.50 annual expenses gives $253.50 net, $3 initial outlay and $836.62 net present value over four years at 8%. Change readiness to day 13. Neither order counts on day 12. Missing cost produces unknown payback. A nonpositive net produces no payback. | Overtime, contract, alternate site and acquisition use the scheduled orders in the exercise. Only one selected route contributes. Enter comparable site calendars, expiry, costs, ramp and buyer rate before relying on a comparison. |
+| P03 · [Supplier allocation](../../backend/src/planning/portfolio.py) | Clear the X outage. Six of ten units can be covered through the shared mill. Restore the outage and mark both the physical resource and subcontractor of Y as independent. Five units return. An idle eligible facility counts in the capacity denominator. Expired and shared rows have exclusion reasons. A missing parent suppresses parent HHI. | Allocation consumes a shared resource once in recovery-time and identifier order within each process. Ownership, specialist dependencies and recovery times require buyer records. |
+| P04 · [Family review](../../backend/src/planning/portfolio.py) | Change the right part’s hand to L. The family comparison reports $4.80 after qualification, inventory, scrap, commitments and retooling. Another material suppresses it. The tests isolate a different envelope, traverse two BOM levels and reject cycles. | Geometry and dimensions find candidates. Match revision and requirements before reviewing the economics. Only the PLM owner can release a change. |
+| P05 · [Inventory](../../backend/src/planning/spares.py) | Ten pieces with no demand cost $10 to carry for a year at 10% and $10 per piece. A partly consumed reservation or backorder affects available stock once. Reversing a linked issue restores the hold. Reversed receipts leave the lead sample. In the browser, the day 10 gap survives a later receipt. Two confirmed hours at $50 add $100 of interruption and $1 of freight remains separate. | Lead times are alternative scenarios. The owner reference is an assumption. A passing service test, independent sign-off and a qualified route are necessary before considering a policy change. No reorder or stock-to-order action is available. |
+| P06 · [Ledger](../../backend/src/planning/ledger.py) | Ten receipts less two returns at $20 each give a $160 baseline. Add $20 setup and $0.10 freight to the $140 invoice and deduct the $10 credit. Order postings of $57.70 and $92.40 reconcile to $150.10. Moving two cents between orders flags both despite the unchanged total. Repricing a saved baseline under its old reference returns 409. | A ledger covers one period, currency and set of terms. Each order can vary by at most one minor unit, and the posted total must match exactly. Shared charges use largest remainders with stable ID ties. Identified and committed amounts are modeled. Approved estimates and realized benefits stay empty without authorized finance records. |
+| P07 · [Exception history](../../backend/src/planning/service.py) | Save a disputed outcome, resolve with a reference and reopen it. Version 3 records one correction. Version 2 keeps its decision. Changing assumptions behind a closed disposition fails. All nine categories accept assignment, deadline and escalation. A rejected, superseded or withdrawn case cannot claim savings. | Counts cover the visible page. A correction is a recorded reopening. Time runs from the latest opening until closure. The inbox tracks one current exception per scenario. It sends no external notifications. |
+
+### Reconciliation and timing receipt
+
+The [benchmark](../../scripts/enterprise/planning_benchmark.py) uses seed 71401. The 100 jobs use 10 machine, operator and tool sets over 14 shifts. The original aggregate case and the new per-order case share job definitions. The checks independently sum each batch, reject overlaps and missed deadlines, verify one attribution per order and require the exception to remain visible.
+
+At revision `0675cb3b`, the 100 postings covered 26,895 accepted units after 10 returns. The scenario allocated 3,383 cents of shared charges, including setup, inspection, rework, qualification, implementation, tooling and freight. A tax already in the invoice stayed out of the extra charges. Actual cost totaled 37,665,383 cents with zero residual. The simulated difference of 16,124,617 cents remained outside realized savings. Searching for `order-099` and raising its posting by $0.02 isolated exactly one flagged order and suppressed that difference.
+
+For the comparison with `6bfc590f`, the earlier sample inputs were frozen in both runs. Five paired launches of 21 warm measurements gave 1.110 ms before and 1.058 ms after for the original 100-job case. The per-order check is a new workload. Its initial local median was 1.299 ms. One repeat reached 1.569 ms, which triggered the 20% investigation. Five further launches of 21 runs with identical input and output hashes produced a pooled median of 1.276 ms and process high-water memory of 48,578,560 bytes. The slowdown did not persist across these launches. These timings cover in-process synthetic calculations only.
+
+The local run passed 168 backend tests, seven lab cases and six form tests. The signed browser runs checked 130 planning assertions, 43 portfolio assertions, 53 transfer assertions and 13 visible-list timing assertions. Weakening four guards in an isolated copy caused seven failures across qualification, reversal validity, order tolerance and usage identity. Restoring the guards gave 34 passing portfolio cases. The [industry checks](industry-verification.md) describe the separate spares and fixture cases.
