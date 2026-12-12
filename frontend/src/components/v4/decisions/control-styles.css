@@ -71,12 +71,21 @@
 .ob .control-center input[type="date"] {
   min-width: 0;
 }
+.ob .control-center .desk-facts.control-keys {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 .ob .control-center :is(.desk-note, .desk-warning) {
   margin-block-end: 14px;
 }
 @media (max-width: 930px) {
   .ob .control-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .ob .control-center .desk-facts.control-keys {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

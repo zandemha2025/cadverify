@@ -63,6 +63,7 @@ async def _inventory(owner):
 async def _stored(org, item="stand"):
     async with get_session_factory()() as session:
         row = await session.get(ControlledObject, (org, item))
+        assert row is not None
         return row.key_version, row.nonce, row.ciphertext, row.created_at, row.digest, row.region, row.policy_version
 
 
@@ -226,3 +227,45 @@ async def test_expiry_and_disposal_leave_no_renewal_target(vault, monkeypatch):
     assert disposed["items"][0]["key_status"] == "disposed" and not any(disposed["key_counts"].values())
     assert (await owner.put(FILES + "/stand/encryption", json=command)).status_code == 410
     assert (await _stored(org))[2] is None and not await _events(org)
+
+
+async def test_dependency_counts_include_files_beyond_the_current_page(vault):
+    _, owner, _, _, data, _, _ = vault
+    for index in range(25):
+        created = await owner.post(
+            FILES + f"?command_id=pad-{index}&expected_version=2", content=data + bytes([index]))
+        assert created.status_code == 201
+    first = await _inventory(owner)
+    second = (await owner.get(FILES + "?offset=25")).json()
+    assert first["has_more"] and len(first["items"]) == 25
+    assert all(row["key_status"] == "current" for row in first["items"])
+    assert [row["key_status"] for row in second["items"]] == ["previous"] and not second["has_more"]
+    assert first["key_counts"] == second["key_counts"] == {
+        "current": 25, "previous": 1, "unavailable": 0, "other_region": 0}
+
+
+async def test_a_new_region_cannot_accept_or_move_an_existing_original(vault):
+    org, owner, users, _, data, _, _ = vault
+    previous = await _stored(org)
+    command = await _request(owner)
+    west = controls.evidence(users)
+    west["region"] = "fixture-west"
+    for entry in west["inventory"]:
+        entry["region"] = west["region"]
+    policy = await controls.put(owner, 2, west)
+    assert policy["blockers"] == ["deployment_region"]
+
+    async def stream():
+        raise AssertionError("The unsupported region should stop intake before streaming.")
+        yield data
+
+    rejected = await owner.post(FILES + "?command_id=tray&expected_version=3", content=stream())
+    assert rejected.status_code == 409
+    inventory = await _inventory(owner)
+    assert len(inventory["items"]) == 1 and inventory["key_counts"]["other_region"] == 1
+    assert not inventory["items"][0]["rotation_target"]
+    assert (await owner.get(FILES + "/stand")).status_code == 409
+    moved = await owner.put(FILES + "/stand/encryption", json={**command, "expected_version": 3})
+    assert moved.status_code == 409 and await _stored(org) == previous and not await _events(org)
+    await controls.put(owner, 3, controls.evidence(users))
+    assert (await owner.get(FILES + "/stand")).content == data

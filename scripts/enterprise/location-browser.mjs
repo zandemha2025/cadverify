@@ -20,6 +20,10 @@ await checkWorkspace(
     };
     const totals = async (page) =>
       page.locator('dl[aria-label="Key status across all retained files"] dd').allTextContents();
+    const rows = () =>
+      p
+        .locator('dl[aria-label="Key status across all retained files"] > div')
+        .evaluateAll((items) => new Set(items.map((entry) => entry.getBoundingClientRect().top)).size);
     const receipt = (page, data) => page.locator("article").filter({ hasText: digest(data) });
     const download = async () => {
       const [file] = await Promise.all([
@@ -79,6 +83,23 @@ await checkWorkspace(
     await p.getByText("No receipts on this page.").waitFor();
     rec("Empty key counts are zero", (await totals(p)).join() === "0,0,0,0");
     await view(p, "empty", true);
+    const file = p.getByLabel("Original file");
+    await file.setInputFiles({
+      name: "台座-رف-" + "workshop-stand-".repeat(10) + ".bin",
+      mimeType: "application/octet-stream",
+      buffer: Buffer.alloc(4 * 1024 * 1024 + 1),
+    });
+    await p.getByText("Choose a nonempty file up to 4 MiB.").waitFor();
+    rec(
+      "Oversized original stops before storage",
+      (await button(p, "Store encrypted file").isDisabled()) && (await list()).length === 0,
+    );
+    await noClip(p, 320);
+    await view(p, "oversized-320", true);
+    await noClip(p, 1280);
+    await button(p, "Refresh").click();
+    await button(p, "Discard changes").click();
+    await p.getByText("No receipts on this page.").waitFor();
 
     execFileSync(
       process.env.PYTHON || path.join(root, "backend/.venv/bin/python"),
@@ -102,6 +123,10 @@ await checkWorkspace(
         !(await unavailable.locator("summary").count()),
     );
     rec("Earlier and unavailable keys are counted separately", (await totals(p)).join() === "0,1,1,0");
+    rec(
+      "The regional readiness label names the current upload key",
+      await p.getByText("Current upload key for this region", { exact: true }).isVisible(),
+    );
     const initial = await previous();
     rec(
       "Original digest matches before renewal",
@@ -129,9 +154,12 @@ await checkWorkspace(
       (await previous()).key_status === "previous" &&
         (await p.getByLabel("I reviewed the digest").evaluate((node) => !node.validity.valid)),
     );
+    await p.keyboard.press("Escape");
     await noClip(p, 1280);
+    rec("Four key counts share one desktop row", (await rows()) === 1);
     await view(p, "review", true);
     await noClip(p, 320, "rtl");
+    rec("Key counts fit two rows on a narrow screen", (await rows()) === 2);
     await view(p, "review-320", true);
     await noClip(p, 1280);
     await p.getByLabel("I reviewed the digest").check();

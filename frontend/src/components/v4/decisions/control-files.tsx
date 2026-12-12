@@ -219,7 +219,7 @@ type Disposal = Receipt & {
 function KeyCounts({ counts }: { counts: FilePage["key_counts"] }) {
   return (
     <>
-      <dl className="desk-facts" aria-label="Key status across all retained files">
+      <dl className="desk-facts control-keys" aria-label="Key status across all retained files">
         <div>
           <dt>Current key</dt>
           <dd>{counts.current}</dd>

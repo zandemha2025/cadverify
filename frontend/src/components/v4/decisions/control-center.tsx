@@ -249,7 +249,7 @@ function Controls({ org, actor }: { org: string; actor: number }) {
             <span>{admin.dedicated_restrictions ? "Enabled" : "Off"}</span>
           </div>
           <div className="desk-source">
-            <b>Encryption key for this region</b>
+            <b>Current upload key for this region</b>
             <span>{admin.key_available ? "Available" : "Unavailable"}</span>
           </div>
           <div className="desk-source">
