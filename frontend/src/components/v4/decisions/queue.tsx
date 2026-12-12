@@ -1,0 +1,363 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowRight, Bookmark, ChevronRight, Filter, MapPin, Plus, RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useAuth } from "@/components/ui/auth-provider";
+import { R } from "../routes";
+import { useShell } from "../shell";
+import { Badge, Empty, Field, Problem, ScreenTitle, Waiting } from "./components";
+import { useRead } from "./data";
+import {
+  actions,
+  age,
+  dueLabel,
+  exactMoney,
+  queueQuery,
+  reasons,
+  safeId,
+  states,
+  titleCase,
+  validHash,
+  type Queue,
+  type Usage,
+} from "./domain";
+import { Register } from "./requirements";
+import { RecordView } from "./record";
+
+const PAGE = 50;
+const fields = ["program", "site", "role", "status", "reason", "due_before", "owner"] as const;
+
+function listUrl(criteria: string, offset = 0) {
+  const params = new URLSearchParams(criteria);
+  const mesh = params.get("mesh_hash");
+  params.delete("mesh_hash");
+  if (mesh) params.set("part", mesh);
+  if (offset > 0) params.set("offset", String(offset));
+  return R.queue + (params.size ? "?" + params : "");
+}
+
+function Filters({ criteria }: { criteria: string }) {
+  const router = useRouter();
+  const { user } = useAuth();
+  const { organization } = useShell();
+  const key = "decision-filter/" + organization?.org_id + "/" + user?.id;
+  const form = useRef<HTMLFormElement>(null);
+  const [message, setMessage] = useState("");
+  const source = new URLSearchParams(criteria);
+  const part = source.get("mesh_hash");
+  function query() {
+    const params = new URLSearchParams();
+    const data = new FormData(form.current!);
+    for (const key of fields) {
+      const value = data.get(key)?.toString().trim();
+      if (value) params.set(key, value);
+    }
+    return params;
+  }
+  function apply(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const params = query();
+    if (part) params.set("part", part);
+    router.replace(listUrl(queueQuery(params.toString())), { scroll: false });
+  }
+  function bookmark(operation: "save" | "open" | "clear") {
+    try {
+      if (operation === "save") {
+        sessionStorage.setItem(key, query().toString());
+        setMessage("Filters saved for this tab. The file and selection stay separate.");
+      } else if (operation === "clear") {
+        sessionStorage.removeItem(key);
+        setMessage("Saved filters cleared.");
+      } else {
+        const saved = sessionStorage.getItem(key);
+        if (!saved) {
+          setMessage("No filters saved in this tab.");
+          return;
+        }
+        const params = new URLSearchParams(saved);
+        if (part) params.set("part", part);
+        router.replace(listUrl(queueQuery(params.toString())), { scroll: false });
+        setMessage("Saved filters applied.");
+      }
+    } catch {
+      setMessage("This browser can’t store filters for the tab.");
+    }
+  }
+  return (
+    <details className="desk-filters" open={fields.some((k) => source.has(k))}>
+      <summary>
+        <Filter size={15} aria-hidden />
+        Filters {fields.some((k) => source.has(k)) && "in use"}
+      </summary>
+      <form ref={form} onSubmit={apply}>
+        <div className="desk-grid">
+          <Field label="Program">
+            <input name="program" maxLength={160} defaultValue={source.get("program") ?? ""} />
+          </Field>
+          <Field label="Site">
+            <input name="site" maxLength={160} defaultValue={source.get("site") ?? ""} />
+          </Field>
+          <Field label="My role">
+            <select name="role" defaultValue={source.get("role") ?? ""}>
+              <option value="">All roles</option>
+              {actions.map((a) => (
+                <option value={a} key={a}>
+                  {titleCase(a)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Status">
+            <select name="status" defaultValue={source.get("status") ?? ""}>
+              <option value="">All statuses</option>
+              {states.map((s) => (
+                <option value={s} key={s}>
+                  {titleCase(s)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Reason">
+            <select name="reason" defaultValue={source.get("reason") ?? ""}>
+              <option value="">All reasons</option>
+              {Object.entries(reasons).map(([key, label]) => (
+                <option value={key} key={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Due on or before">
+            <input type="date" name="due_before" defaultValue={source.get("due_before") ?? ""} />
+          </Field>
+          <label className="desk-check">
+            <input
+              name="owner"
+              type="checkbox"
+              value={user?.id}
+              defaultChecked={!!user && source.get("owner") === String(user.id)}
+            />
+            Only records I own
+          </label>
+        </div>
+        <div className="desk-actions">
+          <button className="btn ink" type="submit">
+            Apply filters
+          </button>
+          <Link className="btn" href={part ? R.uses(part) : R.queue}>
+            Reset
+          </Link>
+          <button type="button" className="btn sm" onClick={() => bookmark("save")}>
+            <Bookmark size={15} aria-hidden />
+            Save filters in tab
+          </button>
+          <button type="button" className="btn sm" onClick={() => bookmark("open")}>
+            Use saved filters
+          </button>
+          <button type="button" className="btn ghost sm" onClick={() => bookmark("clear")}>
+            Forget filters
+          </button>
+        </div>
+        {message && <p role="status">{message}</p>}
+      </form>
+    </details>
+  );
+}
+
+function Row({ row, url }: { row: Usage; url: string }) {
+  const price = row.estimate?.unit_cost_usd;
+  return (
+    <Link className="desk-row" href={url} prefetch={false} data-entry={row.id}>
+      <span>
+        <b dir="auto">{row.design.part_number}</b>{" "}
+        <small>
+          Rev {row.design.revision} · v{row.version}
+        </small>
+        <span className="desk-sub" dir="auto">
+          {row.program} · {row.site} · {row.duty}
+        </span>
+        <span className="desk-sub" dir="auto">
+          {row.occurrence} · {row.variant}
+        </span>
+      </span>
+      <span>
+        <Badge status={row.status} />
+        <span className="desk-sub">{row.reason}</span>
+      </span>
+      <span>
+        <b dir="auto">
+          {row.assignee_label ?? (row.assignee === row.owner ? row.owner_label : "Member " + row.assignee)}
+        </b>
+        <span className="desk-sub">{dueLabel(row.due_date)}</span>
+        <small>
+          {row.source} · {age(row.source_time)}
+        </small>
+      </span>
+      <span className="desk-amount">
+        <b>{exactMoney(price, "USD")}</b>
+        <small>
+          {price == null
+            ? row.price_reason || "No current estimate"
+            : "USD each · " + row.estimate?.quantity + " units"}
+        </small>
+      </span>
+      <span className="desk-next">
+        {row.next_action}
+        <ChevronRight size={17} aria-hidden />
+      </span>
+    </Link>
+  );
+}
+
+export function DecisionQueue() {
+  const params = useSearchParams();
+  const { organization } = useShell();
+  const { user } = useAuth();
+  const router = useRouter();
+  const query = queueQuery(params.toString());
+  const offset = Math.max(0, Math.min(1_000_000, Number.parseInt(params.get("offset") ?? "0", 10) || 0));
+  const part = new URLSearchParams(query).get("mesh_hash");
+  const usageId = safeId(params.get("usage"));
+  const creating = params.get("new") === "1";
+  const canCreate = organization?.org_role === "admin" && user?.role !== "superadmin" && user?.role !== "viewer";
+  const base = listUrl(query, offset);
+  const selected = (key: string) => base + (base.includes("?") ? "&" : "?") + key;
+  const [version, refresh] = useState(0);
+  const list = useRead<Queue>("/usages?limit=" + PAGE + "&offset=" + offset + (query ? "&" + query : ""), version);
+  const previous = useRef<string | null>(null);
+  const listNode = useRef<HTMLElement>(null);
+  const position = useRef(0);
+  useEffect(() => {
+    if (usageId) {
+      previous.current = usageId;
+    } else if (!creating && previous.current && list.data) {
+      const id = previous.current;
+      const row = listNode.current?.querySelector<HTMLElement>('[data-entry="' + id + '"]');
+      if (row) {
+        row.focus({ preventScroll: true });
+        window.scrollTo(0, position.current);
+        if (row.getBoundingClientRect().bottom > innerHeight || row.getBoundingClientRect().top < 0)
+          row.scrollIntoView({ block: "center" });
+      }
+      previous.current = null;
+    }
+  }, [usageId, creating, list.data]);
+
+  const goToRecord = (row: Usage) => {
+    refresh((v) => v + 1);
+    router.replace(selected("usage=" + encodeURIComponent(row.id)));
+  };
+  const rows = list.data;
+  const total = rows?.count ?? 0;
+  const invalid = params.has("part") && (!validHash(part) || params.getAll("part").length !== 1);
+  if (invalid || (params.has("usage") && !usageId))
+    return (
+      <Empty title="Invalid record link">
+        <Link href={R.queue}>Open the queue</Link>
+      </Empty>
+    );
+  const create = canCreate ? (
+    <Link className="btn ink" href={selected("new=1")}>
+      <Plus size={16} aria-hidden />
+      Register a use
+    </Link>
+  ) : null;
+  return (
+    <>
+      {creating && canCreate ? (
+        <Register key={part ?? "new"} hash={part} back={base} created={goToRecord} />
+      ) : usageId ? (
+        <RecordView
+          key={usageId}
+          id={usageId}
+          back={base}
+          changed={() => refresh((v) => v + 1)}
+          created={goToRecord}
+        />
+      ) : null}
+      <section
+        hidden={Boolean(usageId || (creating && canCreate))}
+        ref={listNode}
+        onClickCapture={() => {
+          position.current = window.scrollY;
+        }}
+      >
+        <ScreenTitle
+          title="Decision queue"
+          subtitle={
+            rows
+              ? total + (total === 1 ? " use" : " uses") + " within your access"
+              : "Work by program, site and revision"
+          }
+          actions={
+            <>
+              <button type="button" className="btn" onClick={list.retry} disabled={list.loading}>
+                <RefreshCw size={15} aria-hidden />
+                Refresh
+              </button>
+              {create}
+            </>
+          }
+        />
+        {part && (
+          <div className="desk-note">
+            <MapPin size={16} aria-hidden />
+            One file <code>{part.slice(0, 12)}</code>
+            <Link href={R.queue}>All files</Link>
+          </div>
+        )}
+        <Filters key={query} criteria={query} />
+        <Problem error={list.error} retry={list.retry} />
+        {list.loading && <Waiting />}
+        {rows && rows.items.length === 0 && (
+          <Empty title={query || offset ? "No matching uses" : "No decisions waiting"}>
+            {query || offset ? (
+              <p>
+                Check the filters or <Link href={R.queue}>show all permitted uses</Link>.
+              </p>
+            ) : (
+              <p>
+                Start with a saved part. Each program, site and duty has its own requirements, costing and review
+                history.
+              </p>
+            )}
+            <div className="desk-actions">
+              <Link className="btn" href={R.records}>
+                Browse cost records
+              </Link>
+              <Link className="btn" href={R.plan}>
+                Try a planning example <ArrowRight size={15} aria-hidden />
+              </Link>
+            </div>
+            {!canCreate && <p>Ask your administrator to grant access to the use you need.</p>}
+          </Empty>
+        )}
+        {!!rows?.items.length && (
+          <div className="desk-panel desk-table">
+            <div className="desk-row desk-table-head" aria-hidden="true">
+              <span>Part and use</span>
+              <span>Review</span>
+              <span>Assignee and due date</span>
+              <span>Unit estimate</span>
+              <span>Next action</span>
+            </div>
+            {rows.items.map((row) => (
+              <Row key={row.id} row={row} url={selected("usage=" + encodeURIComponent(row.id))} />
+            ))}
+          </div>
+        )}
+        {(offset > 0 || total > PAGE) && (
+          <nav className="desk-actions" aria-label="Queue pages">
+            {offset > 0 && <Link href={listUrl(query, Math.max(0, offset - PAGE))}>Previous</Link>}
+            <small>
+              {offset + 1}–{Math.min(total, offset + PAGE)} of {total}
+            </small>
+            {offset + PAGE < total && <Link href={listUrl(query, offset + PAGE)}>Next</Link>}
+          </nav>
+        )}
+      </section>
+    </>
+  );
+}

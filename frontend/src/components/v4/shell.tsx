@@ -39,13 +39,14 @@ type Org = { org_id: string; name: string; org_role: string; is_active: boolean 
 type Orgs = { active: string | null; list: Org[] };
 
 const ShellContext = React.createContext<{
+  organization: Org | null;
   pickFile: () => void;
   openShortcuts: () => void;
   usage: Usage | null;
   refreshUsage: () => void;
   /** Set for an org viewer: the line saying why Check a part is off. */
   checkBlocked: string | null;
-}>({ pickFile: () => {}, openShortcuts: () => {}, usage: null, refreshUsage: () => {}, checkBlocked: null });
+}>({ organization: null, pickFile: () => {}, openShortcuts: () => {}, usage: null, refreshUsage: () => {}, checkBlocked: null });
 
 export function useShell() {
   return React.useContext(ShellContext);
@@ -129,7 +130,8 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   // An org viewer reads the org's parts but can't check new ones: Check a part
   // is off, and anything that would open the file picker lands on the check
   // page, which says why.
-  const checkBlocked = checkBlockedLine(orgs?.list.find((o) => o.org_id === orgs.active) ?? null);
+  const organization = orgs?.list.find((o) => o.org_id === orgs.active) ?? null;
+  const checkBlocked = checkBlockedLine(organization);
 
   const pickFile = React.useCallback(() => {
     if (checkBlocked) router.push(R.check);
@@ -185,7 +187,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
   const section = sectionOf(pathname);
   return (
-    <ShellContext.Provider value={{ pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked }}>
+    <ShellContext.Provider value={{ organization, pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked }}>
       <div className="ob" data-ui="v4">
         <header className="bar">
           <Link className="brand" href={R.home}>

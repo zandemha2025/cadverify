@@ -441,6 +441,7 @@ export function PartView({
             ) : null}
             {bodies ? <BodiesChip b={bodies} /> : null}
             <span className="chips">
+              {data.key && sourceKept ? <Link className="src s-file" href={R.uses(data.key)}>Review uses</Link> : null}
               {data.key ? (
                 <span
                   className="src s-file"

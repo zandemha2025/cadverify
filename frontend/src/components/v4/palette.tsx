@@ -81,6 +81,10 @@ type Mach = { id: string; name: string; process?: string };
 const GO: [string, string, string, string?, string[]?][] = [
   ["Home", "Needs you, recent parts, setup", R.home, "H"],
   ["Parts", "Every checked part", R.parts, "P"],
+  ["Decision queue", "Review a revision by program, site and use", R.queue, undefined, ["approvals", "requirements", "usage"]],
+  ["Planning", "Compare inventory, tooling and capacity scenarios", R.plan, undefined, ["shortage", "fixture"]],
+  ["Supplier requests", "Named recipients, questions and offers", R.sourcing, undefined, ["inbox", "bids"]],
+  ["Price evidence", "Review private quotes, receipts and invoices", R.ledger, undefined, ["evidence", "invoice"]],
   ["Cost records", "Saved costs and decisions, with their sources", R.records, "R", ["records"]],
   ["DFM checks", "Every manufacturability check, newest first", R.analyses, undefined, ["analyses"]],
   ["Programs", "Parts by program and yearly volume", R.programs, "G"],

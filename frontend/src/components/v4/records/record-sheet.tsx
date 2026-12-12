@@ -175,6 +175,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
         </h2>
         <p className="smeta">
           {whatLine(f, tag)} · {stampUtc(detail.created_at)}
+          {detail.mesh_hash ? <> · <Link href={R.uses(detail.mesh_hash)}>Review uses</Link></> : null}
         </p>
         <p className="idl" style={{ margin: "4px 0 0" }}>
           Record {detail.id}

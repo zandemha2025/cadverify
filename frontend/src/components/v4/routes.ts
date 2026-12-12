@@ -14,6 +14,11 @@ export const R = {
   cost: (key: string) => `/app/part/${encodeURIComponent(key)}/cost`,
   parts: "/app/parts",
   records: "/app/parts/records",
+  queue: "/app/decisions",
+  plan: "/app/decisions/planning",
+  sourcing: "/app/decisions/sourcing",
+  ledger: "/app/decisions/evidence",
+  uses: (key: string) => `/app/decisions?part=${encodeURIComponent(key)}`,
   record: (id: string) => `/app/parts/records/${encodeURIComponent(id)}`,
   analyses: "/app/parts/analyses",
   analysis: (id: string) => `/app/parts/analyses/${encodeURIComponent(id)}`,
@@ -44,7 +49,7 @@ export const R = {
   links: "/app/account/links",
 } as const;
 
-export type NavSection = "home" | "parts" | "many" | "make" | "shop" | "account";
+export type NavSection = "home" | "parts" | "decisions" | "many" | "make" | "shop" | "account";
 
 /**
  * Top-bar sections, in the order of the ops owner's job: your parts, which of
@@ -55,6 +60,7 @@ export type NavSection = "home" | "parts" | "many" | "make" | "shop" | "account"
 export const NAV: { key: NavSection; label: string; href: string; pilot?: boolean }[] = [
   { key: "home", label: "Home", href: R.home },
   { key: "parts", label: "Parts", href: R.parts },
+  { key: "decisions", label: "Decisions", href: R.queue },
   { key: "many", label: "Machine fit", href: R.triage },
   { key: "shop", label: "Your shop", href: R.shop },
   { key: "make", label: "Design tools", href: R.studio },
@@ -62,6 +68,12 @@ export const NAV: { key: NavSection; label: string; href: string; pilot?: boolea
 
 /** Sibling tabs per section (the `.subnav` row under a page title). */
 export const TABS: Record<Exclude<NavSection, "home">, { label: string; href: string }[]> = {
+  decisions: [
+    { label: "Work queue", href: R.queue },
+    { label: "Planning", href: R.plan },
+    { label: "Supplier requests", href: R.sourcing },
+    { label: "Price evidence", href: R.ledger },
+  ],
   parts: [
     { label: "Parts", href: R.parts },
     { label: "Cost records", href: R.records },
@@ -101,6 +113,7 @@ export const TABS: Record<Exclude<NavSection, "home">, { label: string; href: st
 
 /** Which top-bar section a pathname belongs to. A part's cost breakdown belongs with the part, under Parts. */
 export function sectionOf(pathname: string): NavSection {
+  if (pathname === R.queue || pathname.startsWith(R.queue + "/")) return "decisions";
   if (pathname.startsWith("/app/parts") || pathname.startsWith("/app/part/") || pathname.startsWith("/app/check")) return "parts";
   if (pathname.startsWith("/app/many")) return "many";
   if (pathname.startsWith("/app/make")) return "make";
