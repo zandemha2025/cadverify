@@ -98,11 +98,15 @@ export function template(saved: Saved) {
   return header + "\r\n" + row.map(cell).join(",") + "\r\n";
 }
 
-export async function readReturn(saved: Saved, file: File) {
+export async function readSheet(file: File) {
   if (!file.size || file.size > 500000) throw new Error("Choose a UTF-8 CSV up to 500,000 bytes.");
   const bytes = await file.arrayBuffer();
   const csv = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   const file_sha256 = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return { ...saved.inputs, returns: { ...anchor(saved), file_sha256, csv } };
+  return { file_sha256, csv };
+}
+
+export async function readReturn(saved: Saved, file: File) {
+  return { ...saved.inputs, returns: { ...anchor(saved), ...(await readSheet(file)) } };
 }

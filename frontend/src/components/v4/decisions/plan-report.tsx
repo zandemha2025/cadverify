@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { OrderReconciliation, InvestmentCases, Replenishment } from "./plan-portfolio";
 import { Disruption } from "./plan-disruption";
+import { MaterialReview } from "./plan-material";
 import { Finance, ReviewTrail } from "./plan-finance";
 import { Capacity } from "./plan-resources";
 import { Badge, Field } from "./components";
@@ -356,21 +357,7 @@ function Tools({ plan }: { plan: Simulation }) {
           ]),
         )}
       />
-      <ol className="desk-list">
-        {rowsAt(plan.inputs, ["tooling", "evidence"]).map((e, i) => (
-          <li key={i}>
-            <b>
-              {displayValue(e.list)} · Edition {displayValue(e.edition)}
-            </b>
-            <p>
-              Site {displayValue(e.site)} · Lot {displayValue(e.lot)} · Reference {displayValue(e.reference)}
-            </p>
-            <p>
-              Reported result · {displayValue(e.result)} · Expires day {displayValue(e.expires)}
-            </p>
-          </li>
-        ))}
-      </ol>
+      <MaterialReview key={plan.input_sha256} plan={plan} />
       <details className="desk-fold">
         <summary>Styles, sizes and market uses</summary>
         <ul className="desk-list">
@@ -381,7 +368,8 @@ function Tools({ plan }: { plan: Simulation }) {
               </b>
               <p>
                 Use {displayValue(use.id)} · {displayValue(use.market)} · {displayValue(use.season)} ·{" "}
-                {displayValue(use.fixture)} · Rev {displayValue(use.revision)}
+                {displayValue(use.fixture)} · Rev {displayValue(use.revision)} · {displayValue(use.unit)}
+                {use.size_system != null && <> · {displayValue(use.size_system)} sizing</>}
               </p>
             </li>
           ))}

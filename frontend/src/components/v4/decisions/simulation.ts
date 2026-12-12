@@ -162,6 +162,19 @@ type PortfolioResult = CalendarResult & {
   stale_exception?: boolean;
 };
 export type SectorResult = {
+  facility_status?: string;
+  material_review?: Record<
+    string,
+    {
+      hold: boolean;
+      required: number | null;
+      covered: number | null;
+      uncovered: string[];
+      adverse: boolean;
+      exemption: { reviewer?: string; reason?: string };
+    }
+  >;
+  report_findings?: { reason: string; uses: number }[];
   finance?: {
     currency: string;
     peak_gap: number;
@@ -215,6 +228,16 @@ export type SectorResult = {
   }[];
 };
 export type PlanReport = {
+  worksheets?: Record<
+    string,
+    {
+      file_sha256: string;
+      rows: number;
+      unique: number;
+      matched?: boolean;
+      scope_counts?: Record<string, number>;
+    }
+  >;
   status: "hold" | "review";
   summary: string;
   metrics: Metric[];
@@ -290,6 +313,7 @@ export type Saved = Simulation & {
   held_sources: string[];
   reprice: boolean;
   recheck_portfolio?: boolean;
+  recheck_footwear?: boolean;
   integrity: boolean;
   review_sha256: string;
   review_state: "unassigned" | "pending" | "reviewed" | "rejected" | "lapsed" | "stale";

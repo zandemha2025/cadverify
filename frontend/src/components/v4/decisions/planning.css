@@ -68,3 +68,7 @@
 .ob .desk .plan-pilot { overflow-wrap: anywhere; }
 .ob .desk .plan-pilot input[type="file"] { width: 100%; min-width: 0; height: auto; }
 .ob .desk .plan-pilot select { max-width: 100%; text-overflow: ellipsis; }
+.ob .desk .plan-sheets .desk-note { display: block; }
+.ob .desk .plan-sheets :is(input,select,code) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.ob .desk .plan-sheets input[type=file] { padding: 9px; }
+.ob .desk .plan-sheets .desk-form { gap: 12px; }

@@ -11,6 +11,7 @@ import { useOperation, useRead } from "./data";
 import { age, safeId, stamp, titleCase, type Action, type Usage } from "./domain";
 import { PlanGuide } from "./plan-guide";
 import { Pilot } from "./plan-pilot";
+import { Worksheets } from "./plan-worksheets";
 import { PlanFields } from "./plan-fields";
 import { PlanReportView } from "./plan-report";
 import {
@@ -460,6 +461,7 @@ function Model({
   const [prior, compare] = useState<Simulation>();
   const [dirty, mark] = useState(false);
   const [pilotEdit, pendingPilot] = useState(false);
+  const [sheetEdit, pendingSheet] = useState(false);
   const [generation, bump] = useState(0);
   const fieldRef = useRef<EditField>(null);
   const [panel, select] = useState("assumptions");
@@ -469,7 +471,7 @@ function Model({
   const linked = usage ? { usage_id: usage.id, usage_version: usage.version } : {};
   const missingLink = !!usage && (usage.id !== result.usage_id || usage.version !== result.usage_version);
   const canSave = writable && (!usage || usage.permissions.includes("write")) && !historical;
-  const mustRun = dirty || pilotEdit || missingLink || (saved?.stale && !prior);
+  const mustRun = dirty || pilotEdit || sheetEdit || missingLink || (saved?.stale && !prior);
   function openPanel(next: "assumptions" | "result") {
     select(next);
     requestAnimationFrame(() => {
@@ -482,18 +484,22 @@ function Model({
       }
     });
   }
+  function applied(value: Simulation) {
+    compare(result);
+    setResult(value);
+    pendingPilot(false);
+    pendingSheet(false);
+    mark(false);
+    bump((n) => n + 1);
+    confirm(false);
+  }
   function preview(values: Inputs, guidedTrial = false) {
     void request.run(
       () =>
         request.submit<Simulation>("/planning/preview", { sector: start.sector, inputs: values, ...linked }),
       (value) => {
-        compare(result);
-        setResult(value);
-        pendingPilot(false);
-        mark(false);
-        bump((n) => n + 1);
+        applied(value);
         if (!guidedTrial) openPanel("result");
-        confirm(false);
       },
     );
   }
@@ -570,12 +576,22 @@ function Model({
           using the figures or requesting reviews.
         </p>
       )}
-      {saved?.stale && !saved.recheck_portfolio && !saved.reprice && !saved.held_sources?.length && (
+      {saved?.recheck_footwear && (
         <p className="desk-warning">
-          The saved reference is out of date. Its earlier reviews cannot be used. Inspect the current
-          requirements and run a new simulation.
+          This earlier version predates the side, site and material coverage checks. Run the assumptions again
+          and save a new version.
         </p>
       )}
+      {saved?.stale &&
+        !saved.recheck_footwear &&
+        !saved.recheck_portfolio &&
+        !saved.reprice &&
+        !saved.held_sources?.length && (
+          <p className="desk-warning">
+            The saved reference is out of date. Its earlier reviews cannot be used. Inspect the current
+            requirements and run a new simulation.
+          </p>
+        )}
       {missingLink && (
         <p className="desk-warning">
           The numbers below use sample data. Run the scenario to check against the current part reference.
@@ -599,8 +615,28 @@ function Model({
           item={saved}
           usage={usage}
           reload={reload}
-          changed={dirty || pilotEdit || result.input_sha256 !== saved.input_sha256 || title !== saved.title}
+          changed={
+            dirty ||
+            pilotEdit ||
+            sheetEdit ||
+            result.input_sha256 !== saved.input_sha256 ||
+            title !== saved.title
+          }
         />
+      )}
+      <Worksheets
+        plan={result}
+        linked={linked}
+        request={request}
+        apply={applied}
+        disabled={dirty || pilotEdit}
+        historical={historical}
+        pending={pendingSheet}
+      />
+      {sheetEdit && (
+        <p className="desk-warning" role="status">
+          A worksheet is pending. Preview or discard it before saving. The results below are unchanged.
+        </p>
       )}
       <Pilot
         key={generation}
@@ -609,7 +645,7 @@ function Model({
         usage={usage}
         preview={(values) => preview(values, true)}
         writable={canSave}
-        busy={request.busy}
+        busy={request.busy || sheetEdit}
         dirty={dirty}
         pending={pendingPilot}
       />
@@ -635,7 +671,7 @@ function Model({
         <PlanGuide
           plan={result}
           preview={(values) => preview(values, true)}
-          busy={request.busy || pilotEdit}
+          busy={request.busy || pilotEdit || sheetEdit}
           dirty={dirty}
         />
       )}
@@ -649,7 +685,7 @@ function Model({
       </div>
       <div className="plan-layout" data-page={panel}>
         <div className="desk-stack plan-controls" tabIndex={-1} role="region" aria-label="Edit assumptions">
-          <div className="desk-panel" inert={pilotEdit}>
+          <div className="desk-panel" inert={pilotEdit || sheetEdit}>
             <PlanFields
               fieldRef={fieldRef}
               key={generation}
@@ -660,7 +696,7 @@ function Model({
               busy={request.busy}
               dirty={dirty}
             />
-            {!pilotEdit && <Problem error={request.error} />}
+            {!pilotEdit && !sheetEdit && <Problem error={request.error} />}
             <div className="desk-actions">
               <button className="btn sm" onClick={clear} disabled={request.busy}>
                 {reset ? "Discard changes" : "Reset assumptions"}
@@ -691,7 +727,7 @@ function Model({
                 busy={request.busy}
               />
               {mustRun && <small>Run the current inputs to enable saving.</small>}
-              {panel === "result" && !pilotEdit && <Problem error={request.error} />}
+              {panel === "result" && !pilotEdit && !sheetEdit && <Problem error={request.error} />}
             </form>
           )}
           {request.error?.status === 409 && saved && (

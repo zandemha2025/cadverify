@@ -98,9 +98,15 @@ function Returned({ row }: { row: Inputs }) {
           excluded_invoices: count("excluded"),
           excluded_rows: row.excluded_rows,
           duplicate_rows: row.duplicates,
-          missing_price: row.unpriced,
+          missing_price: count("unpriced"),
         }}
       />
+      {count("unpriced") > 0 && (
+        <details className="desk-fold">
+          <summary>Invoices without a price · {count("unpriced")}</summary>
+          <p>{displayValue(row.unpriced)}</p>
+        </details>
+      )}
       {rowsAt(row, ["excluded"]).map((item) => (
         <p key={String(item.invoice)}>
           {String(item.invoice)} · {String(item.reason)}
