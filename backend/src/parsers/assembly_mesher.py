@@ -157,6 +157,8 @@ class WorldPose:
     bbox_size: list[float]
     centroid: list[float]  # occ.getCenterOfMass
     volume: float          # occ.getMass, mm^3
+    # Only used for comparing shapes in the current file. Keep out of the pose API.
+    principal_moments: tuple[float, ...] | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict:
         return {
@@ -468,7 +470,19 @@ def _solid_metadata(dim: int, tag: int) -> tuple[WorldPose, int, str]:
         cy = (y0 + y1) / 2.0
         cz = (z0 + z1) / 2.0
     bnd = gmsh.model.getBoundary([(dim, tag)], oriented=False, recursive=False)
+    # Eigenvalues of the central inertia tensor survive rigid placement. Body
+    # volume and face count alone cannot distinguish 10×12×5 from 6×10×10.
+    moments = None
+    try:
+        tensor = np.asarray(gmsh.model.occ.getMatrixOfInertia(dim, tag), dtype=float).reshape(3, 3)
+        if np.all(np.isfinite(tensor)):
+            eigenvalues = np.linalg.eigvalsh(tensor)
+            if np.all(np.isfinite(eigenvalues)) and np.all(eigenvalues > 0):
+                moments = tuple(float(v) for v in eigenvalues)
+    except Exception:  # Gmsh can raise plain Exception for missing CAD properties.
+        moments = None
     pose = WorldPose(
+        principal_moments=moments,
         bbox_min=[x0, y0, z0],
         bbox_max=[x1, y1, z1],
         bbox_size=[x1 - x0, y1 - y0, z1 - z0],

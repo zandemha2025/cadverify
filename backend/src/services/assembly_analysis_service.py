@@ -15,13 +15,9 @@ analysis, TRUE BLUE — every number comes from the SAME engine ``/validate`` an
      per-part ``error`` — it never breaks the whole assembly and never fakes a
      number.
 
-  2. **Real per-part quantity from the product tree.** Instances of each unique
-     design are counted from the extracted tree (``AssemblyModel.unique_designs``)
-     -> the REAL quantity that design appears in THIS assembly (AS1: 8 nuts, 6
-     bolts, 2 l-brackets, 1 rod, 1 plate). That per-assembly count is a FACT and is
-     fed to the cost engine as the real volume signal. Annual volume still needs an
-     assemblies-per-year figure, which stays USER-declared (``assemblies_per_year``)
-     — the FACT/assumption boundary is surfaced, never blurred.
+  2. **Quantity from the product tree.** Counts of occurrences are measured.
+     Grouping by label and shape is an estimate of interchangeable quantity.
+     Annual volume still needs the user's assemblies-per-year figure.
 
   3. **Real clearance / interference (pure geometry).** For part pairs whose
      bounding boxes overlap we run a REAL mesh-level check on the world-positioned
@@ -95,14 +91,14 @@ def _analyze_workers() -> int:
 # line between FACT, DEFAULT assumption, SUGGESTION, and GATED tier.
 _BOUNDARIES = {
     "quantity": (
-        "REAL FACT: the per-part quantity is the true instance count of that "
-        "design in THIS assembly, counted from the extracted product tree. It is "
-        "fed to the cost engine as the real per-assembly volume signal."
+        "The tree gives occurrence counts. Matching labels, volumes, face counts and principal "
+        "moments suggest shared designs. Confirm part numbers and revisions before using these "
+        "quantities for an order."
     ),
     "annual_volume": (
         "USER-DECLARED: annual volume = per-assembly quantity × assemblies_per_year. "
         "assemblies_per_year is not in the geometry; unset => cost is reported at the "
-        "per-assembly quantity only (the honest FACT), never an invented annual figure."
+        "estimated group quantity unless you supply a yearly build count."
     ),
     "material_class": (
         "DEFAULT ASSUMPTION: AP203/AP214 geometry carries no material. The costed "
@@ -129,34 +125,15 @@ _BOUNDARIES = {
 
 # ── Per-part quantity from the product tree ─────────────────────────────────
 def _design_key(part) -> str:
-    """The design NAME a part instance belongs to. AP203 names each unique design
-    once (``bolt``, ``nut``, …); sibling occurrences share the name. Used only for
-    the name-keyed ``quantities_by_design`` summary (mirrors
-    ``AssemblyModel.unique_designs``). The ANALYSIS grouping keys on
-    ``_design_signature`` — real B-rep identity, not just the name — so two parts
-    that merely share a name but differ in geometry are NEVER collapsed."""
+    """Preserve the legacy count by label. Costing uses the finer groups below."""
     return part.name
 
 
 def _design_signature(part) -> tuple:
-    """REAL design identity for grouping identical instances so they get ONE shared
-    analysis. Keys on the B-REP invariants of the solid — the actual design
-    geometry, NOT the per-occurrence tessellation and NOT merely the product name:
+    """Group likely repeats using placement-independent B-rep measurements.
 
-      * product NAME (AP203 names each unique design), AND
-      * solid VOLUME from ``occ.getMass`` — a B-rep query, exact and
-        tessellation-INDEPENDENT, invariant under the instance's world placement
-        (rigid motion preserves volume), AND
-      * boundary-FACE count from the B-rep topology — orientation-invariant.
-
-    Two instances of the SAME design share all three: their meshes differ only by
-    per-occurrence tessellation jitter (triangle count wobbles a few tris), which is
-    DELIBERATELY excluded here — that jitter is exactly what used to flip a DFM
-    near-tie and give identical nuts different "best process" answers. Two genuinely
-    different designs that happen to share a name differ in volume or face count and
-    are therefore NOT collapsed (honest: real geometry decides identity, not the
-    label). Volume is rounded to absorb sub-µm transform FP noise, never enough to
-    merge distinct designs.
+    Reject incomplete matches. Rounding absorbs transform noise, so these
+    groups cannot establish drawing equivalence, handedness or revision.
     """
     try:
         vol = round(float(getattr(part.world, "volume", 0.0) or 0.0), 3)
@@ -164,7 +141,10 @@ def _design_signature(part) -> tuple:
         vol = 0.0
     gs = getattr(part, "geometry_summary", None)
     nfaces = int(getattr(gs, "num_boundary_faces", 0) or 0) if gs is not None else 0
-    return (part.name, vol, nfaces)
+    moments = getattr(part.world, "principal_moments", None)
+    if not moments or not nfaces or not math.isfinite(vol) or vol <= 0 or not part.name:
+        return (part.id,)
+    return (part.name, vol, nfaces, tuple(format(moment, ".8g") for moment in moments))
 
 
 def _quantities_by_design(model) -> dict[str, int]:
@@ -177,8 +157,7 @@ def _quantities_by_design(model) -> dict[str, int]:
 
 
 def _design_counts(parts) -> dict[tuple, int]:
-    """design SIGNATURE -> real instance count across the given parts (the FACT fed
-    to the cost engine as this design's per-assembly production volume)."""
+    """Count occurrences in each proposed costing group across the whole assembly."""
     counts: dict[tuple, int] = {}
     for p in parts:
         sig = _design_signature(p)
@@ -875,6 +854,8 @@ def analyze_assembly_sync(
     # Real per-design production volume (signature count across the WHOLE assembly),
     # fed to costing as this design's quantity — identical for every instance of it.
     design_counts = _design_counts(all_parts)
+    # Stable for this file only. Even unpriced rows belong to the same groups.
+    design_ids = {sig: f"design-{i}" for i, sig in enumerate(design_counts, 1)}
 
     # Group the SELECTED instances by real design identity; analyze each group ONCE.
     from collections import OrderedDict
@@ -944,16 +925,19 @@ def analyze_assembly_sync(
         if shared is None:  # design's analysis did not finish within the budget
             not_analyzed.append({
                 "id": part.id, "name": part.name, "tree_path": part.tree_path,
+                "design_id": design_ids[sig],
                 "reason": "assembly time budget reached before this design was analyzed",
             })
             continue
         row = _instance_base(part, qty)
+        row["design_id"] = design_ids[sig]
         row.update(shared)
         results.append(row)
 
     for part in all_parts[cap:]:
         not_analyzed.append({
             "id": part.id, "name": part.name, "tree_path": part.tree_path,
+            "design_id": design_ids[_design_signature(part)],
             "reason": f"beyond MAX_ASSEMBLY_ANALYZE_PARTS={cap}",
         })
 
@@ -972,7 +956,7 @@ def analyze_assembly_sync(
             "assemblies_per_year": apy,
             "quantity_basis": (
                 "annual = per-assembly-count × assemblies_per_year"
-                if apy else "per-assembly instance count (FACT)"
+                if apy else "matching occurrences in one assembly"
             ),
         },
         "analysis_summary": {
