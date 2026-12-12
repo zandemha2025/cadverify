@@ -45,6 +45,7 @@ import { DeletePartButton } from "../datacontrol/delete-part";
 import { BodiesChip, BodiesSheet, bodyHighlight, useBodies } from "./bodies";
 import { normalizeSpecs, specLines } from "./specs";
 import "./part.css";
+import "./cost-plot.css";
 import { UnitSwitch } from "../units/unit-switch";
 import { dims as unitDims, volume as unitVolume } from "../units/units";
 import { useUnits } from "../units/use-units";
@@ -386,7 +387,7 @@ export function PartView({
   return (
     <PartProvider value={value}>
       <FixProvider value={fx.value}>
-      <main className="world pv" aria-label={data.fileName}>
+      <main className={cx("world pv", lens === "cost" && !interrupted && !!data.cost && qs.length > 0 && "price-view")} aria-label={data.fileName}>
         <section className={cx("stage", showNo3d && "flat")} aria-label="The part">
           <div className="floor" />
           <div className="hud">
@@ -399,9 +400,9 @@ export function PartView({
                 ‹ Parts
               </Link>
             )}
-            <h1 title={data.fileName}>{data.fileName}</h1>
+            <h1 title={data.fileName} dir="auto">{data.fileName}</h1>
             <span className="num" style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              {hudMeta}
+              <bdi dir="ltr">{hudMeta}</bdi>
               {!interrupted && dims ? <UnitSwitch className="unit-switch" /> : null}
             </span>
             <span>
@@ -451,7 +452,7 @@ export function PartView({
                       : `File fingerprint (SHA-256 of the uploaded file): ${data.key}.`
                   }
                 >
-                  {sourceKept ? "Source file kept with the record" : "File fingerprint"} <span className="fp" style={{ marginLeft: 4 }}>{data.key.slice(0, 8)}</span>
+                  {sourceKept ? "Source file kept with the record" : "File fingerprint"} <span className="fp" dir="ltr">{data.key.slice(0, 8)}</span>
                 </span>
               ) : null}
               <RatesChip />
@@ -636,7 +637,7 @@ export function PartView({
         </aside>
 
         <nav className="dial" aria-label="Questions about this part">
-          <span className="ind" style={{ transform: `translateX(${li * 100}%)` }} aria-hidden="true" />
+          <span className="ind" style={{ transform: `translateX(calc(${li * 100}% * var(--dial-direction, 1)))` }} aria-hidden="true" />
           {LENSES.map(([k, label, sub]) => (
             <button key={k} type="button" className={cx(k === lens && !bodiesOn && "on")} aria-pressed={k === lens && !bodiesOn} onClick={() => pickLens(k)}>
               {label}

@@ -16,7 +16,7 @@ assert(dir, "Set E2E_ARTIFACT_DIR to a new private directory.");
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 assert.equal(fs.readdirSync(dir).length, 0, "Choose an empty proof directory");
 
-export async function checkWorkspace(run, { secondOrganization = false } = {}) {
+export async function checkWorkspace(run, { secondOrganization = false, desktopZoom = false } = {}) {
   const fx = JSON.parse(
     execFileSync(
       process.env.PYTHON || path.join(root, "backend/.venv/bin/python"),
@@ -42,9 +42,17 @@ export async function checkWorkspace(run, { secondOrganization = false } = {}) {
     save = () => fs.writeFileSync(dir + "/results.json", JSON.stringify({ checks, errors }, null, 2));
 
   const browser = await chromium.launch({ headless: true });
+  let desktop;
   const open = async (a = acc, width = 1340, height = 890) => {
-    const profile = await browser.newContext({ baseURL: base, viewport: { width, height }, reducedMotion: "reduce" });
-    const page = await profile.newPage();
+    let page;
+    if (desktopZoom && !desktop) {
+      const { nativeZoom } = await import("./native-zoom.mjs");
+      desktop = await nativeZoom(chromium, base);
+      page = desktop.page;
+    } else {
+      const profile = await browser.newContext({ baseURL: base, viewport: { width, height }, reducedMotion: "reduce" });
+      page = await profile.newPage();
+    }
     page.setDefaultTimeout(30000);
     page.on("pageerror", (err) => errors.push(err.name));
     await page.goto("/login");
@@ -135,6 +143,7 @@ export async function checkWorkspace(run, { secondOrganization = false } = {}) {
       clickFor,
       section,
       noClip,
+      zoom: desktop?.zoom,
     });
     assert.deepEqual(errors, []);
     console.log("Verified", checks.length, "browser checks");
@@ -152,6 +161,7 @@ export async function checkWorkspace(run, { secondOrganization = false } = {}) {
     process.exitCode = 1;
   } finally {
     save();
+    await desktop?.close();
     await browser.close();
   }
 }

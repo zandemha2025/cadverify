@@ -1,0 +1,179 @@
+/* Give the graph, the companion panel and the first-run guide real space.
+   The plot measures its own cell, including when a browser zoom changes it. */
+.ob .pv.price-view {
+  display: grid;
+  grid-template-areas: "stage guide" "stage answer" "dial answer";
+  grid-template-columns: minmax(0, 1fr) clamp(350px, 35.3125vw, 452px);
+  grid-template-rows: auto 1fr auto;
+  gap: 12px 20px;
+  padding: 18px 20px;
+  height: auto;
+  min-height: calc(100dvh - 56px);
+  background: radial-gradient(88% 82% at 32% 50%, var(--hi), var(--ground));
+}
+.ob .price-view .stage {
+  grid-area: stage;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(144px, 31%);
+  grid-template-rows: auto auto minmax(328px, 1fr);
+  grid-template-areas: "meta model" "tools tools" "cost cost";
+  gap: 12px;
+  min-width: 0;
+  position: relative;
+  inset: auto;
+  height: auto;
+  background: none;
+}
+.ob .price-view .floor,
+.ob .price-view .layer.off { display: none }
+.ob .price-view .hud {
+  grid-area: meta;
+  position: relative;
+  inset: auto;
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+.ob .price-view .hud h1 { white-space: normal }
+.ob .price-view .ptools {
+  grid-area: tools;
+  position: relative;
+  inset: auto;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.ob .price-view .obj.l-cost,
+.ob .price-view .no3d.l-cost {
+  grid-area: model;
+  position: relative;
+  inset: auto;
+  place-self: center;
+  width: 100%;
+  max-width: 280px;
+  height: 154px;
+  transform: none;
+}
+.ob .price-view .stage.flat .no3d.l-cost {
+  height: auto;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  gap: 6px;
+}
+.ob .price-view .dial {
+  grid-area: dial;
+  position: relative;
+  inset: auto;
+  width: min(100%, 660px);
+  justify-self: center;
+}
+.ob .price-view .dial button { text-align: center }
+.ob .price-view .sheet {
+  grid-area: answer;
+  position: relative;
+  inset: auto;
+  width: auto;
+  min-width: 0;
+  min-height: 480px;
+  contain: size;
+  overflow-y: auto;
+  margin: 0;
+}
+.ob .price-view .sheet .scroll { min-height: 130px }
+.ob .price-view .nb-tips,
+.ob .price-view .nb-shopcard {
+  grid-area: guide;
+  position: relative;
+  inset: auto;
+  width: auto;
+  min-width: 0;
+}
+.ob .price-view .nb-tip {
+  position: relative;
+  inset: auto !important;
+  width: auto;
+}
+.ob .price-view .nb-tip::before,
+.ob .price-view .nb-ring { display: none }
+.ob .pv .cost-layer {
+  grid-area: cost;
+  position: relative;
+  display: grid;
+  grid-template-rows: auto auto minmax(158px, 1fr) auto;
+  min-width: 0;
+  gap: 8px;
+  padding: 14px 16px;
+}
+.ob .cost-layer :is(.cost-heading, .cost-caption, .cost-legend) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  color: var(--ink3);
+  font-size: 12px;
+}
+.ob .cost-layer .cost-heading,
+.ob .cost-layer .cost-caption b {
+  font-size: 14px;
+  color: var(--ink);
+}
+.ob .cost-layer .cost-heading .seg { flex-wrap: wrap; border-radius: 18px }
+.ob .cost-layer .cost-heading button { padding-inline: 10px }
+.ob .cost-plot {
+  position: relative;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ink3);
+  line-height: 1.25;
+}
+.ob .cost-plot svg { position: absolute; inset: 0 }
+.ob .cost-plot .num { position: absolute; white-space: nowrap }
+.ob .cost-plot .tick-price { right: calc(100% - 54px); transform: translateY(-50%) }
+.ob .cost-plot .tick-count { bottom: 0; transform: translateX(-50%) }
+.ob .cost-layer .cost-legend {
+  justify-content: flex-start;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+.ob .cost-legend span::before {
+  display: inline-block;
+  width: 16px;
+  border-top: 3px solid var(--ink);
+  content: "";
+  margin-inline-end: 6px;
+  vertical-align: 3px;
+}
+.ob .cost-legend .owned::before { border-top: 2px solid var(--yours) }
+.ob .cost-legend .redesign::before { border-top: 2px dashed var(--h-draft) }
+.ob .cost-legend .crossover { color: var(--yours) }
+.ob .cost-legend .crossover::before { border-top: 2px dotted var(--h-draft) }
+@media (max-width: 1120px) {
+  .ob .price-view .dial button small { display: none }
+}
+@media (max-width: 900px) {
+  .ob .pv.price-view {
+    grid-template-areas: "stage" "guide" "dial" "answer";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    padding: 12px;
+    gap: 12px;
+  }
+  .ob .price-view .sheet {
+    contain: none;
+    min-height: 0;
+    overflow: visible;
+  }
+  .ob .price-view .sheet .scroll { flex: none; overflow: visible }
+  .ob .price-view .stage { grid-template-rows: auto auto auto }
+  .ob .pv .cost-layer { grid-template-rows: auto auto clamp(190px, 38vw, 280px) auto; padding: 12px }
+}
+@media (max-width: 500px) {
+  .ob .price-view .stage {
+    grid-template-areas: "meta" "model" "tools" "cost";
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ob .price-view .ptools { justify-content: center }
+  .ob .price-view .dial button { font-size: clamp(11px, 3.3vw, 13px) }
+  .ob .cost-layer .cost-heading .seg { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr) }
+  .ob .cost-layer .cost-heading button { padding-inline: 4px; text-align: center }
+  .ob .cost-layer .cost-legend { font-size: 11.5px }
+}

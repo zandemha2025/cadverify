@@ -54,7 +54,7 @@ function Cases() {
         }
       />
       <div className="desk-spread">
-        <div className="desk-actions" aria-label="Filter quality records">
+        <div className="desk-actions" role="group" aria-label="Filter quality records">
           <button
             className="btn sm"
             aria-pressed={!onlyCurrent}

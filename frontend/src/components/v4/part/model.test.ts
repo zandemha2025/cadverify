@@ -251,6 +251,34 @@ test("the chart places quantities on a log axis and snaps drags to computed poin
   assert.equal(c.lines.find((l) => l.code === "mjf")!.stroke, "#5B3FC4");
 });
 
+test("small plots keep the first and last ticks, with every quantity reachable between them", () => {
+  const methods = buildMethods(fixture());
+  const qs = [1, 10, 100, 2000, 5000, 10000];
+  for (const width of [228, 280, 550, 870]) {
+    const c = chartModel(methods, qs, 100, "dlp", 813, { width, height: 174 });
+    assert.equal(c.width, width);
+    assert.equal(c.height, 174);
+    assert.equal(c.gridX[0].x, c.x(1));
+    assert.equal(c.gridX.at(-1)?.x, c.x(10000));
+    assert.ok(c.x(1) >= 54 && c.x(10000) <= width - 24);
+    assert.ok(c.gridX.slice(1).every((g, i) => g.x - c.gridX[i].x >= 44));
+    assert.ok(c.gridY.slice(1).every((g, i) => c.gridY[i].y - g.y >= 19));
+    for (const q of qs) assert.equal(c.qFromX(c.x(q)), q);
+    assert.equal(c.qFromX(-5), 1);
+    assert.equal(c.qFromX(width + 5), 10000);
+    assert.ok(c.crossoverX! > c.x(100) && c.crossoverX! < c.x(2000));
+    assert.ok(c.lines.every(line => line.cy == null || (line.cy >= 5 && line.cy <= c.height - 24)));
+  }
+});
+
+test("a single quoted quantity has a centered tick and stays selected across the plot", () => {
+  const c = chartModel(buildMethods(fixture()), [100], 100, "dlp", null, { width: 370, height: 200 });
+  assert.equal(c.gridX.length, 1);
+  assert.ok(Math.abs(c.x(100) - c.width / 2) <= 24);
+  assert.equal(c.qFromX(0), 100);
+  assert.equal(c.qFromX(c.width), 100);
+});
+
 test("machines say whether they can make it, and why not", () => {
   const f = fixture();
   const methods = buildMethods(f);
