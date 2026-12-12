@@ -13,6 +13,7 @@ from src.auth.rbac import OrgAuthContext
 from src.db.planning import Scenario, ScenarioReview, ScenarioRevision
 from src.imports.service import planning_sources
 from src.services.audit_service import append_audit_entry
+from src.services.quality import planning_hold
 from src.services.supplier_evidence import query_planning_evidence
 from src.services.usage_access import lock_key, now, permitted, principal, require_usage
 
@@ -84,6 +85,9 @@ async def _basis(session, ctx, usage_id, expected_version=None, *, action="read"
         for row in evidence
     ]
     sources = await planning_sources(session, ctx.org_id, usage_id, item["version"])
+    lot = await planning_hold(session, ctx, item)
+    if lot:
+        sources.append(lot)
     return {"usage": usage, "receipts": receipts, "sources": sources}
 
 
