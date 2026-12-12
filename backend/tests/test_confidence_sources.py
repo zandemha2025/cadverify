@@ -103,3 +103,41 @@ def test_job_cost_cannot_be_measured_against_incomplete_prediction(tmp_path, mon
     row.update(change)
     prediction = cache.baseline(job)
     assert not prediction.ok and prediction.baseline_usd is None and prediction.note
+
+
+@pytest.mark.parametrize("mutation", ["older", "too_few", "synthetic", "count"])
+def test_unproven_saved_bundle_cannot_move_live_estimates_even_with_matching_fingerprint(tmp_path, mutation):
+    store = str(tmp_path)
+    service.recalibrate_from_records("local", records(), store_dir=store,
+        cache=SimpleNamespace(baseline=lambda r: Prediction(r, 8.0, True)))
+    bundle = calibration_store.load_bundle("local", store)
+    assert service.load_served_calibration("local", store)[1].factor_for("sls") == 1.25
+    if mutation == "older":
+        bundle.schema_version = 2
+    elif mutation == "too_few":
+        bundle.n_costable = service.MIN_REAL_RECORDS - 1
+    elif mutation == "synthetic":
+        bundle.n_standin = 1
+    else:
+        bundle.n_real += 1
+    calibration_store.save_bundle(bundle, store)
+    assert service.load_served_calibration("local", store) == (None, None)
+
+
+def test_moving_the_price_after_measurement_cannot_keep_the_measured_claim():
+    from src.services.calibration_service import overlay
+
+    row = dict(process="sls", quantity=12, unit_cost_usd=10, est_error_band_pct=35, confidence={
+        "validated": True, "method": "measured-residual", "n_samples": 4, "point_usd": 10.0,
+        "level": 0.80, "low_usd": 9.9, "high_usd": 10.1})
+    option = {"process": "sls", "unit_cost_usd": 10.0, "low_usd": 9.9, "high_usd": 10.1}
+    decision = {"options": {"12": {"outside": option}}}
+    result = overlay({"estimates": [row], "decision": decision}, {"sls": {"cost": 1.5, "cost_parts": 8}},
+                     calibration_id="shop-local", applied_at=None)
+    changed = result["estimates"][0]
+    assert changed["unit_cost_usd"] == 15 and row["confidence"]["validated"]
+    assert not changed["confidence"]["validated"]
+    assert changed["confidence"]["method"] == "assumption-band"
+    assert changed["confidence"]["low_usd"] == 9.75 and changed["confidence"]["high_usd"] == 20.25
+    moved = result["decision"]["options"]["12"]["outside"]
+    assert (moved["low_usd"], moved["high_usd"]) == (9.75, 20.25)

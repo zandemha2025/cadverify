@@ -39,7 +39,8 @@ from typing import Optional
 
 from src.costing.groundtruth import Calibration, Residual, ResidualModel
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+MIN_REAL_RECORDS = 8
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _STATIC_DEFAULT_DIR = os.path.normpath(
@@ -71,6 +72,7 @@ class CalibrationBundle:
     residuals: list                       # list[Residual] — held-out, drives the CI
     from_real: bool
     n_records: int = 0
+    n_costable: int = 0
     n_real: int = 0
     n_standin: int = 0
     heldout_metrics_real: Optional[dict] = None
@@ -91,7 +93,10 @@ class CalibrationBundle:
 
     def traceable(self, org_id: str) -> bool:
         return (self.org_id == org_id and self.schema_version == SCHEMA_VERSION
-                and bool(self.input_digests) and len(self.input_digests) == self.n_records
+                and MIN_REAL_RECORDS <= self.n_costable <= self.n_records
+                and self.n_real == len(self.residuals) <= self.n_costable
+                and self.n_standin == 0 and all(r.stand_in is False for r in self.residuals)
+                and len(self.input_digests) == self.n_records
                 and all(isinstance(x, str) and re.fullmatch(r"[a-f0-9]{64}", x) for x in self.input_digests)
                 and self.fingerprint() == self.artifact_sha256)
 
@@ -118,6 +123,7 @@ class CalibrationBundle:
             "residuals": [asdict(r) for r in self.residuals],
             "from_real": self.from_real,
             "n_records": self.n_records,
+            "n_costable": self.n_costable,
             "n_real": self.n_real,
             "n_standin": self.n_standin,
             "heldout_metrics_real": self.heldout_metrics_real,
@@ -144,6 +150,7 @@ class CalibrationBundle:
             residuals=residuals,
             from_real=bool(d.get("from_real", False)),
             n_records=int(d.get("n_records", 0)),
+            n_costable=int(d.get("n_costable", 0)),
             n_real=int(d.get("n_real", 0)),
             n_standin=int(d.get("n_standin", 0)),
             heldout_metrics_real=d.get("heldout_metrics_real"),

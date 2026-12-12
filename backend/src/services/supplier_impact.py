@@ -11,14 +11,14 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import or_, select
 
-from src.costing import calibration_store
 from src.db.models import CostDecision, GroundTruthRecordRow
 from src.db.supplier_evidence import CostEvidence, EvidenceFit
 from src.services import usage_access as access
 from src.services.audit_service import append_audit_entry
+from src.services.calibration_service import shop_status
 from src.services.cost_decision_service import CALIBRATION_HOLD, is_quarantined
 from src.services.share_links import close_link
-from src.services.groundtruth_service import PUBLIC_QUOTE_SOURCE
+from src.services.groundtruth_service import PUBLIC_QUOTE_SOURCE, inspect_calibration
 from src.services.supplier_evidence import actor, exclusions
 from src.services.supplier_inbox import Digest, Label, StrictBody, digest
 from src.services.supplier_receipts import Receipt
@@ -38,20 +38,6 @@ class FitReview(Confirm):
     decision: Literal["approve", "rollback"]
 
 
-def _legacy_bundle(org_id):
-    try:
-        bundle = calibration_store.load_bundle(org_id)
-        if not bundle:
-            return {"status": "absent"}
-        if not bundle.traceable(org_id):
-            return {"status": "untraceable"}
-        return {"status": "traceable", "artifact_sha256": bundle.artifact_sha256,
-                "input_digests": bundle.input_digests, "process_factors": bundle.calibration.process_factors,
-                "fitted_on": bundle.fitted_on}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
-        return {"status": "unreadable"}
-
-
 def _pdf_counts(decisions):
     from src.services.cost_pdf_service import _pdf_store
     from src.storage.local import LocalObjectStore
@@ -69,7 +55,12 @@ async def _legacy(session, ctx, *, lock=False):
                                        GroundTruthRecordRow.stand_in).where(GroundTruthRecordRow.org_id == ctx.org_id))
     for kind, source, test in raw:
         receipts["anonymous_reply" if source == PUBLIC_QUOTE_SOURCE else "stand_in" if test else kind] += 1
-    bundle = await asyncio.to_thread(_legacy_bundle, ctx.org_id)
+    retained, status = await inspect_calibration(session, ctx.org_id)
+    bundle: dict[str, object] = {"status": status}
+    if retained:
+        bundle.update(artifact_sha256=retained.artifact_sha256, input_digests=retained.input_digests,
+                      process_factors=retained.calibration.process_factors, fitted_on=retained.fitted_on,
+                      costable_jobs=retained.n_costable, held_out=retained.n_real)
     records = select(CostDecision).where(CostDecision.org_id == ctx.org_id).order_by(CostDecision.id)
     rows = list(await session.scalars(records.with_for_update() if lock else records))
     pdfs = await asyncio.to_thread(_pdf_counts, [r.ulid for r in rows])
@@ -89,6 +80,7 @@ async def _legacy(session, ctx, *, lock=False):
                           "quarantined": is_quarantined(row),
                           "stale": bool(row.stale_at and row.stale_at <= access.now()), "pdf_count": pdfs.get(row.ulid)})
     data = {"sources": dict(receipts), "bundle": bundle, "decisions": decisions,
+            "shop_adjustment": await shop_status(session, ctx.org_id),
             "pdf_scope": "current_local_cache_only", "downloaded_copies": "unknown"}
     return {**data, "fingerprint": digest(data)}, rows
 
@@ -192,8 +184,10 @@ async def impact(session, ctx):
     legacy, _ = await _legacy(session, ctx)
     fits = await scoped_fits(session, ctx)
     blockers = []
-    if legacy["bundle"]["status"] in ("untraceable", "unreadable"):
+    if legacy["bundle"]["status"] in ("untraceable", "unreadable", "source_changed"):
         blockers.append("unverified_calibration")
+    if legacy["shop_adjustment"]["status"] == "held":
+        blockers.append("unverified_shop_adjustment")
     if any(d["impact"] == "unknown" and not d["quarantined"] for d in legacy["decisions"]):
         blockers.append("unverified_decision_lineage")
     if any(f["status"] == "quarantined" for f in fits):

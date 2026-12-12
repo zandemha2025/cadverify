@@ -103,7 +103,7 @@ export function CalibrationPanel({ ask, onChanged, tick = 0 }: { ask?: number; o
     setMsg(null);
     try {
       const r = await undoCalibration();
-      setMsg({ tone: "ok", text: r.in_effect ? `Undone. The calibration from ${dateWord(r.in_effect.applied_at)} is in effect again.` : "Undone. New estimates use ScaleCAD’s own numbers again." });
+      setMsg({ tone: "ok", text: r.in_effect ? `Undone. The calibration from ${dateWord(r.in_effect.applied_at)} is in effect again.` : "Undone. The adjustment no longer applies to new estimates." });
       setN((x) => x + 1);
       onChanged?.();
     } catch (e) {
@@ -126,6 +126,15 @@ export function CalibrationPanel({ ask, onChanged, tick = 0 }: { ask?: number; o
           <Loading rows={2} label="Reading what your actuals support" />
         ) : (
           <>
+            {state.history.some((h) => h.held) && (
+              <div className="val-pilot" role="status" style={{ display: "grid", justifyItems: "start", gap: 10 }}>
+                <span>
+                  <b>Shop adjustment on hold.</b> The original jobs changed or could not be verified.
+                  New estimates exclude this adjustment. Review your jobs before applying a new one.
+                </span>
+                <ConfirmButton label="Undo held adjustment" question="Undo and check the previous adjustment?" confirmLabel="Undo it" onConfirm={doUndo} />
+              </div>
+            )}
             {inEffect ? (
               <div className="val-effect" role="status">
                 <span>
@@ -241,9 +250,9 @@ export function CalibrationPanel({ ask, onChanged, tick = 0 }: { ask?: number; o
                 <ul className="val-hist">
                   {state.history.map((h) => (
                     <li key={h.id}>
-                      <b>{h.in_effect ? "In effect" : h.status === "undone" ? "Undone" : "Replaced"}</b> · applied {dateWord(h.applied_at)}
+                      <b>{h.in_effect ? "In effect" : h.held ? "On hold" : h.status === "undone" ? "Undone" : "Replaced"}</b> · applied {dateWord(h.applied_at)}
                       {h.applied_by ? ` by ${h.applied_by}` : ""}
-                      {h.undone_at ? ` · undone ${dateWord(h.undone_at)}${h.undone_by ? ` by ${h.undone_by}` : ""}` : ""} · {factorsLine(h)}
+                      {h.undone_at ? ` · undone ${dateWord(h.undone_at)}${h.undone_by ? ` by ${h.undone_by}` : ""}` : ""}{!h.held && ` · ${factorsLine(h)}`}
                     </li>
                   ))}
                 </ul>

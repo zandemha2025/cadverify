@@ -1644,9 +1644,9 @@ async def _run_cost_item(session, batch, item) -> dict:
     )
     cal_org_id = batch_org_id
     if isinstance(cal_org_id, str) and cal_org_id:
-        from src.services.groundtruth_service import load_served_calibration
+        from src.services.groundtruth_service import current_calibration
 
-        residual_model, calibration = load_served_calibration(cal_org_id)
+        residual_model, calibration = await current_calibration(session, cal_org_id)
         if residual_model is not None:
             options.residual_model = residual_model
         if calibration is not None:

@@ -27,6 +27,7 @@ import logging
 import math
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -87,7 +88,7 @@ CSV_HEADER = ",".join(CSV_REQUIRED_COLUMNS + CSV_OPTIONAL_COLUMNS)
 # ``costing.groundtruth.MIN_RESIDUALS`` (3, the per-process CI floor). We pin to
 # the backtest floor (8): enough real records that a 30% by-part held-out split
 # can still surface >= MIN_RESIDUALS real residuals to MEASURE against.
-MIN_REAL_RECORDS = 8
+MIN_REAL_RECORDS = cstore.MIN_REAL_RECORDS
 
 # Includes historical public replies collected before quote scope was frozen.
 PUBLIC_QUOTE_SOURCE = "share-link quote-back"
@@ -107,10 +108,8 @@ class InsufficientGroundTruth(Exception):
         self.n_records = int(n_records)
         self.min_real = int(min_real)
         super().__init__(
-            f"Recalibration refused: {self.n_real} REAL ground-truth record(s) "
-            f"(< {self.min_real} required). Stand-in / synthetic records never "
-            f"count toward a served calibration. Record more in-house USD job costs "
-            f"(stand_in=false) and retry."
+            f"Recalibration refused. Found {self.n_real} of {self.min_real} required eligible jobs. "
+            "Check the part files, process and in-house USD costs, then retry."
         )
 
 
@@ -885,6 +884,15 @@ async def load_org_ground_truth(session: AsyncSession, org_id: str) -> list:
 
 
 # ── recalibration trigger (item 4) ───────────────────────────────────────────
+def _input_digest(record: GroundTruthRecord) -> str:
+    content = record.to_dict()
+    # A local working path and today's dataclass default change across reads.
+    content.pop("part_path", None)
+    content.pop("created", None)
+    encoded = json.dumps(content, sort_keys=True, allow_nan=False, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
 def recalibrate_from_records(
     org_id: str,
     records: list,
@@ -894,6 +902,7 @@ def recalibrate_from_records(
     test_fraction: float = 0.30,
     seed: int = 1337,
     cache=None,
+    source_records: list[GroundTruthRecord] | None = None,
 ) -> dict:
     """Re-run the ground-truth loop over an org's records and REFRESH the served
     calibration bundle on disk. Pure orchestration around ``run_loop`` — no new
@@ -939,12 +948,14 @@ def recalibrate_from_records(
         and he.n_real >= MIN_RESIDUALS
         and bool(loop.residual_model.validated_processes)
     )
-    inputs = []
-    for record in real:
-        content = record.to_dict()
-        content.pop("part_path", None)
-        encoded = json.dumps(content, sort_keys=True, default=str, allow_nan=False, separators=(",", ":"))
-        inputs.append(hashlib.sha256(encoded.encode()).hexdigest())
+    # Bind the input in its original units, before materializing a normalized mesh.
+    originals = real if source_records is None else source_records
+    if source_records is not None and any(
+        replace(source, part_path=job.part_path, source_units=job.source_units) != job
+        for source, job in zip(originals, real, strict=True)
+    ):
+        raise ValueError("The source records differ from the costed jobs.")
+    inputs = [_input_digest(r) for r in originals]
     bundle = cstore.CalibrationBundle(
         input_digests=sorted(inputs),
         org_id=org_id,
@@ -952,13 +963,14 @@ def recalibrate_from_records(
         residuals=he.residuals,
         from_real=bool(validated),
         n_records=loop.n_records,
+        n_costable=costable,
         n_real=he.n_real,
         n_standin=he.n_standin,
         heldout_metrics_real=he.metrics_real,
         claim=he.claim,
         fitted_on=loop.calibration.fitted_on,
     )
-    path = cstore.save_bundle(bundle, store_dir=store_dir)
+    cstore.save_bundle(bundle, store_dir=store_dir)
     return {
         "org_id": org_id,
         "n_records": loop.n_records,
@@ -980,7 +992,7 @@ def recalibrate_from_records(
         "claim": he.claim,
         "calibration": loop.calibration.to_dict(),
         "heldout_metrics_real": he.metrics_real,
-        "saved_path": path,
+        "artifact_sha256": bundle.artifact_sha256,
     }
 
 
@@ -1050,6 +1062,7 @@ async def recalibrate_org(
             lambda: recalibrate_from_records(
                 org_id,
                 resolved_records,
+                source_records=records,
                 parts_dir=temp_root,
                 store_dir=store_dir,
             ),
@@ -1058,24 +1071,40 @@ async def recalibrate_org(
 
 
 # ── serve (item 2/3) ─────────────────────────────────────────────────────────
+async def inspect_calibration(session: AsyncSession, org_id: str):
+    """Compare a single immutable read with the current authorized job records."""
+    try:
+        bundle = await asyncio.to_thread(cstore.load_bundle, org_id)
+        if bundle is None:
+            return None, "absent"
+        if not bundle.traceable(org_id):
+            return None, "untraceable"
+        jobs = await load_org_ground_truth(session, org_id)
+        current = Counter(_input_digest(r) for r in jobs)
+        if Counter(bundle.input_digests) - current:
+            return None, "source_changed"
+        return bundle, "traceable"
+    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, AttributeError):
+        return None, "unreadable"
+
+
+async def current_calibration(session: AsyncSession, org_id: str):
+    """Bind interactive and batch costing to a bundle whose sources still match."""
+    bundle, _ = await inspect_calibration(session, org_id)
+    return _served(bundle, org_id)
+
+
 def load_served_calibration(org_id: str, store_dir: Optional[str] = None):
-    """Load the org's persisted served CI binding: ``(ResidualModel, Calibration)``.
-
-    Called at ``/validate/cost`` time. Pure local disk read — no DB, no network.
-    ``(None, None)`` => never calibrated => the caller leaves both unset => the CI
-    is the assumption band (byte-identical to pre-W5 behaviour).
-
-    Honesty seam / coherence rail — the ``Calibration`` is returned ONLY when the
-    bundle carries REAL held-out residuals (``from_real``). The served point is
-    corrected by ``calibration.factor_for(process)`` BEFORE it enters
-    ``confidence_interval`` — mirroring how ``run_loop`` measures residuals on the
-    CORRECTED prediction (``corrected = baseline × factor``; ``groundtruth.py``
-    ``_residuals``). Without real ground truth the calibration stays ``None`` so
-    the point is UNCORRECTED and the band is byte-identical to today's assumption
-    band / stand-in spread — a stand-in bundle cannot move the served number.
-    """
+    """Offline bundle check only. Live estimates must also check the current job records."""
     try:
         bundle = cstore.load_bundle(org_id, store_dir=store_dir)
+    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, AttributeError):
+        return None, None
+    return _served(bundle, org_id)
+
+
+def _served(bundle: cstore.CalibrationBundle | None, org_id: str):
+    try:
         if bundle is None or bundle.org_id != org_id:
             return None, None
         if bundle.from_real and not bundle.traceable(org_id):
@@ -1106,7 +1135,7 @@ def load_served_calibration(org_id: str, store_dir: Optional[str] = None):
 def load_served_residual_model(org_id: str, store_dir: Optional[str] = None):
     """Back-compat shim: the served ``ResidualModel`` alone (None if uncalibrated).
 
-    Prefer ``load_served_calibration`` at the served path — it also returns the
+    Use ``current_calibration`` at the served path. It also returns the
     Calibration needed to correct the point so the MEASURED band stays coherent
     with its centre.
     """

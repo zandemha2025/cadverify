@@ -79,7 +79,8 @@ export type Impact = {
   promotion_blockers: string[];
   legacy: {
     fingerprint: string;
-    bundle: { status: string };
+    bundle: { status: string; costable_jobs?: number; held_out?: number };
+    shop_adjustment?: { status: "active" | "held" | "absent" };
     sources: Record<string, number>;
     decisions: Array<{
       id: string;

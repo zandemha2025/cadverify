@@ -233,6 +233,7 @@ export type CalibrationEntry = {
   id: string;
   status: "applied" | "undone";
   in_effect: boolean;
+  held?: boolean;
   factors: Record<string, { hours: number | null; cost: number | null; hours_parts?: number; cost_parts?: number; hours_before_pct?: number | null; hours_after_pct?: number | null; cost_before_pct?: number | null; cost_after_pct?: number | null }>;
   basis: { parts?: number; applied_processes?: string[] };
   applied_at: string | null;

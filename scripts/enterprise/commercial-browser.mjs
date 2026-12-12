@@ -76,6 +76,13 @@ await checkWorkspace(async (workspace) => {
       /excluded records\s*4\b/i.test(legacy) &&
       legacy.includes("This check cannot establish supplier accuracy."),
   );
+  await p.getByText(/eight jobs with estimates and three held-out/).waitFor();
+  const declined = p.waitForResponse(
+    (r) => r.url().includes("/ground-truth/recalibrate") && r.request().method() === "POST",
+  );
+  await p.getByRole("button", { name: "Recalibrate", exact: true }).click();
+  rec("An underpowered rebuild is refused from the visible button", (await declined).status() === 422);
+  await p.getByText("Recalibration refused. Found 1 of 8", { exact: false }).first().waitFor();
   await view(p, "legacy-calibration", true);
   const fx = JSON.parse(
     execFileSync(process.env.PYTHON || "python3", ["../scripts/enterprise/commercial_fixture.py"], {
@@ -109,6 +116,21 @@ await checkWorkspace(async (workspace) => {
   rec("A historical CSV is available before quarantine", (await req(p, target + "/export.csv")).status === 200);
   await p.goto("/app/decisions/evidence?tab=impact");
   await p.getByRole("heading", { name: "Quarantine historical results" }).waitFor();
+  await p.getByText("Shop adjustment on hold.", { exact: false }).first().waitFor();
+  const held = await req(p, "supplier-evidence/impact");
+  rec("An older shop adjustment is held", held.data?.promotion_blockers.includes("unverified_shop_adjustment"));
+  await p.getByRole("link", { name: "Actual costs", exact: true }).first().click();
+  await p.getByText("Shop adjustment on hold.", { exact: true }).waitFor();
+  await noClip(p, 320);
+  await p.getByText("Shop adjustment on hold.", { exact: true }).scrollIntoViewIfNeeded();
+  await view(p, "held-adjustment");
+  await p.getByRole("button", { name: "Undo held adjustment" }).click();
+  const undone = await clickFor(p, "Undo it", "/actuals/calibration/undo");
+  rec("Undo retires the held adjustment", undone.in_effect === null && undone.history[0].status === "undone");
+  await noClip(p, 1280);
+  await p.goto("/app/decisions/evidence?tab=impact");
+  await p.getByRole("heading", { name: "Quarantine historical results" }).waitFor();
+  rec("The hold clears after a fresh read", !(await p.getByText("Shop adjustment on hold.", { exact: false }).count()));
   await by(p, "Reason for quarantine").fill("Unverified synthetic source");
   await p.getByRole("checkbox", { name: /reviewed the affected/ }).check();
   const stopped = await clickFor(p, "Quarantine affected results", "/impact/quarantine");
@@ -116,7 +138,9 @@ await checkWorkspace(async (workspace) => {
     "Exactly the unknown lineage is quarantined",
     JSON.stringify(stopped.stale) === JSON.stringify([fx.historical]),
   );
-  await view(p, "quarantined");
+  await p.getByText("1 decision marked stale.", { exact: true }).waitFor();
+  await p.getByRole("heading", { name: "Prior cost decisions" }).waitFor();
+  await view(p, "quarantined", true);
   for (const file of ["export.csv", "export.json", "pdf"])
     rec("Held record cannot export " + file, (await req(p, target + "/" + file)).status === 409);
   rec(

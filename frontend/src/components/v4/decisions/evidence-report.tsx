@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import { R } from "../routes";
 import { Badge, Empty, Field, Problem, Save, Waiting } from "./components";
 import { useOperation, useRead } from "./data";
 import { stamp, titleCase } from "./domain";
@@ -318,7 +319,7 @@ export function Lineage() {
           reason,
         }),
       (r) => {
-        feedback(String(r.stale.length) + " decisions marked stale.");
+        feedback(r.stale.length === 1 ? "1 decision marked stale." : r.stale.length + " decisions marked stale.");
         data.retry();
       },
     );
@@ -341,10 +342,28 @@ export function Lineage() {
             decisions: legacy.decisions.length,
             unresolved: unknown.length,
             quarantined: legacy.decisions.filter((r) => r.quarantined).length,
-            calibration: legacy.bundle.status,
+            job_cost_study: legacy.bundle.status,
+            shop_adjustment: legacy.shop_adjustment?.status ?? "Unknown",
+            ...(legacy.bundle.costable_jobs != null && {
+              jobs_with_estimates: legacy.bundle.costable_jobs,
+              held_out_jobs: legacy.bundle.held_out,
+            }),
             blockers: result.promotion_blockers,
           }}
         />
+        {legacy.shop_adjustment?.status === "held" && (
+          <p className="desk-warning" role="status">
+            Shop adjustment on hold. Check the jobs and undo or replace the adjustment in{" "}
+            <Link href={R.actuals}>Actual costs</Link>. New estimates exclude it.
+          </p>
+        )}
+        <p className={result.promotion_blockers.includes("unverified_calibration") ? "desk-warning" : "desk-note"}>
+          {result.promotion_blockers.includes("unverified_calibration") &&
+            "The saved job study cannot be verified. New estimates exclude its measured ranges. "}
+          To rebuild ranges, review the source jobs in <Link href="/verify">Verify</Link>, open Calibration &amp;
+          truth and choose Recalibrate. This needs eight jobs with estimates and marks prior decisions stale.
+          Shop adjustments are separate.
+        </p>
         <h3>Historical records by source</h3>
         <Facts values={legacy.sources} />
         <SourceData label="Inspect all affected decision IDs, versions and hashes" value={legacy} />

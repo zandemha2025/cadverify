@@ -328,6 +328,50 @@ async def test_ingest_persist_recalibrate_serve_and_cross_tenant(tmp_path, monke
             assert _true_cost(1) * 0.5 <= centre <= _true_cost(1) * 1.6, (
                 "served centre off true-cost scale", centre)
 
+            # Reload, historical schema, repair and job corrections at the live costing boundary.
+            from pathlib import Path
+            import hashlib
+            import json
+            from src.costing import calibration_store
+
+            async def band():
+                response = await ac.post("/api/v1/validate/cost", data={"qty": "100"},
+                    files={"file": ("cube.stl", _cube_bytes(1), "application/octet-stream")})
+                assert response.status_code == 200
+                return _confidence_of(response.json(), _PROC)["confidence"]["method"]
+
+            active = Path(calibration_store.bundle_path(org_a))
+            previous = json.loads(active.read_bytes())
+            previous["schema_version"] = 2
+            previous.pop("n_costable", None)
+            previous.pop("artifact_sha256")
+            previous["artifact_sha256"] = hashlib.sha256(json.dumps(
+                previous, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            active.write_text(json.dumps(previous))
+            assert await band() == "assumption-band"
+            repaired = await ac.post("/api/v1/ground-truth/recalibrate")
+            assert repaired.status_code == 200 and "saved_path" not in repaired.json()
+            restored = json.loads(active.read_bytes())
+            assert restored["schema_version"] == 3 and restored["n_costable"] == _N_PARTS
+            assert restored["artifact_sha256"] == repaired.json()["artifact_sha256"]
+            assert await band() == "measured-residual"
+
+            changed = await ac.post("/api/v1/ground-truth", json={
+                "part_id": part_files[0][0], "process": _PROC, "quantity": 100,
+                "actual_unit_cost_usd": 75.0, "stand_in": False, "source": "Updated source"})
+            assert changed.status_code == 200
+            assert await band() == "assumption-band"
+            assert (await ac.post("/api/v1/ground-truth/recalibrate")).status_code == 200
+            assert await band() == "measured-residual"
+            retained = active.read_bytes()
+            async with eng.get_session_factory()() as s:
+                await s.execute(text("UPDATE ground_truth_records SET stand_in=true WHERE org_id=:org"),
+                                {"org": org_a})
+                await s.commit()
+            assert await band() == "assumption-band"
+            assert (await ac.post("/api/v1/ground-truth/recalibrate")).status_code == 422
+            assert active.read_bytes() == retained
+
             # ============ cross-tenant: A's calibration NEVER leaks into B ========
             _act_as(app, b1)
             files = {"file": ("cube.stl", _cube_bytes(2), "application/octet-stream")}

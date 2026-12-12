@@ -49,7 +49,8 @@ async def test_costable_source_units_are_separate_and_legacy_is_rebuilt(tmp_path
                                 actual_unit_cost_usd=4.2, evidence_sha256=digest,
                                 source_units=units) for units in ("mm", "inch")]
 
-    def inspect_materialized(_org, actual, *, parts_dir, store_dir):
+    def inspect_materialized(_org, actual, *, parts_dir, store_dir, source_records):
+        assert [r.source_units for r in source_records] == ['mm', 'inch']
         assert all(record.source_units == "mm" for record in actual)
         assert actual[0].part_path != actual[1].part_path
         dimensions = [trimesh.load(Path(parts_dir) / record.part_path).extents[0] for record in actual]

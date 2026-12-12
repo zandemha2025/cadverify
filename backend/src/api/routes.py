@@ -2014,7 +2014,7 @@ async def _cost_decision(
     rate_card = None  # the org's published card in effect, {"payload", "version"}
     if user is not None and session is not None:
         from src.auth.org_context import resolve_org
-        from src.services.groundtruth_service import load_served_calibration
+        from src.services.groundtruth_service import current_calibration
 
         cal_org_id = org_id if org_id is not None else await resolve_org(session, user.user_id)
         # resolve_org's contract is Optional[str]; guard on the concrete type so
@@ -2076,7 +2076,7 @@ async def _cost_decision(
                     "without the machine lens", cal_org_id, exc_info=True,
                 )
 
-            residual_model, calibration = load_served_calibration(cal_org_id)
+            residual_model, calibration = await current_calibration(session, cal_org_id)
             if residual_model is not None:
                 options.residual_model = residual_model
             # Correct the served point by the per-process calibration factor so

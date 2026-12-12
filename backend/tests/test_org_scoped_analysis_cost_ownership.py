@@ -304,7 +304,7 @@ async def test_cost_batch_keeps_enqueued_org_after_user_switch():
         ),
         patch("src.services.batch_service.read_batch_blob", return_value=b"mesh"),
         patch(
-            "src.services.groundtruth_service.load_served_calibration",
+            "src.services.groundtruth_service.current_calibration",
             return_value=(None, None),
         ) as load_calibration,
         patch("src.costing.report_to_dict", return_value={"decision": {}}),
@@ -321,7 +321,7 @@ async def test_cost_batch_keeps_enqueued_org_after_user_switch():
     ):
         await _run_cost_item(session, batch, item)
 
-    load_calibration.assert_called_once_with(ORG_AT_ENQUEUE)
+    load_calibration.assert_awaited_once_with(session, ORG_AT_ENQUEUE)
     assert persist.await_args.kwargs["org_id"] == ORG_AT_ENQUEUE
     assert item.cost_decision_id == saved.id
     resolve_org.assert_not_awaited()

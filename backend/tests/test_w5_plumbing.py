@@ -57,8 +57,8 @@ def _real_bundle(org_id: str, process: str = "sls") -> cstore.CalibrationBundle:
     ]
     return cstore.CalibrationBundle(
         org_id=org_id, calibration=cal, residuals=residuals, from_real=True,
-        input_digests=[f"{i:064x}" for i in range(5)],
-        n_records=5, n_real=5, n_standin=0, claim="VALIDATED within +/-12%",
+        input_digests=[f"{i:064x}" for i in range(11)],
+        n_records=11, n_costable=11, n_real=5, n_standin=0, claim="VALIDATED within +/-12%",
     )
 
 
@@ -242,6 +242,7 @@ def test_standin_bundle_serves_no_calibration_and_never_validates(tmp_path):
 
 def test_legacy_global_correction_residuals_stay_coherent_after_reload(tmp_path):
     bundle = _real_bundle("ORG_LEGACY")
+    bundle.n_real = 3
     bundle.calibration = Calibration(
         process_factors={"sls": 2.0}, global_factor=2.0, n_by_process={"sls": 5})
     bundle.residuals = [

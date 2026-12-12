@@ -9,6 +9,7 @@ Follow the [local setup](../../.cursor/skills/verify-scalecad/SKILL.md). From th
 ```sh
 (cd backend && PYTHONPATH=. "$PYTHON" -m pytest -q \
   tests/test_supplier_evidence_pg.py tests/test_buyer_comparison_pg.py \
+  tests/test_groundtruth_api.py tests/test_actuals_api.py \
   tests/test_supplier_integrity_pg.py tests/test_confidence_sources.py \
   tests/test_outbound_copies.py tests/test_outbound_copies_pg.py \
   tests/test_supplier_access_lifecycle_pg.py tests/test_supplier_links_pg.py \
@@ -31,6 +32,8 @@ done
 ```
 
 In `evidence`, try a dated CAD-to-USD conversion outside its period. The preview must stay closed. Supply an end date covering the source, then check the reviewer's conversion source and price per accepted unit. Withdraw permission after review. The study must hide its factor and input prices through reload and rollback. [Receipt checks](../../backend/tests/test_supplier_integrity_pg.py) also reserve evaluation files across renamed references. [Job checks](../../backend/tests/test_confidence_sources.py) exercise missing geometry, excluded operations and an unusable residual that previously collapsed a stated ±35% range to zero.
+
+In `commercial`, request a rebuild with one job. Expect a refusal showing the shortfall. Follow the held adjustment from **Prior decisions** to **Actual costs**. Undo it and reopen **Prior decisions**. Check that the hold cleared before quarantining the older price. The [job recalibration test](../../backend/tests/test_groundtruth_api.py) reads a correctly hashed schema-2 file and verifies fallback, repair, correction, recheck, withdrawal and refusal through HTTP. The [shop test](../../backend/tests/test_actuals_api.py) amends an original job and checks new estimates, history, the report and undo. See the [recovery steps](calculation-coverage.md#recover-a-held-adjustment).
 
 ## Acceptance and remaining decisions
 

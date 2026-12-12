@@ -14,8 +14,8 @@ engine serializes it, in the live check and in batch / catalog runs:
   part moves by the machine line's change);
 * a "Your actuals" line carries the cost factor's change, so the lines still add
   up to the cost per part;
-* the range moves with the cost per part, and the decision's per-quantity costs
-  for that method move with it;
+* assumption ranges move with the cost. A measured range reverts to the
+  declared uncertainty because the study did not test the additional change,
 * the engine's own numbers are kept on the estimate (``calibration.before``), so
   accuracy is always measured against them and never against the calibration
   fitted on the same actuals.
@@ -26,6 +26,8 @@ Org-scoped: the overlay only ever reads the caller org's calibration.
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import logging
 from datetime import datetime, timezone
 from typing import Iterable, Optional
@@ -33,21 +35,60 @@ from typing import Iterable, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.db.models import OrgCalibration
+from src.costing.confidence import confidence_interval
+from src.db.models import GroundTruthRecordRow, OrgCalibration
 
 logger = logging.getLogger("cadverify.calibration")
 
 CAL_DRIVER = "your_actuals_cost"
 
 
-async def active_calibration(session: AsyncSession, org_id: str) -> Optional[OrgCalibration]:
-    """The calibration in effect for the org: its newest applied one, else None."""
+async def _latest(session: AsyncSession, org_id: str) -> Optional[OrgCalibration]:
+    """Undo can retire the latest application even if its sources are on hold."""
     return (await session.execute(
         select(OrgCalibration)
         .where(OrgCalibration.org_id == org_id, OrgCalibration.status == "applied")
         .order_by(OrgCalibration.applied_at.desc(), OrgCalibration.id.desc())
         .limit(1)
     )).scalar_one_or_none()
+
+
+async def _source_hash(session: AsyncSession, org_id: str, ids: list[str], factors: dict) -> str | None:
+    from src.services.groundtruth_service import calibration_exclusion, row_to_public
+
+    if not ids:
+        return None
+    jobs = list(await session.scalars(select(GroundTruthRecordRow).where(
+        GroundTruthRecordRow.org_id == org_id, GroundTruthRecordRow.ulid.in_(ids)
+    ).order_by(GroundTruthRecordRow.ulid)))
+    if len(jobs) != len(ids) or any(
+        calibration_exclusion(job) not in (None, "hours_only") for job in jobs
+    ):
+        return None
+    payload = [org_id, factors, [row_to_public(job) for job in jobs]]
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+async def _current(session: AsyncSession, row: OrgCalibration) -> bool:
+    source = row.basis or {}
+    key = source.get("source_sha256")
+    ids = source.get("source_ids")
+    return bool(key and isinstance(ids, list) and
+                key == await _source_hash(session, row.org_id, ids, row.factors))
+
+
+async def active_calibration(session: AsyncSession, org_id: str) -> Optional[OrgCalibration]:
+    latest = await _latest(session, org_id)
+    return latest if latest and await _current(session, latest) else None
+
+
+async def shop_status(session: AsyncSession, org_id: str) -> dict:
+    row = await _latest(session, org_id)
+    if not row:
+        return {"status": "absent"}
+    return {"status": "active" if await _current(session, row) else "held", "id": row.ulid,
+            "applied_at": _iso(row.applied_at), "source_sha256": (row.basis or {}).get("source_sha256")}
 
 
 async def history(session: AsyncSession, org_id: str, limit: int = 20) -> list[OrgCalibration]:
@@ -77,13 +118,15 @@ async def public_history(session: AsyncSession, org_id: str) -> list[dict]:
     rows = await history(session, org_id)
     who = await _emails(session, {r.applied_by for r in rows} | {r.undone_by for r in rows})
     active = next((r for r in rows if r.status == "applied"), None)
+    held = active is not None and not await _current(session, active)
     return [
         {
             "id": r.ulid,
             "status": r.status,
-            "in_effect": active is not None and r.id == active.id,
-            "factors": r.factors or {},
-            "basis": r.basis or {},
+            "in_effect": active is r and not held,
+            "held": active is r and held,
+            "factors": {} if active is r and held else r.factors or {},
+            "basis": {k: v for k, v in (r.basis or {}).items() if k != "source_ids"},
             "applied_at": _iso(r.applied_at),
             "applied_by": who.get(r.applied_by),
             "undone_at": _iso(r.undone_at),
@@ -138,10 +181,20 @@ async def apply(session: AsyncSession, org_id: str, user_id: Optional[int],
     if not offered:
         raise ValueError("Nothing new to apply: the calibration in effect already has these changes.")
     factors.update(offered)
+    # Include every job that earns the organization-wide floor, also the
+    # sources of previous factors when retaining a method from an earlier fit.
+    ids = {r["id"] for r in rows if not r["test"] and r["kind"] != "bought" and (r["hours"] or r["cost"])}
+    if current and factors.keys() - offered.keys():
+        ids.update(current.basis["source_ids"])
+    source_ids = sorted(ids)
+    source_hash = await _source_hash(session, org_id, source_ids, factors)
+    if not source_hash:
+        raise ValueError("Review the source jobs before applying a calibration.")
     row = OrgCalibration(
         org_id=org_id,
         factors=factors,
-        basis={"parts": prop["parts"], "applied_processes": sorted(offered), "previous": current.ulid if current else None},
+        basis={"parts": prop["parts"], "applied_processes": sorted(offered),
+               "previous": current.ulid if current else None, "source_ids": source_ids, "source_sha256": source_hash},
         status="applied",
         applied_by=user_id,
         applied_at=datetime.now(timezone.utc),
@@ -166,7 +219,7 @@ def same_factors(a: Optional[dict], b: Optional[dict], tol: float = 5e-4) -> boo
 
 async def undo(session: AsyncSession, org_id: str, user_id: Optional[int]) -> Optional[OrgCalibration]:
     """Undo the calibration in effect; returns it (now undone), or None if none was applied."""
-    current = await active_calibration(session, org_id)
+    current = await _latest(session, org_id)
     if current is None:
         return None
     current.status = "undone"
@@ -200,6 +253,7 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
         return result
     out = copy.deepcopy(result)
     ratio_by: dict[tuple[str, object], float] = {}
+    revised_bands = {}
     for est in out.get("estimates") or []:
         f = factors.get(est.get("process"))
         if not f:
@@ -215,6 +269,10 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
         cycle = next((d for d in drivers if d.get("name") == "cycle_time"), None)
         machine = next((d for d in drivers if d.get("name") == "machine_cost"), None)
         conf = est.get("confidence") or {}
+        measured = conf.get("validated") or conf.get("method") == "measured-residual"
+        band = _num(est.get("est_error_band_pct"))
+        if measured and (band is None or band <= 0):
+            continue
         before = {
             "unit_cost_usd": unit0,
             "cycle_time_hr": _num((cycle or {}).get("value")),
@@ -261,7 +319,13 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
             continue
         est["unit_cost_usd"] = round(unit, 2)
         r = unit / unit0 if unit0 else 1.0
-        if conf:
+        if measured and band is not None:
+            # The original holdout did not test this second adjustment.
+            revised = confidence_interval(est["unit_cost_usd"], assumption_band_pct=band).to_dict()
+            revised["basis"] = f"Declared ±{band:g}% range. The shop adjustment has no held-out measurement."
+            est["confidence"] = revised
+            revised_bands[(est.get("process"), est.get("quantity"))] = revised
+        elif conf:
             for k in ("low_usd", "high_usd", "point_usd"):
                 if _num(conf.get(k)) is not None:
                     conf[k] = round(conf[k] * r, 2)
@@ -289,6 +353,9 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
                     for k in ("unit_cost_usd", "low_usd", "high_usd"):
                         if _num(s.get(k)) is not None:
                             s[k] = round(s[k] * r, 2)
+                    revised = revised_bands.get((s.get("process"), _int(q)))
+                    if revised:
+                        s.update(low_usd=revised["low_usd"], high_usd=revised["high_usd"])
         decision["calibration_note"] = (
             "Costs and machine time for calibrated methods include your calibration. "
             "The pick per quantity is the engine's, made before calibration."

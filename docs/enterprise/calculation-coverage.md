@@ -26,6 +26,13 @@ Use `POST /fits` with evidence IDs and a reason to inspect a private factor. The
 
 The separate in-house recalibration path requires at least eight eligible USD jobs with complete, positive estimates. The holdout for a process needs at least three usable measured errors. The reported 80% sample band rounds the nearest-rank observation outward. A cost interval for a new part instead uses nominal empirical quantiles. Missing, non-finite or inconsistent residuals retain the declared uncertainty. Neither result predicts coverage on a new supplier or establishes commercial accuracy.
 
+### Recover a held adjustment
+
+1. In **Decisions → Price evidence → Prior decisions**, inspect both the job study and shop adjustment. The job study uses a local file. The shop adjustment uses separate database records. Rebuilding one cannot authorize the other.
+2. An older or damaged study, a changed source, or loss of access to an input disables the measured range on the next interactive or batch calculation. Check original jobs and CAD permissions. In **Verify → Calibration & truth**, select **Recalibrate** after review. A successful rebuild replaces the file with schema 3, returns its digest, and marks earlier decisions stale. A refused rebuild leaves the file unchanged. Recheck earlier decisions independently.
+3. In **Your shop → Actual costs**, review any held shop adjustment. Missing evidence, a changed job or a lost source disables the adjustment. Remove it with **Undo held adjustment** or review and apply a new proposal. Undo checks the previous adjustment before using it. A shop adjustment cannot inherit measured coverage from a separate prediction.
+4. Inspect historical outputs and issued copies separately. A live input check covers the jobs visible to the costing request. It cannot certify the truth of source entries, detect changes to external files without a new digest, synchronize file stores across hosts or recall earlier copies.
+
 ## Reproduce locally
 
 Use a disposable database migrated to head. These tests cover process examples, removed operations, setup allocation, off-axis geometry, ambiguous material, signed-in replay, exclusion, withdrawal and rollback.
