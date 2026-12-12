@@ -94,6 +94,8 @@ async def load_batch(session, ctx, bid, *, write=False):
     batch = await session.get(ImportBatch, (ctx.org_id, bid))
     if not batch:
         raise missing()
+    if batch.source == "worksheet":
+        raise HTTPException(409, "Worksheets are read-only. Open the worksheet check from import history.")
     if write:
         await lock_key(session, "import-source", ctx.org_id, batch.source)
         await session.refresh(batch, with_for_update=True)
@@ -112,7 +114,7 @@ def freshness(batch):
 def describe(batch, latest, current=True, *, short=False):
     active = bool(latest and latest.batch_id == batch.id)
     report = batch.report
-    fresh = freshness(batch) and current
+    fresh = batch.source != "worksheet" and freshness(batch) and current
     gate = (
         batch.status == "ready"
         and report["publishable"]
