@@ -111,10 +111,7 @@ print(json.dumps([base64.b64encode(m.export(file_type="stl")).decode() for m in 
   await button(p, "Engineering").click();
   await button(p, "Check dimensions").waitFor();
   await view(p, "empty");
-  rec(
-    "Blank uncertainty cannot be submitted",
-    !(await field("uncertainty").evaluate((e) => e.form.checkValidity())),
-  );
+  rec("Blank uncertainty cannot be submitted", !(await field("uncertainty").evaluate((e) => e.form.checkValidity())));
   await field("limit").fill(rule.limit);
   await field("uncertainty").fill(rule.uncertainty);
   await field("reference").fill("Drawing B · 検査 · التصنيع · " + "Vorrichtungsgrenzwert".repeat(6));
@@ -130,11 +127,21 @@ print(json.dumps([base64.b64encode(m.export(file_type="stl")).decode() for m in 
     p.waitForResponse((r) => r.url().includes("/bodies/") && r.url().includes(".glb")),
     button(p, "Isolate body 2").click(),
   ]);
-  const verifiedMesh = await p.request.get(mesh.url());
-  rec(
-    "Isolated GLB in the browser",
-    mesh.status() === 200 && verifiedMesh.ok() && (await verifiedMesh.body()).subarray(0, 4).toString() === "glTF",
-  );
+  // Chromium can discard the renderer's binary response. Read the same URL
+  // using the document's session and verify the actual GLB header and length.
+  const validBody = await p.evaluate(async (url) => {
+    if (new URL(url).origin !== location.origin) return false;
+    const response = await fetch(url, { cache: "no-store" });
+    const bytes = await response.arrayBuffer();
+    if (!response.ok || bytes.byteLength < 20) return false;
+    const header = new DataView(bytes);
+    return (
+      header.getUint32(0, true) === 0x46546c67 &&
+      header.getUint32(4, true) === 2 &&
+      header.getUint32(8, true) === bytes.byteLength
+    );
+  }, mesh.url());
+  rec("Isolated GLB in the browser", mesh.status() === 200 && validBody);
   await p.locator(".desk-geometry[data-render=ready] canvas").waitFor();
   await button(p, "Show finding").click();
   const marker = p.locator(".desk-geometry .v4-pin:not(.hid)").first();
