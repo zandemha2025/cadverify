@@ -9,10 +9,24 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import Field, StrictInt, field_validator, model_serializer, model_validator
+from pydantic import (
+    Field,
+    StrictInt,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from src.costing.supplier_holdout import require_specific
-from src.services.supplier_inbox import Charges, Currency, Digest, Label, Money, StrictBody
+from src.services.supplier_inbox import (
+    Charges,
+    Currency,
+    Digest,
+    Label,
+    Money,
+    StrictBody,
+)
+from src.supplier_math import lot_amount, per_unit_usd, with_charges
 
 Count = Annotated[StrictInt, Field(ge=1, le=2_147_483_647)]
 Purpose = Literal["comparison", "planning", "training"]
@@ -181,19 +195,19 @@ class Receipt(StrictBody):
             raise ValueError("The source lot differs from the approved price basis. Review it separately.")
 
     def lot(self) -> Decimal:
-        return Decimal(self.amount) * self.quantity / (100 if self.unit == "per_100" else 1)
+        return lot_amount(self.amount, self.quantity, self.unit)
 
     def price(self) -> Decimal:
-        return self.lot() * self.rate() / (self.quantity_accepted or self.quantity)
+        return per_unit_usd(self.lot(), self.quantity_accepted or self.quantity, self.rate())
 
     def rate(self) -> Decimal:
         return Decimal(self.fx.usd_rate) if self.fx else Decimal(1)
 
     def all_in(self):
-        if not self.charges or self.charges.inspection is None:
+        total = with_charges(self.lot(), self.charges.model_dump() if self.charges else None)
+        if total is None:
             return None
-        charges = sum(map(Decimal, self.charges.model_dump().values()))
-        return (self.lot() + charges) * self.rate() / (self.quantity_accepted or self.quantity)
+        return per_unit_usd(total, self.quantity_accepted or self.quantity, self.rate())
 
 
 class Batch(StrictBody):

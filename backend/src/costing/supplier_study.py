@@ -3,18 +3,23 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
-import random
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal
-from statistics import median
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StringConstraints
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+)
 
 from src.costing import supplier_holdout as gate
 from src.costing.route_scope import process_family
+from src.supplier_math import Comparison, Forecast, score_parts
 
 Id = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.@-]{2,127}$")]
 Sha = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -136,24 +141,6 @@ def freeze(manifest: bytes) -> Frozen:
     return study
 
 
-def _statistics(errors):
-    if not errors:
-        return {"count": 0, "mape": None, "p90": None, "median_signed": None}
-    absolute = sorted(abs(e) for e in errors)
-    return {"count": len(errors), "mape": float(sum(absolute) / len(errors)),
-            "p90": float(absolute[math.ceil(len(errors) * 0.9) - 1]),
-            "median_signed": float(median(errors))}
-
-
-def _bootstrap(errors):
-    if not errors:
-        return None
-    rng = random.Random(7105)
-    values = [abs(float(e)) for e in errors]
-    means = sorted(sum(rng.choices(values, k=len(values))) / len(values) for _ in range(1000))
-    return [means[24], means[974]]
-
-
 def score(manifest: bytes, bids: bytes, frozen_sha256: str, release: str, now: datetime | None = None):
     study = freeze(manifest)
     register = Register.model_validate(_parse(bids))
@@ -189,70 +176,24 @@ def score(manifest: bytes, bids: bytes, frozen_sha256: str, release: str, now: d
             raise ValueError("Supply the positive recurring price or a decline.")
         else:
             grouped[bid.scope_sha256][bid.supplier_group] = Decimal(bid.unit_usd)
-    errors: dict[str, list[Decimal]] = defaultdict(list)
-    groups: dict[str, set[str]] = defaultdict(set)
-    sensitivity: dict[str, list[Decimal]] = defaultdict(list)
-    report = []
-    used = set()
-    planned, declined, missing, refused = Counter(), Counter(), Counter(), Counter()
+    comparisons = []
     for row in study.predictions:
-        f = family(row.scope.process)
         scope = scope_digest(row.scope)
-        offers = grouped[scope]
-        planned[f] += 1
-        refused[f] += declined_offers[scope]
-        if row.decline:
-            declined[f] += 1
-        elif not offers:
-            missing[f] += 1
-        if not offers or row.decline:
-            report.append({"family": f, "part": row.scope.part, "excluded": row.decline or "no_eligible_offer"})
-            continue
-        target = median(offers.values())
-        prediction = Decimal(str(row.unit_usd))
-        error = (prediction - target) / target
-        errors[f].append(error)
-        groups[f].update(offers)
-        used.update(offers)
-        report.append({"part": row.scope.part, "family": f, "offers": len(offers), "target": str(target),
-                       "min": str(min(offers.values())), "max": str(max(offers.values())), "error": float(error),
-                       "covered": Decimal(str(row.low_usd)) <= target <= Decimal(str(row.high_usd))})
-    if len(used) > 500:
-        raise ValueError("Limit the prespecified study to 500 independent supplier groups.")
-    for row in study.predictions:
-        if row.decline:
-            continue
-        offers = grouped[scope_digest(row.scope)]
-        for group in sorted(used):
-            other = [amount for name, amount in offers.items() if name != group]
-            if other:
-                remaining = median(other)
-                sensitivity[group].append((Decimal(str(row.unit_usd)) - remaining) / remaining)
-    signed = [x for values in errors.values() for x in values]
-    stats = _statistics(signed)
-    families = {
-        f: {**_statistics(errors[f]), "planned": planned[f],
-            "coverage": len(errors[f]) / planned[f] if planned[f] else None,
-            "declined_predictions": declined[f], "no_eligible_offer": missing[f],
-            "declined_offers": refused[f], "mape_bootstrap_95": _bootstrap(errors[f])}
-        for f in sorted(gate.REQUIRED_PROCESS_FAMILIES)
-    }
-    omissions = {
-        name: {**_statistics(sensitivity[name]), "lost_parts": len(signed) - len(sensitivity[name]),
-               "coverage": len(sensitivity[name]) / len(report)}
-        for name in sorted(used)
-    }
-    result = {"overall": stats, "by_family": families, "parts": report, "mape_bootstrap_95": _bootstrap(signed),
-              "interval_coverage": (sum(bool(p.get("covered")) for p in report) / len(signed)) if signed else None,
-              "coverage": len(signed) / len(report), "declined_offers": sum(bool(b.decline) for b in register.bids),
-              "omit_supplier": omissions}
+        forecast = row.decline or Forecast(
+            Decimal(str(row.unit_usd)), Decimal(str(row.low_usd)), Decimal(str(row.high_usd))
+        )
+        comparisons.append(Comparison(row.scope.part, family(row.scope.process), forecast,
+                                      grouped[scope], declined_offers[scope]))
+    result, group_counts = score_parts(comparisons, gate.REQUIRED_PROCESS_FAMILIES)
+    stats = result["overall"]
+    families = result["by_family"]
     payload = {"schema": gate.SCHEMA, "release_sha": release, "generated_at": register.reviewed_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                "expires_at": register.expires_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "approval_id": register.approval_id,
-               "reviewer_id": register.reviewer_id, "n_parts": len(signed), "n_suppliers": len(used),
+               "reviewer_id": register.reviewer_id, "n_parts": stats["count"], "n_suppliers": len(result["omit_supplier"]),
                "mean_abs_pct_error": stats["mape"], "p90_abs_pct_error": stats["p90"],
                "process_median_bias": {f: v["median_signed"] for f, v in families.items()},
                "process_part_counts": {f: v["count"] for f, v in families.items()},
-               "process_supplier_counts": {f: len(groups[f]) for f in families},
+               "process_supplier_counts": group_counts,
                "provenance_locked": register.provenance_locked, "license_reviewed": register.license_reviewed,
                "holdout_excluded_from_tuning": register.holdout_excluded_from_tuning,
                "corpus_sha256": frozen_sha256, "quotes_sha256": _sha(bids),

@@ -141,3 +141,41 @@ def test_no_global_supplier_count_larger_than_the_sum_of_covered_families():
     summary["approval_sha256"] = gate.approval_digest(summary)
     with pytest.raises(gate.SupplierHoldoutError):
         gate.validate_evidence(summary, expected_release_sha="a" * 40)
+
+
+def test_unanswered_offers_and_declines_never_fill_a_gap_with_zero():
+    manifest, register = fixture()
+    first, second, third = register["bids"][:3]
+    second.update(unit_usd=None, decline="unavailable")
+    register["bids"] = [first, second, third]
+    report, summary = study.score(gate.canonical(manifest), gate.canonical(register),
+                                  register["frozen_sha256"], manifest["release_sha"])
+    assert report["parts"][0]["target"] == "105"
+    assert report["parts"][0]["error"] == pytest.approx(5 / 105)
+    assert report["parts"][1]["excluded"] == "no_eligible_offer"
+    assert report["parts"][-1]["excluded"] == "unsupported"
+    assert report["declined_offers"] == 1 and report["coverage"] == 1 / 21
+    assert summary["n_suppliers"] == 2 and summary["n_parts"] == 1
+    assert summary["process_supplier_counts"] == {"cnc": 2, "additive": 0, "injection_molding": 0}
+    assert summary["results_sha256"] == sha(gate.canonical(report))
+    with pytest.raises(gate.SupplierHoldoutError):
+        gate.validate_evidence(summary, expected_release_sha=manifest["release_sha"])
+
+
+def test_exercises_cannot_supply_licensed_bids_or_a_commercial_summary():
+    manifest, register = fixture()
+    register["bids"][0]["source"] = "simulation"
+    with pytest.raises(ValueError):
+        study.score(gate.canonical(manifest), gate.canonical(register),
+                    register["frozen_sha256"], manifest["release_sha"])
+    register["bids"][0]["source"] = "licensed_offer"
+    for line in register["bids"]:
+        line.update(unit_usd=None, decline="unavailable")
+    report, summary = study.score(gate.canonical(manifest), gate.canonical(register),
+                                  register["frozen_sha256"], manifest["release_sha"])
+    assert report["overall"]["count"] == 0 and report["overall"]["mape"] is None
+    assert report["interval_coverage"] is None and report["coverage"] == 0
+    assert report["declined_offers"] == len(register["bids"])
+    assert summary["n_suppliers"] == 0 and summary["n_parts"] == 0
+    with pytest.raises(gate.SupplierHoldoutError):
+        gate.validate_evidence(summary, expected_release_sha=manifest["release_sha"])
