@@ -11,7 +11,7 @@ V1 changes (the 8 weaknesses):
   #3     per-lot minimum charge clamp (adds a line item only when it bites).
   #4     region split: three vectors (labor / material / tooling) per line item.
   #5     tooling cavity^exponent × complexity; per-shot machine ÷ n_cavities.
-  #8     setup: once per order on a machine, mould or die; once per plate when printing.
+  #8     Setup covers each fixture position once per order, or each plate when printing.
 
     line_items = {amortized_fixed (setup), material, machine, labor} (+ tooling, nre, ...)
     unit_cost  = Σ line_items   (+ min_charge_floor when the order floor bites)
@@ -838,15 +838,11 @@ def cost_breakdown(process, drivers, material, material_class, qty,
     # at the 100-off share, because it paid a setup every 100 parts). Printing
     # sets up each plate: setups follow the plates the order fills.
     per_plate = lot_raw == "build"
-    n_setups = max(1.0, qty / lot_size) if per_plate else 1.0
-    # Geometry-driven extra setups (undercuts a straight 3-axis tool cannot
-    # reach ⇒ flip setup). MEASURED trigger (the DFM layer found the faces);
-    # the setup count is the honest consequence. None (default) ⇒ unchanged.
-    setups_note = ""
-    if n_setups_override is not None and n_setups_override > n_setups:
-        n_setups = float(n_setups_override)
-        setups_note = (f" × {n_setups_override:.4g} setups (undercut faces need a flip or "
-                       f"side access — measured on this part's geometry)")
+    lots = max(1.0, qty / lot_size) if per_plate else 1.0
+    # A flip adds setup and first-article time, but the order still travels
+    # together for outside finishing. The measured feature informs an estimate.
+    n_setups = lots if per_plate else max(1.0, n_setups_override or 1.0)
+    setups_note = " (extra setup assumed for the measured undercut)" if n_setups > lots else ""
     learn_anchor = learning_first_lot(rates)
     learn_mult, learn_src = _learning_multiplier(family, qty, learn_anchor, rates)
     qm["learning"] = _learning_params(family, learn_anchor, rates)
@@ -1076,7 +1072,7 @@ def cost_breakdown(process, drivers, material, material_class, qty,
     if per_plate:
         qm["per_plate"].append({"lot_usd": _setup_once, "parts": lot_size})
     else:
-        qm["once_usd"] += _setup_once
+        qm["once_usd"] += _setup_once * n_setups
     drivers_out.append(Driver(
         name="setup_cost", value=round(setup_scaled, 4), unit="$",
         provenance=rates.prov_tag("labor_rate"),
@@ -1089,11 +1085,6 @@ def cost_breakdown(process, drivers, material, material_class, qty,
         error_band_pct=20.0,
     ))
 
-    # ── E-now #3+#4: extra make-now cost lines (CNC scoped) ──────────────
-    # These accumulate into the crossover fixed/variable split too.
-    extra_fixed = 0.0          # one-time costs (amortize over the whole order) → fixed
-    extra_variable = 0.0       # asymptotic per-unit (qty→∞) → variable
-
     # ---- E-now #3: CAM-programming NRE + FAI/inspection (qty-1 honesty) --
     # Today a qty-1 machined part is caught only by the min-charge floor. Real
     # shops charge a one-time CAM-programming/NRE plus first-article + in-process
@@ -1102,7 +1093,6 @@ def cost_breakdown(process, drivers, material, material_class, qty,
     nre_scaled = 0.0
     inspection_scaled = 0.0
     _tol_terms: list = []   # inspection and finishing terms: a declared tolerance scales them
-    fai_hr_order = 0.0   # first-article hours this order pays once (see the fixed split)
     if family == "subtractive" and os.getenv("CADVERIFY_CNC_NRE", "1") != "0":
         nre_hr = rates.pget(process, "nre_hr")
         fai_hr = rates.pget(process, "fai_hr")
@@ -1110,7 +1100,6 @@ def cost_breakdown(process, drivers, material, material_class, qty,
         if nre_hr > 0:
             nre_total = nre_hr * labor_rate * rl * mgn * burden      # one-time
             nre_scaled = nre_total / qty                              # amortized per unit
-            extra_fixed += nre_total
             qm["once_usd"] += nre_total
             drivers_out.append(Driver(
                 name="nre_cost", value=round(nre_scaled, 4), unit="$",
@@ -1121,16 +1110,14 @@ def cost_breakdown(process, drivers, material, material_class, qty,
                 error_band_pct=40.0,
             ))
         inspect_part = inspect_hr_part * learn_mult                   # in-process inspection is touch labor: it learns
-        fai_hr_order = fai_hr
         fai_per_unit = fai_hr * n_setups / qty                       # first article per setup
         insp_hr_per_unit = fai_per_unit + inspect_part
         if insp_hr_per_unit > 0:
             inspection_scaled = insp_hr_per_unit * labor_rate * rl * mgn * burden
-            _fai_once = fai_hr * labor_rate * rl * mgn * burden
-            _tol_terms.append(("plate" if per_plate else "once", _fai_once))
+            _fai_once = fai_hr * n_setups * labor_rate * rl * mgn * burden
+            _tol_terms.append(("once", _fai_once))
             _tol_terms.append(("learn" if qm["learning"] else "part",
                                inspect_hr_part * labor_rate * rl * mgn * burden))
-            extra_variable += ((fai_hr / lot_size if per_plate else 0.0) + inspect_part) * labor_rate * rl * mgn * burden
             drivers_out.append(Driver(
                 name="inspection_cost", value=round(inspection_scaled, 4), unit="$",
                 provenance=rates.prov_tag(f"fai_hr.{process.name}"),
@@ -1147,7 +1134,6 @@ def cost_breakdown(process, drivers, material, material_class, qty,
         perishable_frac = rates.g("perishable_frac")
         if perishable_frac > 0:
             consumables_scaled = machine_scaled * perishable_frac
-            extra_variable += consumables_scaled
             qm["per_part_usd"] += consumables_scaled
             drivers_out.append(Driver(
                 name="consumables_cost", value=round(consumables_scaled, 4), unit="$",
@@ -1163,7 +1149,6 @@ def cost_breakdown(process, drivers, material, material_class, qty,
         if wire_per_hr > 0:
             # commodity consumable: regional material scaling + margin, no overhead burden
             consumables_scaled = edm_cut_hr * wire_per_hr * rm * mgn
-            extra_variable += consumables_scaled
             qm["per_part_usd"] += consumables_scaled
             drivers_out.append(Driver(
                 name="consumables_cost", value=round(consumables_scaled, 4), unit="$",
@@ -1183,18 +1168,15 @@ def cost_breakdown(process, drivers, material, material_class, qty,
     fin_lot = rates.pget(process, "finish_lot_charge")
     fin_part = rates.pget(process, "finish_per_part")
     if (fin_lot > 0 or fin_part > 0) and os.getenv("CADVERIFY_OUTSOURCED_FINISHING", "1") != "0":
-        fin_lot_per_unit = fin_lot * n_setups / qty
+        fin_lot_per_unit = fin_lot * lots / qty
         finishing_per_unit = fin_lot_per_unit + fin_part
         finishing_scaled = finishing_per_unit * rl * mgn             # outsourced invoice: regional service + margin (no internal overhead burden)
         _tol_terms.append(("plate" if per_plate else "once", fin_lot * rl * mgn))
         _tol_terms.append(("part", fin_part * rl * mgn))
-        extra_variable += ((fin_lot / lot_size if per_plate else 0.0) + fin_part) * rl * mgn
-        if not per_plate:
-            extra_fixed += fin_lot * rl * mgn                         # one finishing lot for the order
         drivers_out.append(Driver(
             name="finishing_cost", value=round(finishing_scaled, 4), unit="$",
             provenance=rates.prov_tag(f"finish_per_part.{process.name}"),
-            source=(f"outsourced finishing: lot ${fin_lot:g} × {n_setups:.4g} ÷ {qty} + "
+            source=(f"outsourced finishing: lot ${fin_lot:g} × {lots:.4g} ÷ {qty} + "
                     f"${fin_part:g}/part = ${finishing_per_unit:.2f}/unit × region-labor ×{rl:g}{margin_note} "
                     f"(typical value, not confirmed by a shop)"),
             error_band_pct=40.0,
@@ -1205,7 +1187,6 @@ def cost_breakdown(process, drivers, material, material_class, qty,
     #   (LABOR, each an inspectable line + driver) — the costs polymer AM never pays.
     # binder-jet: debind + SINTER furnace batch (furnace machine-time, batch-amortized).
     # DED/WAAM: a coarse finish-machining allowance (near-net ALWAYS needs finishing).
-    # All feed extra_variable so the fixed/variable split and Σ line_items stay exact.
     metal_post_items: dict = {}     # powder-bed post-processing line items
     sinter_scaled = 0.0             # binder-jet debind+sinter furnace
     ded_finish_scaled = 0.0         # DED/WAAM finish-machining allowance
@@ -1223,7 +1204,6 @@ def cost_breakdown(process, drivers, material, material_class, qty,
             else:
                 qm["per_part_usd"] += comp_cost
             metal_post_items[line_key] = round(comp_cost, 4)
-            extra_variable += comp_cost
             drivers_out.append(Driver(
                 name=drv_name, value=round(comp_cost, 4), unit="$",
                 provenance=Provenance.DEFAULT,
@@ -1238,7 +1218,6 @@ def cost_breakdown(process, drivers, material, material_class, qty,
         sinter_per_part_hr = sinter_hr_build / n_sinter if n_sinter else sinter_hr_build
         sinter_cost = sinter_per_part_hr * sinter_rate
         sinter_scaled = sinter_cost * rl_machine * mgn * burden   # furnace = machine-like conversion
-        extra_variable += sinter_scaled
         qm["per_part_usd"] += sinter_scaled
         drivers_out.append(Driver(
             name="sinter_cost", value=round(sinter_scaled, 4), unit="$",
@@ -1273,8 +1252,6 @@ def cost_breakdown(process, drivers, material, material_class, qty,
         once = once_hr_all * labor_rate * rl * mgn * burden
         touch_part = (hand_hr + insp_hr_mill) * labor_rate * rl * mgn * burden
         ded_finish_scaled = per_part + once / qty + touch_part * learn_mult
-        extra_variable += per_part + touch_part * learn_mult
-        extra_fixed += once
         qm["per_part_usd"] += per_part
         qm["once_usd"] += once
         qm["learning_usd" if qm["learning"] else "per_part_usd"] += touch_part
@@ -1295,8 +1272,7 @@ def cost_breakdown(process, drivers, material, material_class, qty,
     # The caller DECLARED how tight this part is. Tighter tolerance means more
     # CNC finishing work + more inspection — the tolerance-SENSITIVE conversion
     # terms. Apply the DEFAULT multiplier to those terms ONLY: the finish-pass
-    # share of machine time + inspection + any outsourced finishing. Roughing,
-    # material and setup are NOT tolerance-driven and are deliberately excluded.
+    # share of machine time, setup, inspection and any outside finishing.
     # Non-machining families (additive/formative/fabrication) get NO honest
     # per-part cost surcharge in V0 — a molded/printed/sheet part's tolerance is
     # set by the tool/process, not by per-part finishing passes we can quantify —
@@ -1320,9 +1296,8 @@ def cost_breakdown(process, drivers, material, material_class, qty,
                     + setup_scaled)
         scrap_extra = material_scaled * 0.10 * (tol_cost_mult - 1.0) / 0.5
         tolerance_surcharge = tol_base * (tol_cost_mult - 1.0) + scrap_extra
-        extra_variable += tolerance_surcharge          # per-unit conversion cost
         qm["per_part_usd"] += finish_machine_scaled * (tol_cost_mult - 1.0) + scrap_extra
-        qm["once_usd"] += setup_hr * labor_rate * rl * mgn * burden * (tol_cost_mult - 1.0)
+        qm["once_usd"] += _setup_once * n_setups * (tol_cost_mult - 1.0)
         tol_prov = Provenance.MEASURED if tolerance_detail else Provenance.USER
         tol_who = (f"measured tolerance: {tolerance_detail} → class '{tolerance_class}'"
                    if tolerance_detail else f"declared tolerance '{tolerance_class}'")
@@ -1538,21 +1513,9 @@ def cost_breakdown(process, drivers, material, material_class, qty,
     if tol_band_add:
         band_basis += f", + {tol_band_add:g} points for the declared '{tolerance_class}' tolerance"
 
-    # ---- decision split (clean asymptotic fixed/var for crossover §6) ---
-    # E-now #3/#4: NRE is a one-time cost (→ fixed, like tooling); consumables,
-    # per-part inspection/finishing and the asymptotic per-lot inspection/finishing
-    # shares are per-unit (→ variable). extra_fixed/extra_variable were accumulated
-    # above. (The make-vs-buy crossover itself uses the exact numerical evaluator.)
-    # C11: fixed is what this order pays once (tooling, programming, and its
-    # first setup and first-article inspection, which every order needs),
-    # variable the rest per part at this quantity, so fixed ÷ qty + variable is
-    # exactly the unit price (it read $70 + $26.37 against $139.68 at qty 1:
-    # the setup and first article were left out of both).
-    first_setup_scaled = setup_hr * labor_rate * rl * mgn * burden
-    first_article_scaled = (fai_hr_order * labor_rate * rl * mgn * burden)
-    fixed_cost_usd = (tooling_cost * rt * mgn + extra_fixed
-                      + min(first_setup_scaled + first_article_scaled,
-                            max(0.0, unit_cost * qty - tooling_cost * rt * mgn - extra_fixed)))
+    # Keep the order split and the preview on the same basis. Every print
+    # order also pays for its first plate, even when it fills only part of it.
+    fixed_cost_usd = min(qm["once_usd"] + (_setup_once if per_plate else 0.0), unit_cost * qty)
     variable_cost_usd = unit_cost - fixed_cost_usd / qty
 
     # ---- DFM verdict pass-through ---------------------------------------
