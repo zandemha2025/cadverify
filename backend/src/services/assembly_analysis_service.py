@@ -25,21 +25,17 @@ analysis, TRUE BLUE — every number comes from the SAME engine ``/validate`` an
 
   3. **Real clearance / interference (pure geometry).** For part pairs whose
      bounding boxes overlap we run a REAL mesh-level check on the world-positioned
-     ``.mesh`` objects: vertex containment (``trimesh.Trimesh.contains``, embree ray
-     casting) for interpenetration + a ``scipy.cKDTree`` nearest-vertex gap for
-     surface contact. This flags GEOMETRIC overlap/contact — for fasteners (a bolt
-     through a hole, a nut on a thread) overlap is EXPECTED, not a defect. It is
-     labelled "geometric contact/interference" and is NEVER asserted to be a fault;
-     it is a real signal an engineer reads, not a verdict.
+     ``.mesh`` objects. A positive solid-intersection volume indicates overlap.
+     Otherwise measure the closest surface gap within the contact threshold.
+     This is a geometric signal. Overlap at a fastener can be intentional.
 
 Bounds (never unbounded, always honest when a bound bites):
   * per-part analysis is dispatched to a bounded thread pool AND capped at
     ``MAX_ASSEMBLY_ANALYZE_PARTS`` with a wall-clock DEADLINE derived from
     ``ANALYSIS_TIMEOUT_SEC``; parts past the cap/deadline are reported "not
     analyzed (N of M)", never silently dropped and never faked.
-  * interference is bbox-prefiltered and capped at ``MAX_INTERFERENCE_PAIRS``; the
-    ``closest_point`` surface query is deliberately NOT used (it is ~6 s/pair —
-    it would blow the budget); the fast containment + KD-tree signals are.
+  * interference uses bounding boxes, a pair limit, and the fit-check triangle
+    budget. Unmeasurable pairs are counted separately.
 
 Honesty boundaries (surfaced verbatim in the response ``boundaries`` block):
   * material_class is a DEFAULT ASSUMPTION — AP203/AP214 geometry carries no
@@ -114,10 +110,9 @@ _BOUNDARIES = {
         "A per-part material inference is a future labelled tier."
     ),
     "interference": (
-        "REAL GEOMETRY, NOT A VERDICT: overlap/contact is measured on the world-"
-        "positioned meshes (vertex containment + nearest-vertex gap). For fasteners "
-        "(bolt through a hole, nut on a thread) this overlap is EXPECTED and is NOT "
-        "asserted to be a fault — it is a signal an engineer reads."
+        "Intersection volume and surface gap come from the positioned meshes. "
+        "A threaded fastener can have EXPECTED overlap. Review the nominal geometry, "
+        "fit and tolerance before treating a signal as a defect."
     ),
     "service_world": (
         "NOT BUILT HERE (future SUGGESTION tier): inferring a part's service world "
@@ -612,44 +607,10 @@ def _bbox_overlap(a_min, a_max, b_min, b_max, tol: float) -> bool:
     return bool(np.all(a_max + tol >= b_min) and np.all(b_max + tol >= a_min))
 
 
-def _nearest_vertex_gap(mesh_a, mesh_b) -> Optional[float]:
-    """Nearest vertex-to-vertex distance between two meshes via a KD-tree — a fast
-    (ms), REAL proximity signal for surface contact. It is a vertex-set
-    approximation of surface distance (honest: not the exact point-to-triangle
-    closest distance, which at ~6 s/pair would blow the budget); at assembly-scale
-    tessellation density it reliably separates 'touching' from 'clears'."""
-    try:
-        from scipy.spatial import cKDTree  # pyright: ignore[reportAttributeAccessIssue]  # scipy's stubs omit its compiled cKDTree export
-
-        tree = cKDTree(np.asarray(mesh_b.vertices, dtype=float))
-        d, _ = tree.query(np.asarray(mesh_a.vertices, dtype=float), k=1)
-        return float(np.min(d))
-    except Exception:
-        return None
-
-
-def _contains_count(container, points) -> Optional[int]:
-    """How many of ``points`` fall INSIDE ``container`` (real interpenetration
-    signal via ``trimesh.contains`` — embree ray casting). None if the query is
-    unavailable for this mesh (degenerate/non-watertight)."""
-    try:
-        inside = container.contains(np.asarray(points, dtype=float))
-        return int(np.count_nonzero(inside))
-    except Exception:
-        return None
-
-
 def detect_interference(model, *, deadline: Optional[float] = None) -> dict:
-    """REAL pairwise geometric overlap/contact on the world-positioned meshes.
+    """Evaluate bounded candidate pairs. Never report unmeasured geometry as clear."""
+    from src.services.assembly_interference import PositionedSolid, measure_pair
 
-    bbox-overlap prefilter (cheap) -> for each surviving pair: vertex containment
-    (interpenetration) + nearest-vertex gap (contact). Bounded by
-    ``MAX_INTERFERENCE_PAIRS`` and the shared wall-clock ``deadline``; a bound that
-    bites is reported honestly (``pairs_capped`` / ``deadline_reached``), never a
-    silent truncation. Reports interpenetrating OR contacting pairs; a bbox-overlap
-    whose geometry actually clears is NOT reported (so parts that don't touch are
-    not flagged).
-    """
     parts = [p for p in model.parts if getattr(p, "mesh", None) is not None
              and len(getattr(p.mesh, "faces", [])) > 0]
     diag = float(getattr(model, "assembly_diag", 0.0) or 0.0)
@@ -675,44 +636,40 @@ def detect_interference(model, *, deadline: Optional[float] = None) -> dict:
 
     hits: list[dict] = []
     deadline_reached = False
-    checked = 0
+    checked = unresolved = 0
+    geometry = [PositionedSolid(p.mesh) for p in parts]
     for (i, j) in to_check:
         if deadline is not None and time.monotonic() > deadline:
             deadline_reached = True
             break
-        checked += 1
         A, B = parts[i], parts[j]
-        a_in_b = _contains_count(B.mesh, A.mesh.vertices)
-        b_in_a = _contains_count(A.mesh, B.mesh.vertices)
-        pen = (a_in_b or 0) + (b_in_a or 0)
-        gap = _nearest_vertex_gap(A.mesh, B.mesh)
-        if pen > 0:
-            kind = "interpenetration"
-        elif gap is not None and gap <= contact_tol:
-            kind = "contact"
-        else:
-            continue  # bbox overlapped but the geometry clears — not flagged
+        try:
+            volume, gap, inside = measure_pair(geometry[i], geometry[j], contact_tol)
+        except (ValueError, RuntimeError, ArithmeticError, MemoryError, ImportError):
+            unresolved += 1
+            continue
+        checked += 1
+        if not volume and gap > contact_tol:
+            continue
         hits.append({
             "part_a": {"id": A.id, "name": A.name, "tree_path": A.tree_path},
             "part_b": {"id": B.id, "name": B.name, "tree_path": B.tree_path},
-            "type": kind,
-            "penetration_vertices": int(pen),
-            "min_gap_mm": round(gap, 4) if gap is not None else None,
+            "type": "interpenetration" if volume else "contact",
+            "penetration_vertices": inside,
+            "overlap_volume_mm3": volume,
+            "min_gap_mm": gap,
             "note": (
-                "Geometric contact/interference detected on the positioned meshes. "
-                "For fasteners (bolt through a hole, nut on a thread) this overlap is "
-                "EXPECTED, not a defect — this is a signal, not a fault verdict."
+                "This is a mesh measurement, not a fault verdict. A threaded joint can have "
+                "EXPECTED overlap. Check the drawing, fit and tolerances."
             ),
         })
     return {
-        "method": (
-            "bbox-overlap prefilter -> vertex containment (trimesh.contains, embree) "
-            "+ nearest-vertex KD-tree gap on world-positioned meshes"
-        ),
+        "method": "Boolean intersection and minimum surface gap on positioned meshes",
         "contact_tolerance_mm": round(contact_tol, 4),
         "meshed_parts": n,
         "candidate_pairs": len(prefilter),
         "pairs_checked": checked,
+        "pairs_unresolved": unresolved,
         "pairs_capped": pairs_capped,
         "pairs_cap": pair_cap,
         "deadline_reached": deadline_reached,
