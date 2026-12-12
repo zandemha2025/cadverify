@@ -15,6 +15,7 @@ import { gapText, readVerification } from "../../../lib/verify/verification.ts";
 import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
+import { missingOperations } from "./operation-coverage.ts";
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
 
@@ -246,7 +247,7 @@ function primaryFinding(issues: Issue[]): Finding | null {
 function cheapestByQty(estimates: CostEstimate[], process: string): Map<number, CostEstimate> {
   const out = new Map<number, CostEstimate>();
   for (const e of estimates) {
-    if (e.process !== process || e.environment_excluded || e.spec_excluded) continue;
+    if (e.process !== process || e.environment_excluded || e.spec_excluded || missingOperations(e).length) continue;
     const prev = out.get(e.quantity);
     if (!prev || e.unit_cost_usd < prev.unit_cost_usd) out.set(e.quantity, e);
   }
@@ -288,7 +289,10 @@ export function buildMethods(input: PartInputs): Method[] {
     const bySpecs = excluded && all.every((e) => e.spec_excluded && !e.environment_excluded);
     // The engine withheld every price for this process (a 20 mm block is under wire-arc printing's
     // size floor, or no setup fits the work area): ruled out in its words, not "Can make" with no price.
-    const withheld = !excluded && all.length === 0 ? feas?.cost_exclusion_reason ?? null : null;
+    const missing = !excluded && !prices.size ? [...new Set(all.flatMap(missingOperations))] : [];
+    const withheld = missing.length
+      ? "No finished price. Check " + missing.map(opWord).join(", ") + "."
+      : !excluded && all.length === 0 ? feas?.cost_exclusion_reason ?? null : null;
     const fit = verification?.per_route?.[code] ?? null;
     const dfm = (ps?.verdict ?? (feas?.verdict as ProcessScore["verdict"] | undefined) ?? null) as Method["dfm"];
     const score = ps?.score ?? feas?.score ?? null;
@@ -643,6 +647,7 @@ export interface CostLine {
 /** The dollar drivers of one estimate, largest first, each with its own derivation. */
 // Secondary ops a machine fit names (the engine's op keys), in words.
 const OP_WORD: Record<string, string> = {
+  amortized_fixed: "setup", nre: "programming", operation_scope: "the list of required operations",
   stress_relief: "stress relief", sinter: "sintering", hip: "HIP", grinding: "grinding or polishing",
   bead_blast: "bead blasting", anodize_ii: "Type II anodizing", anodize_iii: "hard anodizing", passivate: "passivation",
   electropolish: "electropolishing", powder_coat: "powder coating", plating: "plating", solution_age: "solution treating and ageing",
@@ -651,7 +656,8 @@ const OP_WORD: Record<string, string> = {
 };
 
 export function opWord(op: string): string {
-  return OP_WORD[op] ?? op.replace(/_/g, " ");
+  const key = op.replace(/^spec_/, "");
+  return Object.hasOwn(OP_WORD, key) ? OP_WORD[key] : key.replace(/_/g, " ");
 }
 
 function driverLine(d: CostDriver, q: number, value: number): CostLine {

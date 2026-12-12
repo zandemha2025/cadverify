@@ -980,7 +980,23 @@ export interface CostLeadTime {
     | Record<string, never>;
 }
 
+export interface OperationScope {
+  output: "finished_part" | "near_net_blank";
+  required: string[];
+  included: string[];
+  grade: string;
+  tolerance_class: string;
+  machine_envelope: string;
+  rate_sha256: string;
+  sources: Record<string, string>;
+  setup?: { count: number; setup_hr: number; fai_hr: number | null; nre_hr: number | null };
+}
+
 export interface CostEstimate {
+  operation_scope?: OperationScope;
+  route_complete?: boolean;
+  missing_operations?: string[];
+  finish_machining_excluded?: { per_part_usd: number; once_usd: number; source: string };
   process: string;
   material: string;
   quantity: number;
