@@ -70,7 +70,7 @@ function figsOf(d: Accuracy) {
   const inside = s.hours.with_range + s.cost.with_range;
   return (
     <div className="val-figs">
-      <Fig k="Parts with actuals" v={String(s.parts)} sub={s.enough ? "a fair picture" : `${s.min_parts} or more for a fair picture`} tone={s.enough ? undefined : "warn"} />
+      <Fig k="Parts with actuals" v={String(s.parts)} sub={s.enough ? "latest estimates" : `${s.min_parts} needed for comparison`} tone={s.enough ? undefined : "warn"} />
       <Fig k="Machine hours" v={s.hours.n ? absPct(s.hours.median_abs_pct) : "—"} sub={s.hours.n ? `median error · worst ${pctWord(s.hours.worst_pct)}` : "no hours given"} />
       <Fig k="Cost per part" v={s.cost.n ? absPct(s.cost.median_abs_pct) : "—"} sub={s.cost.n ? `median error · worst ${pctWord(s.cost.worst_pct)}` : "no costs given"} />
       <Fig k="Inside ScaleCAD’s range" v={inside ? `${s.hours.inside + s.cost.inside} of ${inside}` : "—"} sub={inside ? `hours ${cov(s.hours)} · cost ${cov(s.cost)}` : "no ranges to check"} />
@@ -141,7 +141,7 @@ export function ActualsTable({ rows, limit = 40 }: { rows: Comparison[]; limit?:
                   {c.part_key ? <Link href={R.part(c.part_key)}>{c.file_name ?? "Part"}</Link> : <b>{c.file_name}</b>}
                   {c.part_number ? <span className="muted"> · {c.part_number}</span> : null}
                   <small>{contextLine(c)}</small>
-                  {c.kind === "bought" ? <small><b style={{ fontWeight: 600 }}>Paid a supplier</b> · compared with {c.compared_with ?? "ScaleCAD’s outside price"}</small> : c.compared_with ? <small>Made by you · compared with {c.compared_with}</small> : null}
+                  {c.kind === "bought" ? <small><b style={{ fontWeight: 600 }}>{c.source_type === "quote" ? "Supplier quote" : c.source_type === "invoice" ? "Supplier invoice" : "Supplier record"}</b>{c.compared_with && ` · compared with ${c.compared_with}`}</small> : c.compared_with ? <small>Made by you · compared with {c.compared_with}</small> : null}
                   {c.rates && !c.rates_excluded ? <small>{c.rates.text}</small> : null}
                   {c.note ? <small>{c.note}</small> : null}
                 </td>
@@ -160,7 +160,7 @@ export function ActualsTable({ rows, limit = 40 }: { rows: Comparison[]; limit?:
                   {c.test ? (
                     <span className="chip c-unk">
                       <i aria-hidden="true" />
-                      Test
+                      Excluded
                     </span>
                   ) : (
                     rangeChip(c)
@@ -206,7 +206,7 @@ export function AccuracyPanel({
     <Panel
       id="accuracy"
       title="Checked against your real numbers"
-      note={s && (s.parts || s.test) ? <span className="val-note">{s.parts ? `${partsWord(s.parts)}${s.test ? ` · ${s.test} test` : ""}` : `${s.test} test`}</span> : undefined}
+      note={s && (s.parts || s.test) ? <span className="val-note">{s.parts ? `${partsWord(s.parts)}${s.test ? ` · ${s.test} excluded` : ""}` : `${s.test} excluded`}</span> : undefined}
       actions={
         <span className="val-noprint" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {compact ? (
@@ -237,14 +237,14 @@ export function AccuracyPanel({
           </p>
           {boughtLine(s) ? (
             <p className="val-lead" aria-live="polite">
-              <b style={{ fontWeight: 600 }}>What you paid suppliers: </b>
+              <b style={{ fontWeight: 600 }}>Supplier comparisons · </b>
               {boughtLine(s)}
             </p>
           ) : null}
           {s.parts > 0 ? figsOf(data) : null}
           {s.parts > 0 ? <MethodTable d={data} /> : null}
           {!compact && data.rows.length ? <ActualsTable rows={data.rows} /> : null}
-          {s.parts === 0 && !s.bought?.actuals && !compact && onImport ? (
+          {s.parts === 0 && !s.bought?.actuals && !s.quoted?.actuals && !compact && onImport ? (
             <p className="val-more">
               <button className="btn sm ink" type="button" onClick={onImport}>
                 Import actuals

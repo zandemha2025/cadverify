@@ -471,7 +471,7 @@ export function ReportScreen({ run }: { run: string | null }) {
       <h2>Checked against your actuals</h2>
       <p className="rp">
         {a.parts && rep.accuracy_shown === false
-          ? `${a.parts} ${a.parts === 1 ? "part has" : "parts have"} actuals: not enough to say how accurate ScaleCAD is for you (${a.min_parts} or more give a fair picture), so no accuracy figure is given yet.`
+          ? `${a.parts} ${a.parts === 1 ? "part has" : "parts have"} actuals. Descriptive comparisons require ${a.min_parts} parts.`
           : summaryLine(a)}
       </p>
       {a.parts && rep.accuracy_shown !== false ? (

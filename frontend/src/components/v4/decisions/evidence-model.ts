@@ -74,7 +74,7 @@ export type Impact = {
     fingerprint: string;
     bundle: { status: string };
     sources: Record<string, number>;
-    decisions: Array<{ id: string; impact: string; stale: boolean; pdf_count: number | null }>;
+    decisions: Array<{ id: string; impact: string; stale: boolean; quarantined: boolean; pdf_count: number | null }>;
   };
 };
 export type Metric = {

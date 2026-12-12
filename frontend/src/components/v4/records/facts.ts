@@ -206,7 +206,12 @@ export function answerLine(r: CostReport | null | undefined, q: number | null): 
 
 export type RecordStatus = { label: string; tone: Tone };
 
-export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale">): RecordStatus {
+export function priceHeld(r: Pick<CostDecisionSummary, "stale_reason">): boolean {
+  return r.stale_reason === "unverified_calibration";
+}
+
+export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale" | "stale_reason">): RecordStatus {
+  if (priceHeld(r)) return { label: "Quarantined", tone: "warn" };
   if (r.is_stale) return { label: "Out of date", tone: "warn" };
   if (r.approval_status === "approved") return { label: "Approved", tone: "ok" };
   if (r.user_disposition) return { label: "Decided", tone: "ok" };
@@ -215,15 +220,16 @@ export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "use
 
 export type RecordFilter = "all" | "review" | "decided" | "stale";
 
-export function keepRecord(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale">, f: RecordFilter): boolean {
-  if (f === "review") return r.approval_status !== "approved";
+export function keepRecord(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale" | "stale_reason">, f: RecordFilter): boolean {
+  if (f === "review") return !!r.is_stale || priceHeld(r) || r.approval_status !== "approved";
   if (f === "decided") return !!r.user_disposition;
-  if (f === "stale") return r.is_stale === true;
+  if (f === "stale") return r.is_stale === true || priceHeld(r);
   return true;
 }
 
 /** A list row's two lines from the summary alone (the list endpoint carries no material or verdict). */
 export function summaryLines(r: CostDecisionSummary): { what: string; answer: string } {
+  if (priceHeld(r)) return { what: "Historical result only", answer: "Recheck this part before using the price." };
   const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
   const qText = qs.length ? (qs.length === 1 ? `priced at ${num(qs[0])}` : `priced at ${num(qs[0])} to ${num(qs[qs.length - 1])}`) : "no priced quantity";
   const basis = r.disposition_basis;

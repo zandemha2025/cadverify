@@ -6,7 +6,7 @@
  */
 import type { EstimateRow, GroundTruthIn } from "./shop-api";
 
-/** Real (non-stand-in) records an organization needs before recalibration runs. */
+/** Eligible job costs an organization needs before recalibration runs. */
 export const MIN_REAL_RECORDS = 8;
 /** Held-out real results a method needs for a measured range. */
 export const MIN_HELD_OUT = 3;
@@ -18,6 +18,9 @@ export type GtRecord = {
   /** Empty when the actual carries machine hours only. */
   actual_unit_cost_usd: number | null;
   stand_in: boolean;
+  calibration_eligible?: boolean;
+  calibration_exclusion?: string | null;
+  currency?: string;
   unverified_quote?: boolean;
   shop?: string | null;
   notes?: string | null;
@@ -39,7 +42,7 @@ export type GtRecord = {
 };
 
 export function countRecords(records: GtRecord[] | null): { real: number; standIn: number } {
-  const real = (records ?? []).filter((r) => !r.stand_in).length;
+  const real = (records ?? []).filter((r) => r.calibration_eligible === true).length;
   return { real, standIn: (records ?? []).length - real };
 }
 
@@ -100,7 +103,7 @@ export function methodRows(args: {
   args.machines.forEach((m) => add(m.process));
   args.records.forEach((r) => add(r.process));
   return procs.map((p) => {
-    const real = args.records.filter((r) => r.process === p && !r.stand_in).length;
+    const real = args.records.filter((r) => r.process === p && r.calibration_eligible === true).length;
     const savedParts = args.savedProcesses.filter((x) => x === p).length;
     let heldOut: number | null = null;
     let measured = false;

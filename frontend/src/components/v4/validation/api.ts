@@ -189,6 +189,7 @@ export type Comparison = {
   hour_lines?: HourLine[];
   /** made: what it cost you to make; bought: what you paid a supplier (compared with ScaleCAD's outside price). */
   kind?: "made" | "bought";
+  source_type?: string | null;
   /** What the actual was compared with, in words ("ScaleCAD's outside price for 3-axis milling at a job shop, at 500"). */
   compared_with?: string | null;
 };
@@ -223,7 +224,8 @@ export type Summary = {
   rates_priced?: number[];
   /** What the figures above summarize: your own job costs against ScaleCAD's estimate. */
   population?: string;
-  /** What you paid suppliers against ScaleCAD's outside price: never mixed into the figures above. */
+  quoted?: Summary['bought'];
+  supplier_validation?: false;
   bought?: { population: string; actuals: number; compared: number; not_compared: number; parts: number; enough: boolean; cost: Stats };
 };
 

@@ -1,0 +1,126 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { checkWorkspace } from "./workspace-browser.mjs";
+
+await checkWorkspace(async (workspace) => {
+  const { p, rec, view, by, req, noClip, clickFor } = workspace;
+  p.setDefaultTimeout(14000);
+  await p.goto("/app/shop/actuals");
+  const main = p.locator("main");
+  await p.getByText("Nothing logged yet.", { exact: false }).waitFor();
+  await view(p, "empty");
+  const job = async (kind, reference, cost, expected) => {
+    await by(p, "Part").fill("共同工場-" + reference + ".step");
+    await by(p, "Method").selectOption("cnc_3axis");
+    await by(p, "Quantity").fill("10");
+    await by(p, "Kind").selectOption(kind);
+    await by(p, "Source").fill(reference);
+    if (cost) await by(p, "Cost each (USD)").fill(cost);
+    else await by(p, "Machine hours per part").fill("0.75");
+    const r = await clickFor(p, "Save job", "/ground-truth");
+    rec(
+      "Stored " + reference,
+      r.source_type === kind && r.calibration_eligible === expected && r.source === reference,
+    );
+    await main.getByText("共同工場-" + reference + ".step", { exact: true }).waitFor();
+  };
+  await job("quote", "عرض-٠٥", "18.25", false);
+  await job("invoice", "INV-03", "18.25", false);
+  await job("actual", "Hours-only", "", false);
+  await job("actual", "In-house", "12.50", true);
+  const foreign = {
+    part_id: "Foreign.step",
+    process: "cnc_3axis",
+    quantity: 10,
+    actual_unit_cost_usd: 123,
+    source: "Foreign",
+    currency: "EUR",
+    material_class: "steel",
+    source_type: "actual",
+  };
+  const saved = await req(p, "ground-truth", "POST", foreign);
+  rec("Original currency stays excluded", saved.data?.calibration_exclusion === "unconverted_currency");
+  const post = await req(p, "ground-truth/recalibrate", "POST", {});
+  rec("Fewer than eight eligible rows cannot fit", post.status === 422 && post.data?.detail?.n_real === 1);
+  await p.reload();
+  await main.getByText("EUR 123").waitFor();
+  const text = (await main.innerText()).replace(/\s+/g, " ");
+  rec(
+    "Exactly one eligible cost and four excluded rows",
+    /Eligible costs 1\b/i.test(text) && /Excluded 4\b/i.test(text),
+  );
+  rec("No invented payment or calibration claim", !/fair picture|paid a supplier|\$123/i.test(text));
+  rec(
+    "Both offers retained with independent kinds",
+    /supplier quote/i.test(text) && /supplier invoice/i.test(text),
+  );
+  await view(p, "private-prices", true);
+  await noClip(p, 390);
+  await main.getByText("EUR 123").scrollIntoViewIfNeeded();
+  await view(p, "narrow");
+  await noClip(p, 320, "rtl");
+  await noClip(p, 1440);
+  const fx = JSON.parse(
+    execFileSync(process.env.PYTHON || "python3", ["../scripts/enterprise/commercial_fixture.py"], {
+      cwd: fileURLToPath(new URL("../../backend", import.meta.url)),
+      env: { ...process.env, PYTHONPATH: ".:" + (process.env.PYTHONPATH || "") },
+      input: workspace.acc.email,
+      encoding: "utf8",
+      timeout: 120000,
+    }),
+  );
+  rec(
+    "Packaged unsigned local client replayed the synthetic revision without demand",
+    fx.archive.length === 64 && fx.url === workspace.base + "/app/parts/records/" + fx.id,
+  );
+  const signed = req(p, "cost-decisions/" + fx.id);
+  const outside = await workspace.open(workspace.team.outside);
+  const denied = await req(outside, "cost-decisions/" + fx.id);
+  rec("The same handoff is unavailable in an unrelated workspace", denied.status === 404);
+  const savedDraft = await signed;
+  rec(
+    "Server kept the original revision bytes, label and quantities",
+    savedDraft.data?.mesh_hash === fx.cad &&
+      savedDraft.data.filename === fx.filename &&
+      JSON.stringify(savedDraft.data.quantities) === JSON.stringify(fx.quantities),
+  );
+  await p.goto(fx.url);
+  await p.getByRole("heading", { name: fx.filename, exact: true }).waitFor();
+  await p.getByText("Record " + fx.id, { exact: false }).waitFor();
+  await view(p, "reopened");
+  const target = "cost-decisions/" + fx.historical;
+  rec("A historical CSV is available before quarantine", (await req(p, target + "/export.csv")).status === 200);
+  await p.goto("/app/decisions/evidence?tab=impact");
+  await p.getByRole("heading", { name: "Quarantine historical results" }).waitFor();
+  await by(p, "Reason for quarantine").fill("Unverified synthetic source");
+  await p.getByRole("checkbox", { name: /reviewed the affected/ }).check();
+  const stopped = await clickFor(p, "Quarantine affected results", "/impact/quarantine");
+  rec(
+    "Exactly the unknown lineage is quarantined",
+    JSON.stringify(stopped.stale) === JSON.stringify([fx.historical]),
+  );
+  await view(p, "quarantined");
+  for (const file of ["export.csv", "export.json", "pdf"])
+    rec("Held record cannot export " + file, (await req(p, target + "/" + file)).status === 409);
+  rec(
+    "No current approval for a quarantined record",
+    (await req(p, target + "/approve", "POST", {})).status === 409,
+  );
+  await p.goto("/app/parts/records/" + fx.historical);
+  await p.getByRole("heading", { name: "Historical.step" }).waitFor();
+  const sheet = p.getByRole("complementary", { name: "The selected record" });
+  rec(
+    "Historic decision is readable, explicitly held and carries no sharing, approval or export action",
+    (await p.getByText("Price quarantined", { exact: true }).count()) > 0 &&
+      !(await sheet.getByRole("button", { name: /^(PDF|JSON|CSV of cost inputs|Approve|Share)$/ }).count()) &&
+      !(await sheet.getByRole("link", { name: /^(RFQ package|Compare)$/ }).count()),
+  );
+  rec(
+    "A held historical signoff is excluded from the current approved count",
+    /0 approved/i.test(await main.innerText()),
+  );
+  await view(p, "read-only");
+  await noClip(p, 390);
+  await sheet.getByText("Price quarantined").scrollIntoViewIfNeeded();
+  await view(p, "read-only-narrow");
+});

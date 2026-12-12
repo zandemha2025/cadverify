@@ -88,7 +88,7 @@ export function ActualsScreen() {
   }, [load]);
 
   const { real, standIn } = countRecords(records);
-  const matchedParts = new Set((records ?? []).filter((r) => !r.stand_in && r.evidence_sha256).map((r) => r.evidence_sha256)).size;
+  const matchedParts = new Set((records ?? []).filter((r) => r.calibration_eligible && r.evidence_sha256).map((r) => r.evidence_sha256)).size;
 
   const onTemplate = async () => {
     try {
@@ -125,16 +125,16 @@ export function ActualsScreen() {
         }
         meta={[
           <>
-            Parts with actuals <b className="num">{records ? matchedParts : "…"}</b>
+            Parts with eligible costs <b className="num">{records ? matchedParts : "…"}</b>
           </>,
           <>
-            Actuals <b className="num">{records ? real : "…"}</b>
+            Eligible costs <b className="num">{records ? real : "…"}</b>
           </>,
           <>
             Excluded <b className="num">{records ? standIn : "…"}</b>
           </>,
           <>
-            Fair picture <b>{MIN_REAL_RECORDS} parts</b>
+            Calibration minimum <b>{MIN_REAL_RECORDS} eligible rows</b>
           </>,
         ]}
         tabs={TABS.shop}
@@ -162,7 +162,7 @@ export function ActualsScreen() {
             <b>
               {banner.r.imported} {banner.r.imported === 1 ? "actual" : "actuals"} imported for {banner.r.parts} {banner.r.parts === 1 ? "part" : "parts"}
               {banner.r.test ? ` (${banner.r.test} test)` : ""}
-              {banner.r.bought ? ` · ${banner.r.bought === banner.r.imported ? "all" : banner.r.bought} paid to suppliers, compared with ScaleCAD’s outside price and never used to calibrate` : ""}
+              {banner.r.bought ? ` · ${banner.r.bought === banner.r.imported ? "all" : banner.r.bought} supplier records excluded from calibration` : ""}
               {banner.r.not_imported.length ? ` · ${banner.r.not_imported.length} not imported` : ""}
             </b>
             {banner.r.not_imported.length ? (
@@ -236,7 +236,7 @@ export function ActualsScreen() {
             </div>
           )}
           <p className="fh" style={{ margin: 0, padding: "0 16px 14px" }}>
-            source_type synthetic, seed, demo or stand_in imports as a stand-in and never counts.
+            Only eligible in-house USD costs count toward recalibration. Supplier prices, test records and hours-only rows stay separate.
           </p>
         </Panel>
       </Content>
@@ -310,7 +310,7 @@ function LogJob({
     try {
       await logJob(partKey ? { ...r.body, evidence_sha256: partKey, match_basis: "chosen" } : r.body);
       const n = await onSaved();
-      setSaved(`Saved. ${n} ${n === 1 ? "actual" : "actuals"}.`);
+      setSaved(`Saved. ${n} eligible ${n === 1 ? "cost" : "costs"}.`);
       setF((x) => ({ ...BLANK, part: x.part, process: x.process, material: x.material, kind: x.kind }));
     } catch (e) {
       setSaveError(e instanceof ShopApiError && e.status === 422 ? `Check the values: ${e.message}` : e instanceof Error ? e.message : "Couldn't save.");
@@ -333,7 +333,7 @@ function LogJob({
           Log a job<span className="new">New</span>
         </>
       }
-      note="Cost each, machine hours each, or both · same part, method and quantity replaces the earlier entry"
+      note="Cost each, machine hours each, or both · give supplier corrections a new reference"
     >
       <div className="frow" style={{ gridTemplateColumns: "2fr 1.3fr 0.8fr 1fr 1fr" }}>
         <label className="field">
@@ -515,6 +515,7 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
                     r.invoice_date ? longDate(r.invoice_date) : r.created_at ? `logged ${longDate(r.created_at)}` : null,
                     r.unverified_quote ? "outside calibration" : r.match_basis === "chosen" ? "picked by you" : r.match_basis ? `matched by ${basisWord(r.match_basis)}` : null,
                     hoursLine(r),
+                    r.calibration_exclusion?.replaceAll("_", " "),
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -537,11 +538,13 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
               </span>
               <span className="num">
                 <span className="sr">Cost each </span>
-                {r.actual_unit_cost_usd != null ? usd(r.actual_unit_cost_usd) : "—"}
+                {r.actual_unit_cost_usd == null ? "—" : r.currency && r.currency !== "USD"
+                  ? r.currency + " " + r.actual_unit_cost_usd.toLocaleString("en-US", { maximumFractionDigits: 6 })
+                  : usd(r.actual_unit_cost_usd)}
               </span>
-              <span className={cx("chip", r.stand_in ? "c-unk" : "c-ok")} style={{ justifySelf: "start" }}>
+              <span className={cx("chip", r.calibration_eligible ? "c-ok" : "c-unk")} style={{ justifySelf: "start" }}>
                 <i aria-hidden="true" />
-                {r.unverified_quote ? "Unverified" : r.stand_in ? "Test" : "Real"}
+                {r.unverified_quote ? "Unverified" : r.calibration_eligible ? "Eligible" : "Excluded"}
               </span>
             </div>
           ))}
@@ -563,18 +566,18 @@ function PartRangeSheet({ details, real, standIn, loadError }: { details: Record
   const r = cur ? rangeOf(cur.e) : null;
   const facts = (
     <div className="kv">
-      <span>Actuals</span>
+      <span>Eligible costs</span>
       <b className="num">{real}</b>
       <span>Excluded</span>
       <b className="num">{standIn}</b>
-      <span>Fair picture</span>
-      <b>{MIN_REAL_RECORDS} parts with actuals</b>
+      <span>Calibration minimum</span>
+      <b>{MIN_REAL_RECORDS} eligible costs</b>
       <span>Per method</span>
-      <b>{MIN_HELD_OUT} actuals before its figure says much</b>
+      <b>{MIN_HELD_OUT} held-out results for a measured range</b>
       <span>Held out</span>
-      <b>By part, so one part never grades itself</b>
+      <b>By part for a private comparison</b>
       <span>Never count</span>
-      <b>Synthetic, seed, demo, stand-in</b>
+      <b>Supplier records, hours-only rows and fixtures</b>
       <span>Apply a calibration</span>
       <b>Pilot plan</b>
       <span>Import and compare</span>
@@ -614,7 +617,7 @@ function PartRangeSheet({ details, real, standIn, loadError }: { details: Record
             </small>
           </div>
           <div className="fig">
-            <span>Actuals</span>
+            <span>Eligible costs</span>
             <b className="num">{real}</b>
             <small>{standIn ? `${standIn} excluded` : "your whole organization"}</small>
           </div>

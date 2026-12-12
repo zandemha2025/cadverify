@@ -276,7 +276,7 @@ export function Lineage() {
   const result = data.data;
   if (!result) return data.loading ? <Waiting /> : <Problem error={data.error} retry={data.retry} />;
   const { legacy } = result;
-  const unknown = legacy.decisions.filter((r) => r.impact === "unknown" && !r.stale);
+  const unknown = legacy.decisions.filter((r) => r.impact === "unknown" && !r.quarantined);
   function quarantine(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const reason = textField(new FormData(e.currentTarget), "reason");
@@ -305,6 +305,7 @@ export function Lineage() {
           values={{
             decisions: legacy.decisions.length,
             unresolved: unknown.length,
+            quarantined: legacy.decisions.filter((r) => r.quarantined).length,
             calibration: legacy.bundle.status,
             blockers: result.promotion_blockers,
           }}
@@ -317,8 +318,9 @@ export function Lineage() {
         <form className="desk-panel desk-stack" onSubmit={quarantine}>
           <h2>Quarantine historical results</h2>
           <p className="desk-warning">
-            This marks {unknown.length} unresolved decisions as stale throughout the workspace. Original values remain
-            available for audit.
+            This holds {unknown.length} unresolved decisions, including older prices already marked stale.
+            Existing public links close. You can still inspect the originals. Recheck the part before sharing,
+            exporting or approving a price.
           </p>
           <Field label="Reason for quarantine">
             <input name="reason" required maxLength={160} dir="auto" />

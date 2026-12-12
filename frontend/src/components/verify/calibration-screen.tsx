@@ -274,8 +274,8 @@ function HallmarkPanel() {
     void refresh();
   }, [refresh]);
 
-  const nReal = (records ?? []).filter((r) => !r.stand_in).length;
-  const nStandin = (records ?? []).filter((r) => r.stand_in).length;
+  const nReal = (records ?? []).filter((r) => r.calibration_eligible === true).length;
+  const excluded = (records?.length ?? 0) - nReal;
   const validated = !!result?.validated;
 
   const onRecalibrate = useCallback(async () => {
@@ -334,7 +334,7 @@ function HallmarkPanel() {
   );
 
   const statusText = validated
-    ? `validated (measured)${result?.claim ? ` · ${result.claim}` : ""} · from ${result?.n_real} real held-out records`
+    ? `validated (measured)${result?.claim ? ` · ${result.claim}` : ""} · from ${result?.n_real} eligible records before splitting`
     : `validation status: n=${nReal} real · every band hatched · 'validated' here will only ever mean measured`;
 
   return (
@@ -407,7 +407,7 @@ function HallmarkPanel() {
         ) : (
           <>
             <RowKV k="real records (held-out pool)" v={String(nReal)} vColor={nReal > 0 ? C.ink : C.ink45} />
-            <RowKV k="stand-ins (never validate)" v={String(nStandin)} vColor={C.ink45} />
+            <RowKV k="excluded records" v={String(excluded)} vColor={C.ink45} />
             <RowKV k="floor to validate" v="8 real" vColor={C.ink45} />
           </>
         )}
@@ -459,9 +459,8 @@ function HallmarkPanel() {
 
       <div style={{ marginTop: 14, borderTop: `1px solid #efeff2`, paddingTop: 10 }}>
         <p style={{ margin: 0, fontFamily: MONO, fontSize: 10, color: C.ink40, lineHeight: 1.7 }}>
-          what happens when enough actuals arrive: received → residuals on held-out parts the model
-          never saw → the flip (hatched → solid, the word becomes &ldquo;measured&rdquo;) → the org
-          ripple across records.
+          Only eligible in-house USD costs count. Eight records allow a private fit.
+          The held-out subset may be smaller. This check cannot establish supplier accuracy.
         </p>
       </div>
       {error && (
