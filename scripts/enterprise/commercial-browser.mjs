@@ -1,6 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkWorkspace } from "./workspace-browser.mjs";
+// Fusion pins literal loopback addresses. Sign in at the same origin as the tested handoff.
+if (/^http:\/\/localhost:\d+$/.test(process.env.APP_URL ?? "")) {
+  process.env.APP_URL = process.env.APP_URL.replace("localhost", "127.0.0.1");
+}
+const { checkWorkspace } = await import("./workspace-browser.mjs");
 
 await checkWorkspace(async (workspace) => {
   const { p, rec, view, by, req, noClip, clickFor } = workspace;
@@ -60,6 +64,19 @@ await checkWorkspace(async (workspace) => {
   await view(p, "narrow");
   await noClip(p, 320, "rtl");
   await noClip(p, 1440);
+  await p.goto("/verify");
+  await p.getByRole("dialog", { name: "What do you want ScaleCAD to help you do?" }).waitFor();
+  await p.keyboard.press("Escape");
+  await p.getByText("Calibration & truth", { exact: true }).first().click();
+  await p.getByText("real records (held-out pool)", { exact: true }).first().waitFor();
+  const legacy = await p.locator("body").innerText();
+  rec(
+    "Legacy calibration excludes the same four rows and makes no supplier accuracy claim",
+    /real records \(held-out pool\)\s*1\b/i.test(legacy) &&
+      /excluded records\s*4\b/i.test(legacy) &&
+      legacy.includes("This check cannot establish supplier accuracy."),
+  );
+  await view(p, "legacy-calibration", true);
   const fx = JSON.parse(
     execFileSync(process.env.PYTHON || "python3", ["../scripts/enterprise/commercial_fixture.py"], {
       cwd: fileURLToPath(new URL("../../backend", import.meta.url)),
