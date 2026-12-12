@@ -11,7 +11,7 @@ Run `scripts/enterprise/prove.sh` at repository root with Java 11+, curl and sha
 
 ## Scope and sync
 
-Last verified source commit: `2b63001810c3d561118ecf3e9a84714aaeb40711`. Run `git diff 2b63001810c3d561118ecf3e9a84714aaeb40711 -- backend/src/api/rfq_packages.py backend/src/services/{supplier_links,rfq_package_service,cost_decision_service}.py` from a Bash or Zsh shell. Check any changed caller and downstream lookup as well. Update the sync commit after reviewing every covered change and rerunning both checks. Use /maintain-formal-verification-skill to catch drift.
+Last verified source commit: `0dfd62d74ef79dfac4cb0ed12a06407b693585f8`. Run `git diff 0dfd62d74ef79dfac4cb0ed12a06407b693585f8 -- backend/src/api/rfq_packages.py backend/src/services/{supplier_links,rfq_package_service,cost_decision_service}.py` from a Bash or Zsh shell. Check any changed caller and downstream lookup as well. Update the sync commit after reviewing every covered change and rerunning both checks. Use /maintain-formal-verification-skill to catch drift.
 
 * Init captures the aggregate build outcome in backend/src/services/rfq_package_service.py create_package. The draft bit stays fixed.
 * ReviewChanges models the aggregate eligibility at the scoped query in require_release. A reapproval timestamp later than creation fails the query. The boolean can toggle more freely in the model than in storage.
