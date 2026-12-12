@@ -39,7 +39,7 @@ run -m pytest -q tests/test_rfq_release_pg.py tests/test_rfq_supplier_copy_pg.py
     tests/test_supplier_study.py tests/test_supplier_holdout_gate.py tests/test_commercial_legacy_pg.py tests/test_commercial_report_pg.py \
     tests/test_planning_*.py tests/test_quality_cases_pg.py tests/test_quality_version_pg.py tests/test_engineering_checks_pg.py \
     tests/test_import_assurance.py tests/test_import_assurance_pg.py tests/test_import_retry.py \
-    tests/test_import_worksheet.py tests/test_import_worksheet_pg.py \
+    tests/test_import_worksheet.py tests/test_import_worksheet_pg.py tests/test_import_practice_pg.py \
     tests/test_import_staging.py tests/test_import_staging_pg.py tests/test_import_reconciliation.py tests/test_fusion_exports_pg.py \
     tests/test_tenant_controls_pg.py tests/test_restricted_continuity_pg.py tests/test_tenant_processors.py tests/test_tenant_workload_pg.py tests/test_processor_policy_pg.py \
     tests/test_actuals_api.py tests/test_groundtruth_api.py tests/test_frontend_api_config.py \

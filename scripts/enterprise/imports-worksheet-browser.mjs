@@ -61,7 +61,7 @@ await checkWorkspace(
     await wait("No overall result");
     await p.getByRole("combobox", { name: "Show lines" }).selectOption("errors");
     await wait("Check reserved");
-    await txt(p, "1 matching lines").waitFor();
+    await txt(p, "1 matching line").waitFor();
     rec(
       "Empty reservation blocks the result and keeps the original line",
       await p.getByRole("heading", { name: /Line 3 · 00007/ }).isVisible(),
@@ -82,7 +82,7 @@ await checkWorkspace(
     );
     await by(p, "Worksheet name").fill("February corrected");
     const corrected = await save();
-    await wait("1 of 22 stock lines fall short");
+    await wait("Stock shortages on 1 of 22 lines");
     await wait("10 pieces short.");
     await view(p, "short");
     await p.getByText("10 pieces short.").scrollIntoViewIfNeeded();
@@ -91,7 +91,7 @@ await checkWorkspace(
     await wait("Line 24");
     await act("Previous lines");
     await p.getByRole("combobox", { name: "Show lines" }).selectOption("short");
-    await txt(p, "1 matching lines").waitFor();
+    await txt(p, "1 matching line").waitFor();
     await by(p, "Find a source value").fill("00007");
     await section(p, "Source values and row hash").click();
     await wait("1.250");
@@ -124,14 +124,14 @@ await checkWorkspace(
     await act("Previous worksheet");
     await wait("Historical result");
     await act("Open correction");
-    await wait("1 of 22 stock lines fall short");
+    await wait("Stock shortages on 1 of 22 lines");
     await p.reload();
     await p
       .getByRole("article")
       .filter({ hasText: "February corrected" })
       .getByRole("button", { name: /Review Worksheet/ })
       .click();
-    await wait("1 of 22 stock lines fall short");
+    await wait("Stock shortages on 1 of 22 lines");
     rec("Corrected result survives a fresh history load", corrected !== rejected);
     await act("Import history");
     await act("Check a spreadsheet");
@@ -148,6 +148,9 @@ await checkWorkspace(
     await p.getByRole("checkbox", { name: /no further reservations/ }).check();
     await save();
     await wait("5 pieces short.");
+    await wait("Stock shortages on 1 of 1 line.");
+    await txt(p, "1 matching line").waitFor();
+    rec("One-line files retain a singular count and the actual shortage");
     rec("Three-column file plus explicit assumptions produces a traceable gap");
     await act("Import history");
     await act("Check a spreadsheet");

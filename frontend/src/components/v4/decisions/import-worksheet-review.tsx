@@ -7,6 +7,11 @@ import { stock, pairs, type Sheet } from "./import-worksheet-model";
 type Props = { id: string; open: (id: string) => void; correct: (sheet: Sheet) => void };
 const pageSize = 20;
 
+function quantity(n: number | string | undefined, unit: string) {
+  if (n == null) return "Unknown";
+  return `${n} ${unit}${n === 1 || n === "1" ? "" : "s"}`;
+}
+
 export function WorksheetReview({ id, open, correct }: Props) {
   const api = "/imports/worksheets/" + id;
   const request = useRead<Sheet>(api);
@@ -40,13 +45,13 @@ export function WorksheetReview({ id, open, correct }: Props) {
         )}
         {!summary ? (
           <p dir="auto" className="desk-warning" role="alert">
-            {rejected} of {rows.length} rows need correction. No overall result is available. Check the
-            rejected lines and upload the complete corrected sheet.
+            Correct {rejected} of {quantity(rows.length, "row")}. No overall result is available. Check the rejected
+            lines and upload the complete corrected sheet.
           </p>
         ) : inventory ? (
           <>
             <h3 dir="auto">
-              {summary.short_lines} of {rows.length} stock lines fall short.
+              Stock shortages on {summary.short_lines} of {quantity(rows.length, "line")}.
             </h3>
             <p dir="auto">
               Available pieces equal pieces on hand minus reservations. A gap means additional demand exceeds
@@ -54,7 +59,7 @@ export function WorksheetReview({ id, open, correct }: Props) {
             </p>
             {!!summary.excess_reservations && (
               <p dir="auto" className="desk-warning">
-                Reservations exceed stock on {summary.excess_reservations} lines. Reconcile these counts
+                Reservations exceed stock on {quantity(summary.excess_reservations, "line")}. Reconcile these counts
                 first.
               </p>
             )}
@@ -62,7 +67,8 @@ export function WorksheetReview({ id, open, correct }: Props) {
         ) : (
           <>
             <h3 dir="auto">
-              {summary.required_pairs} usable pairs require {summary.starts} starts.
+              {quantity(summary.required_pairs, "usable pair")}{" "}
+              {summary.required_pairs === 1 ? "requires" : "require"} {quantity(summary.starts, "start")}.
             </h3>
             <p dir="auto">
               {summary.short_starts == null
@@ -71,8 +77,8 @@ export function WorksheetReview({ id, open, correct }: Props) {
                   ? "The shared limit of " +
                     policy.capacity +
                     " is short by " +
-                    summary.short_starts +
-                    " starts."
+                    quantity(summary.short_starts, "start") +
+                    "."
                   : "The starts fit the shared limit of " + policy.capacity + "."}
             </p>
             <p dir="auto">
@@ -139,8 +145,8 @@ export function WorksheetReview({ id, open, correct }: Props) {
           </p>
         )}
         <p dir="auto">
-          The JSON contains selected values, assumptions, line numbers and results. Keep the original file
-          separately. Compare each SHA-256 with the corresponding file. A match confirms the bytes only.
+          The JSON contains selected values, assumptions, line numbers and results. Keep the original file separately.
+          Compare each SHA-256 with the corresponding file. A match confirms the bytes only.
         </p>
         <p dir="auto">
           Source SHA-256 · <bdi>{evidence.file_sha256}</bdi>
@@ -181,7 +187,7 @@ export function WorksheetReview({ id, open, correct }: Props) {
             />
           </Field>
         </div>
-        <small role="status">{visible.length} matching lines</small>
+        <small role="status">{quantity(visible.length, "matching line")}</small>
         {visible.slice(offset, offset + pageSize).map((r) => {
           const f = r.fields;
           const v = r.values;
@@ -202,12 +208,15 @@ export function WorksheetReview({ id, open, correct }: Props) {
                 </p>
               ) : inventory ? (
                 <p dir="auto">
-                  {v.on_hand} on hand − {v.reserved} reserved = {r.result?.available} available. Demand{" "}
-                  {v.demand}. <strong>{r.result?.gap} pieces short.</strong>
+                  {v.on_hand} on hand − {v.reserved} reserved = {r.result?.available} available. Demand {v.demand}.{" "}
+                  <strong>
+                    {r.result?.gap === 0 ? "No shortage." : quantity(r.result?.gap, "piece") + " short."}
+                  </strong>
                 </p>
               ) : (
                 <p dir="auto">
-                  {v.demand} pairs at {v.yield_percent}% yield · <strong>{r.result?.starts} starts.</strong>
+                  {quantity(v.demand, "pair")} at {v.yield_percent}% yield ·{" "}
+                  <strong>{quantity(r.result?.starts, "start")}.</strong>
                 </p>
               )}
               <details className="desk-fold">
