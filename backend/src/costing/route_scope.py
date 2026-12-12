@@ -41,7 +41,7 @@ def mark(estimate, extras=()):
     estimate.route_complete = not estimate.missing_operations
 
 
-def bind(estimate, rates, process, drivers, material_class, tolerance, machine, observed):
+def bind(estimate, rates, process, drivers, material_class, tolerance, machine, observed, *, setup=None):
     try:
         envelope = (machine or {}).get("build_env_mm") or rates.build_env(process)
     except KeyError:
@@ -63,7 +63,18 @@ def bind(estimate, rates, process, drivers, material_class, tolerance, machine, 
                     "rate": "declared" if rates.user_keys or rates.shop_keys else "reference",
                     "uncertainty": "inferred"},
     }
-    mark(estimate)
+    if setup is not None:
+        estimate.operation_scope["setup"] = setup
+        sources = estimate.operation_scope["sources"]
+        sources["setup_count"] = "inferred"
+        for key in ("setup_hr", "nre_hr", "fai_hr"):
+            dotted = f"{key}.{process.name}"
+            sources[key] = ("missing" if setup[key] is None else
+                            "declared" if dotted in rates.user_keys or dotted in rates.shop_keys else "reference")
+    # Keep the configured operations in the register even if a saved price
+    # subsequently loses a line. A disabled option adds no requirement.
+    configured = ("nre", "inspection", "consumables", "finishing", "blank_outside", "tolerance")
+    mark(estimate, (key for key in configured if key in estimate.line_items))
 
 
 def omissions(row: dict) -> list[str]:

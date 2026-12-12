@@ -158,3 +158,33 @@ def test_turning_the_part_over_does_not_create_a_second_outside_finishing_order(
         )
         assert estimate.line_items["finishing"] == 150 / 25 + 4
         assert model_at(estimate.qty_model, 25) == pytest.approx(estimate.unit_cost_usd, abs=0.0005)
+
+
+def test_setup_basis_records_model_inputs_and_retains_required_shop_work(monkeypatch):
+    from src.analysis.models import ProcessType
+    from src.costing.route_scope import omissions
+
+    process = ProcessType.CNC_3AXIS
+    rates = build_rate_card({"setup_hr.CNC_3AXIS": 1.25, "finish_lot_charge.CNC_3AXIS": 50})
+    material = select_material(process, "aluminum", rates)
+
+    def slot():
+        return cost_breakdown(
+            process, _drivers(), material, "aluminum", 10, rates, "US", n_setups_override=2,
+        )
+
+    est = slot()
+    scope = est.operation_scope
+    for key in ("nre", "inspection", "finishing", "consumables"):
+        damaged = {k: v for k, v in est.line_items.items() if k != key}
+        assert omissions(dict(vars(est), line_items=damaged)) == [key]
+    assert scope["setup"] == {"count": 2, "setup_hr": 1.25, "fai_hr": 0.5, "nre_hr": 2.0}
+    assert scope["sources"]["setup_count"] == "inferred"
+    assert scope["sources"]["setup_hr"] == "declared"
+    assert scope["sources"]["nre_hr"] == scope["sources"]["fai_hr"] == "reference"
+
+    monkeypatch.setenv("CADVERIFY_CNC_NRE", "0")
+    disabled = slot().operation_scope
+    assert disabled["sources"]["nre_hr"] == disabled["sources"]["fai_hr"] == "missing"
+    assert disabled["setup"]["nre_hr"] is None and disabled["setup"]["fai_hr"] is None
+    assert {"nre", "inspection"}.isdisjoint(disabled["required"])

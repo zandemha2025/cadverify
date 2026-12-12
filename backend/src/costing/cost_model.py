@@ -1090,6 +1090,7 @@ def cost_breakdown(process, drivers, material, material_class, qty,
     # shops charge a one-time CAM-programming/NRE plus first-article + in-process
     # inspection. Hours are DEFAULT assumptions, Zoox-caveated. CADVERIFY_CNC_NRE=0
     # removes both lines (byte-identical old cost).
+    nre_hr = fai_hr = None
     nre_scaled = 0.0
     inspection_scaled = 0.0
     _tol_terms: list = []   # inspection and finishing terms: a declared tolerance scales them
@@ -1565,6 +1566,10 @@ def cost_breakdown(process, drivers, material, material_class, qty,
     )
     from src.costing import route_scope
 
-    route_scope.bind(est, rates, process, drivers, material_class, tolerance_class, machine_override, tolerance_detail)
+    setup = None
+    if family == "subtractive":
+        setup = {"count": n_setups, "setup_hr": setup_hr, "fai_hr": fai_hr, "nre_hr": nre_hr}
+    route_scope.bind(est, rates, process, drivers, material_class, tolerance_class,
+                     machine_override, tolerance_detail, setup=setup)
     est.assert_sums()
     return est
