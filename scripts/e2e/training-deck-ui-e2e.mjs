@@ -278,7 +278,9 @@ async function main() {
     baseUrl = localServer.url;
   }
   const actionSink = await startActionSink();
-  const browser = await chromium.launch({ channel: "chrome", headless: true }).catch(() => chromium.launch({ headless: true }));
+  // Use the Playwright build installed in CI. Some system Chrome builds advertise
+  // fullscreen in headless mode but reject even a user-initiated request.
+  const browser = await chromium.launch({ headless: true }).catch(() => chromium.launch({ channel: "chrome", headless: true }));
   const consoleErrors = [];
   const requestFailures = [];
   const responseErrors = [];
@@ -652,7 +654,10 @@ async function main() {
       }
       assert(canonicalCube, "No standalone canonical cube was downloaded");
 
+      // Ten blob downloads in a burst can suppress the next download in Chromium.
+      // Start the static files from a fresh document and verify every file again.
       await page.goto(baseUrl, { waitUntil: "networkidle" });
+      await page.reload({ waitUntil: "networkidle" });
       const staticLinks = await page.locator("[data-guide-fixture]").evaluateAll((links) => links.map((link) => ({
         name: link.dataset.guideFixture,
         slide: link.closest(".slide")?.dataset.id,

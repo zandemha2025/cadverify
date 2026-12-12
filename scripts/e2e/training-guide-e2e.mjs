@@ -860,7 +860,9 @@ async function main() {
       assertJsonEqual(rfqDetail, rfqPackage, "reopened RFQ package detail");
       await page.getByText(/1 decisions/i).waitFor({ timeout: 12_000 });
       // The buyer is told ScaleCAD doesn't send it and whether the CAD is in it.
-      await page.getByText(/^Not sent by ScaleCAD: download the ZIP and send it yourself\./).waitFor({ timeout: 12_000 });
+      await page.getByText("Not sent by ScaleCAD. Replies aren't tracked. Download the ZIP and send it yourself.", { exact: true }).waitFor({ timeout: 12_000 });
+      const approvalCard = page.getByText("Approved when built", { exact: true }).locator("xpath=../..");
+      assert((await approvalCard.innerText()).replace(/\s+/g, " ").trim() === "Approved when built 1/1", "RFQ detail lost its saved approval count");
       const rawCadCard = page.getByText("Raw CAD", { exact: true }).locator("xpath=../..");
       assert((await rawCadCard.innerText()).replace(/\s+/g, " ").trim() === "Raw CAD No", "RFQ detail does not say the raw CAD is not included");
       const detailRow = page.getByRole("row").filter({ hasText: "cube.step" }).first();
