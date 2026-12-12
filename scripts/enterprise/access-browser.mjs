@@ -8,7 +8,7 @@ const require = createRequire(new URL("../../frontend/package.json", import.meta
 const axe = require("axe-core");
 await checkWorkspace(
   async (workspace) => {
-    const { p, rec, view, zoom, dir, team, open, tube, by, button } = workspace;
+    const { p, rec, view, zoom, dir, team, open, tube, by, button, captureViewport } = workspace;
     await p.goto("/app/check");
     await by(p, "Choose a CAD file to check").setInputFiles({
       name: "work-holding.stl",
@@ -53,7 +53,7 @@ await checkWorkspace(
       console.log(key, result.width, result.clip, result.issues.map((i) => i.id + "/" + i.n).join(" "));
       saveProof(result);
       if (result.density === 2 && page === p) {
-        const captured = await checkScreenshot(page, key);
+        const captured = await captureViewport(page, key);
         rec(
           key + " captures the whole browser viewport",
           Math.abs(captured.width - result.width * result.density) <= 1 &&
@@ -121,7 +121,7 @@ await checkWorkspace(
         }
         visited.push(state);
         if (!state.visible && visited.filter((item) => !item.visible).length === 1)
-          await checkScreenshot(page, "focus-" + key);
+          await captureViewport(page, "focus-" + key);
         await page.keyboard.press("Tab");
       }
       const blocked = visited.filter((item) => !item.visible || item.repeated);
@@ -141,17 +141,6 @@ await checkWorkspace(
         key + " keyboard visits the content and exits with visible focus",
         walked.length >= 5 && visited.length < 180 && !blocked.length,
       );
-    }
-    async function checkScreenshot(page, key) {
-      const session = await page.context().newCDPSession(page);
-      try {
-        const { data } = await session.send("Page.captureScreenshot", { format: "png", fromSurface: true });
-        const bytes = Buffer.from(data, "base64");
-        fs.writeFileSync(dir + "/" + key + ".png", bytes);
-        return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
-      } finally {
-        await session.detach();
-      }
     }
     const nav = (page) => page.getByRole("navigation", { name: "Questions about this part" });
     const qty = (page) => page.getByRole("group", { name: "Quantity", exact: true });

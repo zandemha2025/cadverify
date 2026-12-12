@@ -1,8 +1,8 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
 await checkWorkspace(
-  async ({ p, open, rec, req, button, txt, section, clickFor, view, noClip, by, zoom, dir, team }) => {
+  async ({ p, open, rec, req, button, txt, section, clickFor, view, noClip, by, zoom, captureViewport, team }) => {
     const home = "/app/decisions/planning";
     p.setDefaultTimeout(10000);
     const tab = async (name) => button(p, name).click();
@@ -270,13 +270,8 @@ await checkWorkspace(
       zoomed.after.width <= 640 &&
         (await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)),
     );
-    const session = await p.context().newCDPSession(p);
-    try {
-      const { data } = await session.send("Page.captureScreenshot", { format: "png", fromSurface: true });
-      writeFileSync(dir + "/trace-zoom.png", Buffer.from(data, "base64"));
-    } finally {
-      await session.detach();
-    }
+    const frame = await captureViewport(p, "trace-zoom");
+    rec("The zoom frame contains the full posting viewport", frame.width === zoomed.before.width);
     await zoom(1);
     const mobile = await open(undefined, 320, 770);
     await mobile.goto(home + "?scenario=" + base.id + "&version=6");

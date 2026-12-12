@@ -70,7 +70,9 @@ export async function checkWorkspace(
       page = await profile.newPage();
     }
     page.setDefaultTimeout(30000);
-    page.on("pageerror", (err) => errors.push(err.name));
+    const watch = (tab) => tab.on("pageerror", (err) => errors.push(err.name));
+    watch(page);
+    page.context().on("page", watch);
     await page.goto("/login");
     const l = await page.evaluate(
       async (a) =>
@@ -92,7 +94,25 @@ export async function checkWorkspace(
     by = (p, name) => p.getByLabel(name, { exact: true }),
     link = (p, name) => p.getByRole("link", { name, exact: true }),
     txt = (p, s) => p.getByText(s, { exact: true });
+  // Native tab zoom changes CSS pixels. Capture the rendered surface so that
+  // Playwright cannot clip the frame to the smaller layout viewport.
+  const captureViewport = async (page, name) => {
+    const camera = await page.context().newCDPSession(page);
+    try {
+      const { data } = await camera.send("Page.captureScreenshot", {
+        format: "png",
+        fromSurface: true,
+        captureBeyondViewport: false,
+      });
+      const frame = Buffer.from(data, "base64");
+      fs.writeFileSync(dir + "/" + name + ".png", frame);
+      return { width: frame.readUInt32BE(16), height: frame.readUInt32BE(20) };
+    } finally {
+      await camera.detach();
+    }
+  };
   const view = async (p, n, fullPage = false) => {
+    if (!fullPage && p === desktop?.page) return captureViewport(p, n);
     await p.screenshot({ path: dir + "/" + n + ".png", fullPage });
   };
   const req = async (p, endpoint, method = "GET", body = null) =>
@@ -149,6 +169,7 @@ export async function checkWorkspace(
       link,
       txt,
       view,
+      captureViewport,
       req,
       fx,
       tubeBytes,

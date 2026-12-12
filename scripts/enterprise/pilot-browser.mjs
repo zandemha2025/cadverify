@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { approvedUse } from "./approved-use.mjs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
@@ -199,15 +199,8 @@ await checkWorkspace(
         (await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)),
     );
     await p.getByText("Check the linked exports").evaluate((el) => el.scrollIntoView({ block: "start" }));
-    const session = await p.context().newCDPSession(p);
-    try {
-      const { data } = await session.send("Page.captureScreenshot", { format: "png", fromSurface: true });
-      const frame = Buffer.from(data, "base64");
-      rec("Native zoom image covers the physical viewport", frame.readUInt32BE(16) === measured.before.width);
-      writeFileSync(workspace.dir + "/linked-zoom.png", frame);
-    } finally {
-      await session.detach();
-    }
+    const frame = await workspace.captureViewport(p, "linked-zoom");
+    rec("Native zoom image covers the physical viewport", frame.width === measured.before.width);
     await workspace.zoom(1);
     const saved = await save(1);
     const author = await req(p, path(saved) + "/reviews", "POST", {

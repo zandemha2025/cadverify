@@ -4,7 +4,7 @@ import { checkWorkspace } from "./workspace-browser.mjs";
 const previewOnly = process.env.EXPECT_PRACTICE_PREVIEW_ONLY === "1";
 
 await checkWorkspace(
-  async ({ p, team, open, rec, button, txt, clickFor, req, view, zoom, noClip }) => {
+  async ({ p, team, open, rec, button, txt, clickFor, req, view, zoom, noClip, captureViewport }) => {
     const path = "/app/decisions/imports";
     const has = (page, text) => page.getByText(text).first().waitFor();
     const enter = async (target) => {
@@ -96,10 +96,20 @@ await checkWorkspace(
     const replay = await preview();
     rec("Replacing the file and retrying preserves practice provenance and identity",
       replay.training && replay.digest === draft.digest && replay.id === draft.id && replay.cursor === cursor);
-    const { after } = await zoom(2);
+    const { before, after } = await zoom(2);
     rec("Reconciliation fits native 200% zoom", after.width <= 640 &&
       (await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)));
-    await view(p, "zoom");
+    const warning = p.getByText("Practice quotes only.", { exact: false }).first();
+    await center(warning);
+    const visible = await warning.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return box.y >= 0 && box.bottom <= innerHeight && box.x >= 0 && box.right <= innerWidth &&
+        !!top && element.contains(top);
+    });
+    const frame = await captureViewport(p, "zoom");
+    rec("The full zoomed viewport shows the practice quotation warning", visible &&
+      frame.width === before.width && frame.height === before.height);
     await zoom(1);
     await center(p.getByText("Practice quotes only.", { exact: false }));
     await view(p, "quotes");
