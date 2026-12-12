@@ -1647,7 +1647,7 @@ async def _run_cost_item(session, batch, item) -> dict:
     timeout = _cost_timeout_sec()
     waited = time.time()
     async with compute_budget.hold(compute_budget.need_for_data(file_bytes, filename),
-                                   wait=_item_wait_seconds(timeout), label="batch cost item"):
+                                   wait=_item_wait_seconds(timeout), label="batch cost item", tenant=batch_org_id):
         start += time.time() - waited
         report, suffix = await compute_budget.run_within_budget(
             _compute_cost_report, file_bytes, filename, options, timeout=timeout, label="batch cost item",
@@ -1881,7 +1881,8 @@ async def _run_catalog_item(session, batch, item) -> dict:
                            max_bytes=max(len(file_bytes), 1)):
             async with _catalog_slot(wait_until - time.monotonic()):
                 async with compute_budget.hold(compute_budget.need_for_data(file_bytes, item_filename),
-                                               wait=max(0.0, wait_until - time.monotonic()), label="catalog part"):
+                                               wait=max(0.0, wait_until - time.monotonic()), label="catalog part",
+                                               tenant=batch_org_id):
                     return await _check_catalog_part(
                         session, batch, item, file_bytes, user,
                         batch_id=batch_id, batch_org_id=batch_org_id, batch_user_id=batch_user_id,
@@ -2453,7 +2454,7 @@ async def _run_batch_item(ctx: dict, item_ulid: str) -> None:
                 # wait isn't part of its time; past the job's wait it goes back).
                 async with compute_budget.hold(
                     compute_budget.need_for_data(file_bytes, item_filename),
-                    wait=_item_wait_seconds(2 * _cost_timeout_sec()), label="batch analysis item",
+                    wait=_item_wait_seconds(2 * _cost_timeout_sec()), label="batch analysis item", tenant=batch_org_id,
                 ):
                     start = time.time()
                     analysis_run = await analysis_service.run_analysis(

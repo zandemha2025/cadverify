@@ -26,7 +26,7 @@ from sqlalchemy import select
 
 from src.db.engine import get_session_factory
 from src.db.models import Job
-from src.jobs.stored_check_tasks import _BIG_MAX_TRIANGLES, _Failed, _give_memory_back, _now, _Progress
+from src.jobs.stored_check_tasks import _BIG_MAX_TRIANGLES, _claimable, _Failed, _give_memory_back, _now, _Progress
 
 logger = logging.getLogger("cadverify.kept_part_tasks")
 
@@ -34,10 +34,10 @@ logger = logging.getLogger("cadverify.kept_part_tasks")
 async def _claim(job_ulid: str) -> Optional[dict[str, Any]]:
     async with get_session_factory()() as session:
         job = (await session.execute(select(Job).where(Job.ulid == job_ulid).with_for_update())).scalars().first()
-        if job is None or job.status in ("done", "failed"):
+        if job is None or not _claimable(job):
             return None
         job.status = "running"
-        job.started_at = job.started_at or _now()
+        job.started_at = _now()
         await session.commit()
         return {"params": dict(job.params_json or {}), "user_id": job.user_id, "org_id": job.org_id}
 
@@ -128,7 +128,7 @@ async def run_kept_part(ctx: dict, job_ulid: str) -> dict:
         # parts already being checked (its time limit starts once it has room);
         # past the wait its job allows, it goes back to the queue.
         wait = compute_budget.job_wait_seconds(started, 2 * budget_sec, svc.STORED_CHECK_JOB_TIMEOUT_SECONDS)
-        async with compute_budget.hold(need, wait=wait, label=f"kept part {action}"):
+        async with compute_budget.hold(need, wait=wait, label=f"kept part {action}", tenant=org_id):
             await progress.stage(stage, part_filename=name, part_bytes=info.size, memory=result["memory"])
             with larger_limits(budget_sec=budget_sec, max_triangles=_BIG_MAX_TRIANGLES, max_bytes=uploads.part_max_size_bytes()):
                 async with get_session_factory()() as session:

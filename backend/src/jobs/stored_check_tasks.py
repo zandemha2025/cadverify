@@ -47,6 +47,14 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _claimable(job: Job) -> bool:
+    from src.services.stored_check_service import STORED_CHECK_JOB_TIMEOUT_SECONDS
+
+    if job.status == "running":
+        return bool(job.started_at and (_now() - job.started_at).total_seconds() > STORED_CHECK_JOB_TIMEOUT_SECONDS)
+    return job.status == "queued"
+
+
 class _Failed(Exception):
     def __init__(self, code: str, message: str, *, charged: bool = False):
         super().__init__(message)
@@ -156,7 +164,7 @@ async def _claim(job_ulid: str) -> Optional[tuple[dict, _UploadSnapshot]]:
         job = (await session.execute(
             select(Job).where(Job.ulid == job_ulid, Job.job_type == JOB_TYPE).with_for_update()
         )).scalars().first()
-        if job is None or job.status in ("done", "failed"):
+        if job is None or not _claimable(job):
             return None
         params = dict(job.params_json or {})
         upload = (await session.execute(
@@ -174,7 +182,7 @@ async def _claim(job_ulid: str) -> Optional[tuple[dict, _UploadSnapshot]]:
             await session.commit()
             return None
         job.status = "running"
-        job.started_at = job.started_at or _now()
+        job.started_at = _now()
         upload.status = "preparing"
         upload.preparation_started_at = _now()
         upload.prepare_attempts = (upload.prepare_attempts or 0) + 1
@@ -334,11 +342,18 @@ async def requeue_for_room(ctx: dict, job_ulid: str) -> dict:
     ``ROOM_REQUEUE_DEFER_SECONDS``. The upload stays stored; the next run
     downloads and sizes it again.
     """
+    from src.services.tenant_workload import enabled
+
     async with get_session_factory()() as session:
         job = (await session.execute(select(Job).where(Job.ulid == job_ulid).with_for_update())).scalars().first()
         if job is None or job.status in ("done", "failed"):
             return {"skipped": True}
         times = int((job.result_json or {}).get("requeued_for_room") or 0) + 1
+        if enabled() and times > 3:
+            await session.rollback()
+            await _finish(job_ulid, ok=False, result={}, error=_Failed(
+                "CHECK_BUSY", "This check exhausted its capacity retries. Nothing was charged."))
+            return {"ok": False, "code": "CHECK_BUSY"}
         job.status = "queued"
         job.result_json = {**(job.result_json or {}), "stage": "queued", "progress": None,
                            "waiting_for_room": True, "requeued_for_room": times}
@@ -383,7 +398,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
     from src.auth.require_api_key import AuthedUser
     from src.auth.validation_caps import finish_check, reserve_check
     from src.config.check_limits import larger_limits
-    from src.services import analysis_service, compute_budget
+    from src.services import analysis_service, compute_budget, tenant_workload
     from src.services import direct_upload_service as uploads
     from src.services import stored_check_service as svc
     from src.services.part_archive import PartArchiveError, compression_of, unpack_part
@@ -452,7 +467,8 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
             room.wait = compute_budget.job_wait_seconds(
                 started, 2 * budget_sec, svc.STORED_CHECK_JOB_TIMEOUT_SECONDS)
         await _patch(job_ulid, waiting_for_room=True)
-        await room.take(need)
+        with tenant_workload.tenant_scope(meta["org_id"]):
+            await room.take(need)
         await _patch(job_ulid, waiting_for_room=False)
 
         data = await asyncio.to_thread(lambda: open(path, "rb").read())

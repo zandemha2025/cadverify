@@ -1,0 +1,120 @@
+"""Cross-process CAD capacity. Tests use only synthetic scopes and private PostgreSQL."""
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import threading
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from src.db.engine import get_session_factory
+from src.services import compute_budget as cb
+from tests.test_kept_part_jobs_pg import _client, _count, _count_reads, world
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(
+    not os.environ.get("DATABASE_URL", "").startswith("postgresql"), reason="requires migrated PostgreSQL")]
+
+
+async def test_two_workers_cancel_growth_timeout_and_release(monkeypatch):
+    from src.services.tenant_workload import tenant_scope, tenant_key
+
+    monkeypatch.setenv("CAD_TENANT_SLOTS", "1")
+    monkeypatch.setenv("CAD_TENANT_MEMORY_MB", "4")
+    org = uuid4().hex
+    started, finish = threading.Event(), threading.Event()
+
+    def job():
+        started.set()
+        finish.wait(12)
+
+    async def external():
+        # One new interpreter and its own process budget, on the same DB.
+        proc = await asyncio.create_subprocess_exec(sys.executable, "-c", """
+import asyncio
+import os
+from src.services import compute_budget as cb
+from src.services.tenant_workload import tenant_scope
+async def work():
+    with tenant_scope(os.environ['SYNTHETIC_SCOPE']):
+        try:
+            async with cb.hold(1024):
+                print("accepted")
+        except cb.ComputeBusy:
+            print("busy")
+asyncio.run(work())
+""", env={**os.environ, "SYNTHETIC_SCOPE": org}, stdout=asyncio.subprocess.PIPE)
+        stdout, _ = await proc.communicate()
+        assert proc.returncode == 0
+        return stdout.decode().strip().splitlines()[-1]
+
+    async def used():
+        async with get_session_factory()() as db:
+            return await db.scalar(text("SELECT count(*) FROM workload_leases WHERE tenant=:key"),
+                                   {"key": tenant_key(org)})
+
+    with tenant_scope(org):
+        task = asyncio.create_task(cb.run_within_budget(job, need_bytes=1024))
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            assert await used() == 1
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert await external() == "busy"
+            with pytest.raises(cb.ComputeBusy):
+                async with cb.hold(1024):
+                    pytest.fail("cancelled but still running")
+            with tenant_scope(uuid4().hex):
+                assert await cb.run_within_budget(lambda: 17, need_bytes=1024) == 17
+        finally:
+            finish.set()
+        for _ in range(100):
+            if not await used():
+                break
+            await asyncio.sleep(.02)
+        assert not await used()
+        with pytest.raises(HTTPException) as exc:
+            async with cb.hold(8 * cb.MB):
+                pytest.fail("oversized job")
+        assert exc.value.status_code == 413
+        async with cb.hold(1024, provisional=True):
+            with pytest.raises(HTTPException) as exc:
+                await cb.size_to_mesh(100000, 10000000, "synthetic.stl")
+            assert exc.value.status_code == 413
+        assert await external() == "accepted"
+
+
+async def test_duplicate_kept_task_and_exhausted_requeues_are_uncharged(world, monkeypatch):
+    from src.jobs.stored_check_tasks import run_stored_check
+    from src.services.tenant_workload import acquire, tenant_scope
+
+    monkeypatch.setenv("CAD_TENANT_SLOTS", "1")
+    monkeypatch.setenv("CAD_TENANT_MEMORY_MB", "8192")
+    reads = _count_reads(monkeypatch)
+    org, uid, digest = world["org"], world["uid"], world["parts"]["solid"]
+    async with _client(world["app"], uid) as buyer:
+        url = f"/api/v1/parts/{digest}/recheck?material_class=aluminum&qty="
+        key = (await buyer.post(url + "25")).json()["check_id"]
+        result = await asyncio.gather(*(run_stored_check({"pool": world["pool"]}, key) for _ in range(2)))
+        assert {"ok": True} in result and {"skipped": True} in result
+        assert reads["n"] == 1
+        too_many = (await buyer.post(url + "27")).json()["check_id"]
+        with tenant_scope(org):
+            permit = await acquire(1024)
+            assert permit
+            try:
+                for i in range(1, 5):
+                    result = await run_stored_check({"pool": world["pool"]}, too_many)
+                    if i <= 3:
+                        assert result == {"requeued": True, "times": i}
+                    else:
+                        assert result == {"ok": False, "code": "CHECK_BUSY"}
+            finally:
+                permit.release()
+        status = (await buyer.get("/api/v1/checks/" + too_many)).json()
+        assert status["status"] == "failed" and not status["error"]["charged"]
+    assert reads["n"] == 1 and await _count("SELECT count(*) FROM trial_checks WHERE user_id=:u", u=uid) == 0

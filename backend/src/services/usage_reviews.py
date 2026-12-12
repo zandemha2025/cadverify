@@ -21,6 +21,7 @@ from src.services.usage_access import (
 )
 from src.services.usage_service import alert_owner, command, digest, grant_data, record
 from src.services.tenant_controls import authorized_event, governance
+from src.services.tenant_workload import tenant_scope
 
 
 async def _price(session: AsyncSession, ctx: OrgAuthContext, item: dict, inputs: dict) -> dict:
@@ -55,7 +56,8 @@ async def _snapshot(session: AsyncSession, ctx: OrgAuthContext, item: dict, body
     inputs = {key: req.get(key) for key in ("quantity", "process", "material", "tolerance_class")}
     inputs["units"] = item["design"]["units"]
     if body.get("rerun"):
-        result = await _price(session, ctx, item, inputs)
+        with tenant_scope(item["org_id"]):
+            result = await _price(session, ctx, item, inputs)
         engine = __version__
     elif legacy:
         inputs = {"legacy_params_hash": legacy.params_hash}

@@ -78,3 +78,13 @@ class ControlledObject(_Scoped, Base):
     nonce: Mapped[bytes] = mapped_column(LargeBinary)
     ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary)
     disposed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+
+
+class WorkloadLease(Base):
+    """No customer content, filenames or billing data."""
+    __tablename__ = "workload_leases"
+    __table_args__ = (CheckConstraint("bytes >= 0"), Index("ix_workload_tenant", "tenant", "expires_at"))
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    tenant: Mapped[str] = mapped_column(Text)
+    bytes: Mapped[int] = mapped_column(BigInteger)
+    expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True))
