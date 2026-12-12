@@ -20,7 +20,9 @@ from src.services.usage_access import lock_key, now, permitted, principal, requi
 from .common import digest
 from .contracts import Create, Preview, Review, Revision
 from .evaluate import evaluate
+from .ledger import needs_reconciliation, posting_changes
 from .samples import TITLES, inputs_for
+from .schedule import reserved_calendar
 
 SEATS = {"engineering": "engineering", "quality": "quality", "sourcing": "purchasing"}
 
@@ -210,8 +212,18 @@ def _item(head, revision, basis, *, intact=True):
         )
         and any("fee_ceiling_cents" not in option for option in revision.report["sector"].get("options", []))
     )
+    recheck_portfolio = False
+    if intact:
+        portfolio = revision.inputs["portfolio"]
+        result = revision.report["portfolio"]
+        recheck_portfolio = needs_reconciliation(result)
+        if portfolio.get("commitments") and "reservation_conflicts" not in result:
+            outage = (portfolio.get("trial") or {}).get("outage")
+            _, issues = reserved_calendar(portfolio, outage)
+            recheck_portfolio |= bool(issues)
     stale = (
         not intact
+        or recheck_portfolio
         or reprice
         or revision.version != head.version
         or revision.basis != basis
@@ -231,6 +243,7 @@ def _item(head, revision, basis, *, intact=True):
         "usage_version": revision.basis.get("usage", {}).get("version") if intact else None,
         "integrity": intact,
         "reprice": reprice,
+        "recheck_portfolio": recheck_portfolio,
         "held_sources": held_sources,
         "source_changes": [
             {"source": key, "previous": previous.get(key), "latest": latest.get(key)}
@@ -313,6 +326,25 @@ def _review_digest(item, reviews):
     )
 
 
+async def _posting_trace(session, head, rev):
+    if rev.version == 1:
+        return None
+    previous = await _snapshot(session, head, rev.version - 1)
+    changes = posting_changes(
+        previous.inputs["portfolio"].get("ledger") or {},
+        rev.inputs["portfolio"].get("ledger") or {},
+    )
+    if not changes:
+        return None
+    return {
+        "from_version": previous.version,
+        "from_input_sha256": previous.input_sha256,
+        "to_version": rev.version,
+        "actor_id": rev.actor_id,
+        "changes": changes,
+    }
+
+
 async def _detail(session, ctx, head, rev, basis):
     item = _item(head, rev, basis)
     reviews = await _receipts(session, ctx, head, rev)
@@ -336,6 +368,7 @@ async def _detail(session, ctx, head, rev, basis):
         "inputs": rev.inputs,
         "report": rev.report,
         "reviews": reviews,
+        "posting_trace": await _posting_trace(session, head, rev),
         "review_state": state,
         "review_sha256": _review_digest(item, reviews),
         "release_authorized": False,

@@ -417,3 +417,32 @@ async def test_baseline_record_cannot_be_repriced_behind_a_newer_version(plannin
     ledger["baseline_ref"] = old
     rejected = await owner.post(endpoint, json={"expected_version": 2, "inputs": data["inputs"]})
     assert rejected.status_code == 409 and "baseline" in rejected.text
+
+
+async def test_posting_trace_is_derived_from_both_immutable_versions(planning):
+    owner = planning["owner"]
+    data = (await owner.get(BASE + "/examples/portfolio-100")).json()
+    lines = data["inputs"]["portfolio"]["ledger"]["lines"]
+    lines[0].update(posted_cents=166136, reference="DEMO-incorrect")
+    initial = await post(owner, SCENARIOS, dict(title="Correction drill", **data))
+    path = SCENARIOS + "/" + initial["id"]
+    lines[0].update(posted_cents=166134, reference="DEMO-order-000")
+    lines.reverse()
+    body = {"inputs": data["inputs"], "expected_version": 1}
+    assert (await owner.post(path + "/revisions", json=dict(body, posting_trace={}))).status_code == 422
+    saved = await post(owner, path + "/revisions", body)
+    trace = saved["posting_trace"]
+    assert trace["from_version"] == 1 and trace["from_input_sha256"] == initial["input_sha256"]
+    assert trace["actor_id"] and trace["to_version"] == 2
+    assert trace["changes"] == [
+        {"order": "order-000", "field": "posted_cents", "before": 166136, "after": 166134},
+        {"order": "order-000", "field": "reference", "before": "DEMO-incorrect", "after": "DEMO-order-000"},
+    ]
+    packet = (await owner.get(path + "/packet?version=2")).json()
+    assert packet["posting_trace"] == trace
+    assert packet["report"]["portfolio"]["matched_postings"]
+    assert (await planning["viewer"].get(path)).status_code == 404
+    assert (await owner.get(path + "?version=1")).json()["posting_trace"] is None
+    assert (await owner.post(path + "/replay?version=2")).json()["matches"]
+    again = await post(owner, path + "/revisions", body)
+    assert again["posting_trace"] == trace

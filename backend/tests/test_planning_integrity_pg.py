@@ -182,3 +182,28 @@ async def test_legacy_fee_claim_with_extra_costs_requires_new_version(lots):
     assert (await owner.get(path + "/packet")).status_code == 409
     refreshed = await q.u.post(owner, path + "/revisions", {"expected_version": 1, "inputs": data["inputs"]})
     assert not refreshed["stale"] and refreshed["report"]["sector"]["options"][0]["fee_ceiling_cents"] == 6920
+
+
+async def test_legacy_calendar_result_can_be_inspected_but_must_be_rerun(lots):
+    api, usage, *_ = lots
+    owner = api["owner"]
+    data = q.planning.new()
+    data["inputs"]["portfolio"]["calendars"]["workstation"][0][0] = 15
+    saved = await q.u.post(owner, scenarios, data)
+    path = scenarios + "/" + saved["id"]
+    report = saved["report"]
+    portfolio = report["portfolio"]
+    portfolio.pop("reservation_conflicts")
+    portfolio.update(conflicts=0, first_conflict=None, conflict_keys=[])
+    async with get_session_factory()() as db:
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=usage["org_id"], scenario_id=saved["id"], version=1)
+            .values(report=report, result_sha256=service.digest(report))
+        )
+        await db.commit()
+    old = (await owner.get(path)).json()
+    assert old["integrity"] and old["stale"] and old["recheck_portfolio"]
+    assert (await owner.get(path + "/packet")).status_code == 409
+    refreshed = await q.u.post(owner, path + "/revisions", {"expected_version": 1, "inputs": data["inputs"]})
+    assert not refreshed["stale"] and refreshed["report"]["portfolio"]["conflicts"] == 1

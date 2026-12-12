@@ -19,7 +19,7 @@ def portfolio():
     plan = case["portfolio"]
     shifts = [[day * 1440, day * 1440 + 480] for day in range(14)]
     assets = [f"{kind}-{i}" for i in range(10) for kind in ("mill", "tool", "operator")]
-    plan["calendars"] = {name: shifts for name in assets}
+    plan["calendars"] = {name: [window.copy() for window in shifts] for name in assets}
     plan["commitments"] = [{"resource": name, "start": 0, "end": 30} for name in assets]
     plan["jobs"] = [
         {

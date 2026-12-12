@@ -117,25 +117,75 @@ def _book(job, free, prior, earliest, skills):
     )
 
 
-def schedule(case):
+def _blocked(windows, busy, start, end):
+    """First unavailable interval for a fixed reservation, before any jobs move."""
+    if windows is None:
+        return start, end, "Unknown resource"
+    cursor = start
+    for left, right in windows:
+        if left > cursor or cursor >= end:
+            break
+        cursor = max(cursor, right)
+    unavailable = [
+        (max(start, a), min(end, b), "Overlaps " + name) for a, b, name in busy if start < b and end > a
+    ]
+    if cursor < end:
+        resume = next((a for a, _ in windows if a > cursor), end)
+        unavailable.append((cursor, min(end, resume), "Outside staffed hours"))
+    return min(unavailable, default=None)
+
+
+def reserved_calendar(case, outage=None):
     free = {name: _union(ranges) for name, ranges in case.get("calendars", {}).items()}
+    staffed = free.copy()
     busy = defaultdict(list)
-    conflicts = []
-    first_reservation = None
-    for row in case.get("commitments", []):
-        r, start, end = row["resource"], row["start"], row["end"]
+    issues = []
+    if outage:
+        resource, start, end = outage["resource"], outage["start"], outage["end"]
+        if resource not in free or end <= start:
+            raise ValueError("Select an existing resource and a positive outage interval.")
+        busy[resource].append((start, end, "outage"))
+        free[resource] = _without(free[resource], start, end)
+    for index, row in enumerate(case.get("commitments", []), 1):
+        resource, start, end = row["resource"], row["start"], row["end"]
         if end <= start:
             raise ValueError("A reservation must end after it starts.")
-        if r not in free or any(start < b and end > a for a, b in busy[r]):
-            conflicts.append(f"{r} at {start}")
-            if not first_reservation:
-                first_reservation = {
-                    "id": r,
-                    "reason": f"Conflicting or unknown resource at minute {start}",
-                    "alternative_minute": None,
+        conflict = _blocked(staffed.get(resource), busy[resource], start, end)
+        if conflict:
+            left, right, reason = conflict
+            issues.append(
+                {
+                    "reservation": index,
+                    "resource": resource,
+                    "start": start,
+                    "end": end,
+                    "reason": reason,
+                    "blocked_start": left,
+                    "blocked_end": right,
                 }
-        busy[r].append((start, end))
-        free[r] = _without(free.get(r, []), start, end)
+            )
+        busy[resource].append((start, end, f"reservation {index}"))
+        if resource in free:
+            free[resource] = _without(free[resource], start, end)
+    # Each alternative stands alone. A planner must rerun the jobs before saving.
+    for issue in issues:
+        issue["alternative_start"], _ = _slot(
+            free, [issue["resource"]], issue["end"], issue["end"] - issue["start"]
+        )
+    return free, issues
+
+
+def schedule(case, *, outage=None):
+    free, issues = reserved_calendar(case, outage)
+    conflicts = [f"{row['resource']} at {row['blocked_start']}" for row in issues]
+    first_reservation = None
+    if issues:
+        first = issues[0]
+        first_reservation = {
+            "id": first["resource"],
+            "reason": f"{first['reason']} at minute {first['blocked_start']}",
+            "alternative_minute": first["alternative_start"],
+        }
     jobs, duplicates = unique(case.get("jobs", []))
     requested = 0
     for job in jobs.values():
@@ -191,6 +241,7 @@ def schedule(case):
         "unbooked": list(failed.values()),
         "conflicts": len(conflicts),
         "conflict_keys": conflicts,
+        **({"reservation_conflicts": issues} if issues else {}),
         "zone": case.get("zone", "UTC"),
         "first_conflict": first_reservation or next(iter(failed.values()), None),
     }
@@ -226,12 +277,7 @@ def simulate(case):
     job = dict(jobs[key])
     if trial.get("ready") is not None:
         job["ready"] = trial["ready"]
-    changes = list(case.get("commitments", []))
     outage = trial.get("outage")
-    if outage:
-        if outage["resource"] not in case["calendars"]:
-            raise ValueError("Select an outage resource from this calendar.")
-        changes.append(outage)
     alternates = job.get("alternates", [])
     selected = trial.get("route")
     route_ids = {r["id"] for r in alternates}
@@ -244,7 +290,7 @@ def simulate(case):
     before = {item["id"]: item["available"] for item in original["assignments"]}
     for route, proposed in choices:
         options = [proposed if row["id"] == key else row for row in case["jobs"]]
-        run = schedule({**case, "jobs": options, "commitments": changes})
+        run = schedule({**case, "jobs": options}, outage=outage)
         after = {item["id"]: item["available"] for item in run["assignments"]}
         conflicts = [row["reason"] for row in run["unbooked"] if row["id"] == key]
         if (

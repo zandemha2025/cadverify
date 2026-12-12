@@ -355,3 +355,98 @@ def test_a_known_drawing_and_geometry_cannot_borrow_a_different_usage(key):
     status = evaluate("spares", data, {"usage": usage})["sector"]
     assert not status["reference_matches"] and not status["scope_eligible"]
     assert status["break_even_each_cents"] is None
+
+
+def test_off_shift_commitment_withholds_capital_until_it_moves():
+    data = preview_body("portfolio-100")["inputs"]
+    plan = data["portfolio"]
+    plan["calendars"]["operator-0"][0][0] = 31
+    held = run(data)
+    assert held["conflicts"] == 1 and held["annual_net_cents"] is None
+    assert held["finance"]["opportunity_cents"] is None
+    (issue,) = held["reservation_conflicts"]
+    assert issue == {
+        "reservation": 3,
+        "resource": "operator-0",
+        "start": 0,
+        "end": 30,
+        "reason": "Outside staffed hours",
+        "blocked_start": 0,
+        "blocked_end": 30,
+        "alternative_start": 31,
+    }
+    plan["commitments"][2].update(start=31, end=61)
+    fixed = run(data)
+    assert fixed["conflicts"] == 0 and fixed["finance"]["opportunity_cents"] == 30000
+    assert next(a["start"] for a in fixed["assignments"] if a["id"] == "order-000") == 61
+
+
+def test_exact_half_open_commitments_against_each_staffed_minute():
+    from src.planning.schedule import schedule
+
+    for mask in range(32):
+        staffed = {minute for minute in range(5) if mask & (1 << minute)}
+        windows = [[minute, minute + 1] for minute in sorted(staffed)]
+        for start in range(5):
+            for end in range(start + 1, 6):
+                entry = {"resource": "crew", "start": start, "end": end}
+                result = schedule({"calendars": {"crew": windows}, "commitments": [entry]})
+                gaps = set(range(start, end)) - staffed
+                assert result["conflicts"] == int(bool(gaps)), (windows, entry)
+                if gaps:
+                    (issue,) = result["reservation_conflicts"]
+                    assert issue["blocked_start"] == min(gaps)
+                    assert issue["blocked_end"] == next(
+                        (m for m in range(min(gaps), end) if m in staffed), end
+                    )
+
+
+def test_reservation_and_maintenance_overlap_names_the_precise_slot():
+    plan = inputs_for("tooling")["portfolio"]
+    from src.planning.schedule import simulate
+
+    def booking(start, end):
+        return {"resource": "workstation", "start": start, "end": end}
+
+    plan["commitments"].append(booking(60, 120))
+    plan["trial"] = {"job_id": plan["jobs"][0]["id"], "outage": booking(150, 720)}
+    result = simulate(plan)
+    (conflict,) = result["reservation_conflicts"]
+    assert conflict["reason"] == "Overlaps reservation 1" and conflict["reservation"] == 2
+    assert (conflict["blocked_start"], conflict["blocked_end"]) == (60, 90)
+    assert conflict["alternative_start"] == 1440
+    plan["commitments"][1] = booking(90, 150)
+    assert not simulate(plan)["conflicts"]  # A maintenance window can extend beyond the shift.
+    plan["trial"]["outage"]["start"] = 149
+    (conflict,) = simulate(plan)["reservation_conflicts"]
+    assert (conflict["reason"], conflict["reservation"]) == ("Overlaps outage", 2)
+    assert (conflict["blocked_start"], conflict["blocked_end"]) == (149, 150)
+
+
+def test_duplicate_posting_disqualifies_every_matching_order_in_both_orders():
+    data = preview_body("portfolio-100")["inputs"]
+    lines = data["portfolio"]["ledger"]["lines"]
+    lines[1]["reference"] = lines[0]["reference"]
+    for _ in range(2):
+        result = run(data)
+        assert not result["matched_postings"] and result["simulated_benefit_cents"] is None
+        flags = [row for row in result["order_ledger"] if row["reason"]]
+        assert [row["order"] for row in flags] == ["order-000", "order-001"]
+        assert all(row["difference_cents"] is None for row in flags)
+        lines.reverse()
+
+
+@pytest.mark.parametrize("lines", [True, False])
+def test_reversing_all_accepted_units_retains_cost_but_no_attributed_difference(lines):
+    data = outage()
+    ledger = data["portfolio"]["ledger"]
+    ledger["returned"] = ledger["units"]
+    if not lines:
+        ledger["lines"] = []
+    for row in ledger["lines"]:
+        row["returned"] = row["units"]
+    result = run(data)
+    assert result["actual_cents"] == 15010 and result["accepted"] == 0
+    assert result["simulated_benefit_cents"] is None and not result["matched_postings"]
+    assert all(row["difference_cents"] is None for row in result["order_ledger"])
+    assert result["ledger_hold"]
