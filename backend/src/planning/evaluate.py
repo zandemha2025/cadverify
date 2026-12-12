@@ -264,6 +264,16 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
                     "Check site, usage, duty, revision and geometry before comparing.",
                 )
             )
+        for source in basis.get("sources", []):
+            if not source["current"] or source["held"]:
+                issues.append(
+                    blocker(
+                        "source",
+                        "A linked source has expired or an inspection is on hold.",
+                        "Quality",
+                        "Reconcile the source revision and any held lots.",
+                    )
+                )
         receipts = basis.get("receipts", [])
         metrics.append(
             metric(

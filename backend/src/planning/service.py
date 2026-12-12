@@ -11,6 +11,7 @@ from ulid import ULID
 
 from src.auth.rbac import OrgAuthContext
 from src.db.planning import Scenario, ScenarioReview, ScenarioRevision
+from src.imports.service import planning_sources
 from src.services.audit_service import append_audit_entry
 from src.services.supplier_evidence import query_planning_evidence
 from src.services.usage_access import lock_key, now, permitted, principal, require_usage
@@ -82,7 +83,8 @@ async def _basis(session, ctx, usage_id, expected_version=None, *, action="read"
         }
         for row in evidence
     ]
-    return {"usage": usage, "receipts": receipts}
+    sources = await planning_sources(session, ctx.org_id, usage_id, item["version"])
+    return {"usage": usage, "receipts": receipts, "sources": sources}
 
 
 async def _calculate(sector, inputs, basis):
@@ -136,6 +138,7 @@ def _item(head, revision, basis):
     stale = (
         revision.version != head.version
         or revision.basis != basis
+        or any(not s["current"] or s["held"] for s in basis.get("sources", []))
         or not basis.get("usage", {}).get("active", True)
     )
     return {

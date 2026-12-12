@@ -1,0 +1,393 @@
+"""Validate a complete file before any row becomes visible to a downstream reader."""
+
+from collections import Counter, defaultdict
+from datetime import UTC
+from decimal import Decimal, localcontext
+from graphlib import CycleError, TopologicalSorter
+
+from src.planning.common import digest
+from src.planning.schedule import _union, _without
+
+from .contracts import timestamp
+from .parse import adapter, amount, read_file, validate
+
+PARENT_KINDS = {
+    "receipt": {"order"},
+    "schedule": {"order"},
+    "reversal": {"receipt"},
+    "cancellation": {"order"},
+    "invoice": {"order"},
+    "tax": {"order", "invoice"},
+    "withdrawal": {"quote"},
+    "award": {"quote"},
+    "deviation": {"inspection", "nonconformance"},
+    "occurrence": {"part", "product"},
+    "dataset": {"part"},
+    "document": {"part"},
+    "change": {"part"},
+}
+
+
+def _reject(entry, reason):
+    entry.update(status="rejected", reason=reason)
+
+
+def _label(value):
+    return value if isinstance(value, str) and len(value) <= 160 and all(ord(c) >= 32 for c in value) else ""
+
+
+def _records(body, previous, history, issues):
+    connector = adapter(body.source)
+    instant = timestamp(body.as_of)
+    seen = {}
+    records = []
+    pages = set()
+    for number, row in enumerate(read_file(body), 1):
+        key = _label(row.get("source_key"))
+        rev = _label(row.get("revision"))
+        entry = {
+            "row_no": number,
+            "source_key": key,
+            "revision": rev,
+            "event_time": None,
+            "normalized": {},
+            "original_unit": _label(row.get("unit")) or None,
+            "tombstone": False,
+            "status": "accepted",
+            "reason": None,
+            "digest": digest(row),
+        }
+        records.append(entry)
+        try:
+            occurred = validate(row, body, instant, connector)
+        except (ValueError, OverflowError) as exc:
+            _reject(entry, str(exc).replace("\x00", "")[:240])
+            continue
+        entry.update(
+            event_time=occurred, normalized=row, digest=digest(row), tombstone=row.get("tombstone") == "true"
+        )
+        if "page" in row:
+            pages.add((int(row["page"]), int(row["expected_pages"])))
+        if key in seen:
+            if seen[key]["digest"] != entry["digest"]:
+                _reject(entry, "Conflicting records for the same source key")
+                _reject(seen[key], "Conflicting records for the same source key")
+            else:
+                entry["status"] = "duplicate"
+            continue
+        seen[key] = entry
+        prior = previous.get(key)
+        old = history.get((key, rev))
+        if old and old != entry["digest"]:
+            _reject(entry, "Same revision has different contents")
+        elif prior:
+            if prior["revision"] == rev:
+                if prior["digest"] == entry["digest"]:
+                    entry["status"] = "unchanged"
+                else:
+                    _reject(entry, "Same revision has different contents")
+            elif prior["event_time"] >= occurred or (
+                rev.isdigit() and prior["revision"].isdigit() and int(rev) <= int(prior["revision"])
+            ):
+                _reject(entry, "Stale or ambiguous revision")
+            elif prior["normalized"]["kind"] != row["kind"]:
+                _reject(entry, "Record kind changed for an existing key")
+            elif prior["normalized"].get("usage_id") != row.get("usage_id"):
+                _reject(entry, "Controlled usage identity changed")
+        elif entry["tombstone"]:
+            _reject(entry, "Cannot remove an unknown key")
+    if pages:
+        expected = {x[1] for x in pages}
+        if (
+            len(expected) != 1
+            or {x[0] for x in pages} != set(range(1, max(expected) + 1))
+            or any("page" not in row["normalized"] for row in seen.values())
+        ):
+            issues.append("Incomplete or inconsistent page sequence.")
+    if set(previous) - set(seen):
+        issues.append("Prior keys are absent. Include every key or an explicit tombstone.")
+    if body.expected_rows != len(records) - sum(e["status"] == "duplicate" for e in records):
+        issues.append("The number of distinct source lines differs from the control count.")
+    if not body.complete:
+        issues.append("Source export is incomplete.")
+    return records, seen
+
+
+def _links(entries, issues):
+    active = {
+        key: e["normalized"] for key, e in entries.items() if not e["tombstone"] and e["status"] != "rejected"
+    }
+    products = defaultdict(list)
+    for key, row in active.items():
+        if row["kind"] in ("product", "part"):
+            products[row["part_id"]].append(key)
+    for entry in entries.values():
+        row = entry["normalized"]
+        if (
+            row.get("kind") in ("stock", "order", "quote")
+            and not entry["tombstone"]
+            and products
+            and row["part_id"] not in products
+        ):
+            _reject(entry, "Product reference is missing or ambiguous")
+    tree = TopologicalSorter()
+    packs = defaultdict(set)
+    for key, row in active.items():
+        entry = entries[key]
+        kind = row["kind"]
+        if kind in ("product", "part") and len(products[row["part_id"]]) > 1:
+            _reject(entry, "Ambiguous product revision or iteration")
+        if (kind in ("stock", "order") or (kind == "quote" and products)) and len(
+            products.get(row["part_id"], [])
+        ) != 1:
+            _reject(entry, "Product reference is missing or ambiguous")
+        if kind in ("order", "stock"):
+            packs[row["part_id"], row["site_id"]].add((row["unit"], row.get("pack_size", "1")))
+        if row.get("parent_assembly"):
+            parent = products.get(row["parent_assembly"])
+            if not parent or len(parent) != 1:
+                _reject(entry, "Missing assembly")
+            else:
+                tree.add(key, parent[0])
+        if kind in PARENT_KINDS:
+            parent = active.get(row["parent_key"])
+            if not parent or parent["kind"] not in PARENT_KINDS[kind]:
+                _reject(entry, "Missing or incompatible parent")
+                continue
+            if kind in (
+                "receipt",
+                "reversal",
+                "cancellation",
+                "tax",
+                "invoice",
+                "schedule",
+                "award",
+                "withdrawal",
+            ):
+                if any(
+                    row.get(k) != parent.get(k) for k in ("part_id", "site_id", "unit", "pack_size") if k in row
+                ):
+                    _reject(entry, "Commercial units, pack or site do not match the parent")
+                if row.get("currency", parent.get("currency")) != parent.get("currency"):
+                    _reject(entry, "Commercial currency differs from the parent")
+                if row["event_time"] < parent["event_time"]:
+                    _reject(entry, "Child event predates its parent")
+            if kind == "occurrence":
+                child = active.get(row["child_key"])
+                if not child or child["kind"] not in ("part", "product"):
+                    _reject(entry, "Missing critical BOM child")
+                elif any(row.get(k) != linked.get(k) for linked in (child, parent) for k in ("variant", "rule")):
+                    _reject(entry, "BOM configuration differs")
+                else:
+                    tree.add(row["child_key"], row["parent_key"])
+            elif kind == "dataset" and row.get("part_id") != parent.get("part_id"):
+                _reject(entry, "Dataset belongs to a different item")
+    if any(len(sizes) > 1 for sizes in packs.values()):
+        issues.append("Mixed units or pack sizes for one item at a site.")
+    try:
+        return active, list(tree.static_order())
+    except CycleError:
+        issues.append("Cyclic assembly.")
+        return active, []
+
+
+def _purchasing(active, issues):
+    received = Counter()
+    reversed_units = Counter()
+    cancelled = Counter()
+    for row in active.values():
+        qty = Decimal(row.get("quantity", "0"))
+        if row["kind"] == "receipt":
+            received[row["parent_key"]] += qty
+        if row["kind"] == "reversal" and row["parent_key"] in active:
+            prior = active[row["parent_key"]]
+            if prior["kind"] == "receipt":
+                reversed_units[row["parent_key"]] += qty
+                received[prior["parent_key"]] -= qty
+        if row["kind"] == "cancellation":
+            cancelled[row["parent_key"]] += qty
+    if any(q > Decimal(active[key]["quantity"]) for key, q in reversed_units.items()):
+        issues.append("Reversal exceeds the referenced receipt.")
+    orders = []
+    for key, row in active.items():
+        if row["kind"] == "order":
+            remaining = Decimal(row["quantity"]) - received[key] - cancelled[key]
+            if remaining < 0 or received[key] < 0:
+                issues.append("Receipt balance exceeds outstanding units.")
+            orders.append(
+                {
+                    "key": key,
+                    "received": str(received[key]),
+                    "cancelled": str(cancelled[key]),
+                    "outstanding": str(remaining),
+                    "unit": row["unit"],
+                    "currency": row["currency"],
+                }
+            )
+    return {"orders": orders}
+
+
+def _plant_time(rows, issues):
+    calendars = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        start, end = [int(timestamp(row[k]).timestamp()) for k in ("start", "end")]
+        if start % 60 or end % 60 or start >= end:
+            issues.append("Shift records must use whole minutes.")
+            continue
+        calendars[(row["site_id"], row["resource"])][row["kind"]].append((start, end))
+    durations = []
+    for (site, resource), events in sorted(calendars.items()):
+        free = _union(events.pop("shift", []))
+        total = sum(b - a for a, b in free) // 60
+        for a, b in _union([span for ranges in events.values() for span in ranges]):
+            free = _without(free, a, b)
+        usable = sum(b - a for a, b in free) // 60
+        durations.append(
+            {
+                "site": site,
+                "resource": resource,
+                "staffed_min": total,
+                "free_min": usable,
+                "blocked_min": total - usable,
+                "free_epoch_min": [[a // 60, b // 60] for a, b in free],
+            }
+        )
+    return {"resources": durations}
+
+
+def _sourcing(rows, as_of):
+    withdrawn = {r["parent_key"] for r in rows if r["kind"] == "withdrawal"}
+    terms = set()
+    offers = []
+    for row in rows:
+        if row["kind"] != "quote":
+            continue
+        current = (
+            row["status"] == "active"
+            and row["source_key"] not in withdrawn
+            and timestamp(row["valid_until"]) >= as_of
+        )
+        if current:
+            terms.add(
+                tuple(
+                    row[k]
+                    for k in (
+                        "part_id",
+                        "drawing",
+                        "line",
+                        "quantity",
+                        "unit",
+                        "currency",
+                        "finish",
+                        "terms",
+                        "exclusions",
+                    )
+                )
+            )
+        total = (
+            Decimal(row["quantity"]) * Decimal(row["unit_price"])
+            + Decimal(row["lot_charge"])
+            + Decimal(row["tooling"])
+        )
+        offers.append(
+            {
+                "key": row["source_key"],
+                "site": row["supplier_site_id"],
+                "active": current,
+                "currency": row["currency"],
+                "total": str(total),
+            }
+        )
+    return {
+        "offers": offers,
+        "comparable_terms": len(terms) == 1 and sum(o["active"] for o in offers) > 1,
+        "award_authorized": False,
+    }
+
+
+def _quality(rows, as_of):
+    held = set()
+    for r in rows:
+        if (
+            r["kind"] != "inspection"
+            or r["disposition"] != "pass"
+            or r["first_article"] != "pass"
+            or ("valid_until" in r and timestamp(r["valid_until"]) < as_of)
+        ):
+            held.add(r["lot"])
+    return {"held_lots": sorted(held), "release_authorized": False}
+
+
+def _summary(source, active, as_of, ordering, issues):
+    if source == "sap":
+        return _purchasing(active, issues)
+    if source in ("teamcenter", "windchill"):
+        return {
+            "parent_first": ordering,
+            "configured_items": sum(row["kind"] == "part" for row in active.values()),
+            "dataset_digests": {k: r["sha256"] for k, r in active.items() if r["kind"] == "dataset"},
+        }
+    rows = list(active.values())
+    if source == "mes":
+        return _plant_time(rows, issues)
+    if source == "sourcing":
+        return _sourcing(rows, as_of)
+    return _quality(rows, as_of)
+
+
+def _totals(records, body, issues):
+    quantities = Counter()
+    money = Counter()
+    amounts = defaultdict(lambda: [Decimal(0), Decimal(0)])
+    for item in records:
+        row = item["normalized"]
+        if item["status"] in ("rejected", "duplicate") or item["tombstone"] or "quantity" not in row:
+            continue
+        currency = row.get("currency", "")
+        unit = row["unit"]
+        key = row["kind"]
+        qty = Decimal(row["quantity"])
+        price = Decimal(row.get("unit_price", "0"))
+        quantities[f"{key}/{unit}"] += qty
+        amounts[key, currency, unit][0] += qty
+        if currency:
+            money[currency] += qty * price
+            amounts[key, currency, unit][1] += qty * price
+    for controls, result in ((body.quantity_totals, quantities), (body.currency_totals, money)):
+        if controls and {k: amount(v) for k, v in controls.items()} != dict(result):
+            issues.append("Control totals differ. Check quantities, units and currencies.")
+    return [
+        {"kind": key, "currency": c, "unit": u, "quantity": str(q), "amount": str(p) if c else None}
+        for (key, c, u), (q, p) in sorted(amounts.items())
+    ]
+
+
+def reconcile(body, previous, history):
+    issues = []
+    records, seen = _records(body, previous, history, issues)
+    active, ordering = _links(seen, issues)
+    with localcontext() as decimal:
+        decimal.prec = 48
+        summary = _summary(body.source, active, timestamp(body.as_of).astimezone(UTC), ordering, issues)
+        totals = _totals(records, body, issues)
+    counts = Counter(row["status"] for row in records)
+    rejected = [
+        {"row": r["row_no"], "key": r["source_key"], "reason": r["reason"]}
+        for r in records
+        if r["status"] == "rejected"
+    ]
+    report = {
+        "counts": {
+            "received": len(records),
+            "accepted": counts["accepted"],
+            "unchanged": counts["unchanged"] + counts["duplicate"],
+            "rejected": len(rejected),
+            "duplicates": counts["duplicate"],
+        },
+        "rejects": rejected[:100],
+        "totals_by_currency_unit": totals,
+        "summary": summary,
+        "issues": list(dict.fromkeys(issues)),
+        "publishable": not issues and not rejected,
+    }
+    return records, report
