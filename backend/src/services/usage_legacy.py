@@ -8,7 +8,7 @@ from __future__ import annotations
 from sqlalchemy import event, exists, or_, select
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 
-from src.db.models import Analysis, Batch, BatchItem, BomEdge, CostDecision, Job, PartContext, PartSignature, PartSummary
+from src.db.models import Analysis, Batch, BatchItem, BomEdge, CostDecision, GroundTruthRecordRow, Job, PartContext, PartSignature, PartSummary
 from src.db.usages import PartUsage
 
 
@@ -33,6 +33,9 @@ def _hidden_batch():
 _LEGACY_FILTERS = (
     *(with_loader_criteria(model, ~_controlled(model.org_id, model.mesh_hash), include_aliases=True)
       for model in (Analysis, CostDecision, PartContext, PartSignature, PartSummary)),
+    with_loader_criteria(GroundTruthRecordRow,
+                         ~_controlled(GroundTruthRecordRow.org_id, GroundTruthRecordRow.evidence_sha256),
+                         include_aliases=True),
     with_loader_criteria(Job, ~_controlled(Job.org_id, Job.params_json["mesh_hash"].astext), include_aliases=True),
     with_loader_criteria(BomEdge, ~_controlled(BomEdge.org_id, BomEdge.assembly_key), include_aliases=True),
     with_loader_criteria(Batch, ~_hidden_batch(), include_aliases=True),
