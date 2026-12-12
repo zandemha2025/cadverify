@@ -83,6 +83,76 @@ async function packages(held) {
     check(name + " release instructions", /download the ZIP/i.test(copy) === !held);
     check(name + " hold reason", /Export on hold|Internal draft/i.test(copy) === held);
     if (v4) check(name + " share availability", await panel.getByRole("button", { name: "Share", exact: true }).isDisabled() === held);
+    else {
+      check(name + " delivery disclosure", copy.includes("Not sent by ScaleCAD"));
+      const approval = panel.getByRole("columnheader", { name: /^approval when built$/i });
+      check(name + " saved approval labels", copy.includes("Approved when built") && await approval.isVisible());
+    }
+  }
+}
+
+async function packageList() {
+  await page.goto("/rfq-packages");
+  for (const held of [true, false]) {
+    const name = held ? "Held sourcing check" : "Eligible sourcing check";
+    const row = page.getByRole("row").filter({ has: page.getByRole("button", { name, exact: true }) });
+    await row.waitFor();
+    check(name + " saved count", (await row.innerText()).includes("approved when built"));
+    const zip = row.getByRole("button", { name: held ? "On hold" : "ZIP", exact: true });
+    check(name + " list download", await zip.isDisabled() === held);
+  }
+  const copy = await page.locator("body").innerText();
+  check("list keeps drafts internal", copy.includes("Drafts stay internal"));
+  check("list explains who sends", copy.includes("ScaleCAD doesn't send packages or track replies"));
+  await screenshot("legacy-list");
+}
+
+async function shareWithClipboardDenied() {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const hash = new URL(page.url()).pathname.split("/").at(-1);
+  assert.match(hash, /^[a-f0-9]{64}$/);
+  const response = await page.request.get("/api/proxy/cost-decisions?mesh_hash=" + hash);
+  assert(response.ok());
+  const rows = (await response.json()).cost_decisions.filter(row => row.filename === "tube.stl");
+  assert.equal(rows.length, 1);
+  const record = "/api/proxy/cost-decisions/" + rows[0].id;
+  assert(!rows[0].is_public);
+  await page.context().grantPermissions([], { origin: app });
+  const dialog = page.getByRole("dialog");
+  const create = dialog.getByRole("button", { name: "Create and copy" });
+  const warning = dialog.getByText(/A new link switches that one off/);
+  let created = false;
+  try {
+    await page.getByRole("button", { name: "Share", exact: true }).first().click();
+    await create.waitFor();
+    check("no prior link on fresh record", !await warning.isVisible());
+    const [made] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === record + "/share"),
+      create.click(),
+    ]);
+    assert(made.ok());
+    created = true;
+    await dialog.getByText(/Copy didn't work/).waitFor();
+    const link = dialog.locator("input[readonly]");
+    check("manual copy available", Boolean(await link.inputValue()));
+    await page.screenshot({ path: path.join(out, "manual-copy.png"), mask: [link] });
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    check("no false clipboard confirmation", !await page.getByText(/Link copied\./).isVisible());
+    await page.getByRole("navigation", { name: "Questions about this part" }).getByRole("button", { name: /^Decision/ }).click();
+    await page.getByRole("button", { name: "Share a link", exact: true }).click();
+    await create.waitFor();
+    check("another entry point warns before replacing", await warning.isVisible());
+    await screenshot("replace-link");
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  } finally {
+    await page.context().clearPermissions();
+    if (created) {
+      const off = await page.request.delete(record + "/share", { headers: { Origin: app } });
+      assert(off.ok());
+      const refreshed = await page.request.get(record);
+      assert(refreshed.ok());
+      check("creator revoked the saved link", (await refreshed.json()).share_status === "off");
+    }
   }
 }
 
@@ -121,6 +191,19 @@ async function upload(part) {
     await panel.getByRole("button", { name: "Open result", exact: true }).click();
     await page.getByText(/Priced in steel by default/).first().waitFor();
     await screenshot("frame-breakdown");
+    const lot = details.weldment.breakdown.totals["100"];
+    assert.equal(lot.unit_cost_usd, 27.75);
+    assert.equal(lot.batch_cost_usd, 2774.64);
+    assert.equal(lot.confidence.validated, false);
+    await page.locator(".gh").filter({ hasText: "Frames" }).getByRole("button", { name: "100", exact: true }).click();
+    const order = page.locator(".ln").filter({ hasText: "Order for 100" });
+    await order.scrollIntoViewIfNeeded();
+    check("frame order uses unrounded prices", (await order.innerText()).includes("$2,774.64"));
+    check("per-frame estimate for 100", await page.getByText("$27.75", { exact: true }).first().isVisible());
+    const exclusions = await page.locator(".ln").filter({ hasText: "Not priced" }).innerText();
+    check("frame exclusions", exclusions.includes("edge prep") && exclusions.includes("finishing"));
+    check("no calibration claim", await page.getByText("Uncalibrated fabrication estimate", { exact: true }).isVisible());
+    await screenshot("frame-100");
   } else {
     assert.equal(result.status(), 200);
     assert.equal(data.material_class, "polymer");
@@ -140,10 +223,18 @@ async function mobileResult(width) {
   }
   const run = panel.getByRole("button", {name: "Screen stored CAD"});
   const rated = panel.getByLabel("Rated pressure, bar");
+  const grade = panel.getByLabel("Declared grade");
+  const units = panel.getByLabel("STL source units");
+  await rated.fill("300");
+  await units.selectOption("mm");
+  await grade.selectOption("");
+  check(width + " missing grade held", await run.isDisabled());
+  await grade.selectOption({ label: "316L" });
+  await units.selectOption("");
+  check(width + " missing STL units held", await run.isDisabled());
+  await units.selectOption("mm");
   await rated.fill("0");
   check(width + " invalid input held", await run.isDisabled());
-  await panel.getByLabel("Declared grade").selectOption({ label: "316L" });
-  await panel.getByLabel("STL source units").selectOption("mm");
   await rated.fill("300");
   const [response] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/pressure-screen") && r.request().method() === "POST"),
@@ -168,12 +259,14 @@ try {
   await post("/api/auth/login", { email: fixture.user, password: fixture.pw });
   await packages(true);
   await packages(false);
+  await packageList();
   await upload("frame");
   await upload("tube");
   const skip = page.getByRole("button", {name: "Skip tips", exact: true});
   await skip.click();
   await page.getByRole("complementary", {name: "Your shop"}).waitFor();
   for (const width of [320, 390]) await mobileResult(width);
+  await shareWithClipboardDenied();
   assert.deepEqual(errors, []);
   assert.deepEqual(checks.filter((item) => !item.pass), []);
   console.log(checks.length + " browser assertions passed");
