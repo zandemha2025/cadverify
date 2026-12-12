@@ -352,3 +352,34 @@ async def test_near_net_cost_without_finish_cannot_be_released(plant, monkeypatc
     decision = await post(owner, path + "/decisions", cmd(rerun=True))
     assert decision["reason_code"] == "route"
     assert decision["estimate"] is None
+
+
+async def test_legacy_bom_and_manifest_hide_exact_references_without_partial_rollups(plant):
+    from src.db.models import BomEdge, ManifestPart
+    from src.services import bom_service, manifest_service
+
+    tenant, users, clients, mesh, _ = plant
+    org = tenant["org"]
+    async with get_session_factory()() as db, db.begin():
+        for tree, ref in (("by-number", "00017"), ("by-hash", mesh), ("unrelated", "00018")):
+            await bom_service.ingest_bom_rows(db, org, tree, [
+                {"parent_ref": "root", "child_ref": "sub"},
+                {"parent_ref": "sub", "child_ref": ref}])
+        db.add_all([ManifestPart(org_id=org, part_id="00017", description="Protected"),
+                    ManifestPart(org_id=org, part_id="00018", description="Open")])
+    await post(clients["owner"], API, body(mesh))
+    async with get_session_factory()() as db, db.begin():
+        trees = await bom_service.load_org_trees(db, org)
+        assert list(trees) == ["unrelated"]
+        assert len(trees["unrelated"]) == 2
+        for tree in ("by-number", "by-hash"):
+            assert not await bom_service.load_edges(db, org, tree)
+            with pytest.raises(ValueError):
+                await bom_service.ingest_bom_rows(db, org, tree, [{"parent_ref": "r", "child_ref": "a"}])
+        assert list(await db.scalars(select(ManifestPart.part_id).filter_by(org_id=org))) == ["00018"]
+        row = {k: None for k in manifest_service._DECLARED_FIELDS}
+        counts = await manifest_service.import_manifest(db, org, users["owner"], [
+            {**row, "part_id": "00017"}, {**row, "part_id": "00019", "parent_assembly": "00017"}])
+        assert counts["skipped"] == 2
+        # The legacy rows survive. An incomplete hierarchy would change quantities.
+        assert len((await db.execute(select(BomEdge.__table__).where(BomEdge.org_id == org))).all()) == 6
