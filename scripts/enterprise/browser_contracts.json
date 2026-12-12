@@ -425,5 +425,23 @@
       "A rejected upload cannot display the previous ready verdict"
     ],
     "artifact": "uncovered.png"
+  },
+  "industrial": {
+    "minimum": 53,
+    "artifact": "changed.png",
+    "required": [
+      "Exact replay preserves two uses and one noncritical target",
+      "A measured 30051 exceeds 30050 despite the accepted text",
+      "At 30050 the matching lot still has no release authority",
+      "Earlier inspection replays its original file and loses packet access",
+      "A tolerance-only revision breaks the lot binding without changing the measurement",
+      "Ten pieces without a local price give a 957 cent ceiling and no total",
+      "Unknown freight removes the limit instead of counting as zero",
+      "Revoking the only matching facility removes delivery and holds the lot",
+      "The excluded decision cannot export a review packet",
+      "Another equipment tag cannot inherit the original purchase or inspection",
+      "Five attached source files retain all digests and no write authority",
+      "The trial price and route worksheet use separate charges for ten pieces"
+    ]
   }
 }

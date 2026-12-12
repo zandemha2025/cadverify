@@ -448,6 +448,9 @@ jobs:
           frontend/node_modules/.bin/playwright-core install --with-deps chromium
           scripts/enterprise/verify.sh "$RUNNER_TEMP/supplier-proof"
 
+      - name: Replay directory suspension across two browsers and an API key
+        run: backend/.venv/bin/python scripts/e2e/scim-local.py "$RUNNER_TEMP/identity-proof"
+
       - name: Reopen the offline price study and customer review in Chromium
         run: |
           set -euo pipefail
