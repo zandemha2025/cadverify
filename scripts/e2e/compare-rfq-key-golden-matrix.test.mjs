@@ -59,7 +59,16 @@ test("WORK-08 keeps exact raw-CAD, archive, PDF, and numeric contracts", () => {
     "RFQ unvalidated count",
     "visible RFQ summary counts",
     "RFQ CSV exact raw CAD flags",
-    "supplier PDF repeated raw-CAD warning count",
+    "draft list ZIP disabled",
+    "draft detail ZIP disabled",
+    "draft ZIP rejected by server",
+    "draft share rejected by server",
+    "eligible RFQ release readiness",
+    "supplier ZIP exact entries",
+    "manifest exact supplier parts",
+    "RFQ CSV exact supplier rows",
+    "excludes internal warnings and costs",
+    "rebuild does not unlock previous draft",
   ]) {
     assert.ok(source.includes(exactValue), `runner omitted numeric/content oracle: ${exactValue}`);
   }
