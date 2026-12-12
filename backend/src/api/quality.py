@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.rate_limit import limiter
@@ -30,8 +30,9 @@ async def cases(
     offset: int = Query(0, ge=0, le=1000000),
     limit: int = Query(25, ge=1, le=50),
     eligible: bool = False,
+    usage_id: str | None = Query(None, min_length=1, max_length=180),
 ):
-    return await quality.cases(session, ctx, offset, limit, eligible)
+    return await quality.cases(session, ctx, offset, limit, eligible, usage_id)
 
 
 @router.get("/cases/{case_id}")
@@ -42,8 +43,9 @@ async def detail(
     case_id: str,
     ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
     session: DB,
+    version: int | None = Query(None, ge=1, le=2147483647),
 ):
-    return await quality.detail(session, ctx, case_id)
+    return await quality.detail(session, ctx, case_id, version)
 
 
 @router.post("/cases", status_code=201, dependencies=_WRITE)
@@ -79,8 +81,11 @@ async def export(
     case_id: str,
     ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
     session: DB,
+    version: int | None = Query(None, ge=1, le=2147483647),
 ):
-    record = await quality.detail(session, ctx, case_id)
+    record = await quality.detail(session, ctx, case_id, version)
+    if not record["integrity"]:
+        raise HTTPException(409, "Evidence integrity could not be verified.")
     response.headers["Content-Disposition"] = (
         f'attachment; filename="quality-{record["id"]}-v{record["version"]}.json"'
     )
