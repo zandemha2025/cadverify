@@ -174,4 +174,213 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, link, txt, view, c
     "100 uses replayed identically after reload",
     hundredReplay.matches && hundredReplay.report.sector.use_count === 100,
   );
+  await p.setViewportSize({ width: 1280, height: 900 });
+  const choose = async (name) => {
+    await loadLibrary();
+    const target = link(p, name);
+    await target.focus();
+    await p.keyboard.press("Enter");
+    await p.getByRole("heading", { name, exact: true }).waitFor();
+    rec("Editable · " + name, await button(p, "Run scenario").isVisible());
+  };
+  const total = async (name, expected) => {
+    const text = await p.locator('[data-total="' + name + '"] summary strong').innerText();
+    rec(name + " = " + expected, text === expected);
+  };
+  const trial = async (id, route = "", offline = "", start = "", end = "") => {
+    await section(p, "Move a job").click();
+    await by(p, "Test a schedule change").check();
+    await p.locator("[name=trial_job]").selectOption(id);
+    await p.locator("[name=trial_route]").selectOption(route);
+    await p.locator("[name=trial_out]").selectOption(offline);
+    if (offline) {
+      await by(p, "Outage start minute").fill(start);
+      await by(p, "Outage end minute").fill(end);
+    }
+  };
+
+  await choose("Reconcile inventory and four routes");
+  await txt(p, "Comparable supply routes").waitFor();
+  await button(p, "Finance").click();
+  await total("Addressable spend", "$100.00");
+  await total("Qualified opportunities", "$300.00");
+  await total("Inventory at risk", "$10.00");
+  await total("Documented local spend", "$30.00");
+  await total("Realized savings", "—");
+  await section(p, "Qualified opportunities").click();
+  await p
+    .getByText(/already assigned to another route/)
+    .first()
+    .waitFor();
+  await view(p, "finance-drill");
+  await section(p, "Qualified opportunities").click();
+  await section(p, "Realized savings").click();
+  await txt(p, "DEMO-BASE-1").first().waitFor();
+  await section(p, "Origin documents").click();
+  await by(p, "Component 1 · origin reference").fill("");
+  const origin = await roll();
+  rec(
+    "Local reference removed, no gain posted",
+    origin.report.sector.finance.documented_local_cents === 0 &&
+      origin.report.portfolio.realized_cents === null,
+  );
+  await total("Documented local spend", "$0.00");
+  await section(p, "Spend and finance").click();
+  await by(p, "Two · spend currency").fill("EUR");
+  const mixed = await roll();
+  rec(
+    "Different currencies never summed",
+    mixed.report.portfolio.parent_hhi === null &&
+      mixed.report.blockers.some((row) => row.code === "currency"),
+  );
+  await total("Addressable spend", "—");
+  await section(p, "Addressable spend").click();
+  await p
+    .getByText(/Convert all rows/)
+    .first()
+    .waitFor();
+  await view(p, "currency-hold");
+  for (const width of [1440, 1280, 768, 390, 320]) {
+    await noClip(p, width);
+    await noClip(p, width, "rtl");
+  }
+  await noClip(p, 1280);
+  await choose("Remove the sole eligible site");
+  await p
+    .getByText(/Excluded · site ineligible/)
+    .first()
+    .waitFor();
+  await section(p, "Scope and stock").click();
+  await by(p, "Unavailable facility").fill("");
+  const restored = await roll();
+  rec(
+    "Restored modeled facility",
+    restored.report.sector.eligible_plants.join() === "Y" &&
+      restored.report.sector.supplier_lead_days === 1,
+  );
+  await button(p, "Schedule").click();
+  await trial("order-2", "", "workstation", "330", "480");
+  const blocked = await roll();
+  rec(
+    "180 + 180 cannot fit a single 240-minute window",
+    blocked.report.portfolio.booked_count === 1 &&
+      blocked.report.portfolio.comparison.routes[1].available === 450,
+  );
+  await txt(p, "Route comparison · order-2").waitFor();
+  await view(p, "held-job");
+  await trial("order-2", "alternate", "workstation", "330", "480");
+  const alternate = await roll();
+  rec(
+    "Only active alternate recovers second job",
+    alternate.report.portfolio.booked_count === 2 &&
+      alternate.report.portfolio.comparison.routes[2].available === null,
+  );
+  await view(p, "alternate-job");
+  await trial("order-1");
+  await p.locator("[name=trial_ready]").fill("150");
+  const move = await roll();
+  rec(
+    "Moving one job identifies the other delayed order",
+    move.report.portfolio.comparison.changed[1].id === "order-2" &&
+      move.report.portfolio.comparison.changed[1].now === null,
+  );
+  await by(p, "Scenario name").fill("تجربة · 跨班次 · " + "Maschinenbelegungsplanung".repeat(4));
+  const savedSchedule = await clickFor(p, "Save scenario", "/planning/scenarios", 201);
+  await txt(p, "Saved version 1").waitFor();
+  const competing = await open();
+  await competing.goto(p.url());
+  await txt(competing, "Saved version 1").waitFor();
+  await section(competing, "Shared schedule").click();
+  await by(competing, "workstation reservation 1 end").fill("135");
+  await clickFor(competing, "Run scenario", "/planning/preview");
+  await clickFor(competing, "Save new version", "/revisions", 201);
+  await txt(competing, "Saved version 2").waitFor();
+  await by(p, "Pieces on hand").fill("12");
+  await roll();
+  await clickFor(p, "Save new version", "/revisions", 409);
+  await link(p, "Open latest in a new tab").waitFor();
+  rec("Conflict leaves unsaved inputs intact", (await by(p, "Pieces on hand").inputValue()) === "12");
+  await view(p, "reservation-conflict");
+  await p.goto(planning + "?scenario=" + savedSchedule.id);
+  await txt(p, "Saved version 2").waitFor();
+  await section(p, "Shared schedule").click();
+  rec(
+    "Competing reservation persisted",
+    (await by(p, "workstation reservation 1 end").inputValue()) === "135",
+  );
+  await choose("Change a fixture used 100 times");
+  await section(p, "Fixture and affected").click();
+  await by(p, "Fixture revision").fill("B");
+  await p.getByRole("combobox", { name: /Fixture and affected uses · fields/ }).selectOption("16");
+  await by(p, "link-99 · style").fill("آخر · 最後");
+  const family = await roll();
+  rec(
+    "Edit last use without dropping earlier changes",
+    family.inputs.tooling.uses[99].style === "آخر · 最後" &&
+      family.inputs.tooling.tool.revision === "B" &&
+      family.report.sector.affected_uses.length === 0,
+  );
+  await choose("Check paired demand and weekly capacity");
+  await section(p, "Weekly ramp").click();
+  await by(p, "Week 1 · Available minutes").fill("120");
+  const ramp = await roll();
+  rec(
+    "Seven starts short in the first week",
+    ramp.report.sector.ramp.hold && ramp.report.sector.ramp.weeks[0].short_starts === 7,
+  );
+  await section(p, "Weekly ramp and demand").click();
+  await view(p, "weekly-ramp");
+  await choose("Reconcile duplicate invoices and rejects");
+  await section(p, "Invoice reconciliation").click();
+  await by(p, "Row 2 · 00019 · USD").fill("271.81");
+  const invoice = await roll();
+  rec(
+    "One cent difference quarantines the duplicate",
+    invoice.report.sector.invoice_conflicts.includes("00019") &&
+      invoice.report.sector.invoice_cents === null,
+  );
+  await section(p, "Bid, invoices").click();
+  await view(p, "invoice-dispute");
+  await choose("Hold an unsupported process");
+  await section(p, "Process evidence").click();
+  await by(p, "Density kg m3").fill("190");
+  const process = await roll();
+  rec(
+    "One corrected measurement does not grant approval",
+    process.report.sector.process_review &&
+      process.report.sector.options.every((row) => row.total_cents === null),
+  );
+  await choose("Schedule 100 orders across 14 shifts");
+  await button(p, "Schedule").click();
+  await p.getByRole("combobox", { name: "Week", exact: true }).selectOption("1");
+  await txt(p, "Resources · week 2").waitFor();
+  await trial("order-070", "", "operator-0", "10080", "10560");
+  const absent = await roll();
+  rec(
+    "Week-two worker absence removes exactly the affected job",
+    absent.report.portfolio.booked_count === 99 && absent.report.portfolio.unbooked[0].id === "order-070",
+  );
+  await txt(p, "Resources · week 2").waitFor();
+  await p
+    .getByText(/Offline · Day 8/)
+    .first()
+    .waitFor();
+  await view(p, "worker-absent");
+  for (const width of [1280, 390, 320]) await noClip(p, width);
+  await noClip(p, 1280);
+  await choose("Review a shared supplier outage");
+  await section(p, "Spend and finance").click();
+  await by(p, "Unavailable supplier site").fill("");
+  const partial = await roll();
+  rec("Shared mill counted once", partial.report.portfolio.uncovered.mill === 4);
+  await section(p, "Exception owner").click();
+  await by(p, "Owner").fill("回復 · متابعة");
+  const again = await roll();
+  rec("Second preview still targets the first save", again.inputs.portfolio.exception.version === 1);
+  const result = await clickFor(p, "Save scenario", "/planning/scenarios", 201);
+  rec("Saved the edited exception", result.inputs.portfolio.exception.owner === "回復 · متابعة");
+  await txt(p, "Saved version 1").waitFor();
+  await p.reload();
+  await txt(p, "Saved version 1").waitFor();
+  rec("Saved outage replays with all edits", (await clickFor(p, "Replay version 1", "/replay")).matches);
 });

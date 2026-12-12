@@ -130,6 +130,9 @@ export type SectorResult = {
     required_min: number;
     short_min: number;
     total_cents: number | null;
+    rounded_pair_cents?: number | null;
+    variance_cents?: number | null;
+    calendar?: CalendarResult & { arrival_min: number | null; late: boolean };
     over_target_cents: number | null;
     plan: string;
     cycles_short: number;

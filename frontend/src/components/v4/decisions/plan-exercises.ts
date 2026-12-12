@@ -23,6 +23,15 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
     scope(["spares", "stock", "minimum"], "Service floor in pieces");
     scope(["spares", "stock", "horizon_day"], "Inventory horizon day");
     scope(["spares", "calendar", "material_ready"], "Material available at minute", "count", true);
+    rowsAt(inputs, ["spares", "evidence", "checks"]).forEach((r, i) => {
+      scope(["spares", "evidence", "checks", i, "value"], "Measured " + r.id + " · " + r.unit, "integer");
+      scope(["spares", "evidence", "checks", i, "review_day"], "Review of " + r.id + " · day");
+      scope(["spares", "evidence", "checks", i, "disposition"], "Disposition of " + r.id, "choice", false, [
+        "accepted",
+        "rejected",
+        "deviation",
+      ]);
+    });
     const routes = group("Supply routes", "Compare one route at a time for the same quantity and currency.");
     rowsAt(inputs, ["spares", "alternatives"]).forEach((row, i) => {
       const prefix = titleCase(String(row.route)) + " · ";
@@ -88,6 +97,26 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
       ])
         ramp(["tooling", "ramp", i, field], "Week " + row.week + " · " + titleCase(field));
     });
+    const production = group(
+      "Production calendar",
+      "Every required resource must be available over the same interval.",
+    );
+    production(["tooling", "calendar", "material_ready"], "Production material ready minute", "count", true);
+    production(["tooling", "calendar", "due"], "Launch deadline minute");
+    production(["tooling", "calendar", "freight_min"], "Transit minutes");
+    const windows = readPath(inputs, ["tooling", "calendar", "calendars"]) as
+      | Record<string, number[][]>
+      | undefined;
+    for (const [resource, shifts] of Object.entries(windows ?? {})) {
+      shifts.forEach((_, i) => {
+        for (const [pos, label] of ["start", "end"].entries()) {
+          production(
+            ["tooling", "calendar", "calendars", resource, i, pos],
+            resource + " shift " + (i + 1) + " " + label,
+          );
+        }
+      });
+    }
     const bid = group(
       "Bid and transfer",
       "Rate day and bid validity must cover the run. The model keeps each cost once.",

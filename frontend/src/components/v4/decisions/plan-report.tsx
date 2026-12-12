@@ -101,12 +101,30 @@ function Stock({ plan }: { plan: Simulation }) {
                 <b>{titleCase(String(row.route))}</b> · {displayValue(row.plant ?? "Stock")} ·{" "}
                 {moneyOutput(row.total_cents, String(readPath(plan.inputs, ["spares", "cost", "currency"])))}
                 <p>{row.reason ? "Excluded · " + row.reason : "Comparable in this exercise"}</p>
+                {row.ceiling_cents != null && (
+                  <small>
+                    Break-even limit ·{" "}
+                    {moneyOutput(
+                      row.ceiling_cents,
+                      String(readPath(plan.inputs, ["spares", "cost", "currency"])),
+                    )}{" "}
+                    per piece
+                  </small>
+                )}
               </li>
             ))}
           </ul>
           <Facts
             values={{
               source_reconciled: readPath(r, ["reconciled"]),
+              sample_count: readPath(r, ["lead_samples"]),
+              median_lead_days: readPath(r, ["median_lead_days"]),
+              shortage_days: readPath(r, ["shortage_days"]),
+              late_deliveries: readPath(r, ["late_deliveries"]),
+              source_gaps: readPath(r, ["missing_periods"]),
+              conflicting_movements: readPath(r, ["conflict_ids"]),
+              mismatched_locations: readPath(r, ["location_conflicts"]),
+              requirement_checks: readPath(r, ["inspection_results"]),
               lot_reviewed: readPath(r, ["lot_reviewed"]),
               supplier_lead_days: readPath(r, ["supplier_lead_days"]),
             }}
@@ -129,9 +147,18 @@ function Stock({ plan }: { plan: Simulation }) {
         />
         <Facts
           values={{
-            local: moneyOutput(readPath(r, ["local_cents"])),
-            imported: moneyOutput(readPath(r, ["imported_cents"])),
-            unattributed: moneyOutput(readPath(r, ["unallocated_cents"])),
+            declared_local: moneyOutput(
+              readPath(r, ["local_cents"]),
+              String(readPath(plan.inputs, ["spares", "cost", "currency"])),
+            ),
+            imported: moneyOutput(
+              readPath(r, ["imported_cents"]),
+              String(readPath(plan.inputs, ["spares", "cost", "currency"])),
+            ),
+            unattributed: moneyOutput(
+              readPath(r, ["unallocated_cents"]),
+              String(readPath(plan.inputs, ["spares", "cost", "currency"])),
+            ),
           }}
         />
         <p>
@@ -187,6 +214,10 @@ function Tools({ plan }: { plan: Simulation }) {
                   "matched_count",
                   "excluded_count",
                   "invoice_conflicts",
+                  "duplicate_invoices",
+                  "excluded_invoices",
+                  "error_each_cents",
+                  "validation_samples",
                   "rejected_pieces",
                   "accepted_actual",
                   "downtime_minutes",
@@ -208,6 +239,26 @@ function Tools({ plan }: { plan: Simulation }) {
           <p>{displayValue(readPath(result, ["process_gaps"]))}</p>
         </div>
       )}
+      <details className="desk-fold">
+        <summary>Physical fixture and transfer</summary>
+        <Facts
+          values={{
+            serial: readPath(plan.inputs, ["tooling", "tool", "serial"]),
+            remaining_cycles: readPath(result, ["available_cycles"]),
+            cycles_consumed: readPath(result, ["cycles_spent"]),
+            cycles_restored: readPath(result, ["cycles_restored"]),
+            cycle_sensitivity: readPath(result, ["cycle_sensitivity"]),
+            retired: readPath(result, ["retired"]),
+            in_transit: readPath(result, ["in_transit"]),
+            cycle_conflicts: readPath(result, ["cycle_conflicts"]),
+            sunk_purchase: moneyOutput(readPath(result, ["sunk_cents"])),
+            remaining_book_value: moneyOutput(readPath(result, ["remaining_book_cents"])),
+          }}
+        />
+        <p>Service and replacement life are assumptions until a toolmaker supplies supporting records.</p>
+        <h4>Transfer review</h4>
+        <Facts values={readPath(plan.inputs, ["tooling", "transfer"]) as object} />
+      </details>
       <h3>Alternatives for this order</h3>
       <div className="desk-grid">
         {result.options?.map((row) => (
@@ -217,6 +268,24 @@ function Tools({ plan }: { plan: Simulation }) {
               <Badge status={row.plan} />
             </div>
             <strong>{moneyOutput(row.total_cents)}</strong>
+            <p>
+              {moneyOutput(row.rounded_pair_cents)} per accepted pair · {moneyOutput(row.variance_cents)}{" "}
+              versus target
+            </p>
+            {row.calendar ? (
+              <details className="desk-fold">
+                <summary>{titleCase(row.action)} calendar</summary>
+                <p>
+                  {row.calendar.arrival_min == null
+                    ? "No confirmed arrival"
+                    : "Modeled arrival · " + shiftCalendar(row.calendar.arrival_min)}
+                  {row.calendar.late ? " · After launch" : ""}
+                </p>
+                <Schedule result={row.calendar} />
+              </details>
+            ) : (
+              <p>No dated shift calendar. Delivery remains unknown.</p>
+            )}
             <p>
               {row.required_min} min required · {row.short_min} min short
             </p>

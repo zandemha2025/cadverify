@@ -183,7 +183,17 @@ function Library({ usage }: { usage: Usage | null }) {
   );
 }
 
-function SavedReview({ item, usage, reload }: { item: Saved; usage: Usage | null; reload: () => void }) {
+function SavedReview({
+  item,
+  usage,
+  reload,
+  changed,
+}: {
+  item: Saved;
+  usage: Usage | null;
+  reload: () => void;
+  changed: boolean;
+}) {
   const action = useOperation();
   const writable = useWritable();
   const [match, report] = useState<{ matches: boolean; stale: boolean } | null>(null);
@@ -237,8 +247,24 @@ function SavedReview({ item, usage, reload }: { item: Saved; usage: Usage | null
         <button className="btn sm" onClick={replay} disabled={action.busy}>
           Replay version {item.version}
         </button>
-        {latest && !item.stale && <DownloadFile label="Review packet" path={endpoint(item.id) + "/packet"} />}
+        {latest &&
+          !changed &&
+          !item.stale &&
+          item.report.sector.scope_eligible !== false &&
+          !item.report.sector.process_review &&
+          item.report.sector.reference_matches !== false && (
+            <DownloadFile
+              label="Review packet"
+              path={endpoint(item.id) + "/packet?version=" + item.version}
+            />
+          )}
       </div>
+      {changed && (
+        <p className="desk-warning">
+          The draft differs from the saved version. Reset assumptions to review the saved packet, or have the
+          owner save a new version.
+        </p>
+      )}
       {match && (
         <p role="status" className={match.matches && !match.stale ? "desk-note" : "desk-warning"}>
           {match.matches
@@ -259,7 +285,7 @@ function SavedReview({ item, usage, reload }: { item: Saved; usage: Usage | null
             </p>
           ))}
           {item.pending_reviews.length > 0 && <p>Pending · {item.pending_reviews.join(", ")}</p>}
-          {latest && !item.stale && writable && roles.length > 0 && (
+          {latest && !changed && !item.stale && writable && roles.length > 0 && (
             <form className="desk-form" onSubmit={review}>
               <div className="desk-grid">
                 <Field label="Planning role">
@@ -337,7 +363,8 @@ function Model({
   }
   function preview(values: Inputs) {
     void request.run(
-      () => request.submit<Simulation>("/planning/preview", { sector: start.sector, inputs: values, ...linked }),
+      () =>
+        request.submit<Simulation>("/planning/preview", { sector: start.sector, inputs: values, ...linked }),
       (value) => {
         compare(result);
         setResult(value);
@@ -418,7 +445,14 @@ function Model({
       {historical && (
         <p className="desk-warning">Viewing past assumptions. Open the latest version to save a change.</p>
       )}
-      {saved && <SavedReview item={saved} usage={usage} reload={reload} />}
+      {saved && (
+        <SavedReview
+          item={saved}
+          usage={usage}
+          reload={reload}
+          changed={dirty || result.input_sha256 !== saved.input_sha256 || title !== saved.title}
+        />
+      )}
       <div className="desk-selector plan-mobile">
         <button type="button" aria-pressed={panel === "assumptions"} onClick={() => openPanel("assumptions")}>
           Assumptions

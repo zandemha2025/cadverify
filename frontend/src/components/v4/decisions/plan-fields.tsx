@@ -45,9 +45,13 @@ function controls({ inputs, sector }: Simulation) {
     );
     main(["spares", "stock", "on_hand"], "Pieces on hand");
     main(["spares", "stock", "reserved"], "Reserved pieces");
+    const seenMovements = new Set<unknown>();
     rowsAt(inputs, ["spares", "movements"]).forEach((r, i) => {
-      main(["spares", "movements", i, "day"], titleCase(String(r.id)) + " day");
-      main(["spares", "movements", i, "quantity"], titleCase(String(r.id)) + " change in pieces", "integer");
+      const repeated = seenMovements.has(r.id);
+      seenMovements.add(r.id);
+      const prefix = titleCase(String(r.id)) + (repeated ? " repeat · row " + (i + 1) : "");
+      main(["spares", "movements", i, "day"], prefix + " day");
+      main(["spares", "movements", i, "quantity"], prefix + " change in pieces", "integer");
     });
     const capacity = group(
       "Capacity and cost",
@@ -105,13 +109,32 @@ function controls({ inputs, sector }: Simulation) {
       "Apply the trial to the specified facility, lot, edition and run date.",
     );
     evidence(["tooling", "facility", "run_day"], "Planned run day");
+    evidence(["tooling", "facility", "site"], "Requested facility", "text");
+    evidence(["tooling", "facility", "line"], "Requested line", "text");
+    evidence(["tooling", "facility", "status"], "Facility status", "choice", false, [
+      "active",
+      "suspended",
+      "revoked",
+      "unknown",
+    ]);
+    evidence(["tooling", "transfer", "insert"], "Insert revision", "text");
+    evidence(["tooling", "transfer", "state"], "Transfer state", "choice", false, [
+      "received",
+      "pending",
+      "in_transit",
+      "returned",
+      "cancelled",
+    ]);
+    evidence(["tooling", "applicability", "formulation"], "Material formulation revision", "text");
+    evidence(["tooling", "applicability", "colorant"], "Colorant", "text");
+    evidence(["tooling", "applicability", "edition"], "Required list edition", "text");
     evidence(["tooling", "facility", "expires"], "Facility approval ends on day");
     evidence(["tooling", "applicability", "lot"], "Lot under review", "text");
     evidence(["tooling", "transfer", "first_article"], "First article", "choice", true, ["pass", "fail"]);
     rowsAt(inputs, ["tooling", "evidence"]).forEach((r, i) => {
       const prefix = r.list + " · " + String(r.reference ?? i + 1);
       evidence(["tooling", "evidence", i, "result"], prefix + " result", "choice", true, ["pass", "fail"]);
-      evidence(["tooling", "evidence", i, "expires"], prefix + " expiry day", "count", true);
+      evidence(["tooling", "evidence", i, "expires"], prefix + " expiry day");
     });
   }
   exercises(inputs, group);
