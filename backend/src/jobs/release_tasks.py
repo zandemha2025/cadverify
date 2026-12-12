@@ -38,7 +38,9 @@ async def _observe(session: AsyncSession, watch: UsageReleaseWatch) -> bool:
     now = usage_access.now()
     if current:
         active = current[0]
-        if active["status"] == "expired" or active["reason_code"] in ("authority", "integrity"):
+        if active["reason_code"] == "quality":
+            losses.append(["quality", active["id"], active["quality"]])
+        elif active["status"] == "expired" or active["reason_code"] in ("authority", "integrity"):
             losses.append(["approval", active["id"], active["blockers"]])
     grants = (select(UsageGrant.id).join(Membership, and_(
                 Membership.id == UsageGrant.membership_id, Membership.org_id == org,
@@ -69,7 +71,8 @@ async def _observe(session: AsyncSession, watch: UsageReleaseWatch) -> bool:
     if not losses:
         await resolve_by_source(session, org_id=org, source_type="usage", source_id=uid, kind="usage.expiry")
         return False
-    reason = {"approval": "Review authority, policy or approval validity changed.",
+    reason = {"quality": "Quality evidence changed or no longer covers the approved lot.",
+              "approval": "Review authority, policy or approval validity changed.",
               "issuer": "The issuer's release authority ended.", "recipient": "The verified recipient changed.",
               "facility": "A supplier facility approval expired.", "invitation": "A supplier invitation expired."}
     await alert_owner(session, org, uid, None, item["version"], kind="usage.expiry",

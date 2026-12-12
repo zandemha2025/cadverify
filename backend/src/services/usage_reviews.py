@@ -16,6 +16,7 @@ from src.auth.require_api_key import AuthedUser
 from src.costing.route_scope import complete
 from src.db.models import CostDecision, Membership, User
 from src.db.usages import DecisionUsage, UsageGrant, UsageRequirements, UsageReview
+from src.services.quality import release_assessment, release_assessments
 from src.services.usage_access import (
     POLICY_VERSION, SEATS, live_grants, missing, now, permitted, read_usage_artifact, require_usage, usage_data, usage_rows,
 )
@@ -79,7 +80,7 @@ async def _snapshot(session: AsyncSession, ctx: OrgAuthContext, item: dict, body
     if policy.pop("incident_hold"):
         raise HTTPException(409, "New decisions are paused during an incident")
     return {**identity, "usage_id": item["id"], "cost_decision_id": source, "engine_version": engine,
-            "review_policy": policy,
+            "review_policy": policy, "quality": await release_assessment(session, item, lock=True),
             "policy_version": POLICY_VERSION, "required_seats": list(SEATS), "reference_only": not body.get("rerun"),
             "inputs": inputs, "result": result, "result_hash": digest(result)}
 
@@ -170,7 +171,18 @@ def _review_data(row: UsageReview) -> dict:
         "valid_until", "sequence", "created_at")}
 
 
-def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview], live: dict[str, tuple[str, int, str]], rules: dict, incident: bool) -> dict:
+def _quality_hold(snapshot: dict, current: dict) -> str | None:
+    if current["blocked"]:
+        return current["reason"] or "Resolve the quality hold."
+    if "quality" not in snapshot and current["status"] == "not_required":
+        return None
+    if snapshot.get("quality") != current:
+        return "Quality evidence changed. Run a new calculation and request fresh reviews."
+    return None
+
+
+def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview],
+              live: dict[str, tuple[str, int, str]], rules: dict, incident: bool, quality: dict) -> dict:
     snapshot = decision.snapshot
     issues: dict[str, str] = {}
     stale = (decision.version != item["version"] or decision.superseded_at is not None or
@@ -189,6 +201,8 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview], li
     expired = not item["active"]
     if expired:
         issues["expired"] = "Usage outside its effective period"
+    if reason := _quality_hold(snapshot, quality):
+        issues["quality"] = reason
     estimate = None
     if snapshot["reference_only"]:
         issues["reference"] = "Reference only. Run this usage before review."
@@ -231,7 +245,7 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview], li
     return {"id": decision.id, "snapshot_hash": decision.snapshot_hash, "snapshot": snapshot,
             "author": decision.author, "created_at": decision.created_at, "version": decision.version,
             "reason_code": next(iter(issues), "reviewed"), "status": status, "missing_seats": missing_seats, "blockers": reasons, "release_ready": not reasons,
-            "estimate": estimate, "reviews": [_review_data(e) for e in events]}
+            "quality": quality, "estimate": estimate, "reviews": [_review_data(e) for e in events]}
 
 
 async def _decisions(session: AsyncSession, org: str, items: dict[str, dict], *, history: bool = False,
@@ -252,9 +266,11 @@ async def _decisions(session: AsyncSession, org: str, items: dict[str, dict], *,
     rules = await governance(session, org)
     incident = rules.pop("incident_hold")
     live = await _live_reviewers(session, org, list(items), rules, lock=lock)
+    quality = await release_assessments(session, {d.usage_id: items[d.usage_id] for d in rows}, lock=lock)
     results: dict[str, list[dict]] = {}
     for d in rows:
-        results.setdefault(d.usage_id, []).append(_evaluate(items[d.usage_id], d, events.get(d.id, []), live, rules, incident))
+        results.setdefault(d.usage_id, []).append(_evaluate(
+            items[d.usage_id], d, events.get(d.id, []), live, rules, incident, quality[d.usage_id]))
     return results
 
 
@@ -274,13 +290,17 @@ async def review(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, deci
     held = rules.pop("incident_hold")
     if held and body["action"] != "withdraw":
         raise HTTPException(409, "Incident hold active")
-    decision = await decision_detail(session, item, decision_id)
+    decision = await decision_detail(session, item, decision_id, lock=True)
     if replay:
         return {"withdrawn": True} if held else decision
     if decision["snapshot_hash"] != body["snapshot_hash"] or decision["status"] == "superseded":
         raise HTTPException(409, "Snapshot changed. Review the current decision.")
     if decision["snapshot"]["reference_only"]:
         raise HTTPException(409, "Cannot sign a legacy reference")
+    if body["action"] == "approve":
+        reason = _quality_hold(decision["snapshot"], decision["quality"])
+        if reason:
+            raise HTTPException(409, reason)
     prior = {r["seat"]: r for r in decision["reviews"]}
     previous = prior.get(seat)
     actor = ctx.user_id
@@ -363,6 +383,8 @@ def _queue_item(item: dict, decision: dict | None) -> dict:
     next_action = "Contact owner"
     if decision and status == "reviewed" and "release" in actions:
         next_action = "Check supplier eligibility"
+    elif code == "quality" and decision:
+        next_action = "Resolve quality hold" if decision["quality"]["blocked"] else "Rerun after quality change"
     elif decision and status == "blocked" and any(seat in actions for seat in decision["missing_seats"]):
         next_action = "Review decision"
     elif "write" in actions and item["active"]:
