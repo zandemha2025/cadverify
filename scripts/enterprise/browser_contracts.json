@@ -333,5 +333,17 @@
       "The zoom frame contains the full posting viewport"
     ],
     "artifact": "trace.png"
+  },
+  "paged-exports": {
+    "minimum": 26,
+    "required": [
+      "Interruption after page two produces no import",
+      "Wrong byte hash holds the handoff",
+      "CSV bytes match the original page bodies in order",
+      "The operator can compare the local file hash on screen",
+      "The signed preview retains the practice label and exact CSV hash",
+      "Replay reuses exactly one unpublished practice snapshot"
+    ],
+    "artifact": "review.png"
   }
 }
