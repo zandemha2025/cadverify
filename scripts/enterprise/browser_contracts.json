@@ -138,11 +138,12 @@
     "artifact": "reviewed.png"
   },
   "imports-worksheet": {
-    "minimum": 32,
+    "minimum": 33,
     "required": [
       "Corrected source bytes and earlier proof are traceable",
       "Corrected result survives a fresh history load",
-      "Invalid UTF-8 never resubmits the prior file"
+      "Invalid UTF-8 never resubmits the prior file",
+      "One-line files retain a singular count and the actual shortage"
     ],
     "artifact": "held.png"
   },
@@ -285,5 +286,40 @@
       "A withdrawn reader loses the receipt details and link"
     ],
     "artifact": "historical-receipt.png"
+  },
+  "pilot": {
+    "minimum": 144,
+    "required": [
+      "An invoice change retires the signed packet",
+      "One cent over per piece leaves a visible discrepancy",
+      "Destination packet reconciles the chosen route",
+      "Earlier file still replays but cannot be exported"
+    ],
+    "artifact": "order-variance.png"
+  },
+  "practice": {
+    "minimum": 37,
+    "required": [
+      "Guide at 320 fits four usable actions",
+      "Cancel keeps practice open and restores keyboard focus",
+      "Receiving a day earlier removes the shortage without adding a supplier price",
+      "The longer shift still leaves ten dollars and eighty cents over target",
+      "Meeting the sample budget never authorizes release",
+      "The owner no longer sees a supplier release link",
+      "Withdrawing the review blocks the same part for its owner",
+      "Part 00007 is ten short after reservations",
+      "End practice closes the exercise before the timer"
+    ],
+    "artifact": "practice-1280.png"
+  },
+  "imports-practice": {
+    "minimum": 30,
+    "artifact": "quotes.png",
+    "required": [
+      "Replacing the file and retrying preserves practice provenance and identity",
+      "Refresh recovers the exact active practice snapshot",
+      "A stale ordinary preview cannot mix with a committed exercise",
+      "Exactly one active source survives the two publication attempts"
+    ]
   }
 }

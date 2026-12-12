@@ -28,6 +28,7 @@ async def seed(second_organization=False):
         if os.getenv("CONTROLS_VAULT_FIXTURE") == "1"
         else str(ULID())
     )
+    label = "Practice" if os.getenv("LOCAL_PRACTICE") == "1" else "Workshop"
     roles = {
         "owner": "admin", "engineering": "member", "quality": "member", "purchasing": "member",
         "editor": "member", "deputy": "admin", "viewer": "viewer",
@@ -41,7 +42,7 @@ async def seed(second_organization=False):
                 if name == "owner" or external:
                     await db.execute(text("INSERT INTO organizations (id,name,slug,created_at) "
                                           "VALUES (:org,:name,:slug,now())"),
-                                     dict(org=org, name=f"Workshop · {name}", slug="sc-"+org.lower()))
+                                     dict(org=org, name=f"{label} · {name}", slug="sc-"+org.lower()))
                 email = f"{name}-{secrets.token_hex(6)}@example.test"
                 password = secrets.token_urlsafe(24)
                 uid = await db.scalar(text(

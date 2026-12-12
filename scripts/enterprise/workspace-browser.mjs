@@ -16,7 +16,11 @@ assert(dir, "Set E2E_ARTIFACT_DIR to a new private directory.");
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 assert.equal(fs.readdirSync(dir).length, 0, "Choose an empty proof directory");
 
-export async function checkWorkspace(run, { secondOrganization = false, desktopZoom = false } = {}) {
+export async function checkWorkspace(
+  run,
+  { secondOrganization = false, desktopZoom = false, headed = false, practice = false } = {},
+) {
+  if (headed && !practice) throw Error("Only the local practice session opens an interactive browser.");
   const fx = JSON.parse(
     execFileSync(
       process.env.PYTHON || path.join(root, "backend/.venv/bin/python"),
@@ -41,7 +45,7 @@ export async function checkWorkspace(run, { secondOrganization = false, desktopZ
     },
     save = () => fs.writeFileSync(dir + "/results.json", JSON.stringify({ checks, errors }, null, 2));
 
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: !headed });
   let desktop;
   const open = async (a = acc, width = 1340, height = 890) => {
     let page;
@@ -50,7 +54,19 @@ export async function checkWorkspace(run, { secondOrganization = false, desktopZ
       desktop = await nativeZoom(chromium, base);
       page = desktop.page;
     } else {
-      const profile = await browser.newContext({ baseURL: base, viewport: { width, height }, reducedMotion: "reduce" });
+      const profile = await browser.newContext({
+        baseURL: base,
+        viewport: headed ? null : { width, height },
+        reducedMotion: "reduce",
+        ...(practice ? { serviceWorkers: "block" } : {}),
+      });
+      if (practice) {
+        const local = new Set([new URL(base).origin, new URL(api).origin]);
+        await profile.route("**/*", (route) =>
+          local.has(new URL(route.request().url()).origin) ? route.continue() : route.abort("blockedbyclient"),
+        );
+        await profile.routeWebSocket("**/*", (socket) => socket.close());
+      }
       page = await profile.newPage();
     }
     page.setDefaultTimeout(30000);
