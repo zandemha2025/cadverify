@@ -53,9 +53,26 @@ function SupportRow({ grant, ctx }: { grant: SupportGrant; ctx: Context }) {
       </p>
       <p dir="auto">{grant.reason}</p>
       <small>
-        {stamp(grant.from)} to {grant.until ? stamp(grant.until) : "unknown"}
+        <time dateTime={grant.from} dir="ltr">
+          {stamp(grant.from)}
+        </time>{" "}
+        to{" "}
+        {grant.until ? (
+          <time dateTime={grant.until} dir="ltr">
+            {stamp(grant.until)}
+          </time>
+        ) : (
+          "unknown"
+        )}
       </small>
-      {grant.revoked_at && <small>Revoked {stamp(grant.revoked_at)}</small>}
+      {grant.revoked_at && (
+        <small>
+          Revoked{" "}
+          <time dateTime={grant.revoked_at} dir="ltr">
+            {stamp(grant.revoked_at)}
+          </time>
+        </small>
+      )}
       {["active", "scheduled", "inactive"].includes(grant.state) && (
         <details className="desk-fold">
           <summary>Review revocation</summary>
@@ -156,7 +173,10 @@ function Export({ ctx }: { ctx: Context }) {
       </p>
       {!batch && due && (
         <p className="desk-note">
-          Pending batch · {due.count} events · {stamp(due.created_at)}
+          Pending batch · {due.count} events ·{" "}
+          <time dateTime={due.created_at} dir="ltr">
+            {stamp(due.created_at)}
+          </time>
         </p>
       )}
       {!batch ? (
@@ -221,7 +241,10 @@ export function Audit(ctx: Context) {
         {events.data?.items.map((event) => (
           <details key={event.id} className="desk-fold">
             <summary>
-              {titleCase(event.action.replaceAll(".", " "))} · {titleCase(event.result)} · {stamp(event.utc)}
+              {titleCase(event.action.replaceAll(".", " "))} · {titleCase(event.result)} ·{" "}
+              <time dateTime={event.utc} dir="ltr">
+                {stamp(event.utc)}
+              </time>
             </summary>
             <p>
               {titleCase(event.reason)} · Policy {event.policy_version}

@@ -133,6 +133,24 @@ await checkWorkspace(async ({ p, team, open, rec, view, button, noClip, req }) =
   await p.getByText("Review release", { exact: true }).click();
   for (const width of [320, 390, 640, 768, 1280, 1440]) {
     await noClip(p, width, width === 390 ? "rtl" : "ltr");
+    if (width === 390) {
+      const ordered = await p
+        .locator(".control-center .desk-event small")
+        .first()
+        .evaluate((node) => {
+          const value = node.querySelector("time")?.firstChild ?? node.firstChild;
+          const range = document.createRange();
+          const firstDay = value.textContent.indexOf(" ");
+          range.setStart(value, 0);
+          range.setEnd(value, firstDay);
+          const day = range.getBoundingClientRect();
+          range.setStart(value, firstDay + 1);
+          range.setEnd(value, firstDay + 4);
+          const month = range.getBoundingClientRect();
+          return day.right <= month.left + 1 && day.top === month.top;
+        });
+      rec("The hold date keeps its day beside the month in RTL", ordered);
+    }
     if (width === 320 || width === 390) await view(p, "retention-" + width, true);
   }
   await snap("hold");

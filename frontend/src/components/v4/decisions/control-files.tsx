@@ -137,12 +137,19 @@ export function Retention(ctx: Context) {
             </h3>
             {h.resource && <code>{h.resource}</code>}
             <p dir="auto">{h.reason}</p>
-            <small>
-              {stamp(h.created_at)} · Member {h.owner_id}
+            <small dir="ltr">
+              <time dateTime={h.created_at} dir="ltr">
+                {stamp(h.created_at)}
+              </time>{" "}
+              · Member {h.owner_id}
             </small>
             {h.released_at ? (
               <p>
-                Released {stamp(h.released_at)} · {h.release_reason}
+                Released{" "}
+                <time dateTime={h.released_at} dir="ltr">
+                  {stamp(h.released_at)}
+                </time>{" "}
+                · {h.release_reason}
               </p>
             ) : (
               owner && (
@@ -223,7 +230,10 @@ function FileReceipt({ ctx, record }: { ctx: Context; record: Receipt }) {
   return (
     <article className="desk-event">
       <h3>
-        {record.disposed_at ? "Disposed" : "Stored"} · {stamp(record.created_at)}
+        {record.disposed_at ? "Disposed" : "Stored"} ·{" "}
+        <time dateTime={record.created_at} dir="ltr">
+          {stamp(record.created_at)}
+        </time>
       </h3>
       <small>
         Policy {record.policy_version} · {record.region}
