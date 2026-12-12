@@ -1,25 +1,23 @@
-#!/usr/bin/env python3
 """Rehearse an additive upgrade, a stopped worker, and a code rollback on disposable local services."""
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
-from io import BytesIO
 import json
 import os
-from pathlib import Path
 import signal
 import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
 
 import httpx
 import redis
 import trimesh
-
 from release_policy import REQUIRED, ROLES, digest, release_ready, window
 from tenant_recovery import ROOT, database_lab
 
@@ -170,9 +168,9 @@ def read_result(client, path, sql):
     return {"analysis_id": analysis, "persisted_rows": int(count), "csv_sha256": digest(result.encode())}
 
 
-def exercise(root, env, queue, report):
+def exercise(root, env, queue, report, candidate):
     before = Release(root, env, PRIOR)
-    after = Release(root, env, git("rev-parse", "HEAD"))
+    after = Release(root, env, candidate)
     report.update(prior=before.manifest, candidate=after.manifest, observations={})
     report["dependencies"] = json.loads(after.python("-c", "import importlib.metadata as m, json; "
         "print(json.dumps(sorted((d.name, d.version) for d in m.distributions())))"))
@@ -189,18 +187,19 @@ def exercise(root, env, queue, report):
             response = client.get("/health/deep")
             if response.status_code != (200 if healthy else 503):
                 return None
-            return response.json()["checks"]
+            return response.json()["checks"], response.status_code
 
-        checks = wait(health, "Health did not converge on " + label)
+        checks, deep_status = wait(health, "Health did not converge on " + label)
         public = client.get("/health")
         observed = {"healthy": public.status_code == 200 and checks["worker"]["state"] == "ok",
                     "api": public.json()["build_id"], "worker": queue.get("drill:worker"), "web": web.sha,
                     "schema": schema(), "depth": checks["queue"]["depth"], "state": checks["worker"]["state"],
-                    "health_http": public.status_code, "deep_http": 200 if healthy else 503}
+                    "observed_at": datetime.now(UTC).isoformat(),
+                    "health_http": public.status_code, "deep_http": deep_status}
         allowed = release_ready(observed, desired.sha, revision)
         report["observations"][label] = dict(observed, admitted=allowed)
         check(healthy == observed["healthy"] and allowed == admit, "Unexpected traffic decision on " + label)
-        return observed
+        return report["observations"][label]
 
     previous = before.upgrade()
     sql(f"""
@@ -220,8 +219,8 @@ def exercise(root, env, queue, report):
     expanded = after.upgrade()
     check(expanded != previous, "The drill requires two different schema revisions")
     with after.api() as current:
-        observe("stopped", current, after, after, expanded, healthy=False, admit=False)
-        minute = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        stopped = observe("stopped", current, after, after, expanded, healthy=False, admit=False)
+        minute = datetime.now(UTC).replace(second=0, microsecond=0)
         start = time.monotonic()
         path = upload(current, 16)
         blocked = observe("backlog", current, after, after, expanded, healthy=False, admit=False)
@@ -238,8 +237,8 @@ def exercise(root, env, queue, report):
             queue_ms = int(sql("SELECT floor(extract(epoch from (started_at-created_at))*1000) "
                                f"FROM batch_items WHERE analysis_id={result['analysis_id']}"))
             check(0 <= queue_ms <= elapsed, "Inconsistent queue and retrieval clocks")
-            sample = dict(minute=minute.isoformat(), file_class="STL", outcome="completed",
-                          duration_ms=elapsed, queue_ms=queue_ms)
+            sample = {"minute": minute.isoformat(), "file_class": "STL", "outcome": "completed",
+                      "admitted": stopped["admitted"], "duration_ms": elapsed, "queue_ms": queue_ms}
             report["diagnostic"] = sample
             report["illustrative_window"] = window([sample], minute + timedelta(minutes=1), 60000)
     with before.api() as old, before.worker(queue):
@@ -249,9 +248,10 @@ def exercise(root, env, queue, report):
         report["rollback_write"] = read_result(old, upload(old, 17), sql)
 
 
-def run(output):
+def run(output, *, candidate=None):
+    candidate = candidate or git("rev-parse", "HEAD")
     with database_lab(output) as (root, env, _):
-        report = {"kind": "simulation", "decision": "hold", "at": datetime.now(timezone.utc).isoformat(),
+        report = {"kind": "simulation", "decision": "hold", "at": datetime.now(UTC).isoformat(),
                   "owner": "release_owner", "missing_external_evidence": list(REQUIRED),
                   "pending_reviewers": list(ROLES), "completed": False,
                   "exceptions": ["web identity simulated", "local worker marker", "no image or provenance proof",
@@ -269,7 +269,7 @@ def run(output):
                     return isinstance(info, dict) and info.get("process_id") == proc.pid
 
                 wait(own_server, "No private Redis instance", 5)
-                exercise(root, env, queue, report)
+                exercise(root, env, queue, report, candidate)
                 report["completed"] = True
         finally:
             receipt = output / f"release-{env['E2E_RUN_ID']}.json"

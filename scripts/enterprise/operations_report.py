@@ -1,0 +1,182 @@
+"""Static offline handoff for an isolated exercise. All dynamic text is escaped."""
+
+from html import escape
+
+from release_policy import utc
+
+STYLE = """
+*{box-sizing:border-box}
+body{margin:0;background:#f1f4f3;color:#182e2c;font:16px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:66rem;margin:0 auto;padding:clamp(1rem,4vw,3rem)}
+header{border-block-start:.3rem solid #126151}
+header,section{padding:clamp(1rem,3vw,2rem);background:white;margin-block-end:1rem}
+h1,h2,h3{line-height:1.2;letter-spacing:-.02em;margin:.4rem 0}
+h1{font-size:clamp(1.65rem,4vw,2.45rem)}
+h2{font-size:1.38rem}
+h3{font-size:1.05rem}
+p{margin:.6rem 0}
+small,dt{color:#45625d;font-size:.9rem}
+small{display:block}
+code{font-size:.885rem}
+.hold{background:#ffedce;color:#6a3104;border-inline-start:.3rem solid #a75200;padding:.8rem 1rem;margin:.8rem 0}
+dl{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
+dl{margin:1rem 0 0}
+dl>div{border-block-start:1px solid #cdded9;padding-block-start:.5rem}
+dd{margin:0;font-size:1.25rem;font-weight:650}
+details{border-block-start:1px solid #cedbd7;margin-block-start:1rem}
+summary{font-weight:650;color:#115a53;cursor:pointer;padding:.8rem 0}
+summary:focus-visible{outline:3px solid #0754b9;outline-offset:3px}
+ol,ul{padding-inline-start:1.25rem}
+li{margin:.35rem 0}
+"""
+
+
+def text(value):
+    return escape(str(value))
+
+
+def facts(items):
+    return (
+        "<dl>"
+        + "".join(f"<div><dt>{text(label)}</dt><dd>{text(value)}</dd></div>" for label, value in items)
+        + "</dl>"
+    )
+
+
+def moment(instant):
+    return utc(instant).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def rows(data):
+    return "<ul>" + "".join(f"<li>{text(v)}</li>" for v in data) + "</ul>"
+
+
+def _findings(recovery, incident, release):
+    old = incident["comparison"]["earlier"]
+    current = incident["comparison"]["consistent"]
+    expected = sum(t["expected"] for t in current.values())
+    missing = sum(t["missing"] for t in old.values())
+    differences = sum(t["missing"] + t["changed"] for t in current.values())
+    additions = sum(t["additional"] for t in current.values())
+    first = incident["invitations"][0]
+    timing = recovery["timeline"]
+    window = release["illustrative_window"]
+    phases = release["observations"]
+    diagnostic = release["diagnostic"]
+    records = rows(
+        f"{k.replace('_', ' ')} · expected {v['expected']}, current differences {v['missing'] + v['changed']}, "
+        f"new activity {v['additional']}, older copy missing {old[k]['missing']}"
+        for k, v in current.items()
+    )
+    traffic = rows(
+        f"{k.replace('_', ' ')} · HTTP {v['health_http']} and deep check {v['deep_http']}, "
+        f"queue {v['depth']}, {'admitted' if v['admitted'] else 'blocked'}"
+        for k, v in phases.items()
+    )
+    return f"""
+<section><small>S09 · Recovery</small><h2>Which copy matches the checkpoint?</h2>
+{
+        facts(
+            [
+                ("Records at checkpoint", expected),
+                ("Current missing or changed", differences),
+                ("Missing on earlier copy", missing),
+            ]
+        )
+    }
+<p class="hold">Keep the older copy offline. Replaying restrictions did not recover the accepted quote or its review.</p>
+<p>The current copy contains {
+        additions
+    } extra events from local verification. The comparison covers nine sets of business records through {
+        moment(incident["checkpoint"])
+    }. Work after this point is outside the comparison.</p>
+<details><summary>Inspect recovery evidence</summary>
+<p>The marker was {recovery["recovery_point_age_seconds"]:.3f} seconds old. Local verification took {
+        recovery[
+            "verified_seconds"
+        ]:.3f} seconds. The exercise allows 24 hours of loss and eight hours for restoration. These limits carry no service commitment.</p>
+{records}</details></section>
+<section><small>S10 · Incident</small><h2>Wrong drawing sent to one exercise recipient</h2>
+<p>Revision B was revoked. Its manifest is on hold. Offline copies remain possible. Engineering, purchasing and quality independently reviewed C in the exercise.</p>
+{
+        facts(
+            [
+                ("Initially released ZIP files", len(first["released"])),
+                ("Detection", str(round(recovery["detection_seconds"], 3)) + " s"),
+                ("Containment", str(round(recovery["containment_seconds"], 3)) + " s"),
+            ]
+        )
+    }
+<details><summary>Read internal draft and UTC timeline</summary>
+<p class="hold">Unsent exercise draft. Communications approval and legal deadlines remain open.</p>
+<p>{text(incident["internal_only"])}</p><p>Draft recorded {
+        moment(incident["drafted_at"])
+    }. Next internal update due {moment(incident["next_update"])}. Owner · {
+        text(recovery["roles"]["communications"])
+    }.</p>
+{rows(k.replace("_", " ") + " · " + moment(v) for k, v in sorted(timing.items(), key=lambda x: utc(x[1])))}
+<p>Original manifest<br><code>{text(first["manifest"])}</code></p>
+<h3>Exercise roles</h3>{rows(k.replace("_", " ") + " · " + v for k, v in recovery["roles"].items())}
+<h3>Open work</h3>{rows(k.replace("_", " ") + " · " + v for k, v in recovery["follow_up"].items())}
+</details></section>
+<section><small>S11 · Local release</small><h2>Worker outage and rollback</h2>
+{
+        facts(
+            [
+                ("Observed bad minutes", window["observed_bad"]),
+                ("Unknown minutes", f"{window["unknown"]:,}"),
+                ("Measured availability", "Unavailable"),
+            ]
+        )
+    }
+<p>The health endpoint returned HTTP {
+        text(phases["stopped"]["health_http"])
+    }. A diagnostic upload bypassed it. The job waited {diagnostic["queue_ms"]:,} ms and finished in {
+        diagnostic["duration_ms"]:,} ms. This minute counts as bad even though the worker recovered.</p>
+<p>The rollback returned the same analysis and CSV. The browser identity was simulated. No live traffic switched.</p>
+<details><summary>Inspect traffic decisions and queue depth</summary>
+<p>The 30-day calculation charges all missing minutes to the internal budget of {
+        window["budget_minutes"]
+    } bad minutes. One experiment cannot establish uptime.</p>
+{traffic}
+<p>Previous release<br><code>{text(release["prior"]["release"])}</code></p>
+<p>Analysis result SHA-256<br><code>{text(release["candidate_result"]["csv_sha256"])}</code></p>
+</details></section>"""
+
+
+def render(index, *receipts):
+    complete = index["completed"]
+    title = "Local checks completed" if complete else "Incomplete exercise"
+    lead = (
+        "The recovery, incident and rollback checks ran against invented data. No site or customer has approved these results."
+        if complete
+        else "Keep restored services offline. Correct the failed steps and repeat in a fresh directory. A side database alone cannot establish recovery."
+    )
+    failures = ""
+    if not complete:
+        failures = (
+            """<section><h2>Checks needing attention</h2>
+<p>Verify the restored service before granting access. Review the failed step in the private log. Confirm the
+retained file opens, the approved report downloads and a new calculation completes. Recheck revoked access
+and the missing records list. Repeat the outage and rollback checks in the isolated lab.</p>
+<h3>Recorded findings</h3>"""
+            + rows(index["checks_failed"])
+            + "</section>"
+        )
+    detail = _findings(*receipts) if complete else ""
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>{title} · ScaleCAD operations</title><style>{STYLE}</style></head><body><main>
+<header><small>ScaleCAD / Operations rehearsal</small><h1>{title}</h1>
+<p class="hold"><strong>Customer access on hold</strong> · No release authority</p>
+<p>{lead}</p><small>Candidate <code>{text(index["candidate"])}</code></small></header>
+{failures}{detail}
+<section><h2>Before any customer launch</h2>
+<p>Missing approvals · {text(", ".join(index["pending_reviewers"]).replace("_", " "))}.</p>
+<p>Verify provider backups, recovery in approved staging, build signatures, image identity, service coverage and customer terms. Keep external connections disabled.</p>
+<details><summary>Inspect receipt hashes</summary>
+<p>Verify the complete bundle with the SHA-256 retained outside this directory. A digest alone cannot establish who produced the evidence.</p>
+{"".join("<p>" + text(k) + "<br><code>" + text(v) + "</code></p>" for k, v in index["files"].items())}
+</details></section>
+</main></body></html>"""

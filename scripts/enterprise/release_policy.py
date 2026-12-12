@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import math
-from pathlib import Path
 import re
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -28,6 +28,7 @@ def release_ready(levels, sha, schema):
     return bool(isinstance(levels, dict) and isinstance(sha, str) and isinstance(schema, str)
                 and re.fullmatch("[a-f0-9]{40}", sha) and re.fullmatch(r"[0-9]{4}_[a-z0-9_]+", schema)
                 and levels.get("healthy") is True and levels.get("schema") == schema
+                and all(levels.get(probe) == 200 for probe in ("health_http", "deep_http"))
                 and all(levels.get(name) == sha for name in ("web", "api", "worker")))
 
 
@@ -35,14 +36,16 @@ def utc(value):
     instant = datetime.fromisoformat(value)
     if instant.tzinfo is None:
         raise ValueError("Use a timezone-aware ISO timestamp")
-    return instant.astimezone(timezone.utc)
+    return instant.astimezone(UTC)
 
 
 def window(samples, end, deadline_ms):
     """Score [end-30 days, end). Missing, ambiguous and late probes never count as good."""
     if end.tzinfo is None or end.second or end.microsecond or type(deadline_ms) is not int or deadline_ms < 1:
         raise ValueError("An exact end minute and positive deadline are required")
-    end = end.astimezone(timezone.utc)
+    end = end.astimezone(UTC)
+    if not isinstance(samples, list):
+        raise TypeError("Provide a list of scheduled probes")
     slots = {}
     for sample in samples:
         minute = utc(sample["minute"])
@@ -52,18 +55,30 @@ def window(samples, end, deadline_ms):
             slots[minute] = None if minute in slots else sample
     classes = {}
     good = known = 0
+    reasons = {"missing": WINDOW - len(slots), "ambiguous": 0, "invalid": 0, "closed": 0,
+               "failed": 0, "timeout": 0, "late": 0}
     for event in slots.values():
         if not event:
+            reasons["ambiguous"] += 1
             continue
         file_class = event.get("file_class")
         done = event.get("outcome") == "completed"
         if (not isinstance(file_class, str) or not re.fullmatch(r"[A-Z0-9_]{1,30}", file_class)
                 or event.get("outcome") not in {"completed", "failed", "timeout"}
+                or type(event.get("admitted", True)) is not bool
                 or any(type(event.get(k)) is not int or event[k] < 0 for k in ("duration_ms", "queue_ms"))
                 or event["queue_ms"] > event["duration_ms"]):
+            reasons["invalid"] += 1
             continue
         known += 1
-        good += int(done and event["duration_ms"] <= deadline_ms)
+        if not event.get("admitted", True):
+            reasons["closed"] += 1
+        elif not done:
+            reasons[event["outcome"]] += 1
+        elif event["duration_ms"] > deadline_ms:
+            reasons["late"] += 1
+        else:
+            good += 1
         row = classes.setdefault(file_class, {"completed": 0, "observed": 0, "max_queue_ms": 0, "latencies": []})
         row["observed"] += 1
         row["completed"] += int(done)
@@ -75,12 +90,38 @@ def window(samples, end, deadline_ms):
         row["completion_fraction"] = row["completed"] / row["observed"]
     return {"scheduled_minutes": WINDOW, "through_exclusive": end.isoformat(), "deadline_ms": deadline_ms,
             "good": good, "bad": WINDOW - good, "unknown": WINDOW - known, "budget_minutes": 216,
+            "bad_by_reason": reasons, "observed_bad": known - good,
             "within_budget": WINDOW - good <= 216, "complete": known == WINDOW,
             "availability_fraction": good / WINDOW if known == WINDOW else None, "by_class": classes}
 
 
 def digest(content):
     return hashlib.sha256(content).hexdigest()
+
+
+def _unique(pairs):
+    if len(pairs) != len(dict(pairs)):
+        raise ValueError("Repeated field in review record")
+    return dict(pairs)
+
+
+def load(path):
+    return json.loads(path.read_bytes(), object_pairs_hook=_unique)
+
+
+def _ineligible(content):
+    """Prevent the supplied local rehearsal receipts being relabeled for approval."""
+    try:
+        data = json.loads(content, object_pairs_hook=_unique)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False  # Other artifact formats still need independent inspection.
+    return isinstance(data, dict) and (
+        data.get("kind") in ("simulation", "planned")
+        or data.get("decision") == "hold" or data.get("completed") is False
+        or data.get("status") == "FAIL"
+        or str(data.get("scope", "")).startswith("Synthetic local")
+        or data.get("source_database_host") in ("127.0.0.1", "localhost")
+    )
 
 
 def message(packet, role, reviewer):
@@ -120,21 +161,29 @@ def assess(packet, request, signatures, trust, artifacts, now):
             if (row["kind"] not in {"measured", "provider"} or row["environment"] != request["environment"]
                     or not _specified(row["owner"]) or not _specified(row["limitations"])
                     or not utc(row["observed"]) <= now < renewal
-                    or not artifacts.get(sha) or sha != digest(artifacts[sha])):
+                    or not artifacts.get(sha) or sha != digest(artifacts[sha]) or _ineligible(artifacts[sha])):
                 issues.append("evidence:" + name)
         parties, keys = set(), set()
         for role in ROLES:
+            if role not in trust:
+                issues.append("trust:" + role)
+            if not signatures.get(role):
+                issues.append("approval:" + role)
+            if role not in trust:
+                continue
             person, public = trust[role]
             identity = person.strip().casefold()
             if not _specified(person) or identity in parties or public.public_bytes_raw() in keys:
                 issues.append("independence:" + role)
             parties.add(identity)
             keys.add(public.public_bytes_raw())
+            if not signatures.get(role):
+                continue
             try:
                 public.verify(bytes.fromhex(signatures.get(role, "")), message(packet, role, person))
             except (InvalidSignature, ValueError, TypeError):
                 issues.append("approval:" + role)
-    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError, RecursionError):
         issues.append("invalid_packet_or_trust")
     return {"decision": "hold", "issues": issues} if issues else {
         "decision": "eligible", "renew_at": min(renewals).isoformat(), "issues": []}
@@ -153,21 +202,22 @@ def main():
     args = parser.parse_args()
     try:
         if args.mode == "window":
-            result = window(json.loads(args.samples.read_text()), args.end, args.deadline_ms)
+            result = window(load(args.samples), args.end, args.deadline_ms)
             ok = result["complete"] and result["within_budget"]
         else:
-            data = json.loads(args.packet.read_text())
+            data = load(args.packet)
             trust = {role: (pin["reviewer"], Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin["public_key"])))
-                     for role, pin in json.loads(args.trust.read_text()).items()}
+                     for role, pin in load(args.trust).items()}
             artifacts = {}
             for row in data["evidence"].values():
                 sha = row["digest"]
-                if re.fullmatch("[0-9a-f]{64}", sha) and not (args.objects / sha).is_symlink():
+                if (re.fullmatch("[0-9a-f]{64}", sha) and not (args.objects / sha).is_symlink()
+                        and (args.objects / sha).is_file()):
                     artifacts[sha] = (args.objects / sha).read_bytes()
-            result = assess(data, json.loads(args.request.read_text()), json.loads(args.signatures.read_text()),
-                            trust, artifacts, datetime.now(timezone.utc))
+            result = assess(data, load(args.request), load(args.signatures),
+                            trust, artifacts, datetime.now(UTC))
             ok = result["decision"] == "eligible"
-    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+    except (OSError, KeyError, ValueError, TypeError, AttributeError, RecursionError, OverflowError):
         result, ok = {"decision": "hold", "issues": ["missing_or_invalid_input"]}, False
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if ok else 1)

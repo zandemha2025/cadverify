@@ -1,33 +1,77 @@
 """Negative controls for the release gate and acceptance evidence."""
-from copy import deepcopy
-from datetime import datetime, timedelta, timezone
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import release_policy as policy
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-END = datetime(2030, 1, 31, tzinfo=timezone.utc)
+END = datetime(2030, 1, 31, tzinfo=UTC)
 SHA = "a" * 40
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_diagnostic_recovery_cannot_erase_closed_traffic_or_unknowns(self):
+        sample = {"file_class": "STL", "outcome": "completed", "duration_ms": 5, "queue_ms": 3}
+        rows = [{**sample, "minute": (END - timedelta(minutes=i)).isoformat()} for i in range(1, 9)]
+        rows[0]["admitted"] = False
+        rows[1]["duration_ms"] = 11
+        rows[2]["outcome"] = "timeout"
+        rows[3]["outcome"] = "failed"
+        rows[4]["queue_ms"] = 9
+        rows[5]["admitted"] = "false"
+        r = policy.window([*rows, rows[-1]], END, 10)
+        self.assertEqual((r["good"], r["observed_bad"], r["unknown"]), (1, 4, 43195))
+        self.assertEqual(
+            r["bad_by_reason"],
+            {
+                "closed": 1,
+                "late": 1,
+                "failed": 1,
+                "timeout": 1,
+                "invalid": 2,
+                "ambiguous": 1,
+                "missing": 43192,
+            },
+        )
+        self.assertEqual(sum(r["bad_by_reason"].values()), r["bad"])
+        self.assertIsNone(r["availability_fraction"])
+        self.assertEqual(r["by_class"]["STL"]["completed"], 3)
+
     def test_versions_must_be_exact_and_healthy(self):
-        levels = dict(web=SHA, api=SHA, worker=SHA, schema="0071_workload", healthy=True)
+        levels = {
+            "web": SHA,
+            "api": SHA,
+            "worker": SHA,
+            "schema": "0071_workload",
+            "healthy": True,
+            "health_http": 200,
+            "deep_http": 200,
+        }
         self.assertTrue(policy.release_ready(levels, SHA, "0071_workload"))
-        for key, value in (("api", "unknown"), ("worker", SHA[:7]), ("web", "b"*40),
-                           ("schema", "0070_tenant_controls"), ("healthy", False)):
+        for probe in ("health_http", "deep_http"):
+            partial = {k: v for k, v in levels.items() if k != probe}
+            self.assertFalse(policy.release_ready(partial, SHA, "0071_workload"))
+        for key, value in (
+            ("api", "unknown"),
+            ("worker", SHA[:7]),
+            ("web", "b" * 40),
+            ("schema", "0070_tenant_controls"),
+            ("healthy", False),
+            ("health_http", 503),
+            ("deep_http", 503),
+        ):
             self.assertFalse(policy.release_ready({**levels, key: value}, SHA, "0071_workload"))
         self.assertFalse(policy.release_ready(dict.fromkeys(levels, "unknown"), "unknown", "unknown"))
         self.assertFalse(policy.release_ready(levels, None, None))
 
     def test_complete_thirty_days_and_missing_minutes(self):
-        sample = dict(file_class="STEP", outcome="completed", queue_ms=5, duration_ms=900)
+        sample = {"file_class": "STEP", "outcome": "completed", "queue_ms": 5, "duration_ms": 900}
         records = [{**sample, "minute": (END - timedelta(minutes=i)).isoformat()} for i in range(1, 43201)]
         records[0].update(duration_ms=1001)
         records[1].update(outcome="failed")
@@ -44,18 +88,54 @@ class ReleaseTests(unittest.TestCase):
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_missing_trust_and_signatures_each_have_an_owner(self):
+        result=policy.assess(self.packet,self.scope,{}, {},self.records,END)
+        self.assertEqual(result["decision"],"hold")
+        self.assertEqual(
+            set(result["issues"]),
+            {f"{issue}:{role}" for role in policy.ROLES for issue in ("trust", "approval")},
+        )
+
+    def test_local_and_failed_receipts_cannot_be_relabelled(self):
+        for artifact in (
+            {"decision": "hold"},
+            {"kind": "simulation"},
+            {"source_database_host": "localhost"},
+            {"completed": False},
+            {"scope": "Synthetic local database and files"},
+        ):
+            payload = json.dumps(artifact).encode()
+            sha = policy.digest(payload)
+            self.records[sha] = payload
+            self.packet["evidence"]["S11"]["digest"] = sha
+            self.assertIn("evidence:S11", self.evaluate()["issues"])
+
     def setUp(self):
         self.private = {name: Ed25519PrivateKey.generate() for name in policy.ROLES}
         self.pins = {name: (f"{name}-reviewer", key.public_key()) for name, key in self.private.items()}
         self.scope = {name: "synthetic-" + name for name in policy.SCOPE}
-        self.scope.update(release=SHA, starts_at=(END - timedelta(days=1)).isoformat(),
-                          ends_at=(END + timedelta(days=1)).isoformat())
+        self.scope.update(
+            release=SHA,
+            starts_at=(END - timedelta(days=1)).isoformat(),
+            ends_at=(END + timedelta(days=1)).isoformat(),
+        )
         self.records = {policy.digest(name.encode()): name.encode() for name in policy.REQUIRED}
-        self.packet = {"scope": self.scope, "exceptions": [], "evidence": {
-            name: {"digest": policy.digest(name.encode()), "kind": "measured", "owner": "lab-owner",
-                   "limitations": "fixture only", "environment": self.scope["environment"],
-                   "observed": self.scope["starts_at"], "renew": self.scope["ends_at"]}
-            for name in policy.REQUIRED}}
+        self.packet = {
+            "scope": self.scope,
+            "exceptions": [],
+            "evidence": {
+                name: {
+                    "digest": policy.digest(name.encode()),
+                    "kind": "measured",
+                    "owner": "lab-owner",
+                    "limitations": "fixture only",
+                    "environment": self.scope["environment"],
+                    "observed": self.scope["starts_at"],
+                    "renew": self.scope["ends_at"],
+                }
+                for name in policy.REQUIRED
+            },
+        }
 
     def evaluate(self, packet=None, *, approvals=None, request=None, now=END):
         content = packet or self.packet
@@ -89,26 +169,26 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(self.evaluate()["decision"], "hold")
 
     def test_assess_cli_reads_real_bytes_and_rejects_a_changed_or_missing_object(self):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.scope.update(starts_at=(now - timedelta(hours=1)).isoformat(),
                           ends_at=(now + timedelta(hours=1)).isoformat())
         for row in self.packet["evidence"].values():
             row.update(observed=self.scope["starts_at"], renew=self.scope["ends_at"])
-        trust = {role: dict(reviewer=person, public_key=key.public_bytes_raw().hex())
+        trust = {role: {"reviewer": person, "public_key": key.public_bytes_raw().hex()}
                  for role, (person, key) in self.pins.items()}
         signatures = {role: key.sign(policy.message(self.packet, role, self.pins[role][0])).hex()
                       for role, key in self.private.items()}
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             cmd = [sys.executable, policy.__file__, "assess", "--objects", folder]
-            for name, value in dict(packet=self.packet, request=self.scope, trust=trust, signatures=signatures).items():
+            for name, value in {"packet": self.packet, "request": self.scope, "trust": trust, "signatures": signatures}.items():
                 (root / name).write_text(json.dumps(value))
                 cmd.extend(["--" + name, str(root / name)])
             for sha, content in self.records.items():
                 (root / sha).write_bytes(content)
 
             def review():
-                process = subprocess.run(cmd, capture_output=True, text=True)
+                process = subprocess.run(cmd, check=False, capture_output=True, text=True)
                 return process.returncode, json.loads(process.stdout)["decision"]
 
             self.assertEqual(review(), (0, "eligible"))
