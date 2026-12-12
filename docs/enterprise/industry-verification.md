@@ -61,6 +61,12 @@ The [family rules](../../backend/src/planning/family.py), [tooling engine](../..
 | N08 | The example matches one invoice, ignores an exact replay, excludes the wrong revision and records a one-cent overrun per accepted pair. Altering the repeated invoice by one cent removes the disputed total. Test reordered events and rejection counts by side. | Zero validation samples and no realized saving. A genuine holdout needs frozen predictions, future accepted receipts and agreed thresholds. |
 | N09 | Supply an in-range density for the unsupported foam case. The trial still requests specialist review and emits no option price. The browser hides packet download and the API denies it. | No process model is qualified. A blind study and real lot records remain external. |
 
+## Follow the evidence through the product
+
+In the transfer driver a missing certificate changes the active plan to **On hold**. The packet disappears. **Inspect this lot** opens only the affected use. The [quality checks](quality-evidence.md) cover a later correction and the expired or rejected certificate paths. The [version checks](planning-evidence.md#reopen-a-reviewed-version) exercise a replacement after a signed internal review.
+
+For A05 open **Lot measurements**. The [report](../../frontend/src/components/v4/decisions/plan-report.tsx) shows 30,051 against a range of 29,950 to 30,050 micrometres alongside the method, reference and simulated reviewer. The [display tests](../../frontend/src/components/v4/decisions/simulation.test.ts) keep an observed zero and its actual unit, match by identifier and leave conflicting results unknown. The browser checks the visible value, range and hold at desktop width and checks layout at 320 CSS pixels in right-to-left mode.
+
 ## Local measurements
 
 The first pass of the sector counterexamples produced 22 failures and five passes. All 27 passed after the fixes. The combined local suite then passed 131 tests and seven standalone lab checks. The planning browser passed 130 checks and the transfer browser passed 53. A selector error in the initial transfer driver was corrected using the accessible role. A separate failure exposed review controls on an edited draft. The final test verifies they disappear.
@@ -74,4 +80,4 @@ The following engine medians compare the same hashed fixtures on one host, with 
 | 100 affected uses, calculation only | 0.400 ms | 0.402 ms | 2,000 ms |
 | 100 unsupported process assessments | 14.288 ms | 14.264 ms | 1,000 ms |
 
-The 1,000-row measurement covers validated synthetic calculations in memory. It excludes network and staging time. A separate Chromium run measured 85, 87, 94, 98 and 86 ms from opening the family through changing the revision and checking the visible list, after one warm-up. The median was 87 ms against the two-second local target. Neither measurement predicts production latency.
+The 1,000-row measurement covers validated synthetic calculations in memory. It excludes network and staging time. A separate Chromium run on the updated screen measured 106, 99, 98, 98 and 99 ms from opening the family through changing the revision and checking the visible list, after one warm-up. The median was 99 ms against the two-second local target. Neither measurement predicts production latency.
