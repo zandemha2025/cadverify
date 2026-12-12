@@ -111,6 +111,8 @@ For a critical report, start the clock at receipt during covered hours. Otherwis
 
 ## Review customer data acceptance
 
+The [offline worksheet](../enterprise/acceptance.md) can capture gaps, check scope against an independent request and assemble the reviewer messages described below.
+
 1. Obtain the buyer's requested scope independently. Use every field in [SCOPE](../../scripts/enterprise/release_policy.py) as a nonempty string in `request.json`. Record the exact release SHA, tenant, use, provider and facility boundaries, policy revision and dates. Include the support roster, exclusions, stop conditions and deletion owner. Use timezone-aware ISO timestamps.
 2. Prepare `packet.json` with `scope`, `exceptions` and `evidence`. Keep every open exception visible. A nonempty exception list puts this request on hold.
 3. Index each entry in `REQUIRED` by name. Include the owner, environment, observation date, renewal date and limitations. Use `measured` or `provider` for eligible evidence. Keep simulations and plans labeled separately. For `assessment_disposition`, record the independent assessment or the buyer's documented decision that none applies.

@@ -114,7 +114,11 @@ def load(path):
 
 def _ineligible(content):
     """Prevent the supplied local rehearsal receipts being relabeled for approval."""
-    if LOCAL_REVIEW_HEADER.encode() in content:
+    if (
+        LOCAL_REVIEW_HEADER.encode() in content
+        or DRAFT.encode() in content
+        or b"<title>Price practice " in content
+    ):
         return True
     try:
         data = json.loads(content, object_pairs_hook=_unique)
@@ -126,9 +130,10 @@ def _ineligible(content):
         or data.get("environment") == "disposable loopback"
         or data.get("simulation_only") is True
         or data.get("outcome") in ("fixture_pass", "hold")
-        or set(data) == {"checks", "errors"}  # Workspace browser's local results
+        or (isinstance(data.get("checks"), list) and isinstance(data.get("errors"), list))
         or bool(data.get("checks_failed"))
-        or data.get("decision") == "hold" or data.get("completed") is False
+        or data.get("decision") == "hold"
+        or data.get("completed") is False
         or str(data.get("status")).strip().casefold() in {"fail", "failed"}
         or str(data.get("scope", "")).startswith("Synthetic local")
         or data.get("source_database_host") in ("127.0.0.1", "localhost")
@@ -136,13 +141,68 @@ def _ineligible(content):
 
 
 def message(packet, role, reviewer):
-    return json.dumps(["scalecad/acceptance/v1", role, reviewer, packet], sort_keys=True,
-                      allow_nan=False, separators=(",", ":")).encode()
+    return json.dumps(
+        ["scalecad/acceptance/v1", role, reviewer, packet],
+        sort_keys=True,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode()
 
 
-def _specified(value):
-    return isinstance(value, str) and value.strip().lower() not in {
-        "", "unknown", "unspecified", "unresolved", "pending", "tbd", "unpriced", "*"}
+UNSPECIFIED = ("", "unknown", "unspecified", "unresolved", "pending", "tbd", "unpriced", "*")
+
+
+def specified(value):
+    return isinstance(value, str) and value.strip().lower() not in UNSPECIFIED
+
+
+def reviewer_pins(path):
+    return {
+        role: (pin["reviewer"], Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin["public_key"])))
+        for role, pin in load(path).items()
+    }
+
+
+def scope_issues(scope, now):
+    issues = ["scope:" + key for key in SCOPE if not specified(scope.get(key))]
+    if not re.fullmatch("[a-f0-9]{40}", scope.get("release", "")):
+        issues.append("scope:release")
+    if scope.get("support_owner", "").strip().casefold() == scope.get("fallback_owner", "").strip().casefold():
+        issues.append("scope:fallback_owner")
+    for field in ("starts_at", "ends_at"):
+        try:
+            when = utc(scope[field])
+            if (field == "starts_at" and when > now) or (field == "ends_at" and when <= now):
+                issues.append("scope:" + field)
+        except (KeyError, ValueError, TypeError, OverflowError):
+            issues.append("scope:" + field)
+    return sorted(set(issues))
+
+
+def evidence_expiry(row, environment, artifacts, now):
+    """Check one complete statement without allowing an unreadable date to mask the next row."""
+    try:
+        if (
+            set(row) != EVIDENCE_FIELDS
+            or row["kind"] not in {"measured", "provider"}
+            or row["environment"] != environment
+            or not specified(row["owner"])
+            or not specified(row["limitations"])
+        ):
+            return None
+        renewal = utc(row["renew"])
+        raw = artifacts.get(row["digest"])
+        if (
+            not utc(row["observed"]) <= now < renewal
+            or not raw
+            or not raw.strip()
+            or row["digest"] != digest(raw)
+            or _ineligible(raw)
+        ):
+            return None
+        return renewal
+    except (KeyError, TypeError, ValueError, OverflowError, RecursionError, AttributeError):
+        return None
 
 
 def assess(packet, request, signatures, trust, artifacts, now):
@@ -151,29 +211,30 @@ def assess(packet, request, signatures, trust, artifacts, now):
     renewals = []
     try:
         scope = packet["scope"]
-        if (set(packet) != {"scope", "evidence", "exceptions"} or packet["exceptions"] != []
-                or scope != request or set(scope) != set(SCOPE) or not all(map(_specified, scope.values()))
-                or scope["support_owner"].strip().casefold() == scope["fallback_owner"].strip().casefold()
-                or not re.fullmatch("[a-f0-9]{40}", scope["release"])
-                or not utc(scope["starts_at"]) <= now < utc(scope["ends_at"])):
+        if (
+            set(packet) != {"scope", "evidence", "exceptions"}
+            or packet["exceptions"] != []
+            or scope != request
+            or set(scope) != set(SCOPE)
+        ):
             issues.append("scope_or_exception")
+        invalid_scope = scope_issues(scope, now)
+        issues.extend(invalid_scope)
+        if not invalid_scope:
+            renewals.append(utc(scope["ends_at"]))
         rows = packet["evidence"]
         if set(rows) != set(REQUIRED):
             issues.append("evidence_index")
-        renewals.append(utc(scope["ends_at"]))
         for name in REQUIRED:
-            row = rows.get(name, {})
+            row = rows.get(name)
             if not row:
                 issues.append("missing:" + name)
                 continue
-            sha = row["digest"]
-            renewal = utc(row["renew"])
-            renewals.append(renewal)
-            if (set(row) != EVIDENCE_FIELDS or row["kind"] not in {"measured", "provider"} or row["environment"] != request["environment"]
-                    or not _specified(row["owner"]) or not _specified(row["limitations"])
-                    or not utc(row["observed"]) <= now < renewal
-                    or not artifacts.get(sha) or sha != digest(artifacts[sha]) or _ineligible(artifacts[sha])):
+            renewal = evidence_expiry(row, request.get("environment"), artifacts, now)
+            if renewal is None:
                 issues.append("evidence:" + name)
+            else:
+                renewals.append(renewal)
         parties, keys = set(), set()
         for role in ROLES:
             if role not in trust:
@@ -184,7 +245,7 @@ def assess(packet, request, signatures, trust, artifacts, now):
                 continue
             person, public = trust[role]
             identity = person.strip().casefold()
-            if not _specified(person) or identity in parties or public.public_bytes_raw() in keys:
+            if not specified(person) or identity in parties or public.public_bytes_raw() in keys:
                 issues.append("independence:" + role)
             parties.add(identity)
             keys.add(public.public_bytes_raw())
@@ -196,8 +257,11 @@ def assess(packet, request, signatures, trust, artifacts, now):
                 issues.append("approval:" + role)
     except (KeyError, AttributeError, TypeError, ValueError, OverflowError, RecursionError):
         issues.append("invalid_packet_or_trust")
-    return {"decision": "hold", "issues": issues} if issues else {
-        "decision": "eligible", "renew_at": min(renewals).isoformat(), "issues": []}
+    return (
+        {"decision": "hold", "issues": issues}
+        if issues
+        else {"decision": "eligible", "renew_at": min(renewals).isoformat(), "issues": []}
+    )
 
 
 def main():
@@ -217,16 +281,19 @@ def main():
             ok = result["complete"] and result["within_budget"]
         else:
             data = load(args.packet)
-            trust = {role: (pin["reviewer"], Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin["public_key"])))
-                     for role, pin in load(args.trust).items()}
+            trust = reviewer_pins(args.trust)
             artifacts = {}
             for row in data["evidence"].values():
                 sha = row["digest"]
-                if (re.fullmatch("[0-9a-f]{64}", sha) and not (args.objects / sha).is_symlink()
-                        and (args.objects / sha).is_file()):
+                if (
+                    re.fullmatch("[0-9a-f]{64}", sha)
+                    and not (args.objects / sha).is_symlink()
+                    and (args.objects / sha).is_file()
+                ):
                     artifacts[sha] = (args.objects / sha).read_bytes()
-            result = assess(data, load(args.request), load(args.signatures),
-                            trust, artifacts, datetime.now(UTC))
+            result = assess(
+                data, load(args.request), load(args.signatures), trust, artifacts, datetime.now(UTC)
+            )
             ok = result["decision"] == "eligible"
     except (OSError, KeyError, ValueError, TypeError, AttributeError, RecursionError, OverflowError):
         result, ok = {"decision": "hold", "issues": ["missing_or_invalid_input"]}, False

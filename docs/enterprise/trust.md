@@ -100,6 +100,8 @@ For each package record the owner, base SHA, candidate SHA, environment, test id
 
 ### S12. Decide whether to accept customer data
 
+Start with the [offline worksheet](acceptance.md). It preserves unknowns and prepares a signed review only after the scope and evidence checks pass.
+
 - [ ] **Founder, buyer security, and counsel, after S01 through S11.** Assemble an evidence index with redacted results, owners, limitations, dates, open exceptions, and renewal dates. Separate measured results, local simulations, provider assurances, and planned improvements.
 - [ ] Obtain the buyer's data classification, allowed providers, regions, approved roles, export rules, retention and hold terms, IP ownership, incident deadlines, exit rights, and required assessments. Record the software agreement, data processing terms, subprocessor schedule, and prohibition on unauthorized reuse. Seek independent review where required. Never represent this plan as an audit report.
 - [ ] **No-budget outcome.** Deliver the offline exercise and documented exceptions. Keep external connections off. If a buyer requires independent certification, specialized hosting, insurance, or staffed response, request a buyer-funded pilot or defer that scope. Treat unknown cost as unpriced.

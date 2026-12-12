@@ -448,6 +448,13 @@ jobs:
           frontend/node_modules/.bin/playwright-core install --with-deps chromium
           scripts/enterprise/verify.sh "$RUNNER_TEMP/supplier-proof"
 
+      - name: Reopen the offline price study and customer review in Chromium
+        run: |
+          set -euo pipefail
+          export PYTHON="$PWD/backend/.venv/bin/python"
+          node scripts/enterprise/price_study_browser.mjs "$RUNNER_TEMP/price-study"
+          node scripts/enterprise/acceptance-browser.mjs "$RUNNER_TEMP/customer-review"
+
       - name: Verify signed decisions and replay the evidence at this revision
         run: |
           set -euo pipefail
