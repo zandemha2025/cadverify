@@ -43,7 +43,7 @@ grep 'distinct states' named.log | tail -1
 authority_tlc() {
     java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -config "$1" ReleaseAuthority.tla
 }
-for guard in CheckReviewer CheckIssuer CheckCurrent CheckEvidence CheckSeen CheckGrant; do
+for guard in CheckReviewer CheckIssuer CheckCurrent CheckEvidence CheckPractice CheckSeen CheckGrant; do
     sed "s/$guard = TRUE/$guard = FALSE/" ReleaseAuthority.cfg > "$guard.cfg"
     if authority_tlc "$guard.cfg" > "$guard.log" 2>&1; then echo "Control $guard unexpectedly passed"; exit 1; fi
     grep -F 'Invariant IndependentAndCurrent is violated' "$guard.log"

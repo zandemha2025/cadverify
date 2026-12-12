@@ -10,13 +10,13 @@ Use disposable local data. Keep invitation IDs, cookies and public links out of 
 ## Reproduce
 
 1. At the repository root run `scripts/enterprise/prove.sh`. It checks the digest of TLC 1.7.4. Set `TLA2TOOLS` to an offline copy or use the default Java 11+, curl and shasum setup.
-2. In the printed evidence directory, read `fixed.log`, `named.log` and `authority.log`. Require no errors and an empty queue in all three. Each of fourteen broken configurations must violate its own invariant.
+2. In the printed evidence directory, read `fixed.log`, `named.log` and `authority.log`. Require no errors and an empty queue in all three. Each of fifteen broken configurations must violate its own invariant.
 3. Set `PROOF` to that directory. Generate the charts with PStack statechart.
 
 ```sh
 cd "$PROOF"
 for cfg in Release Broken RetireLink CheckArchive NamedRelease CheckIdentity CheckAgain CheckDuplicate CheckTarget CheckSlot \
-  ReleaseAuthority CheckReviewer CheckIssuer CheckCurrent CheckEvidence CheckSeen CheckGrant
+  ReleaseAuthority CheckReviewer CheckIssuer CheckCurrent CheckEvidence CheckPractice CheckSeen CheckGrant
 do
   case "$cfg" in
     Release|Broken|RetireLink|CheckArchive) model=Release; view=release ;;
@@ -29,15 +29,16 @@ done
 ```
 
 4. Check each `report.md` and `chart.mmd`. Broken configurations exit 1. Charts merge self-transitions. The broken reviewer model exceeds the chart budget, so inspect its shortest trace.
-5. Run the API and signed browser journeys in [the release record](../../../docs/enterprise/release-authority.md). Preserve failed attempts. Repeat the negative controls below in a separate archive.
+5. Run the API and signed browser journeys in [the release record](../../../docs/enterprise/release-authority.md). Also run `python -m pytest -q tests/test_import_practice_pg.py` from `backend` against the disposable database. This includes a previously published inspection, three approvals and a separate issuer. Preserve failed attempts. Repeat the negative controls below in a separate archive.
 
 ## Source map and limits
 
-Last reviewed source is `563a964227b00d7aa50f2f98aee3a350776b0d79`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
+Last reviewed source is `3fa2bf070e6610240201b6c8927ccaf6e69172b9`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
 
 ```sh
-git diff 563a964227b00d7aa50f2f98aee3a350776b0d79 -- \
+git diff 3fa2bf070e6610240201b6c8927ccaf6e69172b9 -- \
   backend/src/api/{rfq_packages,supplier_evidence,tenant_controls,usages}.py \
+  backend/src/imports/{contracts,parse,practice,samples,service}.py backend/src/config/production.py \
   backend/src/services/{supplier_inbox,supplier_links,rfq_package_service,share_links,share_service,quote_back}.py \
   backend/src/services/{release_programs,tenant_controls,part_context_service,part_signature_service}.py \
   backend/src/services/{usage_access,usage_service,usage_reviews,quality}.py backend/src/jobs/release_tasks.py
@@ -76,9 +77,12 @@ git diff 563a964227b00d7aa50f2f98aee3a350776b0d79 -- \
 | Approve | `usage_reviews.review` excludes contributors and enforces distinct actors. `_live_reviewers` and `_evaluate` match the grant to the actor, seat and usage. |
 | Change | `ReviewForm` sends the displayed assignment and review ID. `usages.Review` validates the pair. `usage_reviews.review` compares both values with the current seat before recording a change. |
 | Lapse | `_evaluate` checks revision, expiry, authority and policy. `quality.release_assessments` and `_quality_hold` compare the live lot and signed evidence. |
+| LeaveSandbox | `imports.practice.is_example` identifies marked examples and the old `local-YYYY-MM-DD` cursor. `quality._evidence` reads both the active file and the original inspection event. `_inspection` and `_describe` hold the lot when local practice is disabled. The same three signatures then fail `usage_reviews.require_release`. |
 | Release, Held | `require_release` rechecks the chain and the issuer's independence. `jobs.release_tasks` alerts the owner separately. |
 
 The Change step models the current browser form after three approvals. The service also accepts legacy requests without either ID for a first review, a first withdrawal by its original reviewer, or a new review after expiry or withdrawal under the same assignment. The model makes no claim about those requests. Exercise them in [the signed review test](../../../backend/tests/test_usages_pg.py).
+
+LeaveSandbox assumes a practice inspection for the signed lot. It models one switch out of the sandbox with the original inspection and approvals intact. The database tests separately check a legacy file, an earlier event reused by a later file and an ordinary inspection that stays eligible. No test authenticates the contents of an independently supplied file. Unmarked records with a changed cursor cannot establish whether someone copied practice data.
 
 The models omit SQL implementation, exact time, access outside locked rows, notifications, pricing, single-record links, provider identity, byte-level redaction, redistribution and recall. Test these boundaries separately. A counterexample must also be tried against the real route or service.
 
@@ -98,8 +102,9 @@ In an isolated archive disable one guard at a time. Require the indicated test t
 | CheckSlot | Revoke, issue again, renew old | Skip the other invitation check in `_require_current_slot`. `test_renewal_of_older_revoked_request_cannot_fork_an_active_invitation` now permits a second preview. The concurrent HTTP test also submits both commands. |
 | CheckReviewer | Conflicted approval | Skip the other-seat conflict check. `test_overlapping_seat_assignments_do_not_allow_two_signatures_by_one_reviewer` accepts a second signature. |
 | CheckIssuer | Three approvals, conflicted issuer | Ignore earlier editors in `require_release`. `test_previous_editor_cannot_release_when_policy_requires_independence` accepts that issuer. |
-| CheckCurrent | Three approvals, authority loss, release | Remove the live seat lookup. `test_legacy_record_drift_cannot_reassign_a_signed_scope_or_seat[delegation]` accepts a different seat's grant. |
+| CheckCurrent | Three approvals, authority loss, release | Skip the live grant’s actor and seat checks in `usage_reviews._evaluate`. `test_legacy_record_drift_cannot_reassign_a_signed_scope_or_seat[delegation]` accepts a different seat's grant. |
 | CheckEvidence | Three approvals, evidence loss, release | Ignore the quality hold in evaluation. `test_certificate_disappears_without_editing_requirements` leaves the decision eligible. |
+| CheckPractice | Three approvals, leave the sandbox, release | In `quality._inspection`, replace the example detection expression with `False`. `test_published_inspection_rechecked_when_leaving_the_lab[practice]` then authorizes the independent issuer instead of returning 409. Repeat for `old_example` and `old_event`. The `ordinary` control must remain eligible. |
 | CheckSeen | Three approvals, edit using an old signature | The bounded counterexample accepts a change from the earlier form. `test_review_pins_its_current_delegation_and_the_last_event` expects a conflict and only one accepted concurrent edit. |
 | CheckGrant | Three approvals, edit from a previous assignment | The model accepts an outdated form after reassignment. The same PostgreSQL case verifies that the replacement delegation signs explicitly. |
 
