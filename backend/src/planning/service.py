@@ -84,7 +84,7 @@ async def _basis(session, ctx, usage_id, expected_version=None, *, action="read"
         }
         for row in evidence
     ]
-    sources = await planning_sources(session, ctx.org_id, usage_id, item["version"])
+    sources = await planning_sources(session, ctx, usage_id, item["version"])
     lot = await planning_hold(session, ctx, item)
     if lot:
         sources.append(lot)

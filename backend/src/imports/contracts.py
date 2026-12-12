@@ -1,6 +1,7 @@
 """The file exchange accepts strings for identifiers, quantities and exact decimal amounts."""
 
-from datetime import datetime
+import re
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -11,13 +12,22 @@ Sha256 = Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")]
 Count = Annotated[int, Field(ge=1, le=10000)]
 
 
+_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:[0-5]\d)")
+
+
 def timestamp(value):
-    if not isinstance(value, str) or "T" not in value:
+    if not isinstance(value, str) or not _INSTANT.fullmatch(value):
         raise ValueError("Expected an ISO timestamp with UTC offset")
-    parsed = datetime.fromisoformat(value)
-    if parsed.tzinfo is None:
-        raise ValueError("Include a UTC offset")
-    return parsed
+    try:
+        return datetime.fromisoformat(value).astimezone(UTC)
+    except OverflowError as exc:
+        raise ValueError("Offset places the instant outside the UTC calendar") from exc
+
+
+def effective(row, instant):
+    return (not row.get("valid_from") or timestamp(row["valid_from"]) <= instant) and (
+        not row.get("valid_until") or instant < timestamp(row["valid_until"])
+    )
 
 
 class Input(BaseModel):

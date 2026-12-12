@@ -15,7 +15,15 @@ from src.planning.common import digest
 from src.services.audit_service import append_audit_entry
 from src.services.usage_access import lock_key, now, permitted, principal, require_usage
 
-from .contracts import Preview, timestamp
+from .contracts import Preview, effective, timestamp
+from .lineage import lineage, preview_digest, staged_digest
+from .quality import (
+    authorization,
+    identity,
+    quality_holds,
+    required_reviews,
+    review_current,
+)
 from .reconcile import reconcile
 
 
@@ -62,7 +70,7 @@ def _references(records):
     return scope
 
 
-async def _access(session, ctx, references, *, write=False, quality=False):
+async def _access(session, ctx, references, *, write=False):
     current = True
     for key, record in sorted(references.items()):
         item = await require_usage(
@@ -73,8 +81,6 @@ async def _access(session, ctx, references, *, write=False, quality=False):
             expected_version=record["usage_version"] if write else None,
             lock=write,
         )
-        if quality and "quality" not in item["permissions"]:
-            raise HTTPException(403, "Quality authority required to close a hold")
         if record["site"] != item["site"] or any(
             record[k] and record[k] != item["design"][k] for k in ("part_number", "revision")
         ):
@@ -100,7 +106,7 @@ async def head(session, org, source):
 
 
 def freshness(batch):
-    return batch.as_of + timedelta(hours=batch.settings["freshness_hours"]) >= now()
+    return batch.as_of >= now() - timedelta(hours=batch.settings["freshness_hours"])
 
 
 def describe(batch, latest, current=True, *, short=False):
@@ -179,19 +185,6 @@ async def _history(session, org, source, revisions):
     return {(k, v): h for k, v, h in rows}
 
 
-def _quality_closure(source, records, prior):
-    if source != "quality":
-        return False
-    held = set(prior.report["summary"]["held_lots"]) if prior else set()
-    for record in records:
-        row = record["normalized"]
-        if record["status"] != "accepted":
-            continue
-        if row.get("kind") == "deviation" or row.get("lot") in held and row.get("disposition") == "pass":
-            return True
-    return False
-
-
 async def preview(session, ctx, body: Preview):
     await member(session, ctx, write=True)
     as_of = timestamp(body.as_of)
@@ -250,24 +243,20 @@ async def preview(session, ctx, body: Preview):
         report["issues"].append("Change mapping version before replacing the column mapping.")
     refs = _references(records)
     await _access(session, ctx, refs, write=True)
-    closes = _quality_closure(body.source, records, prior)
-    if closes and any(
-        not entry["normalized"].get("usage_id") for entry in records if entry["status"] == "accepted"
-    ):
-        report["issues"].append("Closing a lot hold requires a scoped quality authority.")
-    if prior and body.source == "quality":
-        old = set(prior.report["summary"]["held_lots"])
-        new = set(report["summary"]["held_lots"])
-        corrected = {
-            entry["normalized"].get("lot")
-            for entry in records
-            if entry["status"] == "accepted"
-            and entry["normalized"].get("disposition") == "pass"
-            and entry["normalized"].get("usage_id")
-        }
-        if old - new - corrected:
-            report["issues"].append("A held lot cannot disappear without a reviewed disposition.")
+    approvals = []
+    if body.source == "quality":
+        approvals = required_reviews(records, previous, as_of, report["issues"])
     report["publishable"] = report["publishable"] and not report["issues"]
+    settings = {
+        **metadata,
+        "references": refs,
+        "quality_closure": bool(approvals),
+        "quality_scopes": approvals,
+        "quality_reviews": prior.settings.get("quality_reviews", {}) if prior else {},
+        "staged_sha256": await run_in_threadpool(staged_digest, records),
+    }
+    if refs and report["publishable"]:
+        settings["lineage"] = await run_in_threadpool(lineage, body, records, report["summary"])
     batch = ImportBatch(
         org_id=ctx.org_id,
         id=str(ULID()),
@@ -281,11 +270,12 @@ async def preview(session, ctx, body: Preview):
         cursor=body.cursor,
         complete=body.complete,
         row_count=len(records),
-        settings={**metadata, "references": refs, "quality_closure": closes},
+        settings=settings,
         report=report,
         status="ready" if report["publishable"] else "blocked",
         parent_id=latest.batch_id if latest else None,
     )
+    batch.settings = {**settings, "preview_sha256": preview_digest(batch)}
     session.add(batch)
     await session.flush()
     await _batch_insert(
@@ -304,10 +294,15 @@ async def publish(session, ctx, bid, signature):
         return {**describe(batch, latest), "applied": 0, "unchanged": batch.row_count}
     if not describe(batch, latest)["publishable"]:
         raise HTTPException(409, "Blocked or superseded file. Preview a corrected snapshot.")
+    if preview_digest(batch) != batch.settings.get("preview_sha256"):
+        raise HTTPException(409, "The staging controls changed. Preview a corrected export.")
     if batch.settings["quality_closure"]:
         if ctx.user_id == batch.actor_id:
             raise HTTPException(403, "An independent quality reviewer must publish this correction")
-        await _access(session, ctx, batch.settings["references"], write=True, quality=True)
+        reviews = batch.settings.get("quality_reviews", {}).copy()
+        for usage in batch.settings.get("quality_scopes", []):
+            reviews[usage] = await authorization(session, ctx, usage)
+        batch.settings = {**batch.settings, "quality_reviews": reviews}
     rows = (
         (
             await session.execute(
@@ -319,8 +314,8 @@ async def publish(session, ctx, bid, signature):
         .mappings()
         .all()
     )
-    if len(rows) != batch.row_count or any(
-        r.status == "rejected" or digest(r.normalized) != r.digest for r in rows
+    if len(rows) != batch.row_count or await run_in_threadpool(staged_digest, rows) != batch.settings.get(
+        "staged_sha256"
     ):
         raise HTTPException(409, "Staging integrity failed")
     accepted = [r for r in rows if r.status == "accepted"]
@@ -384,10 +379,13 @@ def _point(latest, batch):
 def _can_restore(batch, parent):
     if not parent or not freshness(parent):
         return False
-    if batch.source == "quality" and set(batch.report["summary"]["held_lots"]) - set(
-        parent.report["summary"]["held_lots"]
-    ):
-        return False
+    if batch.source == "quality":
+
+        def holds(item):
+            return {digest(identity(row)) for row in item.report["summary"].get("held_inspections", [])}
+
+        if "held_inspections" not in batch.report["summary"] or holds(batch) - holds(parent):
+            return False
     return True
 
 
@@ -440,6 +438,9 @@ async def detail(session, ctx, bid):
         "can_restore": can_restore,
         "settings": settings,
         "independent_quality_review": batch.settings["quality_closure"],
+        "staged_sha256": batch.settings.get("staged_sha256"),
+        "linked_usages": len(batch.settings["references"]),
+        "lineage": batch.settings.get("lineage", {}),
     }
 
 
@@ -458,6 +459,7 @@ async def rows(session, ctx, bid, offset, limit, status):
                 "status": r.status,
                 "reason": r.reason,
                 "normalized": r.normalized,
+                "original_unit": r.original_unit,
                 "digest": r.digest,
                 "received_at": r.received_at,
             }
@@ -489,8 +491,9 @@ async def batches(session, ctx, offset, limit):
     return {"imports": visible, "more": len(result) > limit}
 
 
-async def planning_sources(session, org_id, usage_id, version):
-    """Return only the identity and hold state for an already authorized usage."""
+async def planning_sources(session, ctx, usage_id, version):
+    """Return dependencies, hold state and unpriced balances for one authorized usage."""
+    org_id = ctx.org_id
     batch, latest, line = ImportBatch, SourceHead, ImportRow
     published = await session.scalars(
         select(batch)
@@ -500,36 +503,47 @@ async def planning_sources(session, org_id, usage_id, version):
             batch.settings["references"][usage_id]["usage_version"].astext.is_not(None),
         )
     )
-    records = {item.id: item for item in published}
-    if not records:
-        return []
-    rows = await session.execute(
-        select(line.batch_id, line.normalized).where(
-            line.org_id == org_id,
-            line.batch_id.in_(records.keys()),
-            line.normalized["usage_id"].astext == usage_id,
-            line.tombstone.is_(False),
+    snapshots = []
+    instant = now()
+    for record in published:
+        ref = record.settings["references"][usage_id]
+        linked = record.settings.get("lineage", {}).get(usage_id)
+        if linked is None:
+            # A removed reference contributes no evidence. Legacy snapshots need another preview.
+            if "lineage" in record.settings:
+                continue
+            linked = {"linked_rows": 0, "dependency_rows": 0, "snapshot_hash": record.snapshot_hash}
+        current = (
+            bool(linked["linked_rows"])
+            and ref["usage_version"] == version
+            and freshness(record)
+            and effective(linked, instant)
         )
-    )
-    snapshots = {}
-    held = {bid: set(record.report["summary"].get("held_lots", [])) for bid, record in records.items()}
-    for batch_id, fields in rows:
-        record = records[batch_id]
-        item = snapshots.setdefault(
-            record.source,
-            {
-                "source": record.source,
-                "snapshot_hash": record.snapshot_hash,
-                "current": freshness(record),
-                "held": False,
-            },
-        )
-        if (
-            int(fields["usage_version"]) != version
-            or fields.get("valid_until")
-            and timestamp(fields["valid_until"]) <= now()
-        ):
-            item["current"] = False
-        if record.source == "quality" and fields.get("lot") in held[batch_id]:
-            item["held"] = True
-    return [snapshots[source] for source in sorted(snapshots)]
+        item = {
+            "source": record.source,
+            "mapping_version": record.mapping_version,
+            "schema_version": record.schema_version,
+            "current": current,
+            "held": False,
+            **linked,
+        }
+        if record.source == "quality":
+            rows = list(
+                await session.scalars(
+                    select(line.normalized).where(
+                        line.org_id == org_id,
+                        line.batch_id == record.id,
+                        line.normalized["usage_id"].astext == usage_id,
+                        line.status != "duplicate",
+                        line.tombstone.is_(False),
+                    )
+                )
+            )
+            review = record.settings.get("quality_reviews", {}).get(usage_id)
+            live = await review_current(session, ctx, usage_id, review)
+            item["deviations"] = sum(row["kind"] == "deviation" for row in rows)
+            item["held"] = not live or bool(quality_holds(rows, instant, authorized=live and bool(review)))
+            if review:
+                item["snapshot_hash"] = digest([item["snapshot_hash"], review])
+        snapshots.append(item)
+    return sorted(snapshots, key=lambda item: item["source"])

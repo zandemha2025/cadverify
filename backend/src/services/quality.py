@@ -18,7 +18,8 @@ from ulid import ULID
 
 from src.db.imports import ImportBatch, ImportRow, Publication, SourceEvent, SourceHead
 from src.db.quality import QualityEvent
-from src.imports.contracts import timestamp
+from src.imports.contracts import effective
+from src.imports.quality import quality_holds, review_current
 from src.planning.common import digest
 from src.services.audit_service import append_audit_entry
 from src.services.usage_access import lock_key, missing, now, permitted, require_usage
@@ -130,10 +131,16 @@ def _scope(usage, cmd):
     }
 
 
-async def _inspection(session, org, usage, scope):
+async def _inspection(session, ctx, usage, scope):
     h, p, e, r = SourceHead, Publication, SourceEvent, ImportRow
     rows = await session.execute(
-        select(r.normalized, r.digest, ImportBatch.as_of, ImportBatch.settings["freshness_hours"].as_integer())
+        select(
+            r.normalized,
+            r.digest,
+            ImportBatch.as_of,
+            ImportBatch.settings["freshness_hours"].as_integer(),
+            ImportBatch.settings["quality_reviews"][usage["id"]],
+        )
         .join_from(r, e, and_(r.org_id == e.org_id, r.batch_id == e.batch_id, r.row_no == e.row_no))
         .join_from(
             e,
@@ -145,7 +152,7 @@ async def _inspection(session, org, usage, scope):
         .join_from(p, h, and_(p.org_id == h.org_id, p.batch_id == h.batch_id, p.source == h.source))
         .join_from(h, ImportBatch, and_(h.org_id == ImportBatch.org_id, h.batch_id == ImportBatch.id))
         .where(
-            h.org_id == org,
+            h.org_id == ctx.org_id,
             h.source == "quality",
             r.normalized["usage_id"].astext == usage["id"],
             r.normalized["lot"].astext == scope["lot"],
@@ -154,27 +161,29 @@ async def _inspection(session, org, usage, scope):
         .limit(101)
     )
     evidence = []
-    held = False
-    for row, fingerprint, as_of, hours in rows:
+    items = rows.all()
+    review = items[0][4] if items else None
+    live = await review_current(session, ctx, usage["id"], review)
+    instant = now()
+    held = not live or bool(
+        quality_holds([item[0] for item in items], instant, authorized=live and bool(review))
+    )
+    for row, fingerprint, as_of, hours, _ in items:
         current = (
-            as_of + timedelta(hours=hours) >= now()
+            as_of >= instant - timedelta(hours=hours)
             and int(row["usage_version"]) == usage["version"]
             and row["site_id"] == scope["site"]
             and row["drawing"] == scope["revision"]
             and row["part_id"] == scope["part"]
-            and (not row.get("valid_until") or timestamp(row["valid_until"]) > now())
+            and effective(row, instant)
         )
-        if (
-            not current
-            or row["kind"] != "inspection"
-            or row["disposition"] != "pass"
-            or row.get("first_article") != "pass"
-        ):
+        if not current:
             held = True
         evidence.append(
             {
                 "sha256": fingerprint,
                 "current": current,
+                **({"review_sha256": digest(review)} if review else {}),
                 **{
                     k: row.get(k)
                     for k in (
@@ -229,7 +238,7 @@ async def _describe(session, ctx, event, usage):
     certificate = snapshot["certificate"]
     exception = snapshot["exception"]
     decision = snapshot.get("decision")
-    live = await _inspection(session, ctx.org_id, usage, scope)
+    live = await _inspection(session, ctx, usage, scope)
     stale = (
         not usage["active"]
         or event.usage_version != usage["version"]

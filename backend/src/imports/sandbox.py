@@ -10,8 +10,10 @@ from sqlalchemy import select
 from ulid import ULID
 
 from src.db.imports import SandboxChange, SandboxValue
+from src.planning.common import digest
 from src.services.usage_access import lock_key, now, principal
 
+from .reconcile import row_digest
 from .service import _previous, audit, freshness, head, load_batch, missing
 
 
@@ -84,6 +86,7 @@ async def propose(session, ctx, bid, body):
     if not entry or entry["normalized"]["kind"] != "product" or not entry["normalized"].get("description"):
         raise HTTPException(422, "Choose a product with a current description")
     previous = await _readback(session, ctx, batch, body.key)
+    old = entry["normalized"]["description"]
     if previous:
         prior = await session.get(SandboxChange, (ctx.org_id, previous.change_id))
         if not prior or prior.status != "applied":
@@ -94,8 +97,11 @@ async def propose(session, ctx, bid, body):
             or prior.statement["new"] != previous.value
             or prior.statement["id"] != previous.change_id
         ):
-            raise HTTPException(409, "Training copy differs from its signed receipt. Stop and review the copy.")
-    old = previous.value if previous else entry["normalized"]["description"]
+            raise HTTPException(
+                409, "Training copy differs from its signed receipt. Stop and review the copy."
+            )
+        if prior.statement.get("source_sha256") == entry["digest"]:
+            old = previous.value
     if old == body.new_description or not body.new_description.strip() or not body.ticket.strip():
         raise HTTPException(422, "Provide a change ticket and a different description")
     statement = {
@@ -107,6 +113,7 @@ async def propose(session, ctx, bid, body):
         "new": body.new_description,
         "unit": "text",
         "revision": entry["revision"],
+        "source_sha256": entry["digest"],
         "ticket": body.ticket,
         "snapshot_hash": latest.snapshot_hash,
         "batch_id": bid,
@@ -114,6 +121,7 @@ async def propose(session, ctx, bid, body):
         "reviewer": None,
         "command_id": body.command_id,
         "prior_change": previous.change_id if previous else None,
+        "prior_value_sha256": digest(previous.value) if previous else None,
     }
     row = SandboxChange(
         org_id=ctx.org_id,
@@ -223,10 +231,13 @@ async def execute(session, ctx, bid, cid, body):
     if row.status == "reviewed":
         if not freshness(batch):
             raise HTTPException(409, "The source snapshot expired. No change was made.")
+        source = (await _previous(session, await head(session, ctx.org_id, batch.source))).get(key)
         if (
-            row.statement["prior_change"] != (value.change_id if value else None)
-            or value
-            and value.value != row.statement["old"]
+            not source
+            or source["digest"] != row.statement.get("source_sha256")
+            or row_digest(source["normalized"]) != source["digest"]
+            or row.statement["prior_change"] != (value.change_id if value else None)
+            or row.statement.get("prior_value_sha256") != (digest(value.value) if value else None)
         ):
             raise HTTPException(409, "The previous value changed. Request a fresh proposal.")
         if not value:

@@ -4,8 +4,8 @@ import csv
 import io
 import json
 import re
-from datetime import UTC
 from decimal import Decimal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from src.services.connector_adapters import (
     ConnectorAdapterSettings,
@@ -13,7 +13,7 @@ from src.services.connector_adapters import (
     WindchillPartBomReadOnlyAdapter,
 )
 
-from .contracts import Preview, timestamp
+from .contracts import Preview, effective, timestamp
 
 COLUMNS = frozenset(
     [
@@ -164,7 +164,7 @@ def read_file(body: Preview):
     if len(body.content.encode()) > 8_000_000 or "\x00" in body.content:
         raise ValueError("Use a UTF-8 file up to 8 MB without null bytes")
     if body.format == "json":
-        data = json.loads(body.content, object_pairs_hook=_object)
+        data = json.loads(body.content.removeprefix("\ufeff"), object_pairs_hook=_object)
         if not isinstance(data, list) or not all(type(row) is dict for row in data):
             raise ValueError("Expected a JSON array of flat records")
         if len(data) > 10000:
@@ -184,7 +184,11 @@ def read_file(body: Preview):
     if not data:
         raise ValueError("No rows found")
     mapping = body.mapping or {key: key for key in headers}
-    if set(mapping) != headers or len(set(mapping.values())) != len(mapping) or set(mapping.values()) - COLUMNS:
+    if (
+        set(mapping) != headers
+        or len(set(mapping.values())) != len(mapping)
+        or set(mapping.values()) - COLUMNS
+    ):
         raise ValueError("Column mapping changed or contains unknown fields")
     if body.catalog_revision and body.source != "sap":
         raise ValueError("Catalog compatibility is available only for the material export")
@@ -213,7 +217,7 @@ def validate(row, body, as_of, connector):
             or len(value) > (1000 if key == "description" else 160)
         ):
             raise ValueError("Use nonempty text without surrounding spaces for " + key)
-        if any(ord(char) < 32 for char in value):
+        if any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in value):
             raise ValueError("Unexpected control character")
     require(row, "source_key", "kind", "revision", "event_time")
     kind = row["kind"]
@@ -228,7 +232,7 @@ def validate(row, body, as_of, connector):
         raise ValueError("Tombstone must be true or false")
     for field in ("event_time", "start", "end", "valid_from", "valid_until"):
         if field in row:
-            row[field] = timestamp(row[field]).astimezone(UTC).isoformat()
+            row[field] = timestamp(row[field]).isoformat()
     occurred = timestamp(row["event_time"])
     if occurred > as_of:
         raise ValueError("Event occurs after the snapshot")
@@ -320,6 +324,10 @@ def validate(row, body, as_of, connector):
         require(row, "parent_key")
     if kind == "occurrence":
         require(row, "parent_key", "child_key", "unit", "quantity")
+        if body.source == "sap":
+            require(row, "alternative")
+            if not effective(row, as_of):
+                raise ValueError("BOM item outside its effective period")
     if body.source in ("windchill", "teamcenter"):
         require(row, "iteration", "lifecycle")
         if row["lifecycle"] != "released":
@@ -334,14 +342,15 @@ def validate(row, body, as_of, connector):
             require(row, "reference", "sha256")
             if not SHA.fullmatch(row["sha256"]):
                 raise ValueError("Missing dataset digest")
-        if any(
-            key in row
-            and (timestamp(row[key]) > as_of if key == "valid_from" else timestamp(row[key]) <= as_of)
-            for key in ("valid_from", "valid_until")
-        ):
+        if not effective(row, as_of):
             raise ValueError("Revision outside its effective period")
     if body.source == "mes":
         require(row, "site_id", "resource", "start", "end")
+        if "zone" in row:
+            try:
+                ZoneInfo(row["zone"])
+            except (ZoneInfoNotFoundError, ValueError) as exc:
+                raise ValueError("Use a known IANA time zone") from exc
         start, end = timestamp(row["start"]), timestamp(row["end"])
         if start >= end:
             raise ValueError("End must follow start")
