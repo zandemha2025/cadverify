@@ -48,7 +48,7 @@ async def review(s, w, seat, action):
 
 
 @pytest_asyncio.fixture
-async def plant(tmp_path, monkeypatch):
+async def plant(tmp_path, monkeypatch, request):
     from src.api.supplier_evidence import router
 
     monkeypatch.setenv("SOURCE_ARTIFACT_BLOB_DIR", str(tmp_path / "kept"))
@@ -56,17 +56,36 @@ async def plant(tmp_path, monkeypatch):
     monkeypatch.delenv("OBJECT_STORE_BACKEND", raising=False)
     for key in ("DASHBOARD_SESSION_SECRET", "API_KEY_PEPPER"):
         monkeypatch.setenv(key, base64.b64encode(os.urandom(32)).decode())
+    source = SINGLE
+    weldment = getattr(request, "param", "") == "weldment"
+    if weldment:
+        from tests.part_type_cases import welded_frame
+
+        source = welded_frame()
+        monkeypatch.setattr("tests.test_rfq_supplier_copy_pg.SINGLE", source)
     w = await _seed()
     w["app"] = FastAPI()
     w["app"].include_router(router)
     names = [*SEATS, "buyer2", "alfa", "bravo"]
     w["buyer"] = w["user"]
-    w["cad"] = hashlib.sha256(SINGLE).hexdigest()
+    w["cad"] = hashlib.sha256(source).hexdigest()
     try:
         async def synthetic_price(*args):
             return RESULT
 
-        monkeypatch.setattr(usage_reviews, "_price", synthetic_price)
+        requirements = dict(process="cnc_3axis", quantity=250, material="aluminum", tolerance_class="standard")
+        if weldment:
+            from src.services.supplier_inbox import digest
+
+            components = dict(material="10", cutting="2", fit_up="1", joining="3", consumables="1",
+                              finishing="0", inspection_cost="1", overhead="2")
+            w["fab"] = dict(assembly_sha256=w["cad"], lot=10, shop_process="Declared assembly method",
+                            inspection="FAI", breakdown_sha256=digest(components))
+            w["costs"] = components
+            requirements.update(process="weldment_fab", quantity=10, material="steel", grade="A36",
+                                fabrication={**w["fab"], "breakdown": components})
+        else:
+            monkeypatch.setattr(usage_reviews, "_price", synthetic_price)
         async with get_session_factory()() as s:
             for name in names:
                 email = f"{name}-{w['tag']}@example.com"
@@ -83,7 +102,7 @@ async def plant(tmp_path, monkeypatch):
                 mesh_hash=w["cad"], site="Site-01", duty="fixture", variant="small", program="pilot", occurrence="1",
                 design=dict(source="fixture", part_number="ASSEMBLY-1", revision="B", iteration="1", units="mm",
                             configuration="default", representation="stl", lifecycle="released", evidence="fixture"),
-                requirements=dict(process="cnc_3axis", quantity=250, material="aluminum", tolerance_class="standard")))
+                requirements=requirements))
             for name, actions in [("buyer", ["release"]), *[(seat, ["read", seat]) for seat in SEATS]]:
                 for action in actions:
                     await usage_service.grant_action(s, buyer, w["usage_id"], command(
@@ -322,3 +341,81 @@ async def test_legacy_write_cannot_bypass_a_controlled_revision(plant):
             await ingest_record(s, plant["org"], plant["buyer"], dict(
                 part_id="fixture.stl", evidence_sha256=plant["cad"], process="cnc_3axis",
                 quantity=250, source_type="actual", material_class="aluminum", actual_unit_cost_usd=10))
+
+
+@pytest.mark.parametrize("plant", ["weldment"], indirect=True)
+async def test_fabrication_requires_the_exact_signed_assembly_and_complete_job(plant):
+    w = plant
+    invitation = await invite(w, "alfa")
+    async with client(w, "alfa") as recipient, client(w, "buyer") as buyer, client(w, "purchasing") as reviewer:
+        part = success(await recipient.get(f"/inbox/{invitation}"))["parts"][0]
+        assert part["fabrication"]["members"] == 4 and part["fabrication"]["joints"] == 4
+        assert "estimate" not in part and "breakdown" not in part["fabrication"]
+        strict = receipt(w, kind="actual", process="weldment_fab", material_class="steel", material="A36",
+                         quantity=10, quantity_accepted=10, amount="20", weldment={**w["fab"], **w["costs"]})
+        partial = {**strict, "reference": "partial", "weldment": {**strict["weldment"], "joining": "0"}}
+        other = {**strict, "reference": "other", "weldment": {**strict["weldment"], "assembly_sha256": "0" * 64}}
+        dry = success(await buyer.post("/imports/preview", json={"rows": [strict, partial, other]}))
+        assert [r["status"] for r in dry["rows"]] == ["ready", "rejected", "rejected"], dry
+        batch = success(await buyer.post(f"/imports/{dry['id']}/commit"))
+        line = batch["rows"][0]["evidence_id"]
+        record = success(await reviewer.post(f"/register/{line}/review", json={
+            "decision": "accepted", "reason": "Synthetic comparison matches the approved assembly"}))
+        assert record["eligible"] and record["price"] == "20"
+        assert success(await reviewer.get("/report"))["metrics"]["actual"]["median_absolute"] == 0
+
+
+async def test_private_fit_recomputation_withdrawal_and_rollback(plant):
+    w = plant
+    async with client(w, "buyer") as buyer, client(w, "purchasing") as reviewer, client(w, "buyer2") as outsider:
+        assert (await outsider.get("/impact")).status_code == 403
+        assert success(await buyer.get("/impact"))["fits"] == []
+        payload = receipt(w, purposes=["training"], kind="actual", quantity_accepted=250)
+        staged = success(await buyer.post("/imports/preview", json={"rows": [payload]}))
+        record = success(await buyer.post(f"/imports/{staged['id']}/commit"))["rows"][0]["evidence_id"]
+        data = {"evidence_ids": [record], "reason": "Synthetic mechanics only"}
+        assert (await buyer.post("/fits", json=data)).status_code == 409
+        approval = {"decision": "accepted", "reason": "Independent test"}
+        success(await reviewer.post(f"/register/{record}/review", json=approval))
+        fit = success(await buyer.post("/fits", json=data))
+        assert fit["status"] == "pending" and not fit["validated"]
+        assert (await outsider.get(f"/fits/{fit['id']}")).status_code == 404
+        check = {"decision": "approve", "fingerprint": fit["fingerprint"], "reason": "Compare again"}
+        url = f"/fits/{fit['id']}/review"
+        assert (await buyer.post(url, json=check)).status_code == 403
+        assert (await reviewer.post(url, json={**check, "fingerprint": "0" * 64})).status_code == 409
+        approved = success(await reviewer.post(url, json=check))
+        assert approved["status"] == "approved" and approved["production_active"] is False
+        assert float(approved["factor"]) == pytest.approx(180 / 193.18)
+        success(await reviewer.post(f"/register/{record}/review", json={**approval, "decision": "withdrawn"}))
+        invalidated = success(await buyer.get(f"/fits/{fit['id']}"))
+        assert invalidated["status"] == "quarantined" and invalidated["factor"] is None
+        rollback = success(await reviewer.post(url, json={**check, "decision": "rollback"}))
+        assert rollback["status"] == "rolled_back" and rollback["factor"] is None
+
+
+async def test_impact_is_read_only_until_confirmation_and_keeps_original_numbers(plant):
+    from sqlalchemy import select
+
+    from src.db.models import CostDecision
+
+    w = plant
+    query = select(CostDecision).filter_by(org_id=w["org"], ulid=w["rechecked"])
+    adjusted = {**RESULT, "estimates": [{**RESULT["estimates"][0], "calibration": {"factor": 1.48}}]}
+    async with get_session_factory()() as s:
+        record = await s.scalar(query)
+        record.result_json = adjusted
+        await s.commit()
+    async with client(w, "buyer") as buyer:
+        report = success(await buyer.get("/impact"))
+        assert "unverified_decision_lineage" in report["promotion_blockers"]
+        async with get_session_factory()() as s:
+            assert (await s.scalar(query)).stale_at is None
+        url = "/impact/quarantine"
+        confirm = {"fingerprint": "0" * 64, "reason": "Synthetic missing source"}
+        assert (await buyer.post(url, json=confirm)).status_code == 409
+        confirm.update(fingerprint=report["legacy"]["fingerprint"])
+        assert success(await buyer.post(url, json=confirm))["stale"] == [w["rechecked"]]
+        async with get_session_factory()() as s:
+            record = await s.scalar(query)
+            assert record.stale_at <= now() and record.result_json == adjusted

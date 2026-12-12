@@ -10,6 +10,7 @@ from src.auth.rbac import OrgAuthContext, OrgRole, require_org_role
 from src.auth.require_api_key import AuthedUser, require_api_key
 from src.db.engine import get_db_session
 from src.services import supplier_inbox as inbox
+from src.services import supplier_impact as lineage
 from src.services import supplier_evidence as evidence
 from src.services import supplier_receipts as receipts
 from src.services import supplier_reports as reports
@@ -226,3 +227,29 @@ async def review(db: DB, evidence_id: str, body: receipts.Review,
 @router.get("/report")
 async def report(db: DB, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
     return await reports.report(db, buyer(ctx))
+
+
+@router.get("/impact")
+async def impact(db: DB, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin))):
+    return await lineage.impact(db, buyer(ctx))
+
+
+@router.post("/impact/quarantine")
+async def quarantine(db: DB, body: lineage.Confirm, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin))):
+    return await lineage.quarantine(db, buyer(ctx), body)
+
+
+@router.post("/fits")
+async def create_fit(db: DB, body: lineage.FitRequest, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    return await lineage.create_fit(db, buyer(ctx), body)
+
+
+@router.get("/fits/{fit_id}")
+async def fit(db: DB, fit_id: str, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    return await lineage.fit(db, buyer(ctx), fit_id)
+
+
+@router.post("/fits/{fit_id}/review")
+async def review_fit(db: DB, fit_id: str, body: lineage.FitReview,
+                     ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    return await lineage.fit(db, buyer(ctx), fit_id, body)
