@@ -771,6 +771,7 @@ async def remove_member(
     if m.org_role == "admin":
         from src.services.tenant_controls import check_departure
 
+        await session.scalar(select(User.id).where(User.id == target_user_id).with_for_update(key_share=True))
         await check_departure(session, org_id, target_user_id)
     # Offboarding and key invalidation are one transaction. A key issued by the
     # removed org must not survive and authenticate against another membership.

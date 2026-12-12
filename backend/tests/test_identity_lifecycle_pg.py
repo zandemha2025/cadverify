@@ -18,7 +18,7 @@ from src.auth.dashboard_session import COOKIE_NAME, sign
 from src.auth.rate_limit import limiter
 from src.db.engine import get_session_factory
 from src.db.models import ApiKey, Membership, User
-from src.services import org_saml_service, org_service
+from src.services import org_saml_service, org_service, scim_service
 from src.services.tenant_ingress import TenantIngress
 
 from tests.test_usages_pg import API, body, cmd, grant, post
@@ -300,3 +300,90 @@ async def test_directory_admin_uses_an_expiring_key_with_explicit_operations(wor
                 scope="read", expires_at=datetime.now(UTC) - timedelta(minutes=1)))
             await db.commit()
         assert (await reports.get(USERS)).status_code == 401
+
+
+@pytest.mark.parametrize("operation", ["issue", "rotate"])
+@pytest.mark.parametrize("departure", ["directory", "leave"])
+async def test_key_issuance_in_progress_finishes_before_departure(
+    workplace, plant, operation, departure, monkeypatch
+):
+    app, directory, org, uid, _ = workplace
+    _, users, _, _, _ = plant
+    inserted, handoff = asyncio.Event(), asyncio.Event()
+    insert = keys_api._insert_key
+
+    async def pause_new_key(*args, **kwargs):
+        result = await insert(*args, **kwargs)
+        if kwargs["user_id"] == uid:
+            inserted.set()
+            await handoff.wait()
+        return result
+
+    async def depart():
+        if departure == "directory":
+            await active(directory, uid, False)
+        else:
+            async with get_session_factory()() as db:
+                await org_service.remove_member(db, org, uid, actor_user_id=uid)
+                await db.commit()
+
+    async with client(app, cookies={COOKIE_NAME: sign(uid)}) as employee:
+        payload = {"name": "Report reader", "scope": "read", "expires_in_days": 30}
+        path = KEYS
+        if operation == "rotate":
+            original = await employee.post(KEYS, json=payload)
+            assert original.status_code == 200
+            path += f"/{original.json()['id']}/rotate"
+        monkeypatch.setattr(keys_api, "_insert_key", pause_new_key)
+        async with asyncio.timeout(15), asyncio.TaskGroup() as requests:
+            issuing = requests.create_task(employee.post(path, json=payload if operation == "issue" else None))
+            await inserted.wait()
+            removal = requests.create_task(depart())
+            await asyncio.wait([removal], timeout=0.35)
+            async with client(app, cookies={COOKIE_NAME: sign(users["quality"])}) as colleague:
+                independent = await colleague.post(KEYS, json=payload)
+                assert independent.status_code == 200
+            handoff.set()
+        assert issuing.result().status_code == 200
+        assert await role(org, uid) is None
+        await active(directory, uid, True)
+        async with client(app, headers=auth(issuing.result().json())) as previous:
+            assert (await previous.get(API)).status_code == 401
+        async with client(app, headers=auth(independent.json())) as unaffected:
+            assert (await unaffected.get(API)).status_code == 200
+        async with get_session_factory()() as db:
+            outstanding = await db.scalar(select(ApiKey.id).where(
+                ApiKey.org_id == org, ApiKey.user_id == uid, ApiKey.revoked_at.is_(None)))
+            assert outstanding is None
+
+
+async def test_suspension_during_issuance_does_not_move_a_key_to_the_other_organization(
+    workplace, plant, monkeypatch
+):
+    app, _, org, uid, _ = workplace
+    _, users, _, _, _ = plant
+    async with get_session_factory()() as db:
+        other = await db.scalar(select(User.current_org_id).where(User.id == users["other"]))
+        db.add(Membership(user_id=uid, org_id=other, org_role="member"))
+        await db.commit()
+
+    started = asyncio.Event()
+    membership = keys_api._active_membership
+
+    async def starting(*args, **kwargs):
+        started.set()
+        return await membership(*args, **kwargs)
+
+    monkeypatch.setattr(keys_api, "_active_membership", starting)
+    async with client(app, cookies={COOKIE_NAME: sign(uid)}) as employee, get_session_factory()() as db:
+        await scim_service.patch_user(db, org_id=org, user_id=str(uid), payload={
+            "Operations": [{"op": "replace", "path": "active", "value": False}]})
+        async with asyncio.timeout(15), asyncio.TaskGroup() as requests:
+            issuing = requests.create_task(employee.post(KEYS, json={
+                "name": "Workshop", "scope": "read", "expires_in_days": 30}))
+            await started.wait()
+            await asyncio.wait([issuing], timeout=0.35)
+            await db.commit()
+        assert issuing.result().status_code == 409
+        assert await db.scalar(select(ApiKey.id).where(ApiKey.user_id == uid)) is None
+        assert await role(other, uid) == "member"

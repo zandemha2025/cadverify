@@ -153,29 +153,20 @@ def _set_reveal_cookie(response: Response, token: str) -> None:
     )
 
 
-async def _active_membership(s, user_id: int) -> tuple[str, str] | None:
-    """``(org_id, org_role)`` in the user's active organization."""
+async def _active_membership(s, user_id: int, *, issuing: bool = False) -> tuple[str, str] | None:
+    """Keep the issuing membership until the key and its audit record commit."""
+    locks = " FOR KEY SHARE OF u FOR SHARE OF m" if issuing else ""
     row = (
         await s.execute(
             text(
-                # nosec B608: static constant SQL + bound params (:u).
-                "SELECT org_id, org_role FROM memberships "  # nosec B608
-                f"WHERE user_id = :u AND {_ORG_SCOPE_SQL} LIMIT 1"
+                "SELECT m.org_id, m.org_role FROM users u "  # nosec B608
+                "JOIN memberships m ON m.user_id = u.id "
+                f"WHERE u.id = :u AND u.is_active AND m.org_id = {_ACTIVE_ORG_SQL} LIMIT 1{locks}"
             ),
             {"u": user_id},
         )
     ).first()
     return (str(row[0]), str(row[1])) if row else None
-
-
-async def _role_in(s, user_id: int, org_id: str) -> Optional[str]:
-    row = (
-        await s.execute(
-            text("SELECT org_role FROM memberships WHERE user_id = :u AND org_id = :o"),
-            {"u": user_id, "o": org_id},
-        )
-    ).first()
-    return str(row[0]) if row else None
 
 
 async def _insert_key(
@@ -313,7 +304,7 @@ async def create_key(
 ):
     name = _clean_name(body.name)
     async with _session()() as s:
-        membership = await _active_membership(s, user_id)
+        membership = await _active_membership(s, user_id, issuing=True)
         if membership is None:
             raise _error(
                 409,
@@ -382,22 +373,25 @@ async def rotate_key(
     from src.services.tenant_controls import policy_for
 
     async with _session()() as s:
+        membership = await _active_membership(s, user_id, issuing=True)
+        if membership is None:
+            raise _key_not_found()
+        org_id, org_role = membership
         r = (
             await s.execute(
                 text(
                     # nosec B608: static constant SQL + bound params (:i, :u).
                     "UPDATE api_keys SET revoked_at = now() "  # nosec B608
-                    f"WHERE id = :i AND user_id = :u AND {_ORG_SCOPE_SQL} "
+                    "WHERE id = :i AND user_id = :u AND org_id = :o "
                     "AND revoked_at IS NULL "
-                    "RETURNING name, org_id, prefix, scope, expires_at - created_at"
+                    "RETURNING name, prefix, scope, expires_at - created_at"
                 ),
-                {"i": key_id, "u": user_id},
+                {"i": key_id, "u": user_id, "o": org_id},
             )
         ).first()
         if r is None:
             raise _key_not_found()
-        name, org_id, old_prefix, old_scope, lifetime = r
-        org_role = await _role_in(s, user_id, org_id)
+        name, old_prefix, old_scope, lifetime = r
         scope = (
             SCOPE_READ
             if org_role == "viewer"
