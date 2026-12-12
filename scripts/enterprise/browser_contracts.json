@@ -379,14 +379,18 @@
     "artifact": "receipt.png"
   },
   "location": {
-    "minimum": 20,
+    "minimum": 28,
     "required": [
       "A missing key has no download or renewal",
       "Earlier and unavailable keys are counted separately",
       "A new hold stops an open confirmation",
       "Held file remains readable",
       "Current key protects the same stored file",
-      "Renewed download matches the original bytes"
+      "Renewed download matches the original bytes",
+      "Oversized original stops before storage",
+      "The regional readiness label names the current upload key",
+      "Four key counts share one desktop row",
+      "Key counts fit two rows on a narrow screen"
     ],
     "artifact": "renewed-320.png"
   },
