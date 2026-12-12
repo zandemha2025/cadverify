@@ -19,6 +19,7 @@ import json
 import os
 import uuid
 import zipfile
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -77,7 +78,7 @@ async def _seed(result_json):
                          filename="bracket.stl", file_type="stl", result_json=rj,
                          make_now_process=rj["decision"]["make_now_process"],
                          crossover_qty=rj["decision"]["crossover_qty"], quantities=rj["quantities"],
-                         approval_status="approved", approved_by_user_id=uid,
+                         approval_status="approved", approved_by_user_id=uid, approved_at=datetime.now(timezone.utc),
                          approval_note="Signed off at the cell-4 review", user_disposition="inhouse",
                          disposition_note="Run it on Bay-7 overnight",
                          disposition_basis={"process": "fdm", "material": "PLA", "quantity": 10})

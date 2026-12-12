@@ -7,7 +7,7 @@
  *
  * What a supplier receives, by default, is what a supplier quotes from: each
  * part's name, part number, material, quantity, specs, the buyer's note and
- * the CAD; who asks and the reply-by date. Our cost goes only when the buyer
+ * optionally the CAD; who asks and the reply-by date. Our cost goes only when the buyer
  * turns "Include our cost estimate" on, with a warning; review state never
  * (backend src/services/rfq_package_service.py). /app/parts/packages/{id}
  * opens one package in the sheet.
@@ -212,7 +212,7 @@ export function PackagesScreen() {
           ) : pkgs.length === 0 ? (
             <div className="empty" style={{ padding: "22px 24px" }}>
               <b>No RFQ packages</b>
-              <span>Pick the records to ask a supplier about, below. The package asks for each part, with its specs, quantity and CAD.</span>
+              <span>Pick the records to ask a supplier about, below. The package asks for each part, with its specs, quantity and optional CAD.</span>
             </div>
           ) : (
             <>
@@ -351,8 +351,13 @@ export function PackagesScreen() {
   );
 }
 
+function isDraft(p: RfqPackageSummary) {
+  return p.release_ready === false || p.stale_count > 0 || p.approved_count !== p.item_count;
+}
+
 function PackageRow({ p, on, onOpen, toast }: { p: RfqPackageSummary; on: boolean; onOpen: () => void; toast: (m: string) => void }) {
   const [busy, setBusy] = React.useState(false);
+  const draft = isDraft(p);
   const link = p as RfqPackageSummary & { share_status?: LinkStatus | null };
   return (
     <div className={cx("pkrow pgr", on && "on")}>
@@ -368,11 +373,11 @@ function PackageRow({ p, on, onOpen, toast }: { p: RfqPackageSummary; on: boolea
           </small>
         </span>
       </button>
-      <Chip tone={link.share_status === "active" ? "ok" : "unk"}>{link.share_status === "active" ? "Link on" : "Not sent"}</Chip>
+      <Chip tone={!draft && link.share_status === "active" ? "ok" : "unk"}>{draft ? "Draft" : link.share_status === "active" ? "Link on" : "Not sent"}</Chip>
       <button
         type="button"
         className="btn sm"
-        disabled={busy}
+        disabled={busy || draft}
         aria-label={`Download ${p.title || "package"} as a ZIP`}
         onClick={async () => {
           setBusy(true);
@@ -420,7 +425,7 @@ function Builder({
   const [supplier, setSupplier] = React.useState("");
   const [note, setNote] = React.useState("");
   const [replyBy, setReplyBy] = React.useState("");
-  const [cad, setCad] = React.useState(true);
+  const [cad, setCad] = React.useState(false);
   const [cost, setCost] = React.useState(false);
   const [who, setWho] = React.useState<{ name: string; company: string; email: string } | null>(null);
   const [qty, setQty] = React.useState<Record<string, string>>({});
@@ -627,13 +632,13 @@ function Builder({
             {notApproved ? (
               <div className="pk-warn">
                 <i aria-hidden="true">!</i>
-                <span>{plural(notApproved, "record")} not approved in ScaleCAD. The supplier isn&apos;t told.</span>
+                <span>{plural(notApproved, "record")} awaiting approval. Rebuild after approval to share or download.</span>
               </div>
             ) : null}
             {stale ? (
               <div className="pk-warn">
                 <i aria-hidden="true">!</i>
-                <span>{plural(stale, "record")} out of date. Check the part again first.</span>
+                <span>{plural(stale, "record")} out of date. Recheck and approve before rebuilding.</span>
               </div>
             ) : null}
             {missing ? (
@@ -651,7 +656,7 @@ function Builder({
         ) : null}
         <div style={{ display: "flex", gap: 8, padding: 12, flexWrap: "wrap", alignItems: "center" }}>
           <button className={cx("btn ink", off && "off")} type="button" aria-disabled={off} onClick={() => void build()}>
-            {busy ? "Building…" : `Build package (${n})`}
+            {busy ? "Building…" : `${notApproved || stale ? "Save draft" : "Build package"} (${n})`}
           </button>
           <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>Not sent by ScaleCAD.</span>
         </div>
@@ -714,6 +719,7 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
   const meta = (pkg.metadata ?? {}) as { raw_cad_requested?: boolean; include_cost_estimate?: boolean; reply_by?: string | null; requested_by?: Requester | null; note?: string | null };
   const withCost = meta.include_cost_estimate === true;
   const cadKept = pkg.items.filter((i) => i.raw_cad?.included).length;
+  const draft = isDraft(pkg);
   const linkOn = pkg.share_status === "active" && pkg.share_url;
   const full = linkOn && typeof window !== "undefined" ? window.location.origin + pkg.share_url : null;
   const who = [meta.requested_by?.name, meta.requested_by?.company, meta.requested_by?.email].filter(Boolean).join(", ");
@@ -747,7 +753,7 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
           <button
             className="btn ink sm"
             type="button"
-            disabled={dl === "busy"}
+            disabled={draft || dl === "busy"}
             onClick={async () => {
               setDl("busy");
               try {
@@ -762,7 +768,7 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
             {dl === "busy" ? "Downloading" : dl === "done" ? "Downloaded" : "Download ZIP"}
           </button>
           {canEdit ? (
-            <button className="btn sm" type="button" onClick={() => setSharing(true)}>
+            <button className="btn sm" type="button" disabled={draft} onClick={() => setSharing(true)}>
               {linkOn ? "New link" : "Share"}
             </button>
           ) : null}
@@ -770,7 +776,13 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
             New package
           </Link>
         </div>
-        {linkOn ? (
+        {draft ? (
+          <p className="ro-note">
+            Internal draft. Check the latest specs and approvals, then rebuild to share or download.
+            {linkOn ? <> The old link is blocked. <Link href={R.links}>Switch it off in Share links</Link>.</> : null}
+          </p>
+        ) : null}
+        {linkOn && !draft ? (
           <div className="pk-link">
             <label className="field">
               Link · {linkEndText("active", pkg.share_expires_at ?? null)}

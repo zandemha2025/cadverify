@@ -408,6 +408,8 @@ def _compare_bought(actual: dict, record: dict, rates: Optional[dict], base: dic
         base["compared_with"] = None
         notes.append(f"Not compared: ScaleCAD's outside price for this part wasn't priced at {q:,}; "
                      f"price {q:,} on the part to compare it")
+    elif not actual.get("process") or actual["process"] != buy.get("process"):
+        notes.append("No comparison. The supplier's process does not match the outside price at this quantity.")
     elif stale_rates and rates is not None:  # stale implies rates
         base["compared_with"] = _buy_words(buy)
         base["rates_excluded"] = True
@@ -650,10 +652,11 @@ async def run_part_keys(session: AsyncSession, org_id: str, run_id: str) -> Opti
 async def comparisons(session: AsyncSession, org_id: str, scope: Scope) -> list[dict]:
     """Every matched actual in scope, compared with its part's newest record."""
     from src.db.models import GroundTruthRecordRow
-    from src.services.groundtruth_service import row_to_public
+    from src.services.groundtruth_service import PUBLIC_QUOTE_SOURCE, row_to_public
 
     stmt = select(GroundTruthRecordRow).where(
         GroundTruthRecordRow.org_id == org_id,
+        GroundTruthRecordRow.source != PUBLIC_QUOTE_SOURCE,
         GroundTruthRecordRow.evidence_sha256.isnot(None),
     )
     keys: Optional[set[str]] = None

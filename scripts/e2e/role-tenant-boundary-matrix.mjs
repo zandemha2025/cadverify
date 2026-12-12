@@ -593,6 +593,10 @@ asyncio.run(main())
     });
     assert(integration.status === 200 && integration.json?.run?.id, `${key} integration create ${integration.status}: ${integration.text}`);
 
+    const approval = await this.request(actor, `/api/v1/cost-decisions/${cost.json.saved.id}/approve`, {
+      method: "POST", data: { note: "Synthetic role boundary fixture" },
+    });
+    assert(approval.status === 200, `${key} RFQ approval ${approval.status}`);
     const rfq = await this.request(actor, "/api/v1/rfq-packages", {
       method: "POST",
       data: {

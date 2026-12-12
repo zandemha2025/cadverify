@@ -20,7 +20,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, StrictInt
+from pydantic import BaseModel, ConfigDict, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.org_context import resolve_org
@@ -39,6 +39,8 @@ router = APIRouter(tags=["part-context"])
 
 
 class DeclareContextBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     program: Optional[str] = None
     parent_assembly: Optional[str] = None
     units_per_parent: Optional[StrictInt] = None
@@ -65,6 +67,14 @@ class DeclareContextBody(BaseModel):
     # and buy and sets the saving, never marks a record out of date. null or {}
     # clears it.
     buy_price: Optional[dict] = None
+
+
+def _require_shared_context(request: Request) -> None:
+    if request.query_params:
+        raise HTTPException(status_code=422, detail=(
+            "This file has one shared context per organization. "
+            "Filters for a site, revision or duty are unsupported."
+        ))
 
 
 async def _require_org(session: AsyncSession, user_id: int) -> str:
@@ -120,6 +130,7 @@ async def get_part_context(
     when there is no resolved org to scope the read to. The lookup stays
     org-scoped either way, so no cross-tenant existence signal is added.
     """
+    _require_shared_context(request)
     org_id = await resolve_org(session, user.user_id)
     if not org_id:
         raise HTTPException(status_code=404, detail="no declared context for part")
@@ -154,6 +165,7 @@ async def declare_part_context(
     into an hour-long 429 lockout during ordinary triage. The delta figures are
     byte-identical to a full refetch (never a drifted, client-invented rollup).
     """
+    _require_shared_context(request)
     org_id = await _require_org(session, user.user_id)
     import copy
 

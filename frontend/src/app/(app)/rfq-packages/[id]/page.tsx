@@ -70,13 +70,16 @@ export default function RfqPackageDetailPage({
             <Button variant="ghost" size="sm" onClick={() => router.push("/rfq-packages")}>
               <ArrowLeft /> Back
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => void download()} disabled={downloading}>
+            <Button variant="secondary" size="sm" onClick={() => void download()} disabled={downloading || pkg.release_ready === false}>
               <Download /> {downloading ? "Downloading" : "Download ZIP"}
             </Button>
           </div>
         }
       />
 
+      {pkg.release_ready === false && (
+        <p role="status">Export on hold. Check the latest specs and approvals, then rebuild the package.</p>
+      )}
       <div className="grid gap-4 lg:grid-cols-4">
         <Card>
           <CardHeader><CardTitle className="text-sm">Approved</CardTitle></CardHeader>

@@ -60,10 +60,10 @@ class ShareOptions(BaseModel):
 
     expires_in_days: Optional[int] = DEFAULT_DAYS
     expires_on: Optional[date] = None
-    include_cost: bool = False
-    include_cad: bool = False
+    include_cost: bool = Field(default=False, strict=True)
+    include_cad: bool = Field(default=False, strict=True)
     note: Optional[str] = Field(default=None, max_length=2000)
-    quantity: Optional[int] = Field(default=None, ge=1, le=10_000_000)
+    quantity: Optional[int] = Field(default=None, ge=1, le=10_000_000, strict=True)
 
     @field_validator("expires_in_days")
     @classmethod
@@ -140,6 +140,14 @@ def url_for(row: ShareRow) -> Optional[str]:
     return f"{prefix}{row.share_short_id}"
 
 
+def _share_shows(row: ShareRow) -> Optional[dict]:
+    """Keep internal request snapshots out of share lists and record summaries."""
+    options = getattr(row, "share_options", None)
+    if not isinstance(options, dict):
+        return None
+    return {k: options[k] for k in ("include_cost", "include_cad", "note", "quantity") if k in options}
+
+
 def fields(row: ShareRow) -> dict[str, Any]:
     """The link fields every record serialization carries.
 
@@ -157,7 +165,7 @@ def fields(row: ShareRow) -> dict[str, Any]:
         # Made before links had an end date; it was given one at the release.
         "share_end_date_added": bool(row.share_short_id) and row.share_created_at is None,
         # What the link shows (a record's or a package's link); None for a check's.
-        **({"share_shows": getattr(row, "share_options", None) if row.share_short_id else None}
+        **({"share_shows": _share_shows(row) if row.share_short_id else None}
            if hasattr(row, "share_options") else {}),
     }
 
@@ -274,6 +282,11 @@ async def list_links(
                 stmt.order_by(model.share_created_at.desc().nulls_last(), model.id.desc()).limit(limit)
             )
         ).scalars().all()
+        ready: set[str] = set()
+        if model is RfqPackage:
+            from src.services.rfq_package_service import releasable
+
+            ready = await releasable(session, list(rows))
         for row in rows:
             name = row.title if isinstance(row, RfqPackage) else row.filename
             if isinstance(row, CostDecision) and row.label:
@@ -283,9 +296,10 @@ async def list_links(
                     "kind": kind,
                     "id": row.ulid,
                     "part_key": getattr(row, "mesh_hash", None),
-                    "shows": getattr(row, "share_options", None),
+                    "shows": _share_shows(row),
                     "name": name,
                     "url": url_for(row),
+                    **({"release_ready": row.ulid in ready} if isinstance(row, RfqPackage) else {}),
                     "status": status(row),
                     "created_at": _iso(row.share_created_at),
                     "expires_at": _iso(row.share_expires_at),

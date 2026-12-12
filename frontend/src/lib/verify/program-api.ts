@@ -76,7 +76,7 @@ export async function getContext(
     `${API_BASE}/part-context/${encodeURIComponent(meshHash)}`,
     { cache: "no-store" }
   );
-  if (res.status === 404) return null;
+  if (res.status === 204 || res.status === 404) return null;
   if (!res.ok) throw await toError(res);
   return res.json();
 }

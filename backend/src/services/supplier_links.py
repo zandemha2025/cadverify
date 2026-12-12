@@ -40,7 +40,7 @@ def shows(row: Any) -> dict[str, Any]:
     opts = opts if isinstance(opts, dict) else {}
     return {"include_cost": opts.get("include_cost") is True, "include_cad": opts.get("include_cad") is True,
             "note": opts.get("note") if isinstance(opts.get("note"), str) else None,
-            "quantity": opts.get("quantity") if isinstance(opts.get("quantity"), int) else None}
+            "quantity": opts.get("quantity") if type(opts.get("quantity")) is int else None}
 
 
 async def _part_context(session: AsyncSession, d: CostDecision) -> Optional[PartContext]:
@@ -63,32 +63,65 @@ async def _cad_info(d: CostDecision) -> Optional[dict[str, Any]]:
     return {"filename": rfq._cad_name(d.filename, info.suffix), "bytes": info.size, "suffix": info.suffix}
 
 
-async def record_view(session: AsyncSession, d: CostDecision, short_id: str) -> dict[str, Any]:
-    """``GET /s/cost/{id}``: the part as a supplier is asked to quote it."""
-    opt = shows(d)
+async def record_request(session: AsyncSession, d: CostDecision, quantity: int | None) -> dict[str, Any]:
+    """Freeze only supplier-facing requirements, never the shop's internal route."""
+    from src.costing.part_specs import spec_summary
+
     ctx = await _part_context(session, d)
     specs = outbound.part_specs(getattr(ctx, "part_specs", None))
     yearly = getattr(ctx, "annual_volume", None)
     status = rfq._decision_status(d)
     requested = outbound.requested_route(status["user_disposition"], status["disposition_basis"])
     req = rfq._request(d, requested, None, {"annual_volume": yearly} if yearly else None,
-                       await rfq._run_facts(session, d), opt["quantity"])
+                       await rfq._run_facts(session, d), quantity)
+    return {
+        "material": req["material"], "process": req["process"],
+        "quantity": req["quantity"],
+        "yearly_volume": req["yearly_volume"] if req["quantity_source"] == "yearly_volume" else None,
+        "specs": spec_summary(specs) if specs else [],
+        "must_hold": outbound.supplier_must_hold(specs) if specs else [],
+    }
+
+
+def frozen_request(d: CostDecision) -> dict[str, Any] | None:
+    opts = getattr(d, "share_options", None)
+    req = opts.get("request_v1") if isinstance(opts, dict) else None
+    return req if isinstance(req, dict) else None
+
+
+def quotable(d: CostDecision) -> bool:
+    from src.services.groundtruth_service import KNOWN_MATERIAL_CLASSES, KNOWN_PROCESSES
+
+    req = frozen_request(d) or {}
+    quantity, process = req.get("quantity"), req.get("process")
+    return (type(quantity) is int and 1 <= quantity <= 2_147_483_647
+            and (process is None or isinstance(process, str) and process in KNOWN_PROCESSES)
+            and bool(req.get("material"))
+            and (d.result_json or {}).get("material_class") in KNOWN_MATERIAL_CLASSES)
+
+
+async def record_view(session: AsyncSession, d: CostDecision, short_id: str) -> dict[str, Any]:
+    """Older links keep their read view. Only a frozen request accepts answers."""
+    opt = shows(d)
+    frozen = frozen_request(d)
+    req = frozen or await record_request(session, d, opt["quantity"])
     terms = await outbound.org_names(session, d.org_id)
     geo = ((d.result_json or {}).get("geometry") or {})
-    from src.costing.part_specs import spec_summary
 
     out: dict[str, Any] = {
         "kind": "part",
-        "name": outbound.text(req["name"], outbound._Terms(terms)) or d.filename,
+        "name": outbound.text(d.label or d.filename, outbound._Terms(terms)) or d.filename,
         "filename": d.filename,
         "file_type": d.file_type,
         "label": d.label,
         "material": req["material"],
+        "process": req["process"] if frozen else None,
+        "quote_enabled": quotable(d),
         "quantity": req["quantity"],
         "yearly_volume": req["yearly_volume"],
         "bbox_mm": geo.get("bbox_mm") if isinstance(geo.get("bbox_mm"), list) else None,
-        "specs": spec_summary(specs) if specs else [],
-        "must_hold": outbound.supplier_must_hold(specs) if specs else [],
+        "specs": req["specs"],
+        "must_hold": req["must_hold"],
         "note": opt["note"],
         "includes_cost_estimate": opt["include_cost"],
         "cad": None,
@@ -162,13 +195,14 @@ async def create_package_link(session: AsyncSession, package_id: str, user_id: i
     from src.services.audit_service import emit_event
 
     pkg = await _owned_package(session, package_id, user_id)
+    await rfq.require_release(session, pkg)
     replaced = pkg.share_short_id if share_links.status(pkg) == "active" else None
     if replaced is not None:
         # Replacing switches the live link off: its maker or an org admin only.
         await share_links.require_can_switch_off(session, pkg, user_id)
     short_id = await _fresh_package_short_id(session)
     share_links.open_link(pkg, user_id, options.expires_in_days, short_id, ends_at=options.ends_at(),
-                          shows={"include_cost": rfq.includes_cost(pkg), "include_cad": True, "note": None,
+                          shows={"include_cost": rfq.includes_cost(pkg), "include_cad": bool(pkg.raw_cad_included), "note": None,
                                  "quantity": None})
     await emit_event(
         session, actor_id=user_id, action="share.created", resource_type="share", resource_id=short_id,
@@ -177,7 +211,7 @@ async def create_package_link(session: AsyncSession, package_id: str, user_id: i
         org_id=pkg.org_id,
     )
     await session.commit()
-    logger.info("RFQ package %s shared as /s/pkg/%s by user %d", package_id, short_id, user_id)
+    logger.info("RFQ package %s shared by user %d", package_id, user_id)
     return package_link(pkg)
 
 
@@ -197,7 +231,9 @@ async def revoke_package_link(session: AsyncSession, package_id: str, user_id: i
 async def _public_package(session: AsyncSession, short_id: str) -> RfqPackage:
     pkg = (await session.execute(select(RfqPackage).where(RfqPackage.share_short_id == short_id))
            ).scalar_one_or_none()
-    return share_links.public_or_raise(pkg, "Shared package not found")
+    pkg = share_links.public_or_raise(pkg, "Shared package not found")
+    await rfq.require_release(session, pkg, public=True)
+    return pkg
 
 
 async def package_view(session: AsyncSession, short_id: str) -> dict[str, Any]:

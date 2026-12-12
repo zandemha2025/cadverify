@@ -642,6 +642,7 @@ export interface PackagePreviewItem {
   part_number: string | null;
   material: string | null;
   quantity: number | null;
+  process?: string | null;
   quantity_source: "package" | "outside_route" | "yearly_volume" | "run" | "record" | null;
   yearly_volume: number | null;
   specs: string[];
@@ -665,9 +666,9 @@ export async function previewPackage(ids: string[], cad = true): Promise<{ items
 }
 
 /** A record's facts for the Share dialog: the quantity it would ask for, its specs, whether its CAD is kept. */
-export async function partFacts(id: string): Promise<{ quantity: number | null; specs: string[]; cadKept: boolean } | null> {
+export async function partFacts(id: string): Promise<{ quantity: number | null; specs: string[]; cadKept: boolean; process?: string | null } | null> {
   const [x] = (await previewPackage([id])).items;
-  return x ? { quantity: x.quantity, specs: x.specs, cadKept: x.cad_kept === true } : null;
+  return x ? { quantity: x.quantity, process: x.process, specs: x.specs, cadKept: x.cad_kept === true } : null;
 }
 
 /** One package shared as a link (how long it lasts; it shows the package as built). */

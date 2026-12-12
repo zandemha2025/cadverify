@@ -1,3 +1,5 @@
+import { wayName } from "../home/words.ts";
+
 /**
  * The Share dialog's words and choices (buyer-12, buyer-13, it-22). Pure, so
  * every sentence a sharer reads is tested.
@@ -105,6 +107,7 @@ export interface SeesInput {
   name: string;
   shows?: LinkShows;
   specs?: string[];
+  process?: string | null;
   cadKept?: boolean;
   /** A package: its parts, how many carry CAD, and whether it was built with our cost. */
   parts?: number;
@@ -126,6 +129,7 @@ export function seesLines(x: SeesInput): string[] {
   const s = x.shows;
   const lines = [`${x.name}: its size and material`];
   lines.push(x.specs?.length ? x.specs.join(" · ") : "Specs: none declared on the part");
+  if (x.process) lines.push(`Requested process: ${wayName(x.process)}`);
   if (s?.quantity.trim()) lines.push(`Quantity: ${Number(s.quantity).toLocaleString("en-US")}`);
   if (s?.note.trim()) lines.push("Your note");
   if (s?.includeCad) lines.push("The CAD file, to download");

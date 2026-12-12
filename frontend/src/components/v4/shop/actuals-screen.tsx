@@ -131,7 +131,7 @@ export function ActualsScreen() {
             Actuals <b className="num">{records ? real : "…"}</b>
           </>,
           <>
-            Test <b className="num">{records ? standIn : "…"}</b>
+            Excluded <b className="num">{records ? standIn : "…"}</b>
           </>,
           <>
             Fair picture <b>{MIN_REAL_RECORDS} parts</b>
@@ -498,7 +498,7 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
           </div>
           {shown.map((r, i) => (
             <div className="tr" key={`${r.part_id}-${r.process}-${r.quantity}-${i}`} style={{ gridTemplateColumns: cols }}>
-              <span style={{ minWidth: 0 }}>
+              <div style={{ minWidth: 0 }}>
                 {r.evidence_sha256 ? (
                   <Link href={R.part(r.evidence_sha256)} style={{ fontWeight: 600, overflowWrap: "anywhere", color: "inherit" }}>
                     {r.part_id}
@@ -513,13 +513,20 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
                     r.machine ? `on ${r.machine}` : null,
                     r.source && !/STAND-IN/i.test(r.source) ? r.source : null,
                     r.invoice_date ? longDate(r.invoice_date) : r.created_at ? `logged ${longDate(r.created_at)}` : null,
-                    r.match_basis === "chosen" ? "picked by you" : r.match_basis ? `matched by ${basisWord(r.match_basis)}` : null,
+                    r.unverified_quote ? "outside calibration" : r.match_basis === "chosen" ? "picked by you" : r.match_basis ? `matched by ${basisWord(r.match_basis)}` : null,
                     hoursLine(r),
                   ]
                     .filter(Boolean)
                     .join(" · ")}
                 </small>
-              </span>
+                {r.unverified_quote ? (
+                  <details style={{ overflowWrap: "anywhere" }}>
+                    <summary>Review reply · {r.shop || "Shop not given"}</summary>
+                    <small style={{ whiteSpace: "pre-wrap" }}>{r.notes}</small>
+                    <small>Confirm the supplier, revision, process, and quantity before logging a verified quote.</small>
+                  </details>
+                ) : null}
+              </div>
               <span className="num">
                 <span className="sr">Quantity </span>
                 {r.quantity}
@@ -534,7 +541,7 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
               </span>
               <span className={cx("chip", r.stand_in ? "c-unk" : "c-ok")} style={{ justifySelf: "start" }}>
                 <i aria-hidden="true" />
-                {r.stand_in ? "Test" : "Real"}
+                {r.unverified_quote ? "Unverified" : r.stand_in ? "Test" : "Real"}
               </span>
             </div>
           ))}
@@ -558,7 +565,7 @@ function PartRangeSheet({ details, real, standIn, loadError }: { details: Record
     <div className="kv">
       <span>Actuals</span>
       <b className="num">{real}</b>
-      <span>Test</span>
+      <span>Excluded</span>
       <b className="num">{standIn}</b>
       <span>Fair picture</span>
       <b>{MIN_REAL_RECORDS} parts with actuals</b>
@@ -609,7 +616,7 @@ function PartRangeSheet({ details, real, standIn, loadError }: { details: Record
           <div className="fig">
             <span>Actuals</span>
             <b className="num">{real}</b>
-            <small>{standIn ? `${standIn} test` : "your whole organization"}</small>
+            <small>{standIn ? `${standIn} excluded` : "your whole organization"}</small>
           </div>
         </div>
       </div>

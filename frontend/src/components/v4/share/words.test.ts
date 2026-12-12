@@ -40,7 +40,13 @@ test("what the supplier will see, as the sharer picks it", () => {
 });
 
 test("after the link is made, and when one is already on", () => {
-  assert.equal(madeText("2026-10-29T15:00:00+00:00"), "Link copied. Anyone with it can open it without signing in, until 29 Oct 2026.");
+  assert.equal(madeText(new Date(2026, 9, 29, 15).toISOString()), "Link copied. Anyone with it can open it without signing in, until 29 Oct 2026.");
   assert.equal(madeText(null), "Link copied. Anyone with it can open it without signing in. It has no end date.");
-  assert.equal(replacesText("2026-11-21T00:00:00+00:00"), "A link is already on, until 21 Nov 2026. A new link switches that one off.");
+  assert.equal(replacesText(new Date(2026, 10, 21, 0).toISOString()), "A link is already on, until 21 Nov 2026. A new link switches that one off.");
+});
+
+test("preview names the requested process without inventing a quantity", () => {
+  const lines = seesLines({ kind: "record", name: "fixture.step", shows: SHOWS, process: "cnc_5axis" });
+  assert.ok(lines.includes("Requested process: 5-axis milling"));
+  assert.ok(!lines.some(line => line.includes("Quantity")));
 });

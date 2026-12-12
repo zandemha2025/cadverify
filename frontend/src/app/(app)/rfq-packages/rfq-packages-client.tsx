@@ -167,7 +167,7 @@ export function RfqPackagesClient() {
           {selectedRisk && (
             <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-              <span>Selected decisions include stale or unapproved records; the package will preserve those warnings.</span>
+              <span>This will be an internal draft. Recheck outdated records, approve all records and rebuild before sharing or downloading.</span>
             </div>
           )}
 
@@ -283,10 +283,10 @@ export function RfqPackagesClient() {
                           variant="secondary"
                           size="sm"
                           onClick={() => void download(pkg)}
-                          disabled={downloading === pkg.id}
+                          disabled={downloading === pkg.id || pkg.release_ready === false}
                         >
                           <Download />
-                          {downloading === pkg.id ? "Downloading" : "ZIP"}
+                          {pkg.release_ready === false ? "On hold" : downloading === pkg.id ? "Downloading" : "ZIP"}
                         </Button>
                       </td>
                     </tr>

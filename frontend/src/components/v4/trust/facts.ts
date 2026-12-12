@@ -30,7 +30,7 @@ export const UPLOAD_LINE = "Your file stays in your organization. Only your team
 /** The page's title, meta facts and where it lives. */
 export const DATA_PAGE = {
   title: "Your files and data",
-  meta: ["Kept per organization", "Originals can’t be downloaded back out", "Not used for training"],
+  meta: ["Kept per organization", "Sharing original CAD requires opting in", "Not used for training"],
 } as const;
 
 export const WHERE: FactSection = {

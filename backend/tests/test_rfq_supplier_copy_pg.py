@@ -88,7 +88,7 @@ async def _seed():
             return CostDecision(user_id=uid, org_id=org, mesh_hash=h, params_hash=f"p-{uuid.uuid4().hex}",
                                 engine_version="t", filename=name, file_type=ftype, result_json=RESULT,
                                 make_now_process="cnc_3axis", crossover_qty=241, quantities=[1, 100, 1000],
-                                approval_status="unreviewed", created_at=when)
+                                approval_status="approved", approved_at=when, created_at=when)
 
         now = datetime.now(timezone.utc)
         single = record(h_single, "single.stl", "stl", now)

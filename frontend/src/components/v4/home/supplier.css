@@ -4,6 +4,9 @@
 .ob .sp-specs{margin:2px 0 8px;padding:0 12px 0 30px;display:flex;flex-direction:column;gap:3px;font-size:13.5px}
 .ob .sp-specs li{overflow-wrap:anywhere}
 .ob .sp-line{margin:2px 12px 8px;color:var(--ink3);font-size:12.5px}
+.ob .sp-quote{overflow-wrap:anywhere}
+.ob .sp-quote .field,.ob .sp-quote button{margin:10px 12px}
+.ob .sp-quote .field input,.ob .sp-quote .field select{min-width:0;width:100%}
 .ob .sp-dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 12px 10px}
 .ob .sp-dl b{display:block;font-weight:600;font-size:13.5px;overflow-wrap:anywhere}
 .ob .sp-dl small{display:block;color:var(--ink3);font-size:12.5px}

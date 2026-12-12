@@ -139,6 +139,16 @@ async def test_part_context_upsert_read_and_isolation():
         assert got["service_environment"]["sour_service"] is True
         assert got["provenance"] == "user"
 
+        # Site and duty identifiers must never silently fall back to one shared row.
+        path = f"/api/v1/part-context/{mesh}"
+        for key in ("site_id", "revision_id", "usage_id", "duty"):
+            bad = await c.put(path, json={key: "other", "annual_volume": 99})
+            assert bad.status_code == 422, bad.text
+            assert (await c.get(path, params={key: "other"})).status_code == 422
+            bad = await c.put(path, params={key: "other"}, json={"annual_volume": 99})
+            assert bad.status_code == 422
+        assert (await c.get(path)).json()["annual_volume"] == 12000
+
         # --- re-declare updates supplied fields but preserves omitted context
         #     so Verify can refresh service_environment without erasing lineage.
         r = await c.put(

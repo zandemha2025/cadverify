@@ -33,7 +33,7 @@ export function LinksScreen() {
   }, []);
   React.useEffect(() => load(scope), [scope, load]);
 
-  const on = data?.links.filter((l) => l.status === "active").length ?? 0;
+  const on = data?.links.filter((l) => l.status === "active" && l.release_ready !== false).length ?? 0;
   const off = async (l: ShareLinkRow) => {
     setRowErr(null);
     try {
@@ -132,14 +132,16 @@ export function LinksScreen() {
                     </small>
                   </span>
                   <span role="cell">
-                    <Chip tone={l.status === "active" ? "ok" : "unk"}>{statusLabel(l.status)}</Chip>
+                    {l.status === "active" && l.release_ready === false ? (
+                      <Chip tone="unk">On hold</Chip>
+                    ) : <Chip tone={l.status === "active" ? "ok" : "unk"}>{statusLabel(l.status)}</Chip>}
                   </span>
                   <span role="cell" className="num">
                     {linkEndText(l.status, l.expires_at, l.ended_at)}
                     {l.end_date_added && l.status === "active" ? <small>{endDateAddedNote(l.expires_at)}</small> : null}
                   </span>
                   <span role="cell" className="acts">
-                    {l.status === "active" ? (
+                    {l.status === "active" && l.release_ready !== false ? (
                       <>
                         <button className="btn sm" type="button" onClick={() => void copy(l)}>
                           Copy
@@ -147,10 +149,10 @@ export function LinksScreen() {
                         <a className="btn sm" href={l.url} target="_blank" rel="noopener noreferrer">
                           Open
                         </a>
-                        {l.can_switch_off ? (
-                          <ConfirmButton label="Switch off" question="Switch off this link now?" confirmLabel="Switch off" onConfirm={() => off(l)} />
-                        ) : null}
                       </>
+                    ) : null}
+                    {l.can_switch_off ? (
+                      <ConfirmButton label="Switch off" question="Switch off this link now?" confirmLabel="Switch off" onConfirm={() => off(l)} />
                     ) : null}
                   </span>
                 </div>
