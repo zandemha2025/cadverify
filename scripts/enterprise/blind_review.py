@@ -78,6 +78,14 @@ def identity(value):
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
+def drawing_fields(source):
+    if "drawing_sha256" in source:
+        return {"drawing_sha256": source["drawing_sha256"]}
+    x, y, z = source["coordinates"]
+    drawing = {"units": source["units"], "vertices": [[0, 0, 0], [x, 0, 0], [0, y, 0], [0, 0, z]]}
+    return {"drawing": drawing, "drawing_sha256": digest(drawing)}
+
+
 def check_geometry(report, families, members):
     """Recompute the family gate from measurements, including the other representation."""
     if (
@@ -103,6 +111,7 @@ def check_geometry(report, families, members):
             or reference_corpus.assess(case, row)
         ):
             raise ValueError("Missing or failed geometry comparison")
+    return observed
 
 
 def _build(raw, nonce, geometry):
@@ -130,7 +139,8 @@ def _build(raw, nonce, geometry):
         source = members.get(case.id)
         if not source:
             raise ValueError("Only held-out geometry can be reviewed")
-        if source.get("drawing_sha256", case.drawing_sha256) != case.drawing_sha256:
+        drawing = drawing_fields(source)
+        if drawing["drawing_sha256"] != case.drawing_sha256:
             raise ValueError("Wrong companion drawing")
         # The NIST exports are representations of one design. Separate uses can
         # have different criteria or sites, but a re-export adds no new use.
@@ -145,7 +155,7 @@ def _build(raw, nonce, geometry):
                 "site": case.site,
                 "units": source["units"],
                 "source_sha256": source["sha256"],
-                "drawing_sha256": case.drawing_sha256,
+                **drawing,
                 "criterion": case.criterion,
             }
         )
@@ -321,7 +331,7 @@ def score(frozen, anchor, ballots):
     }
 
 
-def fixture():
+def _fixture(cases):
     keys = {role: Ed25519PrivateKey.generate() for role in ROLES}
     roster = {
         role: {
@@ -332,6 +342,15 @@ def fixture():
         }
         for role, key in keys.items()
     }
+    return {
+        "method": "Synthetic adversarial decisions",
+        "as_of": "2026-12-01",
+        "roster": roster,
+        "cases": cases,
+    }, keys
+
+
+def fixture():
     drawings = {case["id"]: case.get("drawing_sha256") for case in reference_corpus.read_manifest()["cases"]}
     cases = [
         {
@@ -344,12 +363,7 @@ def fixture():
         }
         for i, suffix in enumerate(("AP203", "AP242"))
     ]
-    return {
-        "method": "Synthetic adversarial decisions",
-        "as_of": "2026-12-01",
-        "roster": roster,
-        "cases": cases,
-    }, keys
+    return _fixture(cases)
 
 
 def demo(geometry=None):
@@ -367,10 +381,41 @@ def demo(geometry=None):
     return samples
 
 
+def limits_demo(geometry):
+    members = {c["id"]: c for c in reference_corpus.read_manifest()["cases"] if c["family"] == "limits"}
+    observed = check_geometry(geometry, {"limits"}, members)
+    limit_mm = 100
+    samples = []
+    for false_fit in (None, "large"):
+        cases = []
+        for name, source in members.items():
+            longest = max(observed[name]["production"]["xyz_mm"])
+            cases.append({
+                "id": name,
+                "site": "Synthetic desk",
+                "criterion": f"Fit inside a {limit_mm} mm cube without rotation.",
+                "severity": "critical",
+                "drawing_sha256": drawing_fields(source)["drawing_sha256"],
+                "prediction": "eligible" if name == false_fit or longest <= limit_mm else "blocked",
+            })
+        raw, keys = _fixture(cases)
+        frozen = prepare(raw, geometry)
+        packet = frozen["packet"]
+        signed = []
+        for index, item in enumerate(packet["cases"]):
+            points = item["drawing"]["vertices"]
+            fits = all(max(axis) - min(axis) <= limit_mm for axis in zip(*points, strict=True))
+            choice = "eligible" if fits else "blocked"
+            signed.extend(sign(packet, keys[role], index, role, choice) for role in REVIEWERS)
+        samples.append(score(frozen, digest(frozen), signed))
+    return samples
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(required=True, dest="action")
     demonstration = sub.add_parser("demo")
+    demonstration.add_argument("--family", choices=("FTC07", "limits"), default="FTC07")
     prep = sub.add_parser("prepare")
     prep.add_argument("input", type=Path)
     prep.add_argument("directory", type=Path)
@@ -398,6 +443,10 @@ def main():
         )
         print(json.dumps(result, indent=2))
         return int(result["outcome"] == "hold")
+    elif args.family == "limits":
+        if geometry is None:
+            parser.error("The limits demo requires --geometry-report")
+        print(json.dumps(limits_demo(geometry), indent=2))
     else:
         print(json.dumps(demo(geometry), indent=2))
     return 0

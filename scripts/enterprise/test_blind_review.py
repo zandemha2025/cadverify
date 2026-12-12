@@ -152,6 +152,8 @@ class BlindReviewTests(unittest.TestCase):
             self.assertEqual(result["total"]["coverage"], 1)
             self.assertFalse(result["qualified"])
             self.assertFalse(result["independent_human_review_verified"])
+        with self.assertRaises(ValueError):
+            review.limits_demo(report | {"cases": report["cases"][:1]})
         report["cases"][0]["production"]["bounds_mm"][1] = [1000, 0.1, 0.2]
         with self.assertRaises(ValueError):
             review.limits_demo(report)
