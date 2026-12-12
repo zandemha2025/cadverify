@@ -96,6 +96,9 @@ def check_artifact(path: Path):
             if screenshot.width < 200 or screenshot.height < 100:
                 raise ValueError(f"Expected a browser frame at {path.name}.")
             screenshot.verify()
+        with Image.open(path, formats=["PNG"]) as screenshot:
+            if all(lo == hi for lo, hi in screenshot.convert("RGB").getextrema()):
+                raise ValueError(f"The browser frame at {path.name} is blank.")
         return
     if path.name == "timings.json":
         data = json.loads(path.read_text())
@@ -156,6 +159,11 @@ def result_path(folder, name):
     return folder / name / ("progress.json" if name == "progress" else "results.json")
 
 
+def check_revision(manifest, commit, tree):
+    if manifest.get("source") != commit or manifest.get("tree") != tree:
+        raise ValueError("The evidence does not match the requested Git revision.")
+
+
 def validate_bundle(folder, manifest, expected):
     """Recount delivered checks and compare every file. A subset cannot prove the full run."""
     if manifest.get("passed") is not True or not expected or manifest.get("requested") != list(expected):
@@ -176,6 +184,9 @@ def validate_bundle(folder, manifest, expected):
         count = passed(doc, name)
         if journeys[name].get("passed") is not True or count != journeys[name].get("checks"):
             raise ValueError(f"The totals for {name} do not match the recorded assertions.")
+        for frame in doc.parent.rglob("*.png"):
+            if frame != doc.parent / CONTRACTS[name].get("artifact", ""):
+                check_artifact(frame)
         total += count
     if total != manifest.get("checks"):
         raise ValueError("Browser check total does not match.")
@@ -416,15 +427,21 @@ def main():
         action="store_true",
         help="Verify a saved run instead of starting new services. Repeat --only for a subset.",
     )
+    parser.add_argument("--expect", help="Require the saved commit and tree to match this local Git revision.")
     args = parser.parse_args()
     selected = list(dict.fromkeys(args.only or JOURNEYS))
     os.umask(0o077)
     out = args.output.resolve()
     if args.verify:
         manifest = json.loads((out / "status.json").read_text())
+        if args.expect:
+            revision = git("rev-parse", "--verify", "--end-of-options", args.expect + "^{commit}")
+            check_revision(manifest, revision, git("rev-parse", revision + "^{tree}"))
         validate_bundle(out, manifest, selected)
         print(f"Verified {manifest['checks']} saved assertions at {manifest['source']}")
         return
+    if args.expect is not None:
+        parser.error("Use --expect only with --verify.")
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         parser.error("Use an empty output folder.")

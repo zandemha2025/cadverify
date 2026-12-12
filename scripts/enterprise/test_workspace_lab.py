@@ -5,10 +5,12 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from PIL import Image
 from workspace_lab import (
     CONTRACTS,
     JOURNEYS,
     check_artifact,
+    check_revision,
     passed,
     signatures,
     validate_bundle,
@@ -114,6 +116,21 @@ class Proof(unittest.TestCase):
         (self.path.parent / rule["artifact"]).write_bytes(b"no screenshot")
         with self.assertRaises(OSError):
             passed(self.path, "access")
+
+    def test_a_valid_png_with_nothing_visible_is_not_a_browser_frame(self):
+        frame = self.root / "access/zoom.png"
+        for color in ("white", "black", "#a4a7ab"):
+            with self.subTest(color=color), self.assertRaisesRegex(ValueError, "blank"):
+                Image.new("RGB", (640, 406), color).save(frame)
+                check_artifact(frame)
+
+    def test_compare_the_run_with_an_independent_commit_and_tree(self):
+        source, tree = "a" * 40, "b" * 40
+        manifest = {"source": source, "tree": tree}
+        check_revision(manifest, source, tree)
+        for commit, files in ((source, "c" * 40), ("d" * 40, tree), (source[:7], tree)):
+            with self.subTest(commit=commit, files=files), self.assertRaisesRegex(ValueError, "revision"):
+                check_revision(manifest, commit, files)
 
     def test_timing_evidence_must_support_the_reported_result(self):
         timing = self.root / "timings.json"
