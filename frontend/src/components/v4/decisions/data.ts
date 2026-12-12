@@ -52,6 +52,7 @@ type ReadResult<T> = { key: string; value: T | null; error: RequestProblem | nul
 export function useRead<T>(path: string | null, revision = 0) {
   const { organization } = useShell();
   const [attempt, setAttempt] = useState(0);
+  const [revalidation, refresh] = useState(0);
   const key = path && organization ? JSON.stringify([organization.org_id, path, revision, attempt]) : null;
   const [response, set] = useState<ReadResult<T> | null>(null);
   useEffect(() => {
@@ -74,13 +75,14 @@ export function useRead<T>(path: string | null, revision = 0) {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [key, path]);
+  }, [key, path, revalidation]);
   const current = response?.key === key ? response : null;
   return {
     data: current?.value ?? null,
     error: current?.error ?? null,
     loading: !!path && !current,
     retry: useCallback(() => setAttempt((n) => n + 1), []),
+    revalidate: useCallback(() => refresh((n) => n + 1), []),
   };
 }
 
