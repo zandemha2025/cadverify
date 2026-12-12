@@ -112,6 +112,7 @@ class Offer(StrictBody):
 
 
 class Action(StrictBody):
+    expected_offer_id: Label | None = None
     action: Literal["question", "decline", "withdraw", "dispute", "answer"]
     message: str = Field(min_length=1, max_length=1000, pattern=r"^[^\x00]+$")
     idempotency_key: Label
@@ -207,6 +208,8 @@ async def revoke_contact(session, ctx, contact_id):
 def summary(row: SupplierInvitation, *, buyer=False) -> dict:
     m = row.manifest
     state = "revoked" if row.revoked_at else "expired" if row.expires_at <= now() else row.state
+    if row.state == "superseded":
+        state = "superseded"
     result = {"id": row.id, "title": m["title"], "facility_id": m["facility_id"],
               "expires_at": row.expires_at, "permissions": m["permissions"], "status": state,
               "manifest_sha256": row.manifest_sha256, "previous_id": m["previous_id"],
@@ -274,10 +277,19 @@ async def _scope(session, ctx, data: Invitation) -> dict:
             "cad_sha256": usage["mesh_hash"], "requirements_hash": usage["requirements_hash"]}
 
 
-async def _verify(session, row, contact, user, permission):
+def _response_body(data: Offer | Action) -> dict:
+    body = data.model_dump(exclude={"idempotency_key"})
+    if isinstance(data, Offer) and data.scope is None:
+        body.pop("scope", None)
+    if isinstance(data, Action) and "expected_offer_id" not in data.model_fields_set:
+        body.pop("expected_offer_id", None)
+    return body
+
+
+async def _verify(session, row, contact, user, permission, *, retry: Action | None = None):
     if (not row or not contact or not user or not user.is_active or contact.revoked_at
             or not now() < row.expires_at <= contact.expires_at or row.revoked_at
-            or row.state in {"declined", "withdrawn", "superseded"}
+            or row.state == "superseded"
             or contact.identity_hash != identity_hash(user) or row.manifest_sha256 != digest(row.manifest)):
         raise unavailable()
     m = row.manifest
@@ -286,6 +298,14 @@ async def _verify(session, row, contact, user, permission):
             or row.expires_at != datetime.fromisoformat(m["expires_at"])
             or permission not in m["permissions"]):
         raise unavailable()
+    if row.state in {"declined", "withdrawn"}:
+        if (permission != "reply" or retry is None or
+                {"declined": "decline", "withdrawn": "withdraw"}[row.state] != retry.action):
+            raise unavailable()
+        previous = await session.scalar(select(SupplierReply).filter_by(
+            invitation_id=row.id, actor_id=user.id, retry_key=retry.idempotency_key))
+        if not previous or previous.body != _response_body(retry):
+            raise unavailable()
     buyer = await _buyer(session, row)
     spec = Invitation.model_validate({k: m[k] for k in Invitation.model_fields})
     scope = await _scope(session, buyer, spec)
@@ -305,7 +325,7 @@ def _joined():
             .join(User, User.id == SupplierContact.recipient_id))
 
 
-async def authorize(session, uid, invitation_id, permission):
+async def authorize(session, uid, invitation_id, permission, *, retry: Action | None = None):
     entry = (await session.execute(_joined().where(
         SupplierInvitation.id == invitation_id).with_for_update(of=SupplierInvitation))).one_or_none()
     if not entry:
@@ -316,7 +336,7 @@ async def authorize(session, uid, invitation_id, permission):
             raise unavailable()
         await session.refresh(contact, with_for_update={"read": True})
         await session.refresh(user, with_for_update={"read": True})
-        buyer = await _verify(session, row, contact, user, permission)
+        buyer = await _verify(session, row, contact, user, permission, retry=retry)
     except HTTPException:
         _transfer(session, row, uid, permission, "denied")
         await session.commit()
@@ -357,7 +377,9 @@ async def _prepare(session, ctx, data: Invitation):
 
 
 async def preview(session, ctx, data: Invitation):
-    manifest, _ = await _prepare(session, ctx, data)
+    manifest, prior = await _prepare(session, ctx, data)
+    if prior and prior.state == "superseded":
+        raise HTTPException(409, "This invitation already has a replacement. Open the current request.")
     public = {key: manifest[key] for key in (
         "title", "revision", "facility_id", "permissions", "watermark", "previous_id")}
     return {"invitation": {**public, "expires_at": data.expires_at}, "parts": [manifest["part"]],
@@ -429,7 +451,7 @@ async def invitations(session, *, uid=None, ctx=None):
         except HTTPException:
             if not ctx:
                 continue
-            if item["status"] not in {"revoked", "expired", "withdrawn", "declined"}:
+            if item["status"] not in {"revoked", "expired", "withdrawn", "declined", "superseded"}:
                 item["status"] = "held"
         results.append(item)
     return {"invitations": results[::-1]}
@@ -449,7 +471,7 @@ async def detail(session, row, *, buyer=False):
         try:
             await _verify(session, row, contact, user, "preview")
         except HTTPException:
-            if invitation["status"] not in {"revoked", "expired", "withdrawn", "declined"}:
+            if invitation["status"] not in {"revoked", "expired", "withdrawn", "declined", "superseded"}:
                 invitation["status"] = "held"
     return {"invitation": invitation, "parts": [row.manifest["part"]],
             "offers": [public_reply(e) for e in events if e.version is not None],
@@ -484,9 +506,7 @@ async def current_invitation(session, offer: SupplierReply) -> SupplierInvitatio
 
 
 async def respond(session, uid, row, data: Offer | Action, *, buyer=False):
-    body = data.model_dump(exclude={"idempotency_key"})
-    if isinstance(data, Offer) and data.scope is None:
-        body.pop("scope", None)
+    body = _response_body(data)
     previous = await session.scalar(select(SupplierReply).where(
         SupplierReply.invitation_id == row.id, SupplierReply.actor_id == uid,
         SupplierReply.retry_key == data.idempotency_key))
@@ -494,6 +514,8 @@ async def respond(session, uid, row, data: Offer | Action, *, buyer=False):
         if previous.body != body:
             raise HTTPException(409, "This retry key was already used with different values.")
         return public_reply(previous)
+    if row.state in {"declined", "withdrawn", "superseded"}:
+        raise unavailable()
     version = None
     current = await latest_offer(session, row.id)
     if isinstance(data, Offer):
@@ -513,6 +535,14 @@ async def respond(session, uid, row, data: Offer | Action, *, buyer=False):
             raise HTTPException(422, "Only the buyer may answer or dispute.")
         if (data.action in {"dispute", "withdraw"} and not current) or (data.action == "decline" and current):
             raise HTTPException(409, "This action does not match the current offer.")
+        if data.action in {"dispute", "withdraw"}:
+            if "expected_offer_id" not in data.model_fields_set:
+                if current.version > 1:
+                    raise HTTPException(409, "The bid has a correction. Refresh and confirm the current version.")
+            elif data.expected_offer_id != current.id:
+                raise HTTPException(409, "The selected bid changed. Refresh and check the latest terms.")
+        elif "expected_offer_id" in data.model_fields_set:
+            raise HTTPException(422, "Only a dispute or withdrawal can target a bid.")
         state = {"dispute": "disputed", "withdraw": "withdrawn", "decline": "declined"}
         if data.action in state:
             row.state = state[data.action]

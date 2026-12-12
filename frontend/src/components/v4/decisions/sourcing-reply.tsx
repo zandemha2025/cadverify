@@ -41,6 +41,25 @@ function Amount({
   );
 }
 type Done = (message: string, closed?: boolean) => void;
+function useReply() {
+  const op = useOperation();
+  const [saved, save] = useState<(() => void) | null>(null);
+  function submit(send: () => void) {
+    save(() => send);
+    send();
+  }
+  const retry = op.error?.status === 0 ? saved : null;
+  const problem = retry ? (
+    <div role="alert" className="desk-problem">
+      <p>{op.error?.message}</p>
+      <p>Retry the same submission to check for a receipt. Refreshing the request discards your local draft.</p>
+    </div>
+  ) : (
+    <Problem error={op.error} />
+  );
+  return { ...op, submitReply: submit, retryReply: retry, locked: op.busy || !!retry, problem };
+}
+
 export function BidForm({
   request,
   line,
@@ -52,13 +71,14 @@ export function BidForm({
   last?: Offer;
   done: Done;
 }) {
-  const op = useOperation();
+  const op = useReply();
   const [complete, change] = useState(false);
   const [basis] = useState(last?.id);
   const [warning, warn] = useState("");
   const scope = last?.scope;
   function send(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (op.retryReply) return op.retryReply();
     const data = new FormData(e.currentTarget);
     const amount = textField(data, "amount");
     if (!(Number(amount) > 0)) {
@@ -84,21 +104,24 @@ export function BidForm({
         charges: complete ? fields(data, Object.keys(charges)) : null,
       },
     };
-    void op.send<Offer>(
-      inboxPath + "/" + request.id + "/offers",
-      body,
-      (r) => done("Bid " + r.version + " recorded."),
-      "POST",
-      "idempotency_key",
+    op.submitReply(
+      () =>
+        void op.send<Offer>(
+          inboxPath + "/" + request.id + "/offers",
+          body,
+          (r) => done("Bid " + r.version + " recorded."),
+          "POST",
+          "idempotency_key",
+        ),
     );
   }
   return (
     <form onSubmit={send} className="desk-stack" autoComplete="off">
       <p>
-        Quote per good piece. Check the route, revision and quantity. Changes to these fields keep the bid outside the
-        buyer’s price ranking.
+        Quote per good piece. Check the route, revision and quantity. Changes to these fields keep the bid outside
+        the buyer’s price ranking.
       </p>
-      <fieldset disabled={op.busy} className="desk-grid">
+      <fieldset disabled={op.locked} className="desk-grid">
         <Amount name="amount" label="Price per piece" value={last?.amount} required />
         <Field label="Currency">
           <input
@@ -124,7 +147,13 @@ export function BidForm({
           />
         </Field>
         <Field label="Process">
-          <input dir="auto" name="process" maxLength={160} required defaultValue={scope?.process ?? line.process} />
+          <input
+            dir="auto"
+            name="process"
+            maxLength={160}
+            required
+            defaultValue={scope?.process ?? line.process}
+          />
         </Field>
         <Field label="Drawing revision">
           <input
@@ -139,7 +168,15 @@ export function BidForm({
           <input name="terms" maxLength={160} required defaultValue={last?.terms ?? ""} dir="auto" />
         </Field>
         <Field label="Lead days">
-          <input type="number" name="lead_days" min={0} max={3650} step={1} required defaultValue={last?.lead_days} />
+          <input
+            type="number"
+            name="lead_days"
+            min={0}
+            max={3650}
+            step={1}
+            required
+            defaultValue={last?.lead_days}
+          />
         </Field>
         <Field label="Lead basis">
           <input
@@ -161,11 +198,11 @@ export function BidForm({
           />
         </Field>
       </fieldset>
-      <fieldset className="desk-options" disabled={op.busy}>
+      <fieldset className="desk-options" disabled={op.locked}>
         <legend>Extra charges for the whole lot</legend>
         <label className="desk-check">
-          <input type="checkbox" checked={complete} onChange={(e) => change(e.target.checked)} />I can confirm every
-          additional charge.
+          <input type="checkbox" checked={complete} onChange={(e) => change(e.target.checked)} />I can confirm
+          every additional charge.
         </label>
         {complete ? (
           <p>Use the bid currency. Enter zero only when included in the unit price or confirmed free.</p>
@@ -187,11 +224,11 @@ export function BidForm({
         </div>
       </fieldset>
       <label className="desk-check">
-        <input required type="checkbox" />I confirm this price and scope. The buyer will retain{" "}
-        {last ? "both this version and the earlier bid" : "this response"}.
+        <input required disabled={op.locked} type="checkbox" />I confirm this price and scope. The buyer will
+        retain {last ? "both this version and the earlier bid" : "this response"}.
       </label>
       {warning && <p role="alert">{warning}</p>}
-      <Problem error={op.error} />
+      {op.problem}
       {basis !== last?.id && (
         <p role="alert">
           Another bid arrived while you were editing. Keep a copy of your draft, then refresh to check the latest
@@ -199,7 +236,11 @@ export function BidForm({
         </p>
       )}
       <div className="desk-actions">
-        <Save busy={op.busy} disabled={basis !== last?.id} label={last ? "Submit correction" : "Submit bid"} />
+        <Save
+          busy={op.busy}
+          disabled={basis !== last?.id}
+          label={op.retryReply ? "Retry same bid" : last ? "Submit correction" : "Submit bid"}
+        />
       </div>
     </form>
   );
@@ -208,16 +249,20 @@ export function BidForm({
 export function Message({
   request,
   buyer,
-  quoted,
+  last,
   done,
 }: {
   request: Invitation;
   buyer: boolean;
-  quoted: boolean;
+  last?: Offer;
   done: Done;
 }) {
   const [action, choose] = useState("question");
-  const op = useOperation();
+  const [selected, select] = useState<Offer>();
+  const quoted = !!last;
+  const targetsBid = action === "dispute" || action === "withdraw";
+  const stale = targetsBid && (!selected || selected.id !== last?.id);
+  const op = useReply();
   const options = buyer
     ? quoted
       ? ["question", "answer", "dispute"]
@@ -226,21 +271,32 @@ export function Message({
   const close = action === "withdraw" || action === "decline";
   function send(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (op.retryReply) return op.retryReply();
+    if (stale) return;
     const message = textField(new FormData(e.currentTarget), "message");
     const path = (buyer ? sentPath : inboxPath) + "/" + request.id + "/actions";
-    void op.send(
-      path,
-      { action, message },
-      () => done(close ? "Request closed." : titleCase(action) + " recorded.", close),
-      "POST",
-      "idempotency_key",
+    op.submitReply(
+      () =>
+        void op.send(
+          path,
+          { action, message, expected_offer_id: targetsBid ? selected?.id : undefined },
+          () => done(close ? "Request closed." : titleCase(action) + " recorded.", close),
+          "POST",
+          "idempotency_key",
+        ),
     );
   }
   return (
     <form className="desk-stack" onSubmit={send}>
-      <fieldset className="desk-grid" disabled={op.busy}>
+      <fieldset className="desk-grid" disabled={op.locked}>
         <Field label="Action">
-          <select value={action} onChange={(e) => choose(e.target.value)}>
+          <select
+            value={action}
+            onChange={(e) => {
+              choose(e.target.value);
+              select(last);
+            }}
+          >
             {options.map((option) => (
               <option key={option} value={option}>
                 {titleCase(option)}
@@ -256,9 +312,16 @@ export function Message({
           <textarea name="message" required rows={3} maxLength={1000} dir="auto" />
         </Field>
       </fieldset>
+      {targetsBid && selected && (
+        <p className="desk-note">
+          Bid {selected.version} · {selected.currency} {selected.amount}
+        </p>
+      )}
+      {stale && <p role="alert">A newer bid arrived. Read its terms and choose the action again.</p>}
       {close && (
         <label className="desk-check">
-          <input type="checkbox" required />I understand this closes the request and removes it from my inbox.
+          <input type="checkbox" disabled={op.locked} required />I understand this closes the request and removes
+          it from my inbox.
         </label>
       )}
       {action === "dispute" && (
@@ -266,9 +329,13 @@ export function Message({
           This will exclude the current bid from comparisons until the supplier submits a correction.
         </p>
       )}
-      <Problem error={op.error} />
+      {op.problem}
       <div className="desk-actions">
-        <Save busy={op.busy} label={close ? "Confirm " + action : "Send " + action} />
+        <Save
+          busy={op.busy}
+          disabled={stale}
+          label={op.retryReply ? "Retry same message" : close ? "Confirm " + action : "Send " + action}
+        />
       </div>
     </form>
   );

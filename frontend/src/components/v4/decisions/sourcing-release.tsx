@@ -41,11 +41,17 @@ function Issue({ usage, contacts, previous }: { usage: Usage; contacts: Contact[
         Access is on hold. Return to the decision to check the current requirements, permissions and signatures.
       </p>
     );
+  if (previous?.status === "superseded")
+    return (
+      <p className="desk-warning">
+        This request already has a replacement. Open the current request before reviewing another change.
+      </p>
+    );
   if (previous && !contact)
     return (
       <p className="desk-warning">
-        Renewal needs the same verified recipient, supplier group and facility. Ask a workspace administrator to check
-        the contact.
+        Renewal needs the same verified recipient, supplier group and facility. Ask a workspace administrator to
+        check the contact.
       </p>
     );
 
@@ -83,6 +89,7 @@ function Issue({ usage, contacts, previous }: { usage: Usage; contacts: Contact[
       (result) => router.replace(readRequest(result.id, true)),
     );
   }
+  const uncertain = !!view && op.error?.status === 0;
   const until = contact ? new Date(contact.expires_at).toISOString().slice(0, 16) : null;
   const max = afterDays(90);
   return (
@@ -92,7 +99,8 @@ function Issue({ usage, contacts, previous }: { usage: Usage; contacts: Contact[
         <p>One named recipient at one facility. Their inbox will show this quantity. The system sends no email.</p>
         {previous && (
           <p className="desk-warning">
-            Replacing {previous.title} will close the original and start a new reply history. Choose the rights again.
+            Replacing {previous.title} will close the original and start a new reply history. Choose the rights
+            again.
           </p>
         )}
         <fieldset disabled={op.busy} className="desk-grid">
@@ -155,7 +163,9 @@ function Issue({ usage, contacts, previous }: { usage: Usage; contacts: Contact[
               if (e && document.activeElement === document.body) e.focus();
             }}
           >
-            Recipient preview · No access granted yet
+            {uncertain
+              ? "Delivery unconfirmed. Retry this exact request or check Sent requests."
+              : "Recipient preview · No access granted yet"}
           </div>
           <Package {...view.copy} />
           <section className="desk-panel desk-stack">
@@ -169,7 +179,7 @@ function Issue({ usage, contacts, previous }: { usage: Usage; contacts: Contact[
             <div className="desk-actions">
               <button
                 className="btn"
-                disabled={op.busy}
+                disabled={op.busy || uncertain}
                 type="button"
                 onClick={() => {
                   preview(null);
@@ -178,7 +188,18 @@ function Issue({ usage, contacts, previous }: { usage: Usage; contacts: Contact[
               >
                 Edit permissions
               </button>
-              <Save busy={op.busy} label={previous ? "Replace request" : "Issue request"} />
+              <Save
+                busy={op.busy}
+                label={
+                  uncertain
+                    ? previous
+                      ? "Retry same replacement"
+                      : "Retry same request"
+                    : previous
+                      ? "Replace request"
+                      : "Issue request"
+                }
+              />
             </div>
           </section>
         </form>
@@ -252,8 +273,8 @@ export function SourcingRelease({ id, renew, admin }: { id: string; renew: strin
                 ) : (
                   <Empty title="No approved contacts">
                     <p>
-                      Ask a workspace administrator to verify a supplier’s account and facility before releasing this
-                      decision.
+                      Ask a workspace administrator to verify a supplier’s account and facility before releasing
+                      this decision.
                     </p>
                   </Empty>
                 ))}

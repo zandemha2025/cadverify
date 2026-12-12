@@ -49,6 +49,39 @@ await checkWorkspace(async (workspace) => {
     two = await contact(other, team.another, 1);
   await heading(p, "Current approvals · 2").waitFor();
   await view(p, "contacts");
+  async function loseReply(page, submit, retry, suffix) {
+    let committed, first, second;
+    const target = "**/" + suffix + "*";
+    await page.route(
+      target,
+      async (r) => {
+        const reply = await r.fetch();
+        if (reply.status() === 200) committed = await reply.json();
+        first = r.request().postDataJSON();
+        await r.abort("timedout");
+      },
+      { times: 1 },
+    );
+    await button(page, submit).click();
+    await page.locator(".desk-problem:visible").first().waitFor();
+    rec("Lost response after a committed " + suffix, !!committed?.id);
+    await button(page, retry).waitFor({ timeout: 3500 });
+    await view(page, "lost-" + suffix, true);
+    await page.route(
+      target,
+      async (r) => {
+        second = r.request().postDataJSON();
+        await r.continue();
+      },
+      { times: 1 },
+    );
+    const replay = await clickFor(page, retry, "/" + suffix);
+    rec(
+      "Same command and receipt for " + suffix,
+      JSON.stringify(first) === JSON.stringify(second) && replay.id === committed.id,
+    );
+    return replay;
+  }
   const grant = async (contact, perms, { renew = "", sensitive = false } = {}) => {
     await p.goto(source + (renew ? "&renew=" + renew : ""));
     await button(p, "Preview recipient copy").waitFor();
@@ -87,7 +120,9 @@ await checkWorkspace(async (workspace) => {
       rec("Repeat preview has identical content", retry.manifest_sha256 === copy.manifest_sha256);
     }
     await check(p, /I approve this recipient/).check();
-    const issued = await clickFor(p, renew ? "Replace request" : "Issue request", "/invitations");
+    const issued = renew
+      ? await loseReply(p, "Replace request", "Retry same replacement", "invitations")
+      : await clickFor(p, "Issue request", "/invitations");
     await button(p, "Refresh request").waitFor();
     rec("Exact preview issued", copy.manifest_sha256 === issued.manifest_sha256);
     return issued;
@@ -107,7 +142,10 @@ await checkWorkspace(async (workspace) => {
     );
   };
   const download = async (page, name) => {
-    const [file] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), button(page, name).click()]);
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 30000 }),
+      button(page, name).click(),
+    ]);
     const body = fs.readFileSync(await file.path());
     await file.delete();
     return body;
@@ -161,7 +199,8 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
     await field(page, "message").fill(body);
     const final = ["withdraw", "decline"].includes(action);
     if (final) await check(page, /closes the request/).check();
-    await clickFor(page, (final ? "Confirm " : "Send ") + action, "/" + id + "/actions");
+    if (final) await loseReply(page, "Confirm " + action, "Retry same message", "actions");
+    else await clickFor(page, "Send " + action, "/" + id + "/actions");
     await note(page, final ? "Request closed" : " recorded.").waitFor();
     if (!final) await txt(page, body).first().waitFor();
     rec("Recorded " + (buyer ? "buyer " : "supplier ") + action);
@@ -205,7 +244,9 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
       rec("Offline failure preserves draft", (await field(page, "amount").inputValue()) === amount);
       await page.context().setOffline(false);
     }
-    const bid = await clickFor(page, post, "/" + id + "/offers");
+    const bid = offline
+      ? await loseReply(page, "Retry same bid", "Retry same bid", "offers")
+      : await clickFor(page, post, "/" + id + "/offers");
     await note(page, "Bid " + bid.version + " recorded").waitFor();
     rec(
       "Stable bid revision and exact decimal",
@@ -239,7 +280,21 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
     "Supplier cannot list competing prices",
     (await req(supplier, services + "/comparison/" + a.id)).status === 404,
   );
+  const older = await open(team.owner, 390, 844);
+  await older.goto(desk + "?sent=" + b1.id);
+  await button(older, "Messages and bids").click();
+  await older.getByRole("combobox", { name: "Action", exact: true }).selectOption("dispute");
+  await field(older, "message").fill("Question about the first price");
+  await txt(older, "Bid 1 · USD 12.750001").waitFor();
   const low = await place(other, b1.id, { previous: bidB, amount: "1", quantity: "1" });
+  await clickFor(older, "Send dispute", "/" + b1.id + "/actions", 409);
+  await older.locator(".desk-problem:visible").first().waitFor();
+  rec(
+    "Stale dispute cannot affect the new price",
+    (await req(older, services + "/invitations/" + b1.id)).data.invitation.status === "quoted",
+  );
+  await view(older, "earlier-bid", true);
+  await older.close();
   const mismatched = await compare();
   rec(
     "Wrong lot stays out of ranking",
@@ -311,8 +366,35 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
   await supplier.locator(".desk-problem").waitFor();
   await view(supplier, "closed-on-refresh");
   rec("No bid form after refresh", !(await button(supplier, "Submit bid").count()));
+  for (const [account, kind] of [
+    [team.owner, "sent"],
+    [team.another, "received"],
+  ]) {
+    const tab = await open(account, 390, 844);
+    await tab.clock.install();
+    await tab.goto(desk + "?" + kind + "=" + b1.id);
+    await button(tab, "Messages and bids").click();
+    await tab.getByRole("combobox", { name: "Action", exact: true }).waitFor();
+    await tab.clock.fastForward(4 * 86400000);
+    await tab
+      .getByText(/Expiry reached on this device/)
+      .first()
+      .waitFor();
+    rec(
+      "Open " + kind + " tab blocks actions at the displayed end time",
+      !(await button(tab, "Send question").count()) &&
+        !(await button(tab, "Correct bid").count()) &&
+        !(await link(tab, "Record this bid").count()),
+    );
+    await noClip(tab, 390);
+    await view(tab, "expired-" + kind, true);
+    await tab.close();
+  }
   await message(other, b1.id, "withdraw", "No capacity for this lot.");
-  rec("Withdrawn request removed from inbox", (await req(other, services + "/inbox")).data.invitations.length === 0);
+  rec(
+    "Withdrawn request removed from inbox",
+    (await req(other, services + "/inbox")).data.invitations.length === 0,
+  );
   await p.goto(desk + "?tab=contacts");
   await heading(p, "Current approvals · 2").waitFor();
   const person = p.locator(".desk-list li").filter({ hasText: "Workshop A" });

@@ -66,20 +66,28 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
   const { retry, revalidate } = data;
   const item = data.data;
   const current = item?.invitation;
-  const expires = buyer ? null : current?.expires_at;
-  // Verify access when returning to a stored tab, and remove an expired recipient copy.
+  const expires = current?.expires_at;
+  const [ended, end] = useState<string>();
+  const onDevice = !!expires && ended === expires;
   useEffect(() => {
     if (!expires || closed) return;
-    const refresh = () => {
-      if (document.visibilityState === "visible") revalidate();
+    let timer: number;
+    const deadline = Date.parse(expires);
+    const schedule = () => {
+      const remaining = deadline - Date.now();
+      if (!Number.isFinite(remaining) || remaining <= 0) {
+        end(expires);
+        return;
+      }
+      timer = window.setTimeout(schedule, Math.min(remaining + 50, 2_147_483_647));
     };
-    const timer = window.setTimeout(
-      retry,
-      Math.max(1000, Math.min(Date.parse(expires) - Date.now() + 100, 2_147_483_647)),
-    );
+    const refresh = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) revalidate();
+    };
     const restore = (e: PageTransitionEvent) => {
       if (e.persisted) retry();
     };
+    schedule();
     window.addEventListener("pageshow", restore);
     document.addEventListener("visibilitychange", refresh);
     return () => {
@@ -89,6 +97,18 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
     };
   }, [expires, closed, retry, revalidate]);
   const back = <Back href={buyer ? sentTab : R.sourcing} label={buyer ? "Sent requests" : "My inbox"} />;
+  const endedNotice = (
+    <p className="desk-warning" role="status">
+      Expiry reached on this device. Ask the buyer for a new invitation.
+    </p>
+  );
+  if (onDevice && !buyer)
+    return (
+      <div className="desk-reading">
+        {back}
+        {endedNotice}
+      </div>
+    );
   if (closed)
     return (
       <div className="desk-reading">
@@ -114,7 +134,8 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
     }
   }
   const last = item.offers.at(-1);
-  const reply = canRespond(current);
+  const reply = !onDevice && canRespond(current);
+  const superseded = current.status === "superseded";
   const rights = current.permissions;
   const download = rights.includes("zip") || rights.includes("cad");
   return (
@@ -125,7 +146,7 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
         subtitle={current.title + " · " + current.watermark}
         actions={
           <>
-            <Badge status={current.status} />
+            <Badge status={onDevice ? "expired" : current.status} />
             <button type="button" className="btn sm" onClick={retry}>
               Refresh request
             </button>
@@ -137,20 +158,30 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
           {notice}
         </p>
       )}
+      {onDevice && (
+        <p className="desk-warning" role="status">
+          Expiry reached on this device. Review a replacement to grant fresh access.
+        </p>
+      )}
+      {superseded && (
+        <p className="desk-note">A newer request replaced this one. Open Sent requests for the current copy.</p>
+      )}
       {buyer && current.usage_id && (
         <div className="desk-actions">
           <Link className="btn" href={sourceUsage(current.usage_id)}>
             Compare bids
           </Link>
-          {current.status === "quoted" && (
+          {!onDevice && current.status === "quoted" && (
             <Link className="btn" href={entryUrl(current.usage_id, current.id)}>
               Record this bid
             </Link>
           )}
-          <Link className="btn" href={sourceUsage(current.usage_id, current.id)}>
-            Review replacement
-          </Link>
-          {current.status !== "revoked" && (
+          {!superseded && (
+            <Link className="btn" href={sourceUsage(current.usage_id, current.id)}>
+              Review replacement
+            </Link>
+          )}
+          {!superseded && current.status !== "revoked" && (
             <ConfirmRevoke path={path} kind="request" done={() => done("Request revoked.")} />
           )}
         </div>
@@ -228,6 +259,12 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
                     <b>{titleCase(a.action)}</b>
                     <small>{stamp(a.submitted_at)}</small>
                   </div>
+                  {a.expected_offer_id && (
+                    <small>
+                      Bid{" "}
+                      {item.offers.find((o) => o.id === a.expected_offer_id)?.version ?? "reference unavailable"}
+                    </small>
+                  )}
                   <p dir="auto" style={{ whiteSpace: "pre-wrap" }}>
                     {a.message}
                   </p>
@@ -238,7 +275,7 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
             <p>No messages yet.</p>
           )}
           {reply ? (
-            <Message buyer={buyer} request={current} quoted={!!last} done={done} />
+            <Message buyer={buyer} request={current} last={last} done={done} />
           ) : (
             <p className="desk-note">Replies are closed.</p>
           )}

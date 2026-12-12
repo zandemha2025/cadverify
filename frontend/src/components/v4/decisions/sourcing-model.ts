@@ -98,7 +98,13 @@ export type RequestDetail = {
   invitation: Invitation;
   parts: Line[];
   offers: Offer[];
-  actions: Array<{ id: string; message: string; action: string; submitted_at: string }>;
+  actions: Array<{
+    id: string;
+    message: string;
+    action: string;
+    submitted_at: string;
+    expected_offer_id?: string;
+  }>;
 };
 export type Transfer = {
   id: string;

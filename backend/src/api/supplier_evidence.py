@@ -189,7 +189,7 @@ async def supplier_action(db: DB, invitation_id: str, body: inbox.Action,
     user: AuthedUser = Depends(require_api_key),
 ):
     uid = signed_in(user)
-    row, _ = await inbox.authorize(db, uid, invitation_id, "reply")
+    row, _ = await inbox.authorize(db, uid, invitation_id, "reply", retry=body)
     return await inbox.respond(db, uid, row, body)
 
 
