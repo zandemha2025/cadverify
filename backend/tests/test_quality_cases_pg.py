@@ -26,7 +26,8 @@ BASE = "/api/v1/quality/cases"
 
 
 @pytest_asyncio.fixture
-async def lots(plant):
+async def lots(plant, monkeypatch):
+    staging.enable_import_lab(monkeypatch)
     _, users, clients, mesh, _ = plant
     app = FastAPI()
     app.state.limiter = limiter

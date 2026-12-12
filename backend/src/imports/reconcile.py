@@ -425,7 +425,12 @@ def _sourcing(rows, as_of):
                 "site": row["supplier_site_id"],
                 "parent": row["supplier_parent"],
                 "active": current,
+                "quantity": row["quantity"],
+                "unit": row["unit"],
                 "currency": row["currency"],
+                "unit_price": row["unit_price"],
+                "lot_charge": row["lot_charge"],
+                "tooling": row["tooling"],
                 "total": str(total),
             }
         )

@@ -73,6 +73,19 @@ def test_dates_are_offsets_and_half_open_at_the_export_instant():
     assert dry("quality", quality)[1]["summary"]["held_lots"] == ["H-01", "H-02"]
 
 
+def test_offer_breakdown_explains_totals_separately_from_file_control_amounts():
+    a, b = unpack("sourcing")
+    a.update(tooling="16.25")
+    report = dry("sourcing", [a, b])[1]
+    assert report["totals_by_currency_unit"] == [
+        {"kind": "quote", "currency": "USD", "unit": "EA", "quantity": "20", "amount": "152.50"}
+    ]
+    offer = report["summary"]["offers"][0]
+    assert offer["quantity"] == "10" and offer["unit"] == "EA"
+    assert offer["unit_price"] == "7.25" and offer["lot_charge"] == "25" and offer["tooling"] == "16.25"
+    assert offer["currency"] == "USD" and offer["total"] == "113.75"
+
+
 def test_sourcing_never_ranks_a_duplicate_supplier_or_different_pack():
     a, b = unpack("sourcing")
     for replacement in ({"supplier_site_id": a["supplier_site_id"]}, {"pack_size": "10"}):

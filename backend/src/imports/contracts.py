@@ -36,6 +36,7 @@ class Input(BaseModel):
 
 class Preview(Input):
     source: Source
+    training: bool = False
     schema_version: Literal[1]
     as_of: Name
     cursor: Name

@@ -90,6 +90,14 @@ export function RowReview({ data }: { data: Snapshot }) {
   );
 }
 
+// PostgreSQL returns JSON object keys by storage order. Group the terms a buyer compares.
+const offerFields = [
+  "key", "site", "parent",
+  "quantity", "unit", "active",
+  "unit_price", "lot_charge", "tooling",
+  "total", "currency",
+];
+
 function SourceFindings({ data }: { data: Snapshot }) {
   const [count, expand] = useState(8);
   const { summary } = data;
@@ -100,10 +108,16 @@ function SourceFindings({ data }: { data: Snapshot }) {
     <>
       {data.source === "sourcing" && (
         <p>
+          {data.training ? (
+            <strong>Practice quotes only. These prices are fictional. </strong>
+          ) : (
+            <strong>Imported prices. ScaleCAD has not verified the supplier or the quote. </strong>
+          )}
           {summary.comparable_terms
             ? "The active quotes share a comparable basis."
             : "Check recipient sites, active dates, quantities, finish and delivery terms before comparing prices."}{" "}
-          This import cannot award an order.
+          Each offer total includes quantity times unit price, lot charges and tooling. This import cannot award
+          an order.
         </p>
       )}
       {data.source === "quality" && (
@@ -118,6 +132,9 @@ function SourceFindings({ data }: { data: Snapshot }) {
       <ul className="desk-list">
         {entries.slice(0, count).map((entry, index) => {
           const { lot, reason, site_id, source_key, usage_id, usage_version, free_epoch_min, ...details } = entry;
+          const facts = data.source === "sourcing"
+            ? offerFields.map((key) => [key, details[key]])
+            : Object.entries(details);
           return (
             <li key={index}>
               {data.source === "quality" && (
@@ -135,7 +152,7 @@ function SourceFindings({ data }: { data: Snapshot }) {
                   )}
                 </>
               )}
-              <Facts values={Object.fromEntries(Object.entries(details).filter(([, v]) => v != null))} />
+              <Facts values={Object.fromEntries(facts.filter(([, value]) => value != null))} />
               {free_epoch_min && <SourceData label="Available windows in UTC minutes" value={free_epoch_min} />}
             </li>
           );
@@ -158,6 +175,12 @@ function Reconciliation({ data: d }: { data: Snapshot }) {
         <h2>Reconciliation</h2>
         <Badge status={batchState(d)} />
       </div>
+      {d.training && (
+        <p className="desk-warning">
+          <strong>Fictional sample.</strong> These records demonstrate the workflow. Keep them out of purchasing,
+          costing and release decisions.
+        </p>
+      )}
       <p>
         Exported <bdi dir="ltr">{stamp(d.as_of)}</bdi> · {d.complete ? "Complete export" : "Partial export"} · Valid
         for {settings.freshness_hours} hours
@@ -195,7 +218,17 @@ function Reconciliation({ data: d }: { data: Snapshot }) {
       )}
       {d.totals_by_currency_unit.length > 0 && (
         <>
-          <h3>Totals in source units</h3>
+          {d.source === "sourcing" ? (
+            <>
+              <h3>Quote file control totals</h3>
+              <p>
+                These totals combine quantities and line prices across alternative offers. They exclude lot charges
+                and tooling. Compare individual offers below.
+              </p>
+            </>
+          ) : (
+            <h3>Totals in source units</h3>
+          )}
           <ul className="desk-stack">
             {d.totals_by_currency_unit.map(({ kind, currency, quantity, unit, amount }) => (
               <li key={[kind, currency, unit].join(":")} className="desk-spread">
@@ -273,6 +306,12 @@ function Publication({ data, actor, done }: { data: Snapshot; actor: number; don
       </p>
     );
   const name = restore ? "Restore previous snapshot" : "Publish snapshot";
+  if (op.error?.status === 409)
+    return (
+      <p className="desk-warning" role="alert">
+        {op.error.message} Select Refresh snapshot and check the active version before trying again.
+      </p>
+    );
   if (resultUnknown(op.error?.status))
     return (
       <p className="desk-warning" role="alert">
@@ -286,9 +325,11 @@ function Publication({ data, actor, done }: { data: Snapshot; actor: number; don
       <p>
         {restore
           ? "Restore the preceding snapshot and keep the full import history."
-          : "Publishing makes this the current " +
-            labels[data.source] +
-            " snapshot in this organization. Linked decisions will use its data."}{" "}
+          : data.training
+            ? "Publish this practice snapshot in the local sandbox. Linked exercises will use fictional records."
+            : "Publishing makes this the current " +
+              labels[data.source] +
+              " snapshot in this organization. Linked decisions will use its data."}{" "}
         No change goes to {data.source === "sap" ? "SAP" : "the source system"}.
       </p>
       {data.publishable && data.independent_quality_review && (

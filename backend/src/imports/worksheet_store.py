@@ -140,12 +140,14 @@ def _prepare(body, previous_sha):
 async def save(session, ctx, body: Check):
     await service.member(session, ctx, write=True)
     parent_sha = None
+    correcting_ordinary = False
     if body.previous:
         await lock_key(session, "worksheet-correction", ctx.org_id, body.previous)
         parent, _ = await _report(session, ctx, body.previous)
         if parent.report["worksheet"]["policy"]["kind"] != body.kind:
             raise HTTPException(409, "A correction must use the original worksheet type.")
-        if parent.report["worksheet"]["policy"]["sample"]:
+        correcting_ordinary = not parent.report["worksheet"]["policy"]["sample"]
+        if not correcting_ordinary:
             body = body.model_copy(update={"sample": True})
         parent_sha = parent.settings["evidence_sha256"]
     as_of, signature, rows, report = await run_in_threadpool(_prepare, body, parent_sha)
@@ -155,6 +157,10 @@ async def save(session, ctx, body: Check):
     if replay:
         await _report(session, ctx, replay.id)
         return {"id": replay.id}
+    if correcting_ordinary and report["worksheet"]["policy"]["sample"]:
+        raise HTTPException(
+            409, "Start a separate worksheet for practice. A sample cannot replace an ordinary worksheet."
+        )
     if body.previous and await _next(session, ctx.org_id, body.previous):
         raise HTTPException(409, "Another correction exists. Open the latest worksheet from import history.")
 

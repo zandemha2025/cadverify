@@ -23,6 +23,7 @@ from src.db.models import Membership, User
 from src.db.quality import QualityEvent
 from src.db.usages import PartUsage, UsageGrant
 from src.imports.contracts import effective
+from src.imports.practice import is_example, local_signing_key
 from src.imports.quality import quality_holds
 from src.imports.reconcile import row_digest
 from src.planning.common import digest
@@ -219,17 +220,24 @@ async def _evidence(session, org, events, *, lock=False):
     if not events:
         return {}, {}
     h, p, e, r = SourceHead, Publication, SourceEvent, ImportRow
+    # An unchanged inspection can refer to an event from an earlier source file.
+    original = aliased(ImportBatch)
     uid, lot = r.normalized["usage_id"].astext, r.normalized["lot"].astext
     ranked = (
         select(
             r.normalized,
             r.digest,
             ImportBatch.as_of,
+            ImportBatch.cursor,
+            ImportBatch.settings["training"].as_boolean().label("training"),
+            original.cursor.label("event_cursor"),
+            original.settings["training"].as_boolean().label("event_training"),
             ImportBatch.settings["freshness_hours"].as_integer().label("hours"),
             ImportBatch.settings["quality_reviews"][uid].label("approval"),
             func.row_number().over(partition_by=(uid, lot), order_by=r.digest).label("number"),
         )
         .join_from(r, e, and_(r.org_id == e.org_id, r.batch_id == e.batch_id, r.row_no == e.row_no))
+        .join_from(r, original, and_(r.org_id == original.org_id, r.batch_id == original.id))
         .join_from(
             e,
             p,
@@ -265,6 +273,11 @@ async def _evidence(session, org, events, *, lock=False):
 
 
 def _inspection(items, grants, usage, scope):
+    training = any(
+        is_example(item.cursor, item.training) or is_example(item.event_cursor, item.event_training)
+        for item in items
+    )
+    allowed = not training or local_signing_key() is not None
     review = items[0].approval if items else None
     live = not review or review["grants"] == _authorization(
         grants, usage["id"], review["reviewer"], administrator=True
@@ -277,7 +290,8 @@ def _inspection(items, grants, usage, scope):
     for item in items:
         row = item.normalized
         current = (
-            item.digest == row_digest(row)
+            allowed
+            and item.digest == row_digest(row)
             and item.as_of >= instant - timedelta(hours=item.hours)
             and int(row["usage_version"]) == usage["version"]
             and row["site_id"] == scope["site"]
@@ -308,6 +322,7 @@ def _inspection(items, grants, usage, scope):
             }
         )
     return {
+        **({"training": True} if training else {}),
         "inspections": evidence[:100],
         "held": held or len(evidence) > 100,
         "truncated": len(evidence) > 100,
@@ -362,7 +377,9 @@ def _describe(ctx, event, usage, evidence):
         errors.append(
             "Requirements changed or the usage is no longer active. Open a case on the current revision."
         )
-    if live["held"]:
+    if live.get("training") and not local_signing_key():
+        errors.append("A practice inspection cannot support a quality decision outside the local sandbox.")
+    elif live["held"]:
         errors.append(
             "An imported inspection has a hold, changed scope, expired evidence or incomplete coverage."
         )

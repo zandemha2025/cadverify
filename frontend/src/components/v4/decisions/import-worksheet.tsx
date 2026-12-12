@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Field, Problem, Save } from "./components";
 import { useOperation } from "./data";
-import { readContents } from "./import-model";
+import { practiceContent, readContents } from "./import-model";
 import {
   pairs,
   stock,
@@ -37,6 +37,7 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
   const [error, warn] = useState("");
   const [file, setFile] = useState("");
   const [sample, practice] = useState(basis?.sample ?? false);
+  const mixed = !!basis && !basis.sample && sample;
   const [columns, inspect] = useState<Columns | null>(null);
   const [mapping, map] = useState<Record<string, string>>({});
   const [site, location] = useState(basis?.single_site ?? "");
@@ -56,7 +57,7 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
   }
   function replaceText(text: string, filename = "") {
     revise();
-    if (text.includes("ScaleCAD practice only")) practice(true);
+    if (practiceContent(text)) practice(true);
     setContent(text);
     setFile(filename);
     mark(!!text);
@@ -141,7 +142,7 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
       className="desk-stack"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!busy && content) {
+        if (!busy && content && !mixed) {
           if (columns) submit();
           else load();
         }
@@ -192,9 +193,11 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
         {sample && (
           <p className="desk-note">
             Fictional sample.{" "}
-            {basis
-              ? "Corrections to this sample remain fictional."
-              : "Clear the worksheet before starting a separate check with your own data."}
+            {mixed
+              ? "A sample cannot replace your worksheet. Clear the worksheet to enter your own correction."
+              : basis
+                ? "Corrections to this sample remain fictional."
+                : "Clear the worksheet before starting a separate check with your own data."}
           </p>
         )}
         {!content && (basis || !sample) && (
@@ -375,7 +378,11 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
       )}
       <Problem error={op.error} />
       <div className="desk-actions">
-        <Save busy={busy} disabled={!content} label={columns ? "Save worksheet check" : "Check columns"} />
+        <Save
+          busy={busy}
+          disabled={!content || mixed}
+          label={columns ? "Save worksheet check" : "Check columns"}
+        />
         <button disabled={busy} type="button" className="btn" onClick={cancel}>
           {content ? "Discard worksheet" : "Back to history"}
         </button>

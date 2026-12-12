@@ -159,7 +159,8 @@ function Imports({ actor }: { actor: number }) {
               {list.data.imports.length === 0 ? (
                 <Empty title="No imports yet">
                   <p>
-                    Start with a CSV or JSON file. Use a training organization for the fictional examples.
+                    Choose New import, then Load example to review fictional records. You can start without a
+                    vendor login or supplier prices.
                   </p>
                 </Empty>
               ) : (
@@ -181,6 +182,7 @@ function Imports({ actor }: { actor: number }) {
                         />
                       </div>
                       <p>
+                        {item.training && <strong>Fictional sample · </strong>}
                         {item.source === "worksheet" ? "Data as of " : "Exported "}
                         <bdi dir="ltr">
                           {item.source === "worksheet" ? item.as_of.slice(0, 10) : stamp(item.as_of)}
@@ -253,6 +255,7 @@ function Imports({ actor }: { actor: number }) {
             mark(Boolean(next.content || next.cursor || next.as_of));
           }}
           review={(batch) => {
+            if (batch.training && !draft.training) edit({ ...draft, training: true });
             mark(false);
             move(0);
             link(batch.id);

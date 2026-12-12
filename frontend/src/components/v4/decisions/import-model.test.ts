@@ -24,6 +24,7 @@ test("export controls keep IDs, original offsets and decimal strings without UI-
   });
   assert.deepEqual(body, {
     ...sample,
+    training: true,
     quantity_totals: { "stock/EA": "0", "order/EA": "50" },
     currency_totals: { SAR: "000.10", USD: "16.00" },
     mapping: { SKU: "part_id" },
@@ -32,6 +33,14 @@ test("export controls keep IDs, original offsets and decimal strings without UI-
     catalog_revision: null,
   });
   assert.equal(blank().complete, false);
+});
+test("a practice edit stays fictional and a cleared ordinary draft omits the practice flag", () => {
+  const draft = practice(sample);
+  const corrected = { ...draft, cursor: "corrected", content: "part_id\n000018" };
+  assert.equal(preview(corrected).training, true);
+  const normal = { ...corrected, training: false };
+  assert.ok(!("training" in preview(normal)));
+  assert.equal(preview({ ...normal, content: "part_id,ScaleCAD practice only\n000012,Yes" }).training, true);
 });
 test("ambiguous controls and local timestamps are never sent", () => {
   const draft = practice(sample);

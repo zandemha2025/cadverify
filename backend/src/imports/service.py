@@ -17,6 +17,7 @@ from src.services.usage_access import lock_key, now, permitted, principal, requi
 
 from .contracts import Preview, effective, timestamp
 from .lineage import lineage, preview_digest, staged_digest
+from .practice import MARKER, fictional, is_example, local_signing_key, restriction
 from .quality import (
     authorization,
     identity,
@@ -46,7 +47,7 @@ async def audit(session, ctx, batch, action, **extra):
         "imports." + action,
         "import",
         batch.id,
-        {"source": batch.source, "digest": batch.digest, **extra},
+        {"source": batch.source, "digest": batch.digest, "training": fictional(batch), **extra},
         org_id=ctx.org_id,
     )
 
@@ -111,13 +112,30 @@ def freshness(batch):
     return batch.as_of >= now() - timedelta(hours=batch.settings["freshness_hours"])
 
 
-def describe(batch, latest, current=True, *, short=False):
+async def active_origins(session, org):
+    # One row per active source. Worksheets and unpublished drafts do not commit a workspace.
+    statement = (
+        select(ImportBatch.cursor, ImportBatch.settings["training"].as_boolean())
+        .join_from(
+            ImportBatch,
+            SourceHead,
+            and_(ImportBatch.org_id == SourceHead.org_id, ImportBatch.id == SourceHead.batch_id),
+        )
+        .where(ImportBatch.org_id == org)
+    )
+    return frozenset(is_example(cursor, training) for cursor, training in await session.execute(statement))
+
+
+def describe(batch, latest, current=True, *, short=False, origins=frozenset()):
     active = bool(latest and latest.batch_id == batch.id)
     report = batch.report
+    training = fictional(batch)
+    blocked = None if batch.source == "worksheet" else restriction(training, origins)
     fresh = batch.source != "worksheet" and freshness(batch) and current
     gate = (
         batch.status == "ready"
         and report["publishable"]
+        and not blocked
         and fresh
         and batch.parent_id == (latest.batch_id if latest else None)
     )
@@ -131,7 +149,8 @@ def describe(batch, latest, current=True, *, short=False):
         "created_at": batch.created_at,
         "cursor": batch.cursor,
         "complete": batch.complete,
-        "status": batch.status,
+        "status": "blocked" if blocked and (batch.status == "ready" or active) else batch.status,
+        "training": training,
         "published_at": batch.published_at,
         "snapshot_hash": batch.snapshot_hash,
         "last_complete": latest.as_of if latest else None,
@@ -140,7 +159,7 @@ def describe(batch, latest, current=True, *, short=False):
         "publishable": gate,
         "external_writes": 0,
         "counts": report["counts"],
-        "issues": report["issues"],
+        "issues": [*report["issues"], blocked] if blocked else report["issues"],
         "totals_by_currency_unit": report["totals_by_currency_unit"],
         **({} if short else {"rejects": report["rejects"], "summary": report["summary"]}),
     }
@@ -193,14 +212,18 @@ async def preview(session, ctx, body: Preview):
     if as_of > now() + timedelta(minutes=5):
         raise HTTPException(422, "Snapshot is dated in the future")
     file_hash = hashlib.sha256(body.content.encode()).hexdigest()
-    metadata = body.model_dump(exclude={"content"})
+    metadata = body.model_dump(exclude={"content", "training"})
+    # Omit the new field for ordinary exports so existing customer retries keep their digest.
+    if is_example(body.cursor, body.training) or MARKER in body.content:
+        metadata["training"] = True
     signature = digest([ctx.org_id, ctx.user_id, metadata, file_hash])
     await lock_key(session, "import-preview", ctx.org_id, signature)
     replay = await session.scalar(select(ImportBatch).filter_by(org_id=ctx.org_id, digest=signature))
     latest = await head(session, ctx.org_id, body.source)
+    origins = await active_origins(session, ctx.org_id)
     if replay:
         current = await _access(session, ctx, replay.settings["references"])
-        return describe(replay, latest, current)
+        return describe(replay, latest, current, origins=origins)
     prior = None
     if latest:
         prior = await session.get(ImportBatch, (ctx.org_id, latest.batch_id))
@@ -284,7 +307,7 @@ async def preview(session, ctx, body: Preview):
         session, ImportRow, [{"org_id": ctx.org_id, "batch_id": batch.id, **row} for row in records]
     )
     await audit(session, ctx, batch, "preview", counts=report["counts"])
-    return describe(batch, latest)
+    return describe(batch, latest, origins=origins)
 
 
 async def publish(session, ctx, bid, signature):
@@ -292,6 +315,10 @@ async def publish(session, ctx, bid, signature):
     latest = await head(session, ctx.org_id, batch.source)
     if batch.digest != signature:
         raise HTTPException(409, "File digest changed")
+    # A different source can publish between preview and confirmation. Serialize that first choice.
+    await lock_key(session, "import-origin", ctx.org_id)
+    if blocked := restriction(fictional(batch), await active_origins(session, ctx.org_id)):
+        raise HTTPException(409, blocked)
     if batch.status == "published" and latest and latest.batch_id == batch.id:
         return {**describe(batch, latest), "applied": 0, "unchanged": batch.row_count}
     if not describe(batch, latest)["publishable"]:
@@ -379,7 +406,9 @@ def _point(latest, batch):
 
 
 def _can_restore(batch, parent):
-    if not parent or not freshness(parent):
+    if not parent or not freshness(parent) or fictional(batch) != fictional(parent):
+        return False
+    if fictional(parent) and not local_signing_key():
         return False
     if batch.source == "quality":
 
@@ -414,7 +443,12 @@ async def restore(session, ctx, bid, body):
 
 async def detail(session, ctx, bid):
     batch, current = await load_batch(session, ctx, bid)
-    data = describe(batch, await head(session, ctx.org_id, batch.source), current)
+    data = describe(
+        batch,
+        await head(session, ctx.org_id, batch.source),
+        current,
+        origins=await active_origins(session, ctx.org_id),
+    )
     # The row view is permission-checked separately. Do not include raw source bytes here.
     settings = {
         key: batch.settings[key]
@@ -484,12 +518,13 @@ async def batches(session, ctx, offset, limit):
         .order_by(ImportBatch.created_at.desc(), ImportBatch.id)
     )
     visible = []
+    origins = await active_origins(session, ctx.org_id)
     result = (await session.scalars(query.offset(offset).limit(limit + 1))).all()
     for batch in result[:limit]:
         refs = batch.settings["references"]
         if set(refs) <= grants.keys():
             current = await _access(session, ctx, refs)
-            visible.append(describe(batch, latest.get(batch.source), current, short=True))
+            visible.append(describe(batch, latest.get(batch.source), current, short=True, origins=origins))
     return {"imports": visible, "more": len(result) > limit}
 
 
@@ -515,14 +550,17 @@ async def planning_sources(session, ctx, usage_id, version):
             if "lineage" in record.settings:
                 continue
             linked = {"linked_rows": 0, "dependency_rows": 0, "snapshot_hash": record.snapshot_hash}
+        training = fictional(record)
         current = (
-            bool(linked["linked_rows"])
+            (not training or local_signing_key() is not None)
+            and bool(linked["linked_rows"])
             and ref["usage_version"] == version
             and freshness(record)
             and effective(linked, instant)
         )
         item = {
             "source": record.source,
+            **({"training": True} if training else {}),
             "mapping_version": record.mapping_version,
             "schema_version": record.schema_version,
             "current": current,

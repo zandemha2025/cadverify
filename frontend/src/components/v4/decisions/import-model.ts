@@ -46,6 +46,7 @@ type Settings = {
 };
 export type Batch = {
   id: string;
+  training: boolean;
   source: Source;
   as_of: string;
   cursor: string;
@@ -175,6 +176,11 @@ function entries(list: string, section: string) {
   }
   return Object.fromEntries(result);
 }
+
+export function practiceContent(content: string) {
+  return content.includes("ScaleCAD practice only");
+}
+
 export function preview(draft: Draft) {
   const { source, schema_version, as_of, cursor, complete, format, content } = draft;
   if (!/T.*(Z|[+-]\d\d:\d\d)$/.test(as_of) || !Number.isFinite(Date.parse(as_of)))
@@ -187,6 +193,7 @@ export function preview(draft: Draft) {
   return {
     source,
     schema_version,
+    ...(draft.training || practiceContent(content) ? { training: true } : {}),
     as_of,
     cursor,
     complete,

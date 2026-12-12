@@ -5,6 +5,8 @@ import io
 import json
 from datetime import UTC, datetime, timedelta
 
+from .practice import MARKER
+
 
 def sample(source):
     today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -24,6 +26,7 @@ def sample(source):
                 "site_id": site,
                 "part_id": part,
                 **fields,
+                MARKER: "Yes",
             }
         )
 
@@ -128,6 +131,7 @@ def sample(source):
         fmt = "json"
     return {
         "source": source,
+        "training": True,
         "schema_version": 1,
         "as_of": today.isoformat(),
         "cursor": "local-" + today.date().isoformat(),

@@ -7,6 +7,7 @@ import {
   blank,
   labels,
   practice,
+  practiceContent,
   preview,
   readContents,
   type Batch,
@@ -46,11 +47,11 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
         content,
         fileName: file.name,
         format: /\.json$/i.test(file.name) ? "json" : /\.csv$/i.test(file.name) ? "csv" : d.format,
-        training: false,
+        training: d.training || practiceContent(content),
       });
     } catch (error) {
       // Never submit the previously selected file after a failed replacement.
-      update({ content: "", fileName: "", training: false });
+      update({ content: "", fileName: "" });
       warn(error instanceof Error ? error.message : "Unable to read the selected file.");
     } finally {
       if (picker.current) picker.current.value = "";
@@ -143,7 +144,8 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
         </div>
         {d.training && (
           <p className="desk-warning">
-            This example uses fictional records. Use a training organization to keep them separate from your data.
+            This example uses fictional records. Edits and replacement files stay fictional. Select Clear fields
+            before starting with your own records.
           </p>
         )}
         <Field label="Choose file" hint="One UTF-8 file up to 8 MB. You can also paste its contents below.">
@@ -176,7 +178,13 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
               spellCheck={false}
               dir="ltr"
               value={d.content}
-              onChange={(e) => update({ content: e.target.value, fileName: "" })}
+              onChange={(e) =>
+                update({
+                  content: e.target.value,
+                  fileName: "",
+                  training: d.training || practiceContent(e.target.value),
+                })
+              }
             />
           </Field>
         )}
@@ -285,8 +293,10 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
         </label>
       </fieldset>
       <p className="desk-note">
-        Preview saves the rows for review in this organization. Publication is a separate step. No change goes to the
-        source system.
+        {d.training
+          ? "Preview saves a practice record. Only a local training sandbox can publish fictional sources."
+          : "Preview saves the rows for review in this organization. Publication is a separate step."}{" "}
+        No change goes to the source system.
       </p>
       {issue && (
         <p className="desk-warning" role="alert">

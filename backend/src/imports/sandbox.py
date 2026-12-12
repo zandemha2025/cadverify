@@ -3,7 +3,6 @@
 import hashlib
 import hmac
 import json
-import os
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -13,19 +12,16 @@ from src.db.imports import SandboxChange, SandboxValue
 from src.planning.common import digest
 from src.services.usage_access import lock_key, now, principal
 
+from .practice import local_signing_key
 from .reconcile import row_digest
 from .service import _previous, audit, freshness, head, load_batch, missing
 
 
 def _key():
-    key = os.getenv("LOCAL_IMPORT_SIGNING_KEY", "")
-    if (
-        os.getenv("ENABLE_LOCAL_IMPORT_SANDBOX") != "1"
-        or os.getenv("APP_ENV") not in ("local", "test")
-        or len(key) < 32
-    ):
+    key = local_signing_key()
+    if key is None:
         raise HTTPException(403, "The local write-back simulation is disabled")
-    return key.encode()
+    return key
 
 
 def _sign(org, statement):

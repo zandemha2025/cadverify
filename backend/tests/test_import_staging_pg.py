@@ -36,8 +36,17 @@ pytestmark = [
 BASE = "/api/v1/imports"
 
 
+def enable_import_lab(monkeypatch):
+    # Only the disposable exchange may publish example source rows.
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("RELEASE", "test")
+    monkeypatch.setenv("ENABLE_LOCAL_IMPORT_SANDBOX", "1")
+    monkeypatch.setenv("LOCAL_IMPORT_SIGNING_KEY", os.urandom(32).hex())
+
+
 @pytest_asyncio.fixture
-async def exchange(plant):
+async def exchange(plant, monkeypatch):
+    enable_import_lab(monkeypatch)
     _, users, _, _, _ = plant
     app = FastAPI()
     app.state.limiter = limiter
@@ -283,6 +292,7 @@ async def test_signed_proposal_timeout_reconciliation_and_permission_loss(exchan
         "ticket": "DEMO-001",
         "command_id": "try-1",
     }
+    monkeypatch.delenv("ENABLE_LOCAL_IMPORT_SANDBOX")
     assert (await owner.post(url, json=payload)).status_code == 403
     assert (await owner.get(path(batch))).json()["simulation"] is None
     monkeypatch.setenv("APP_ENV", "test")

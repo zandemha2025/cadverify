@@ -14,6 +14,7 @@ from src.services.connector_adapters import (
 )
 
 from .contracts import Preview, effective, timestamp
+from .practice import MARKER
 
 COLUMNS = frozenset(
     [
@@ -184,6 +185,14 @@ def read_file(body: Preview):
     if not data:
         raise ValueError("No rows found")
     mapping = body.mapping or {key: key for key in headers}
+    if MARKER in headers:
+        # Never map the provenance field into a commercial or operational value.
+        if MARKER not in body.content or mapping.get(MARKER, MARKER) != MARKER:
+            raise ValueError("Keep the ScaleCAD practice only field unchanged")
+        if any(item.pop(MARKER, "Yes") != "Yes" for item in data):
+            raise ValueError("Keep the ScaleCAD practice only value on example rows")
+        mapping = {key: value for key, value in mapping.items() if key != MARKER}
+        headers.remove(MARKER)
     if (
         set(mapping) != headers
         or len(set(mapping.values())) != len(mapping)
