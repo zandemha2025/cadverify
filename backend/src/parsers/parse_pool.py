@@ -41,12 +41,15 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from contextlib import asynccontextmanager
 from concurrent.futures import ProcessPoolExecutor, TimeoutError as FuturesTimeout
 from concurrent.futures.process import BrokenProcessPool
 
 import trimesh
+
+from src.parsers import parse_trace
 
 logger = logging.getLogger("cadverify.parse_pool")
 
@@ -118,6 +121,14 @@ class _RungStarved(Exception):
         return "ScaleCAD is busy; this part ran out of time before its meshing finished. Try again."
 
 
+class ParseWorkerFailure(ValueError):
+    """An isolated native worker exited before it could return a mesh."""
+
+    def __init__(self, message: str = "The CAD reader worker stopped while processing this file. "
+                 "Try a different export or ask for a geometry review."):
+        super().__init__(message)
+
+
 class ParseBusy(ValueError):
     """The ladder ran out of wall time before a rung had used its CPU budget.
 
@@ -176,7 +187,7 @@ def _cpu_seconds(pid: int) -> float | None:
 
 def _new_report() -> str:
     os.makedirs(_REPORT_DIR, exist_ok=True)
-    return os.path.join(_REPORT_DIR, uuid.uuid4().hex)
+    return parse_trace.report_name(os.path.join(_REPORT_DIR, uuid.uuid4().hex))
 
 
 def _report_start(path: str) -> None:
@@ -339,7 +350,8 @@ def _rung_worker(data: bytes, suffix: str, idx: int, report: str | None = None) 
         _report_start(report)
     from src.parsers.step_mesher import mesh_single_rung_from_bytes
 
-    return mesh_single_rung_from_bytes(data, f"upload{suffix}", idx)
+    with parse_trace.worker(report):
+        return mesh_single_rung_from_bytes(data, f"upload{suffix}", idx)
 
 
 def _get_pool() -> ProcessPoolExecutor:
@@ -663,6 +675,33 @@ def _hard_kill(ex: ProcessPoolExecutor) -> None:
             pass
 
 
+async def _observed_rung(pool, cfut, report, idx, cap):
+    if not report.endswith(".trace"):
+        return await _await_rung(cfut, report, idx, cap)
+    started = time.monotonic()
+    outcome = "ok"
+    processes = tuple((getattr(pool, "_processes", None) or {}).values())
+    try:
+        return await _await_rung(cfut, report, idx, cap)
+    except BrokenProcessPool:
+        outcome = "native_exit"
+        raise
+    except _RungTimeout:
+        outcome = "cpu_cap"
+        raise
+    except _RungStarved as exc:
+        outcome = "busy" if exc.started else "queued"
+        raise
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
+    except Exception as exc:
+        outcome = type(exc).__name__
+        raise
+    finally:
+        parse_trace.record(report, idx, started, outcome, processes)
+
+
 async def _run_rung_killable(data: bytes, suffix: str, idx: int, cap: float, *, worker=None, extra=()):
     """Run ONE ladder rung in a dedicated single-worker spawn subprocess, bounded
     by ``cap`` seconds of its CPU (and the ladder's deadline). On either, HARD-KILL
@@ -679,7 +718,7 @@ async def _run_rung_killable(data: bytes, suffix: str, idx: int, cap: float, *, 
     try:
         cfut = ex.submit(worker or _rung_worker, data, suffix, idx, report, *extra)
         try:
-            return await _await_rung(cfut, report, idx, cap)
+            return await _observed_rung(ex, cfut, report, idx, cap)
         except (_RungTimeout, _RungStarved):
             _hard_kill(ex)
             raise
@@ -761,6 +800,7 @@ async def submit_async(data: bytes, suffix: str) -> trimesh.Trimesh:
 async def _ladder(data, suffix, sm, n, caps, loop):
     """The rungs in order (see submit_async)."""
     last_msg = ""
+    isolated_exits = 0
     best_open: trimesh.Trimesh | None = None
     for idx in range(n):
         try:
@@ -792,11 +832,14 @@ async def _ladder(data, suffix, sm, n, caps, loop):
             # Out of wall time before its CPU budget: the box is busy. Never
             # advance because of time (the next strategy meshes differently).
             logger.warning("step ladder stopped busy at rung %d (%s)", idx, exc)
+            if isolated_exits >= 2:
+                raise ParseWorkerFailure() from None
             raise ParseBusy(exc.plain()) from None
         except sm._EmptyMeshError as exc:
             last_msg = str(exc)
             continue
         except BrokenProcessPool:
+            isolated_exits += 1
             last_msg = f"rung {idx} worker crashed"
             logger.warning(
                 "isolated step ladder rung %d worker crashed; advancing", idx
@@ -835,7 +878,8 @@ async def _ladder(data, suffix, sm, n, caps, loop):
         )
         return best_open
 
-    # Every rung failed within budget -> the SPECIFIC, honest 400 (not a 504).
+    if isolated_exits:
+        raise ParseWorkerFailure()
     raise sm.ladder_failure_error(last_msg)
 
 
@@ -850,7 +894,7 @@ async def _rung0_via_pool(data: bytes, suffix: str, cap: float, loop, *, worker=
     report = _new_report()
     cfut = _submit_tracked(pool, worker or _rung_worker, data, suffix, 0, report, *extra)
     try:
-        return await _await_rung(cfut, report, 0, cap)
+        return await _observed_rung(pool, cfut, report, 0, cap)
     except _RungTimeout:
         # The grinding worker must die so it doesn't keep a CPU (or block exit)
         # while the recovery rungs run, but the other requests' parses on the
@@ -878,7 +922,10 @@ def submit_sync(data: bytes, suffix: str) -> trimesh.Trimesh:
     except BrokenProcessPool:
         logger.warning("parse pool broken (sync); hard-recycling + isolated retry")
         recycle_pool(kill=True)
-        return _run_tessellate_killable_sync(data, suffix, _budget_sec())
+        try:
+            return _run_tessellate_killable_sync(data, suffix, _budget_sec())
+        except BrokenProcessPool:
+            raise ParseWorkerFailure() from None
 
 
 # ── Assembly ingestion (multi-solid STEP/IGES) ──────────────────────────────
@@ -983,6 +1030,7 @@ async def _assembly_ladder(data, suffix, mesh_single_part, sm, caps, loop):
     run = {"worker": _assembly_rung_worker, "extra": (mesh_single_part,)}
     names = [rung[0] for rung in sm._MESH_RUNGS]
     last_msg = ""
+    isolated_exits = 0
     for idx, cap in enumerate(caps):
         try:
             if idx == 0:
@@ -1004,8 +1052,11 @@ async def _assembly_ladder(data, suffix, mesh_single_part, sm, caps, loop):
             continue
         except _RungStarved as exc:
             logger.warning("assembly ladder stopped busy at rung %d (%s)", idx, exc)
+            if isolated_exits >= 2:
+                raise ParseWorkerFailure() from None
             raise ParseBusy(exc.plain()) from None
         except BrokenProcessPool:
+            isolated_exits += 1
             last_msg = f"rung {idx} worker crashed"
             logger.warning("assembly ladder rung %d worker crashed; advancing", idx)
             continue
@@ -1016,6 +1067,8 @@ async def _assembly_ladder(data, suffix, mesh_single_part, sm, caps, loop):
         if idx > 0:
             logger.info("assembly mesher recovered on retry rung '%s' (parts=%d)", names[idx], model.part_count)
         return model
+    if isolated_exits:
+        raise ParseWorkerFailure()
     raise ValueError(
         f"Could not tessellate this assembly [{last_msg[:160]}] "
         f"(all {len(caps)} mesh strategies failed)."

@@ -31,6 +31,7 @@ from typing import Any
 import numpy as np
 import trimesh
 
+from src.parsers import parse_trace
 from src.parsers.sigpipe import ignore_sigpipe
 
 logger = logging.getLogger("cadverify.step_mesher")
@@ -637,6 +638,7 @@ def _tessellate_once(
         gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curvature_pts)
         gmsh.model.add("part")
         try:
+            parse_trace.stage("native_read")
             _import_cad_shapes(path)   # STEP/IGES/BREP via OCC
             gmsh.model.occ.synchronize()
         except Exception as exc:                # OCC reader rejected the file
@@ -655,11 +657,13 @@ def _tessellate_once(
         # None (and no change at all) unless the B-rep predicts a first pass
         # clearly over the analysis budget; see _PREDICT_OVER.
         flat = _flat_coarse_sizing(size_max, diag)
+        parse_trace.stage("tessellation")
         gmsh.model.mesh.generate(2)          # 2D surface mesh = triangulated shell
         fit = _fit_to_budget(size_max, flat)  # no-op unless over the analysis budget
         if fit is not None:
             logger.info("STEP mesh refit to the analysis budget: %s", fit)
 
+        parse_trace.stage("triangles")
         node_tags, node_coords, _ = gmsh.model.mesh.getNodes()
         if node_coords.size == 0:
             raise ValueError("STEP file produced no meshable geometry.")
@@ -686,6 +690,7 @@ def _tessellate_once(
                 cad.update(data)
         return verts, faces
     finally:
+        parse_trace.stage("finalization")
         gmsh.finalize()
 
 
@@ -753,6 +758,7 @@ def _run_rung(path: str, idx: int) -> trimesh.Trimesh:
         _LAST_CAD.clear()
     # process=True merges coincident vertices -> recovers watertightness on single
     # solids whose faces share edges.
+    parse_trace.stage("topology")
     mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=True)
     if len(mesh.vertices) == 0 or len(mesh.faces) == 0:
         raise _EmptyMeshError("STEP tessellation yielded an empty mesh.")
