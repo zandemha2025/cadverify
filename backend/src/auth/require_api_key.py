@@ -228,6 +228,8 @@ async def require_api_key(
                 org_id=None,
             )
             request.state.authed_user = user
+            request.state.tenant_boundary = (getattr(row, 'policy_org_id', None),
+                                              getattr(row, 'restricted', False), getattr(row, 'incident_hold', False))
             return user
         raise _401(
             "auth_missing",
@@ -305,6 +307,7 @@ async def require_api_key(
         scope=scope,
     )
     request.state.authed_user = user
+    request.state.tenant_boundary = (key_org_id, getattr(row, 'restricted', False), getattr(row, 'incident_hold', False))
     _touch_soon(row.id)
     method = (getattr(request, "method", None) or "GET").upper()
     if scope == SCOPE_READ and method not in READ_METHODS:

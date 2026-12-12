@@ -1074,7 +1074,11 @@ async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[s
     """One review query for either a single export or the whole caller-scoped page."""
     if not packages:
         return set()
+    from src.services.tenant_controls import external_blocked
+
     org = packages[0].org_id
+    if await external_blocked(session, org):
+        return set()
     lines = {p.ulid: _reviewed_lines(p) for p in packages if p.org_id == org}
     ids = {key for parts in lines.values() for key in parts}
     if not ids:

@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
 
-from src.api import tenant_controls, usages
+from src.api import imports, tenant_controls, usages
 from src.auth.dashboard_session import COOKIE_NAME, sign
 from src.auth.keys_api import CreateIn, create_key
 from src.auth.rate_limit import limiter
@@ -39,6 +39,7 @@ async def lab(plant, monkeypatch):
     app.state.limiter = limiter
     app.include_router(tenant_controls.router, prefix=ROOT)
     app.include_router(usages.router, prefix=API)
+    app.include_router(imports.router, prefix="/api/v1/imports")
     app.add_middleware(TenantIngress)
     clients = {role: AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
                                 cookies={COOKIE_NAME: sign(uid)}) for role, uid in users.items()}
@@ -212,7 +213,9 @@ async def test_late_hold_blocks_queued_file_deletion_then_releases_it(lab):
     assert (await deletion.process(deletion_id, force=True)).status == "done"
 
 
-async def test_mfa_required_and_scoped_recovery(lab):
+async def test_mfa_required_and_scoped_recovery(lab, monkeypatch):
+    import re
+    import time
     tenant, users, clients, _, _ = lab
     owner = clients["owner"]
     backup = users["engineering"]
@@ -224,16 +227,37 @@ async def test_mfa_required_and_scoped_recovery(lab):
     strict = profile(users, identity="oidc_mfa", recovery_admin_id=backup)
     assert (await owner.put(ROOT + "/profile", json=cmd(0, profile=strict))).status_code == 409
     owner.cookies.set(COOKIE_NAME, sign(users["owner"], proof="oidc_mfa"))
+    monkeypatch.setenv("SSO_ORG_ID", "different-tenant")
+    assert (await owner.put(ROOT + "/profile", json=cmd(0, profile=strict))).status_code == 409
+    monkeypatch.setenv("SSO_ORG_ID", tenant["org"])
     await put(owner, 0, strict)
+    assert (await owner.get(ROOT)).status_code == 200
+    monkeypatch.setenv("SSO_ORG_ID", "different-tenant")
+    assert (await owner.get(ROOT)).status_code == 403
+    monkeypatch.setenv("SSO_ORG_ID", tenant["org"])
     owner.cookies.set(COOKIE_NAME, sign(users["owner"]))
     assert (await owner.get(ROOT)).status_code == 403
     assert (await clients["other"].get(ROOT)).status_code == 200
     recovery = clients["engineering"]
     assert (await recovery.get(ROOT)).status_code == 403
+    page = ROOT + "/recovery?organization=" + tenant["org"]
+    assert (await recovery.get(page)).status_code == 403
+    owner.cookies.set(COOKIE_NAME, sign(users["owner"], proof="local_mfa"))
+    assert (await owner.get(page)).status_code == 403
+    recovery.cookies.set(COOKIE_NAME, sign(backup, int(time.time())-901, proof="local_mfa"))
+    assert (await recovery.get(page)).status_code == 403
     recovery.cookies.set(COOKIE_NAME, sign(backup, proof="local_mfa"))
-    assert (await recovery.get(API)).status_code == 403
-    assert (await recovery.get(ROOT)).status_code == 200
-    await put(recovery, 1, {**strict, "identity": "local"})
+    for path in (API, ROOT, ROOT+"/administration", ROOT+"/objects", ROOT+"/audit", ROOT+"/access"):
+        assert (await recovery.get(path)).status_code == 403
+    view = await recovery.get(page)
+    assert view.status_code == 200 and "no-store" in view.headers["cache-control"]
+    assert "processor" not in view.text and "standard sign-in" in view.text
+    form = {"confirm": "restore", "ticket": re.search(r'name="ticket" value="([a-f0-9]+)"', view.text)[1]}
+    assert (await recovery.post(page, data={**form, "ticket": "0"*64})).status_code == 403
+    assert (await recovery.post(page, data={**form, "confirm": ""})).status_code in (403, 422)
+    assert (await recovery.post(ROOT + "/recovery?organization=other", data=form)).status_code == 409
+    assert (await recovery.post(page, data=form)).status_code == 200
+    assert (await recovery.post(page, data=form)).status_code == 403
     assert (await owner.get(ROOT)).status_code == 200
 
 
@@ -346,3 +370,61 @@ async def test_admin_inventory_recovers_pending_delivery_and_scopes_staff_access
                               {"id": users["quality"]})
         await session.commit()
     assert (await clients["quality"].get(ROOT + "/access")).json()["items"] == []
+
+
+async def test_restricted_reads_and_json_are_closed_before_parsing(lab):
+    _, users, clients, mesh, _ = lab
+    owner = clients["owner"]
+    usage = await post(owner, API, body(mesh))
+    path = API + "/" + usage["id"]
+    assert (await owner.get(path + "/source?expected_version=1")).status_code == 200
+    await put(owner, 0, evidence(users))
+
+    async def untouched():
+        raise AssertionError("restricted payload was consumed")
+        yield b""
+
+    for suffix in ("imports/preview", "imports/X/restore", "supplier-evidence/imports/preview", "bom/onboard",
+                   "manifest/import", "checks/link", "actuals/import", "fusion/exports", "uploads", "future"):
+        response = await owner.post(f"/api/v1/{suffix}", content=untouched(), headers={"Content-Type": "application/json"})
+        assert response.status_code == 409, suffix
+    for url in (path + "/source?expected_version=1", path + "/preview.glb?expected_version=1",
+                "/api/v1/imports", "/api/v1/catalog", "/api/v1/batches", "/api/v1/notifications"):
+        assert (await owner.get(url)).status_code == 409, url
+    assert (await owner.get(path)).json()["id"] == usage["id"]
+    assert (await clients["viewer"].get(path)).status_code == 404
+    assert (await clients["other"].get(API)).json()["count"] == 0
+    await put(owner, 1, profile(users, incident_hold=True))
+    for url in (API, path, path + "/history", path + "/source?expected_version=1", "/api/v1/imports"):
+        assert (await owner.get(url)).status_code == 409, url
+    assert (await owner.post("/api/v1/imports/preview", content=untouched())).status_code == 409
+    assert (await owner.get(ROOT + "/audit")).status_code == 200
+    assert (await clients["other"].get(API)).status_code == 200
+    await put(owner, 2, profile(users))
+    assert (await owner.get(path + "/source?expected_version=1")).status_code == 200
+
+
+async def test_existing_anonymous_link_rechecks_issuer_not_visitors_org(lab):
+    from src.services import cost_decision_service as cost
+
+    tenant, users, clients, _, _ = lab
+    async with get_session_factory()() as db:
+        info = await cost.create_share(tenant["source"], users["owner"], db)
+        await db.commit()
+        token = info["share_short_id"]
+        assert await cost.get_shared(token, db)
+    for version, settings in enumerate(({"incident_hold": True}, {"mode": "restricted"})):
+        await put(clients["owner"], version, profile(users, **settings))
+        async with get_session_factory()() as db:
+            with pytest.raises(HTTPException, match="404"):
+                await cost.get_shared(token, db)
+            with pytest.raises(HTTPException, match="409"):
+                await cost.create_share(tenant["source"], users["owner"], db)
+    await put(clients["owner"], 2, profile(users))
+    async with get_session_factory()() as db:
+        await db.execute(text("UPDATE cost_decisions SET stale_reason='unverified_calibration' WHERE ulid=:id"),
+                         {"id": tenant["source"]})
+        with pytest.raises(HTTPException, match="410"):
+            await cost.get_shared(token, db)
+        with pytest.raises(HTTPException, match="409"):
+            await cost.create_share(tenant["source"], users["owner"], db)

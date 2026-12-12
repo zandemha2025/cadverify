@@ -213,8 +213,11 @@ async def _buyer(session, row):
 
 
 async def _scope(session, ctx, data: Invitation) -> dict:
+    from src.services.tenant_controls import external_blocked
     from src.services.usage_reviews import require_release
 
+    if await external_blocked(session, ctx.org_id):
+        raise HTTPException(409, "Supplier release is paused for this organization.")
     approved = await require_release(session, ctx, data.usage_id, data.decision_id, data.snapshot_hash)
     usage, snapshot = approved["usage"], approved["snapshot"]
     if (not approved["release_ready"] or usage["version"] != data.usage_version

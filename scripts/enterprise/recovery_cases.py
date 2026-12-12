@@ -137,6 +137,9 @@ async def setup(tenant, users, clients, data, monkeypatch):
 async def incident(lab, buyers, report, email):
     _, users, clients, mesh, _ = lab
     owner, buyer, supplier = clients["owner"], buyers["owner"], buyers["other"]
+    # Vault enrollment required restriction. Only standard synthetic data is released.
+    standard = {**evidence(users), "mode": "standard"}
+    await put(owner, 2, standard)
     original = await revision(clients, users, mesh, "B")
     path = API + "/" + original["usage_id"]
     viewer = await grant(owner, path, users["viewer"], "read")
@@ -156,14 +159,14 @@ async def incident(lab, buyers, report, email):
     timeline["reported"] = now()
     assert "Expected C" in (await buyer.get("/invitations/" + first["id"])).text
     timeline["detected"] = now()
-    await put(owner, 2, {**evidence(users), "incident_hold": True})
+    await put(owner, 3, {**standard, "incident_hold": True})
     await deny(supplier, first)
     await review(clients, original, "quality", "withdraw")
     await review(clients, original, "quality", status=409)
     assert success(await buyer.delete("/invitations/" + first["id"]))["status"] == "revoked"
     await post(owner, path + "/grants/" + viewer["id"] + "/revoke", cmd(reason="Incident"), 200)
-    await post(owner, ROOT + "/holds", cmd(3, resource=mesh, reason="Preserve drawing B"), 200)
-    await post(owner, ROOT + "/holds", cmd(4, resource=first["manifest_sha256"], reason="Preserve manifest and transfers"), 200)
+    await post(owner, ROOT + "/holds", cmd(4, resource=mesh, reason="Preserve drawing B"), 200)
+    await post(owner, ROOT + "/holds", cmd(5, resource=first["manifest_sha256"], reason="Preserve manifest and transfers"), 200)
     timeline["contained"] = now()
     releases = success(await buyer.get("/invitations"))["invitations"]
     assert [(x["recipient_id"], x["revision"]) for x in releases] == [(users["other"], "B")]
@@ -174,9 +177,9 @@ async def incident(lab, buyers, report, email):
         (users["other"], checksum)]
     report["reconciled"] = dict(recipients=1, released=1, local_bodies=1, zip_sha256=checksum,
                                 manifest_sha256=first["manifest_sha256"], prior_copies_recallable=False)
-    await put(owner, 5, evidence(users))
-    assert (await owner.post(OBJECTS + "/held/dispose", json=cmd(6))).status_code == 409
-    assert (await post(owner, OBJECTS + "/disposed/dispose", cmd(6), 200))["state"] == "disposed"
+    await put(owner, 6, standard)
+    assert (await owner.post(OBJECTS + "/held/dispose", json=cmd(7))).status_code == 409
+    assert (await post(owner, OBJECTS + "/disposed/dispose", cmd(7), 200))["state"] == "disposed"
     assert not success(await owner.get(path))["decision"]["release_ready"]
     assert (await buyer.post("/invitations", json=original)).status_code == 409
     changed = await revision(clients, users, mesh, "C")
@@ -217,12 +220,12 @@ async def restore_earlier(lab, supplier, old, journal, monkeypatch):
         await db.commit()
     owner = clients["owner"]
     assert success(await owner.get(ROOT))["profile"]["incident_hold"]
-    assert success(await owner.get(API + "/" + old["usage_id"]))["decision"] is None
+    assert (await owner.get(API + "/" + old["usage_id"])).status_code == 409
     async with get_session_factory()() as db:
         assert not any((await replay_offline(db, org, journal)).values())
     await deny(supplier, old)
-    assert (await clients["viewer"].get(API + "/" + old["usage_id"])).status_code == 404
-    assert (await owner.get(OBJECTS + "/disposed")).status_code == 410
+    assert (await clients["viewer"].get(API + "/" + old["usage_id"])).status_code == 409
+    assert (await owner.get(OBJECTS + "/disposed")).status_code == 409
     assert success(await owner.get(OBJECTS + "/held/disposal"))["held"]
     monkeypatch.delenv("TENANT_RECOVERY_OFFLINE")
     return changes

@@ -57,6 +57,8 @@ class ApiKeyRow:
     # set it up, then works again (``require_api_key``).
     two_step_owed: bool = False
     outside_key_policy: bool = False
+    restricted: bool = False
+    incident_hold: bool = False
 
 
 @dataclass
@@ -67,6 +69,9 @@ class SessionUserRow:
     session_version: int
     strict_oidc: bool = False
     recovery_admin: bool = False
+    policy_org_id: str | None = None
+    restricted: bool = False
+    incident_hold: bool = False
 
 
 async def upsert_user(
@@ -253,7 +258,8 @@ async def lookup_session_user(user_id: int) -> SessionUserRow | None:
                 text(
                     "SELECT u.id, u.role, u.is_active, u.session_version, "
                     "p.profile->>'identity' = 'oidc_mfa', "
-                    "(p.profile->>'recovery_admin_id')::bigint = u.id AND m.org_role = 'admin' "
+                    "(p.profile->>'recovery_admin_id')::bigint = u.id AND m.org_role = 'admin', m.org_id, "
+                    "p.profile->>'mode'='restricted', p.profile->>'incident_hold'='true' "
                     "FROM users u LEFT JOIN LATERAL ("
                     " SELECT org_id, org_role FROM memberships WHERE user_id = u.id "
                     " ORDER BY (org_id IS NOT DISTINCT FROM u.current_org_id) DESC, created_at, id LIMIT 1"
@@ -269,7 +275,8 @@ async def lookup_session_user(user_id: int) -> SessionUserRow | None:
         role=r[1] or "analyst",
         is_active=bool(r[2]),
         session_version=int(r[3] or 0),
-        strict_oidc=bool(r[4]), recovery_admin=bool(r[5]),
+        strict_oidc=bool(r[4]), recovery_admin=bool(r[5]), policy_org_id=r[6],
+        restricted=bool(r[7]), incident_hold=bool(r[8]),
     )
 
 
@@ -526,7 +533,8 @@ async def lookup_api_key(hmac_idx: str) -> ApiKeyRow | None:
                     f" AND NOT {SINGLE_SIGN_ON_ACCOUNT_SQL}) AS two_step_owed, "
                     "(p.profile->>'max_key_days' IS NOT NULL AND (k.scope IS NULL OR k.expires_at IS NULL OR "
                     " k.expires_at > k.created_at + make_interval(days => (p.profile->>'max_key_days')::int) "
-                    " + interval '1 second')) AS outside_key_policy "
+                    " + interval '1 second')) AS outside_key_policy, "
+                    "p.profile->>'mode'='restricted', p.profile->>'incident_hold'='true' "
                     "FROM api_keys k JOIN users u ON u.id = k.user_id "
                     "LEFT JOIN tenant_policies p ON p.org_id = k.org_id "
                     "JOIN memberships key_m ON key_m.user_id = k.user_id "

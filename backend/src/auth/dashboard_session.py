@@ -169,12 +169,17 @@ def clear_session_cookie(response: Response) -> None:
 
 def check_identity_policy(request: Request, payload: SessionPayload, row: object) -> None:
     """A binding to an SSO account is not evidence about the current browser session."""
-    if getattr(row, "strict_oidc", False) is not True or payload.proof == "oidc_mfa":
+    if getattr(row, "strict_oidc", False) is not True:
+        return
+    from src.auth.sso_org import sso_org_id
+
+    issuer_owner = sso_org_id()
+    if payload.proof == "oidc_mfa" and issuer_owner and getattr(row, "policy_org_id", None) == issuer_owner:
         return
     path = request.scope.get("path", "")
     if (payload.proof == "local_mfa" and getattr(row, "recovery_admin", False) is True
-            and path in ("/api/v1/tenant-controls", "/api/v1/tenant-controls/profile")
-            and time.time() - payload.issued_at <= 900):
+            and path == "/api/v1/tenant-controls/recovery"
+            and 0 <= time.time() - payload.issued_at <= 900):
         return
     raise HTTPException(403, detail={"code": "oidc_mfa_required", "message": "Use your organization's MFA sign-in."})
 

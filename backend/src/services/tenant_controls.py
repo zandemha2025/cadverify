@@ -64,6 +64,12 @@ async def policy_for(session: AsyncSession, org_id: str, *, lock: bool = False) 
     return await session.scalar(query.with_for_update(read=True) if lock else query)
 
 
+async def external_blocked(session: AsyncSession, org_id: str) -> bool:
+    """Check the issuer even when the requester has no session or belongs to a different tenant."""
+    policy = await policy_for(session, org_id, lock=True)
+    return bool(policy and (policy.profile["mode"] == "restricted" or policy.profile["incident_hold"]))
+
+
 async def governance(session: AsyncSession, org_id: str) -> dict:
     policy = await policy_for(session, org_id, lock=True)
     return {**DEFAULT_REVIEW, **(policy.profile.get("review", {}) if policy else {}),
@@ -152,6 +158,8 @@ async def held(session: AsyncSession, org: str, resources: list[str] | None = No
 async def ensure_disposal_allowed(session: AsyncSession, org: str, resources: list[str] | None = None) -> None:
     # Use the same transaction lock as hold issuance. A late hold wins if accepted before a step starts.
     await lock_key(session, "controls", org)
+    if await external_blocked(session, org):
+        raise HTTPException(409, "Legacy disposal is paused by the current tenant policy")
     if await held(session, org, resources):
         raise HTTPException(409, "Disposal is paused by an active hold")
     if resources is None and await session.scalar(select(ControlledObject.id).where(
@@ -204,8 +212,13 @@ async def change(session: AsyncSession, ctx: OrgAuthContext, operation: str, bod
     if operation == "profile":
         if body["profile"]["identity"] == "oidc_mfa":
             from src.auth import two_step
+            from src.auth.sso_org import sso_org_id
 
             recovery = body["profile"].get("recovery_admin_id")
+            if sso_org_id() != org:
+                raise HTTPException(409, "The identity provider does not serve this organization")
+            if body["profile"]["legal_owner_id"] != ctx.user_id:
+                raise HTTPException(409, "Restore standard sign-in before transferring ownership")
             if not mfa_session or not recovery or recovery == ctx.user_id:
                 raise HTTPException(409, "Use OIDC MFA, then choose a separate local MFA recovery administrator")
             member, role, writable = await principal(session, org, recovery)

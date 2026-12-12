@@ -30,7 +30,13 @@ export function ProfileSettings(ctx: Context) {
   const [newOwner, chooseOwner] = useState("");
   const [mode, setMode] = useState(p.mode ?? "standard");
   const [pause, setPause] = useState(!!p.incident_hold);
-  const recovery = admin.actor === p.recovery_admin_id && p.identity === "oidc_mfa";
+  const recovery = (
+    <p>
+      Save the <a href={"/api/proxy" + ctx.path("/recovery")}>recovery link</a> for the designated
+      administrator. To restore standard sign-in, they must open it within 15 minutes of signing in with their
+      password and authenticator code.
+    </p>
+  );
   const canTransfer =
     owner && policy.version > 0 && !policy.holds.some((h) => !h.released_at) && p.identity !== "oidc_mfa";
   function save(event: FormEvent<HTMLFormElement>) {
@@ -86,21 +92,7 @@ export function ProfileSettings(ctx: Context) {
             <dd>{p.review.max_approval_days ? days(p.review.max_approval_days) : "No additional limit"}</dd>
           </div>
         </dl>
-        {recovery && (
-          <form
-            className="desk-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void op.update({ identity: "local" }, "Standard sign-in restored.");
-            }}
-          >
-            <label className="desk-check">
-              <input type="checkbox" required />I need to restore standard sign-in for this organization.
-            </label>
-            <Problem error={op.error} />
-            <Save busy={op.busy} label="Restore standard sign-in" />
-          </form>
-        )}
+        {p.identity === "oidc_mfa" && recovery}
       </section>
     );
   if (transfer)
@@ -148,7 +140,7 @@ export function ProfileSettings(ctx: Context) {
         <div className="desk-grid">
           <Field
             label="Upload policy"
-            hint="Restricted mode blocks standard uploads. Encrypted storage requires a separate evidence review."
+            hint="Restricted mode pauses imports, legacy data, supplier access and calculations. Encrypted storage requires an evidence review."
           >
             <select value={mode} onChange={(e) => setMode(e.target.value as Profile["mode"])}>
               <option value="standard">Standard</option>
@@ -164,7 +156,7 @@ export function ProfileSettings(ctx: Context) {
         </div>
         <label className="desk-check">
           <input type="checkbox" checked={pause} onChange={(e) => setPause(e.target.checked)} />
-          Pause uploads and controlled releases for an incident
+          Pause uploads, workspace data and releases for an incident
         </label>
         <fieldset>
           <legend>Sign-in</legend>
@@ -180,6 +172,7 @@ export function ProfileSettings(ctx: Context) {
           {!admin.oidc_mfa && (
             <p>Sign in with verified OIDC and multi-factor authentication before enabling this rule.</p>
           )}
+          {identity === "oidc_mfa" && recovery}
           {identity === "oidc_mfa" && (
             <Field
               label="Recovery administrator"

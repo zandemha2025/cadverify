@@ -4,7 +4,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -264,3 +265,87 @@ async def dispose(
 ):
     return await vault.disposal(session, await controls.admin(session, ctx), ctx.user_id,
                                 object_id, version=body.expected_version)
+
+
+async def _recovery_ticket(session: AsyncSession, request: Request, ctx: OrgAuthContext, organization: str):
+    """Bind a single restore to one recent authenticator proof and one unchanged policy."""
+    import hmac
+    import time
+
+    from src.auth import two_step
+
+    org = await controls.admin(session, ctx)
+    login = unsign_payload(request.cookies.get(COOKIE_NAME, ""))
+    if (not login or login.proof != "local_mfa" or login.user_id != ctx.user_id or organization != org
+            or not 0 <= time.time() - login.issued_at <= 900):
+        raise HTTPException(403, "Sign in with a fresh local authenticator code for recovery")
+    policy = await controls.policy_for(session, org)
+    if (not policy or policy.profile.get("identity") != "oidc_mfa"
+            or policy.profile.get("recovery_admin_id") != ctx.user_id):
+        raise HTTPException(403, "Designated recovery administrator required")
+    challenge = await two_step.load(session, ctx.user_id)
+    if (not challenge or not challenge.enabled
+            or await two_step.signs_in_with_single_sign_on(session, ctx.user_id)):
+        raise HTTPException(403, "Local multi-factor sign-in required")
+    binding = f"recover:v1:{org}:{policy.version}:{ctx.user_id}:{login.session_version}:{login.issued_at}"
+    return policy, hmac.digest(policy.audit_salt, binding.encode(), "sha256").hex()
+
+
+def _recovery_page(response: Response, title: str, body: str) -> str:
+    import secrets
+
+    nonce = secrets.token_urlsafe(24)
+    response.headers["Content-Security-Policy"] = (
+        f"default-src 'none'; style-src 'nonce-{nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{title} · ScaleCAD</title><style nonce="{nonce}">
+    body {{margin:0;background:#f6f7f5;color:#18251e;font:1rem/1.5 system-ui}}
+    main {{max-width:32rem;margin:8vh auto;padding:clamp(1rem,5vw,2rem);background:white;
+      border:1px solid #d7ded9;border-radius:.75rem;overflow-wrap:anywhere}}
+    h1 {{font-size:1.55rem;line-height:1.2}} b {{letter-spacing:.02em}}
+    label {{display:flex;align-items:start;gap:.6rem;margin-block:1.5rem}}
+    input {{flex:none;width:1.1rem;height:1.1rem;accent-color:#156649}}
+    button {{padding:.75rem 1rem;font:inherit;background:#125a43;color:white;
+      border:none;border-radius:.4rem;cursor:pointer}}</style></head>
+    <body><main><b>ScaleCAD</b><h1>{title}</h1>{body}</main></body></html>"""
+
+
+@router.get("/recovery", response_class=HTMLResponse)
+@limiter.limit("20/hour")
+async def recovery_form(
+    request: Request, response: Response, organization: str,
+    ctx: OrgAuthContext = Depends(_ADMIN),
+    session: AsyncSession = Depends(get_db_session),
+):
+    from html import escape
+
+    policy, ticket = await _recovery_ticket(session, request, ctx, organization)
+    return _recovery_page(response, "Restore standard sign-in", f"""
+    <p>Organization <code>{escape(organization)}</code> · policy {policy.version}</p>
+    <p>This removes the organization's single sign-on requirement. Other settings stay unchanged.</p>
+    <form method="post"><input type="hidden" name="ticket" value="{ticket}">
+    <label><input type="checkbox" name="confirm" value="restore" required>
+    I have approval to restore standard sign-in for this organization.</label>
+    <p><button type="submit">Restore standard sign-in</button></p></form>""")
+
+
+@router.post("/recovery", response_class=HTMLResponse, dependencies=_WRITE)
+@limiter.limit("10/hour")
+async def recover_identity(
+    request: Request, response: Response, organization: str,
+    ticket: str = Form(..., pattern=r"^[a-f0-9]{64}$"), confirm: str = Form(..., max_length=16),
+    ctx: OrgAuthContext = Depends(_ADMIN),
+    session: AsyncSession = Depends(get_db_session),
+):
+    import hmac
+
+    policy, expected = await _recovery_ticket(session, request, ctx, organization)
+    if confirm != "restore" or not hmac.compare_digest(ticket, expected):
+        raise HTTPException(403, "Reopen the recovery form and confirm the organization")
+    await controls.change(session, ctx, "profile", {
+        "profile": {**policy.profile, "identity": "local"},
+        "expected_version": policy.version, "command_id": "recover-" + ticket[:32]})
+    await controls.control_event(session, policy, ctx.user_id, "identity.recovered", organization)
+    return _recovery_page(response, "Standard sign-in restored",
+                          "<p>The organization can use standard sign-in again. Other settings stayed the same.</p>")

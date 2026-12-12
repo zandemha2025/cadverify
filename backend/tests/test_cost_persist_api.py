@@ -112,6 +112,7 @@ def client(monkeypatch):
 
 def _session_returning(*, scalar_one=None, all_rows=None, first=None):
     session = AsyncMock()
+    session.scalar.return_value = None  # This fixture has no tenant restrictions.
     session.add = MagicMock()
     exec_result = MagicMock()
     exec_result.scalar_one_or_none.return_value = scalar_one

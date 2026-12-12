@@ -221,9 +221,13 @@ async def review(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, deci
     cmd, replay = await command(session, ctx, "review", body, usage_id + decision_id)
     seat = body["seat"]
     item = await require_usage(session, ctx, usage_id, seat, None if replay else body["expected_version"], lock=True)
+    rules = await governance(session, item["org_id"])
+    held = rules.pop("incident_hold")
+    if held and body["action"] != "withdraw":
+        raise HTTPException(409, "Incident hold active")
     decision = await decision_detail(session, item, decision_id)
     if replay:
-        return decision
+        return {"withdrawn": True} if held else decision
     if decision["snapshot_hash"] != body["snapshot_hash"] or decision["status"] == "superseded":
         raise HTTPException(409, "Snapshot changed. Review the current decision.")
     if decision["snapshot"]["reference_only"]:
@@ -243,9 +247,8 @@ async def review(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, deci
     grant = (await permitted(session, ctx, usage_id=usage_id)).get(usage_id, {}).get(seat)
     if not grant:
         raise HTTPException(403, "Delegation ended")
-    rules = await governance(session, item["org_id"])
     if body["action"] != "withdraw":
-        if rules.pop("incident_hold") or rules != decision["snapshot"].get("review_policy"):
+        if rules != decision["snapshot"].get("review_policy"):
             raise HTTPException(409, "Review policy changed or incident hold active")
         if seat in rules["admin_seats"] and ctx.org_role != "admin":
             raise HTTPException(403, "This seat requires an administrator")
@@ -272,7 +275,7 @@ async def review(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, deci
         from src.services.notification_service import resolve_by_source
 
         await resolve_by_source(session, org_id=cmd.org_id, source_type="usage", source_id=usage_id)
-    return result
+    return {"withdrawn": True} if held else result
 
 
 async def require_release(session: AsyncSession, ctx: OrgAuthContext, usage_id: str,
