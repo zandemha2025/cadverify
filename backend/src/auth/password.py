@@ -716,8 +716,10 @@ async def crm_location(
     import json
     from sqlalchemy import text
 
+    from src.services.tenant_processors import UNRESTRICTED_ACCOUNT, destination_allowed
+
     token = os.getenv("POSTHOG_CRM_WEBHOOK_TOKEN", "").strip()
-    if len(token) < 32:
+    if not destination_allowed("crm") or len(token) < 32:
         raise _err(503, "crm_location_unavailable", "CRM location sync is unavailable.")
     if not hmac.compare_digest(request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()):
         raise _err(401, "unauthorized", "Unauthorized.")
@@ -728,7 +730,7 @@ async def crm_location(
             "UPDATE users SET signup_metadata = signup_metadata || CAST(:metadata AS jsonb), "
             "crm_sync_after = LEAST(crm_sync_after, now()) "
             "WHERE id = :uid AND is_active AND signup_metadata->>'analytics_consent' = 'true' "
-            "AND NOT (signup_metadata @> CAST(:metadata AS jsonb))"
+            "AND NOT (signup_metadata @> CAST(:metadata AS jsonb)) AND " + UNRESTRICTED_ACCOUNT
         ), {"uid": int(body.account_id.removeprefix("scalecad-user-")), "metadata": json.dumps(metadata)})
         await session.commit()
     return {"ok": True}

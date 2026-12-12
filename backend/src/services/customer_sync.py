@@ -10,11 +10,14 @@ import httpx
 from sqlalchemy import text
 
 from src.db.engine import get_session_factory
+from src.services.tenant_processors import UNRESTRICTED_ACCOUNT, destination_allowed
 
 logger = logging.getLogger("cadverify.customer_sync")
 
 
 def profile_metadata(body) -> dict:
+    if not destination_allowed("crm"):
+        return {}
     fields = ("timezone", "analytics_consent", "utm_source", "utm_medium", "utm_campaign")
     return {key: getattr(body, key) for key in fields if getattr(body, key, None)}
 
@@ -40,6 +43,8 @@ def notion_properties(user: dict) -> dict:
 
 
 async def sync_notion_user(client: httpx.AsyncClient, user: dict, data_source: str) -> str:
+    if not destination_allowed("crm"):
+        raise PermissionError("Customer sync disabled")
     properties = notion_properties(user)
     page_id = user.get("notion_page_id")
     if not page_id:
@@ -100,7 +105,7 @@ async def archive_notion_user(user_id: int, page_id: str | None) -> bool:
     """
     token = os.getenv("NOTION_INTEGRATION_TOKEN", "").strip()
     data_source = os.getenv("NOTION_CRM_DATA_SOURCE_ID", "").strip()
-    if not token or not data_source:
+    if not destination_allowed("crm") or not token or not data_source:
         return False
     data_source = str(UUID(data_source))
     async with _notion_client(token) as client:
@@ -135,7 +140,7 @@ async def archive_notion_user(user_id: int, page_id: str | None) -> bool:
 async def sync_customer_accounts(ctx: dict) -> None:
     token = os.getenv("NOTION_INTEGRATION_TOKEN", "").strip()
     data_source = os.getenv("NOTION_CRM_DATA_SOURCE_ID", "").strip()
-    if not token or not data_source:
+    if not destination_allowed("crm") or not token or not data_source:
         return
     try:
         data_source = str(UUID(data_source))
@@ -151,7 +156,7 @@ async def sync_customer_accounts(ctx: dict) -> None:
                 row = (await session.execute(text(
                     "SELECT id, email, full_name, phone, auth_provider, created_at, last_seen_at, "
                     "signup_metadata, notion_page_id FROM users "
-                    "WHERE is_active AND crm_sync_after <= now() "
+                    "WHERE is_active AND crm_sync_after <= now() AND " + UNRESTRICTED_ACCOUNT +
                     "ORDER BY crm_sync_after, id LIMIT 1 FOR UPDATE SKIP LOCKED"
                 ))).mappings().first()
                 if row is None:
