@@ -423,7 +423,7 @@ export function CostSheet() {
                   }}
                 >
                   <span>
-                    <b>{m.name}</b>
+                    <b dir="auto">{m.name}</b>
                     <small className="num" title={line}>
                       {line}
                     </small>
@@ -448,7 +448,7 @@ export function CostSheet() {
                     <React.Fragment key={f.k}>
                       <span>
                         {f.k}
-                        {f.s ? <small style={{ display: "block", fontSize: 12 }}>{f.s}</small> : null}
+                        {f.s ? <small dir="auto" style={{ display: "block", fontSize: 12 }}>{f.s}</small> : null}
                       </span>
                       <b className="num">{f.v}</b>
                     </React.Fragment>
@@ -580,10 +580,10 @@ export function CostSheet() {
               </div>
             ) : null}
             {selEst ? <CostLines estimate={selEst} where={sel?.inHouse ? "in-house" : "process’s"} /> : null}
-            {p.data.key && p.data.decisionId ? (
+            {selEst && p.data.key && p.data.decisionId ? (
               <div className="note">
                 <b>Cost breakdown</b>
-                <span>Every line of this price, its source and rate; change a rate, compare processes and quantities, save scenarios.</span>
+                <span>Inspect each line and its source. Change a rate, compare quantities or save a scenario.</span>
                 <span>
                   <Link className="btn sm" href={wbHref("glass", p.data.key, { decision: p.data.decisionId, proc: sel?.code, q: p.q })}>
                     Open the cost breakdown

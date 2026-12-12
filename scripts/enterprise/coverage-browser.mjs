@@ -150,9 +150,13 @@ await checkWorkspace(async ({ p, by, button, rec, view }) => {
       rec(mode + " English method and count read in order under RTL", await coverage.evaluate((el) => getComputedStyle(el).direction === "ltr"));
     }
     if (mode === "one") {
+      rec("An English method keeps its axis count under RTL",
+        await rank.locator("button b").first().evaluate((el) => getComputedStyle(el).direction === "ltr"));
       rec("A single priced method has one setup",
         (await coverage.innerText()).includes("5-axis milling · 1 setup") && (await rank.getByRole("button").count()) === 1);
     } else {
+      rec(mode + " rows do not point to a price breakdown",
+        !(await sheet.getByRole("link", { name: "Open the cost breakdown" }).count()));
       rec(mode + " rows supply no total", (await rank.getByRole("button").count()) === 0 &&
         (await caption.innerText()).includes("No price") && !(await sheet.innerText()).includes("Cheapest at"));
       if (mode === "damaged") {
