@@ -314,6 +314,7 @@ def compare(actual: dict, record: Optional[dict], rates: Optional[dict] = None) 
         "rates": rates,
         "hour_lines": [],
         "kind": actual_kind(actual),
+        "source_type": actual.get("source_type"),
         "compared_with": None,
     }
     if record is None:
@@ -455,6 +456,22 @@ def _stats(rows: list[dict], metric: str) -> dict:
     }
 
 
+def _supplier_summary(rows, source_type):
+    items = [r for r in rows if r.get("kind") == "bought" and r.get("source_type") == source_type]
+    compared = [r for r in items if r.get("cost")]
+    parts = len({r["part_key"] for r in compared if r.get("part_key")})
+    return {
+        "population": ("Supplier quotes" if source_type == "quote" else "Supplier invoices")
+                      + " against the latest outside estimate at the same process and quantity",
+        "actuals": len(items),
+        "compared": len(compared),
+        "not_compared": len(items) - len(compared),
+        "parts": parts,
+        "enough": parts >= MIN_PARTS,
+        "cost": _stats(items, "cost"),
+    }
+
+
 def summarize(rows: list[dict]) -> dict:
     """Overall and per method, for hours and for cost. Test rows never count.
 
@@ -463,7 +480,6 @@ def summarize(rows: list[dict]) -> dict:
     own block (``bought``), never mixed into the same median.
     """
     everything = [r for r in rows if not r.get("test")]
-    bought = [r for r in everything if r.get("kind") == "bought"]
     real = [r for r in everything if r.get("kind") != "bought"]
     procs = sorted({r["process"] for r in real if r.get("process")})
     per = []
@@ -476,8 +492,6 @@ def summarize(rows: list[dict]) -> dict:
     compared = [r for r in real if r.get("hours") or r.get("cost")]
     excluded = [r for r in real if r.get("rates_excluded")]
     cards = sorted({r["rates"].get("priced") for r in real if r.get("cost") and r.get("rates")} - {None})
-    bought_compared = [r for r in bought if r.get("cost")]
-    bought_parts = len({r.get("part_key") for r in bought_compared})
     return {
         "population": "Your own job costs and hours against ScaleCAD's estimate for the same part, method and quantity",
         "parts": len({r.get("part_key") for r in compared}),
@@ -485,15 +499,9 @@ def summarize(rows: list[dict]) -> dict:
         "compared": len(compared),
         "not_compared": len(real) - len(compared),
         "test": len(rows) - len(everything),
-        "bought": {
-            "population": "What you paid suppliers against ScaleCAD's outside price at the same quantity",
-            "actuals": len(bought),
-            "compared": len(bought_compared),
-            "not_compared": len(bought) - len(bought_compared),
-            "parts": bought_parts,
-            "enough": bought_parts >= MIN_PARTS,
-            "cost": _stats(bought, "cost"),
-        },
+        "bought": _supplier_summary(everything, "invoice"),
+        "quoted": _supplier_summary(everything, "quote"),
+        "supplier_validation": False,
         "min_parts": MIN_PARTS,
         "min_per_method": MIN_PER_METHOD,
         "enough": len({r.get("part_key") for r in compared}) >= MIN_PARTS,

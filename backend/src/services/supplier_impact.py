@@ -16,6 +16,8 @@ from src.db.models import CostDecision, GroundTruthRecordRow
 from src.db.supplier_evidence import CostEvidence, EvidenceFit
 from src.services import usage_access as access
 from src.services.audit_service import append_audit_entry
+from src.services.cost_decision_service import CALIBRATION_HOLD, is_quarantined
+from src.services.share_links import close_link
 from src.services.groundtruth_service import PUBLIC_QUOTE_SOURCE
 from src.services.supplier_evidence import actor, exclusions
 from src.services.supplier_inbox import Digest, Label, StrictBody, digest
@@ -84,6 +86,7 @@ async def _legacy(session, ctx, *, lock=False):
         decisions.append({"id": row.ulid, "model_version": row.engine_version,
                           "result_sha256": digest(row.result_json), "calibrated_routes": routes,
                           "impact": "unknown" if routes else "no_calibration_recorded",
+                          "quarantined": is_quarantined(row),
                           "stale": bool(row.stale_at and row.stale_at <= access.now()), "pdf_count": pdfs.get(row.ulid)})
     data = {"sources": dict(receipts), "bundle": bundle, "decisions": decisions,
             "pdf_scope": "current_local_cache_only", "downloaded_copies": "unknown"}
@@ -176,7 +179,7 @@ async def impact(session, ctx):
     blockers = []
     if legacy["bundle"]["status"] in ("untraceable", "unreadable"):
         blockers.append("unverified_calibration")
-    if any(d["impact"] == "unknown" and not d["stale"] for d in legacy["decisions"]):
+    if any(d["impact"] == "unknown" and not d["quarantined"] for d in legacy["decisions"]):
         blockers.append("unverified_decision_lineage")
     if any(f["status"] == "quarantined" for f in fits):
         blockers.append("withdrawn_training_data")
@@ -189,9 +192,11 @@ async def quarantine(session, ctx, confirm):
         raise HTTPException(409, "The impact report changed. Review it again.")
     affected = []
     for item, row in zip(report["decisions"], rows):
-        if item["impact"] == "unknown" and not item["stale"]:
+        if item["impact"] == "unknown" and not item["quarantined"]:
             row.stale_at = access.now()
-            row.stale_reason = "unverified_calibration"
+            row.stale_reason = CALIBRATION_HOLD
+            if row.is_public:
+                close_link(row)
             affected.append(row.ulid)
     await append_audit_entry(session, ctx.user_id, "evidence.quarantine", "organization", ctx.org_id,
                              {"reason": confirm.reason, "report": confirm.fingerprint, "decisions": affected},

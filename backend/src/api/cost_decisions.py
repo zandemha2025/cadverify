@@ -193,6 +193,8 @@ async def compare_cost_decisions(
         )
     a = await svc.get_owned(session, parts[0], user.user_id)
     b = await svc.get_owned(session, parts[1], user.user_id)
+    svc.require_usable_price(a)
+    svc.require_usable_price(b)
     return svc.build_comparison(a, b)
 
 
@@ -378,6 +380,7 @@ async def export_cost_json(
 ):
     """Export the glass-box decision JSON plus its governance state."""
     d = await svc.get_owned(session, decision_id, user.user_id)
+    svc.require_usable_price(d)
     from src.services.rate_card_basis import basis_for
 
     payload = {
@@ -410,6 +413,7 @@ async def export_cost_csv(
     $/kg behind it, the record id, when it was checked and exported, the rate card it was
     priced at and whether it's out of date. Lines foot to the unit cost to the cent."""
     d = await svc.get_owned(session, decision_id, user.user_id)
+    svc.require_usable_price(d)
     from src.services.rate_card_basis import basis_for
 
     rates = (await basis_for(session, d.org_id, [d])).get(d.ulid)

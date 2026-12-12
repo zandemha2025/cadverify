@@ -109,7 +109,7 @@ class InsufficientGroundTruth(Exception):
         super().__init__(
             f"Recalibration refused: {self.n_real} REAL ground-truth record(s) "
             f"(< {self.min_real} required). Stand-in / synthetic records never "
-            f"count toward a served calibration. Ingest more real quotes "
+            f"count toward a served calibration. Record more in-house USD job costs "
             f"(stand_in=false) and retry."
         )
 
@@ -430,8 +430,34 @@ async def import_records(
 
 
 # ── serialization ──────────────────────────────────────────────────────────
+def calibration_exclusion(r: GroundTruthRecordRow) -> str | None:
+    """Use the same eligibility test for the dashboard and the cost calibration feed."""
+    if r.source == PUBLIC_QUOTE_SOURCE:
+        return "anonymous_reply"
+    if r.source_type in {"quote", "invoice"}:
+        return "supplier_" + r.source_type
+    if r.process == "weldment_fab":
+        return "unverified_fabrication"
+    if r.stand_in or r.source_type in SYNTHETIC_SOURCE_TYPES:
+        return "test_or_unverified"
+    if r.source_type not in {"actual", "pilot"}:
+        return "unknown_source"
+    if r.actual_unit_cost_usd is None:
+        return "hours_only"
+    if r.currency != "USD":
+        return "unconverted_currency"
+    if r.material_class not in KNOWN_MATERIAL_CLASSES or r.process not in KNOWN_PROCESSES:
+        return "unknown_route"
+    return None
+
+
 def row_to_public(r: GroundTruthRecordRow) -> dict:
     """The API view of a stored record (ULID as the opaque public id)."""
+    excluded = calibration_exclusion(r)
+    source = r.source
+    if r.source_type in {"quote", "invoice"} and source:
+        # In storage the legacy validator appends a synthetic marker to every excluded supplier row.
+        source = source.removesuffix("[STAND-IN — not real]").rstrip()
     return {
         "id": r.ulid,
         "part_id": r.part_id,
@@ -442,7 +468,7 @@ def row_to_public(r: GroundTruthRecordRow) -> dict:
         "shop": r.shop,
         "region": r.region,
         "currency": r.currency,
-        "source": r.source,
+        "source": source,
         "source_type": r.source_type,
         "vendor_quote_id": r.vendor_quote_id,
         "invoice_date": r.invoice_date.isoformat() if r.invoice_date else None,
@@ -456,6 +482,8 @@ def row_to_public(r: GroundTruthRecordRow) -> dict:
         "evidence_uri": r.evidence_uri,
         "stand_in": r.stand_in or r.source == PUBLIC_QUOTE_SOURCE,
         "unverified_quote": r.source == PUBLIC_QUOTE_SOURCE,
+        "calibration_eligible": excluded is None,
+        "calibration_exclusion": excluded,
         "part_path": r.part_path,
         "notes": r.notes,
         "part_number": r.part_number,
@@ -852,9 +880,7 @@ async def load_org_ground_truth(session: AsyncSession, org_id: str) -> list:
     return [
         _row_to_gt(r)
         for r in await list_records(session, org_id)
-        if (r.actual_unit_cost_usd is not None and r.source != PUBLIC_QUOTE_SOURCE
-            and r.source_type not in {"quote", "invoice"} and not r.stand_in
-            and r.process != "weldment_fab" and r.currency == "USD")
+        if calibration_exclusion(r) is None
     ]
 
 

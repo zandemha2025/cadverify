@@ -168,9 +168,22 @@ def what_if_of(result_json: Any) -> Optional[dict]:
     return w if isinstance(w, dict) else None
 
 
+CALIBRATION_HOLD = "unverified_calibration"
+
+
+def is_quarantined(decision: CostDecision) -> bool:
+    return getattr(decision, "stale_reason", None) == CALIBRATION_HOLD
+
+
+def require_usable_price(decision: CostDecision) -> None:
+    if is_quarantined(decision):
+        raise HTTPException(409, "This historical price is quarantined. Recheck the part before using its price.")
+
+
 def current_price_clause():
-    """SQL: the record isn't a what-if (no ``what_if`` key in its result; PG and SQLite alike)."""
-    return CostDecision.result_json["what_if"].is_(None)
+    """A quarantined estimate and a what-if are historical records only."""
+    return (CostDecision.result_json["what_if"].is_(None)
+            & CostDecision.stale_reason.is_distinct_from(CALIBRATION_HOLD))
 
 
 def is_current_price(result_json: Any) -> bool:
@@ -183,7 +196,8 @@ async def adopt_what_if(session: AsyncSession, user: AuthedUser, ulid: str) -> C
     NEW record (saved records stay as they were): the same engine result, without the
     what-if marker, saying which what-if it adopted and when that was priced. 409 when
     the record isn't a what-if."""
-    d = await get_owned(session, ulid, user.user_id)
+    d = await get_owned(session, ulid, user.user_id, lock=True)
+    require_usable_price(d)
     w = what_if_of(d.result_json)
     if w is None:
         raise HTTPException(status_code=409, detail={
@@ -637,7 +651,7 @@ def governance_fields(d: CostDecision) -> dict:
 
 
 async def get_owned(
-    session: AsyncSession, ulid: str, user_id: int
+    session: AsyncSession, ulid: str, user_id: int, *, lock: bool = False
 ) -> CostDecision:
     """Fetch a cost decision by ulid, scoped to the caller's org, or 404.
 
@@ -649,6 +663,8 @@ async def get_owned(
         CostDecision.ulid == ulid,
         CostDecision.org_id == caller_org_subquery(user_id),
     )
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     row = (await session.execute(stmt)).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Cost decision not found")
@@ -672,7 +688,8 @@ async def approve_owned(
     note: Optional[str] = None,
 ) -> CostDecision:
     """Approve/sign off a saved decision in the caller's org."""
-    d = await get_owned(session, ulid, user_id)
+    d = await get_owned(session, ulid, user_id, lock=True)
+    require_usable_price(d)
     d.approval_status = APPROVAL_APPROVED
     d.approved_by_user_id = user_id
     d.approved_at = datetime.now(timezone.utc)
@@ -839,7 +856,9 @@ async def set_disposition_owned(
             detail="Disposition note must be 1000 characters or fewer",
         )
 
-    d = await get_owned(session, ulid, user_id)
+    d = await get_owned(session, ulid, user_id, lock=True)
+    if disposition is not None:
+        require_usable_price(d)
     clean_note = _clean_note(note) if disposition is not None else None
     previous = getattr(d, "user_disposition", None)
     previous_note = getattr(d, "disposition_note", None)

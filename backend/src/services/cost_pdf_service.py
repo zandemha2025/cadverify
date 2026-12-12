@@ -318,6 +318,10 @@ async def get_or_generate_cost_pdf(
     if decision is None:
         raise HTTPException(status_code=404, detail="Cost decision not found")
 
+    from src.services.cost_decision_service import require_usable_price
+
+    require_usable_price(decision)
+
     # Lengths in the person's unit (mm or in), the same as their screens.
     from src.services.length_units import length_unit_for
 

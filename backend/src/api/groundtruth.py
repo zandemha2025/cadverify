@@ -89,7 +89,7 @@ async def _upload_chunks(file: UploadFile) -> AsyncIterator[bytes]:
 
 
 class GroundTruthIn(BaseModel):
-    """One real cost/quote datum to persist as org-scoped ground truth."""
+    """A private historical job, supplier record or fixture. Only qualifying job costs enter calibration."""
 
     part_id: str = Field(
         ..., min_length=1,
@@ -207,8 +207,8 @@ async def create_ground_truth(
     Org-stamped and validated through the costing ``GroundTruthRecord``. A
     non-positive cost or empty part_id is rejected by the request schema as a
     structured 422 VALIDATION_ERROR; values that pass the schema but fail
-    domain validation return a clean 400. Dedup: last write wins on
-    ``(part_id, process, quantity, shop)`` within the org.
+    domain validation return a clean 400. Repeated receipts return the same record. Corrections to a
+    referenced receipt need a new reference.
     """
     org_id = await _require_org(session, user)
     try:
@@ -273,9 +273,8 @@ async def recalibrate_ground_truth(
     returned summary carries the measured claim and whether the band is now
     ``validated`` (True only from REAL held-out residuals).
 
-    HONESTLY GATED: with fewer than ``MIN_REAL_RECORDS`` real (non-stand-in)
-    records the request is REFUSED with a 422 that names the shortfall, rather
-    than emitting a calibration from insufficient / synthetic data.
+    Fewer than ``MIN_REAL_RECORDS`` eligible in-house USD costs return a 422.
+    The threshold permits a private fit. It cannot establish supplier accuracy.
     """
     org_id = await _require_org(session, user)
     try:
