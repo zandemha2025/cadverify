@@ -2719,3 +2719,7 @@ class DeletedAccountAllowance(Base):
     deleted_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+# Register separate feature modules on the shared metadata used by Alembic.
+from src.db import usages as _usages  # noqa: E402,F401
