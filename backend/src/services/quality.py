@@ -413,6 +413,7 @@ def _describe(ctx, event, usage, evidence):
         "submission_reason": snapshot["submission_reason"],
         "inspection": live,
         "inspection_at_record": snapshot.get("inspection_at_record"),
+        "inspection_changed": live != snapshot.get("inspection_at_record"),
         "snapshot_sha256": digest(snapshot),
         "integrity": intact,
         "provenance": "member_reference",
@@ -514,6 +515,7 @@ async def cases(session, ctx, offset, limit, eligible, usage_id=None):
             head.snapshot["certificate"]["expires"].astext >= now().date().isoformat(),
         )
     items = []
+    can_create = any("write" in rights for rights in grants.values())
     # Offsets address candidate rows, including those that fail dynamic checks after pagination.
     cursor = offset
     for _ in range(4):
@@ -528,7 +530,7 @@ async def cases(session, ctx, offset, limit, eligible, usage_id=None):
             result = _describe(ctx, event, usages[event.usage_id], evidence)
             if not eligible or result["eligible"]:
                 if len(items) >= limit:
-                    return {"cases": items, "next_offset": cursor}
+                    return {"cases": items, "can_create": can_create, "next_offset": cursor}
                 items.append(
                     {
                         k: result[k]
@@ -537,8 +539,8 @@ async def cases(session, ctx, offset, limit, eligible, usage_id=None):
                 )
             cursor += 1
         if len(rows) <= limit:
-            return {"cases": items, "next_offset": None}
-    return {"cases": items, "next_offset": cursor}
+            return {"cases": items, "can_create": can_create, "next_offset": None}
+    return {"cases": items, "can_create": can_create, "next_offset": cursor}
 
 
 async def _command(session, ctx, body, route):

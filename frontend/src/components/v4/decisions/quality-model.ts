@@ -46,6 +46,14 @@ export type Certificate = Pick<Scope, "lot" | "site" | "quantity" | "specificati
   first_article: string;
 };
 export type CaseDetail = CaseItem & {
+  latest_version: number;
+  historical: boolean;
+  snapshot_sha256: string;
+  integrity: boolean;
+  submitted_by: number;
+  reviewer: number | null;
+  inspection_changed: boolean;
+  inspection_at_record: CaseDetail["inspection"] | null;
   reasons: string[];
   reason: string;
   submission_reason: string;

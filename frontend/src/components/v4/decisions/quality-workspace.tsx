@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { R } from "../routes";
 import { Back, DownloadFile, Empty, Problem, ScreenTitle, Waiting } from "./components";
 import { useRead } from "./data";
-import { safeId, stamp } from "./domain";
+import { safeId, stamp, type Usage } from "./domain";
 import { NewCase, QualityActions } from "./quality-forms";
 import { endpoint, labels, type CaseDetail, type CaseItem, type Status } from "./quality-model";
 
@@ -36,11 +36,15 @@ function useFresh<T>(path: string) {
   return state;
 }
 
-function Cases() {
-  const [offset, page] = useState(0);
+function Cases({ usage }: { usage: string | null }) {
+  const [pages, page] = useState([0]);
+  const offset = pages[pages.length - 1];
+  const record = useRead<Usage>(usage ? "/usages/" + usage : null);
+  const row = record.data;
+  const declaration = row?.requirements.quality;
   const [onlyCurrent, filter] = useState(false);
-  const list = useFresh<{ cases: CaseItem[]; next_offset: number | null }>(
-    endpoint + "?offset=" + offset + "&eligible=" + onlyCurrent,
+  const list = useFresh<{ cases: CaseItem[]; next_offset: number | null; can_create: boolean }>(
+    endpoint + "?offset=" + offset + "&eligible=" + onlyCurrent + (usage ? "&usage_id=" + usage : ""),
   );
   return (
     <div className="desk-stack">
@@ -48,11 +52,30 @@ function Cases() {
         title="Quality records"
         subtitle="Check certificates against a specific lot, facility and drawing revision. Each review stays internal."
         actions={
-          <Link href={R.quality + "?new=1"} className="btn ink">
-            Request a certificate
-          </Link>
+          list.data?.can_create && (!usage || (row?.active && row.requirements.quantity)) ? (
+            <Link href={R.quality + "?new=1" + (usage ? "&usage=" + usage : "")} className="btn ink">
+              Request a certificate
+            </Link>
+          ) : null
         }
       />
+      {usage && <Back href={R.queue + "?usage=" + usage} label="Part decision" />}
+      {row && list.data && (
+        <section className="desk-panel">
+          <h2 dir="auto">
+            {row.design.part_number} · Rev {row.design.revision} · {row.site}
+          </h2>
+          {declaration ? (
+            <p dir="auto">
+              Lot {declaration.lot} · {declaration.specification} · {row.requirements.quantity} pieces
+            </p>
+          ) : (
+            <p>This use has no declared inspection lot. Confirm the lot and specification with its owner.</p>
+          )}
+          <p>Showing records for this use. Check the lot and requirements version before review.</p>
+          <Link href={R.quality}>View all quality records</Link>
+        </section>
+      )}
       <div className="desk-spread">
         <div className="desk-actions" role="group" aria-label="Filter quality records">
           <button
@@ -60,7 +83,7 @@ function Cases() {
             aria-pressed={!onlyCurrent}
             onClick={() => {
               filter(false);
-              page(0);
+              page([0]);
             }}
           >
             All records
@@ -70,7 +93,7 @@ function Cases() {
             aria-pressed={onlyCurrent}
             onClick={() => {
               filter(true);
-              page(0);
+              page([0]);
             }}
           >
             Eligible certificates
@@ -120,12 +143,12 @@ function Cases() {
           )}
           <div className="desk-actions">
             {offset > 0 && (
-              <button className="btn sm" onClick={() => page(Math.max(0, offset - 25))}>
+              <button className="btn sm" onClick={() => page(pages.slice(0, -1))}>
                 Previous records
               </button>
             )}
             {list.data.next_offset !== null && (
-              <button className="btn sm" onClick={() => page(offset + 25)}>
+              <button className="btn sm" onClick={() => page([...pages, list.data!.next_offset!])}>
                 Next records
               </button>
             )}
@@ -149,6 +172,30 @@ function Facts({ values }: { values: Record<string, string | number | null> }) {
   );
 }
 
+function Inspections({ evidence, title }: { evidence: CaseDetail["inspection"]; title: string }) {
+  return (
+    <section className="desk-panel">
+      <h2>{title}</h2>
+      {evidence.truncated && <p>Showing the first 100 results. This lot stays on hold.</p>}
+      {!evidence.inspections.length && <p>No imported inspection was attached at this version.</p>}
+      {evidence.inspections.map((item, i) => (
+        <Facts
+          key={item.sha256 + i}
+          values={{
+            Reference: item.certificate,
+            Plan: item.inspection_plan,
+            Characteristic: item.characteristic,
+            Samples: item.sample_count,
+            Result: item.result ? item.result + " " + item.unit : null,
+            "First article": item.first_article,
+            Disposition: item.disposition,
+          }}
+        />
+      ))}
+    </section>
+  );
+}
+
 function Evidence({ record }: { record: CaseDetail }) {
   const c = record.certificate;
   return (
@@ -156,6 +203,7 @@ function Evidence({ record }: { record: CaseDetail }) {
       {c && (
         <section className="desk-panel">
           <h2>Certificate evidence</h2>
+          <p>A member entered this reference. Check the original document and issuer independently.</p>
           <Facts
             values={{
               Reference: c.reference,
@@ -200,32 +248,21 @@ function Evidence({ record }: { record: CaseDetail }) {
         </section>
       )}
       {!!record.inspection.inspections.length && (
-        <section className="desk-panel">
-          <h2>Imported inspections</h2>
-          {record.inspection.truncated && <p>Showing the first 100 results. This lot stays on hold.</p>}
-          {record.inspection.inspections.map((item, i) => (
-            <Facts
-              key={item.sha256 + i}
-              values={{
-                Reference: item.certificate,
-                Plan: item.inspection_plan,
-                Characteristic: item.characteristic,
-                Samples: item.sample_count,
-                Result: item.result ? item.result + " " + item.unit : null,
-                "First article": item.first_article,
-                Disposition: item.disposition,
-              }}
-            />
-          ))}
-        </section>
+        <Inspections title="Current imported inspections" evidence={record.inspection} />
+      )}
+      {record.inspection_at_record && (record.historical || record.inspection_changed) && (
+        <Inspections
+          title={"Imported inspections at version " + record.version}
+          evidence={record.inspection_at_record}
+        />
       )}
     </>
   );
 }
 
-function OneCase({ id }: { id: string }) {
+function OneCase({ id, version }: { id: string; version: string | null }) {
   const path = endpoint + "/" + id;
-  const result = useFresh<CaseDetail>(path);
+  const result = useFresh<CaseDetail>(path + (version ? "?version=" + version : ""));
   const item = result.data;
   if (!item)
     return (
@@ -251,13 +288,26 @@ function OneCase({ id }: { id: string }) {
             <button className="btn sm" type="button" onClick={result.retry}>
               Refresh record
             </button>
-            <DownloadFile path={path + "/export"} label="Download evidence" />
+            {item.integrity && (
+              <DownloadFile path={path + "/export?version=" + item.version} label="Download evidence" />
+            )}
+            {item.historical && (
+              <Link className="btn sm" href={R.quality + "?case=" + id}>
+                Open latest version
+              </Link>
+            )}
           </>
         }
       />
       <section className="desk-panel">
         <div className="desk-spread">
-          <StatusTag status={item.status} />
+          {item.historical ? (
+            <span className="desk-badge" data-state="expired">
+              Past version
+            </span>
+          ) : (
+            <StatusTag status={item.status} />
+          )}
           <small>
             Version {item.version} · {stamp(item.recorded_at)}
           </small>
@@ -281,12 +331,19 @@ function OneCase({ id }: { id: string }) {
             Duty: s.duty,
             Process: s.process,
             "Requirements version": item.usage_version,
+            "Submitted by": "Member " + item.submitted_by,
+            "Reviewed by": item.reviewer ? "Member " + item.reviewer : "No recorded decision",
           }}
         />
         <p>Dates include the last day in UTC. A quality record cannot release a part or place an order.</p>
       </section>
       <Evidence record={item} />
-      <QualityActions record={item} key={item.version} onSaved={result.retry} />
+      {!item.historical && <QualityActions record={item} key={item.version} onSaved={result.retry} />}
+      <details className="desk-fold">
+        <summary>Evidence fingerprint</summary>
+        <p>Version {item.version} · SHA-256</p>
+        <code>{item.snapshot_sha256}</code>
+      </details>
       <details className="desk-fold">
         <summary>Review history</summary>
         <ul className="desk-list">
@@ -295,6 +352,11 @@ function OneCase({ id }: { id: string }) {
               <b>
                 Version {h.version} · {h.action}
               </b>
+              {h.version !== item.version && (
+                <Link className="btn sm" href={R.quality + "?case=" + id + "&version=" + h.version}>
+                  View version {h.version}
+                </Link>
+              )}
               <p dir="auto">{h.reason}</p>
               <small>
                 Member {h.actor} · {stamp(h.recorded_at)}
@@ -313,14 +375,29 @@ function OneCase({ id }: { id: string }) {
 export function Quality() {
   const params = useSearchParams();
   const id = safeId(params.get("case"));
-  if (id) return <OneCase key={id} id={id} />;
+  const version = params.get("version");
+  const usage = safeId(params.get("usage"));
+  if (
+    ["usage", "case", "version", "new"].some((k) => params.getAll(k).length > 1) ||
+    (params.has("usage") && !usage) ||
+    (params.has("case") && !id) ||
+    (id && (usage || params.has("new"))) ||
+    (version !== null && (!id || !/^[1-9][0-9]{0,9}$/.test(version) || Number(version) > 2147483647))
+  ) {
+    return (
+      <Empty title="Invalid quality record link">
+        <Link href={R.quality}>Open quality records</Link>
+      </Empty>
+    );
+  }
+  if (id) return <OneCase key={id + ":" + version} id={id} version={version} />;
   if (params.get("new") === "1")
     return (
       <div className="desk-stack">
         <Back href={R.quality} label="Quality records" />
         <ScreenTitle title="New quality record" />
-        <NewCase />
+        <NewCase key={usage} usage={usage} />
       </div>
     );
-  return <Cases />;
+  return <Cases key={usage} usage={usage} />;
 }

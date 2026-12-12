@@ -209,6 +209,8 @@ async def test_declaration_scopes_case_writes_and_filter(lots):
     await _accepted(api, usage)
     url = q.BASE + "?usage_id=" + usage["id"]
     assert len((await writer.get(url)).json()["cases"]) == 1
+    assert (await writer.get(url)).json()["can_create"]
+    assert not (await api["quality"].get(url)).json()["can_create"]
     assert (await writer.get(q.BASE + "?usage_id=another")).status_code == 404
     for name in ("viewer", "other"):
         assert (await api[name].get(url)).status_code == 404

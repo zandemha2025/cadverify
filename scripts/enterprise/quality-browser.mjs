@@ -174,6 +174,33 @@ await checkWorkspace(async (workspace) => {
       !raw.includes("supplier_id") &&
       !raw.includes("@example.test"),
   );
+  await q.locator("summary").filter({ hasText: "Review history" }).click();
+  const oldLink = link(q, "View version " + failed.version);
+  rec("history exposes the failed measurement independently", (await oldLink.count()) === 1);
+  await oldLink.click();
+  await check(q, "Historical version. A newer record replaced it.");
+  await check(q, "12.3 mm");
+  rec(
+    "historical review is read-only",
+    (await button(q, "Accept review").count()) === 0 && (await button(q, "Submit evidence").count()) === 0,
+  );
+  await show(q, "history-failure");
+  const [past] = await Promise.all([q.waitForEvent("download"), button(q, "Download evidence").click()]);
+  const frozen = JSON.parse(fs.readFileSync(await past.path(), "utf8"));
+  rec(
+    "export retrieves the exact superseded submission",
+    frozen.version === failed.version &&
+      frozen.historical &&
+      !frozen.eligible &&
+      frozen.certificate.measured === "12.3" &&
+      frozen.snapshot_sha256 === failed.snapshot_sha256,
+  );
+  rec(
+    "issuer authenticity remains unverified",
+    frozen.provenance === "member_reference" && !frozen.issuer_authenticated,
+  );
+  await link(q, "Open latest version").click();
+  await check(q, "Current certificate");
   await p.goto(route);
   await button(p, "Eligible certificates").click();
   await check(p, "Current certificate");
@@ -186,7 +213,7 @@ await checkWorkspace(async (workspace) => {
   const changed = await req(p, "usages/" + approved.id, "PATCH", {
     command_id: randomUUID(),
     expected_version: approved.version,
-    requirements: { tolerance_class: "precision" },
+    requirements: { tolerance_class: "precision", quality: { lot: "0003", specification: "QA-検具-B" } },
   });
   rec("specification revision accepted", changed.status === 200);
   await button(p, "Refresh list").click();
@@ -195,4 +222,35 @@ await checkWorkspace(async (workspace) => {
   await check(q, "Revision changed");
   await show(q, "quality-reopened");
   rec("changed revision loses eligibility", !(await req(q, api)).data.eligible);
+  const scoped = route + "?usage=" + approved.id;
+  await q.goto(scoped);
+  await check(q, "Revision changed");
+  rec(
+    "quality reviewer without write rights cannot open a request",
+    (await link(q, "Request a certificate").count()) === 0,
+  );
+  await p.goto(scoped);
+  await check(p, "Revision changed");
+  await link(p, "Request a certificate").click();
+  await field(p, "lot").waitFor();
+  rec(
+    "declared scope prefills the exact use outside the generic queue",
+    (await field(p, "usage").inputValue()) === approved.id &&
+      (await field(p, "lot").inputValue()) === "0003" &&
+      (await field(p, "specification").inputValue()) === "QA-検具-B" &&
+      (await field(p, "quantity").inputValue()) === String(approved.requirements.quantity),
+  );
+  await put(p, { reason: "Review newly required lot." });
+  await modes(p, "request-scoped");
+  const bound = await clickFor(p, "Create request", "/quality/cases", 201);
+  rec(
+    "request records the declared scope on the new revision",
+    bound.usage_id === approved.id &&
+      bound.usage_version === changed.data.version &&
+      bound.scope.lot === "0003" &&
+      bound.scope.specification === "QA-検具-B",
+  );
+  await p.goto(route + "?usage=!broken");
+  await check(p, "Invalid quality record link");
+  rec("malformed scope cannot show unrelated cases", (await link(p, "Open record").count()) === 0);
 });

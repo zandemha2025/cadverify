@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { R } from "../routes";
 import { Empty, Field, Problem, Save, Waiting } from "./components";
 import { useOperation, useRead } from "./data";
-import type { Queue } from "./domain";
+import type { Queue, Usage } from "./domain";
 import { endpoint, type CaseDetail, type Scope } from "./quality-model";
 
 function Reason() {
@@ -24,13 +24,14 @@ function Quantity({ maximum }: { maximum: number }) {
   );
 }
 
-export function NewCase() {
+export function NewCase({ usage }: { usage: string | null }) {
   const [offset, setOffset] = useState(0);
-  const [id, setId] = useState("");
-  const records = useRead<Queue>("/usages?limit=50&offset=" + offset);
-  const choices = records.data?.items.filter(
-    (x) => x.active && x.permissions.includes("write") && x.requirements.quantity,
-  );
+  const [id, setId] = useState(usage ?? "");
+  const bound = useRead<Usage>(usage ? "/usages/" + usage : null);
+  const queue = useRead<Queue>(usage ? null : "/usages?limit=50&offset=" + offset);
+  const records = usage ? bound : queue;
+  const rows = bound.data ? [bound.data] : queue.data?.items;
+  const choices = rows?.filter((x) => x.active && x.permissions.includes("write") && x.requirements.quantity);
   const selected = choices?.find((x) => x.id === id);
   const op = useOperation();
   const router = useRouter();
@@ -62,7 +63,13 @@ export function NewCase() {
           {choices?.length ? (
             <form className="desk-form" onSubmit={save}>
               <Field label="Part and facility">
-                <select name="usage" value={id} onChange={(e) => setId(e.target.value)} required>
+                <select
+                  name="usage"
+                  value={id}
+                  disabled={!!usage}
+                  onChange={(e) => setId(e.target.value)}
+                  required
+                >
                   <option value="">Choose an editable use</option>
                   {choices.map((x) => (
                     <option key={x.id} value={x.id}>
@@ -73,12 +80,22 @@ export function NewCase() {
                 </select>
               </Field>
               {selected && (
-                <div className="desk-grid" key={id}>
+                <div className="desk-grid" key={selected.id + ":" + selected.version}>
                   <Field label="Lot">
-                    <input name="lot" required maxLength={180} />
+                    <input
+                      name="lot"
+                      required
+                      maxLength={180}
+                      defaultValue={selected.requirements.quality?.lot}
+                    />
                   </Field>
                   <Field label="Specification and edition">
-                    <input name="specification" required maxLength={180} />
+                    <input
+                      name="specification"
+                      required
+                      maxLength={180}
+                      defaultValue={selected.requirements.quality?.specification}
+                    />
                   </Field>
                   <Quantity maximum={selected.requirements.quantity!} />
                   <Reason />
@@ -107,7 +124,7 @@ export function NewCase() {
                 Previous uses
               </button>
             )}
-            {records.data.count > offset + 50 && (
+            {queue.data && queue.data.count > offset + 50 && (
               <button
                 type="button"
                 className="btn sm"
