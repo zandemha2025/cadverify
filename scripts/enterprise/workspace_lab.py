@@ -202,6 +202,7 @@ class Lab:
         self.base, self.out, self.sha = base, out, sha
         self.web, self.api, self.pg, self.cache = ports(4)
         self.org = str(ULID())
+        self.location_org = str(ULID())
         self.procs = {}
         self.db_pw, self.cache_pw = secrets.token_hex(24), secrets.token_hex(24)
         self.app = f"http://127.0.0.1:{self.web}"
@@ -238,8 +239,15 @@ class Lab:
             "PROOFSHAPE_BUILD_ID": sha,
             "NEXT_PUBLIC_BUILD_SHA": sha,
         }
-        # A new key for just this synthetic organization. It dies with the API.
-        ring = {self.org: {"region": "fixture-east", "current": "v1", "keys": {"v1": token()}}}
+        # Separate synthetic organizations keep historical files out of the normal controls journey.
+        ring = {
+            self.org: {"region": "fixture-east", "current": "v1", "keys": {"v1": token()}},
+            self.location_org: {
+                "region": "fixture-east",
+                "current": "v2",
+                "keys": {"v1": token(), "v2": token()},
+            },
+        }
         self.private = {
             "DATABASE_URL": f"postgresql://proof:{self.db_pw}@127.0.0.1:{self.pg}/postgres",
             "REDIS_URL": f"redis://:{self.cache_pw}@127.0.0.1:{self.cache}",
@@ -395,13 +403,33 @@ class Lab:
         env["E2E_ARTIFACT_DIR"] = str(destination)
         if name == "controls":
             env.update(CONTROLS_VAULT_FIXTURE="1", CONTROLS_FIXTURE_ORG=self.org)
-        self.process(name, ["node", "scripts/enterprise/" + script], self.root, extra=env)
+        with ExitStack() as cleanup:
+            if name == "location":
+                old = json.loads(self.private["TENANT_KEYRING_JSON"])[self.location_org]
+                fixture = cleanup.enter_context(tempfile.NamedTemporaryFile(dir=self.base, mode="w"))
+                json.dump(
+                    {
+                        "org": self.location_org,
+                        "region": old["region"],
+                        "version": "v1",
+                        "key": old["keys"]["v1"],
+                    },
+                    fixture,
+                )
+                fixture.flush()
+                env.update(
+                    CONTROLS_VAULT_FIXTURE="1",
+                    CONTROLS_FIXTURE_ORG=self.location_org,
+                    LOCATION_FIXTURE_FILE=fixture.name,
+                )
+            self.process(name, ["node", "scripts/enterprise/" + script], self.root, extra=env)
         self.doctor(lambda: True, "service processes")
         return passed(result_path(self.out, name), name)
 
     def diagnostics(self):
         folder = self.out / "diagnostics"
         folder.mkdir(exist_ok=True)
+        ring = json.loads(self.private["TENANT_KEYRING_JSON"])
         for log in self.base.glob("*.log"):
             content = log.read_text(errors="replace")[-12000:]
             for secret in (
@@ -410,7 +438,7 @@ class Lab:
                 self.private["API_KEY_PEPPER"],
                 self.private["DASHBOARD_SESSION_SECRET"],
                 self.private["LOCAL_IMPORT_SIGNING_KEY"],
-                json.loads(self.private["TENANT_KEYRING_JSON"])[self.org]["keys"]["v1"],
+                *(key for org in ring.values() for key in org["keys"].values()),
             ):
                 content = content.replace(secret, "[removed]")
             content = re.sub(r"[\w.\-+]+@[\w.\-]+", "[test user]", content)

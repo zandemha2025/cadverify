@@ -4,11 +4,14 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from PIL import Image
+
 from workspace_lab import (
     CONTRACTS,
     JOURNEYS,
+    Lab,
     check_artifact,
     check_revision,
     passed,
@@ -141,6 +144,40 @@ class Proof(unittest.TestCase):
             timing.write_text(json.dumps({**good, **edits}))
             with self.assertRaises(ValueError):
                 check_artifact(timing)
+
+    def test_location_history_exposes_only_its_old_fixture_and_cleans_up_on_failure(self):
+        lab = Lab(self.root, self.root / "out", "a" * 40)
+        locations = json.loads(lab.private["TENANT_KEYRING_JSON"])
+        self.assertNotEqual(lab.org, lab.location_org)
+        current = locations[lab.location_org]
+        self.assertEqual(current["current"], "v2")
+        self.assertEqual(locations[lab.org]["current"], "v1")
+        exposed = []
+
+        def interrupted(name, command, root, *, extra):
+            self.assertNotIn("TENANT_KEYRING_JSON", extra)
+            if name == "location":
+                path = Path(extra["LOCATION_FIXTURE_FILE"])
+                exposed.append(path)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(extra["CONTROLS_FIXTURE_ORG"], lab.location_org)
+                record = json.loads(path.read_bytes())
+                self.assertEqual(set(record), {"org", "region", "version", "key"})
+                self.assertEqual(record["org"], lab.location_org)
+                self.assertEqual(record["region"], "fixture-east")
+                self.assertEqual(record["version"], "v1")
+                self.assertTrue(record["key"] == current["keys"]["v1"])
+                self.assertFalse(record["key"] in (current["keys"]["v2"], locations[lab.org]["keys"]["v1"]))
+            else:
+                self.assertNotIn("LOCATION_FIXTURE_FILE", extra)
+                self.assertEqual(extra["CONTROLS_FIXTURE_ORG"], lab.org)
+            raise RuntimeError("test interruption")
+
+        with patch.object(lab, "process", side_effect=interrupted):
+            for name in ("location", "controls", "location"):
+                with self.assertRaisesRegex(RuntimeError, "test interruption"):
+                    lab.exercise(name)
+                self.assertFalse(any(path.exists() for path in exposed))
 
     def test_tests_exist(self):
         for name in JOURNEYS:
