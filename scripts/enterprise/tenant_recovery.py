@@ -7,6 +7,7 @@ never inherits application credentials, remote URLs, or a database target.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import secrets
@@ -18,7 +19,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def run(output: Path) -> None:
+@contextmanager
+def database_lab(output: Path):
     output.mkdir(parents=True, exist_ok=True)
     for binary in ("initdb", "pg_ctl", "createdb", "pg_dump", "pg_restore", "psql", "shasum"):
         if not shutil.which(binary):
@@ -46,11 +48,16 @@ def run(output: Path) -> None:
         command("pg_ctl", "-D", str(data), "-l", scratch + "/pg.log", "-o", f"-k {scratch} -h ''", "-w", "start")
         try:
             command("createdb", "-U", "drill", "-h", scratch, "pilot")
-            command(sys.executable, "-m", "alembic", "upgrade", "head")
-            command(sys.executable, "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider",
-                    str(ROOT / "scripts/enterprise/recovery_cases.py"))
+            yield Path(scratch), env, command
         finally:
             command("pg_ctl", "-D", str(data), "-m", "fast", "-w", "stop")
+
+
+def run(output: Path) -> None:
+    with database_lab(output) as (_, _, command):
+        command(sys.executable, "-m", "alembic", "upgrade", "head")
+        command(sys.executable, "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider",
+                str(ROOT / "scripts/enterprise/recovery_cases.py"))
 
 
 if __name__ == "__main__":

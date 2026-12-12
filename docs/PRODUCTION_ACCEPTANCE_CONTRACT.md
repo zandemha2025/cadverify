@@ -105,3 +105,11 @@ The first launch is a staged promotion, not an unobserved `terraform apply`.
 
 Until those inputs exist, engineering may truthfully report **product-proven**
 and **cloud-deploy-ready**, but not **production-live**.
+
+## Enterprise pilot review
+
+Run the [offline release and acceptance rehearsal](operations/enterprise-rehearsal.md)
+for the exact proposed revision. Keep its simulation receipts separate from
+live evidence. Recheck the signed scope before customer data enters the pilot
+and on expiry or any scope change. A local pass leaves the production gates
+and the human release decision in force.

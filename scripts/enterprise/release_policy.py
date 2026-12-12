@@ -1,0 +1,177 @@
+"""Evaluate an internal 30-day window or independently signed deployment evidence."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+ROLES = ("founder", "buyer_security", "counsel")
+SCOPE = ("tenant", "environment", "data_class", "use", "facilities", "providers", "regions", "policy_revision",
+         "allowed_roles", "export_rules", "retention", "legal_hold", "ip_rights", "incident_deadlines",
+         "support_owner", "fallback_owner", "support_hours", "holiday_calendar", "cost_scope",
+         "exit_terms", "assessments", "excluded_operations", "stop_conditions", "deletion_owner", "release",
+         "starts_at", "ends_at")
+REQUIRED = tuple(f"S{i:02d}" for i in range(1, 12)) + (
+    "software_agreement", "data_processing_terms", "subprocessors", "no_unauthorized_reuse",
+    "image_digests", "build_provenance", "dependency_inventory", "assessment_disposition")
+WINDOW = 30 * 24 * 60
+
+
+def release_ready(levels, sha, schema):
+    return bool(isinstance(levels, dict) and isinstance(sha, str) and isinstance(schema, str)
+                and re.fullmatch("[a-f0-9]{40}", sha) and re.fullmatch(r"[0-9]{4}_[a-z0-9_]+", schema)
+                and levels.get("healthy") is True and levels.get("schema") == schema
+                and all(levels.get(name) == sha for name in ("web", "api", "worker")))
+
+
+def utc(value):
+    instant = datetime.fromisoformat(value)
+    if instant.tzinfo is None:
+        raise ValueError("Use a timezone-aware ISO timestamp")
+    return instant.astimezone(timezone.utc)
+
+
+def window(samples, end, deadline_ms):
+    """Score [end-30 days, end). Missing, ambiguous and late probes never count as good."""
+    if end.tzinfo is None or end.second or end.microsecond or type(deadline_ms) is not int or deadline_ms < 1:
+        raise ValueError("An exact end minute and positive deadline are required")
+    end = end.astimezone(timezone.utc)
+    slots = {}
+    for sample in samples:
+        minute = utc(sample["minute"])
+        if minute.second or minute.microsecond:
+            raise ValueError("Each probe must specify its scheduled minute")
+        if end - timedelta(minutes=WINDOW) <= minute < end:
+            slots[minute] = None if minute in slots else sample
+    classes = {}
+    good = known = 0
+    for event in slots.values():
+        if not event:
+            continue
+        file_class = event.get("file_class")
+        done = event.get("outcome") == "completed"
+        if (not isinstance(file_class, str) or not re.fullmatch(r"[A-Z0-9_]{1,30}", file_class)
+                or event.get("outcome") not in {"completed", "failed", "timeout"}
+                or any(type(event.get(k)) is not int or event[k] < 0 for k in ("duration_ms", "queue_ms"))
+                or event["queue_ms"] > event["duration_ms"]):
+            continue
+        known += 1
+        good += int(done and event["duration_ms"] <= deadline_ms)
+        row = classes.setdefault(file_class, {"completed": 0, "observed": 0, "max_queue_ms": 0, "latencies": []})
+        row["observed"] += 1
+        row["completed"] += int(done)
+        row["max_queue_ms"] = max(row["max_queue_ms"], event["queue_ms"])
+        row["latencies"].append(event["duration_ms"])
+    for row in classes.values():
+        latencies = sorted(row.pop("latencies"))
+        row["p95_ms"] = latencies[math.ceil(.95 * len(latencies)) - 1]
+        row["completion_fraction"] = row["completed"] / row["observed"]
+    return {"scheduled_minutes": WINDOW, "through_exclusive": end.isoformat(), "deadline_ms": deadline_ms,
+            "good": good, "bad": WINDOW - good, "unknown": WINDOW - known, "budget_minutes": 216,
+            "within_budget": WINDOW - good <= 216, "complete": known == WINDOW,
+            "availability_fraction": good / WINDOW if known == WINDOW else None, "by_class": classes}
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def message(packet, role, reviewer):
+    return json.dumps(["scalecad/acceptance/v1", role, reviewer, packet], sort_keys=True,
+                      allow_nan=False, separators=(",", ":")).encode()
+
+
+def _specified(value):
+    return isinstance(value, str) and value.strip().lower() not in {
+        "", "unknown", "unspecified", "unresolved", "pending", "tbd", "unpriced", "*"}
+
+
+def assess(packet, request, signatures, trust, artifacts, now):
+    """The pinned reviewer trust map and actual requested scope come from outside the packet."""
+    issues = []
+    renewals = []
+    try:
+        scope = packet["scope"]
+        if (set(packet) != {"scope", "evidence", "exceptions"} or packet["exceptions"] != []
+                or scope != request or set(scope) != set(SCOPE) or not all(map(_specified, scope.values()))
+                or scope["support_owner"].strip().casefold() == scope["fallback_owner"].strip().casefold()
+                or not re.fullmatch("[a-f0-9]{40}", scope["release"])
+                or not utc(scope["starts_at"]) <= now < utc(scope["ends_at"])):
+            issues.append("scope_or_exception")
+        rows = packet["evidence"]
+        if set(rows) != set(REQUIRED):
+            issues.append("evidence_index")
+        renewals.append(utc(scope["ends_at"]))
+        for name in REQUIRED:
+            row = rows.get(name, {})
+            if not row:
+                issues.append("missing:" + name)
+                continue
+            sha = row["digest"]
+            renewal = utc(row["renew"])
+            renewals.append(renewal)
+            if (row["kind"] not in {"measured", "provider"} or row["environment"] != request["environment"]
+                    or not _specified(row["owner"]) or not _specified(row["limitations"])
+                    or not utc(row["observed"]) <= now < renewal
+                    or not artifacts.get(sha) or sha != digest(artifacts[sha])):
+                issues.append("evidence:" + name)
+        parties, keys = set(), set()
+        for role in ROLES:
+            person, public = trust[role]
+            identity = person.strip().casefold()
+            if not _specified(person) or identity in parties or public.public_bytes_raw() in keys:
+                issues.append("independence:" + role)
+            parties.add(identity)
+            keys.add(public.public_bytes_raw())
+            try:
+                public.verify(bytes.fromhex(signatures.get(role, "")), message(packet, role, person))
+            except (InvalidSignature, ValueError, TypeError):
+                issues.append("approval:" + role)
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        issues.append("invalid_packet_or_trust")
+    return {"decision": "hold", "issues": issues} if issues else {
+        "decision": "eligible", "renew_at": min(renewals).isoformat(), "issues": []}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    slo = modes.add_parser("window")
+    slo.add_argument("samples", type=Path)
+    slo.add_argument("--end", type=utc, required=True)
+    slo.add_argument("--deadline-ms", type=int, required=True)
+    packet = modes.add_parser("assess")
+    for key in ("packet", "request", "signatures", "trust", "objects"):
+        packet.add_argument("--" + key, required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        if args.mode == "window":
+            result = window(json.loads(args.samples.read_text()), args.end, args.deadline_ms)
+            ok = result["complete"] and result["within_budget"]
+        else:
+            data = json.loads(args.packet.read_text())
+            trust = {role: (pin["reviewer"], Ed25519PublicKey.from_public_bytes(bytes.fromhex(pin["public_key"])))
+                     for role, pin in json.loads(args.trust.read_text()).items()}
+            artifacts = {}
+            for row in data["evidence"].values():
+                sha = row["digest"]
+                if re.fullmatch("[0-9a-f]{64}", sha) and not (args.objects / sha).is_symlink():
+                    artifacts[sha] = (args.objects / sha).read_bytes()
+            result = assess(data, json.loads(args.request.read_text()), json.loads(args.signatures.read_text()),
+                            trust, artifacts, datetime.now(timezone.utc))
+            ok = result["decision"] == "eligible"
+    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        result, ok = {"decision": "hold", "issues": ["missing_or_invalid_input"]}, False
+    print(json.dumps(result, indent=2))
+    raise SystemExit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()
