@@ -1,5 +1,5 @@
 --------------------------- MODULE NamedRelease ----------------------------
-CONSTANT CheckIdentity, CheckAgain
+CONSTANT CheckIdentity, CheckAgain, CheckDuplicate, CheckTarget
 Rights == {"zip", "cad", "price", "reply"}
 Causes == {"review", "contact", "revision", "issuer", "revoked", "expired", "quality", "policy"}
 VARIABLES mode, rights, pending, unsafe
@@ -22,7 +22,18 @@ Start == \E field \in {"zip", "cad"}, named \in BOOLEAN :
          /\ pending' = field
          /\ unsafe' = ~named
          /\ UNCHANGED <<mode, rights>>
-Lapse == /\ Current
+Close == \E matchesBid \in BOOLEAN :
+         /\ Current /\ pending = "idle" /\ "reply" \in rights
+         /\ matchesBid \/ ~CheckTarget
+         /\ mode' = "closed"
+         /\ unsafe' = ~matchesBid
+         /\ UNCHANGED <<rights, pending>>
+Replay == \E sameRequest \in BOOLEAN :
+          /\ mode = "closed" /\ pending = "idle"
+          /\ sameRequest \/ ~CheckDuplicate
+          /\ unsafe' = ~sameRequest
+          /\ UNCHANGED <<mode, rights, pending>>
+Lapse == /\ (Current \/ mode = "closed")
          /\ mode' \in IF pending = "idle" THEN Causes ELSE {"expired"}
          /\ UNCHANGED <<rights, pending, unsafe>>
 Finish == /\ pending # "idle"
@@ -34,6 +45,6 @@ Refuse == /\ pending # "idle" /\ ~Current /\ CheckAgain
           /\ pending' = "idle"
           /\ UNCHANGED <<mode, rights, unsafe>>
 Closed == /\ ~Current /\ pending = "idle" /\ UNCHANGED vars
-Next == Immediate \/ Start \/ Lapse \/ Finish \/ Refuse \/ Closed
+Next == Close \/ Replay \/ Immediate \/ Start \/ Lapse \/ Finish \/ Refuse \/ Closed
 NamedCurrentOnly == ~unsafe
 ===========================================================================

@@ -1,8 +1,11 @@
 export const title = "When can the named recipient receive the request?"
 export const state = (v) => v.unsafe ? "Unauthorized transfer" :
+  v.mode === "closed" ? "Reply closed" :
   v.mode === "active" ? (v.pending === "idle" ? "Invitation open" : "Preparing file") :
   v.pending === "idle" ? "Invitation blocked" : "Expired during preparation"
 export const step = (a, _from, to) => ({
+  Close: to.unsafe ? "Close the wrong bid" : "Decline or withdraw the reviewed bid",
+  Replay: to.unsafe ? "Accept a different command" : "Recover the original receipt",
   Immediate: to.unsafe ? "Open a forwarded request" : "Read or reply with permission",
   Start: to.unsafe ? "Request a forwarded file" : "Request an allowed file",
   Lapse: to.pending === "idle" ? "Access ends" : "Time runs out",
