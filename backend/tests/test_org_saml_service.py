@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from ulid import ULID
 
-from src.db.models import Membership, Organization, SamlGroupMapping, User
+from src.db.models import Membership, Organization, SamlGroupMapping, ScimIdentity, User
 from src.auth.org_context import personal_org_name, personal_org_slug
 from src.services.org_saml_service import (
     apply_saml_group_assignment,
@@ -32,6 +32,7 @@ async def _maker():
             User.__table__,
             Membership.__table__,
             SamlGroupMapping.__table__,
+            ScimIdentity.__table__,
         ):
             await conn.run_sync(table.create)
     return engine, async_sessionmaker(engine, expire_on_commit=False)

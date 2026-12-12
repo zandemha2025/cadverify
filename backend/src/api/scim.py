@@ -206,13 +206,10 @@ async def replace_user(
     session: AsyncSession = Depends(get_db_session),
 ):
     org_id = await _org_id(ctx, session)
-    existing = await svc.get_user(
-        session, org_id=org_id, user_id=user_id, base_url=_base_url(request)
-    )
-    payload.setdefault("userName", existing["userName"])
     user = await svc.create_or_update_user(
         session,
         org_id=org_id,
+        user_id=user_id,
         payload=payload,
         base_url=_base_url(request),
     )

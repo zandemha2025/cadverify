@@ -27,7 +27,7 @@ from ulid import ULID
 from src.auth.disposable import normalize_email
 from src.auth.org_context import revoke_org_api_keys
 from src.db.models import Membership, ScimIdentity, User
-from src.services.org_service import VALID_ORG_ROLES
+from src.services.org_service import VALID_ORG_ROLES, directory_suspended
 
 CORE_USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
 CORE_GROUP_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:Group"
@@ -302,6 +302,7 @@ async def _users_by_email(session: AsyncSession, email: str) -> list[User]:
                     )
                 )
                 .order_by(User.id.asc())
+                .with_for_update(key_share=True)
             )
         ).scalars().all()
     )
@@ -499,17 +500,7 @@ def serialize_group(
     }
 
 
-async def create_or_update_user(
-    session: AsyncSession,
-    *,
-    org_id: str,
-    payload: dict[str, Any],
-    base_url: str = "",
-) -> dict[str, Any]:
-    email = _primary_email(payload)
-    role = _role_from_payload(payload)
-    active = bool(payload.get("active", True))
-    external_id = str(payload.get("externalId") or "").strip() or None
+async def _post_account(session: AsyncSession, org_id: str, email: str) -> User:
     candidates = await _users_by_email(session, email)
     for candidate in candidates:
         if not await _in_org_scope(session, org_id, int(candidate.id)):
@@ -533,7 +524,28 @@ async def create_or_update_user(
         # org's SCIM owns. Anyone else keeps the address they signed up with.
         user.email = email
 
-    membership = await _membership(session, org_id, int(user.id))
+    return user
+
+
+async def create_or_update_user(
+    session: AsyncSession,
+    *,
+    org_id: str,
+    payload: dict[str, Any],
+    user_id: str | None = None,
+    base_url: str = "",
+) -> dict[str, Any]:
+    role = _role_from_payload(payload)
+    external_id = str(payload.get("externalId") or "").strip() or None
+    if user_id is None:
+        user = await _post_account(session, org_id, _primary_email(payload))
+        previous = await _identity(session, org_id, int(user.id))
+    else:
+        user, previous = await _managed_user(session, org_id, user_id, lock=True)
+        if "userName" in payload or "emails" in payload:
+            await _apply_email_change(session, org_id, user, _primary_email(payload))
+
+    active = _coerce_bool(payload["active"]) if "active" in payload else previous is None or previous.active
     if active:
         membership = await _ensure_membership(
             session, org_id=org_id, user=user, role=role
@@ -561,19 +573,30 @@ async def create_or_update_user(
     return serialize_user(user, membership, identity, base_url=base_url)
 
 
-async def get_user(
-    session: AsyncSession, *, org_id: str, user_id: str, base_url: str = ""
-) -> dict[str, Any]:
+async def _managed_user(
+    session: AsyncSession, org_id: str, user_id: str, *, lock: bool = False
+) -> tuple[User, ScimIdentity]:
     try:
         parsed = int(user_id)
     except ValueError as exc:
         raise _user_not_found() from exc
-    user = await _user_by_id(session, parsed)
-    if user is None:
+    query = (
+        select(User, ScimIdentity)
+        .join(ScimIdentity, ScimIdentity.user_id == User.id)
+        .where(User.id == parsed, ScimIdentity.org_id == org_id)
+    )
+    if lock:
+        query = query.with_for_update(key_share=True)
+    row = (await session.execute(query)).first()
+    if row is None:
         raise _user_not_found()
-    identity = await _identity(session, org_id, int(user.id))
-    if identity is None:
-        raise _user_not_found()
+    return row[0], row[1]
+
+
+async def get_user(
+    session: AsyncSession, *, org_id: str, user_id: str, base_url: str = ""
+) -> dict[str, Any]:
+    user, identity = await _managed_user(session, org_id, user_id)
     membership = await _membership(session, org_id, int(user.id))
     return serialize_user(user, membership, identity, base_url=base_url)
 
@@ -699,15 +722,8 @@ async def patch_user(
     payload: dict[str, Any],
     base_url: str = "",
 ) -> dict[str, Any]:
-    current = await get_user(session, org_id=org_id, user_id=user_id, base_url=base_url)
-    user = await _user_by_id(session, int(current["id"]))
-    if user is None:  # pragma: no cover - get_user already proved existence.
-        raise _user_not_found()
-    identity = await _identity(session, org_id, int(user.id))
-    if identity is None:  # pragma: no cover - get_user already proved existence.
-        raise _user_not_found()
-    membership = await _membership(session, org_id, int(user.id))
-    role = identity.org_role if identity is not None else "viewer"
+    user, identity = await _managed_user(session, org_id, user_id, lock=True)
+    role = identity.org_role
     active = bool(identity.active)
     email_change: str | None = None
 
@@ -922,6 +938,8 @@ async def _resolve_scoped_member(session: AsyncSession, org_id: str, raw_id: str
     user = await _resolve_member_user(session, raw_id)
     if user is None or not await _in_org_scope(session, org_id, int(user.id)):
         raise _user_not_found()
+    if await directory_suspended(session, org_id, int(user.id)):
+        raise _scim_error(409, "Reactivate the user before assigning a group.", "mutability")
     return user
 
 
