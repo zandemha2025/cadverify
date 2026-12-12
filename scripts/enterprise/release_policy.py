@@ -21,6 +21,8 @@ SCOPE = ("tenant", "environment", "data_class", "use", "facilities", "providers"
 REQUIRED = tuple(f"S{i:02d}" for i in range(1, 12)) + (
     "software_agreement", "data_processing_terms", "subprocessors", "no_unauthorized_reuse",
     "image_digests", "build_provenance", "dependency_inventory", "assessment_disposition")
+EVIDENCE_FIELDS = {"digest", "kind", "environment", "owner", "observed", "renew", "limitations"}
+DRAFT = "scalecad/acceptance-draft/v1"
 WINDOW = 30 * 24 * 60
 LOCAL_REVIEW_HEADER = "<small>ScaleCAD / Operations rehearsal</small>"
 
@@ -119,9 +121,15 @@ def _ineligible(content):
     except (UnicodeDecodeError, json.JSONDecodeError):
         return False  # Other artifact formats still need independent inspection.
     return isinstance(data, dict) and (
-        data.get("kind") in ("simulation", "planned")
+        str(data.get("kind")).strip().casefold() in {"simulation", "planned", "practice"}
+        or data.get("format") == DRAFT
+        or data.get("environment") == "disposable loopback"
+        or data.get("simulation_only") is True
+        or data.get("outcome") in ("fixture_pass", "hold")
+        or set(data) == {"checks", "errors"}  # Workspace browser's local results
+        or bool(data.get("checks_failed"))
         or data.get("decision") == "hold" or data.get("completed") is False
-        or data.get("status") == "FAIL"
+        or str(data.get("status")).strip().casefold() in {"fail", "failed"}
         or str(data.get("scope", "")).startswith("Synthetic local")
         or data.get("source_database_host") in ("127.0.0.1", "localhost")
     )
@@ -161,7 +169,7 @@ def assess(packet, request, signatures, trust, artifacts, now):
             sha = row["digest"]
             renewal = utc(row["renew"])
             renewals.append(renewal)
-            if (row["kind"] not in {"measured", "provider"} or row["environment"] != request["environment"]
+            if (set(row) != EVIDENCE_FIELDS or row["kind"] not in {"measured", "provider"} or row["environment"] != request["environment"]
                     or not _specified(row["owner"]) or not _specified(row["limitations"])
                     or not utc(row["observed"]) <= now < renewal
                     or not artifacts.get(sha) or sha != digest(artifacts[sha]) or _ineligible(artifacts[sha])):

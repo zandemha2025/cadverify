@@ -114,6 +114,16 @@ class AcceptanceTests(unittest.TestCase):
     def test_local_and_failed_receipts_cannot_be_relabelled(self):
         for artifact in (
             {"decision": "hold"},
+            {"environment": "disposable loopback", "passed": True},
+            {"simulation_only": True, "status": "complete"},
+            {"outcome": "fixture_pass"},
+            {"outcome": "hold"},
+            {"kind": "Practice"},
+            {"status": "failed"},
+            {"checks": [["Synthetic practice", True]], "errors": []},
+            {"checks_failed": ["worker"]},
+            {"scope": "Synthetic local operations", "completed": True},
+            {"format": "scalecad/acceptance-draft/v1"},
             {"kind": "simulation"},
             {"source_database_host": "localhost"},
             {"completed": False},
@@ -124,6 +134,21 @@ class AcceptanceTests(unittest.TestCase):
             self.records[sha] = payload
             self.packet["evidence"]["S11"]["digest"] = sha
             self.assertIn("evidence:S11", self.evaluate()["issues"])
+
+    def test_ambiguous_claims_stay_on_hold_even_with_three_signatures(self):
+        for extra in ({"status": "failed"}, {"simulation_only": True}, {"exception": "open"}):
+            packet = deepcopy(self.packet)
+            packet["evidence"]["S04"].update(extra)
+            self.assertIn("evidence:S04", self.evaluate(packet)["issues"])
+
+    def test_local_browser_results_are_not_provider_evidence(self):
+        for record in ({"environment": "disposable loopback", "passed": True},
+                       {"checks": [["Practice", True]], "errors": []}):
+            payload = json.dumps(record).encode()
+            sha = policy.digest(payload)
+            self.records[sha] = payload
+            self.packet["evidence"]["S02"].update(kind="provider", digest=sha)
+            self.assertIn("evidence:S02", self.evaluate()["issues"])
 
     def setUp(self):
         self.private = {name: Ed25519PrivateKey.generate() for name in policy.ROLES}
