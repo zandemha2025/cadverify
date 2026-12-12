@@ -10,6 +10,7 @@ import { Back, Badge, DownloadFile, Empty, Field, Problem, Save, ScreenTitle, Wa
 import { useOperation, useRead } from "./data";
 import { age, safeId, stamp, titleCase, type Action, type Usage } from "./domain";
 import { PlanGuide } from "./plan-guide";
+import { Pilot } from "./plan-pilot";
 import { PlanFields } from "./plan-fields";
 import { PlanReportView } from "./plan-report";
 import { sectors, type Inputs, type Saved, type Sector, type Simulation, type Summary } from "./simulation";
@@ -408,6 +409,7 @@ function Model({
   const [result, setResult] = useState<Simulation>(start);
   const [prior, compare] = useState<Simulation>();
   const [dirty, mark] = useState(false);
+  const [pilotEdit, pendingPilot] = useState(false);
   const [generation, bump] = useState(0);
   const [panel, select] = useState("assumptions");
   const [title, name] = useState(start.title);
@@ -416,7 +418,7 @@ function Model({
   const linked = usage ? { usage_id: usage.id, usage_version: usage.version } : {};
   const missingLink = !!usage && (usage.id !== result.usage_id || usage.version !== result.usage_version);
   const canSave = writable && (!usage || usage.permissions.includes("write")) && !historical;
-  const mustRun = dirty || missingLink || (saved?.stale && !prior);
+  const mustRun = dirty || pilotEdit || missingLink || (saved?.stale && !prior);
   function openPanel(next: "assumptions" | "result") {
     select(next);
     requestAnimationFrame(() => {
@@ -436,6 +438,7 @@ function Model({
       (value) => {
         compare(result);
         setResult(value);
+        pendingPilot(false);
         mark(false);
         bump((n) => n + 1);
         if (!guidedTrial) openPanel("result");
@@ -471,6 +474,7 @@ function Model({
       return;
     }
     setResult(start);
+    pendingPilot(false);
     compare(undefined);
     bump((n) => n + 1);
     mark(false);
@@ -538,14 +542,43 @@ function Model({
           item={saved}
           usage={usage}
           reload={reload}
-          changed={dirty || result.input_sha256 !== saved.input_sha256 || title !== saved.title}
+          changed={dirty || pilotEdit || result.input_sha256 !== saved.input_sha256 || title !== saved.title}
         />
+      )}
+      <Pilot
+        key={generation}
+        plan={result}
+        saved={saved}
+        usage={usage}
+        preview={(values) => preview(values, true)}
+        writable={canSave}
+        busy={request.busy}
+        dirty={dirty}
+        pending={pendingPilot}
+      />
+      {pilotEdit && <Problem error={request.error} />}
+      {pilotEdit && (
+        <p role="status" className="desk-warning">
+          A pilot change is pending. Run the estimate or compare the file before saving or reviewing.
+          <button
+            className="btn sm"
+            type="button"
+            disabled={request.busy}
+            onClick={() => {
+              pendingPilot(false);
+              bump((n) => n + 1);
+              request.clear();
+            }}
+          >
+            Discard pilot changes
+          </button>
+        </p>
       )}
       {guided && (
         <PlanGuide
           plan={result}
           preview={(values) => preview(values, true)}
-          busy={request.busy}
+          busy={request.busy || pilotEdit}
           dirty={dirty}
         />
       )}
@@ -559,7 +592,7 @@ function Model({
       </div>
       <div className="plan-layout" data-page={panel}>
         <div className="desk-stack plan-controls" tabIndex={-1} role="region" aria-label="Edit assumptions">
-          <div className="desk-panel">
+          <div className="desk-panel" inert={pilotEdit}>
             <PlanFields
               key={generation}
               savedVersion={saved?.version}
@@ -569,7 +602,7 @@ function Model({
               busy={request.busy}
               dirty={dirty}
             />
-            <Problem error={request.error} />
+            {!pilotEdit && <Problem error={request.error} />}
             <div className="desk-actions">
               <button className="btn sm" onClick={clear} disabled={request.busy}>
                 {reset ? "Discard changes" : "Reset assumptions"}
@@ -600,7 +633,7 @@ function Model({
                 busy={request.busy}
               />
               {mustRun && <small>Run the current inputs to enable saving.</small>}
-              {panel === "result" && <Problem error={request.error} />}
+              {panel === "result" && !pilotEdit && <Problem error={request.error} />}
             </form>
           )}
           {request.error?.status === 409 && saved && (
