@@ -24,7 +24,7 @@ import { readVerification } from "@/lib/verify/verification";
 import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
 import { putCachedMesh } from "./mesh-cache";
 import { fetchAssemblyAnalysisV4, fetchAssemblyGlbV4, fetchSourceKept, probeAssemblyV4, recheckStored } from "./api";
-import type { StillBusyLike } from "./assembly-calls";
+import type { AssemblyPricing, StillBusyLike } from "./assembly-calls";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { markWorkSeen, registerWork } from "../work/work-bar";
 import { startStoredCheck } from "./stored-check";
@@ -58,6 +58,8 @@ export interface PreviewState {
 
 export interface AssemblyState {
   model: AssemblyModel;
+  /** The last requested inputs survive retries. Null leaves the API defaults in effect. */
+  pricing: AssemblyPricing | null;
   glbUrl: string | null;
   gate: "pilot" | null;
   glbError: string | null;
@@ -81,6 +83,8 @@ export interface CheckSession {
   sample: boolean;
   /** The material to price in: the answer to "What will it be made of?", else plastic. */
   materialClass: string;
+  /** An explicit choice may equal the initial single-part default. */
+  materialChosen: boolean;
   /** The material the latest price request was sent with (null before pricing starts).
    * When the engine INFERRED a material from the part's own shape/drawing and
    * nobody picked one, this carries the material the price actually used, so
@@ -272,12 +276,17 @@ async function loadPreview(id: number) {
   }
 }
 
-async function runAssembly(id: number) {
+async function runAssembly(id: number, requested?: AssemblyPricing) {
   const s = sessions.get(id);
-  if (!s?.assembly) return;
-  patch(id, (x) => ({ assembly: x.assembly && { ...x.assembly, analyzing: true, analysisError: null, analysisBusy: null, analysisStatus: null } }));
+  if (!s?.assembly || s.assembly.analyzing) return;
+  const pricing = requested ?? s.assembly.pricing;
+  patch(id, (x) => ({
+    assembly: x.assembly && {
+      ...x.assembly, pricing, analyzing: true, analysis: null, analysisError: null, analysisBusy: null, analysisStatus: null,
+    },
+  }));
   // A busy server is asked again by itself (Retry-After), counted down on the sheet, for about three minutes.
-  const out = await fetchAssemblyAnalysisV4(s.file, { onWait: (w) => setWait(id, "assembly", w) });
+  const out = await fetchAssemblyAnalysisV4(s.file, { onWait: (w) => setWait(id, "assembly", w) }, pricing ?? undefined);
   patch(id, (x) => ({
     assembly: x.assembly && { ...x.assembly, analyzing: false, analysis: out.analysis, analysisGate: out.gate, analysisError: out.error, analysisBusy: out.stillBusy, analysisStatus: out.status },
   }));
@@ -308,8 +317,8 @@ export function retryPreview(id: number) {
   void loadPreview(id);
 }
 
-export function retryAssemblyAnalysis(id: number) {
-  void runAssembly(id);
+export function retryAssemblyAnalysis(id: number, pricing?: AssemblyPricing) {
+  void runAssembly(id, pricing);
 }
 
 /**
@@ -390,11 +399,15 @@ async function run(id: number) {
     }
     if (probe.kind === "assembly") {
       // The product tree shows now; the 3D view, then the analysis, follow (in that order, as before).
+      const current = sessions.get(id);
       patch(id, {
         status: "assembly",
         finishedAt: Date.now(),
         assembly: {
           model: probe.model,
+          pricing: current?.materialChosen
+            ? { material_class: current.materialClass, region: "US", assemblies_per_year: null }
+            : null,
           glbUrl: null,
           gate: null,
           glbError: null,
@@ -476,6 +489,7 @@ export function startCheck(file: File, opts: { sample?: boolean; materialClass?:
     file: f,
     sample: !!opts.sample,
     materialClass: opts.materialClass ?? "polymer",
+    materialChosen: opts.materialClass != null,
     pricedWith: null,
     inferredMaterial: null,
     askMaterial: !opts.sample && opts.materialClass == null,
@@ -559,8 +573,8 @@ export async function retryPrices(id: number) {
  */
 export function setCheckMaterial(id: number, materialClass: string) {
   const s = sessions.get(id);
-  if (!s || s.materialClass === materialClass) return;
-  patch(id, { materialClass });
+  if (!s || (s.materialClass === materialClass && s.materialChosen)) return;
+  patch(id, { materialClass, materialChosen: true });
   if (s.status === "done" && s.result?.validation && !s.costRetrying && s.pricedWith !== materialClass) void retryPrices(id);
 }
 

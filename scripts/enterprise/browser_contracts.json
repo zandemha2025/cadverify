@@ -482,5 +482,26 @@
       "Readback survives a policy outage",
       "Blank name creates a bounded default key"
     ]
+  },
+  "basis": {
+    "minimum": 23,
+    "artifact": "recalculated.png",
+    "required": [
+      "The checker accepts a confirmed material during the upload",
+      "The analysis honors steel selected while the STEP probe was running",
+      "The form starts from the returned material, region and counted quantity",
+      "Invalid lot edits never upload another file",
+      "No clipped prices or text at 320 ltr",
+      "No clipped prices or text at 1280 ltr",
+      "A response for the old lot cannot masquerade as a new estimate",
+      "Retry uses the full submitted context and leaves the 3D file alone",
+      "The server returns stainless in Saudi Arabia at nine builds",
+      "Every priced lot matches its group count multiplied by nine",
+      "The selected occurrence stays on its original tree path",
+      "The nut count is eight per build and seventy-two per year",
+      "A yearly lot changes the rates while the total is still per assembly",
+      "Clearing builds restores per-assembly quantities and keeps the region",
+      "Per-build prices replace annual lot prices after reset"
+    ]
   }
 }

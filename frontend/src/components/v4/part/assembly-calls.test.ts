@@ -51,6 +51,27 @@ test("the assembly analysis is asked again on 429 busy, after Retry-After, then 
   assert.equal(out.stillBusy, null);
 });
 
+test("a repeated pricing request accepts only the inputs and lot sizes we sent", async () => {
+  const quote = { material_class: "steel", region: "SA", assemblies_per_year: 9 };
+  const correct = {
+    cost_context: { ...quote, quantity_basis: "annual" },
+    per_part: [{ id: "P", quantity: 2, should_cost: { status: "OK", cost_quantity: 18 } }],
+  };
+  const send = async (analysis: unknown) => assemblyAnalysis(async () => Response.json({ analysis }), {}, quote);
+  assert.deepEqual((await send(correct)).analysis, correct);
+  for (const wrong of [
+    null,
+    { ...correct, cost_context: { ...quote, material_class: "aluminum" } },
+    { ...correct, cost_context: { ...quote, region: "US" } },
+    { ...correct, cost_context: { ...quote, assemblies_per_year: null } },
+    { ...correct, per_part: [{ id: "P", quantity: 2, should_cost: { status: "OK", cost_quantity: 2 } }] },
+  ]) {
+    const result = await send(wrong);
+    assert.equal(result.analysis, null);
+    assert.match(result.error ?? "", /pricing inputs/i);
+  }
+});
+
 test("both stop asking at the same bound as a part's calls, and say still busy", async () => {
   for (const call of ["glb", "analysis"] as const) {
     const c = clock();

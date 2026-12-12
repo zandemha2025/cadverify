@@ -25,7 +25,7 @@ import { fetchPartContext, type PartContext } from "@/lib/verify/part-context-re
 import { partCheckHeaders } from "@/lib/verify/check-id";
 import { KNOWN_ENGINE_PROCESSES } from "@/lib/verify/run";
 import { busySignal, type BusySignal } from "@/lib/verify/busy";
-import { assemblyAnalysis, assemblyGlb, paidGate, type AssemblyAnalysisOut, type AssemblyGlbOut, type AssemblyWaitOptions } from "./assembly-calls";
+import { assemblyAnalysis, assemblyGlb, assemblyQuery, paidGate, type AssemblyAnalysisOut, type AssemblyGlbOut, type AssemblyPricing, type AssemblyWaitOptions } from "./assembly-calls";
 import type { AssemblyModel } from "@/lib/verify/assembly";
 import type { Disposition } from "./model";
 import { getCachedMesh, putCachedMesh } from "./mesh-cache";
@@ -289,11 +289,11 @@ export type AssemblyProbeV4 =
   /** `busy`: the server had no room (429/503 server_busy); ask again, it says nothing about the file. */
   | { kind: "refused"; title: string; detail: string; retry: boolean; status: number | null; busy?: BusySignal | null };
 
-async function post(file: File, format: "json" | "glb" | "analysis"): Promise<Response | null> {
+async function post(file: File, format: "json" | "glb" | "analysis", pricing?: AssemblyPricing): Promise<Response | null> {
   const form = new FormData();
   form.append("file", file);
   try {
-    return await fetch(`${API_BASE}/validate/assembly?format=${format}`, { method: "POST", headers: partCheckHeaders(file), body: form });
+    return await fetch(`${API_BASE}/validate/assembly?${assemblyQuery(format, pricing)}`, { method: "POST", headers: partCheckHeaders(file), body: form });
   } catch {
     return null;
   }
@@ -330,8 +330,8 @@ export function fetchAssemblyGlbV4(file: File, opts: AssemblyWaitOptions = {}): 
 }
 
 /** The assembly's per-part analysis, waiting out a busy server (assembly-calls.ts). */
-export function fetchAssemblyAnalysisV4(file: File, opts: AssemblyWaitOptions = {}): Promise<AssemblyAnalysisOut> {
-  return assemblyAnalysis((format) => post(file, format), opts);
+export function fetchAssemblyAnalysisV4(file: File, opts: AssemblyWaitOptions = {}, pricing?: AssemblyPricing): Promise<AssemblyAnalysisOut> {
+  return assemblyAnalysis((format) => post(file, format, pricing), opts, pricing);
 }
 
 /* ── revisions: a fixed file uploaded from a problem card ───────────────── */

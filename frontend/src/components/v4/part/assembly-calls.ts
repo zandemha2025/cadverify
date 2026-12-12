@@ -15,6 +15,38 @@ export type PostAssembly = (format: "glb" | "analysis") => Promise<Response | nu
 
 export type AssemblyWaitOptions = Pick<RetryWhileBusyOptions, "onWait" | "boundMs" | "now" | "sleep" | "random">;
 
+export type AssemblyPricing = Omit<AssemblyAnalysis["cost_context"], "quantity_basis">;
+
+export function assemblyQuery(format: "json" | "glb" | "analysis", pricing?: AssemblyPricing) {
+  const query = new URLSearchParams({ format });
+  if (format === "analysis" && pricing) {
+    query.set("material_class", pricing.material_class);
+    query.set("region", pricing.region);
+    if (pricing.assemblies_per_year != null) query.set("assemblies_per_year", String(pricing.assemblies_per_year));
+  }
+  return query.toString();
+}
+
+// A price can belong to another run of the same file. Check both the echoed
+// inputs and the lot actually used for each successfully costed group.
+function pricedAsRequested(analysis: AssemblyAnalysis, requested: AssemblyPricing) {
+  const { material_class, region, assemblies_per_year } = requested;
+  const basis = analysis.cost_context;
+  return (
+    basis?.material_class === material_class &&
+    basis.region === region &&
+    basis.assemblies_per_year === assemblies_per_year &&
+    Array.isArray(analysis.per_part) &&
+    analysis.per_part.every(
+      ({ should_cost, quantity }) =>
+        should_cost?.status !== "OK" ||
+        (Number.isSafeInteger(quantity) &&
+          quantity > 0 &&
+          should_cost.cost_quantity === quantity * (assemblies_per_year ?? 1)),
+    )
+  );
+}
+
 export interface StillBusyLike {
   kind: BusyKind;
   waitedMs: number;
@@ -73,7 +105,11 @@ export async function assemblyGlb(post: PostAssembly, opts: AssemblyWaitOptions 
 }
 
 /** The per-part analysis (DFM, cost, interference), waiting out a busy server. */
-export async function assemblyAnalysis(post: PostAssembly, opts: AssemblyWaitOptions = {}): Promise<AssemblyAnalysisOut> {
+export async function assemblyAnalysis(
+  post: PostAssembly,
+  opts: AssemblyWaitOptions = {},
+  pricing?: AssemblyPricing,
+): Promise<AssemblyAnalysisOut> {
   const empty = { analysis: null, gate: null, error: null, status: null, stillBusy: null };
   const once = async (): Promise<BusyAttempt<AssemblyAnalysisOut>> => {
     const res = await post("analysis");
@@ -87,7 +123,13 @@ export async function assemblyAnalysis(post: PostAssembly, opts: AssemblyWaitOpt
         value: { ...empty, status: res.status, error: apiProblemDetail(body) ?? apiRecoveryMessage({ status: res.status, payload: body, resource: "assembly analysis" }) },
       };
     }
-    return { value: { ...empty, analysis: (body as { analysis?: AssemblyAnalysis } | null)?.analysis ?? null } };
+    const analysis = (body as { analysis?: AssemblyAnalysis } | null)?.analysis;
+    if (!analysis || (pricing && !pricedAsRequested(analysis, pricing))) {
+      return {
+        value: { ...empty, error: "The result did not confirm the requested pricing inputs. Prices are withheld." },
+      };
+    }
+    return { value: { ...empty, analysis } };
   };
   const now = opts.now ?? Date.now;
   const out = await retryWhileBusy(once, { boundMs: BUSY_BOUND_MS, ...opts });

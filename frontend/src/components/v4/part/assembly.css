@@ -121,3 +121,61 @@
     display: none;
   }
 }
+
+.ob .assembly-view .assembly-pricing {
+  margin: 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ob .assembly-view .assembly-pricing summary {
+  padding: 12px 0;
+  cursor: pointer;
+}
+.ob .assembly-view .assembly-pricing summary span {
+  padding-inline-start: 4px;
+  color: var(--ink2);
+}
+.ob .assembly-view .assembly-pricing form,
+.ob .assembly-view .assembly-pricing label,
+.ob .assembly-view .basis-columns {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.ob .assembly-view .basis-columns {
+  grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr));
+}
+.ob .assembly-view .assembly-pricing label {
+  font-weight: 600;
+  align-content: end;
+  gap: 4px;
+}
+.ob .assembly-view .assembly-pricing :is(input, select) {
+  font: inherit;
+  font-weight: 400;
+  width: 100%;
+  min-height: 44px;
+  min-width: 0;
+  color: var(--ink);
+  border: 1px solid var(--rule2);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 8px;
+}
+.ob .assembly-view .assembly-pricing p {
+  margin: 0;
+  color: var(--ink2);
+}
+.ob .assembly-view .assembly-pricing p[role="alert"] {
+  font-weight: 600;
+  color: #9b3310;
+}
+.ob .assembly-view .assembly-pricing .btn {
+  min-height: 42px;
+}
+@media (max-width: 480px) {
+  .ob .assembly-view .assembly-pricing :is(input, select) {
+    font-size: 16px;
+  }
+}

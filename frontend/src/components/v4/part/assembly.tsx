@@ -10,6 +10,7 @@ import { AssemblyCoverage, AssemblyNeighbors } from "@/components/verify/assembl
 import { R } from "../routes";
 import { cx } from "../ui";
 import { retryAssemblyAnalysis, retryAssemblyView, type CheckSession } from "./store";
+import { PricingInputs } from "./assembly-pricing";
 import { assemblyViews, serverStepText } from "./busy-state";
 import { BusyNotice } from "./busy-notice";
 import { MATERIAL_CLASS_LABEL, methodName, money, qtyWord, trimNum } from "./model";
@@ -50,13 +51,16 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
   const skipped = inst ? review.skipped.get(inst.id) : null;
   const qty = sel?.instances.length ?? 0;
   const pairs = (analysis?.interference.pairs ?? []).filter((p) => inst && (p.part_a.id === inst.id || p.part_b.id === inst.id));
-  const cls = analysis?.cost_context.material_class ?? null;
+  const basis = analysis?.cost_context ?? a.pricing;
+  const cls = basis?.material_class;
+  const annual = analysis?.cost_context.assemblies_per_year;
+  const lot = annual ? annual.toLocaleString("en-US") : null;
   const complete = review.total != null && review.priced === model.part_count;
   const figs: FigItem[] = ready
     ? [
         { k: "Make", v: String(review.make), s: "process estimates" },
         { k: "Buy", v: String(review.buy), s: "catalog estimates" },
-        { k: "Sum of parts", v: complete ? money(review.total) : "Pending", s: complete ? "1 assembly, estimated" : `${model.part_count - review.priced} unpriced`, tone: complete ? undefined : "warn" },
+        { k: "Sum of parts", v: complete ? money(review.total) : "Pending", s: complete ? (annual ? "per assembly" : "1 assembly, estimated") : `${model.part_count - review.priced} unpriced`, tone: complete ? undefined : "warn" },
       ]
     : [
         { k: "Parts", v: String(model.part_count), s: `${designs.length} designs` },
@@ -69,11 +73,11 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
   const size = model.assembly ? model.assembly.bbox_max.map((v, i) => v - model.assembly.bbox_min[i]) : null;
   const bounds: [string, string, string, string][] = [
     ["Quantity", analysis?.boundaries.quantity ?? "Matching names can refer to different parts. Confirm revisions before ordering.", "Grouped", "s-file"],
-    ["Yearly volume", analysis?.boundaries.annual_volume ?? "Quantity × assemblies a year; not in the geometry, so not shown", "Yours", "s-yours"],
-    ["Material", analysis?.boundaries.material_class ?? "STEP carries no material: the class is a stated default", "Default", "s-typ"],
+    ["Yearly volume", lot ? `Each part count is multiplied by ${lot} assemblies. Rates assume one annual lot.` : "Prices use the counts for one build. Set assemblies per year in Pricing inputs to change the lot.", lot ? "Yours" : "One build", lot ? "s-yours" : "s-typ"],
+    ["Material", "One material class applies to the made parts. Confirm the grade and local rates before requesting quotes.", a.pricing ? "Selected" : "Default", a.pricing ? "s-yours" : "s-typ"],
     ["Interference", analysis?.boundaries.interference ?? "Measurements use the positioned meshes.", "Meshes", "s-file"],
-    ["Service world", analysis?.boundaries.service_world ?? "Not inferred from position or role", "Not built", "s-typ"],
-    ["Mating faces and tolerance stack-up", analysis?.boundaries.interface_dfm_and_gdt ?? "Needs AP242 and a B-rep kernel; not faked from triangles", "Pilot", "s-typ"],
+    ["Service environment", "The position of a part cannot establish operating conditions or its duty.", "Unknown", "s-typ"],
+    ["Mating faces and tolerance stack-up", "The mesh cannot confirm fits or permissible tolerances. Review the controlled drawings.", "Unchecked", "s-typ"],
   ];
   const alts = (pa?.should_cost?.estimates ?? []).filter((e) => e !== est && e.unit_cost_usd != null).sort((x, y) => (x.unit_cost_usd ?? 0) - (y.unit_cost_usd ?? 0)).slice(0, 3);
   return (
@@ -89,7 +93,8 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
             Assembly · {model.part_count} parts · {designs.length} designs{size ? ` · ${size.map((n) => trimNum(n, 0)).join(" × ")} mm` : ""} · {model.source_suffix.toUpperCase()}
           </span>
           <span>
-            Material {cls ? (MATERIAL_CLASS_LABEL[cls] ?? cls).toLowerCase() : "not set"}, an assumption · quantities counted from the product tree
+            {cls && basis ? `${MATERIAL_CLASS_LABEL[cls] ?? cls} · ${basis.region} · ${a.pricing ? "pricing inputs" : "defaults"}` : "Waiting for pricing inputs"}
+            {lot ? ` · ${lot} assemblies per year` : " · counts from the product tree"}
           </span>
         </div>
         <div className="ptools">
@@ -166,10 +171,11 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
               </span>
             </div>
           ) : null}
+          {basis && !a.analysisGate && <PricingInputs id={session.id} basis={basis} busy={a.analyzing} confirmed={!!analysis} />}
           {analysis && <AssemblyCoverage analysis={analysis} />}
           <div className="gh">
             <span>Product tree</span>
-            <span>each, at the counted quantity</span>
+            <span>{lot ? "each, at annual quantity" : "each, at the counted quantity"}</span>
           </div>
           {designs.map((d) => {
             const v = verdictOf(d.analysis, ready);
@@ -264,7 +270,7 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
                 <div className="note" style={{ marginTop: 4 }}>
                   <b>Catalog purchase estimate</b>
                   <span>
-                    {pa.cots.identity?.designation ?? pa.cots.nominal_size ?? pa.cots.kind} · {money(pa.cots.buy_price_usd)} each, {money(pa.cots.buy_price_range_usd[0])}–{money(pa.cots.buy_price_range_usd[1])} · {qty} in this assembly
+                    {pa.cots.identity?.designation ?? pa.cots.nominal_size ?? pa.cots.kind} · {money(pa.cots.buy_price_usd)} each, {money(pa.cots.buy_price_range_usd[0])}–{money(pa.cots.buy_price_range_usd[1])} · {qty} in this assembly{annual ? ` · ${(qty * annual).toLocaleString("en-US")} per year` : ""}
                   </span>
                   <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>Based on a common size and grade. Confirm the price with your supplier. Verify the thread on the drawing.</span>
                 </div>
@@ -282,12 +288,12 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
                     <span>
                       <span className={`chip ${pa.dfm_summary.verdict === "pass" ? "c-ok" : pa.dfm_summary.verdict === "fail" ? "c-bad" : "c-warn"}`}>
                         <i />
-                        {pa.dfm_summary.verdict === "pass" ? "Pass" : pa.dfm_summary.verdict === "fail" ? "Fail" : "Issues"}
+                        {pa.dfm_summary.verdict === "pass" ? "Pass" : pa.dfm_summary.verdict === "fail" ? "Fail" : "Review"}
                       </span>
                     </span>
                   </div>
                   <p style={{ margin: "0 12px", color: "var(--ink2)", fontSize: 13 }}>
-                    {pa.dfm_summary.top_issues.length ? pa.dfm_summary.top_issues.slice(0, 2).map((i) => i.message).join(" ") : pa.dfm_summary.verdict === "pass" ? "Passes DFM." : "No individual findings listed for this design."}
+                    {pa.dfm_summary.top_issues.length ? pa.dfm_summary.top_issues.slice(0, 2).map((i) => i.message).join(" ") : pa.dfm_summary.verdict === "pass" ? "Passes DFM." : "The overall rating includes process checks. There are no findings common to all routes."}
                     {!pa.cots?.is_cots && pa.dfm_summary.best_process ? ` Leading process for this geometry: ${methodName(pa.dfm_summary.best_process).toLowerCase()}.` : ""}
                   </p>
                 </>
@@ -309,11 +315,6 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
                 <span className={`src ${c}`}>{tag}</span>
               </div>
             ))}
-          </div>
-          <div className="note">
-            <b>Yearly volume not declared</b>
-            <span>Costs are at the per-assembly quantity only. Declare assemblies a year on the part&apos;s BOM link to see yearly figures.</span>
-            <span>{session.key ? <Link className="btn sm" href={R.partHistory(session.key)}>Declare</Link> : null}</span>
           </div>
           <div className="gh" style={{ marginTop: 6 }}>
             <span>Check one part on its own</span>
