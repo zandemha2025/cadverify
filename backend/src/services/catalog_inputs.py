@@ -43,6 +43,8 @@ from typing import Any, Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.costing.route_scope import complete
+
 # ---------------------------------------------------------------------------
 # Pure slimming
 # ---------------------------------------------------------------------------
@@ -85,6 +87,8 @@ def _slim_estimate(e: Any) -> Any:
     if not isinstance(e, dict):
         return e
     out = _pick(e, _ESTIMATE_KEYS)
+    if not complete(e):
+        out["route_complete"] = False
     if isinstance(out.get("confidence"), dict):
         out["confidence"] = _pick(out["confidence"], ("validated",))
     if isinstance(out.get("drivers"), list):

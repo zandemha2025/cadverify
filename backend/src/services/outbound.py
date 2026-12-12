@@ -514,7 +514,7 @@ def _capacity(cap: Any, terms: _Terms) -> Optional[dict]:
 def _estimate(e: dict, terms: _Terms) -> dict:
     out = _pick(e, ("process", "material", "quantity", "unit_cost_usd", "fixed_cost_usd",
                     "variable_cost_usd", "est_error_band_pct", "dfm_ready", "dfm_verdict",
-                    "dfm_score", "environment_excluded", "spec_excluded"))
+                    "dfm_score", "environment_excluded", "spec_excluded", "route_complete"))
     conf = _stated_band(e)
     if conf is not None:
         conf["basis"] = _field_text(conf.get("basis"), terms)
@@ -704,11 +704,13 @@ def cost_record(result_json: Any, *, terms: Iterable[str] = ()) -> dict:
     """The parts of a saved should-cost that may leave (see the module doc)."""
     r = result_json if isinstance(result_json, dict) else {}
     t = _Terms(set(terms) | private_names(r))
+    from src.costing.route_scope import complete
+
     dropped = _in_house_routes(r)
     kept: list = []
     calibrated: set = set()
     for e in r.get("estimates") or []:
-        if not isinstance(e, dict) or _priced_in_house(e, dropped):
+        if not isinstance(e, dict) or not complete(e) or _priced_in_house(e, dropped):
             continue
         plain = _uncalibrate(e)
         if plain is None:

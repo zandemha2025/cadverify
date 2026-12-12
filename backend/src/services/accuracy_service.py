@@ -57,6 +57,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.groundtruth import MIN_RESIDUALS
+from src.costing.route_scope import complete, eligible_pick
 from src.services.groundtruth_service import MIN_REAL_RECORDS
 
 MIN_PARTS = MIN_REAL_RECORDS          # 8 parts give a fair picture
@@ -200,7 +201,9 @@ def estimate_at(result_json: dict, process: Optional[str], quantity: int) -> Opt
     """
     from src.costing import quantity_model
 
-    ests = [e for e in (result_json or {}).get("estimates") or [] if e.get("process") == process
+    if not eligible_pick(result_json or {}, {"process": process}, quantity):
+        return None
+    ests = [e for e in (result_json or {}).get("estimates") or [] if e.get("process") == process and complete(e)
             and isinstance(e.get("quantity"), (int, float))]
     pairs = sorted(((raw_view(e), e) for e in ests), key=lambda p: p[0]["quantity"])
     views = [v for v, _ in pairs]
@@ -377,7 +380,7 @@ def buy_price_at(result_json: dict, quantity: int) -> Optional[dict]:
     opt = options.get(str(q)) if isinstance(options, dict) else None
     side = (opt or {}).get("outside") if isinstance(opt, dict) else None
     if (isinstance(side, dict) and _num(side.get("unit_cost_usd"))
-            and side.get("route_complete") is not False and not side.get("missing_operations")):
+            and eligible_pick(result_json, side, q)):
         return {"cost": _num(side["unit_cost_usd"]), "low": _num(side.get("low_usd")), "high": _num(side.get("high_usd")),
                 "process": side.get("process"), "job_shop": bool(side.get("same_process")), "quantity": q}
     if options:
@@ -385,7 +388,7 @@ def buy_price_at(result_json: dict, quantity: int) -> Optional[dict]:
     best = None
     for e in (result_json or {}).get("estimates") or []:
         if (not isinstance(e, dict) or e.get("quantity") != q or e.get("dfm_ready") is False
-                or e.get("spec_excluded") or e.get("route_complete") is False or e.get("missing_operations")):
+                or e.get("spec_excluded") or not complete(e)):
             continue
         if _driver(e, "owned_in_house") is not None:
             continue

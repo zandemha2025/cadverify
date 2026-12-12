@@ -486,10 +486,9 @@ def test_a_governed_library_rate_tagged_default_is_still_the_shops():
     assert "machine_capital_frac" not in out  # exists only when the shop owns machines
 
 
-def test_generic_engine_output_leaves_whole():
-    """A record with nothing of a shop in it loses nothing: no text withheld, no
-    route dropped, the engine's decision as is. Guards the allowlists too: every
-    driver, line item and assumption the engine writes is on them."""
+def test_generic_engine_output_keeps_all_complete_routes():
+    """All finished routes, assumptions and recommendations survive. A near-net
+    blank without finish machining must never become a finished-part offer."""
     import trimesh
 
     from src.costing import EstimateOptions, estimate_decision, report_to_dict
@@ -509,7 +508,14 @@ def test_generic_engine_output_leaves_whole():
         out = outbound.cost_record(rep)
         blob = json.dumps(out)
         assert outbound.WITHHELD not in blob and outbound.HIDDEN_INPUT not in blob, material
-        assert len(out["estimates"]) == len(rep["estimates"]) and out["notes"] == rep["notes"]
+        complete = [e for e in rep["estimates"] if e["route_complete"]]
+        for e in rep["estimates"]:
+            if not e["route_complete"]:
+                assert e["operation_scope"]["output"] == "near_net_blank"
+                assert "finish_machining" in e["missing_operations"]
+        assert [(e["process"], e["quantity"], e["unit_cost_usd"]) for e in out["estimates"]] == [
+            (e["process"], e["quantity"], e["unit_cost_usd"]) for e in complete]
+        assert out["notes"] == rep["notes"]
         assert out["decision"]["recommendation"] == {
             q: {k: r[k] for k in r} for q, r in rep["decision"]["recommendation"].items()}
         for k in ("make_now_process", "crossover_qty", "note", "tooling_process"):

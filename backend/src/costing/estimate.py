@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Optional, cast
 from src.analysis.models import Severity
 from src.costing.confidence import confidence_interval
 from src.costing.decision import Decision, make_vs_buy
+from src.costing import route_scope
 from src.costing.drivers import extract_drivers
 from src.costing.cost_model import BuildEnvelopeError, check_process_size_floor, cost_breakdown
 from src.costing.leadtime import lead_time
@@ -685,13 +686,24 @@ def estimate_decision(result, mesh, features, options: EstimateOptions) -> Decis
                 }}
             if specs:
                 est, lt = specs.price(est, lt, process, material, options.material_class)
+            scope = est.operation_scope
+            if scope:
+                if options.material_class_is_user or options.material_class_from_cad:
+                    scope["sources"]["material_class"] = "declared"
+                if options.material_name and options.material_name == est.material:
+                    scope["sources"]["grade"] = "declared"
+                if options.tolerance_class_is_user:
+                    scope["sources"]["tolerance_class"] = "declared"
+                requested = specs.route(process, material, options.material_class).ops if specs else ()
+                route_scope.mark(est, [f"spec_{op}" for op in requested])
             leadtimes_by_key[(process.value, q)] = lt
             estimates_by_pq[(process.value, q)] = est
             estimates_serialized.append(
                 _serialize(est, lt, drivers, options.residual_model, options.ci_level,
                            options.calibration))
 
-    costed_processes = {e["process"] for e in estimates_serialized}
+    incomplete = {e["process"] for e in estimates_serialized if not route_scope.complete(e)}
+    costed_processes = {e["process"] for e in estimates_serialized} - incomplete
     spec_excluded = specs.annotate(estimates_serialized, options.material_class) if specs else set()
     rec = recommend_routing(drivers, options.material_class,
                             dfm_failed=dfm_failed, dfm_clean=dfm_clean,
@@ -799,6 +811,9 @@ def estimate_decision(result, mesh, features, options: EstimateOptions) -> Decis
                            env_regraded={item["process"].value for item in elig if item.get("env_replaced")} or None)
 
     notes = list(cost_exclusions.values())
+    if incomplete:
+        notes.append("Excluded from finished-part comparisons because operations are missing: "
+                     + join_labels(sorted(incomplete)) + ".")
     if shop is not None:
         bound = sorted({k.split(".", 1)[0] for k in rates.shop_keys})
         notes.append(
@@ -1088,6 +1103,12 @@ def _serialize(est, lt, drivers, residual_model=None, ci_level: float = 0.80,
     if getattr(est, "material_mass", None):
         # Mass and density as fields: readers stop parsing "= X kg × $Y/kg".
         d["material_mass"] = dict(est.material_mass)
+    if getattr(est, "operation_scope", None):
+        d.update(operation_scope=est.operation_scope, route_complete=est.route_complete,
+                 missing_operations=est.missing_operations)
+        d["operation_scope"]["uncertainty_pct"] = round(ci.half_width_pct, 2)
+        if ci.validated:
+            d["operation_scope"]["sources"]["uncertainty"] = "verified_actual"
     if getattr(est, "finish_excluded", None):
         d["finish_machining_excluded"] = dict(est.finish_excluded)
     if getattr(est, "qty_model", None):

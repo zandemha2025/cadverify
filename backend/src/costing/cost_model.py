@@ -1600,5 +1600,8 @@ def cost_breakdown(process, drivers, material, material_class, qty,
         band_basis=band_basis,
         finish_excluded=finish_excluded,
     )
+    from src.costing import route_scope
+
+    route_scope.bind(est, rates, process, drivers, material_class, tolerance_class, machine_override, tolerance_detail)
     est.assert_sums()
     return est

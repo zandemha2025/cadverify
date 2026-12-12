@@ -464,7 +464,10 @@ def _estimate_at(cost: dict[str, Any], quantity: int | None) -> dict[str, Any] |
     if quantity is None:
         return None
     row = rec.get(str(quantity)) or rec.get(quantity)
-    if not isinstance(row, dict) or row.get("unit_cost_usd") is None:
+    from src.costing.route_scope import eligible_pick
+
+    if (not isinstance(row, dict) or row.get("unit_cost_usd") is None
+            or not eligible_pick(cost, row, quantity)):
         return None
     return {"quantity": quantity, "process": row.get("process"), "material": row.get("material"),
             "unit_cost_usd": row.get("unit_cost_usd")}
@@ -933,7 +936,10 @@ def price_at(result_json: Any, quantity: int | None, *, fallback: bool = False) 
     if quantity is None:
         return None
     row = rec.get(str(quantity))
-    if not isinstance(row, dict) or row.get("unit_cost_usd") is None:
+    from src.costing.route_scope import eligible_pick
+
+    if (not isinstance(row, dict) or row.get("unit_cost_usd") is None
+            or not eligible_pick(rj, row, quantity)):
         return None
     return {"quantity": quantity, "unit_cost_usd": row.get("unit_cost_usd"), "process": row.get("process"),
             "dfm_ready": row.get("dfm_ready"), "basis": basis}

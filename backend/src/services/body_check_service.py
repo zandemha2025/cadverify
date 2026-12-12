@@ -168,9 +168,11 @@ def _check_design(body: part_types.Body, copies: int, *, stem: str, quantities: 
     row["by_quantity"] = by_q
     if weldment and (body.stock or {}).get("kind") in ("plate", "sheet"):
         # A plate member is a cut blank: the engine's sheet-metal route prices that when it can.
+        from src.costing.route_scope import complete
+
         cut = {}
         for e in rd.get("estimates") or []:
-            if e.get("process") == "sheet_metal" and e.get("dfm_ready") and _num(e.get("unit_cost_usd")) is not None:
+            if complete(e) and e.get("process") == "sheet_metal" and e.get("dfm_ready") and _num(e.get("unit_cost_usd")) is not None:
                 for q in quantities:
                     if int(e.get("quantity") or 0) == max(1, int(q) * copies):
                         cut[str(q)] = {"unit_cost_usd": _num(e["unit_cost_usd"]), "material": e.get("material")}

@@ -213,6 +213,10 @@
   <!-- ALL per-process estimates — one dense row each (48 → ~2 pages) -->
   <!-- ============================================================= -->
   <h2>Per-Process Estimates (should-cost, USD)</h2>
+  {% for row in result.get('incomplete_routes', []) %}
+  <p>{{ row.process | process_name }} at {{ row.quantity }} lacks {{ row.missing_operations | join(', ') }}.
+     The finished-part total is unavailable.</p>
+  {% endfor %}
   {% set estimates = result.get('estimates', []) %}
   {% if estimates %}
   <p class="muted" style="margin:0 0 4px 0;">
@@ -267,6 +271,13 @@
     unrounded lines, so a Rounding column carries the cent or two between them:
     every row adds up to its unit cost.
   </p>
+  {% for e in estimates if e.get('operation_scope') %}
+  {% set scope = e.operation_scope %}
+  <p class="muted">{{ e.process | process_name }} at {{ e.quantity }}.
+    Grade {{ scope.grade }}. Tolerance {{ scope.tolerance_class }}.
+    Machine envelope {{ scope.machine_envelope }}. Included operations {{ scope.included | join(', ') }}.
+    Rate card SHA-256 {{ scope.rate_sha256 }}.</p>
+  {% endfor %}
   {% set li_keys = estimates | line_keys %}
   <table class="line-items">
     <thead><tr>

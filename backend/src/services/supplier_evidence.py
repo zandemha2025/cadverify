@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from src.auth.rbac import OrgAuthContext
+from src.costing.route_scope import complete
 from src.db.supplier_evidence import CostEvidence, EvidenceImport, EvidenceReview, SupplierInvitation, SupplierReply
 from src.services import usage_access as access
 from src.services.supplier_inbox import digest, latest_offer
@@ -72,7 +73,7 @@ async def _scope(session, ctx, r: Receipt, *, lock=False):
     review_ids = [event["id"] for event in decision["reviews"]]
     routes = decision["snapshot"]["result"]["estimates"]
     route, = [e for e in routes if e["process"] == r.process and e["quantity"] == r.quantity]
-    if (route.get("route_complete") is False or route.get("missing_operations")
+    if (not complete(route) or route.get("environment_excluded") or route.get("spec_excluded")
             or not route.get("unit_cost_usd")):
         raise ValueError("The estimate is incomplete.")
     write = (await access.permitted(session, ctx, usage_id=r.usage_id))[r.usage_id]["write"]

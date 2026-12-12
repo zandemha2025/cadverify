@@ -689,6 +689,8 @@ async def reopen_owned(
 ) -> CostDecision:
     """Remove approval from a saved decision without deleting the artifact."""
     d = await get_owned(session, ulid, user_id)
+    if d.share_short_id and d.is_public:
+        share_links.close_link(d)
     d.approval_status = APPROVAL_UNREVIEWED
     d.approved_by_user_id = None
     d.approved_at = None
@@ -714,7 +716,9 @@ def _disposition_estimate(
     """
     if not isinstance(result_json, dict):
         return None
-    estimates = [e for e in result_json.get("estimates", []) if isinstance(e, dict)]
+    from src.costing.route_scope import complete
+
+    estimates = [e for e in result_json.get("estimates", []) if isinstance(e, dict) and complete(e)]
     quantities = [e["quantity"] for e in estimates if type(e.get("quantity")) is int and e["quantity"] > 0]
     if quantity is None:
         quantity = min(quantities, default=None)
@@ -888,6 +892,8 @@ async def set_disposition_owned(
     d.disposition_updated_by_user_id = user_id
 
     if approval_reopened:
+        if d.share_short_id and d.is_public:
+            share_links.close_link(d)
         d.approval_status = APPROVAL_UNREVIEWED
         d.approved_by_user_id = None
         d.approved_at = None
@@ -1047,7 +1053,11 @@ def build_estimates_csv(
     """
     buf = io.StringIO()
     writer = csv.writer(buf)
+    from src.costing.route_scope import omissions
+
     gov_columns = _OUTBOUND_GOVERNANCE_COLUMNS if outbound else _GOVERNANCE_COLUMNS
+    coverage = not outbound and any("route_complete" in e or omissions(e) for e in result_json.get("estimates") or [])
+    scope_columns = ["route_complete", "missing_operations", "operation_scope"] if coverage else []
     writer.writerow(
         [
             "process",
@@ -1063,6 +1073,7 @@ def build_estimates_csv(
             "confidence_validated",
             "dfm_ready",
             *gov_columns,
+            *scope_columns,
             "line_items",
         ]
     )
@@ -1075,6 +1086,13 @@ def build_estimates_csv(
         return governance.get(key, "")
 
     for e in result_json.get("estimates", []) or []:
+        missing = omissions(e)
+        fields = [False if missing else e.get("route_complete", ""), ", ".join(missing),
+                  json.dumps(e.get("operation_scope") or {}, sort_keys=True)] if coverage else []
+        if missing:
+            if outbound:
+                continue
+            e = {k: e[k] for k in ("process", "material", "quantity", "dfm_ready") if k in e}
         ci = e.get("confidence") or {}
         # ce-01: to the cent, with the rounding line that makes them add up to
         # unit_cost_usd (src.costing.footing, the screen's and the PDF's rule).
@@ -1098,6 +1116,7 @@ def build_estimates_csv(
                     ci.get("validated", False),
                     e.get("dfm_ready", ""),
                     *(gov(key) for key in gov_columns),
+                    *fields,
                     li_str,
                 ]
             ]
@@ -1204,9 +1223,11 @@ def build_cost_inputs_csv(
     ]
     buf = io.StringIO()
     writer = csv.writer(buf)
+    from src.costing.route_scope import complete
+
     writer.writerow(COST_INPUT_COLUMNS)
     for e in rj.get("estimates") or []:
-        if not isinstance(e, dict):
+        if not isinstance(e, dict) or not complete(e):
             continue
         drivers = {d.get("name"): d for d in e.get("drivers") or [] if isinstance(d, dict)}
         ci = e.get("confidence") or {}

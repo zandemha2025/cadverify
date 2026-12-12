@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.hashing import hmac_index
 from src.auth.rbac import OrgAuthContext
+from src.costing.route_scope import complete
 from src.db.models import User
 from src.db.supplier_evidence import SupplierContact, SupplierInvitation, SupplierReply, SupplierTransfer
 from src.db.usages import UsageReview
@@ -213,7 +214,7 @@ async def _scope(session, ctx, data: Invitation) -> dict:
     if "price" in data.permissions:
         candidates = [e for e in snapshot["result"].get("estimates", [])
                       if e.get("process") == process and e.get("quantity") == qty
-                      and e.get("route_complete") is not False and not e.get("missing_operations")
+                      and complete(e) and not e.get("environment_excluded")
                       and e.get("dfm_ready") is not False and not e.get("spec_excluded")]
         if len(candidates) != 1 or not candidates[0].get("unit_cost_usd"):
             raise HTTPException(409, "There is no single complete price at that quantity.")
