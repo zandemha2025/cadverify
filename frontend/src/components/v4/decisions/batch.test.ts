@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Usage } from "./domain.ts";
-import { activeDecision, batchMatches, demandSummary, batchLine, type BatchResult } from "./batch.ts";
+import {
+  activeDecision,
+  currentSelection,
+  batchMatches,
+  demandSummary,
+  batchLine,
+  type BatchResult,
+} from "./batch.ts";
 const row = {
   id: "use-1",
   version: 2,
@@ -77,4 +84,24 @@ test("assembly demand preserves exact whole units and never double-counts a flat
     { demand_basis: "flat", demand_year: 2070 },
   ])
     assert.equal(demandSummary(data), null);
+});
+
+test("refresh retains the chosen order and drops withdrawn or replaced work", () => {
+  const first = { ...row, active: true, permissions: ["write"] } as Usage;
+  const second = { ...first, id: "use-2" };
+  const refreshed = { ...first, source_time: "new" };
+  assert.deepEqual(currentSelection([first, second], [second, refreshed]), [refreshed, second]);
+  for (const change of [
+    { version: 3 },
+    { mesh_hash: "beta" },
+    { requirements_hash: "other" },
+    { decision: { ...first.decision!, id: "replacement" } },
+    { active: false },
+    { permissions: ["read"] },
+    { org_id: "b" },
+    { id: "another" },
+  ]) {
+    const incoming = { ...refreshed, ...change } as Usage;
+    assert.deepEqual(currentSelection([first, second], [second, incoming]), [second]);
+  }
 });

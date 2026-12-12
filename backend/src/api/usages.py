@@ -180,12 +180,14 @@ async def list_usages(
     program: str | None = None, site: str | None = None, status: str | None = None,
     due_before: date | None = None, reason: str | None = None,
     owner: int | None = None, role: Action | None = None,
+    selection: str | None = Query(None, max_length=539, pattern=r"^[0-9A-HJKMNP-TV-Z]{26}(,[0-9A-HJKMNP-TV-Z]{26}){0,19}$"),
     offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500),
     ctx: OrgAuthContext = Depends(require_org_role(OrgRole.viewer)),
     session: AsyncSession = Depends(get_db_session),
 ):
     filters = {"mesh_hash": mesh_hash, "program": program, "site": site, "status": status,
-               "owner": owner, "role": role, "reason": reason, "due_before": due_before}
+               "owner": owner, "role": role, "reason": reason, "due_before": due_before,
+               "selection": selection.split(",") if selection else None}
     return await reviews.queue(session, ctx, filters=filters, offset=offset, limit=limit)
 
 

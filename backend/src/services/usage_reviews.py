@@ -457,6 +457,8 @@ async def queue(session: AsyncSession, ctx: OrgAuthContext, *, filters: dict, of
     revision = current_requirements()
     query = (usage_rows(ctx.org_id, revision).join(permissions, true())
              .add_columns(permissions.c.permissions, permissions.c.permissions_change_at))
+    if filters.get("selection"):
+        query = query.where(PartUsage.id.in_(filters["selection"]))
     for field in ("mesh_hash", "program", "site", "owner"):
         if filters.get(field) is not None:
             query = query.where(getattr(PartUsage, field) == filters[field])

@@ -61,6 +61,28 @@ async def test_open_queue_and_detail_report_the_next_actor_and_approval_deadline
     assert "reviews" not in (await page(owner))["items"][0]["decision"]
 
 
+async def test_receipt_reads_exact_uses_across_filters_and_applies_current_grants(plant):
+    _, users, clients, mesh, _ = plant
+    owner, editor = clients["owner"], clients["engineering"]
+    first, second, _ = [await post(owner, API, body(mesh, site)) for site in ("North", "South", "West")]
+    path = API + "/" + second["id"]
+    delegation = await grant(owner, path, users["engineering"], "read")
+    selection = first["id"] + "," + second["id"]
+    for principal, ids in (
+        (owner, {first["id"], second["id"]}),
+        (editor, {second["id"]}),
+        (clients["other"], set()),
+    ):
+        rows = await page(principal, selection=selection)
+        assert rows["count"] == len(ids)
+        assert {row["id"] for row in rows["items"]} == ids
+    assert (await page(owner, selection=selection, site="West"))["count"] == 0
+    for value in ("", "?", first["id"] + ",", ",".join([first["id"]] * 21)):
+        assert (await owner.get(API, params={"selection": value})).status_code == 422
+    await post(owner, path + "/grants/" + delegation["id"] + "/revoke", cmd(reason="Reviewed"), 200)
+    assert await page(editor, selection=selection) == {"items": [], "count": 0}
+
+
 async def test_filter_drafts_before_materializing_the_page(plant, monkeypatch):
     _, _, clients, mesh, _ = plant
     owner = clients["owner"]

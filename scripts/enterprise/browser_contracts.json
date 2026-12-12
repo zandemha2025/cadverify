@@ -275,5 +275,15 @@
       "Keyboard users reach the last data summary entry without losing the header"
     ],
     "artifact": "security-hosting.png"
+  },
+  "queue-batch": {
+    "minimum": 30,
+    "required": [
+      "Completing the last reviewed use keeps its original receipt visible",
+      "Refreshing unchanged work keeps the exact selection",
+      "A later calculation retires the quoted figure on the open receipt",
+      "A withdrawn reader loses the receipt details and link"
+    ],
+    "artifact": "historical-receipt.png"
   }
 }

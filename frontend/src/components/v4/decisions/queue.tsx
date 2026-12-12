@@ -295,7 +295,7 @@ function QueuePage({ query, offset, base, part, canCreate, batch, remember, rest
           <Link href={base}>Return to queue</Link>
         </Empty>
       );
-    return <BatchPrices key={base} items={rows.items} back={base} changed={list.revalidate} />;
+    return <BatchPrices key={base} items={rows.items} back={base} revalidate={list.revalidate} />;
   }
   const create = canCreate ? (
     <Link className="btn ink" href={select("new=1")}>

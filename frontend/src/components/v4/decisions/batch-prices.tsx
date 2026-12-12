@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { R } from "../routes";
-import { Back, Badge, Problem, Save, ScreenTitle } from "./components";
-import { RequestProblem, useOperation } from "./data";
-import { activeDecision, batchLine, batchMatches, type BatchResult } from "./batch";
-import { exactMoney, requiredInputs, stamp, type Usage } from "./domain";
+import { Back, Badge, Problem, Save, ScreenTitle, Waiting } from "./components";
+import { RequestProblem, useOperation, useRead } from "./data";
+import { useUsageRefresh } from "./use-usage-refresh";
+import { activeDecision, batchLine, batchMatches, currentSelection, type BatchResult } from "./batch";
+import { exactMoney, requiredInputs, stamp, type Queue, type Usage } from "./domain";
 
 function unavailable(row: Usage) {
   if (!row.active) return "Outside effective dates";
@@ -32,6 +33,20 @@ function Identify({ row }: { row: Usage }) {
 }
 
 function Receipt({ rows, result, back }: { rows: Usage[]; result: BatchResult; back: string }) {
+  // A successful run can remove every selected row from the originating filter.
+  // Recheck the actual uses, independently of that page and any later reorder.
+  const latest = useRead<Queue>("/usages?selection=" + rows.map((row) => row.id).join(","));
+  useUsageRefresh(latest.data?.items ?? null, latest.revalidate);
+  if (!latest.data)
+    return (
+      <>
+        <Back href={back} />
+        <p>Calculations saved. Checking the current records.</p>
+        {latest.loading && <Waiting />}
+        <Problem error={latest.error} retry={latest.retry} />
+      </>
+    );
+  const visible = new Map(latest.data.items.map((row) => [row.id, row]));
   return (
     <>
       <Back href={back} />
@@ -48,24 +63,39 @@ function Receipt({ rows, result, back }: { rows: Usage[]; result: BatchResult; b
       <div className="desk-panel desk-table" role="list" aria-label="Recorded calculations">
         {result.decisions.map((decision, i) => {
           const row = rows[i];
-          const current = decision.status !== "superseded" && decision.status !== "expired";
+          const live = visible.get(row.id);
+          if (!live)
+            return (
+              <p role="listitem" key={decision.id}>
+                This use is no longer available.
+              </p>
+            );
+          const current =
+            live.active &&
+            live.version === row.version &&
+            live.decision?.id === decision.id &&
+            live.decision.snapshot_hash === decision.snapshot_hash &&
+            live.status !== "superseded" &&
+            live.status !== "expired";
           return (
             <div key={decision.id} className="desk-row" role="listitem">
               <Identify row={row} />
               <span>
-                <Badge status={decision.status} />
+                {current ? <Badge status={live.status} /> : <b>Historical result</b>}
                 <small className="desk-sub">
-                  {decision.release_ready ? "Review complete" : (decision.blockers[0] ?? "Requires review")}
+                  {!current
+                    ? "Open the use to see the latest decision."
+                    : live.decision?.release_ready
+                      ? "Review complete"
+                      : (live.blockers[0] ?? "Requires review")}
                 </small>
               </span>
               <span className="desk-amount">
                 <b>
-                  {current && decision.estimate
-                    ? exactMoney(decision.estimate.unit_cost_usd, "USD")
-                    : "No current price"}
+                  {current && live.estimate ? exactMoney(live.estimate.unit_cost_usd, "USD") : "No current price"}
                 </b>
                 <small>
-                  {current && decision.estimate ? "USD each · " : ""}
+                  {current && live.estimate ? "USD each · " : ""}
                   {row.requirements.quantity?.toLocaleString("en-US")} per order
                 </small>
                 <small>
@@ -87,17 +117,20 @@ function Receipt({ rows, result, back }: { rows: Usage[]; result: BatchResult; b
   );
 }
 
-export function BatchPrices({ items, back, changed }: { items: Usage[]; back: string; changed: () => void }) {
-  const [rows] = useState(items);
-  const [chosen, set] = useState<Usage[]>([]);
+export function BatchPrices({ items, back, revalidate }: { items: Usage[]; back: string; revalidate: () => void }) {
+  const [selection, set] = useState<Usage[]>([]);
   const [result, report] = useState<BatchResult | null>(null);
   const { send, busy, error } = useOperation();
   const waiting = error !== null && (error.status === 0 || error.status >= 500);
+  const pinned = busy || waiting || !!result;
+  useUsageRefresh(items, revalidate, pinned);
+  const chosen = pinned ? selection : currentSelection(selection, items);
+  const needsReview = selection.length !== chosen.length;
   const replaced = chosen.filter(activeDecision);
   const files = new Set(chosen.map((row) => row.mesh_hash)).size;
   function calculate(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!chosen.length || chosen.length > 20) return;
+    if (needsReview || !chosen.length || chosen.length > 20) return;
     void send<BatchResult>("/usages/decision-batch", { lines: chosen.map(batchLine) }, (response) => {
       if (!batchMatches(chosen, response))
         throw new RequestProblem(
@@ -105,7 +138,6 @@ export function BatchPrices({ items, back, changed }: { items: Usage[]; back: st
           "The reply did not match your selection. Check the record history before starting another batch.",
         );
       report(response);
-      changed();
       window.scrollTo(0, 0);
     });
   }
@@ -120,9 +152,9 @@ export function BatchPrices({ items, back, changed }: { items: Usage[]; back: st
       <form className="desk-stack" onSubmit={calculate}>
         <fieldset disabled={busy || waiting} className="desk-panel desk-table">
           <legend>Uses on this page</legend>
-          {rows.map((row) => {
+          {items.map((row) => {
             const reason = unavailable(row);
-            const selected = chosen.includes(row);
+            const selected = chosen.some((selected) => selected.id === row.id);
             return (
               <label key={row.id} className="desk-row">
                 <span className="desk-check">
@@ -172,13 +204,23 @@ export function BatchPrices({ items, back, changed }: { items: Usage[]; back: st
               </label>
             </div>
           )}
+          {needsReview && (
+            <div className="desk-warning">
+              <p role="alert">
+                Some selected uses changed or are no longer editable. Review the remaining selection.
+              </p>
+              <button className="btn sm" type="button" onClick={() => set(chosen)}>
+                Keep remaining selection
+              </button>
+            </div>
+          )}
           <Problem error={error} />
           {waiting && <p>The selection is locked. Retry to retrieve the result of this same request.</p>}
           <div className="desk-actions">
             <Save
               label={waiting ? "Retry same batch" : "Calculate batch"}
               busy={busy}
-              disabled={chosen.length === 0 || error?.status === 409}
+              disabled={needsReview || chosen.length === 0 || error?.status === 409}
             />
             <Link className="btn" href={back}>
               Return to queue

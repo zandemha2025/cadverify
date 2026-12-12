@@ -8,6 +8,25 @@ export function batchLine(row: Usage) {
   return { usage_id: row.id, expected_version: row.version, expected_decision_id: activeDecision(row) };
 }
 
+/** Carry an explicit selection across a reread only if its scope and predecessor still match. */
+export function currentSelection(selected: Usage[], items: Usage[]) {
+  return selected.flatMap((prior) => {
+    const row = items.find((item) => item.id === prior.id);
+    if (
+      !row ||
+      !row.active ||
+      !row.permissions.includes("write") ||
+      prior.org_id !== row.org_id ||
+      prior.version !== row.version ||
+      prior.requirements_hash !== row.requirements_hash ||
+      prior.mesh_hash !== row.mesh_hash ||
+      activeDecision(prior) !== activeDecision(row)
+    )
+      return [];
+    return [row];
+  });
+}
+
 export type BatchResult = {
   files: number;
   decisions: (Decision & {
