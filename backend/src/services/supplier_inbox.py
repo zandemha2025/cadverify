@@ -80,12 +80,35 @@ class Charges(StrictBody):
     inspection: Money | None = None
 
 
+class Breakdown(StrictBody):
+    material: Money
+    cutting: Money
+    fit_up: Money
+    joining: Money
+    consumables: Money
+    finishing: Money
+    inspection_cost: Money
+    overhead: Money
+
+    def total(self):
+        costs = [Decimal(getattr(self, field)) for field in Breakdown.model_fields]
+        if any(costs[i] <= 0 for i in (0, 1, 2, 3, 4, 6)):
+            raise ValueError("Provide all material, cutting, fit-up, joining, consumables and inspection costs.")
+        return sum(costs, Decimal(0))
+
+
+class FabricationBid(StrictBody):
+    manifest_sha256: Digest
+    breakdown: Breakdown
+
+
 class BidScope(StrictBody):
     process: Label
     quantity: StrictInt = Field(ge=1, le=2_147_483_647)
     revision: Label
     valid_until: Annotated[str, StringConstraints(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
     charges: Charges | None = None
+    fabrication: FabricationBid | None = None
 
     @model_validator(mode="after")
     def calendar(self):
@@ -228,7 +251,7 @@ async def _buyer(session, row):
                           org_id=row.org_id, org_role=membership.org_role, is_superadmin=role == "superadmin")
 
 
-async def _scope(session, ctx, data: Invitation) -> dict:
+async def _scope(session, ctx, data: Invitation, *, include_grade=True) -> dict:
     from src.services.tenant_controls import external_blocked
     from src.services.usage_reviews import require_release
 
@@ -259,6 +282,11 @@ async def _scope(session, ctx, data: Invitation) -> dict:
         if not details:
             raise HTTPException(409, "The approved assembly scope is missing.")
         part["fabrication"] = {k: details[k] for k in ("members", "joints", "shop_process", "inspection")}
+        if include_grade:
+            grade = usage["requirements"].get("grade")
+            if not grade:
+                raise HTTPException(409, "Confirm the assembly grade before requesting a bid.")
+            part["fabrication"]["grade"] = grade
     if "price" in data.permissions:
         candidates = [e for e in snapshot["result"].get("estimates", [])
                       if e.get("process") == process and e.get("quantity") == qty
@@ -279,8 +307,11 @@ async def _scope(session, ctx, data: Invitation) -> dict:
 
 def _response_body(data: Offer | Action) -> dict:
     body = data.model_dump(exclude={"idempotency_key"})
-    if isinstance(data, Offer) and data.scope is None:
-        body.pop("scope", None)
+    if isinstance(data, Offer):
+        if data.scope is None:
+            body.pop("scope", None)
+        elif data.scope.fabrication is None:
+            body["scope"].pop("fabrication", None)
     if isinstance(data, Action) and "expected_offer_id" not in data.model_fields_set:
         body.pop("expected_offer_id", None)
     return body
@@ -308,7 +339,8 @@ async def _verify(session, row, contact, user, permission, *, retry: Action | No
             raise unavailable()
     buyer = await _buyer(session, row)
     spec = Invitation.model_validate({k: m[k] for k in Invitation.model_fields})
-    scope = await _scope(session, buyer, spec)
+    # Reconstruct the fields the buyer actually shared, including pre-grade requests.
+    scope = await _scope(session, buyer, spec, include_grade="grade" in m["part"].get("fabrication", {}))
     if row.expires_at <= now() or any(m[k] != v for k, v in scope.items()):
         raise unavailable()
     return buyer
@@ -508,6 +540,31 @@ async def current_invitation(session, offer: SupplierReply) -> SupplierInvitatio
     return entry[0]
 
 
+def fabrication_problem(manifest: dict, body: dict) -> str | None:
+    part = manifest["part"]
+    scope = body.get("scope") or {}
+    quoted = scope.get("fabrication")
+    if part["process"] != "weldment_fab":
+        return "This request does not cover fabrication." if quoted else None
+    if not part.get("fabrication", {}).get("grade"):
+        return "This request predates material grades. Ask the buyer to issue a replacement."
+    if not quoted:
+        return "Provide the eight fabrication costs for one completed assembly."
+    if (scope["quantity"] != part["quantity"] or scope["revision"] != manifest["revision"]
+            or scope["process"] != part["process"]):
+        return "Confirm the requested assembly, lot and revision."
+    try:
+        bid = FabricationBid.model_validate(quoted)
+        if bid.manifest_sha256 != digest(manifest):
+            return "Use the current assembly request for this facility."
+        total = bid.breakdown.total()
+    except ValueError:
+        return "Confirm all eight operations. Only finishing and overhead may be zero."
+    if total != Decimal(body["amount"]):
+        return "The eight fabrication costs must add up to the price per assembly."
+    return None
+
+
 async def respond(session, uid, row, data: Offer | Action, *, buyer=False):
     body = _response_body(data)
     previous = await session.scalar(select(SupplierReply).where(
@@ -524,6 +581,8 @@ async def respond(session, uid, row, data: Offer | Action, *, buyer=False):
     if isinstance(data, Offer):
         if data.previous_id != (current.id if current else None):
             raise HTTPException(409, "Reload the latest offer before submitting a correction.")
+        if problem := fabrication_problem(row.manifest, body):
+            raise HTTPException(422, problem)
         version = current.version + 1 if current else 1
         row.state = "quoted"
     else:

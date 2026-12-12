@@ -14,6 +14,8 @@ from src.services import usage_access as access
 
 
 def mismatches(manifest: dict, body: dict, today: date) -> list[str]:
+    if problem := inbox.fabrication_problem(manifest, body):
+        return [problem]
     scope = body.get("scope")
     if not scope:
         return ["Scope and validity unconfirmed"]
@@ -35,17 +37,26 @@ def mismatches(manifest: dict, body: dict, today: date) -> list[str]:
 def check_receipt(manifest: dict, body: dict, receipt) -> None:
     scope = body.get("scope")
     if not scope:
+        if problem := inbox.fabrication_problem(manifest, body):
+            raise ValueError(problem)
         # Earlier unit-only offers have no delivered cost to validate against.
         if receipt.charges is not None:
             raise ValueError("No lot charges were recorded on the named offer.")
         return
-    if (mismatches(manifest, body, access.now().date())
-            or receipt.valid_until > date.fromisoformat(scope["valid_until"])
+    if reasons := mismatches(manifest, body, access.now().date()):
+        raise ValueError(" · ".join(reasons))
+    if (receipt.valid_until > date.fromisoformat(scope["valid_until"])
             or receipt.charges is None
             or any(Decimal(value) != Decimal(scope["charges"][key]) for key, value in
                    receipt.charges.model_dump().items() if value is not None)
             or receipt.charges.inspection is None):
         raise ValueError("The offered scope, validity or lot charges differ.")
+    fabrication = scope.get("fabrication")
+    if fabrication and (not receipt.weldment or any(
+        Decimal(getattr(receipt.weldment, key)) != Decimal(value)
+        for key, value in fabrication["breakdown"].items()
+    )):
+        raise ValueError("Each operation must match the supplier's price for one assembly.")
 
 
 async def comparison(session, ctx, usage_id: str) -> dict:

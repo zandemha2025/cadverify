@@ -19,6 +19,7 @@ from pydantic import (
 
 from src.costing.supplier_holdout import require_specific
 from src.services.supplier_inbox import (
+    Breakdown,
     Charges,
     Currency,
     Digest,
@@ -63,23 +64,6 @@ class Job(StrictBody):
         if self.yield_fraction and Decimal(self.yield_fraction) > 1:
             raise ValueError("Yield is a fraction.")
         return self
-
-
-class Breakdown(StrictBody):
-    material: Money
-    cutting: Money
-    fit_up: Money
-    joining: Money
-    consumables: Money
-    finishing: Money
-    inspection_cost: Money
-    overhead: Money
-
-    def total(self):
-        costs = [Decimal(getattr(self, field)) for field in Breakdown.model_fields]
-        if any(costs[i] <= 0 for i in (0, 1, 2, 3, 4, 6)):
-            raise ValueError("Provide all material, cutting, fit-up, joining, consumables and inspection costs.")
-        return sum(costs, Decimal(0))
 
 
 class Fabrication(Breakdown):
