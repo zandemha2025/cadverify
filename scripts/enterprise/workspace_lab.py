@@ -32,6 +32,8 @@ JOURNEYS = (
     "controls",
     "session",
     "decision",
+    "transition",
+    "scoped",
     "engineering",
     "access",
     "imports",

@@ -128,8 +128,8 @@ export function useOperation() {
     try {
       const result = await action();
       if (token === generation.current) {
-        last.current = null;
         complete(result);
+        last.current = null;
       }
     } catch (err) {
       if (token === generation.current) setError(describe(err));

@@ -15,6 +15,7 @@ export const R = {
   parts: "/app/parts",
   records: "/app/parts/records",
   queue: "/app/decisions",
+  transition: "/app/decisions/transition",
   plan: "/app/decisions/planning",
   sourcing: "/app/decisions/sourcing",
   ledger: "/app/decisions/evidence",
@@ -73,6 +74,7 @@ export const NAV: { key: NavSection; label: string; href: string; pilot?: boolea
 export const TABS: Record<Exclude<NavSection, "home">, { label: string; href: string }[]> = {
   decisions: [
     { label: "Work queue", href: R.queue },
+    { label: "Demand", href: R.transition },
     { label: "Planning", href: R.plan },
     { label: "Supplier requests", href: R.sourcing },
     { label: "Price evidence", href: R.ledger },

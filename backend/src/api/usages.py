@@ -182,6 +182,29 @@ async def create_usage(
     return await reviews.detail(session, ctx, uid)
 
 
+@router.get("/record-access")
+@limiter.limit("600/hour")
+async def record_access(
+    request: Request, response: Response, mesh_hash: Digest, record_id: Name,
+    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.viewer)),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Can a completed browser check still show this exact file-only price?"""
+    from sqlalchemy import select
+    from sqlalchemy.orm import load_only
+
+    from src.auth.org_context import caller_org_subquery
+    from src.db.models import CostDecision
+
+    # The same legacy ORM guard as the saved-record read suppresses controlled
+    # hashes. Do not disclose whether a missing answer has a grant elsewhere.
+    row = await session.scalar(select(CostDecision).options(load_only(CostDecision.ulid)).where(
+        CostDecision.org_id == ctx.org_id, CostDecision.org_id == caller_org_subquery(ctx.user_id),
+        CostDecision.ulid == record_id, CostDecision.mesh_hash == mesh_hash,
+    ))
+    return {"available": row is not None}
+
+
 @router.get("/impact")
 @limiter.limit("120/hour")
 async def usage_impact(

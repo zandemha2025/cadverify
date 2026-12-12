@@ -115,6 +115,24 @@ async def grant(owner, path, user_id, action, **extra):
         user_id=user_id, action=action, reason="Assigned for this fixture", expires_at=future(), **extra))
 
 
+async def test_opening_a_cached_price_rechecks_the_exact_record_in_the_current_workspace(plant):
+    tenant, _, clients, mesh, _ = plant
+    owner, other = clients["owner"], clients["other"]
+    path = API + "/record-access"
+    query = {"mesh_hash": mesh, "record_id": tenant["source"]}
+    result = await owner.get(path, params=query)
+    assert result.status_code == 200 and result.json() == {"available": True}
+    assert "no-store" in result.headers["cache-control"]
+    # The other workspace also has an unscoped price for these bytes.
+    missing = await other.get(path, params=query)
+    assert missing.status_code == 200 and missing.json() == {"available": False}
+    for mismatch in ({"mesh_hash": "0" * 64}, {"record_id": str(ULID())}):
+        assert (await owner.get(path, params={**query, **mismatch})).json() == missing.json()
+    await post(owner, API, body(mesh))
+    for client in (owner, clients["viewer"]):
+        assert (await client.get(path, params=query)).json() == missing.json()
+
+
 async def test_shared_file_has_scoped_versions_real_credentials_and_no_legacy_bypass(plant):
     tenant, users, clients, mesh, data = plant
     owner, viewer, other = (clients[k] for k in ("owner", "viewer", "other"))

@@ -26,15 +26,18 @@ import { Difference, Facts, SourceData } from "./facts";
 import { Geometry } from "./geometry";
 import { EngineeringReview, type Inspection } from "./engineering-review";
 import { EditRequirements, Register } from "./requirements";
+import { activeDecision } from "./batch";
 
 function Run({ row, done }: { row: Usage; done: (s: string) => void }) {
   const { busy, error, send } = useOperation();
   const missing = requiredInputs(row.requirements);
-  const replacing = !!row.decision && row.decision.status !== "superseded";
+  const replacing = activeDecision(row);
   function calculate(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    void send("/usages/" + row.id + "/decisions", { expected_version: row.version, rerun: true }, () =>
-      done("Calculation recorded. Check the selected route and review requirements."),
+    void send(
+      "/usages/" + row.id + "/decisions",
+      { expected_version: row.version, expected_decision_id: replacing, rerun: true },
+      () => done("Calculation recorded. Check the selected route and review requirements."),
     );
   }
   if (missing.length) return <p>To calculate, add {missing.join(", ")} in requirements.</p>;
@@ -216,9 +219,7 @@ export function RecordView({ id, back, changed, created }: Props) {
     revision,
   );
   const history = useRead<History>(
-    row && (tab === "access" || tab === "history" || (tab === "decision" && row.decision))
-      ? base + "/history"
-      : null,
+    row && (tab === "access" || tab === "history" || (tab === "decision" && row.decision)) ? base + "/history" : null,
     revision,
   );
   const title = useRef<HTMLHeadingElement>(null);

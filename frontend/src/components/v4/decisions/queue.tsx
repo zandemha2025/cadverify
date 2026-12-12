@@ -25,6 +25,7 @@ import {
 } from "./domain";
 import { Register } from "./requirements";
 import { RecordView } from "./record";
+import { BatchPrices } from "./batch-prices";
 
 const PAGE = 50;
 const fields = ["program", "site", "role", "status", "reason", "due_before", "owner"] as const;
@@ -220,6 +221,7 @@ export function DecisionQueue() {
   const offset = Math.max(0, Math.min(1_000_000, Number.parseInt(params.get("offset") ?? "0", 10) || 0));
   const part = new URLSearchParams(query).get("mesh_hash");
   const usageId = safeId(params.get("usage"));
+  const batch = params.get("batch") === "1";
   const creating = params.get("new") === "1";
   const canCreate = organization?.org_role === "admin" && user?.role !== "superadmin" && user?.role !== "viewer";
   const base = listUrl(query, offset);
@@ -251,6 +253,7 @@ export function DecisionQueue() {
   };
   const rows = list.data;
   const total = rows?.count ?? 0;
+  const canBatch = rows?.items.some((r) => r.permissions.includes("write") && r.active);
   const invalid = params.has("part") && (!validHash(part) || params.getAll("part").length !== 1);
   if (invalid || (params.has("usage") && !usageId))
     return (
@@ -258,6 +261,17 @@ export function DecisionQueue() {
         <Link href={R.queue}>Open the queue</Link>
       </Empty>
     );
+  if (batch && !usageId && !creating) {
+    if (list.loading) return <Waiting />;
+    if (list.error) return <Problem error={list.error} retry={list.retry} />;
+    if (!rows || !canBatch)
+      return (
+        <Empty title="No editable uses on this page">
+          <Link href={base}>Return to queue</Link>
+        </Empty>
+      );
+    return <BatchPrices key={base} items={rows.items} back={base} changed={list.revalidate} />;
+  }
   const create = canCreate ? (
     <Link className="btn ink" href={selected("new=1")}>
       <Plus size={16} aria-hidden />
@@ -298,6 +312,11 @@ export function DecisionQueue() {
                 Refresh
               </button>
               {create}
+              {canBatch && (
+                <Link className="btn" href={selected("batch=1")}>
+                  Calculate selected uses
+                </Link>
+              )}
             </>
           }
         />

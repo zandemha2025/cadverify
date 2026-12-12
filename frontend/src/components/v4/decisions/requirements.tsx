@@ -5,6 +5,7 @@ import { PROCESS_NAME } from "../process-names";
 import { CERTIFICATIONS, FINISHES, HEAT_TREATMENTS, INSPECTIONS, normalizeSpecs } from "../part/specs";
 import { Back, Field, Problem, Save, ScreenTitle, Waiting } from "./components";
 import { useOperation, useRead } from "./data";
+import { demandSummary } from "./batch";
 import { components, titleCase, validHash, worksheet, type Member, type Requirements, type Usage } from "./domain";
 
 type Impact = {
@@ -41,6 +42,8 @@ function readRequirements(fields: FormData, hash: string, original: Requirements
     quantity,
     process: process || null,
     annual_volume: integer(fields, "annual_volume"),
+    demand_year: integer(fields, "demand_year"),
+    bom_roots_per_year: integer(fields, "bom_roots_per_year"),
     units_per_parent: integer(fields, "units_per_parent"),
     parent_assembly: get(fields, "parent_assembly") || null,
     material: get(fields, "material") || null,
@@ -147,6 +150,97 @@ function Fabrication({ source }: { source: Requirements["fabrication"] }) {
   );
 }
 
+function Demand({ value }: { value: Requirements }) {
+  const [basis, choose] = useState(value.demand_basis ?? "");
+  const [year, setYear] = useState(value.demand_year?.toString() ?? "");
+  const [direct, setDirect] = useState(value.annual_volume?.toString() ?? "");
+  const [roots, setRoots] = useState(value.bom_roots_per_year?.toString() ?? "");
+  const [parent, setParent] = useState(value.parent_assembly ?? "");
+  const [units, setUnits] = useState(value.units_per_parent?.toString() ?? "");
+  const assembly = basis === "bom";
+  const total = demandSummary({
+    demand_basis: basis,
+    demand_year: Number(year),
+    units_per_parent: Number(units),
+    parent_assembly: parent,
+    ...(assembly ? { bom_roots_per_year: Number(roots) } : { annual_volume: Number(direct) }),
+  });
+  return (
+    <>
+      <Field label="Demand basis">
+        <select name="demand_basis" value={basis} onChange={(e) => choose(e.target.value)}>
+          <option value="">Unspecified</option>
+          <option value="flat">Direct demand</option>
+          <option value="bom">Assembly demand (BOM)</option>
+          <option value="repair">Repair</option>
+          <option value="replacement">Replacement</option>
+        </select>
+      </Field>
+      <Field label="Demand year">
+        <input
+          type="number"
+          name="demand_year"
+          min="1900"
+          max="9999"
+          value={year}
+          onChange={(e) => setYear(e.target.value)}
+        />
+      </Field>
+      {assembly ? (
+        <Field label="Assemblies per year">
+          <input
+            type="number"
+            min="1"
+            max="2147483647"
+            name="bom_roots_per_year"
+            value={roots}
+            required
+            onChange={(e) => setRoots(e.target.value)}
+          />
+        </Field>
+      ) : (
+        <Field label="Annual units">
+          <input
+            type="number"
+            min="1"
+            max="2147483647"
+            name="annual_volume"
+            value={direct}
+            onChange={(e) => setDirect(e.target.value)}
+          />
+        </Field>
+      )}
+      <Field label="Parent assembly">
+        <input
+          name="parent_assembly"
+          maxLength={180}
+          required={assembly}
+          pattern={assembly ? ".*\\S.*" : undefined}
+          value={parent}
+          onChange={(e) => setParent(e.target.value)}
+        />
+      </Field>
+      <Field label="Units per parent">
+        <input
+          type="number"
+          name="units_per_parent"
+          min="1"
+          max="2147483647"
+          required={assembly}
+          value={units}
+          onChange={(e) => setUnits(e.target.value)}
+        />
+      </Field>
+      <p className="desk-full" role="status">
+        {total
+          ? "Declared demand · " + total
+          : "Without a demand basis, year and volume, this use stays out of annual totals."}
+        {assembly && " Assembly demand replaces any direct annual quantity for this use."}
+      </p>
+    </>
+  );
+}
+
 function Inputs({ value = {}, members }: { value?: Requirements; members?: Member[] }) {
   const [process, choose] = useState(value.process ?? "");
   const specs = normalizeSpecs(value.part_specs);
@@ -228,29 +322,7 @@ function Inputs({ value = {}, members }: { value?: Requirements; members?: Membe
       <fieldset>
         <legend>Demand and ownership</legend>
         <div className="desk-grid">
-          <Field label="Annual units">
-            <input type="number" min="1" max="2147483647" name="annual_volume" defaultValue={value.annual_volume} />
-          </Field>
-          <Field label="Demand basis">
-            <select name="demand_basis" defaultValue={value.demand_basis ?? ""}>
-              <option value="">Unspecified</option>
-              <option value="flat">Direct demand</option>
-              <option value="repair">Repair</option>
-              <option value="replacement">Replacement</option>
-            </select>
-          </Field>
-          <Field label="Parent assembly">
-            <input name="parent_assembly" maxLength={180} defaultValue={value.parent_assembly} />
-          </Field>
-          <Field label="Units per parent">
-            <input
-              type="number"
-              name="units_per_parent"
-              min="1"
-              max="2147483647"
-              defaultValue={value.units_per_parent}
-            />
-          </Field>
+          <Demand value={value} />
           <Field label="Due date">
             <input type="date" name="due_date" defaultValue={value.due_date} />
           </Field>

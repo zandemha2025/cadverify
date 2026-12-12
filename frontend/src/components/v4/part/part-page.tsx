@@ -34,7 +34,8 @@ import { OrientPanel } from "../orient/panel";
 import { matOf, orientationParam, recordOf } from "../orient/orient";
 import type { Lens } from "./ctx";
 import { R } from "../routes";
-import { Empty, Failed, Loading } from "../ui";
+import { PartUses, PriceAccess } from "../decisions/part-uses";
+import { Failed, Loading } from "../ui";
 import { isQuotaErrorMessage } from "@/lib/api-recovery";
 import "./part.css";
 
@@ -291,26 +292,7 @@ export function PartPage({ partKey }: { partKey: string }) {
     );
   }
   if (!session && saved && !saved.latest && !saved.validation && !saved.decisions.length) {
-    return (
-      <main className="world pv" aria-label="Part">
-        <div className="pagehead wide">
-          <Link href={R.parts} style={{ fontSize: 12.5, textDecoration: "none" }}>
-            ‹ Parts
-          </Link>
-          <h1 className="ptitle">Part not found</h1>
-          <p className="pmeta">
-            <span className="mono">{partKey.slice(0, 16)}</span>
-          </p>
-        </div>
-        <div className="content full">
-          <div className="panel">
-            <Empty title="Nothing saved for this part" actions={<Link className="btn ink sm" href={R.check}>Check a part</Link>}>
-              No check or record in your organization has this fingerprint. If you checked it in another organization, switch to it from the account menu.
-            </Empty>
-          </div>
-        </div>
-      </main>
-    );
+    return <PartUses hash={partKey} />;
   }
   const running = session?.status === "running";
   const quotaMessage = !session || quotaClosed ? null : session.failure?.kind === "quota" ? session.failure.message : isQuotaErrorMessage(session.result?.costError ?? null) ? session.result!.costError! : null;
@@ -365,7 +347,7 @@ export function PartPage({ partKey }: { partKey: string }) {
       ) : null}
     </>
   );
-  return (
+  const result = (
     <PartView
       key={partKey}
       data={data}
@@ -384,4 +366,8 @@ export function PartPage({ partKey }: { partKey: string }) {
       file={file}
     />
   );
+  if (data.decisionId && !running && !session?.panel && !session?.sample) {
+    return <PriceAccess hash={partKey} record={data.decisionId}>{result}</PriceAccess>;
+  }
+  return result;
 }

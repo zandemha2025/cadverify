@@ -54,6 +54,8 @@ export type Requirements = {
   valid_to?: string;
   parent_assembly?: string;
   units_per_parent?: number;
+  bom_roots_per_year?: number;
+  demand_year?: number;
   demand_basis?: string;
   part_specs?: Record<string, unknown>;
   service_environment?: Record<string, unknown>;
