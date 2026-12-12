@@ -410,6 +410,21 @@ def limits_cases(geometry, false_fit=None):
     return cases
 
 
+def prepare_limits(geometry, roster):
+    if (
+        geometry is None
+        or geometry.get("archive_sha256")
+        or {case["id"] for case in geometry["cases"]} != set(limits_members())
+    ):
+        raise ValueError("Use a report generated with reference_corpus.py --family limits")
+    return prepare({
+        "method": LIMITS_METHOD,
+        "as_of": date.today().isoformat(),
+        "roster": roster,
+        "cases": limits_cases(geometry),
+    }, geometry)
+
+
 def limits_demo(geometry):
     samples = []
     for false_fit in (None, "large"):
@@ -455,6 +470,20 @@ def read_ballots(paths):
     return rows
 
 
+def read_return(path, packet, role, conflicts):
+    """Check a single participant's complete response before the next handoff."""
+    rows = read_ballots([path])
+    verified = _verified(packet, packet["review_keys"], rows)
+    tokens = set(conflicts) if role == "adjudicator" else {case["token"] for case in packet["cases"]}
+    if set(verified) != tokens or any(set(group) != {role} for group in verified.values()):
+        raise ValueError("Each assigned drawing needs one signature from the expected reviewer")
+    if role == "adjudicator":
+        for token, group in verified.items():
+            if group[role]["label"]["conflict_sha256"] != dispute(conflicts[token]):
+                raise ValueError("The resolution belongs to another pair of signed ballots")
+    return rows
+
+
 def read_limits_packet(path):
     packet = json.loads(path.read_bytes())
     if set(packet) != {"version", "cases", "review_keys", "as_of"} or packet["version"] != 2:
@@ -462,7 +491,10 @@ def read_limits_packet(path):
     keys = TypeAdapter(dict[Role, Digest]).validate_python(packet["review_keys"])
     if set(keys) != set(ROLES) or len(set(keys.values())) != len(ROLES):
         raise ValueError("Missing or duplicate public keys")
-    if len({c["token"] for c in packet["cases"]}) != len(packet["cases"]):
+    if date.fromisoformat(packet["as_of"]).isoformat() != packet["as_of"]:
+        raise ValueError("Invalid packet date")
+    tokens = TypeAdapter(list[Digest]).validate_python([c["token"] for c in packet["cases"]])
+    if len(set(tokens)) != len(tokens):
         raise ValueError("Duplicate drawing token")
     for item, source in zip(packet["cases"], limits_members().values(), strict=True):
         if item != {
@@ -503,11 +535,11 @@ def response(prompt, *, choices=False, optional=False):
             return value
 
 
-def vote(packet, directory, conflicts):
+def vote(packet, directory, conflicts, *, expected_role=None):
     key = Ed25519PrivateKey.from_private_bytes((directory / "private.key").read_bytes())
     public = key.public_key().public_bytes_raw().hex()
     role = next((r for r, value in packet["review_keys"].items() if value == public), None)
-    if not role or (role == "adjudicator") != (conflicts is not None):
+    if not role or (expected_role and role != expected_role) or (role == "adjudicator") != (conflicts is not None):
         raise ValueError("The signing key or dispute file does not match the role")
     pairs = disputes(packet, read_ballots([conflicts]), adjudicating=True) if conflicts is not None else {}
     signed = []
@@ -521,8 +553,10 @@ def vote(packet, directory, conflicts):
             print(*point, sep=", ")
         for prior in pair or []:
             label = prior["label"]
-            fields = ("role", "decision", "reasoning", "uncertainty", "exception")
-            print(json.dumps({k: label.get(k) for k in fields}, ensure_ascii=False))
+            print(f"Reviewer {label['role'].upper()} chose {label['decision']}.")
+            for field in ("reasoning", "uncertainty", "exception"):
+                if label.get(field):
+                    print("  " + field.capitalize(), "·", json.dumps(label[field], ensure_ascii=False))
         signed.append(sign(
             packet, key, index, role, response("Choose eligible, blocked or abstained.", choices=True),
             reasoning=response("Explain the decision."),
@@ -582,21 +616,10 @@ def main():
         print(json.dumps([entry for pair in pairs.values() for entry in pair]))
     elif args.action in ("prepare", "prepare-limits"):
         if args.action == "prepare-limits":
-            if (
-                geometry is None
-                or geometry.get("archive_sha256")
-                or {c["id"] for c in geometry["cases"]} != set(limits_members())
-            ):
-                parser.error("Use a report generated with reference_corpus.py --family limits")
-            raw = {
-                "method": LIMITS_METHOD,
-                "as_of": date.today().isoformat(),
-                "roster": {role: json.loads(getattr(args, role).read_bytes()) for role in ROLES},
-                "cases": limits_cases(geometry),
-            }
+            roster = {role: json.loads(getattr(args, role).read_bytes()) for role in ROLES}
+            frozen = prepare_limits(geometry, roster)
         else:
-            raw = json.loads(args.input.read_bytes())
-        frozen = prepare(raw, geometry)
+            frozen = prepare(json.loads(args.input.read_bytes()), geometry)
         args.directory.mkdir(mode=0o700)
         for name, content in (("frozen", frozen), ("packet", frozen["packet"])):
             (args.directory / (name + ".json")).write_bytes(canonical(content))

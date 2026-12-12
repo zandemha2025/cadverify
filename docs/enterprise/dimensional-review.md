@@ -1,87 +1,35 @@
 # Review two synthetic drawings offline
 
-One coordinator runs the importer. Two people inspect the drawings separately. A third person resolves disagreements. Use only the bundled synthetic designs and disposable keys. No customer files, service accounts or network connection are needed.
+One coordinator runs the importer. Reviewers A and B work separately. A third reviewer resolves disagreements. Use only the two bundled drawings, invented aliases and disposable keys.
 
-## Set up a private folder
+## Run your command again whenever a file arrives
 
-Each person runs these commands from the repository root with the same checkout and backend Python 3.12 environment. Keep the terminal open. Each person has a different `work` folder.
+Use separate local accounts or machines with the same checkout and backend Python 3.12 environment. Everyone runs their own line from the repository root before exchanging files. You can close the terminal between steps.
 
-```sh
-work=$(mktemp -d /tmp/scalecad-review.XXXXXX)
-python_bin=${PYTHON:-backend/.venv/bin/python}
-tool=scripts/enterprise/blind_review.py
-printf '%s\n' "$work"
-```
+| Your role | Your command |
+| --- | --- |
+| Coordinator | `backend/.venv/bin/python scripts/enterprise/dimensional_review.py coordinator ~/desk-review` |
+| Reviewer A | `backend/.venv/bin/python scripts/enterprise/dimensional_review.py a ~/desk-review` |
+| Reviewer B | `backend/.venv/bin/python scripts/enterprise/dimensional_review.py b ~/desk-review` |
+| Adjudicator | `backend/.venv/bin/python scripts/enterprise/dimensional_review.py adjudicator ~/desk-review` |
 
-## Register the three reviewers
+The command creates a private `desk-review` folder in your home directory. Choose a new folder name for every exercise. Keep all files in place. Copy only the named files from your `send` folder to the recipient's `receive` folder through a private offline handoff. Never share a whole folder.
 
-Each reviewer, including the adjudicator, chooses a different alias and an expiry date. Replace the example values.
+## Exchange the files in order
 
-```sh
-"$python_bin" "$tool" enroll "$work/mine" oak 2027-12-31
-```
+1. **All three reviewers** choose different aliases and enter an expiry date. Give the coordinator your public file, `a.json`, `b.json` or `adjudicator.json`. Keep the unencrypted `mine/private.key` to yourself.
+2. **The coordinator** confirms who controls each key and runs the same command. It imports the two examples and freezes the predictions. **Record the printed SHA-256 separately before sharing anything.** It appears once. Keep `frozen.json` private. Give only `packet.json` to A and B, separately. Keep test results and other answers out of their review.
+3. **A and B** inspect each coordinate sheet and its fit criterion. Choose `eligible`, `blocked` or `abstained`. Explain your decision and record any uncertainty or exception. Return only `a-signed.json` or `b-signed.json` to the coordinator.
+4. **The coordinator** checks the returns by running the command again. If prompted for the SHA-256, skip to step 6. If the command asks for a resolution, give the adjudicator `packet.json` and `disputes.json`.
+5. **The adjudicator** reviews each disputed drawing and both signed explanations. Return only `resolution.json`. The signature binds each decision to the original pair of answers.
+6. **The coordinator** enters the SHA-256 from the separate record when prompted. Read the summary and keep `result.json` with the original evidence. If the record is lost, start a new exercise with fresh keys.
 
-Give the coordinator only `mine/public.json`. Keep `mine/private.key` in your private folder. This unencrypted key is for one exercise only. The tool creates it with owner-only permissions. Never use a company key or send the whole folder.
+## Interpret the result
 
-## Freeze the measurements
+| Exit | Meaning |
+| --- | --- |
+| 0 | The current step completed. If the command asks for files, the review is pending. Only a saved report gives a score. |
+| 1 | The report says `hold`. An uncertainty, exception or abstention keeps the study on hold even if both predictions match. |
+| 2 | The step stopped. Check the original files and rerun your command. An interrupted vote restarts before signing. |
 
-The coordinator saves the three public files as `a.json`, `b.json` and `adjudicator.json` in the coordinator's folder. Confirm who controls each key. Run the following commands before collecting any answers.
-
-```sh
-PYTHONPATH=backend PARSE_POOL_WORKERS=1 "$python_bin" scripts/enterprise/reference_corpus.py \
-	--family limits > "$work/limits.json"
-anchor=$("$python_bin" "$tool" prepare-limits "$work/limits.json" "$work/batch" \
-	--a "$work/a.json" --b "$work/b.json" --adjudicator "$work/adjudicator.json")
-printf '%s\n' "$anchor"
-```
-
-Stop if either command fails. Record the printed SHA-256 separately. Keep `batch/frozen.json` private. Give each initial reviewer only `batch/packet.json`. Keep the predictions, parser report, examples and other ballots out of the review.
-
-## Record independent decisions
-
-Each initial reviewer saves the packet as `packet.json` in their own folder. Inspect each coordinate sheet and the stated fit criterion. Choose `eligible`, `blocked` or `abstained`. Explain your decision. Record uncertainties and exceptions separately. Leave those fields blank when none apply.
-
-```sh
-"$python_bin" "$tool" vote "$work/packet.json" "$work/mine" "$work/ballot.json"
-```
-
-Return only `ballot.json` to the coordinator. The coordinator saves the files as `a-signed.json` and `b-signed.json`. Do not edit a signed file. Use a fresh output name if you need to repeat a step.
-
-## Resolve differences
-
-The coordinator checks both signatures and exports only disagreements.
-
-```sh
-"$python_bin" "$tool" disputes "$work/batch/packet.json" \
-	"$work/a-signed.json" "$work/b-signed.json" > "$work/disputes.json"
-cat "$work/disputes.json"
-```
-
-If the command fails, stop. If the output is `[]`, skip adjudication. Otherwise give the adjudicator `packet.json` and `disputes.json`. The adjudicator saves both files in their own folder and runs this command.
-
-```sh
-"$python_bin" "$tool" vote "$work/packet.json" "$work/mine" "$work/resolution.json" \
-	--disputes "$work/disputes.json"
-```
-
-Inspect each disputed drawing and the two explanations. Return only `resolution.json`. The signature binds the resolution to both original ballots.
-
-## Score the frozen study
-
-The coordinator checks `anchor` against the separate record. If there was a disagreement, save the returned file as `resolution.json` in the coordinator's folder. Start each study with a fresh folder to keep old ballots out of the score.
-
-```sh
-(
-	set -- "$work/a-signed.json" "$work/b-signed.json"
-	if [ -f "$work/resolution.json" ]; then
-		set -- "$@" "$work/resolution.json"
-	fi
-	"$python_bin" "$tool" score "$work/batch/frozen.json" "$@" \
-		--expected-sha256 "$anchor" > "$work/result.json"
-)
-cat "$work/result.json"
-```
-
-A valid report has either `fixture_pass` or `hold`. A hold exits with status 1. Check missing votes, disagreements, exceptions and uncertainty. A refusal without a report means the input failed verification. Retain the original files for diagnosis.
-
-The program checks signatures. The coordinator must still establish who reviewed the drawings and whether they worked independently. Every score leaves `qualified` and `independent_human_review_verified` false.
+A `fixture_pass` covers only these drawings. Signatures cannot establish who reviewed them or whether they worked independently. Every score keeps `qualified` and `independent_human_review_verified` false.

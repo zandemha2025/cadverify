@@ -1,6 +1,7 @@
 """Confusion, evidence and misuse checks, with new disposable signer keys per test."""
 
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -215,6 +216,12 @@ class BlindReviewTests(unittest.TestCase):
             fits = "eligible\nAll three spans fit.\n\n\n"
             too_large = "blocked\nAn axis is longer than the available space.\n\n\n"
             run("vote", "damaged.json", "a", "a.json", answers=fits + too_large, status=1)
+            for field in ("token", "as_of"):
+                damaged = json.loads(public)
+                target = damaged if field == "as_of" else damaged["cases"][0]
+                target[field] = "eligible"
+                (folder / "damaged.json").write_text(json.dumps(damaged))
+                run("vote", "damaged.json", "a", "a.json", answers=fits + too_large, status=1)
             prompts = run("vote", packet, "a", "a.json", answers="unsure\n" + fits + too_large)
             self.assertIn("Use one of the listed decisions", prompts)
             run("vote", packet, "b", "b.json", answers=too_large + too_large)
@@ -261,3 +268,118 @@ class BlindReviewTests(unittest.TestCase):
         self.anchor = review.digest(self.frozen)
         with self.assertRaises(ValueError):
             self.score(ballots)
+
+
+class DimensionalHandoffTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name)
+        self.coordinator = self.work / "coordinator"
+
+    def resume(self, role, answers="", *, status=0, folder=None):
+        result = subprocess.run(
+            [sys.executable, str(Path(review.__file__).with_name("dimensional_review.py")), role, folder or role],
+            cwd=self.work, input=answers, text=True, capture_output=True, check=False, timeout=60,
+        )
+        self.assertEqual(result.returncode, status, result.stderr)
+        return result.stdout + result.stderr
+
+    def transfer(self, sender, recipient, name):
+        payload = (self.work / sender / "send" / name).read_bytes()
+        (self.work / recipient / "receive" / name).write_bytes(payload)
+        return payload
+
+    def begin(self):
+        self.assertIn("a.json", self.resume("coordinator"))
+        for role in review.ROLES:
+            name = role + ".json"
+            self.assertIn(name, self.resume(role, f"alias-{role}\n2099-01-01\n"))
+            self.assertEqual([p.name for p in (self.work / role / "send").iterdir()], [name])
+            public = self.transfer(role, "coordinator", name)
+            self.assertEqual(set(json.loads(public)), set(review.Reviewer.model_fields))
+        created = self.resume("coordinator")
+        frozen = (self.coordinator / "frozen.json").read_bytes()
+        anchor = hashlib.sha256(frozen).hexdigest()
+        self.assertIn(anchor, created)
+        self.assertNotIn(anchor, self.resume("coordinator"))
+        self.assertEqual((self.coordinator / "frozen.json").read_bytes(), frozen)
+        return anchor
+
+    def test_repeat_one_command_across_separate_sessions(self):
+        anchor = self.begin()
+        fits = "eligible\nعينة\n\n\n"
+        over = "blocked\nサイズを確認\n\n\n"
+        for role in review.REVIEWERS:
+            packet = self.transfer("coordinator", role, "packet.json")
+            for secret in (b"alias-", b"prediction", b"geometry", b"blocked", b"eligible"):
+                self.assertNotIn(secret, packet)
+            name = role + "-signed.json"
+            self.resume(role, "eligible\n", status=2)
+            self.assertFalse((self.work / role / "send" / name).exists())
+            answers = (fits if role == "a" else over) + over
+            self.assertIn(name, self.resume(role, answers))
+            original = self.transfer(role, "coordinator", name)
+            self.assertIn(name, self.resume(role))
+            self.assertEqual((self.work / role / "send" / name).read_bytes(), original)
+        returned = self.coordinator / "receive/b-signed.json"
+        original = returned.read_bytes()
+        returned.write_bytes((self.coordinator / "receive/a-signed.json").read_bytes())
+        self.assertIn("b-signed.json", self.resume("coordinator", status=2))
+        self.assertFalse((self.coordinator / "send/disputes.json").exists())
+        returned.write_bytes(original)
+        self.assertIn("resolution.json", self.resume("coordinator"))
+        self.assertFalse((self.coordinator / "result.json").exists())
+        self.transfer("coordinator", "adjudicator", "packet.json")
+        pairs = self.transfer("coordinator", "adjudicator", "disputes.json")
+        self.assertEqual(len(json.loads(pairs)), 2)
+        prompts = self.resume("adjudicator", fits)
+        self.assertIn("Reviewer A chose eligible", prompts)
+        self.assertIn("عينة", prompts)
+        self.assertNotIn("Drawing 2", prompts)
+        self.transfer("adjudicator", "coordinator", "resolution.json")
+        self.resume("coordinator", "0" * 64 + "\n", status=2)
+        self.assertFalse((self.coordinator / "result.json").exists())
+        self.assertIn("fixture_pass", self.resume("coordinator", anchor + "\n"))
+        result = json.loads((self.coordinator / "result.json").read_bytes())
+        self.assertEqual(result["frozen_sha256"], anchor)
+        self.assertEqual(result["total"]["adjudicated"], 1)
+        self.assertFalse(result["qualified"])
+        self.assertFalse(result["independent_human_review_verified"])
+
+    def test_agreement_with_uncertainty_stays_on_hold_and_retains_exact_records(self):
+        anchor = self.begin()
+        for role in review.REVIEWERS:
+            self.transfer("coordinator", role, "packet.json")
+            note = "uncertain" if role == "b" else ""
+            self.resume(role, f"eligible\nChecked dimensions\n{note}\n\nblocked\nChecked dimensions\n\n\n")
+            self.transfer(role, "coordinator", role + "-signed.json")
+        record = self.coordinator / "frozen.json"
+        original = record.read_bytes()
+        record.write_bytes(original + b" ")
+        self.resume("coordinator", anchor + "\n", status=2)
+        self.assertFalse((self.coordinator / "result.json").exists())
+        record.write_bytes(original)
+        outcome = self.resume("coordinator", anchor + "\n", status=1)
+        self.assertIn("hold", outcome)
+        self.assertIn("Uncertain drawings 1", outcome)
+        self.assertFalse((self.coordinator / "send/disputes.json").exists())
+        report = json.loads((self.coordinator / "result.json").read_bytes())
+        self.assertEqual(report["total"]["correct"], 2)
+        self.assertEqual(report["total"]["uncertain"], 1)
+        self.assertFalse(report["qualified"])
+
+    def test_reject_shared_folders_role_switches_and_stale_handoffs(self):
+        self.resume("a", "oak\n2099-01-01\n")
+        self.resume("b", folder="a", status=2)
+        self.resume("coordinator", folder="a", status=2)
+        self.resume("b", folder=".", status=2)
+        (self.work / "a").chmod(0o755)
+        self.resume("a", status=2)
+        (self.work / "a").chmod(0o700)
+        (self.work / "a/mine/private.key").chmod(0o644)
+        self.resume("a", status=2)
+        (self.work / "a/mine/private.key").chmod(0o600)
+        (self.work / "a/send/a.json").write_bytes(b"changed")
+        self.resume("a", status=2)
+        self.assertEqual((self.work / "a/send/a.json").read_bytes(), b"changed")
