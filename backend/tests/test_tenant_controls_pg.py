@@ -505,3 +505,18 @@ async def test_inventory_renewal_is_mandatory_before_allowing_bytes(lab, monkeyp
     assert "expiry:upload" in (await owner.get(ROOT)).json()["blockers"]
     assert (await owner.get(ROOT + "/objects/sealed")).status_code == 409
     assert (await owner.post(url + "3", content=data)).status_code == 409
+
+
+async def test_dedicated_restriction_applies_before_tenant_enrolment(lab, monkeypatch):
+    from src.services import tenant_jobs
+    from src.services.tenant_controls import external_blocked
+
+    tenant, users, clients, _, _ = lab
+    monkeypatch.setenv("ENTERPRISE_RESTRICTED", "1")
+    assert (await clients["owner"].get(ROOT)).json()["version"] == 0
+    assert (await clients["other"].get("/api/v1/imports")).status_code == 409
+    await put(clients["owner"], 0, profile(users))
+    assert (await clients["owner"].get("/api/v1/imports")).status_code == 409
+    async with get_session_factory()() as db:
+        assert await external_blocked(db, tenant["org"])
+        assert not await tenant_jobs.permitted(db, tenant["org"], users["owner"])

@@ -4,8 +4,12 @@ from __future__ import annotations
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.services.tenant_processors import restricted
+
 
 async def permitted(session: AsyncSession, org: str, user: int, key: int | None = None) -> bool:
+    if restricted():
+        return False
     # A job remains in the submitting organization. Switching an active workspace
     # doesn't move it. A removed member, disabled key or newly restricted tenant
     # cannot deliver queued work. Keep the same row under a read lock until commit.

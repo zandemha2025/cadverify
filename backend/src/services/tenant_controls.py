@@ -66,6 +66,10 @@ async def policy_for(session: AsyncSession, org_id: str, *, lock: bool = False) 
 
 async def external_blocked(session: AsyncSession, org_id: str) -> bool:
     """Check the issuer even when the requester has no session or belongs to a different tenant."""
+    from src.services.tenant_processors import restricted
+
+    if restricted():
+        return True
     policy = await policy_for(session, org_id, lock=True)
     return bool(policy and (policy.profile["mode"] == "restricted" or policy.profile["incident_hold"]))
 

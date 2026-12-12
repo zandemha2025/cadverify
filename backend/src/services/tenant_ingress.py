@@ -13,12 +13,12 @@ from src.auth.dashboard_session import COOKIE_NAME, unsign_payload
 from src.auth.org_binding import bind_gate_org, release_gate_org
 from src.auth.require_api_key import require_api_key
 from src.db.engine import get_session_factory
-from src.services.tenant_controls import control_event, policy_for
+from src.services.tenant_controls import control_event, external_blocked, policy_for
+from src.services.tenant_processors import restricted as dedicated
 
 
 async def check_ingress(session: AsyncSession, org_id: str) -> None:
-    policy = await policy_for(session, org_id)
-    if policy and (policy.profile["mode"] == "restricted" or policy.profile["incident_hold"]):
+    if await external_blocked(session, org_id):
         raise HTTPException(409, "Use the tenant's approved controlled upload route")
 
 
@@ -68,7 +68,7 @@ class TenantIngress:
                 if login and login.user_id != user.user_id:
                     raise HTTPException(403, "Use one identity per request")
             org, restricted, incident = request.state.tenant_boundary
-            if (restricted or incident) and not permitted(scope["method"], scope["path"], incident):
+            if (dedicated() or restricted or incident) and not permitted(scope["method"], scope["path"], incident):
                 async with get_session_factory()() as db:
                     policy = await policy_for(db, org)
                     if policy:
