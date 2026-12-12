@@ -18,7 +18,6 @@ from __future__ import annotations
 import csv
 import io
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -89,12 +88,24 @@ async def append_audit_entry(
         )
     )
 
-    if org_id and action.partition(".")[0] in (
-        "usage", "share", "supplier", "api_key", "part", "scim", "source", "rfq", "audit", "planning"
+    scope = action.partition(".")[0]
+    if org_id and scope in (
+        "usage", "share", "supplier", "api_key", "part", "scim", "source", "rfq", "audit", "planning",
+        "imports", "quality", "evidence",
     ):
         from src.services.tenant_controls import authorized_event
 
-        await authorized_event(session, org_id, user_id, action, resource_id or resource_type)
+        # Project only the command fields whose meaning the producer defines.
+        record = detail if isinstance(detail, dict) else {}
+        version = record.get("version") if scope in ("usage", "planning", "quality") else None
+        receipt = record.get("receipt") if scope == "usage" else None
+        keyed = scope in ("usage", "planning") and record.get("key_id")
+        await authorized_event(
+            session, org_id, user_id, action, resource_id or resource_type,
+            actor_type="system" if user_id is None else "key" if keyed else "user",
+            revision=version if type(version) is int and version > 0 else None,
+            correlation=receipt if isinstance(receipt, str) else None,
+        )
 
 
 async def log_action(

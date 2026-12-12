@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+from hashlib import sha256
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
@@ -203,10 +204,13 @@ async def release_hold(
 @limiter.limit("120/hour")
 async def audit_events(
     request: Request, response: Response, limit: int = Query(100, ge=1, le=500),
+    event_id: str | None = Query(None, pattern=r"^[0-7][0-9A-HJKMNP-TV-Z]{25}$"),
+    offset: int = Query(0, ge=0),
     ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
-    return {"items": await audit.events(session, await controls.admin(session, ctx), limit=limit)}
+    organization = await controls.admin(session, ctx, lock=True)
+    return await audit.monitor(session, organization, limit, event_id, offset)
 
 
 @router.post("/audit/export", dependencies=_WRITE)
@@ -216,11 +220,13 @@ async def export_audit(
     ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
-    batch = await audit.export(session, await controls.admin(session, ctx), ctx.user_id, body.command_id,
+    batch = await audit.export(session, await controls.admin(session, ctx, lock=True), ctx.user_id, body.command_id,
                                body.expected_version, acknowledge=body.acknowledge)
     if body.format == "csv":
-        return Response(content=audit.csv_bytes(batch["events"]), media_type="text/csv",
-                        headers={"Cache-Control": "private, no-store", "X-Audit-Digest": batch["digest"]})
+        content = audit.csv_bytes(batch["events"])
+        return Response(content=content, media_type="text/csv",
+                        headers={"Cache-Control": "private, no-store", "X-Audit-Digest": batch["digest"],
+                                 "X-Audit-File-SHA256": sha256(content).hexdigest()})
     return batch
 
 
