@@ -335,3 +335,20 @@ async def test_backfill_preserves_raw_sources_and_never_invents_access(plant):
         assert not await db.scalar(select(UsageGrant).where(UsageGrant.org_id == org))
     assert (await owner.get(API)).json() == {"items": [], "count": 0}
     assert (await owner.get(context)).json()["annual_volume"] == 10
+
+
+async def test_near_net_cost_without_finish_cannot_be_released(plant, monkeypatch):
+    from src.services import usage_reviews
+
+    _, _, clients, mesh, _ = plant
+    owner = clients["owner"]
+    path = API + "/" + (await post(owner, API, body(mesh)))["id"]
+
+    async def unfinished(session, ctx, usage, inputs):
+        return {"estimates": [{"process": inputs["process"], "quantity": inputs["quantity"],
+                               "unit_cost_usd": 5.0, "finish_machining_excluded": True}]}
+
+    monkeypatch.setattr(usage_reviews, "_price", unfinished)
+    decision = await post(owner, path + "/decisions", cmd(rerun=True))
+    assert decision["reason_code"] == "route"
+    assert decision["estimate"] is None

@@ -13,6 +13,7 @@ from ulid import ULID
 from src import __version__
 from src.auth.rbac import OrgAuthContext
 from src.auth.require_api_key import AuthedUser
+from src.costing.route_scope import complete
 from src.db.models import CostDecision, Membership, User
 from src.db.usages import DecisionUsage, UsageGrant, UsageRequirements, UsageReview
 from src.services.usage_access import (
@@ -146,7 +147,7 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview], li
         routes = [e for e in estimates if e.get("process") == inputs["process"]
                   and e.get("quantity") == inputs["quantity"] and (e.get("unit_cost_usd") or 0) > 0
                   and e.get("dfm_ready") is not False and not e.get("spec_excluded")
-                  and e.get("route_complete") is not False and not e.get("missing_operations")]
+                  and complete(e)]
         if len(routes) != 1:
             issues["route"] = "Requested route has no single complete estimate at this quantity"
         elif not expired and not stale and "integrity" not in issues:
