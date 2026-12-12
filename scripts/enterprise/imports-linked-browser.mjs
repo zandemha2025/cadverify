@@ -109,13 +109,11 @@ await checkWorkspace(async (workspace) => {
   await publish(p, failed);
   await p.goto("/app/decisions/planning?scenario=" + saved.id);
   await p
-    .getByText(/The saved reference is out of date/)
+    .getByText(/On hold · Quality\. Resolve the source issue before recording a review\./)
     .first()
     .waitFor();
-  rec(
-    "Linked failure makes the previous scenario stale",
-    (await req(p, "planning/scenarios/" + saved.id)).data.stale,
-  );
+  const blocked = (await req(p, "planning/scenarios/" + saved.id)).data;
+  rec("Linked failure makes the previous scenario stale", blocked.stale && blocked.held_sources.join() === "quality");
   const held = await run(true);
   rec(
     "Only the quality source carries the hold",

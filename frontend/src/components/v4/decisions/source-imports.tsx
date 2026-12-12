@@ -8,9 +8,21 @@ import { useRead } from "./data";
 import { stamp } from "./domain";
 import { ImportForm } from "./import-form";
 import { ImportReview } from "./import-review";
+import { Worksheet } from "./import-worksheet";
+import type { Sheet } from "./import-worksheet-model";
+import { WorksheetReview } from "./import-worksheet-review";
 import { batchState, blank, labels, type Batch, type Draft } from "./import-model";
 
-type Screen = "history" | "upload" | "review";
+type Screen = "history" | "upload" | "review" | "worksheet" | "result";
+type HistoryBatch = Batch | (Omit<Batch, "source"> & { source: "worksheet" });
+const titles = {
+  history: "Source imports",
+  upload: "Preview a file",
+  review: "Review import",
+  worksheet: "Check a spreadsheet",
+  result: "Worksheet result",
+};
+const historyLabels = { ...labels, worksheet: "Worksheet" };
 const pageSize = 12;
 
 export function SourceImports() {
@@ -33,9 +45,10 @@ function Imports({ actor }: { actor: number }) {
   const [active, select] = useState("");
   const [staged, link] = useState("");
   const [dirty, mark] = useState(false);
+  const [prior, correct] = useState<Sheet | null>(null);
   const target = useRef<HTMLDivElement>(null);
   const visiting = useRef(false);
-  const list = useRead<{ imports: Batch[]; more: boolean }>(
+  const list = useRead<{ imports: HistoryBatch[]; more: boolean }>(
     screen === "history" ? "/imports?limit=" + pageSize + "&offset=" + offset : null,
   );
   useEffect(() => {
@@ -44,7 +57,7 @@ function Imports({ actor }: { actor: number }) {
       target.current.scrollIntoView({ behavior: "instant", block: "start" });
       visiting.current = false;
     }
-  }, [screen, offset]);
+  }, [screen, offset, active]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -60,6 +73,17 @@ function Imports({ actor }: { actor: number }) {
     select(id);
     go("review");
   }
+  function worksheet(seed: Sheet | null) {
+    correct(seed);
+    go("worksheet");
+  }
+  function result(id: string) {
+    mark(false);
+    correct(null);
+    select(id);
+    move(0);
+    go("result");
+  }
   function form() {
     if (!draft) edit(blank());
     go("upload");
@@ -67,7 +91,7 @@ function Imports({ actor }: { actor: number }) {
   return (
     <div className="desk-reading" tabIndex={-1} ref={target}>
       <ScreenTitle
-        title={{ history: "Source imports", upload: "Preview a file", review: "Review import" }[screen]}
+        title={titles[screen]}
         subtitle={
           screen === "history"
             ? "Reconcile a file export with the last complete snapshot. These records stay in ScaleCAD."
@@ -83,12 +107,12 @@ function Imports({ actor }: { actor: number }) {
                 {draft ? "Resume draft" : "New import"}
               </button>
             </>
-          ) : screen === "review" ? (
+          ) : screen === "review" || screen === "result" ? (
             <>
               <button className="btn sm" onClick={() => go("history")}>
                 Import history
               </button>
-              {active === staged && draft && (
+              {screen === "review" && active === staged && draft && (
                 <button className="btn sm" onClick={form}>
                   Edit and preview again
                 </button>
@@ -118,9 +142,25 @@ function Imports({ actor }: { actor: number }) {
                   </button>
                 </div>
               )}
+              {!draft && (
+                <div className="desk-panel desk-stack">
+                  <h2>Working from a spreadsheet?</h2>
+                  <p>
+                    Find stock shortages or calculate how many pairs to start. Try a sample or use your own
+                    CSV without supplier prices.
+                  </p>
+                  <div className="desk-actions">
+                    <button className="btn sm" onClick={() => worksheet(null)}>
+                      Check a spreadsheet
+                    </button>
+                  </div>
+                </div>
+              )}
               {list.data.imports.length === 0 ? (
                 <Empty title="No imports yet">
-                  <p>Start with a CSV or JSON file. Use a training organization for the fictional examples.</p>
+                  <p>
+                    Start with a CSV or JSON file. Use a training organization for the fictional examples.
+                  </p>
                 </Empty>
               ) : (
                 <>
@@ -128,20 +168,35 @@ function Imports({ actor }: { actor: number }) {
                     <article className="desk-panel" key={item.id}>
                       <div className="desk-spread">
                         <h2>
-                          {labels[item.source]} · <bdi>{item.cursor}</bdi>
+                          {historyLabels[item.source]} · <bdi>{item.cursor}</bdi>
                         </h2>
-                        <Badge status={batchState(item)} />
+                        <Badge
+                          status={
+                            item.source === "worksheet"
+                              ? item.counts.rejected
+                                ? "blocked"
+                                : "unverified"
+                              : batchState(item)
+                          }
+                        />
                       </div>
                       <p>
-                        Exported <bdi dir="ltr">{stamp(item.as_of)}</bdi> · {item.counts.received} rows ·{" "}
-                        {item.counts.rejected} rejected
+                        {item.source === "worksheet" ? "Data as of " : "Exported "}
+                        <bdi dir="ltr">
+                          {item.source === "worksheet" ? item.as_of.slice(0, 10) : stamp(item.as_of)}
+                        </bdi>{" "}
+                        · {item.counts.received} rows · {item.counts.rejected} rejected
                       </p>
                       <div className="desk-spread">
                         <small>
                           Previewed <bdi dir="ltr">{stamp(item.created_at)}</bdi>
                         </small>
-                        <button className="btn sm" onClick={() => open(item.id)}>
-                          Review {labels[item.source]} · <bdi dir="ltr">{item.digest.slice(0, 10)}</bdi>
+                        <button
+                          className="btn sm"
+                          onClick={() => (item.source === "worksheet" ? result(item.id) : open(item.id))}
+                        >
+                          Review {historyLabels[item.source]} ·{" "}
+                          <bdi dir="ltr">{item.digest.slice(0, 10)}</bdi>
                         </button>
                       </div>
                     </article>
@@ -177,6 +232,19 @@ function Imports({ actor }: { actor: number }) {
           )}
         </>
       )}
+      {screen === "worksheet" && (
+        <Worksheet
+          prior={prior}
+          done={result}
+          cancel={() => {
+            mark(false);
+            correct(null);
+            go("history");
+          }}
+          mark={mark}
+        />
+      )}
+      {screen === "result" && <WorksheetReview id={active} key={active} open={result} correct={worksheet} />}
       {screen === "upload" && draft && (
         <ImportForm
           draft={draft}
