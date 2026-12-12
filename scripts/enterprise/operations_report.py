@@ -66,7 +66,7 @@ def _findings(recovery, incident, release):
     diagnostic = release["diagnostic"]
     records = rows(
         f"{k.replace('_', ' ')} · expected {v['expected']}, current differences {v['missing'] + v['changed']}, "
-        f"new activity {v['additional']}, older copy missing {old[k]['missing']}"
+        f"new activity {v['additional']}, older copy missing {old[k]['missing']}, changed {old[k]['changed']}"
         for k, v in current.items()
     )
     traffic = rows(
@@ -96,6 +96,8 @@ The receipt is still pending. Confirm delivery before acknowledging it.</p>
 <details><summary>Inspect recovery evidence</summary>
 <p>Seven changed records stopped verification on a separate test copy. The restored copy passed
 a read-only check of policy history, holds, file contents, disposal records, audit events and receipts.</p>
+<p>Both holds on the older copy still protect the drawing and manifest. The two changed hold records
+contain temporary reasons. Check the original register before releasing either hold.</p>
 <p>Pending export SHA-256<br><code>{text(audit["digest"])}</code></p>
 <p>The marker was {recovery["recovery_point_age_seconds"]:.3f} seconds old. Local verification took {
         recovery[

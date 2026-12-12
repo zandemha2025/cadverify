@@ -93,7 +93,12 @@ def _scope(fetch, recovery):
     )
     transfers = fetch("snapshot", "SELECT * FROM supplier_transfers ORDER BY created_at")
     reviews = fetch("snapshot", "SELECT * FROM usage_reviews ORDER BY sequence")
-    holds = fetch("snapshot", "SELECT org_id,resource FROM tenant_data_holds WHERE released_at IS NULL")
+    # Replay preserves the hold identity, owner and target. The reason stays in the original register.
+    hold_fields = (
+        "SELECT org_id,id,resource,owner_id,created_at,released_at,released_by,release_reason "
+        "FROM tenant_data_holds ORDER BY org_id,id"
+    )
+    holds = fetch("snapshot", hold_fields)
     resumed = fetch(
         "consistent",
         "SELECT t.*,c.recipient_id FROM supplier_transfers t "
@@ -116,7 +121,9 @@ def _scope(fetch, recovery):
         approvals = [
             r for r in history if r["action"] == "approve" and utc(r["created_at"]) <= utc(item["created_at"])
         ]
-        resources = {h["resource"] for h in holds if h["org_id"] == item["org_id"]}
+        resources = {
+            h["resource"] for h in holds if h["org_id"] == item["org_id"] and h["released_at"] is None
+        }
         rows.append(
             {
                 "revision": manifest["revision"],
@@ -148,6 +155,7 @@ def _scope(fetch, recovery):
         "recipients": len({i["recipient_id"] for i in issues}),
         "issuing_organizations": len({i["org_id"] for i in issues}),
         "invitations": rows,
+        "replayed_hold_targets_match": len(holds) == 2 and holds == fetch("earlier", hold_fields),
         "audit_export": _audit_export(fetch),
         "restored_activity": fetch(
             "consistent",
@@ -342,6 +350,7 @@ def recovery_checks(report, side, journal):
     if (
         audit["count"] != report["counts"]["tenant_control_events"]
         or audit["acknowledged"] is not False
+        or report["audit_replay"]["acknowledged"] is not False
         or audit["verified"] is not True
         or audit["ordered"] is not True
         or audit["recorded"] != audit["digest"]
@@ -364,6 +373,11 @@ def recovery_checks(report, side, journal):
         issues.append("restriction_replay")
     current = journal["comparison"]["consistent"]
     earlier = journal["comparison"]["earlier"]
+    if (
+        journal["replayed_hold_targets_match"] is not True
+        or earlier["tenant_data_holds"] != {"expected": 2, "missing": 0, "changed": 2, "additional": 0}
+    ):
+        issues.append("replayed_hold_scope")
     if journal["restored_activity"] != [
         {"action": name, "result": "allowed", "total": total} for name, total in RESTORED_ACTIONS.items()
     ]:

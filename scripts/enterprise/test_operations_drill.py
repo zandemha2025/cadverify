@@ -96,6 +96,8 @@ def challenge(folder, pin):
             for table in ("tenant_data_holds", "tenant_control_events", "tenant_audit_deliveries",
                           "tenant_controlled_objects")
         ],
+        (2, ("replayed_hold_targets_match",), False, "replayed_hold_scope"),
+        (2, ("comparison", "earlier", "tenant_data_holds", "missing"), 1, "replayed_hold_scope"),
         (0, ("refused_changes",), [], "incomplete_preflight"),
         (0, ("audit_replay", "acknowledged"), True, "interrupted_audit_export"),
         (0, ("audit_replay", "digest"), "0" * 64, "interrupted_audit_export"),

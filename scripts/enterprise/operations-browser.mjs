@@ -100,6 +100,11 @@ try {
         "Operator sees a separate copy refused changed evidence",
         await page.getByText(/Seven changed records stopped verification/).isVisible(),
       );
+      rec(
+        "Replayed holds distinguish matching targets from temporary reasons",
+        (await page.getByText(/Both holds on the older copy.*temporary reasons/s).isVisible()) &&
+          (await page.getByText(/tenant data holds.*older copy missing 0, changed 2/).isVisible()),
+      );
       for (const name of [
         "tenant data holds",
         "tenant controlled objects",
