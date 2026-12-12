@@ -5,14 +5,20 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 from sqlalchemy import and_, select
 from ulid import ULID
 
 from src.db.imports import ImportBatch, ImportRow, Publication, SourceEvent, SourceHead
 from src.db.quality import QualityEvent
 from src.imports.contracts import timestamp
-from src.imports.service import freshness
 from src.planning.common import digest
 from src.services.audit_service import append_audit_entry
 from src.services.usage_access import lock_key, missing, now, permitted, require_usage
@@ -25,6 +31,15 @@ Reason = Annotated[
 ]
 Positive = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
 Measurement = Annotated[str, StringConstraints(pattern=r"^-?\d{1,12}(\.\d{1,9})?$")]
+
+
+def _day(value):
+    if not isinstance(value, str) or len(value) != 10 or date.fromisoformat(value).isoformat() != value:
+        raise ValueError("Use an ISO calendar date.")
+    return value
+
+
+CalendarDate = Annotated[date, BeforeValidator(_day)]
 
 
 class Input(BaseModel):
@@ -49,10 +64,10 @@ class Certificate(Input):
     site: Name
     quantity: Positive
     specification: Name
-    issued: date
-    expires: date
+    issued: CalendarDate
+    expires: CalendarDate
     inspection_plan: Name
-    inspected: date
+    inspected: CalendarDate
     characteristic: Name
     samples: Positive
     unit: Name
@@ -75,7 +90,7 @@ class Change(Input):
     action: Literal["replacement", "certificate", "exception", "accept", "reject"]
     certificate: Certificate | None = None
     quantity: Positive | None = None
-    expires: date | None = None
+    expires: CalendarDate | None = None
 
     @model_validator(mode="after")
     def payload(self):
@@ -118,7 +133,7 @@ def _scope(usage, cmd):
 async def _inspection(session, org, usage, scope):
     h, p, e, r = SourceHead, Publication, SourceEvent, ImportRow
     rows = await session.execute(
-        select(r.normalized, r.digest, ImportBatch)
+        select(r.normalized, r.digest, ImportBatch.as_of, ImportBatch.settings["freshness_hours"].as_integer())
         .join_from(r, e, and_(r.org_id == e.org_id, r.batch_id == e.batch_id, r.row_no == e.row_no))
         .join_from(
             e,
@@ -140,9 +155,9 @@ async def _inspection(session, org, usage, scope):
     )
     evidence = []
     held = False
-    for row, fingerprint, batch in rows:
+    for row, fingerprint, as_of, hours in rows:
         current = (
-            freshness(batch)
+            as_of + timedelta(hours=hours) >= now()
             and int(row["usage_version"]) == usage["version"]
             and row["site_id"] == scope["site"]
             and row["drawing"] == scope["revision"]

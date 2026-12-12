@@ -245,3 +245,39 @@ async def test_qms_failure_overrides_local_acceptance_without_exporting_sibling_
     assert result["status"] == "held" and not result["eligible"] and result["inspection"]["held"]
     await u.post(owner, path + "/events", certificate(3))
     assert (await api["quality"].post(path + "/events", json=command(4, "accept"))).status_code == 409
+
+
+async def test_dual_role_may_never_sign_own_submission(lots, plant):
+    api, usage, owner, path, _ = lots
+    _, users, _, _, _ = plant
+    await u.grant(owner, path, users["quality"], "write")
+    reviewer = api["quality"]
+    item = await u.post(api["owner"], BASE, start(usage))
+    endpoint = BASE + "/" + item["id"] + "/events"
+    submission = certificate(1)
+    pending = await u.post(reviewer, endpoint, submission)
+    assert not pending["can_review"] and not pending["can_accept"]
+    assert (await reviewer.post(endpoint, json=command(2, "accept"))).status_code == 403
+    assert (await u.post(reviewer, endpoint, submission))["version"] == 2
+    submission["reason"] = "Different submission"
+    assert (await reviewer.post(endpoint, json=submission)).status_code == 409
+
+
+async def test_rejected_and_expired_exceptions_never_qualify(lots, monkeypatch):
+    api, usage, *_ = lots
+    owner = api["owner"]
+    reviewer = api["quality"]
+    item = await u.post(owner, BASE, start(usage))
+    path = BASE + "/" + item["id"]
+    endpoint = path + "/events"
+    await u.post(owner, endpoint, command(1, "exception", quantity=3, expires=day(1)))
+    rejected = await u.post(reviewer, endpoint, command(2, "reject"))
+    assert rejected["status"] == "held" and rejected["decision"] == "reject"
+    assert (await reviewer.post(endpoint, json=command(3, "accept"))).status_code == 403
+    await u.post(owner, endpoint, command(3, "exception", quantity=2, expires=day(1)))
+    approved = await u.post(reviewer, endpoint, command(4, "accept"))
+    assert approved["status"] == "exception"
+    original = now()
+    monkeypatch.setattr(quality, "now", lambda: original + timedelta(days=2))
+    result = (await reviewer.get(path)).json()
+    assert result["status"] == "held" and "Exception expired." in result["reasons"]
