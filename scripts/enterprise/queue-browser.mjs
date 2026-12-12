@@ -112,10 +112,32 @@ await checkWorkspace(async (workspace) => {
   await idle.goto(queue);
   const waiting = idle.locator('[data-entry="' + approved.id + '"]');
   await waiting.waitFor();
+  const usePath = "usages/" + approved.id;
+  if (!(await idle.evaluate(() => navigator.onLine))) {
+    throw Error("Chromium needs a network interface to test disconnect and reconnect. A private bridge works.");
+  }
   await idle.context().setOffline(true);
+  const failed = await req(idle, usePath).then(
+    () => false,
+    () => true,
+  );
+  rec("An offline viewer cannot retrieve the use", failed && !(await idle.evaluate(() => navigator.onLine)));
+  // This third tab gets no clicks, connectivity events, navigation or user refresh.
+  const quiet = await open(team.viewer, 390, 790);
+  await quiet.goto(queue);
+  const untended = quiet.locator('[data-entry="' + approved.id + '"]');
+  await untended.waitFor();
+  const since = performance.now();
+  const passiveRead = quiet
+    .waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith("/usages"), {
+      timeout: 65_000,
+    })
+    .then(
+      (response) => ({ response, ms: Math.round(performance.now() - since) }),
+      () => null,
+    );
   await theirs.click();
   await button(observer, "History").waitFor();
-  const usePath = "usages/" + approved.id;
   const history = await req(p, usePath + "/history");
   const read = history.data.grants.find((g) => g.user_id === team.viewer.id && g.action === "read");
   const revocation = await req(p, usePath + "/grants/" + read.id + "/revoke", "POST", {
@@ -133,7 +155,19 @@ await checkWorkspace(async (workspace) => {
   await view(observer, "queue-revoked");
   rec("An inaccessible record cannot reappear on return to the queue", !(await theirs.isVisible()));
   await txt(observer, "No decisions waiting").waitFor();
+  const recovery = idle
+    .waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith("/usages"), {
+      timeout: 3000,
+    })
+    .catch(() => null);
   await idle.context().setOffline(false);
+  const readBack = await recovery;
+  rec(
+    "A real reconnect fetches the permitted rows again",
+    readBack?.status() === 200 &&
+      (await readBack.json()).items.length === 0 &&
+      (await idle.evaluate(() => navigator.onLine)),
+  );
   await txt(idle, "No decisions waiting")
     .waitFor({ timeout: 3000 })
     .catch(() => {});
@@ -175,4 +209,20 @@ await checkWorkspace(async (workspace) => {
     !(await button(observer, "History").isVisible()) && (await req(observer, usePath)).status === 404,
   );
   await Promise.all([idle.context().close(), observer.context().close()]);
+  const passive = await passiveRead;
+  if (!passive) throw Error("No automatic queue read within one refresh interval and network allowance.");
+  await txt(quiet, "No decisions waiting").waitFor({ timeout: 3000 });
+  await view(quiet, "quiet-queue");
+  fs.writeFileSync(
+    dir + "/quiet.json",
+    JSON.stringify({ response_ms: passive.ms, status: passive.response.status() }),
+  );
+  rec(
+    "An untouched visible queue loses access even without a reconnect event",
+    passive.response.ok() &&
+      (await passive.response.json()).items.length === 0 &&
+      !(await untended.isVisible()) &&
+      (await quiet.evaluate(() => document.visibilityState === "visible")),
+  );
+  await quiet.context().close();
 });

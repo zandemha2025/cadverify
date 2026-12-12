@@ -57,14 +57,17 @@
     "artifact": "history.png"
   },
   "queue": {
-    "minimum": 42,
+    "minimum": 45,
     "required": [
       "1280px retains the exact selection and filters after link",
       "320px retains the exact selection and filters after link",
       "An inaccessible record cannot reappear on return to the queue",
       "Reconnecting a second open queue drops the withdrawn use",
       "An open queue retires a timed grant without navigation",
-      "An open detail closes when its read grant expires"
+      "An open detail closes when its read grant expires",
+      "An offline viewer cannot retrieve the use",
+      "A real reconnect fetches the permitted rows again",
+      "An untouched visible queue loses access even without a reconnect event"
     ],
     "artifact": "queue-revoked.png"
   },
@@ -345,5 +348,17 @@
       "Replay reuses exactly one unpublished practice snapshot"
     ],
     "artifact": "review.png"
+  },
+  "disruption": {
+    "minimum": 69,
+    "artifact": "capacity.png",
+    "required": [
+      "Capacity expiring before day 15 cannot supply the four missing units",
+      "A cyclic assembly suppresses the modeled net",
+      "A previously used resolution cannot close a reopened exception",
+      "A partial issue against held pieces leaves free stock unchanged",
+      "Unnamed site capacity cannot duplicate a named mill",
+      "An unnamed stock pool cannot combine A and B"
+    ]
   }
 }
