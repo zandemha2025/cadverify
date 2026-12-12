@@ -7,12 +7,13 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select, update
 
-from src.api import notifications
+from src.api import notifications, tenant_controls
 from src.auth.rate_limit import limiter
 from src.db.engine import get_session_factory
 from src.db.models import Membership, Notification, User
 from src.services import supplier_inbox, usage_access, usage_reviews, usage_service
 from src.services.usage_access import now
+from tests.test_tenant_controls_pg import ROOT, put
 from tests.test_supplier_access_lifecycle_pg import RIGHTS, denied
 from tests.test_supplier_evidence_pg import client, command, ctx, invite, plant, success  # noqa: F401
 
@@ -115,43 +116,43 @@ async def test_clock_or_authority_loss_notifies_once_without_supplier_traffic(pl
         assert len(records) == 1
 
 
-async def test_temporary_delegation_and_grantor_cannot_bypass_stricter_review_policy(plant, monkeypatch):
+async def configure(w, rules):
+    w["app"].state.limiter = limiter
+    w["app"].include_router(tenant_controls.router, prefix=ROOT)
+    async with client(w, "buyer") as account:
+        saved = await put(account, 0, {"legal_owner_id": w["buyer"], "review": rules})
+        assert saved["version"] == 1
+
+
+@pytest.mark.parametrize("rules", [{"max_delegation_days": 1}, {"separate_grantor": True},
+                                    {"admin_seats": ["engineering"]}])
+async def test_temporary_delegation_and_grantor_cannot_bypass_stricter_review_policy(plant, rules):
     w = plant
     buyer = ctx(w, "buyer")
+    await configure(w, rules)
     async with get_session_factory()() as db:
-        rules = await usage_reviews.governance(db, w["org"])
-
-        async def stricter(*args):
-            return {**rules, "max_delegation_days": 1, "separate_grantor": True}
-
-        monkeypatch.setattr(usage_reviews, "governance", stricter)
         priced = await usage_reviews.make_decision(db, buyer, w["usage_id"], command(
             rerun=True, expected_decision_id=w["decision_id"]))
         with pytest.raises(HTTPException) as refused:
-            await usage_reviews.review(db, ctx(w,"engineering"), w["usage_id"], priced["id"],
+            await usage_reviews.review(db, ctx(w, "engineering"), w["usage_id"], priced["id"],
                 command(seat="engineering", action="approve", snapshot_hash=priced["snapshot_hash"]))
         assert refused.value.status_code == 403
 
 
-async def test_previous_editor_cannot_release_when_policy_requires_independence(plant, monkeypatch):
+async def test_previous_editor_cannot_release_when_policy_requires_independence(plant):
     w = plant
     uid = w["usage_id"]
     owner = ctx(w, "buyer")
     other = ctx(w, "buyer2")
+    await configure(w, {"separate_releaser": True})
     async with get_session_factory()() as db:
         for right in ("read", "write", "release"):
             await usage_service.grant_action(db, owner, uid, command(action=right, user_id=w["buyer2"]))
         await usage_service.edit_usage(db, other, uid, command(requirements={"annual_volume": 4}))
         await usage_service.edit_usage(db, owner, uid, command(expected_version=2, requirements={"annual_volume": 5}))
-        policy = await usage_reviews.governance(db, w["org"])
-
-        async def separate(*args):
-            return {**policy, "separate_releaser": True}
-
-        monkeypatch.setattr(usage_reviews, "governance", separate)
         current = await usage_reviews.make_decision(db, owner, uid, command(expected_version=3, rerun=True))
         for seat in usage_access.SEATS:
-            current = await usage_reviews.review(db, ctx(w,seat), uid, current["id"],
+            current = await usage_reviews.review(db, ctx(w, seat), uid, current["id"],
                 command(seat=seat, action="approve", expected_version=3, snapshot_hash=current["snapshot_hash"]))
         assert current["release_ready"]
         with pytest.raises(HTTPException) as refused:
@@ -183,3 +184,13 @@ async def test_legacy_record_drift_cannot_reassign_a_signed_scope_or_seat(plant,
     async with client(w, "alfa") as supplier, client(w, "buyer") as buyer:
         await denied(supplier, key)
         assert success(await buyer.get("/invitations"))["invitations"][0]["status"] == "held"
+
+
+async def test_overlapping_seat_assignments_do_not_allow_two_signatures_by_one_reviewer(plant):
+    w = plant
+    async with get_session_factory()() as db:
+        await usage_service.grant_action(db, ctx(w, "buyer"), w["usage_id"], command(
+            action="quality", user_id=w["engineering"], expires_at=(now() + timedelta(days=2)).isoformat()))
+        with pytest.raises(HTTPException, match="403"):
+            await usage_reviews.review(db, ctx(w, "engineering"), w["usage_id"], w["decision_id"],
+                command(seat="quality", action="approve", snapshot_hash=w["snapshot_hash"]))
