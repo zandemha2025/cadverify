@@ -4,6 +4,8 @@ The earlier direct and multipart transport tests still exercise check_part separ
 from __future__ import annotations
 
 import hashlib
+import http.client
+import math
 import re
 from urllib.parse import urlsplit
 import json
@@ -25,11 +27,12 @@ class ScaleCadError(Exception):
     """An error with plain-words guidance attached (``advice``)."""
 
     def __init__(self, message: str, advice: str = "", status: int | None = None,
-                 retry_after_s: float | None = None):
+                 retry_after_s: float | None = None, *, retryable: bool = False):
         super().__init__(message)
         self.advice = advice
         self.status = status
-        self.retry_after_s = retry_after_s
+        self.retry_after_s = retry_after_s if retry_after_s and math.isfinite(retry_after_s) and retry_after_s > 0 else None
+        self.retryable = retryable or status in (408, 429, 500, 502, 503, 504)
 
 
 def _advice_for(status: int, code: str | None) -> str:
@@ -81,10 +84,9 @@ def _request(origin: str, method: str, path: str, api_key: str,
         with opener.open(req, timeout=timeout_s) as resp:
             return resp.status, dict(resp.headers), resp.read()
     except urllib.error.HTTPError as e:
-        payload = e.read()
         code = None
         try:
-            doc = json.loads(payload)
+            doc = json.loads(e.read())
             code = doc.get("code") or (doc.get("detail") or {}).get("code")
         except Exception:
             pass
@@ -96,16 +98,13 @@ def _request(origin: str, method: str, path: str, api_key: str,
             except ValueError:
                 pass
         raise ScaleCdErrorFromStatus(e.code, code, "Local request refused", retry_after) from None
-    except urllib.error.URLError as e:
-        raise ScaleCadError(
-            f"Could not reach ScaleCAD at {origin}: {e.reason}",
-            advice="Check the API origin in the add-in settings and your connection.",
-        ) from e
+    except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead):
+        raise ScaleCadError("No complete reply from the local test site.", retryable=True) from None
 
 
 def ScaleCdErrorFromStatus(status: int, code, detail, retry_after_s):
     return ScaleCadError(
-        f"ScaleCAD answered {status}" + (f" ({code})" if code else "") + f": {detail}",
+        f"{detail} (HTTP {status}).",
         advice=_advice_for(status, code), status=status, retry_after_s=retry_after_s,
     )
 
@@ -274,9 +273,19 @@ def _friction(log, event: str, **fields):
         pass
 
 
+def _local_reply(data):
+    try:
+        result = json.loads(data)
+    except (UnicodeError, json.JSONDecodeError):
+        raise ScaleCadError("Incomplete reply from the local test site.", retryable=True) from None
+    if not isinstance(result, dict):
+        raise ScaleCadError("Invalid reply from the local test site.")
+    return result
+
+
 def site_policy(api, web, key, host):
     _, _, raw = _request(api, "GET", "/api/v1/fusion/policy", key)
-    site = json.loads(raw)
+    site = _local_reply(raw)
     if (site.get("api_origin") != local_origin(api) or site.get("web_origin") != local_origin(web)
             or site.get("mode") != "local_experiment" or host not in site.get("host_versions", [])
             or not re.fullmatch("[a-f0-9]{64}", site.get("policy_sha256", ""))):
@@ -294,7 +303,7 @@ def send_export(site, key, manifest, raw):
                                 {"manifest": json.dumps(manifest)})
     _, _, payload = _request(api, "POST", "/api/v1/fusion/exports", key, body,
                              headers={"Content-Type": mime, "X-Part-Check-ID": str(uuid.uuid4())})
-    result = json.loads(payload)
+    result = _local_reply(payload)
     receipt = result.get("receipt") or {}
     saved = (result.get("cost", {}).get("saved") or {}).get("id")
     if (any(receipt.get(k) != v for k, v in manifest.items()) or receipt.get("site_id") != site["site_id"]
@@ -308,7 +317,7 @@ def confirm_link(site, key, receipt):
     if not re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", receipt["id"]):
         raise ScaleCadError("Check the local receipt.")
     _, _, data = _request(site["api_origin"], "GET", "/api/v1/fusion/exports/" + receipt["id"], key)
-    if (json.loads(data) != receipt or not re.fullmatch(
+    if (_local_reply(data) != receipt or not re.fullmatch(
             re.escape(local_origin(site["web_origin"])) + r"/app/parts/records/[0-9A-HJKMNP-TV-Z]{26}",
             receipt["browser_url"])):
         raise ScaleCadError("This export is no longer current.")

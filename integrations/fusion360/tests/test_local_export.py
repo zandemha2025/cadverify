@@ -76,7 +76,8 @@ def test_local_only_origins_and_manifest_binding():
     assert client.local_origin("http://127.0.0.1:8080") == "http://127.0.0.1:8080"
 
 
-def test_host_bridge_requires_preview_then_confirmation_and_rechecks_the_document(monkeypatch):
+@pytest.fixture
+def host(monkeypatch):
     import importlib
     import types
 
@@ -104,6 +105,13 @@ def test_host_bridge_requires_preview_then_confirmation_and_rechecks_the_documen
         return {"receipt": {"id": "local"}, "cost": {}, "validation": {}}
     monkeypatch.setattr(bridge.client, "send_export", upload)
     values = {"material": "steel", "quantities": [100]}
+    bridge._handle("cancel", {})
+    yield bridge, source, sent, values
+    bridge._handle("cancel", {})
+
+
+def test_host_bridge_requires_preview_then_confirmation_and_rechecks_the_document(host):
+    bridge, source, sent, values = host
     preview = bridge._handle("preview", {})
     assert preview["source"]["label"] == source["label"]
     assert "temporary-test-token" not in json.dumps(preview) and not sent
@@ -122,3 +130,74 @@ def test_host_bridge_requires_preview_then_confirmation_and_rechecks_the_documen
     with pytest.raises(ValueError):
         bridge._handle("confirm", values)
     bridge._handle("cancel", {})
+
+
+@pytest.mark.parametrize("change", ["none", "key", "api", "web", "revision", "cancel"])
+def test_lost_acknowledgement_reuses_only_the_exact_confirmed_local_export(host, monkeypatch, change):
+    bridge, source, sent, values = host
+    save = bridge.client.send_export
+
+    def lose_receipt(*args):
+        answer = save(*args)
+        if len(sent) == 1:
+            raise bridge.client.ScaleCadError("Timed out", status=504)
+        return answer
+
+    monkeypatch.setattr(bridge.client, "send_export", lose_receipt)
+    preview = bridge._handle("preview", {})
+    result = bridge._handle("confirm", values)
+    assert result["view"] == "unconfirmed" and len(sent) == 1
+    assert result["source"] == preview["source"]
+    assert result["material"] == "steel" and result["quantities"] == [100]
+    assert "temporary-test-token" not in json.dumps(result)
+    monkeypatch.setattr(bridge.step_export, "capture", lambda *args: pytest.fail("Re-exported STEP"))
+    values["quantities"].append(200)
+    if change == "none":
+        recovered = bridge._handle("retry", {})
+        assert recovered["view"] == "result"
+        assert len(sent) == 2 and sent[0] == sent[1]
+        assert sent[1][0]["quantities"] == [100]
+        with pytest.raises(ValueError):
+            bridge._handle("retry", {})
+        return
+    if change == "cancel":
+        bridge._handle("cancel", {})
+    elif change == "revision":
+        source["version_id"] = "v9"
+    else:
+        monkeypatch.setenv("FUSION_TEST_" + change.upper(), "http://127.0.0.1:9000")
+    with pytest.raises(ValueError):
+        bridge._handle("retry", {})
+    assert len(sent) == 1 and bridge._pending is None
+
+
+@pytest.mark.parametrize("status", [401, 403, 409])
+def test_refused_export_clears_the_local_copy(host, monkeypatch, status):
+    bridge, _, _, values = host
+
+    def reject(*args):
+        raise bridge.client.ScaleCadError("Denied", status=status)
+
+    monkeypatch.setattr(bridge.client, "send_export", reject)
+    bridge._handle("preview", {})
+    with pytest.raises(bridge.client.ScaleCadError):
+        bridge._handle("confirm", values)
+    assert bridge._pending is None
+    with pytest.raises(ValueError):
+        bridge._handle("retry", {})
+
+
+@pytest.mark.parametrize("error", ["timeout", "url", "truncated", "disconnect"])
+def test_transport_failure_is_retryable_without_revealing_details(monkeypatch, error):
+    import http.client
+    import scalecad_client as client
+
+    def lose(*args, **kwargs):
+        raise {"timeout": TimeoutError("sensitive"), "url": client.urllib.error.URLError("sensitive"),
+               "truncated": http.client.IncompleteRead(b"sensitive"),
+               "disconnect": http.client.RemoteDisconnected("sensitive")}[error]
+
+    monkeypatch.setattr(client.urllib.request, "build_opener", lambda *args: SimpleNamespace(open=lose))
+    with pytest.raises(client.ScaleCadError) as exc:
+        client._request("http://127.0.0.1:8080", "GET", "/api/v1/fusion/policy", "synthetic")
+    assert exc.value.retryable and "sensitive" not in str(exc.value)

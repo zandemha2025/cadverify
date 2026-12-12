@@ -1,4 +1,5 @@
 """Fusion host bridge for a local, manually started experiment."""
+import hashlib
 import json
 import os
 import webbrowser
@@ -34,14 +35,32 @@ def _design():
     return design, app.version
 
 
+def _key_tag(key):
+    return hashlib.sha256(key.encode()).digest()
+
+
+def _check_site(site, tag):
+    key = _credentials()
+    if (tag != _key_tag(key) or site["api_origin"] != os.environ.get("FUSION_TEST_API")
+            or site["web_origin"] != os.environ.get("FUSION_TEST_WEB")):
+        raise ValueError("The local connection changed. Check the site and preview again.")
+    return key
+
+
 def _prepare():
     design, host = _design()
     api = client.local_origin(os.environ.get("FUSION_TEST_API", ""))
     web = client.local_origin(os.environ.get("FUSION_TEST_WEB", ""))
-    site = client.site_policy(api, web, _credentials(), host)
+    key = _credentials()
+    site = client.site_policy(api, web, key, host)
     export = step_export.capture(design, host)
     export["manifest"]["policy_sha256"] = site["policy_sha256"]
-    return site, export
+    return site, export, _key_tag(key), None
+
+
+def _preview(site, export):
+    return {"view": "preview", "source": export["manifest"], "size": len(export["bytes"]),
+            "api": site["api_origin"], "site": site["site_id"], "web": site["web_origin"]}
 
 
 def _send(message):
@@ -57,25 +76,34 @@ def _handle(action, values):
     if action == "preview":
         _pending = _result = None
         _pending = _prepare()
-        site, export = _pending
-        return {"view": "preview", "source": export["manifest"], "size": len(export["bytes"]),
-                "api": site["api_origin"], "site": site["site_id"], "web": site["web_origin"]}
-    if action == "confirm" and _pending:
-        site, export = _pending
+        site, export, _, _ = _pending
+        return _preview(site, export)
+    if action in {"confirm", "retry"} and _pending:
+        site, export, tag, manifest = _pending
+        _pending = None
+        key = _check_site(site, tag)
         identity = step_export.identity(*_design())
         source = export["manifest"]
         if any(source[k] != v for k, v in identity.items()):
-            _pending = None
             raise ValueError("The document changed. Preview it again.")
-        manifest = {**source, "material_class": values["material"], "quantities": values["quantities"]}
-        answer = client.send_export(site, _credentials(), manifest, export["bytes"])
-        _pending = None
-        _result = site, answer["receipt"]
+        if action == "confirm" and manifest is None:
+            manifest = {**source, "material_class": values["material"], "quantities": list(values["quantities"])}
+        elif action != "retry" or manifest is None or values:
+            raise ValueError("Preview the current document before changing an export.")
+        try:
+            answer = client.send_export(site, key, manifest, export["bytes"])
+        except client.ScaleCadError as exc:
+            if not exc.retryable:
+                raise
+            _pending = site, export, tag, manifest
+            return {**_preview(site, export), "view": "unconfirmed", "material": manifest["material_class"],
+                    "quantities": manifest["quantities"], "retry_after_s": exc.retry_after_s}
+        _result = site, answer["receipt"], tag
         return {"view": "result", "label": manifest["label"], "revision": manifest["revision"],
                 "model": view_model.build(site["web_origin"], answer["validation"], answer["cost"])}
     if action == "open" and _result:
-        site, receipt = _result
-        link = client.confirm_link(site, _credentials(), receipt)
+        site, receipt, tag = _result
+        link = client.confirm_link(site, _check_site(site, tag), receipt)
         if not webbrowser.open(link):
             raise ValueError("The local browser did not open the saved record.")
         return None

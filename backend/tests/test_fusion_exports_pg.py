@@ -222,7 +222,27 @@ async def test_packaged_transport_reopens_real_http_receipt(lab, monkeypatch, tm
             payload = manifest(site)
             async def submit():
                 return await asyncio.to_thread(scalecad_client.send_export, site, key, payload, SAMPLE)
+            from http.client import IncompleteRead
+            from urllib.request import OpenerDirector
+
+            open_local = OpenerDirector.open
+            persisted = []
+
+            def drop_export_ack(opener, request, *args, **kwargs):
+                response = open_local(opener, request, *args, **kwargs)
+                if request.get_method() == "POST" and request.full_url.endswith("/fusion/exports"):
+                    with response:
+                        persisted.append(json.loads(response.read())["receipt"])
+                    raise IncompleteRead(b"")
+                return response
+
+            with monkeypatch.context() as patch:
+                patch.setattr(OpenerDirector, "open", drop_export_ack)
+                with pytest.raises(scalecad_client.ScaleCadError) as lost:
+                    await submit()
+                assert lost.value.retryable
             first, same = await submit(), await submit()
+            assert persisted == [first["receipt"]]
             assert first["receipt"] == same["receipt"]
             link = await asyncio.to_thread(scalecad_client.confirm_link, site, key, first["receipt"])
             assert link == WEB + "/app/parts/records/" + first["cost"]["saved"]["id"]
