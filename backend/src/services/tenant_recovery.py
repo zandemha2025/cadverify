@@ -90,7 +90,7 @@ def _canonical(value):
 
 async def _evidence(session: AsyncSession, policy: TenantPolicy) -> dict:
     """Fingerprint the offline controls without copying file bodies, audit details or hold reasons."""
-    records = {"policy": digest({"profile": policy.profile, "retention": policy.retention})}
+    records: dict[str, object] = {"policy": digest({"profile": policy.profile, "retention": policy.retention})}
     for model in (PolicyChange, DataHold, ControlledObject, ControlEvent, AuditDelivery, AuditLog):
         # Hash binary columns in Postgres so a page never fetches a batch of full encrypted files.
         fields = [
@@ -135,7 +135,7 @@ async def checkpoint(session: AsyncSession, org_id: str) -> dict:
     return {"records": records, "signature": _sign(policy, records)}
 
 
-def _validate(policy: TenantPolicy | None, org_id: str, journal: dict) -> dict:
+def _validate(policy: TenantPolicy | None, org_id: str, journal: dict) -> tuple[TenantPolicy, dict]:
     data = journal.get("records")
     signature = journal.get("signature")
     if (not policy or not isinstance(data, dict) or data.get("tenant") != org_id
@@ -143,7 +143,7 @@ def _validate(policy: TenantPolicy | None, org_id: str, journal: dict) -> dict:
             or not hmac.compare_digest(_sign(policy, data), signature)
             or data["version"] < policy.version):
         raise ValueError("Invalid or stale recovery checkpoint")
-    return data
+    return policy, data
 
 
 def _require_offline(session: AsyncSession) -> None:
@@ -166,8 +166,7 @@ async def replay_offline(session: AsyncSession, org_id: str, journal: dict) -> d
     """Reject a conflict without leaving partial restrictions in the caller's transaction."""
     _require_offline(session)
     async with session.begin_nested():
-        policy = await session.get(TenantPolicy, org_id, with_for_update=True)
-        data = _validate(policy, org_id, journal)
+        policy, data = _validate(await session.get(TenantPolicy, org_id, with_for_update=True), org_id, journal)
         return await _restrict(session, org_id, policy, data)
 
 
