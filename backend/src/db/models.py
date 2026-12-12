@@ -2730,3 +2730,4 @@ from src.services import usage_legacy as _usage_legacy  # noqa: E402,F401
 from src.db import tenant_controls as _tenant_controls  # noqa: E402,F401
 from src.db import fusion_exports as _fusion_exports  # noqa: E402,F401
 from src.db import quality as _quality  # noqa: E402,F401
+from src.db import engineering as _engineering  # noqa: E402,F401
