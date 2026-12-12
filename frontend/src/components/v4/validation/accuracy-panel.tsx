@@ -70,7 +70,7 @@ function figsOf(d: Accuracy) {
   const inside = s.hours.with_range + s.cost.with_range;
   return (
     <div className="val-figs">
-      <Fig k="Parts with actuals" v={String(s.parts)} sub={s.enough ? "latest estimates" : `${s.min_parts} needed for comparison`} tone={s.enough ? undefined : "warn"} />
+      <Fig k="Parts with actuals" v={String(s.parts)} sub={s.enough ? (s.record_basis === "run" ? "this run’s estimates" : "latest estimates") : `${s.min_parts} needed for comparison`} tone={s.enough ? undefined : "warn"} />
       <Fig k="Machine hours" v={s.hours.n ? absPct(s.hours.median_abs_pct) : "—"} sub={s.hours.n ? `median error · worst ${pctWord(s.hours.worst_pct)}` : "no hours given"} />
       <Fig k="Cost per part" v={s.cost.n ? absPct(s.cost.median_abs_pct) : "—"} sub={s.cost.n ? `median error · worst ${pctWord(s.cost.worst_pct)}` : "no costs given"} />
       <Fig k="Inside ScaleCAD’s range" v={inside ? `${s.hours.inside + s.cost.inside} of ${inside}` : "—"} sub={inside ? `hours ${cov(s.hours)} · cost ${cov(s.cost)}` : "no ranges to check"} />

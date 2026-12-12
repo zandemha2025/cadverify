@@ -17,7 +17,7 @@ reports never include another's.
 * ``GET /calibration`` (viewer, every plan): what a calibration would change
   (fitted on all the org's actuals, held out part by part) and the history.
 * ``POST /calibration/apply`` (analyst, pilot plan): apply it to future estimates.
-* ``POST /calibration/undo``  (analyst): undo the one in effect.
+* ``POST /calibration/undo``  (analyst): undo the reviewed application by ``?expected=<id>``.
 * ``GET /report`` and ``GET /report.pdf`` (viewer): the pilot report for
   ``?run=<run id>`` or every part.
 """
@@ -153,14 +153,18 @@ async def get_accuracy(
 ):
     org_id = await _org(session, user)
     scope = acc.Scope(part_key=part.lower() if part else None)
-    if run and not part:
-        keys = await acc.run_part_keys(session, org_id, run)
-        if keys is None:
+    if run:
+        try:
+            _, _, scope, _ = await report_svc.selected_run(session, org_id, run)
+        except report_svc.ReportNotFound:
             raise HTTPException(status_code=404, detail="Run not found.")
-        scope = acc.Scope(keys=keys)
+        if part:
+            if part.lower() not in (scope.keys or set()):
+                raise HTTPException(status_code=404, detail="Part not found in this run.")
+            scope.part_key = part.lower()
     out = await acc.accuracy(session, org_id, scope)
     out["calibration"] = await _calibration_public(session, org_id)
-    out["scope"] = {"part": scope.part_key, "run": run if run and not part else None}
+    out["scope"] = {"part": scope.part_key, "run": scope.run_id}
     return out
 
 
@@ -224,11 +228,15 @@ async def apply_calibration(
 async def undo_calibration(
     request: Request,
     response: Response,
+    expected: str | None = Query(None, pattern=r"^[0-9A-Za-z]{26}$"),
     user: AuthedUser = Depends(require_org_writer),
     session: AsyncSession = Depends(get_db_session),
 ):
     org_id = await _org(session, user)
-    row = await cal.undo(session, org_id, user.user_id)
+    try:
+        row = await cal.undo(session, org_id, user.user_id, expected)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail={"code": "adjustment_changed", "message": str(exc)}) from exc
     if row is None:
         raise HTTPException(status_code=409, detail={"code": "nothing_applied", "message": "No calibration is in effect."})
     from src.services.audit_service import emit_event
@@ -258,6 +266,8 @@ async def get_report(
         return await report_svc.build_report(session, org_id, run)
     except report_svc.ReportNotFound:
         raise HTTPException(status_code=404, detail="Run not found.")
+    except report_svc.ReportHeld as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/report.pdf")
@@ -273,6 +283,8 @@ async def get_report_pdf(
         rep = await report_svc.build_report(session, org_id, run)
     except report_svc.ReportNotFound:
         raise HTTPException(status_code=404, detail="Run not found.")
+    except report_svc.ReportHeld as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     pdf = await report_svc.render_pdf(rep)
     name = f"scalecad-pilot-report-{(rep['generated_at'] or '')[:10]}.pdf"
     return Response(content=pdf, media_type="application/pdf",

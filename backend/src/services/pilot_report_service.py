@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Optional, cast
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.services import accuracy_service as acc
@@ -41,6 +41,10 @@ MAX_WINS = 5
 MAX_DECISIONS = 50
 
 BUCKET_ORDER = ("in_house", "outside", "new_machine", "cant_make")
+
+
+class ReportHeld(ValueError):
+    """The run has an unavailable or ambiguous price. Do not export its totals."""
 
 
 class ReportNotFound(LookupError):
@@ -135,6 +139,7 @@ async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[
     the quantity its page opens at), with what you pay today and the outcome recorded on it."""
     from src.db.models import CostDecision, PartContext
     from src.services.catalog_run_service import _org_machines, derive_part_row
+    from src.services.cost_decision_service import current_price_clause
     from src.services.machine_load_service import load_quantity
 
     records = await acc.latest_records(session, org_id)
@@ -144,7 +149,7 @@ async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[
         .where(PartContext.org_id == org_id))).all()}
     outcomes = {k: v for k, v in (await session.execute(
         select(CostDecision.mesh_hash, CostDecision.user_disposition)
-        .where(CostDecision.org_id == org_id, CostDecision.user_disposition.isnot(None))
+        .where(CostDecision.org_id == org_id, CostDecision.user_disposition.isnot(None), current_price_clause())
         .distinct(CostDecision.mesh_hash)
         .order_by(CostDecision.mesh_hash, CostDecision.disposition_updated_at.desc().nulls_last(),
                   CostDecision.created_at.desc()))).all()}
@@ -171,24 +176,49 @@ async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[
     return rows, records
 
 
-async def _run_records(session: AsyncSession, org_id: str, rows: list[dict]) -> dict[str, dict]:
+async def selected_run(session: AsyncSession, org_id: str, run_id: str):
+    """Use the board's own decision IDs, including individual bodies in a split file."""
+    from src.db.models import Batch, CostDecision
+    from src.services.catalog_run_service import build_board
+    from src.services.cost_decision_service import current_price_clause
+
+    batch = await session.scalar(select(Batch).filter_by(ulid=run_id, org_id=org_id))
+    if batch is None:
+        raise ReportNotFound(run_id)
+    board = await build_board(session, batch)
+    keys = {r["part_key"] for r in board["rows"] if r.get("part_key")}
+    ids = {r["cost_decision_id"] for r in board["rows"] if r.get("cost_decision_id")}
+    records = {}
+    if ids:
+        query = select(CostDecision.mesh_hash, CostDecision.ulid, CostDecision.result_json,
+                       CostDecision.created_at, CostDecision.filename, CostDecision.label).where(
+            CostDecision.org_id == org_id, CostDecision.ulid.in_(ids), current_price_clause())
+        for mesh, uid, result, created, filename, label in await session.execute(query):
+            records[uid] = {"mesh": mesh, "id": uid, "filename": filename, "label": label,
+                            "created_at": created.isoformat(), "result_json": result or {}}
+    by_key = {}
+    unavailable = set()
+    for row in board["rows"]:
+        key, uid = row.get("part_key"), row.get("cost_decision_id")
+        if not uid:
+            continue
+        source = records.get(uid)
+        if not key or not source or source["mesh"] != key or (key in by_key and by_key[key]["id"] != uid):
+            unavailable.add(key)
+        else:
+            by_key[key] = source
+    for key in unavailable:
+        by_key.pop(key, None)
+    return batch, board, acc.Scope(run_id=run_id, keys=keys, records=by_key), bool(unavailable)
+
+
+async def _decisions(session: AsyncSession, org_id: str, keys: set[str], names: dict[str, dict],
+                     run_ids: set[str] | None = None) -> list[dict]:
     from src.db.models import CostDecision
-
-    ids = sorted({r["cost_decision_id"] for r in rows if r.get("cost_decision_id")})
-    if not ids:
-        return {}
-    out = {}
-    for mesh_hash, ulid, result in (await session.execute(
-        select(CostDecision.mesh_hash, CostDecision.ulid, CostDecision.result_json)
-        .where(CostDecision.org_id == org_id, CostDecision.ulid.in_(ids))
-    )).all():
-        out[mesh_hash] = {"id": ulid, "result_json": result or {}}
-    return out
-
-
-async def _decisions(session: AsyncSession, org_id: str, keys: set[str], names: dict[str, dict]) -> list[dict]:
-    from src.db.models import CostDecision
-    from src.services.cost_decision_service import DISPOSITION_LABELS
+    from src.services.cost_decision_service import (
+        DISPOSITION_LABELS,
+        current_price_clause,
+    )
 
     if not keys:
         return []
@@ -199,7 +229,8 @@ async def _decisions(session: AsyncSession, org_id: str, keys: set[str], names: 
                CostDecision.approval_status, CostDecision.approved_by_user_id, CostDecision.approved_at,
                CostDecision.approval_note, CostDecision.stale_at, CostDecision.stale_reason)
         .where(CostDecision.org_id == org_id, CostDecision.mesh_hash.in_(sorted(keys)),
-               CostDecision.user_disposition.isnot(None))
+               CostDecision.user_disposition.isnot(None), current_price_clause(),
+               CostDecision.ulid.in_(run_ids) if run_ids is not None else true())
         .distinct(CostDecision.mesh_hash)
         .order_by(CostDecision.mesh_hash, CostDecision.disposition_updated_at.desc().nulls_last(),
                   CostDecision.created_at.desc())
@@ -423,31 +454,38 @@ def caveats(summary: dict, scope_kind: str, calibration: Optional[dict]) -> list
     if scope_kind == "all":
         out.append("Hours, material and cost for all parts are at each part's yearly quantity where it has one "
                    "its record priced, else at the quantity its page opens at.")
+    if scope_kind == "run":
+        out.append("This report compares current observations with the estimates saved for this run. "
+                   "Later estimates for the same file stay separate.")
     out.append("Estimates are ScaleCAD's model of your machines and rates, not quotes.")
     return out
 
 
 async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str] = None) -> dict:
-    from src.db.models import Batch, Organization
+    from src.db.models import Organization
     from src.services import calibration_service as cal
     from src.services import rate_card_basis
     from src.services.catalog_run_service import (
-        BUCKET_WORDS, _org_machines, bucket_breakdown, build_board, bucket_totals, make_or_buy_answer,
+        BUCKET_WORDS,
+        _org_machines,
+        bucket_breakdown,
+        bucket_totals,
+        make_or_buy_answer,
     )
-    from src.services.machine_load_service import org_capacity, overloaded_words, with_capacity
+    from src.services.machine_load_service import (
+        org_capacity,
+        overloaded_words,
+        with_capacity,
+    )
 
     org_name = (await session.execute(select(Organization.name).where(Organization.id == org_id))).scalar_one_or_none()
     if run_id:
-        batch = (await session.execute(
-            select(Batch).where(Batch.ulid == run_id, Batch.org_id == org_id)
-        )).scalar_one_or_none()
-        if batch is None:
-            raise ReportNotFound(run_id)
-        board = await build_board(session, batch)
+        batch, board, comparison, unavailable = await selected_run(session, org_id, run_id)
+        if unavailable:
+            raise ReportHeld("An original estimate is missing, on hold or ambiguous. Review the run before exporting.")
         rows = board["rows"]
-        keys = {r["part_key"] for r in rows if r.get("part_key")}
-        # The run's own records: its wins compare the prices the run sorted on.
-        records = await _run_records(session, org_id, rows)
+        keys = comparison.keys or set()
+        records = comparison.records or {}
         scope = {"kind": "run", "run_id": batch.ulid, "created_at": board.get("created_at"),
                  "completed_at": board.get("completed_at"), "status": board.get("status"),
                  "quantity": board.get("quantity"), "material_class": board.get("material_class"),
@@ -463,6 +501,7 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
     else:
         rows, records = await _rows_for_all_parts(session, org_id)
         keys = {r["part_key"] for r in rows if r.get("part_key")}
+        comparison = acc.Scope(keys=keys, records=records)
         scope = {"kind": "all", "run_id": None, "quantity": ALL_PARTS_QUANTITY}
         totals = bucket_totals(rows)
         breakdown = bucket_breakdown(rows)
@@ -481,8 +520,8 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
     other = {k: totals[k]["parts"] for k in ("not_sorted", "not_checked", "checking") if totals.get(k, {}).get("parts")}
     names = {r["part_key"]: {"filename": r.get("filename"), "part_number": r.get("part_number")} for r in rows if r.get("part_key")}
 
-    comp = await acc.comparisons(session, org_id, acc.Scope(keys=keys))
-    summary = acc.summarize(comp)
+    actuals = await acc.accuracy(session, org_id, comparison)
+    comp, summary = actuals["rows"], actuals["summary"]
     active = await cal.active_calibration(session, org_id)
     calibration = None
     if active is not None:
@@ -522,7 +561,8 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
         "missing": (breakdown.get("new_machine") or {}).get("missing", []),
         "outside": (breakdown.get("outside") or {}).get("machines", []),
         "wins": wins(scoped, records),
-        "decisions": (decisions := await _decisions(session, org_id, keys, names)),
+        "decisions": (decisions := await _decisions(
+            session, org_id, keys, names, {r["id"] for r in records.values()} if run_id else None)),
         "signoffs": {
             "signed_off": sum(1 for d in decisions if d.get("signoff")),
             "out_of_date": sum(1 for d in decisions if (d.get("signoff") or {}).get("stale")),

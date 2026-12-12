@@ -147,10 +147,34 @@ await checkWorkspace(async (workspace) => {
   await noClip(p, 320);
   await p.getByText("Shop adjustment on hold.", { exact: true }).scrollIntoViewIfNeeded();
   await view(p, "held-adjustment");
+  const submitted = p.waitForRequest((r) =>
+    r.method() === "POST" && new URL(r.url()).pathname.endsWith("/actuals/calibration/undo"),
+  );
   await p.getByRole("button", { name: "Undo held adjustment" }).click();
   const undone = await clickFor(p, "Undo it", "/actuals/calibration/undo");
   rec("Undo retires the held adjustment", undone.in_effect === null && undone.history[0].status === "undone");
+  const retired = p.locator(".val-hist li").filter({ hasText: "Undone" });
+  await retired.getByText("Undone", { exact: true }).waitFor();
+  await retired.scrollIntoViewIfNeeded();
+  rec(
+    "Retirement targets the displayed adjustment and never republishes a held factor",
+    new URL((await submitted).url()).searchParams.get("expected") === held.data.legacy.shop_adjustment.id &&
+      undone.history[0].sources_current === false &&
+      !Object.keys(undone.history[0].factors).length &&
+      (await retired.innerText()).includes("Factors withheld"),
+  );
+  await view(p, "retired-adjustment-320");
   await noClip(p, 1280);
+  const run = "/app/many/report?run=" + fx.held_run;
+  await p.goto(run);
+  const basis = p.getByText("This report compares current observations", { exact: false });
+  await basis.scrollIntoViewIfNeeded();
+  rec(
+    "An eligible run shows the saved estimate basis and offers the scoped PDF",
+    (await basis.innerText()).includes("Later estimates") &&
+      (await p.getByRole("link", { name: "Download PDF" }).getAttribute("href")).endsWith("run=" + fx.held_run),
+  );
+  await view(p, "run-original");
   await p.goto("/app/decisions/evidence?tab=impact");
   await p.getByRole("heading", { name: "Quarantine historical results" }).waitFor();
   rec(
@@ -169,6 +193,24 @@ await checkWorkspace(async (workspace) => {
   await p.getByRole("heading", { name: "Prior cost decisions" }).waitFor();
   await view(p, "quarantined", true);
   await lookup("quarantined");
+  await p.goto(run);
+  await p.getByText("Run report on hold", { exact: true }).waitFor();
+  for (const kind of ["report", "report.pdf"]) {
+    const blocked = await req(p, "actuals/" + kind + "?run=" + fx.held_run);
+    rec("Held run blocks " + kind, blocked.status === 409);
+  }
+  const [retried] = await Promise.all([
+    p.waitForResponse((r) => r.url().endsWith("/actuals/report?run=" + fx.held_run)),
+    p.getByRole("button", { name: "Retry", exact: true }).press("Enter"),
+  ]);
+  await p.getByText("Run report on hold", { exact: true }).waitFor();
+  rec(
+    "Retry keeps export unavailable on a held run",
+    retried.status() === 409 && !(await p.getByRole("link", { name: "Download PDF" }).count()),
+  );
+  await noClip(p, 320);
+  await view(p, "held-run-320");
+  await noClip(p, 1280);
   for (const file of ["export.csv", "export.json", "pdf"])
     rec("Held record cannot export " + file, (await req(p, target + "/" + file)).status === 409);
   rec("No current approval for a quarantined record", (await req(p, target + "/approve", "POST", {})).status === 409);

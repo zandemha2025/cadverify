@@ -72,7 +72,8 @@ export function boughtLine(s: Summary | null): string | null {
   for (const [row, name] of [[s?.bought, "invoice"], [s?.quoted, "quote"]] as const) {
     if (!row?.actuals) continue;
     const label = `${row.actuals} supplier ${name}${row.actuals === 1 ? "" : "s"}`;
-    const matches = `${row.compared} matched the latest outside estimate at the same quantity`;
+    const basis = s?.record_basis === "run" ? "this run’s outside estimate" : "the latest outside estimate";
+    const matches = `${row.compared} matched ${basis} at the same quantity`;
     const errors = row.enough ? ` Median absolute error was ${absPct(row.cost.median_abs_pct)} across ${partsWord(row.parts)}.` : "";
     lines.push(`${label}. ${matches}.${errors}`);
   }
@@ -92,7 +93,8 @@ export function summaryLine(s: Summary | null): string {
   const bits: string[] = [];
   if (s.hours.n) bits.push(`machine hours ${absPct(s.hours.median_abs_pct)}`);
   if (s.cost.n) bits.push(`cost ${absPct(s.cost.median_abs_pct)}`);
-  return `Median absolute error on ${partsWord(s.parts)} — ${bits.join(", ")}. These comparisons use the latest estimates.`;
+  const basis = s.record_basis === "run" ? "the estimates saved for this run" : "the latest estimates";
+  return `Median absolute error on ${partsWord(s.parts)} — ${bits.join(", ")}. These comparisons use ${basis}.`;
 }
 
 /** "Median 14% on 9 parts · worst +38% · 8 of 9 inside ScaleCAD's range". */

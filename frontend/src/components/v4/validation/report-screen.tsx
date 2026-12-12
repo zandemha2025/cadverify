@@ -52,7 +52,7 @@ export function ReportScreen({ run }: { run: string | null }) {
     return (
       <div className="val-paper">
         <Empty
-          title={err.status === 404 ? "This run isn’t available" : "The report didn’t load"}
+          title={err.status === 404 ? "This run isn’t available" : err.status === 409 ? "Run report on hold" : "The report didn’t load"}
           actions={
             <>
               <Link className="btn sm" href={back}>

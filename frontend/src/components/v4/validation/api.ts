@@ -207,6 +207,7 @@ export type Stats = {
 };
 
 export type Summary = {
+  record_basis?: "run" | "latest";
   parts: number;
   actuals: number;
   compared: number;
@@ -234,8 +235,9 @@ export type CalibrationEntry = {
   status: "applied" | "undone";
   in_effect: boolean;
   held?: boolean;
+  sources_current?: boolean;
   factors: Record<string, { hours: number | null; cost: number | null; hours_parts?: number; cost_parts?: number; hours_before_pct?: number | null; hours_after_pct?: number | null; cost_before_pct?: number | null; cost_after_pct?: number | null }>;
-  basis: { parts?: number; applied_processes?: string[] };
+  basis: { parts?: number; applied_processes?: string[]; job_count?: number; estimate_count?: number; source_sha256?: string };
   applied_at: string | null;
   applied_by: string | null;
   undone_at: string | null;
@@ -274,8 +276,8 @@ export function applyCalibration(processes: string[]): Promise<{ applied: Calibr
   return call("/actuals/calibration/apply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ processes }) });
 }
 
-export function undoCalibration(): Promise<{ undone: string; in_effect: CalibrationEntry | null; history: CalibrationEntry[] }> {
-  return call("/actuals/calibration/undo", { method: "POST" });
+export function undoCalibration(expected: string): Promise<{ undone: string; in_effect: CalibrationEntry | null; history: CalibrationEntry[] }> {
+  return call("/actuals/calibration/undo?expected=" + encodeURIComponent(expected), { method: "POST" });
 }
 
 /* ---------------- report ---------------- */

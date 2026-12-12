@@ -38,7 +38,7 @@ async def prepare():
         from src.api.fusion import router
         from src.auth.hashing import hmac_index, mint_token
         from src.db.engine import dispose_engine, get_session_factory
-        from src.db.models import ApiKey, CostDecision, OrgCalibration
+        from src.db.models import ApiKey, Batch, BatchItem, CostDecision, OrgCalibration
         from src.services.usage_access import now
         from tests.test_rfq_supplier_copy_pg import RESULT
 
@@ -55,17 +55,21 @@ async def prepare():
                 result_json={**RESULT, "estimates": [{**RESULT["estimates"][0], "calibration": {"factor": 1.35}}]},
                 approval_status="approved", approved_at=now(), quantities=[250], make_now_process="cnc_3axis",
             )
-            db.add(demo)
+            batch = Batch(user_id=uid, org_id=org, status="completed", job_type="catalog", input_mode="zip",
+                          manifest_json={"catalog": {"quantity": 250, "items": {}}})
+            db.add_all([demo, batch])
             # Before source fingerprints, an applied adjustment could outlive its jobs.
             db.add(OrgCalibration(org_id=org, applied_by=uid, status="applied",
                                   factors={"sls": {"cost": 1.2}}, basis={"parts": 8}))
             await db.flush()
-            old = demo.ulid
+            db.add(BatchItem(batch_id=batch.id, org_id=org, filename=demo.filename,
+                             status="completed", cost_decision_id=demo.id))
+            old, run_id = demo.ulid, batch.ulid
         try:
             app = FastAPI()
             app.include_router(router, prefix="/api/v1")
             receipt = await packaged(app, Path(tmp), org, token, web)
-            return {"historical": old, **receipt}
+            return {"historical": old, "held_run": run_id, **receipt}
         finally:
             async with get_session_factory()() as db, db.begin():
                 key = (await db.scalars(select(ApiKey).filter_by(org_id=org, prefix=prefix))).one()

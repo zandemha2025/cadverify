@@ -317,6 +317,9 @@ def compare(actual: dict, record: Optional[dict], rates: Optional[dict] = None) 
         "source_type": actual.get("source_type"),
         "compared_with": None,
     }
+    if actual.get("calibration_exclusion") in ("unknown_source", "unknown_route", "unverified_fabrication"):
+        base["note"] = "Confirm the source and manufacturing method before comparing this observation."
+        return base
     if record is None:
         base["note"] = "The part this actual matched is no longer in ScaleCAD"
         return base
@@ -462,7 +465,7 @@ def _supplier_summary(rows, source_type):
     parts = len({r["part_key"] for r in compared if r.get("part_key")})
     return {
         "population": ("Supplier quotes" if source_type == "quote" else "Supplier invoices")
-                      + " against the latest outside estimate at the same process and quantity",
+                      + " against the selected outside estimate at the same process and quantity",
         "actuals": len(items),
         "compared": len(compared),
         "not_compared": len(items) - len(compared),
@@ -619,6 +622,7 @@ class Scope:
     part_key: Optional[str] = None
     run_id: Optional[str] = None
     keys: Optional[set[str]] = field(default=None)
+    records: Optional[dict[str, dict]] = None
 
 
 async def latest_records(session: AsyncSession, org_id: str, keys: Optional[Iterable[str]] = None) -> dict[str, dict]:
@@ -648,25 +652,8 @@ async def latest_records(session: AsyncSession, org_id: str, keys: Optional[Iter
     return out
 
 
-async def run_part_keys(session: AsyncSession, org_id: str, run_id: str) -> Optional[set[str]]:
-    """The parts (file hashes) a catalog run or batch checked; None if the run isn't the org's."""
-    from src.db.models import Batch, BatchItem, CostDecision
-
-    batch = (await session.execute(
-        select(Batch.id).where(Batch.ulid == run_id, Batch.org_id == org_id)
-    )).scalar_one_or_none()
-    if batch is None:
-        return None
-    rows = (await session.execute(
-        select(CostDecision.mesh_hash)
-        .join(BatchItem, BatchItem.cost_decision_id == CostDecision.id)
-        .where(BatchItem.batch_id == batch, CostDecision.org_id == org_id)
-    )).scalars().all()
-    return set(rows)
-
-
 async def comparisons(session: AsyncSession, org_id: str, scope: Scope) -> list[dict]:
-    """Every matched actual in scope, compared with its part's newest record."""
+    """Use run records for a selected run, otherwise use the latest eligible records."""
     from src.db.models import GroundTruthRecordRow
     from src.services.groundtruth_service import PUBLIC_QUOTE_SOURCE, row_to_public
 
@@ -687,7 +674,11 @@ async def comparisons(session: AsyncSession, org_id: str, scope: Scope) -> list[
     rows = (await session.execute(stmt.order_by(GroundTruthRecordRow.created_at.desc(),
                                                 GroundTruthRecordRow.id.desc()))).scalars().all()
     actuals = [row_to_public(r) for r in rows]
-    records = await latest_records(session, org_id, {a["evidence_sha256"] for a in actuals})
+    if scope.run_id and scope.records is None:
+        raise ValueError("Resolve the selected run before comparing its observations")
+    records = scope.records if scope.records is not None else await latest_records(
+        session, org_id, {a["evidence_sha256"] for a in actuals}
+    )
     from datetime import datetime as _dt
 
     from src.services import rate_card_basis
@@ -702,11 +693,16 @@ async def comparisons(session: AsyncSession, org_id: str, scope: Scope) -> list[
         made = _dt.fromisoformat(rec["created_at"]) if rec.get("created_at") else None
         return rate_card_basis.basis(rec.get("result_json") or {}, made, card_rows, enabled=enabled)
 
-    return [compare(a, records.get(a["evidence_sha256"]), _rates(records.get(a["evidence_sha256"])))
-            for a in actuals]
+    compared = []
+    for actual in actuals:
+        record = records.get(actual["evidence_sha256"])
+        row = compare(actual, record, _rates(record))
+        if scope.run_id and not record:
+            row["note"] = "This run has no single eligible estimate for the part. Review the original record."
+        compared.append(row)
+    return compared
 
 
 async def accuracy(session: AsyncSession, org_id: str, scope: Scope) -> dict:
     rows = await comparisons(session, org_id, scope)
-    # The proposal is always fitted on ALL of the org's actuals, whatever the scope shows.
-    return {"rows": rows, "summary": summarize(rows)}
+    return {"rows": rows, "summary": {**summarize(rows), "record_basis": "run" if scope.run_id else "latest"}}

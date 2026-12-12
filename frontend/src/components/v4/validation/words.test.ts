@@ -33,6 +33,7 @@ test("descriptive comparisons require enough parts and never claim independent v
   assert.equal(summaryLine(summary(3)), "3 parts with actuals. Comparisons start at 8 parts.");
   assert.equal(summaryLine(summary(1)), "1 part with actuals. Comparisons start at 8 parts.");
   assert.equal(summaryLine(summary(9)), "Median absolute error on 9 parts — machine hours 14%. These comparisons use the latest estimates.");
+  assert.match(summaryLine(summary(9, { record_basis: "run" })), /estimates saved for this run/);
   assert.equal(summaryLine(summary(0, { actuals: 0, test: 4 })), "All matching rows are excluded from the summary.");
   assert.equal(summaryLine(summary(0, { actuals: 0 })), "No actuals matched to your parts yet.");
 });
@@ -87,6 +88,7 @@ test("what you paid suppliers is said apart, and never calibrates (op-18)", asyn
   const s = { parts: 0, actuals: 0, compared: 0, not_compared: 0, test: 0, min_parts: 8, min_per_method: 3, enough: false, hours: none, cost: none, per_process: [],
     bought: { population: "What you paid suppliers against ScaleCAD's outside price at the same quantity", actuals: 38, compared: 38, not_compared: 0, parts: 25, enough: true, cost: stats } } as never;
   assert.match(summaryLine(s), /No job you made in-house is logged yet/);
+  assert.match(boughtLine({ ...s, record_basis: "run" }) ?? "", /this run’s outside estimate/);
   assert.equal(boughtLine(s), "38 supplier invoices. 38 matched the latest outside estimate at the same quantity. Median absolute error was 31% across 25 parts. Supplier records stay outside machine calibration.");
   const lead = calibrationLead({ parts: 0, min_parts: 8, min_per_method: 3, enough: false, processes: [], bought_excluded: 38 }, false);
   assert.match(lead, /38 supplier records stay outside machine calibration/);
