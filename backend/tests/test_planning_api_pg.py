@@ -336,3 +336,84 @@ async def test_changed_reservation_invalidates_preview_and_stale_save(planning):
     )
     assert stale.status_code == 409
     assert (await owner.get(SCENARIOS + "/" + initial["id"])).json()["version"] == 2
+
+
+async def test_disposition_requires_fresh_evidence_and_counts_reopened_cycles(planning):
+    from src.planning.examples import preview_body
+
+    owner = planning["owner"]
+    data = dict(preview_body("portfolio-exception"), title="Decision on hold")
+    inputs = data["inputs"]
+    issue = inputs["portfolio"]["exception"]
+    saved = await post(owner, SCENARIOS, data)
+    path = SCENARIOS + "/" + saved["id"]
+
+    async def revise(version, state, evidence=None):
+        issue.update(state=state, version=version, apply_to=version, evidence=evidence)
+        return await owner.post(path + "/revisions", json={"expected_version": version - 1, "inputs": inputs})
+
+    resolved = await revise(2, "resolved", "DEMO old")
+    assert resolved.status_code == 201
+    inputs["portfolio"]["cash"]["annual_costs_cents"] += 1
+    assert (await revise(3, "resolved", "DEMO old")).status_code == 409
+    assert (await revise(3, "open")).status_code == 201
+    first = (await owner.get(BASE + "/exceptions")).json()
+    item = first["exceptions"][0]
+    assert item["observed_corrections"] == 1 and item["resolution_seconds"] is None
+    assert item["overdue"] and first["open_on_page"] == 1
+    assert (await revise(4, "resolved", "DEMO new")).status_code == 201
+    final = (await owner.get(BASE + "/exceptions")).json()
+    current = final["exceptions"][0]
+    assert not current["overdue"] and final["open_on_page"] == 0
+    assert current["observed_revisions"] == 4 and current["resolution_seconds"] >= 0
+    assert (await owner.get(path + "?version=2")).json()["inputs"]["portfolio"]["exception"][
+        "evidence"
+    ] == "DEMO old"
+    assert (await planning["viewer"].get(path)).status_code == 404
+
+
+async def test_each_operational_issue_can_be_assigned_and_withdrawn_without_realized_savings(planning):
+    from src.planning.examples import preview_body
+
+    owner = planning["owner"]
+    data = dict(preview_body("portfolio-exception"), title="Exception obligations")
+    inputs = data["inputs"]
+    issue = inputs["portfolio"]["exception"]
+    for index, category in enumerate(
+        [
+            "pending_evidence",
+            "supplier_withdrawal",
+            "duplicate_jobs",
+            "reapproval",
+            "delegated_absence",
+            "failed_sync",
+            "patch_rollback",
+            "change_freeze",
+            "disputed_outcome",
+        ]
+    ):
+        issue.update(category=category, version=1, apply_to=1, state="open")
+        item = await post(owner, SCENARIOS, data)
+        path = SCENARIOS + "/" + item["id"]
+        issue.update(version=2, apply_to=2, state=["rejected", "withdrawn", "superseded"][index % 3])
+        decision = await post(owner, path + "/revisions", {"expected_version": 1, "inputs": inputs})
+        assert decision["report"]["portfolio"]["realized_cents"] is None
+        assert decision["status"] == "hold" and decision["version"] == 2
+    receipt = (await owner.get(BASE + "/exceptions")).json()
+    assert len(receipt["exceptions"]) == 9 and receipt["blocked_on_page"] == 9
+    assert receipt["open_on_page"] == 0 and receipt["corrections_on_page"] == 0
+
+
+async def test_baseline_record_cannot_be_repriced_behind_a_newer_version(planning):
+    owner = planning["owner"]
+    data = new()
+    saved = await post(owner, SCENARIOS, data)
+    endpoint = SCENARIOS + "/" + saved["id"] + "/revisions"
+    ledger = data["inputs"]["portfolio"]["ledger"]
+    old = ledger["baseline_ref"]
+    ledger["baseline_ref"] = "DEMO alternative"
+    ledger["baseline_each"] += 100
+    assert (await post(owner, endpoint, {"expected_version": 1, "inputs": data["inputs"]}))["version"] == 2
+    ledger["baseline_ref"] = old
+    rejected = await owner.post(endpoint, json={"expected_version": 2, "inputs": data["inputs"]})
+    assert rejected.status_code == 409 and "baseline" in rejected.text

@@ -49,6 +49,8 @@ def finance(case, schedule, capital):
                 reason = "Qualification missing or late."
             elif job not in placed:
                 reason = "Job was not scheduled."
+            elif cash.get("selected") and cash["selected"] != name:
+                reason = "Alternate route presented separately."
             elif ownership.get(key) != name:
                 reason = "Order or required job is already assigned to another route."
             elif amounts.get(key) is None:

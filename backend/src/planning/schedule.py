@@ -121,12 +121,19 @@ def schedule(case):
     free = {name: _union(ranges) for name, ranges in case.get("calendars", {}).items()}
     busy = defaultdict(list)
     conflicts = []
+    first_reservation = None
     for row in case.get("commitments", []):
         r, start, end = row["resource"], row["start"], row["end"]
         if end <= start:
             raise ValueError("A reservation must end after it starts.")
         if r not in free or any(start < b and end > a for a, b in busy[r]):
             conflicts.append(f"{r} at {start}")
+            if not first_reservation:
+                first_reservation = {
+                    "id": r,
+                    "reason": f"Conflicting or unknown resource at minute {start}",
+                    "alternative_minute": None,
+                }
         busy[r].append((start, end))
         free[r] = _without(free.get(r, []), start, end)
     jobs, duplicates = unique(case.get("jobs", []))
@@ -185,7 +192,7 @@ def schedule(case):
         "conflicts": len(conflicts),
         "conflict_keys": conflicts,
         "zone": case.get("zone", "UTC"),
-        "first_conflict": next(iter(failed.values()), None),
+        "first_conflict": first_reservation or next(iter(failed.values()), None),
     }
 
 

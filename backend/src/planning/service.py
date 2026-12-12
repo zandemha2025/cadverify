@@ -273,29 +273,49 @@ async def scenarios(session, ctx, offset, limit, *, exceptions=False):
         item = _item(head, rev, refs[head.usage_id])
         if exceptions:
             item["exception"] = rev.inputs["portfolio"]["exception"]
+            item["overdue"] = rev.report["portfolio"]["overdue_exception"]
         items.append(item)
     if exceptions and items:
         history = ScenarioRevision
-        issue_id = history.inputs["portfolio"]["exception"]["id"].astext.label("issue_id")
-        timeline = await session.execute(
+        issue = history.inputs["portfolio"]["exception"]
+        states = (
             select(
-                history.scenario_id,
-                issue_id,
-                func.min(history.recorded_at),
-                func.max(history.recorded_at),
-                func.count(history.version),
+                history.scenario_id.label("sid"),
+                issue["id"].astext.label("issue_id"),
+                history.recorded_at.label("at"),
+                issue["state"].astext.label("state"),
+                func.lag(issue["state"].astext)
+                .over(partition_by=(history.scenario_id, issue["id"].astext), order_by=history.version)
+                .label("prior"),
             )
             .where(history.org_id == ctx.org_id, history.scenario_id.in_([i["id"] for i in items]))
-            .group_by(history.scenario_id, "issue_id")
+            .subquery()
+            .c
         )
-        events = {(sid, ident): (opened, last, count) for sid, ident, opened, last, count in timeline}
+        opened = and_(states.state == "open", states.prior.is_distinct_from("open"))
+        closed = and_(states.state != "open", states.prior == "open")
+        timeline = await session.execute(
+            select(
+                states.sid,
+                states.issue_id,
+                func.max(states.at).filter(opened),
+                func.max(states.at).filter(closed),
+                func.count(),
+                func.count().filter(opened, states.prior.is_not(None)),
+            ).group_by(states.sid, states.issue_id)
+        )
+        events = {
+            (sid, ident): (start, end, count, corrections)
+            for sid, ident, start, end, count, corrections in timeline
+        }
         for item in items:
             record = item["exception"]
-            opened, last, count = events[(item["id"], record["id"])]
-            item["opened_at"] = opened
+            start, end, count, corrections = events[(item["id"], record["id"])]
+            item["opened_at"] = start
             item["observed_revisions"] = count
+            item["observed_corrections"] = corrections
             item["resolution_seconds"] = (
-                None if record["state"] == "open" else (last - opened).total_seconds()
+                None if record["state"] == "open" or not start or not end else (end - start).total_seconds()
             )
     return items
 
@@ -317,16 +337,30 @@ async def _audit(session, ctx, head, action, rev):
     )
 
 
-def _check_exception(inputs, version, previous):
+def _check_exception(inputs, version, previous, basis):
     record = inputs["portfolio"].get("exception")
     prior = previous.inputs["portfolio"].get("exception") if previous else None
-    if prior and prior["state"] == "open" and (not record or record["id"] != prior["id"]):
+    if prior and (not record or prior["state"] == "open" and record["id"] != prior["id"]):
         raise HTTPException(409, "Resolve or withdraw the existing exception first")
     if not record:
         return
+    if prior and prior["id"] == record["id"] and prior["state"] != "open" and record["state"] != "open":
+        if prior["state"] != record["state"]:
+            raise HTTPException(409, "Reopen the exception before changing the decision.")
+
+        def content(snapshot):
+            issue = snapshot["portfolio"]["exception"]
+            return {
+                **snapshot,
+                "portfolio": {
+                    **snapshot["portfolio"],
+                    "exception": {k: v for k, v in issue.items() if k not in ("version", "apply_to")},
+                },
+            }
+
+        if content(previous.inputs) != content(inputs) or previous.basis != basis:
+            raise HTTPException(409, "Reopen the exception before changing the inputs or evidence.")
     if prior is not None and prior == record:
-        if prior["state"] != "open" and previous.inputs != inputs:
-            raise HTTPException(409, "Recheck the exception against the changed inputs")
         return
     if record["version"] != version or record["apply_to"] != version:
         raise HTTPException(409, "Exception must target the new scenario version")
@@ -334,10 +368,38 @@ def _check_exception(inputs, version, previous):
         raise HTTPException(422, "An exception must begin open")
     if record["state"] == "resolved" and not record.get("evidence"):
         raise HTTPException(422, "Attach a resolution reference")
+    if prior and prior["state"] == "resolved" and record["state"] == "open" and record.get("evidence"):
+        raise HTTPException(422, "Clear stale evidence when reopening an exception.")
+
+
+async def _check_baseline(session, head, inputs):
+    ledger = inputs["portfolio"].get("ledger") or {}
+    ref = ledger.get("baseline_ref")
+    if not ref:
+        return
+    saved = ScenarioRevision.inputs["portfolio"]["ledger"]
+    first = await session.scalar(
+        select(saved)
+        .where(
+            ScenarioRevision.org_id == head.org_id,
+            ScenarioRevision.scenario_id == head.id,
+            saved["baseline_ref"].astext == ref,
+        )
+        .order_by(ScenarioRevision.version)
+        .limit(1)
+    )
+    if first and any(
+        first.get(k) != ledger.get(k) for k in ("baseline_each", "baseline_day", "currency", "terms")
+    ):
+        raise HTTPException(
+            409, "This baseline is frozen. Use a separate reference to compare changed assumptions."
+        )
 
 
 async def _save(session, ctx, head, inputs, basis, title, previous=None):
-    _check_exception(inputs, head.version, previous)
+    _check_exception(inputs, head.version, previous, basis)
+    if previous:
+        await _check_baseline(session, head, inputs)
     data = await _calculate(head.sector, inputs, basis)
     revision = ScenarioRevision(
         org_id=ctx.org_id,

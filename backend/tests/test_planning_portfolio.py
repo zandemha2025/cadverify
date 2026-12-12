@@ -1,0 +1,258 @@
+"""Failures that an aggregate-only capacity or cost report would conceal."""
+
+from itertools import permutations
+
+import pytest
+from src.planning.contracts import Preview
+from src.planning.evaluate import evaluate
+from src.planning.examples import preview_body
+from src.planning.samples import inputs_for
+
+
+def report(data):
+    sector = "spares" if "spares" in data else "tooling"
+    model = Preview.model_validate({"sector": sector, "inputs": data})
+    return evaluate(sector, model.inputs.model_dump(exclude_unset=True))
+
+
+def run(data):
+    return report(data)["portfolio"]
+
+
+def outage():
+    return preview_body("portfolio-exception")["inputs"]
+
+
+def test_late_transfer_releases_all_batch_windows_and_names_first_conflict():
+    data = inputs_for("tooling")
+    jobs = data["portfolio"]["jobs"]
+    jobs[0].update(units=3, minutes_per_unit=40, batch_size=2, transfer_min=20, due=249)
+    result = run(data)
+    assert result["first_conflict"]["alternative_minute"] == 250
+    assert [r["start"] for r in result["assignments"]] == [90]
+    jobs[0]["due"] += 1
+    result = run(data)
+    assert result["assignments"][0]["available"] == 250
+    assert result["assignments"][1]["start"] == 230
+
+
+def test_conflicting_commitments_have_an_actionable_first_conflict():
+    data = inputs_for("tooling")
+    board = data["portfolio"]
+    board["commitments"].append(dict(board["commitments"][0], start=10))
+    result = run(data)
+    assert result["conflicts"] and result["first_conflict"]["id"] == "workstation"
+
+
+def test_unqualified_booking_contributes_no_cash_or_dated_proceeds():
+    data = outage()
+    cash = data["portfolio"]["cash"]
+    for route in cash["candidates"]:
+        route.pop("qualified", None)
+    result = run(data)
+    assert all(not row["orders"] for row in result["allocations"])
+    assert result["npv_cents"] is None and result["finance"]["opportunity_cents"] is None
+
+
+def test_cash_cases_use_only_selected_demand_and_specific_costs():
+    data = outage()
+    choices = run(data)["capital_options"]
+    assert {row["kind"] for row in choices} == {"overtime", "outsource", "alternate", "acquisition"}
+    assert all(row["annual_net_cents"] is not None for row in choices)
+    selected = next(row for row in choices if row["selected"])
+    assert selected["annual_net_cents"] == run(data)["annual_net_cents"]
+    assert run(data)["finance"]["opportunity_cents"] == 30000
+    cash = data["portfolio"]["cash"]
+    cash["selected"] = cash["candidates"][0]["id"]
+    before = run(data)
+    assert before["payback_status"] == "scenario"
+    candidate = cash["candidates"][0]
+    candidate["annual_extras"]["staffing"] += 1
+    assert run(data)["annual_net_cents"] == before["annual_net_cents"] - 1
+    candidate["annual_extras"]["staffing"] = None
+    assert run(data)["payback_status"] == "unknown" and run(data)["npv_cents"] is None
+    candidate["annual_extras"]["staffing"] = 1
+    candidate["ready_day"] = cash["start_day"] + 1
+    held = run(data)
+    assert held["payback_status"] == "none" and held["npv_cents"] is None
+    assert held["unassigned_orders"] == ["order-1", "order-2"]
+
+
+def test_eligible_idle_facility_counts_but_alias_cannot_survive_outage():
+    data = outage()
+    board = data["portfolio"]
+    left, right = board["suppliers"]
+    right.pop("subcontractor")
+    assert run(data)["uncovered"]["mill"] == 10
+    board["outage_site"] = None
+    right.update(resource="other", capacity=9)
+    left.update(capacity=11)
+    risk = run(data)
+    assert risk["exposure"]["site"]["capacity"]["denominator"] == 20
+    assert risk["allocation"] == {"One": 10}
+    right.update(expires=1)
+    assert run(data)["exposure"]["site"]["capacity"]["denominator"] == 11
+    right.pop("status")
+    right["expires"] = 30
+    assert run(data)["supplier_holds"]["Two"] == "qualification missing"
+
+
+def test_supplier_parent_gap_and_correlated_aliases_are_visible():
+    data = outage()
+    board = data["portfolio"]
+    board["outage_site"] = None
+    a, b = board["suppliers"]
+    a["resource"] = "A"
+    b["resource"] = "B"
+    b["parent"] = None
+    result = run(data)
+    assert result["parent_hhi"] is None
+    assert result["uncovered"] == {"mill": 4}
+    assert result["supplier_holds"]["Two"] == "shared capacity"
+
+
+def test_family_discovery_limits_impact_and_costs_to_selected_group():
+    data = outage()
+    board = data["portfolio"]
+    left, right = board["parts"]
+    right["hand"] = left["hand"]
+    board["parts"].append(dict(left, id="far", dimensions="other"))
+    board["occurrences"].extend(
+        [
+            {"id": "top", "child": "assembly", "parent": "system"},
+            {"id": "unrelated", "child": "far", "parent": "site"},
+        ]
+    )
+    board["family_anchor"] = "left"
+    result = run(data)
+    assert result["family_members"] == ["left", "right"] and result["unmatched_members"] == ["far"]
+    assert result["affected_occurrences"] == ["o-1", "top"]
+    assert result["net_cents"] == 480 and not result["automatic_substitution"]
+    board["family_cost"]["commitments"] += 600
+    assert run(data)["net_cents"] == -120
+    right["material"] = "other grade"
+    assert run(data)["net_cents"] is None
+
+
+def inventory(events):
+    data = inputs_for("spares")
+    case = data["spares"]
+    case["movements"] = events
+    case["stock"].update(on_hand=10, reserved=0, horizon_day=365, minimum=1)
+    return data
+
+
+def test_same_day_reversal_of_invalid_issue_never_changes_balance():
+    for ids in permutations(["A", "B"]):
+        original, reverse = ids
+        data = inventory(
+            [
+                {"id": original, "day": 1, "quantity": 5, "kind": "issue"},
+                {"id": reverse, "day": 1, "quantity": -5, "kind": "reversal", "reverses": original},
+            ]
+        )
+        result = report(data)["sector"]
+        assert result["end_balance"] == 10 and sorted(result["conflict_ids"]) == ["A", "B"]
+
+
+@pytest.mark.parametrize("kind", ["reservation", "backorder"])
+def test_reserved_units_are_consumed_once_with_partial_reversal(kind):
+    data = inventory(
+        [
+            {"id": "hold", "day": 1, "quantity": -6, "kind": kind},
+            {"id": "issue", "day": 2, "quantity": -4, "kind": "issue", "consumes": "hold"},
+        ]
+    )
+    movements = data["spares"]["movements"]
+    assert report(data)["sector"]["end_balance"] == 4
+    movements.append({"id": "second", "day": 3, "quantity": -3, "kind": "issue", "consumes": "hold"})
+    result = report(data)["sector"]
+    assert result["end_balance"] == 4 and result["conflict_ids"] == ["second"]
+    movements.pop()
+    movements.append({"id": "rev", "day": 3, "quantity": 4, "kind": "reversal", "reverses": "issue"})
+    assert report(data)["sector"]["open_reservations"] == {"hold": 6}
+    movements.append({"id": "undo", "day": 4, "quantity": 6, "kind": "reversal", "reverses": "hold"})
+    result = report(data)["sector"]
+    assert result["end_balance"] == 10 and result["open_reservations"] == {}
+
+
+def test_zero_demand_and_recovered_gap_need_owner_confirmation_for_downtime():
+    data = inventory([])
+    stock = data["spares"]["stock"]
+    stock.update(
+        stops_work=True,
+        redundant=False,
+        loss_per_hour_cents=300,
+        lost_hours=2,
+        carrying_bps=1000,
+        unit_value_cents=1000,
+    )
+    sector = report(data)["sector"]
+    assert sector["carrying_cents"] == 1000 and sector["downtime_cents"] is None
+    data["spares"]["movements"] = [
+        {"id": "use", "day": 10, "quantity": -10, "kind": "issue"},
+        {"id": "late", "day": 20, "quantity": 1, "kind": "receipt", "promised_day": 15},
+    ]
+    sector = report(data)["sector"]
+    assert sector["downtime_cents"] is None and sector["shortage_days"] == 10
+    stock["owner_review"] = "DEMO stop decision"
+    sector = report(data)["sector"]
+    assert sector["downtime_cents"] == 600 and not sector["shortage_open"]
+    stock["redundant"] = True
+    assert report(data)["sector"]["downtime_cents"] is None
+
+
+def test_control_by_order_catches_equal_and_opposite_mispostings():
+    data = outage()
+    ledger = data["portfolio"]["ledger"]
+    result = run(data)
+    a, b = result["order_ledger"]
+    assert [a["actual_cents"], b["actual_cents"]] == [5770, 9240]
+    assert sum(row["accepted"] for row in (a, b)) == 8
+    assert sum(row["difference_cents"] for row in (a, b)) == 990
+    assert result["residual_cents"] == 0 and result["realized_cents"] is None
+    left, right = ledger["lines"]
+    left["posted_cents"] += 2
+    right["posted_cents"] -= 2
+    held = run(data)
+    assert held["actual_cents"] == 15010 and held["simulated_benefit_cents"] is None
+    assert [r["variance_cents"] for r in held["order_ledger"]] == [-2, 2]
+    assert "ledger" in {row["code"] for row in report(data)["blockers"]}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("currency", "EUR"),
+        ("period", "2027"),
+        ("terms", "unmatched"),
+        ("units", 6),
+        ("order", "order-2"),
+        ("posted_cents", None),
+    ],
+)
+def test_order_currency_period_terms_and_quantity_must_match(key, value):
+    data = outage()
+    data["portfolio"]["ledger"]["lines"][0][key] = value
+    result = run(data)
+    assert result.get("ledger_hold") and result["simulated_benefit_cents"] is None
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("allocation", {}),
+        ("baseline_ref", None),
+        ("baseline_day", 6),
+        ("comparable", False),
+        ("disputed", True),
+        ("cancelled", True),
+    ],
+)
+def test_unverified_differences_are_explained(key, value):
+    data = outage()
+    data["portfolio"]["ledger"][key] = value
+    result = run(data)
+    assert result.get("ledger_hold") and result["simulated_benefit_cents"] is None
+    if key == "allocation":
+        assert result["residual_cents"] == 2010

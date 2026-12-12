@@ -45,7 +45,12 @@ def test_competing_claims_cannot_fund_the_same_booking_twice():
     data = fitting()
     cash = data["portfolio"]["cash"]
     cash["candidates"] = [
-        {"id": "X", "orders": ["first", "second"], "requires": {"first": "order-1", "second": "order-1"}}
+        {
+            "id": "X",
+            "qualified": True,
+            "orders": ["first", "second"],
+            "requires": {"first": "order-1", "second": "order-1"},
+        }
     ]
     cash["annual_benefit_cents"] = {"first": 15000, "second": 15000}
     result = exercise(data)["portfolio"]

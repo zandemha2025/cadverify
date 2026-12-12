@@ -100,7 +100,10 @@ class Candidate(Input):
     priority: Count = 0
     requires: dict[Name, Name] = Field(default_factory=dict)
     ready_day: Count = 0
-    qualified: bool = True
+    qualified: bool = False
+    kind: Literal["overtime", "outsource", "alternate", "acquisition"] | None = None
+    annual_extras: dict[Name, Cents | None] = Field(default_factory=dict)
+    initial_extras: dict[Name, Cents | None] = Field(default_factory=dict)
 
 
 class CashFlow(Input):
@@ -109,6 +112,8 @@ class CashFlow(Input):
 
 
 class Cash(Input):
+    selected: Name | None = None
+    horizon_years: int | None = Field(default=None, ge=1, le=50)
     candidates: list[Candidate]
     annual_benefit_cents: dict[Name, Cents | None]
     annual_costs_cents: Cents | None
@@ -169,7 +174,22 @@ class Charge(Input):
     included: bool = False
 
 
+class OrderPosting(Input):
+    order: Name
+    reference: Name
+    period: Name
+    currency: Currency
+    terms: Name
+    units: Count
+    returned: Count
+    invoice_cents: Cents
+    credit_cents: Cents
+    posted_cents: Cents | None
+
+
 class Ledger(Input):
+    terms: Name | None = None
+    lines: list[OrderPosting] = Field(default_factory=list, max_length=1000)
     baseline_day: Count | None = None
     action_day: Count | None = None
     expected_actual_cents: Cents | None = None
@@ -192,6 +212,17 @@ class Ledger(Input):
 
 
 class PlanningException(Input):
+    category: Literal[
+        "pending_evidence",
+        "supplier_withdrawal",
+        "duplicate_jobs",
+        "reapproval",
+        "delegated_absence",
+        "failed_sync",
+        "patch_rollback",
+        "change_freeze",
+        "disputed_outcome",
+    ] = "pending_evidence"
     id: Name
     owner: Name
     version: Positive
@@ -215,6 +246,7 @@ class Portfolio(Calendar):
     review_day: Count = 0
     parts: list[Part] = Field(default_factory=list)
     occurrences: list[Occurrence] = Field(default_factory=list)
+    family_anchor: Name | None = None
     family_cost: dict[Name, Cents | None] = Field(default_factory=dict)
     ledger: Ledger | None = None
     exception: PlanningException | None = None
@@ -290,6 +322,7 @@ class Movement(Input):
     confirmed: bool = True
     ordered_day: Count = 0
     reverses: Name | None = None
+    consumes: Name | None = None
 
 
 class Inventory(Input):

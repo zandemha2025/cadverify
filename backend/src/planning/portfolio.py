@@ -4,66 +4,119 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 from graphlib import CycleError, TopologicalSorter
 
-from .common import allocate, unique
+from .common import unique
 from .finance import finance, spend_currency
+from .ledger import ledger
 from .schedule import simulate
 
 
-def _capital(cash, schedule_result, require_booking):
-    candidates, conflicts = unique(cash.get("candidates", []))
-    booked = set(schedule_result["sequence"])
-    blocked = {r["id"] for r in schedule_result["unbooked"]}
+def _cash_result(cash, assigned, conflicts, option=None):
     orders = cash.get("annual_benefit_cents", {})
-    ownership = {}
-    offers = []
-    funded = set()
-    for key, machine in sorted(candidates.items(), key=lambda kv: (kv[1].get("priority", 0), kv[0])):
-        qualified = machine.get("qualified", True) and machine.get("ready_day", 0) <= cash.get("start_day", 0)
-        picked = []
-        for order in sorted(set(machine["orders"])):
-            required = machine.get("requires", {}).get(order, order)
-            if not qualified or key in conflicts or required in blocked:
-                continue
-            if (require_booking or order in machine.get("requires", {})) and required not in booked:
-                continue
-            if order not in ownership and required not in funded:
-                funded.add(required)
-                picked.append(order)
-                ownership[order] = key
-        offers.append({"id": key, "orders": picked, "qualified_in_scenario": qualified})
     costs = [cash.get("annual_costs_cents"), *cash.get("annual_extras", {}).values()]
     initial = [cash.get("capital_cents"), *cash.get("initial_extras", {}).values()]
-    annual = [orders.get(key) for key in ownership]
-    unknown = [key for key in ownership if orders.get(key) is None]
-    net = (
-        None
-        if None in annual + costs or conflicts or schedule_result["conflicts"]
-        else sum(annual) - sum(costs)
-    )
+    if option:
+        annual = option.get("annual_extras", {})
+        fixed = option.get("initial_extras", {})
+        costs.extend(annual.values())
+        initial.extend(fixed.values())
+        if {"maintenance", "staffing", "energy", "ramp", "floor", "lost_use"} - annual.keys():
+            costs.append(None)
+        if {"installation", "training", "working_capital", "purchase"} - fixed.keys():
+            initial.append(None)
+    unknown = sorted(key for key in assigned if orders.get(key) is None)
+    gross = None if unknown or conflicts else sum(orders[key] for key in assigned)
+    annual_cost = None if None in costs else sum(costs)
+    net = None if gross is None or annual_cost is None else gross - annual_cost
     investment = None if None in initial else sum(initial)
     payback = investment / net if investment is not None and net is not None and net > 0 else None
     if payback is not None and payback.is_integer():
         payback = int(payback)
     rate = cash.get("discount_bps")
+    flows = cash.get("flows", [])
+    years = cash.get("horizon_years")
+    if years and flows:
+        raise ValueError("Choose either annual or dated cash flows.")
+    if years and net is not None:
+        flows = [{"day": 365 * year, "cents": net} for year in range(1, years + 1)]
     npv = None
-    if rate is not None and investment is not None and cash.get("flows"):
+    if rate is not None and investment is not None and assigned and net is not None and flows:
         npv = round(
             sum(
                 Decimal(flow["cents"]) / (1 + Decimal(rate) / 10000) ** (Decimal(flow["day"]) / 365)
-                for flow in cash["flows"]
+                for flow in flows
             )
             - investment
         )
     return {
-        "allocations": offers,
-        "unassigned_orders": sorted(set(orders) - ownership.keys()),
+        "unassigned_orders": sorted(set(orders) - set(assigned)),
+        "annual_gross_cents": gross,
+        "annual_outlay_cents": annual_cost,
         "annual_net_cents": net,
         "initial_cents": investment,
         "payback_years": payback,
         "npv_cents": npv,
+        "discounted_schedule": flows if npv is not None else [],
         "missing_orders": unknown,
+        "payback_status": "unknown"
+        if investment is None or net is None
+        else "none"
+        if net <= 0
+        else "scenario",
+    }
+
+
+def _capital(cash, schedule_result, require_booking):
+    candidates, conflicts = unique(cash.get("candidates", []))
+    selected = cash.get("selected")
+    if selected and selected not in candidates:
+        raise ValueError("Choose a listed capital alternative.")
+    if any(c.get("kind") for c in candidates.values()) and (
+        not selected or any(not c.get("kind") for c in candidates.values())
+    ):
+        raise ValueError("Specify a route type for each cash case and select one alternative.")
+    booked = set(schedule_result["sequence"])
+    blocked = {r["id"] for r in schedule_result["unbooked"]}
+    issues = conflicts or schedule_result["conflicts"]
+    assigned = set()
+    offers = []
+    options = []
+    funded = set()
+    for key, machine in sorted(candidates.items(), key=lambda kv: (kv[1].get("priority", 0), kv[0])):
+        qualified = machine.get("qualified", not require_booking) and machine.get("ready_day", 0) <= cash.get(
+            "start_day", 0
+        )
+        picked = []
+        jobs = set() if selected else funded
+        for order in sorted(set(machine["orders"])):
+            required = machine.get("requires", {}).get(order, order)
+            if not qualified or issues or required in blocked:
+                continue
+            if (require_booking or order in machine.get("requires", {})) and required not in booked:
+                continue
+            if (selected or order not in assigned) and required not in jobs:
+                jobs.add(required)
+                picked.append(order)
+        active = not selected or selected == key
+        if selected:
+            options.append(
+                {
+                    "id": key,
+                    "kind": machine.get("kind"),
+                    "selected": active,
+                    "orders": picked,
+                    "qualified_in_scenario": qualified,
+                    **_cash_result(cash, picked, issues, machine if machine.get("kind") else None),
+                }
+            )
+        if active:
+            assigned.update(picked)
+        offers.append({"id": key, "orders": picked if active else [], "qualified_in_scenario": qualified})
+    choice = candidates.get(selected, {})
+    return {
+        "allocations": offers,
+        "capital_options": options,
         "conflicting_candidates": conflicts,
-        "payback_status": "unknown" if investment is None or net is None else "none" if net <= 0 else "scenario",
+        **_cash_result(cash, assigned, issues, choice if choice.get("kind") else None),
     }
 
 
@@ -87,49 +140,71 @@ def _concentration(rows, field, amount):
     }
 
 
+def _dependencies(row):
+    keys = {(k, row[k]) for k in ("resource", "subcontractor") if row.get(k)}
+    return keys or {("site", row["site"])}
+
+
 def _sourcing(case):
     suppliers, disputes = unique(case.get("suppliers", []))
     rows = list(suppliers.values())
     outage = case.get("outage_site")
-    lost = {s.get("subcontractor") for s in rows if outage and s["site"] == outage} - {None}
+    lost = {k for s in rows if outage and s["site"] == outage for k in _dependencies(s)}
     demand = Counter()
     capacities = defaultdict(list)
     missing = 0
+    holds = {}
     for row in rows:
         op = row["operation"]
         if row.get("demand") is None:
             missing += 1
         else:
             demand[op] += row["demand"]
-        if (
-            row["id"] in disputes
-            or row["site"] == outage
-            or row.get("subcontractor") in lost
-            or row.get("status", "active") != "active"
-            or row.get("expires", 0) < case.get("review_day", 0)
-            or row.get("capacity") is None
-        ):
-            continue
-        capacities[op].append(row)
+        key = row["id"]
+        if key in disputes:
+            holds[key] = "conflicting records"
+        elif row["site"] == outage:
+            holds[key] = "facility outage"
+        elif _dependencies(row) & lost:
+            holds[key] = "shared outage"
+        elif row.get("status") != "active" or row.get("expires") is None:
+            holds[key] = "qualification missing"
+        elif row["expires"] < case.get("review_day", 0):
+            holds[key] = "expired"
+        elif not row.get("capacity"):
+            holds[key] = "no confirmed capacity"
+        else:
+            capacities[op].append(row)
     uncovered = {}
     allocated = {}
     held = set()
     dates = []
     eligible = []
-    for op in sorted(demand):
+    idle = []
+    for op in sorted(demand.keys() | capacities.keys()):
         left = demand[op]
         for row in sorted(capacities[op], key=lambda r: (r.get("recovery_days", 10**9), r["id"])):
-            resource = row.get("resource") or row.get("subcontractor") or row["site"]
-            if resource in held or not left or row["capacity"] == 0:
+            if not left:
+                idle.append(row)
                 continue
-            held.add(resource)
+            resources = _dependencies(row)
+            if resources & held:
+                holds[row["id"]] = "shared capacity"
+                continue
+            held.update(resources)
             eligible.append(row)
             take = min(left, row["capacity"])
-            if take:
-                dates.append(row.get("recovery_days"))
-                allocated[row["id"]] = take
-                left -= take
+            dates.append(row.get("recovery_days"))
+            allocated[row["id"]] = take
+            left -= take
         uncovered[op] = left
+    for row in idle:
+        resources = _dependencies(row)
+        if resources & held:
+            holds[row["id"]] = "shared capacity"
+        else:
+            held.update(resources)
+            eligible.append(row)
     money = any("currency" in r for r in rows) or case.get("finance_currency")
     suppress = money and (disputes or not spend_currency(rows, case.get("finance_currency")))
     exposure = {
@@ -151,6 +226,8 @@ def _sourcing(case):
         "exposure": exposure,
         "parent_hhi": exposure["parent"]["spend"]["hhi"],
         "supplier_conflicts": disputes,
+        "supplier_holds": holds,
+        "eligible_suppliers": [r["id"] for r in eligible],
         "uncovered": uncovered,
         "allocation": allocated,
         "unknown_demand": missing,
@@ -158,10 +235,20 @@ def _sourcing(case):
     }
 
 
-def _family(parts, occurrences, economics):
+def _family(parts, occurrences, economics, anchor):
     members, conflicts = unique(parts)
     links, duplicates = unique(occurrences)
     parts = list(members.values())
+    grouped = defaultdict(list)
+    for row in parts:
+        if row.get("dimensions"):
+            grouped[(row["geometry"], row["dimensions"])].append(row["id"])
+    if anchor:
+        if anchor not in members or not members[anchor].get("dimensions"):
+            raise ValueError("Select a part with dimensions to discover a family.")
+        target = members[anchor]
+        parts = [members[key] for key in grouped[(target["geometry"], target["dimensions"])]]
+    chosen = {p["id"] for p in parts}
     occurrences = list(links.values())
     conflicts.extend(duplicates)
     keys = (
@@ -187,7 +274,7 @@ def _family(parts, occurrences, economics):
         and not differences
         and not set(unknown).intersection(keys[:1] + keys[2:5])
     )
-    affected = {p["id"] for p in parts}
+    affected = set(chosen)
     parents = defaultdict(list)
     for item in occurrences:
         parents[item["child"]].append(item["parent"])
@@ -208,6 +295,13 @@ def _family(parts, occurrences, economics):
     return {
         "bom_conflicts": sorted(set(conflicts)),
         "reviewable_family": comparable,
+        "family_members": sorted(chosen),
+        "unmatched_members": sorted(members.keys() - chosen),
+        "discovered_families": [
+            {"geometry": a, "dimensions": b, "members": sorted(values)}
+            for (a, b), values in sorted(grouped.items())
+            if len(values) > 1
+        ],
         "differences": differences,
         "missing_fields": unknown,
         "automatic_substitution": False,
@@ -219,64 +313,6 @@ def _family(parts, occurrences, economics):
     }
 
 
-def _ledger(data):
-    charges, conflicts = unique(data.get("charges", []))
-    out = {
-        "simulated_benefit_cents": None,
-        "realized_cents": None,
-        "charge_conflicts": conflicts,
-        "identified_cents": data.get("identified_cents"),
-        "approved_cents": None,
-        "committed_cents": data.get("committed_cents"),
-        "currency": data.get("currency"),
-        "period": data.get("period"),
-        "allocated_cents": {},
-    }
-    if any(c.get("currency", data.get("currency")) != data.get("currency") for c in charges.values()):
-        return {
-            **out,
-            "ledger_hold": "Convert each charge to the ledger currency first.",
-        }
-    baseline = data.get("baseline_day")
-    action = data.get("action_day")
-    if ("baseline_day" in data or "action_day" in data) and (
-        baseline is None or action is None or baseline > action
-    ):
-        return {**out, "ledger_hold": "Freeze a comparable baseline before the change."}
-    fields = ("units", "returned", "baseline_each", "invoice_cents", "setup_cents", "credit_cents")
-    if (
-        any(data.get(f) is None for f in fields)
-        or conflicts
-        or data.get("disputed")
-        or data.get("comparable") is False
-        or data.get("cancelled")
-    ):
-        return out
-    good = data["units"] - data["returned"]
-    if good < 0:
-        raise ValueError("Returned units exceed supplied units.")
-    charges_total = sum(c["amount"] for c in charges.values() if not c.get("included"))
-    charged = data["invoice_cents"] + data["setup_cents"] + charges_total - data["credit_cents"]
-    if charged < 0:
-        raise ValueError("Credits exceed total charges.")
-    if data.get("expected_actual_cents", charged) != charged:
-        return {**out, "ledger_hold": "Ledger differs from the finance extract."}
-    weights = data.get("allocation", {})
-    shared = data["setup_cents"] + charges_total
-    allocated = allocate(shared, weights)
-    out.update(
-        accepted=good,
-        actual_cents=charged,
-        allocated_cents=allocated,
-        residual_cents=shared - sum(allocated.values()) if weights else 0,
-        simulated_benefit_cents=good * data["baseline_each"] - charged,
-    )
-    if out["residual_cents"]:
-        out["ledger_hold"] = "Shared costs remain unallocated."
-        out["simulated_benefit_cents"] = None
-    return out
-
-
 def portfolio(case, *, require_booking=True):
     plan = simulate(case)
     risk = _sourcing(case)
@@ -286,7 +322,12 @@ def portfolio(case, *, require_booking=True):
         if case.get("finance_currency") or any("currency" in row for row in case.get("suppliers", []))
         else None
     )
-    family = _family(case.get("parts", []), case.get("occurrences", []), case.get("family_cost", {}))
+    family = _family(
+        case.get("parts", []),
+        case.get("occurrences", []),
+        case.get("family_cost", {}),
+        case.get("family_anchor"),
+    )
     exception = case.get("exception")
     return {
         **plan,
@@ -294,7 +335,7 @@ def portfolio(case, *, require_booking=True):
         **({"finance": facts} if facts else {}),
         **risk,
         **family,
-        **_ledger(case.get("ledger") or {}),
+        **ledger(case.get("ledger") or {}, require_baseline=require_booking),
         "stale_exception": bool(exception and exception["version"] != exception["apply_to"]),
         "overdue_exception": bool(
             exception

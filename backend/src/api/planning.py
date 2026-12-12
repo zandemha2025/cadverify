@@ -98,7 +98,12 @@ async def exceptions(
     limit: PageSize = 25,
 ):
     rows = await service.scenarios(session, ctx, offset, limit, exceptions=True)
-    return {"exceptions": rows, "blocked_on_page": sum(row["status"] == "hold" for row in rows)}
+    return {
+        "exceptions": rows,
+        "blocked_on_page": sum(row["status"] == "hold" for row in rows),
+        "open_on_page": sum(row["exception"]["state"] == "open" for row in rows),
+        "corrections_on_page": sum(row["observed_corrections"] for row in rows),
+    }
 
 
 @router.post("/scenarios", status_code=201, dependencies=_WRITE)

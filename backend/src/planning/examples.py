@@ -113,6 +113,13 @@ def _spares(outage):
         reorder_point=1,
         minimum_lot=4,
         lead_days=[3, 5, 9],
+        quarantined=0,
+        expired_units=0,
+        expiry_day=30,
+        owner_review=None,
+        service_test=None,
+        lost_hours=None,
+        loss_per_hour_cents=None,
         stops_work=False,
         redundant=True,
         expedite_cents=100,
@@ -346,6 +353,7 @@ def _exception():
     plan["review_day"] = 12
     plan["exception"] = {
         "id": "review",
+        "category": "supplier_withdrawal",
         "state": "open",
         "version": 1,
         "apply_to": 1,
@@ -358,6 +366,20 @@ def _exception():
     for supplier in plan["suppliers"]:
         supplier.update(resource="mill", subcontractor="shared", status="active", expires=25)
     plan["outage_site"] = "X"
+    plan["family_anchor"] = "left"
+    for part in plan["parts"]:
+        part.update(
+            dimensions="20 x 30 x 1 mm",
+            interface="tab",
+            fit="clearance",
+            function="label",
+            finish="plain",
+            tolerance="0.1 mm",
+            duty="storage",
+            certification="DEMO spec",
+            maintenance="replace",
+            interchangeability="DEMO fit study",
+        )
     plan["occurrences"] = [{"id": "o-1", "child": "left", "parent": "assembly"}]
     plan["family_cost"] = {
         "gross": 1000,
@@ -373,12 +395,65 @@ def _exception():
         baseline_day=1,
         action_day=6,
         expected_actual_cents=15010,
+        identified_cents=2000,
+        committed_cents=14000,
+        comparable=True,
+        disputed=False,
+        cancelled=False,
+        terms="DEMO delivered",
+        lines=[
+            {
+                "order": "order-" + key,
+                "reference": "DEMO-invoice-" + key,
+                "currency": "USD",
+                "period": "2026-Q4",
+                "terms": "DEMO delivered",
+                "units": units,
+                "returned": 1,
+                "invoice_cents": invoice,
+                "credit_cents": 500,
+                "posted_cents": posted,
+            }
+            for key, units, invoice, posted in [("1", 4, 5600, 5770), ("2", 6, 8400, 9240)]
+        ],
     )
+    routes = [
+        ("overtime", "extra shift", 2600, 100, 0),
+        ("outsource", "contract", 6800, 400, 0),
+        ("alternate", "site Y", 2600, 800, 0),
+        ("acquisition", "new station", 1400, 1000, 60000),
+    ]
     plan["cash"].update(
-        annual_extras={"energy": 500},
-        initial_extras={"training": 1000},
+        selected="new station",
+        start_day=12,
+        annual_costs_cents=1000,
+        capital_cents=0,
+        candidates=[
+            {
+                "kind": kind,
+                "id": name,
+                "orders": ["order-1", "order-2"],
+                "qualified": True,
+                "ready_day": 10,
+                "annual_extras": {
+                    "maintenance": 150,
+                    "staffing": staff,
+                    "energy": 500,
+                    "ramp": 200,
+                    "floor": 100,
+                    "lost_use": 200,
+                },
+                "initial_extras": {
+                    "installation": 0,
+                    "training": training,
+                    "working_capital": 200,
+                    "purchase": purchase,
+                },
+            }
+            for kind, name, staff, training, purchase in routes
+        ],
         discount_bps=800,
-        flows=[{"day": 365, "cents": 20000}],
+        horizon_years=4,
     )
     return inputs
 

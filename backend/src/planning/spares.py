@@ -21,53 +21,84 @@ def _inventory(case):
     locations = set()
     for day, amount in [] if movements else stock["events"]:
         changes[day] += amount
-    reversed_ids = set()
-    for key, movement in sorted(movements.items(), key=lambda p: (p[1]["day"], p[0])):
+    posted = {}
+    open_holds = {}
+
+    def sequence(item):
+        key, movement = item
+        prior = movements.get(movement.get("reverses"), {})
+        phase = 0
+        if movement.get("reverses"):
+            phase = 2 if prior.get("consumes") else 3
+        elif movement.get("consumes"):
+            phase = 1
+        return movement["day"], phase, key
+
+    for key, movement in sorted(movements.items(), key=sequence):
         if key in conflicts:
             continue
         if stock.get("location") and movement.get("location") != stock["location"]:
             locations.add(key)
             continue
         kind = movement.get("kind")
+        original = movement.get("reverses")
+        reservation = movement.get("consumes")
+        quantity = movement["quantity"]
         if (
             kind in ("issue", "reservation", "backorder", "obsolete")
-            and movement["quantity"] >= 0
+            and quantity >= 0
             or kind in ("return", "receipt")
-            and movement["quantity"] <= 0
+            and quantity <= 0
             or kind == "reversal"
-            and not movement.get("reverses")
+            and not original
+            or original
+            and kind not in (None, "reversal")
+            or reservation
+            and kind != "issue"
         ):
             conflicts.append(key)
             continue
         if not movement.get("confirmed", True):
             notes.append(key)
             continue
-        original = movement.get("reverses")
+        delta = quantity
         if original:
-            prior = movements.get(original)
+            prior = posted.get(original)
             if (
                 not prior
-                or original in locations
-                or original in conflicts
-                or stock.get("location")
-                and prior.get("location") != stock["location"]
                 or prior.get("reverses")
-                or not prior.get("confirmed", True)
-                or original in reversed_ids
-                or prior["day"] > movement["day"]
-                or prior["quantity"] != -movement["quantity"]
+                or prior["quantity"] != -quantity
+                or prior.get("location") != movement.get("location")
+                or original in open_holds
+                and open_holds[original] != quantity
             ):
                 conflicts.append(key)
                 continue
-            reversed_ids.add(original)
-        if movement.get("ordered_day") is not None and movement["quantity"] > 0:
-            if movement["ordered_day"] > movement["day"]:
-                raise ValueError("Receipt precedes the order.")
-            leads.append(movement["day"] - movement["ordered_day"])
-        promised = movement.get("promised_day")
-        if promised is not None and movement["quantity"] > 0 and movement["day"] > promised:
-            late.append({"id": key, "late_days": movement["day"] - promised})
-        changes[movement["day"]] += movement["quantity"]
+            if prior.get("consumes"):
+                open_holds[prior["consumes"]] += quantity
+                delta = 0
+            posted.pop(original)
+            open_holds.pop(original, None)
+        elif reservation:
+            if open_holds.get(reservation, 0) < -quantity or posted[reservation].get(
+                "location"
+            ) != movement.get("location"):
+                conflicts.append(key)
+                continue
+            open_holds[reservation] += quantity
+            delta = 0
+        elif kind in ("reservation", "backorder"):
+            open_holds[key] = -quantity
+        posted[key] = movement
+        if not original and quantity > 0 and kind in ("receipt", None):
+            if movement.get("ordered_day") is not None:
+                if movement["ordered_day"] > movement["day"]:
+                    raise ValueError("Receipt precedes the order.")
+                leads.append(movement["day"] - movement["ordered_day"])
+            promised = movement.get("promised_day")
+            if promised is not None and movement["day"] > promised:
+                late.append({"id": key, "late_days": movement["day"] - promised})
+        changes[movement["day"]] += delta
     if stock.get("expiry_day") is not None:
         changes[stock["expiry_day"]] -= stock.get("expired_units", 0)
     horizon = stock.get("horizon_day", max([case["review_day"], *changes]))
@@ -93,7 +124,9 @@ def _inventory(case):
         carrying = (area * stock["unit_value_cents"] * stock["carrying_bps"] + 1825000) // 3650000
     downtime = None
     if (
-        stock.get("stops_work")
+        shortage > 0
+        and stock.get("owner_review")
+        and stock.get("stops_work")
         and stock.get("redundant") is False
         and stock.get("loss_per_hour_cents") is not None
         and stock.get("lost_hours") is not None
@@ -113,6 +146,7 @@ def _inventory(case):
                     }
                 )
     return {
+        "open_reservations": {key: units for key, units in open_holds.items() if units},
         "opening": opening,
         "movement_count": len(movements),
         "location_conflicts": sorted(locations),

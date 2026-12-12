@@ -227,7 +227,7 @@ def test_plant_reversal_effectivity_service_floor_and_content():
     assert result["eligible_plants"] == ["X"] and result["downtime_cents"] is None
     assert result["local_cents"] + result["imported_cents"] + result["unallocated_cents"] == 10000
     assert result["unallocated_cents"] == 3500 and result["official_score"] is None
-    case["stock"].update(stops_work=True, redundant=False)
+    case["stock"].update(stops_work=True, redundant=False, owner_review="DEMO owner")
     case["plants"][0]["qualified_site"] = "sibling"
     case["movements"].append({"id": "reverse2", "reverses": "issue", "day": 17, "quantity": 5})
     result = run(inputs)["sector"]

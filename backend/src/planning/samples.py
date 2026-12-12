@@ -61,6 +61,8 @@ def _portfolio() -> dict:
                 "reference": "DEMO-" + vendor,
                 "capacity": capacity,
                 "demand": 5,
+                "status": "active",
+                "expires": 25,
                 "recovery_days": 3,
             }
             for vendor, site, spend, capacity in [("One", "X", 6000, 6), ("Two", "Y", 4000, 5)]
