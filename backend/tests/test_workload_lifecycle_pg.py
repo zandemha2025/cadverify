@@ -65,6 +65,15 @@ async def _accounted(world, owner):
     return usage["used"], usage["reserved"]
 
 
+async def _mark_stale(job, *, waiting=False):
+    async with get_session_factory()() as db, db.begin():
+        await db.execute(text(
+            "UPDATE jobs SET started_at=now() - interval '8 minutes', result_json = result_json || "
+            "jsonb_build_object('waiting_for_room', CAST(:waiting AS boolean), "
+            "'heartbeat_at', now() - interval '5 minutes') WHERE ulid=:job"),
+            {"job": job, "waiting": waiting})
+
+
 async def _cancel(worker):
     worker.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -225,3 +234,244 @@ async def test_mixed_queue_refusal_cancellation_duplicate_and_other_tenant_progr
     assert await _leases(main) == await _leases(other) == 0
     snapshot = compute_budget.budget().snapshot()
     assert snapshot["used_bytes"] == snapshot["used_slots"] == snapshot["waiting"] == 0
+
+
+async def test_late_kept_retry_reports_active_pricing(kept_world, monkeypatch):
+    org, digest = kept_world["org"], kept_world["parts"]["solid"]
+    async with uploaded._client(kept_world["app"], kept_world["uid"]) as client:
+        queued = await client.post(f"/api/v1/parts/{digest}/recheck?qty=5")
+        assert queued.status_code == 202
+        job = queued.json()["check_id"]
+        with tenant_workload.tenant_scope(org):
+            permit = await tenant_workload.acquire(1024)
+            assert permit
+        try:
+            assert await tasks.run_stored_check({"pool": kept_world["pool"]}, job) == {"requeued": True, "times": 1}
+        finally:
+            permit.release()
+            await permit.drain()
+        await _mark_stale(job, waiting=True)
+        stage = tasks._Progress.stage
+        seen = []
+
+        async def observe(progress, name, **extra):
+            await stage(progress, name, **extra)
+            if name == "pricing":
+                seen.append((await client.get("/api/v1/checks/" + job)).json())
+
+        monkeypatch.setattr(tasks._Progress, "stage", observe)
+        assert await tasks.run_stored_check({}, job) == {"ok": True}
+    assert len(seen) == 1
+    assert seen[0]["status"] == "running" and seen[0]["stage"] == "pricing"
+    assert not seen[0]["waiting_for_room"] and seen[0]["requeued_for_room"] == 1
+
+
+@pytest.mark.parametrize("prior", [False, True])
+async def test_interrupted_pricing_shows_the_actual_file_allowance_change(world, monkeypatch, prior):
+    name, data = "feet.stl", uploaded._stl(seed=29)
+    if prior:
+        earlier = await _queue(world, "work", name, data)
+        assert await tasks.run_stored_check({}, earlier) == {"ok": True}
+    assert await _accounted(world, "work") == (int(prior), 0)
+    job = await _queue(world, "work", name, data)
+    stage = tasks._Progress.stage
+
+    async def restart(progress, name, **extra):
+        if name == "pricing":
+            raise asyncio.CancelledError()
+        await stage(progress, name, **extra)
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(tasks._Progress, "stage", restart)
+        with pytest.raises(asyncio.CancelledError):
+            await tasks.run_stored_check({}, job)
+    stopped = await _status(world, "work", job)
+    assert stopped["analysis_id"] and not stopped["cost_decision_id"]
+    assert await _accounted(world, "work") == (1, 0)
+    assert stopped["error"]["code"] == "CHECK_INTERRUPTED"
+    assert stopped["error"]["charged"] is (not prior)
+    assert ("Nothing was charged" in stopped["error"]["message"]) is prior
+    assert await _leases(world["orgs"]["main"]) == 0
+    retry = await _queue(world, "work", name, data)
+    assert await tasks.run_stored_check({}, retry) == {"ok": True}
+    assert await _accounted(world, "work") == (1, 0)
+
+
+async def test_worker_loss_before_pricing_keeps_a_durable_allowance_receipt(world, monkeypatch):
+    class WorkerStopped(BaseException):
+        pass
+
+    key = await _queue(world, "work", "shelf.stl", uploaded._stl(seed=37))
+    stage = tasks._Progress.stage
+
+    async def lose_worker(progress, name, **extra):
+        if name == "pricing":
+            await progress.stop()
+            raise WorkerStopped()
+        await stage(progress, name, **extra)
+
+    monkeypatch.setattr(tasks._Progress, "stage", lose_worker)
+    with pytest.raises(WorkerStopped):
+        await tasks.run_stored_check({}, key)
+    await _mark_stale(key)
+    before = await _status(world, "work", key)
+    assert await tasks.sweep_stalled_stored_checks({}) >= 1
+    after = await _status(world, "work", key)
+    assert await _accounted(world, "work") == (1, 0)
+    assert before["error"] == after["error"]
+    assert before["analysis_id"] and before["analysis_id"] == after["analysis_id"]
+    assert after["error"]["charged"] is True and "Nothing was charged" not in after["error"]["message"]
+    upload = await uploaded._upload_row(after["upload_id"])
+    assert upload.error_message == after["error"]["message"] and upload.storage_cleaned_at
+
+
+async def test_parallel_runs_only_attribute_one_file_check(world, monkeypatch):
+    monkeypatch.setenv("CAD_TENANT_SLOTS", "2")
+    monkeypatch.setenv("CAD_TENANT_MEMORY_MB", "512")
+    name, data = "tile.stl", uploaded._stl(seed=47)
+    jobs = [await _queue(world, "work", name, data) for _ in range(2)]
+    assert jobs[0] != jobs[1]
+    stage = tasks._Progress.stage
+    measuring = asyncio.Barrier(2)
+
+    async def synchronize(progress, name, **extra):
+        if name == "pricing":
+            raise asyncio.CancelledError()
+        await stage(progress, name, **extra)
+        if name == "measuring":
+            await asyncio.wait_for(measuring.wait(), timeout=5)
+
+    monkeypatch.setattr(tasks._Progress, "stage", synchronize)
+    outcomes = await asyncio.gather(*(tasks.run_stored_check({}, job) for job in jobs), return_exceptions=True)
+    assert all(isinstance(item, asyncio.CancelledError) for item in outcomes), outcomes
+    states = [await _status(world, "work", job) for job in jobs]
+    assert all(item["analysis_id"] and item["error"]["code"] == "CHECK_INTERRUPTED" for item in states)
+    assert sorted(item["error"]["charged"] for item in states) == [False, True]
+    assert await _accounted(world, "work") == (1, 0)
+
+
+async def test_interrupted_receipt_rolls_back_the_allowance_and_job_together(world, monkeypatch):
+    from src.auth import validation_caps
+
+    key = await _queue(world, "work", "foot.stl", uploaded._stl(seed=51))
+    finish = validation_caps.finish_check
+    attempted = []
+
+    async def interrupt(*args, receipt=None):
+        if receipt is None:
+            return await finish(*args)
+
+        async def stop(db, charged):
+            await receipt(db, charged)
+            await db.flush()
+            attempted.append(charged)
+            raise asyncio.CancelledError()
+
+        await finish(*args, receipt=stop)
+
+    monkeypatch.setattr(validation_caps, "finish_check", interrupt)
+    with pytest.raises(asyncio.CancelledError):
+        await tasks.run_stored_check({}, key)
+    assert attempted == [True]
+    assert await _accounted(world, "work") == (0, 0)
+    state = await _status(world, "work", key)
+    assert state["error"]["charged"] is False and "Nothing was charged" in state["error"]["message"]
+    assert state["analysis_id"] and not state["cost_decision_id"]
+
+
+async def test_stalled_sweep_respects_another_tenants_new_heartbeat(world, monkeypatch):
+    first = await _queue(world, "work", "base.stl", uploaded._stl(seed=52))
+    second = await _queue(world, "stranger", "box.stl", uploaded._stl(seed=53))
+    for job in (first, second):
+        assert await tasks._claim(job)
+
+    await _mark_stale(first, waiting=True)
+    await _mark_stale(second, waiting=True)
+    old = await _status(world, "work", first)
+    assert old["status"] == "failed" and old["waiting_for_room"] is False
+    finish = direct_upload_service.finish_part_upload
+
+    async def resume_with_room(db, upload, **kwargs):
+        await finish(db, upload, **kwargs)
+        if upload.ulid == old["upload_id"]:
+            await tasks._patch(second, waiting_for_room=False, stage="measuring", heartbeat_at=tasks._now().isoformat())
+
+    with monkeypatch.context() as resumed:
+        resumed.setattr(direct_upload_service, "finish_part_upload", resume_with_room)
+        assert await asyncio.wait_for(tasks.sweep_stalled_stored_checks({}), 5) == 1
+    active = await _status(world, "stranger", second)
+    assert active["status"] == "running" and active["stage"] == "measuring" and not active["waiting_for_room"]
+    upload = await uploaded._upload_row(active["upload_id"])
+    assert upload.status == "preparing" and not upload.storage_cleaned_at
+    await _mark_stale(second)
+    assert await tasks.sweep_stalled_stored_checks({}) == 1
+    assert (await uploaded._upload_row(active["upload_id"])).storage_cleaned_at
+    assert await tasks.sweep_stalled_stored_checks({}) == 0
+
+
+async def test_active_long_job_does_not_hide_a_later_stall_from_a_bounded_sweep(world):
+    from src.services.stored_check_service import fail_stalled_checks
+
+    first = await _queue(world, "work", "rail.stl", uploaded._stl(seed=54))
+    second = await _queue(world, "stranger", "shelf.stl", uploaded._stl(seed=55))
+    for job in (first, second):
+        assert await tasks._claim(job)
+    async with get_session_factory()() as db, db.begin():
+        await db.execute(text("UPDATE jobs SET started_at=now() - interval '20 minutes' WHERE ulid=:job"),
+                         {"job": first})
+    await _mark_stale(second)
+    async with get_session_factory()() as db:
+        assert await fail_stalled_checks(db, limit=1) == 1
+    assert (await _status(world, "work", first))["status"] == "running"
+    ended = await _status(world, "stranger", second)
+    assert ended["completed_at"] and (await uploaded._upload_row(ended["upload_id"])).storage_cleaned_at
+    await _mark_stale(first)
+    assert await tasks.sweep_stalled_stored_checks({}) == 1
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_link_scratch_lifetime_at_progress_write(world, monkeypatch, cancel):
+    import hashlib
+
+    from cryptography.fernet import Fernet
+    from src.api.link_import import router
+    from src.services import link_import
+
+    monkeypatch.setenv("CONNECTOR_SECRET_KEY", Fernet.generate_key().decode())
+    world["app"].include_router(router)
+    part = world["tmp"] / "stand.stl"
+    data = uploaded._stl(seed=60)
+    patch = tasks._patch
+    received = []
+
+    async def local_file(plan, **kwargs):
+        part.write_bytes(data)
+        return link_import.Fetched(str(part), len(data), hashlib.sha256(data).hexdigest(), part.name, plan.host)
+
+    async def on_progress(key, **fields):
+        if "fetched_bytes" in fields:
+            received.append(part.read_bytes())
+            if cancel:
+                raise asyncio.CancelledError()
+        await patch(key, **fields)
+
+    monkeypatch.setattr(link_import, "fetch_to_file", local_file)
+    monkeypatch.setattr(tasks, "_patch", on_progress)
+    async with uploaded._client(world["app"], world["users"]["work"]) as client:
+        queued = await client.post("/api/v1/uploads/from-link", json={
+            "url": "https://www.dropbox.com/s/offline-fixture/stand.stl", "qty": "5"})
+        assert queued.status_code == 202, queued.text
+        key = queued.json()["check_id"]
+    if cancel:
+        with pytest.raises(asyncio.CancelledError):
+            await tasks.run_stored_check({}, key)
+    else:
+        assert await tasks.run_stored_check({}, key) == {"ok": True}
+    assert received == [data] and not part.exists()
+    status = await _status(world, "work", key)
+    assert (await uploaded._upload_row(status["upload_id"])).storage_cleaned_at
+    assert await _accounted(world, "work") == (int(not cancel), 0)
+    if cancel:
+        assert status["error"]["code"] == "CHECK_INTERRUPTED" and status["error"]["charged"] is False
+    else:
+        assert status["fetched_bytes"] == len(data) and status["analysis_id"] and status["cost_decision_id"]

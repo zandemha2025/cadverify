@@ -28,14 +28,17 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Optional, TypeVar
 
 from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.engine import get_session_factory
 from src.db.models import DirectUpload, Job
+from src.services.part_archive import UnpackedPart
 
 logger = logging.getLogger("cadverify.stored_check_tasks")
 
@@ -56,16 +59,23 @@ def _claimable(job: Job) -> bool:
     return job.status == "queued"
 
 
+def _start_attempt(job: Job) -> None:
+    job.status = "running"
+    job.started_at = _now()
+    job.result_json = {**(job.result_json or {}), "heartbeat_at": job.started_at.isoformat(),
+                       "waiting_for_room": False}
+
+
 class _Failed(Exception):
-    def __init__(self, code: str, message: str, *, charged: bool = False):
+    def __init__(self, code: str, message: str):
         super().__init__(message)
         self.code = code
         self.message = message
-        self.charged = charged
 
 
 def _check_memory(result: dict, need: int, basis: dict) -> None:
-    from src.services import stored_check_service as svc, tenant_workload
+    from src.services import stored_check_service as svc
+    from src.services import tenant_workload
 
     worker = svc.check_memory_budget_bytes()
     budget = tenant_workload.job_memory_budget(worker)
@@ -201,8 +211,7 @@ async def _claim(job_ulid: str) -> Optional[tuple[dict, _UploadSnapshot]]:
                 "code": "UPLOAD_GONE", "message": "The uploaded file is no longer stored. Upload it again to check it."}}
             await session.commit()
             return None
-        job.status = "running"
-        job.started_at = _now()
+        _start_attempt(job)
         upload.status = "preparing"
         upload.preparation_started_at = _now()
         upload.prepare_attempts = (upload.prepare_attempts or 0) + 1
@@ -212,6 +221,7 @@ async def _claim(job_ulid: str) -> Optional[tuple[dict, _UploadSnapshot]]:
 
 async def _finish(job_ulid: str, *, ok: bool, result: dict, error: Optional[_Failed] = None) -> None:
     from src.services import direct_upload_service as uploads
+    from src.services.stored_check_service import failure_detail
 
     async with get_session_factory()() as session:
         job = (await session.execute(select(Job).where(Job.ulid == job_ulid).with_for_update())).scalars().first()
@@ -221,7 +231,7 @@ async def _finish(job_ulid: str, *, ok: bool, result: dict, error: Optional[_Fai
         job.completed_at = _now()
         merged = {**(job.result_json or {}), **result, "stage": "done" if ok else "failed", "progress": 1.0 if ok else None}
         if error is not None:
-            merged["error"] = {"code": error.code, "message": error.message, "charged": error.charged}
+            merged["error"] = failure_detail(merged, error.code, error.message)
         # The analysis is named in result_json only: jobs has one row per
         # (analysis, job type), and checks of the same bytes share an analysis.
         merged.pop("analysis_row_id", None)
@@ -237,7 +247,7 @@ async def _finish(job_ulid: str, *, ok: bool, result: dict, error: Optional[_Fai
         if upload is not None and upload.status in ("attached", "preparing"):
             await uploads.finish_part_upload(
                 session, upload, ok=ok,
-                error_code=error.code if error else None, error_message=error.message if error else None,
+                error_code=error.code if error else None, error_message=merged["error"]["message"] if error else None,
             )
 
 
@@ -259,7 +269,9 @@ async def _forget_sealed_link(job_ulid: str) -> None:
         await session.commit()
 
 
-async def _fetch_link(job_ulid: str, params: dict, upload: _UploadSnapshot, progress: "_Progress", result: dict) -> tuple[str, str]:
+async def _fetch_link(
+    job_ulid: str, params: dict, upload: _UploadSnapshot, progress: _Progress, result: dict, scratch: _Scratch,
+) -> tuple[str, str]:
     """The ``fetching`` stage: the linked file to local disk, then its upload row and job updated."""
     from src.services import direct_upload_service as uploads
     from src.services import link_import
@@ -282,9 +294,7 @@ async def _fetch_link(job_ulid: str, params: dict, upload: _UploadSnapshot, prog
 
     try:
         fetched = await link_import.fetch_to_file(plan, max_bytes=uploads.part_max_size_bytes(), on_bytes=on_bytes)
-    except link_import.LinkFetchError as exc:
-        raise _Failed(exc.code, f"{exc.message} Nothing was charged.") from None
-    try:
+        scratch.keep(fetched.path)
         name = link_import.choose_filename(params.get("given_filename"), fetched.filename, plan.filename_hint)
         async with get_session_factory()() as session:
             row = (await session.execute(
@@ -301,11 +311,7 @@ async def _fetch_link(job_ulid: str, params: dict, upload: _UploadSnapshot, prog
             )
             await session.commit()
     except link_import.LinkFetchError as exc:
-        _unlink(fetched.path)
         raise _Failed(exc.code, f"{exc.message} Nothing was charged.") from None
-    except BaseException:
-        _unlink(fetched.path)
-        raise
     result["fetched_bytes"] = fetched.size
     await _patch(job_ulid, fetched_bytes=fetched.size)
     logger.info("link fetched for %s: %d bytes from %s", job_ulid, fetched.size, fetched.final_host)
@@ -317,6 +323,9 @@ def _unlink(path: str) -> None:
         os.unlink(path)
     except OSError:
         pass
+
+
+_Produced = TypeVar("_Produced", str, UnpackedPart)
 
 
 class _Scratch:
@@ -333,8 +342,8 @@ class _Scratch:
                 return
         _unlink(path)
 
-    async def produce(self, fn, *args, **kwargs):
-        def run():
+    async def produce(self, fn: Callable[..., _Produced], *args, **kwargs) -> _Produced:
+        def run() -> _Produced:
             result = fn(*args, **kwargs)
             self.keep(result if isinstance(result, str) else result.path)
             return result
@@ -471,8 +480,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
             await _check_authority(session, user)
         if params.get("source") == svc.SOURCE_LINK:
             # -- fetching (a share link) ---------------------------------
-            path, name = await _fetch_link(job_ulid, params, upload, progress, result)
-            scratch.keep(path)
+            path, name = await _fetch_link(job_ulid, params, upload, progress, result, scratch)
         else:
             # -- verifying -----------------------------------------------
             await progress.stage("verifying")
@@ -541,7 +549,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
                 except HTTPException as exc:
                     detail = exc.detail if isinstance(exc.detail, dict) else {"message": str(exc.detail)}
                     raise _Failed("CHECK_UNREADABLE" if exc.status_code < 500 else "CHECK_TIMEOUT",
-                                  str(detail.get("message") or exc.detail), charged=False) from exc
+                                  str(detail.get("message") or exc.detail)) from exc
                 if not isinstance(run, analysis_service.AnalysisRun) or run.analysis_id is None:
                     raise _Failed("CHECK_FAILED", "The analysis finished without a saved record.")
                 await _check_authority(session, user)
@@ -554,7 +562,15 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
                     select(Analysis.ulid).where(Analysis.id == run.analysis_id)
                 )).scalar_one_or_none()
                 if check_id:
-                    await finish_check(user.user_id, check_id, "analysis", True)
+                    async def record_receipt(db: AsyncSession, charged: bool) -> None:
+                        job = (await db.execute(select(Job).where(
+                            Job.ulid == job_ulid, Job.status == "running",
+                        ).with_for_update())).scalar_one()
+                        saved = job.result_json or {}
+                        job.result_json = {**saved, "analysis_id": result["analysis_id"],
+                                           "check_charged": charged or bool(saved.get("check_charged"))}
+
+                    await finish_check(user.user_id, check_id, "analysis", True, receipt=record_receipt)
                 op = None
 
                 # -- pricing ---------------------------------------------

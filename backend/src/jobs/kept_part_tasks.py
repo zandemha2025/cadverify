@@ -35,6 +35,7 @@ from src.jobs.stored_check_tasks import (
     _give_memory_back,
     _now,
     _Progress,
+    _start_attempt,
 )
 
 logger = logging.getLogger("cadverify.kept_part_tasks")
@@ -45,8 +46,7 @@ async def _claim(job_ulid: str) -> Optional[dict[str, Any]]:
         job = (await session.execute(select(Job).where(Job.ulid == job_ulid).with_for_update())).scalars().first()
         if job is None or not _claimable(job):
             return None
-        job.status = "running"
-        job.started_at = _now()
+        _start_attempt(job)
         await session.commit()
         return {"params": dict(job.params_json or {}), "user_id": job.user_id, "org_id": job.org_id}
 
