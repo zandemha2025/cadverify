@@ -59,7 +59,6 @@ if sys.platform == "darwin":
         import psutil
     except ImportError:
         psutil = None
-        logger.warning("Install the macOS development dependencies to enable per-worker CPU limits")
 
 # Upper bound on workers regardless of CPU count — parsing is memory-heavy
 # (each gmsh worker holds a full OCC context + mesh), so we cap independently
@@ -171,13 +170,15 @@ _CLK_TCK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 def _cpu_seconds(pid: int) -> float | None:
     """Worker CPU seconds (user + system), or None if the counter is unavailable."""
     if sys.platform == "darwin":
-        if psutil is None:
-            return None
-        try:
-            times = psutil.Process(pid).cpu_times()
-            return times.user + times.system
-        except (psutil.Error, OSError):
-            return None
+        if psutil is not None:
+            try:
+                times = psutil.Process(pid).cpu_times()
+                return times.user + times.system
+            except (psutil.Error, OSError):
+                pass
+        from src.parsers.macos_cpu import cpu_seconds
+
+        return cpu_seconds(pid)
     try:
         with open(f"/proc/{pid}/stat") as fh:
             fields = fh.read().rsplit(")", 1)[1].split()
@@ -547,9 +548,18 @@ def recycle_pool(kill: bool = False) -> None:
         logger.exception("parse pool shutdown during recycle failed")
 
 
+def _require_worker_clock() -> None:
+    if sys.platform == "darwin" and not is_disabled() and _cpu_seconds(os.getpid()) is None:
+        raise RuntimeError(
+            "Cannot measure macOS CAD worker CPU time. Install psutil from backend/requirements.txt "
+            "in the backend environment and check process permissions."
+        )
+
+
 def startup() -> None:
     """Open the pool lifecycle for one ASGI serving interval."""
     global _STOPPING
+    _require_worker_clock()
     with _POOL_LOCK:
         _STOPPING = False
 
@@ -615,6 +625,7 @@ async def pool_slot(*, warm: bool = True):
     if me is not None and _SLOT_HOLDER.get() is me:
         yield
         return
+    _require_worker_clock()
     async with _ladder_semaphore():
         token = _SLOT_HOLDER.set(me)
         try:

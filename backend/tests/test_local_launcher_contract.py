@@ -3,7 +3,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -25,7 +24,12 @@ def test_mac_launcher_reports_missing_worker_clock_before_local_setup(tmp_path):
         command.chmod(0o700)
 
     run = subprocess.run(
-        ["bash", str(launcher)], env={"PATH": f"{tools}:/bin:/usr/bin"}, capture_output=True, text=True, timeout=10
+        ["bash", str(launcher)],
+        env={"PATH": f"{tools}:/bin:/usr/bin"},
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
     )
     assert run.returncode != 0
     assert "CPU counter unavailable" in run.stderr
