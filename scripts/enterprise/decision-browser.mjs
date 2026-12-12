@@ -107,9 +107,27 @@ await checkWorkspace(async (workspace) => {
     await p.locator(".desk-problem").waitFor();
     rec("offline error recovery offered", await button(p, "Retry").isVisible());
     await view(p, "offline");
-    await p.context().setOffline(false);
-    await button(p, "Retry").click();
+    const queueRead = (request) => request.method() === "GET" && new URL(request.url()).pathname.endsWith("/usages");
+    const [miss] = await Promise.all([p.waitForEvent("requestfailed", queueRead), button(p, "Retry").click()]);
+    await p.locator(".desk-problem").waitFor();
+    rec(
+      "Offline retry sends a new read and stays recoverable",
+      !!miss.failure() && (await button(p, "Retry").isVisible()),
+    );
+    // A real reconnect initiates a read and immediately removes the Retry button.
+    const [restored] = await Promise.all([
+      p.waitForResponse((r) => queueRead(r.request())),
+      p.context().setOffline(false),
+    ]);
     await txt(p, "1 use within your access").waitFor();
+    rec(
+      "Reconnect restores the exact filtered use without a click",
+      restored.status() === 200 &&
+        (await restored.json()).items[0]?.id === a.id &&
+        (await l.isVisible()) &&
+        !(await button(p, "Retry").isVisible()),
+    );
+    await view(p, "online");
     await link(p, "Reset").click();
     await txt(p, "2 uses within your access").waitFor();
     for (const w of [1440, 1280, 768, 390, 320]) {

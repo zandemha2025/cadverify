@@ -49,10 +49,12 @@
     ]
   },
   "decision": {
-    "minimum": 72,
+    "minimum": 74,
     "required": [
       "old snapshot and all four signatures remain",
-      "Re-run is distinct, independent review required"
+      "Re-run is distinct, independent review required",
+      "Offline retry sends a new read and stays recoverable",
+      "Reconnect restores the exact filtered use without a click"
     ],
     "artifact": "history.png"
   },
