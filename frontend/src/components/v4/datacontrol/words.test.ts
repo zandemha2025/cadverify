@@ -23,6 +23,9 @@ import {
   type Receipt,
 } from "./words.ts";
 
+// These sentences give the reader's local date. Build the fixture in that same zone.
+const nov20 = new Date(2026, 10, 20, 12).toISOString();
+
 const PREVIEW: PartPreview = {
   mesh_hash: "a".repeat(64),
   exists: true,
@@ -64,11 +67,11 @@ test("receipts say what is done and what is still going", () => {
 });
 
 test("link ends read as dates or plain states", () => {
-  const at = "2026-11-20T12:00:00+00:00";
+  const at = nov20;
   assert.equal(linkEndText("active", at), "Ends 20 Nov 2026");
   assert.equal(linkEndText("active", null), "No end date");
   assert.equal(linkEndText("expired", at), "Ended 20 Nov 2026");
-  assert.equal(linkEndText("off", null, "2026-10-03T09:00:00+00:00"), "Switched off 3 Oct 2026");
+  assert.equal(linkEndText("off", null, new Date(2026, 9, 3, 12).toISOString()), "Switched off 3 Oct 2026");
   assert.equal(linkEndText(null, null), "No link");
   assert.equal(statusLabel("expired"), "Ended");
   assert.equal(statusLabel("off"), "Switched off");
@@ -102,7 +105,7 @@ test("deleting the organization: typed name must match exactly; the list counts 
 
   // it-24: the plan is cancelled with the org, said before confirming; members' fate plainly.
   assert.equal(orgPlanLine(p, false), null);
-  const paying: OrgPreview = { ...p, name: "Kestrel Aero", billing: { plan: "pro", subscription_status: "active", period_end: "2026-11-20T00:00:00Z", cancels_now: true } };
+  const paying: OrgPreview = { ...p, name: "Kestrel Aero", billing: { plan: "pro", subscription_status: "active", period_end: nov20, cancels_now: true } };
   assert.equal(orgPlanLine(paying, false), "Your Pro plan is cancelled with Kestrel Aero: nothing more is charged. The rest of the period to 20 Nov 2026 isn't refunded.");
   assert.match(orgPlanLine(paying, true) ?? "", /^Your Pro plan stays/);
   const after = orgMembersAfterLine(paying);
@@ -120,7 +123,7 @@ const ACCOUNT: AccountPreview = {
   orgs_deleted: [{ org_id: "o1", name: "Mia's workspace", will_remove: { parts: 3, checks: 4, cost_records: 1, batches: 0, designs: 0, actual_costs: 0, members: 1, pending_invites: 0, api_keys: 1, active_share_links: 0 } }],
   orgs_left: [{ org_id: "o2", name: "Acme Aero", role: "member", members: 6 }],
   api_keys: 2,
-  billing: { plan: "pro", subscription_status: "active", period_end: "2026-11-20T00:00:00Z", cancels_now: true },
+  billing: { plan: "pro", subscription_status: "active", period_end: nov20, cancels_now: true },
   kept: [],
 };
 

@@ -53,6 +53,19 @@ import { decisionNote, savedDecisionNote, type DecisionNoteDraft } from "./decis
 
 const PartViewer = dynamic(() => import("./viewer"), { ssr: false });
 
+// A keyboard return can leave the entire field inside the viewport but behind the fixed bar.
+function revealField({ currentTarget, target }: React.FocusEvent<HTMLElement>) {
+  if (!target.matches(":focus-visible")) return;
+  const bar = currentTarget.parentElement?.querySelector<HTMLElement>("nav.dial");
+  if (!bar || getComputedStyle(bar).position !== "fixed") return;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== target) return;
+    if (target.getBoundingClientRect().bottom > bar.getBoundingClientRect().top - 8) {
+      target.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+  });
+}
+
 export interface MeshSource {
   url: string | null;
   faceHash: string | null;
@@ -592,7 +605,7 @@ export function PartView({
         </section>
         {fixOn ? <FixStage has3d={has3d} part="key" /> : null}
 
-        <aside className="sheet" aria-label="The answer">
+        <aside className="sheet" aria-label="The answer" onFocusCapture={revealField}>
           {/* Switching questions about this part must not discard its unsaved requirements. */}
           <div key={data.key ?? data.fileName} style={{ display: lens === "use" && !fixOn && !bodiesOn ? "contents" : "none" }}>
             <UseSheet />

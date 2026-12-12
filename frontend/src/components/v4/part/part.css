@@ -144,6 +144,9 @@
 .ob .pv .answer .ar b{min-width:0;text-align:right;overflow-wrap:anywhere}
 /* me-17: the fixed view bar covered the bottom of the answer; it scrolls clear of the bar. */
 .ob .pv .answer,.ob .pv .pressure-result{scroll-margin-bottom:96px}
+@media (max-width:900px){
+.ob .pv .sheet :is(input,textarea,select,button,label,[tabindex]){scroll-margin-block-end:calc(96px + env(safe-area-inset-bottom,0px))}
+}
 .ob .pv .ask input{flex:1;min-width:0;border:0;outline-offset:4px;background:transparent;font-size:14px;color:var(--ink)}
 .ob .pv .mr[aria-disabled="true"]{cursor:default}
 .ob .pv .hist-thumb{width:180px;height:180px;border-radius:14px;background:#F4F5F7;position:relative;overflow:hidden}

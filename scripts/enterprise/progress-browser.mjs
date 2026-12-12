@@ -214,6 +214,38 @@ async function upload(part) {
   }
 }
 
+// The browser considers a field covered by the fixed view bar "in view".
+// Start with it there, then use the keyboard and hit-test the actual text area.
+async function keyboardReturn(width) {
+  await page.setViewportSize({width, height: width === 320 ? 673 : 844});
+  const views = page.getByRole("navigation", {name: "Questions about this part"});
+  for (const [view, label, value] of [
+    [/^Specs/, /^Medium$/, "候補 · عينة · Probe"],
+    [/^Decision/, /^Why, and what would change it/, "Check the site before accepting. ".repeat(4)],
+  ]) {
+    await views.getByRole("button", {name: view}).click();
+    const field = page.getByLabel(label);
+    await field.fill(value);
+    await page.keyboard.press("Shift+Tab");
+    await field.evaluate((el) => {
+      const bar = document.querySelector(".dial");
+      if (getComputedStyle(bar).position === "fixed") {
+        window.scrollBy({top: el.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom, behavior: "instant"});
+      }
+    });
+    await page.keyboard.press("Tab");
+    const visible = await field.evaluate(async el => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const box = el.getBoundingClientRect();
+      return document.activeElement === el && [0.08, 0.5, 0.92].every(y =>
+        el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height * y)));
+    });
+    check(width + " " + view.source + " keyboard return keeps the full field readable", visible);
+    check(width + " " + view.source + " retains draft", await field.inputValue() === value);
+    if (!visible || width === 320) await screenshot("focus-" + width + "-" + view.source.slice(1));
+  }
+}
+
 async function mobileResult(width) {
   await page.setViewportSize({width, height: width === 320 ? 673 : 844});
   await page.getByRole("navigation", {name: "Questions about this part"}).getByRole("button", {name: /^Specs/}).click();
@@ -266,6 +298,7 @@ try {
   await skip.click();
   await page.getByRole("complementary", {name: "Your shop"}).waitFor();
   for (const width of [320, 390]) await mobileResult(width);
+  for (const width of [320, 390, 768, 1280, 1440]) await keyboardReturn(width);
   await shareWithClipboardDenied();
   assert.deepEqual(errors, []);
   assert.deepEqual(checks.filter((item) => !item.pass), []);
