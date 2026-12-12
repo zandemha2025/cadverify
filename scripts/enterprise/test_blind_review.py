@@ -87,8 +87,7 @@ class BlindReviewTests(unittest.TestCase):
         self.assertEqual(result["total"]["reviewer_abstained"], 1)
         self.assertEqual(result["outcome"], "hold")
 
-    def test_frozen_geometry_must_cover_every_member_and_match_observations(self):
-        self.example["cases"] = [dict(self.example["cases"][0], id="tiny")]
+    def limits_report(self):
         manifest = review.reference_corpus.read_manifest()
         report = {
             "schema": 2,
@@ -109,8 +108,23 @@ class BlindReviewTests(unittest.TestCase):
                         "bounds_mm": [[0, 0, 0], case["xyz_mm"]], "watertight": True, "consistent_winding": True,
                     },
                 })
+        return report
+
+    def test_synthetic_drawing_must_match_the_selected_design(self):
+        self.example["cases"] = [dict(self.example["cases"][0], id="tiny")]
+        with self.assertRaisesRegex(ValueError, "Wrong companion drawing"):
+            review.prepare(self.example, self.limits_report())
+
+    def test_frozen_geometry_must_cover_every_member_and_match_observations(self):
+        report = self.limits_report()
+        drawing = {"units": "mm", "vertices": [[0, 0, 0], [0.12, 0, 0], [0, 0.1, 0], [0, 0, 0.2]]}
+        self.example["cases"] = [
+            dict(self.example["cases"][0], id="tiny", drawing_sha256=review.digest(drawing))
+        ]
         frozen = review.prepare(self.example, report)
         self.assertNotIn("geometry", frozen["packet"])
+        self.assertEqual(frozen["packet"]["cases"][0]["drawing"], drawing)
+        self.assertNotIn("prediction", frozen["packet"]["cases"][0])
         result = review.score(frozen, review.digest(frozen), [])
         self.assertEqual(result["geometry_sha256"], review.digest(report))
         for change in (
@@ -122,6 +136,25 @@ class BlindReviewTests(unittest.TestCase):
         report["cases"][1]["production"]["volume_mm3"] = 0
         with self.assertRaises(ValueError):
             review.prepare(self.example, report)
+
+    def test_synthetic_review_uses_measured_holdouts_and_withholds_qualification(self):
+        report = self.limits_report()
+        clean, adverse = review.limits_demo(report)
+        self.assertEqual(clean["outcome"], "fixture_pass")
+        self.assertEqual(clean["total"]["correct_eligible"], 1)
+        self.assertEqual(clean["total"]["correct_blocked"], 1)
+        self.assertEqual(adverse["outcome"], "hold")
+        self.assertEqual(adverse["total"]["false_eligible"], 1)
+        self.assertEqual(adverse["critical_holds"], ["limits"])
+        for result in (clean, adverse):
+            self.assertEqual(result["geometry_sha256"], review.digest(report))
+            self.assertEqual(result["distinct_designs"], 2)
+            self.assertEqual(result["total"]["coverage"], 1)
+            self.assertFalse(result["qualified"])
+            self.assertFalse(result["independent_human_review_verified"])
+        report["cases"][0]["production"]["bounds_mm"][1] = [1000, 0.1, 0.2]
+        with self.assertRaises(ValueError):
+            review.limits_demo(report)
 
     def test_malformed_scope_and_aliases(self):
         for role, field in (("b", "identity"), ("adjudicator", "key")):
