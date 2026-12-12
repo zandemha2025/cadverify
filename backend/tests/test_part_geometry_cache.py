@@ -150,3 +150,12 @@ async def test_a_governed_or_partial_analysis_is_not_kept():
             user=user, session=MagicMock(),
         )
     assert pgc.size() == 0
+
+
+def test_same_actor_switching_organizations_cannot_reuse_another_tenants_geometry():
+    args = (17, b"same", "source.stl", "mm")
+    a, b = (pgc.key(*args, org_id=org) for org in ("A", "B"))
+    assert pgc.put(a, _entry())
+    assert pgc.get(a) and pgc.get(b) is None and pgc.get(pgc.key(*args)) is None
+    assert pgc.forget_hashes([a[1]]) == 1
+    assert pgc.get(a) is None

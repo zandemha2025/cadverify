@@ -1942,7 +1942,7 @@ async def _cost_decision(
         from src.services import part_geometry_cache
 
         geometry_key = (
-            part_geometry_cache.key(user.user_id, data, file.filename or "unknown", effective_units,
+            part_geometry_cache.key(user.user_id, data, file.filename or "unknown", effective_units, org_id=org_id,
                                     orientation=placed.key if placed is not None else None)
             if user is not None else None
         )

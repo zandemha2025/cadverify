@@ -801,7 +801,7 @@ async def _run_analysis(
     from src.services import part_geometry_cache
 
     cost_cache_key = (
-        part_geometry_cache.key(user.user_id, file_bytes, filename, effective_units,
+        part_geometry_cache.key(user.user_id, file_bytes, filename, effective_units, org_id=org_id,
                                 orientation=orientation.key if orientation is not None else None)
         if not processes and pack is None and getattr(user, "user_id", None) is not None
         else None

@@ -64,7 +64,9 @@ class Requirements(_Body):
     annual_volume: Count | None = None
     parent_assembly: Name | None = None
     units_per_parent: Count | None = None
-    demand_basis: Literal["flat", "replacement", "repair"] | None = None
+    bom_roots_per_year: Count | None = None
+    demand_year: Annotated[int, Field(strict=True, ge=1900, le=9999)] | None = None
+    demand_basis: Literal["flat", "bom", "replacement", "repair"] | None = None
     material: Name | None = None
     grade: Name | None = None
     process: Name | None = None
@@ -121,6 +123,16 @@ class Decision(Command):
     rerun: StrictBool = False
 
 
+class BatchLine(_Body):
+    usage_id: Name
+    expected_version: Count
+
+
+class DecisionBatch(_Body):
+    command_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
+    lines: Annotated[list[BatchLine], Field(min_length=1, max_length=20)]
+
+
 class Review(Command):
     seat: Literal["engineering", "quality", "purchasing"]
     action: Literal["approve", "reject", "withdraw"]
@@ -165,6 +177,30 @@ async def usage_impact(
     session: AsyncSession = Depends(get_db_session),
 ):
     return await service.impact(session, ctx, mesh_hash)
+
+
+@router.get("/portfolio")
+@limiter.limit("120/hour")
+async def demand_portfolio(
+    request: Request, response: Response, year: int = Query(ge=1900, le=9999), download: bool = False,
+    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.viewer)),
+    session: AsyncSession = Depends(get_db_session),
+):
+    from src.services.usage_portfolio import portfolio
+
+    if download:
+        response.headers["Content-Disposition"] = f'attachment; filename="declared-demand-{year}.json"'
+    return await portfolio(session, ctx, year)
+
+
+@router.post("/decision-batch", status_code=201, dependencies=_WRITE)
+@limiter.limit("12/hour")
+async def freeze_batch(
+    request: Request, response: Response, body: DecisionBatch,
+    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member)),
+    session: AsyncSession = Depends(get_db_session),
+):
+    return await reviews.make_batch(session, ctx, body.model_dump())
 
 
 @router.get("/{usage_id}")

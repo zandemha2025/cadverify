@@ -97,6 +97,12 @@ async def next_requirements(session: AsyncSession, usage: PartUsage, author: int
         else:
             document[key] = value
     fabrication = document.get("fabrication")
+    if document.get("demand_basis") == "bom":
+        if document.get("annual_volume") is not None or not all(
+                document.get(k) for k in ("parent_assembly", "units_per_parent", "bom_roots_per_year")):
+            raise HTTPException(422, "BOM demand needs a parent, units per parent and roots per year only")
+    elif document.get("bom_roots_per_year") is not None:
+        raise HTTPException(422, "Assembly rollup requires a BOM demand basis")
     if fabrication and (fabrication["assembly_sha256"] != usage.mesh_hash or
                         fabrication["lot"] != document.get("quantity") or document.get("process") != "weldment_fab"):
         raise HTTPException(422, "Fabrication must match the assembly digest, route and lot")

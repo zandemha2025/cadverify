@@ -94,6 +94,29 @@ async def make_decision(session: AsyncSession, ctx: OrgAuthContext, usage_id: st
     return await decision_detail(session, item, cmd.result_id)
 
 
+async def make_batch(session: AsyncSession, ctx: OrgAuthContext, body: dict) -> dict:
+    lines = {line["usage_id"]: line["expected_version"] for line in body["lines"]}
+    if len(lines) != len(body["lines"]):
+        raise HTTPException(422, "Choose each usage once")
+    cmd, replay = await command(session, ctx, "decision_batch", body)
+    items = {}
+    for uid in sorted(lines):
+        items[uid] = await require_usage(session, ctx, uid, "write", None if replay else lines[uid], lock=True)
+    priced = {}
+    for uid in sorted(lines, key=lambda key: items[key]["mesh_hash"]):
+        priced[uid] = await make_decision(session, ctx, uid, {
+            "command_id": "line-" + digest({"batch": cmd.digest, "usage": uid}),
+            "expected_version": lines[uid], "rerun": True, "cost_decision_id": None,
+        })
+    if not replay:
+        first = next(iter(lines))
+        await record(session, cmd, first, lines[first], priced[first]["id"])
+    for uid in lines:
+        await require_usage(session, ctx, uid, "write")
+    return {"decisions": [priced[uid] for uid in lines],
+            "files": len({item["mesh_hash"] for item in items.values()})}
+
+
 async def _live_reviewers(session: AsyncSession, org: str, ids: list[str], rules: dict, *, lock: bool = False) -> set[str]:
     query = (select(UsageGrant, Membership.org_role).join(Membership, and_(
              Membership.id == UsageGrant.membership_id, Membership.user_id == UsageGrant.user_id,
