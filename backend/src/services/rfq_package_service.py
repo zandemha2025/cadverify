@@ -98,7 +98,7 @@ class RfqPackageOptions:
     # {"name", "company", "email"}; None uses the requester's account.
     requested_by: dict | None = None
     # decision id → the quantity to ask for, as the buyer set it in the builder.
-    quantities: dict[str, int] = field(default_factory=dict)
+    quantities: dict[str, int | None] = field(default_factory=dict)
 
 
 def _now() -> datetime:
@@ -730,6 +730,7 @@ async def _decision_item(
     include_raw_cad: bool,
     include_cost: bool = False,
     quantity: int | None = None,
+    quantity_set: bool = False,
     terms: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], list[dict[str, Any]], tuple[str | None, bytes | None]]:
     status = _decision_status(decision)
@@ -740,6 +741,11 @@ async def _decision_item(
     manifest = await _manifest_match(session, decision)
     context = await _part_context(session, decision)
     run = await _run_facts(session, decision)
+    request = _request(decision, requested, manifest, context, run, quantity)
+    if quantity_set:
+        request["yearly_volume"] = None
+        if quantity is None:
+            request["quantity"] = request["quantity_source"] = None
     item = outbound.rfq_item(
         {
             "decision": {
@@ -759,7 +765,7 @@ async def _decision_item(
             "declared_part": manifest,
             "part_context": context,
             "raw_cad": raw_meta,
-            "request": _request(decision, requested, manifest, context, run, quantity),
+            "request": request,
         },
         terms=terms,
     )
@@ -786,12 +792,10 @@ async def _decision_item(
     return item, warnings, (raw_name, raw_bytes)
 
 
-def _quantities(options: RfqPackageOptions) -> dict[str, int]:
-    out: dict[str, int] = {}
+def _quantities(options: RfqPackageOptions) -> dict[str, int | None]:
+    out: dict[str, int | None] = {}
     for key, value in (options.quantities or {}).items():
-        if isinstance(value, bool) or not isinstance(value, int):
-            continue
-        if not 1 <= value <= 10_000_000:
+        if value is not None and (type(value) is not int or not 1 <= value <= 10_000_000):
             raise HTTPException(status_code=400, detail="A quantity is a whole number from 1 to 10,000,000.")
         out[str(key)] = value
     return out
@@ -838,7 +842,8 @@ async def create_package(
     for did in ids:
         item, item_warnings, _raw = await _decision_item(
             session, by_id[did], include_raw_cad=options.include_raw_cad,
-            include_cost=options.include_cost_estimate, quantity=overrides.get(did), terms=terms,
+            include_cost=options.include_cost_estimate, quantity=overrides.get(did),
+            quantity_set=did in overrides, terms=terms,
         )
         items.append(item)
         warnings.extend(item_warnings)

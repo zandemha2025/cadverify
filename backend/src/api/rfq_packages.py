@@ -47,8 +47,8 @@ class CreateRfqPackageBody(BaseModel):
     reply_by: Optional[date] = None
     # Omitted: the requester's name and email and the organization's name.
     requested_by: Optional[RequestedBy] = None
-    # decision id → quantity to ask for (the builder prefills it, the buyer edits it).
-    quantities: dict[str, StrictInt] = Field(default_factory=dict)
+    # Omitted lines inherit their preview. An explicit null clears the quantity.
+    quantities: dict[str, StrictInt | None] = Field(default_factory=dict)
 
 
 class PreviewBody(BaseModel):

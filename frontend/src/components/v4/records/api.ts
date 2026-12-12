@@ -610,7 +610,7 @@ export interface PackageInput {
   replyBy: string;
   requestedBy: { name: string; company: string; email: string };
   /** decision id → the quantity to ask for. */
-  quantities: Record<string, number>;
+  quantities: Record<string, number | null>;
 }
 
 export async function buildPackage(input: PackageInput): Promise<RfqPackageDetail> {

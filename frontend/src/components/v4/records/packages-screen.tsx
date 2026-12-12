@@ -443,10 +443,13 @@ function Builder({
 
   const build = async () => {
     if (off) return;
-    const quantities: Record<string, number> = {};
+    const quantities: Record<string, number | null> = {};
     for (const r of chosen) {
       const v = qtyOf(r.id).trim();
-      if (!v) continue;
+      if (!v) {
+        quantities[r.id] = null;
+        continue;
+      }
       if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 10_000_000) {
         setErr(`${r.filename}: the quantity is a whole number from 1 to 10,000,000.`);
         return;
@@ -544,7 +547,7 @@ function Builder({
                       <small>
                         {[p?.material, p?.specs.filter((x) => !x.startsWith("Supplier must hold")).join(" · ") || null, p ? (p.cad_kept ? "CAD kept" : p.cad_kept === false ? "no CAD kept" : null) : null].filter(Boolean).join(" · ") || "Reading the part…"}
                       </small>
-                      {from && !qty[r.id] ? <small>Quantity from {from}</small> : null}
+                      {from && qty[r.id] == null ? <small>Quantity from {from}</small> : null}
                     </span>
                     <label className="pk-q">
                       <span className="sr">Quantity for {r.filename}</span>
