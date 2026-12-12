@@ -1,0 +1,425 @@
+// Invented, signed loopback scenarios. Timing covers the file picker through the rendered result.
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { performance } from "node:perf_hooks";
+import { checkWorkspace } from "./workspace-browser.mjs";
+
+const hash = (text) => createHash("sha256").update(text).digest("hex");
+const file = (csv) => ({ name: "practice.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+const toCSV = (rows) => rows.join("\r\n") + "\r\n";
+
+// Only expand generated fixtures with no commas, quotes or line breaks inside values.
+function generate(csv, n, replace) {
+  const [cols, ...rows] = csv.trimEnd().split("\r\n");
+  const fields = cols.split(",");
+  if (csv.includes('"') || rows.some((row) => row.split(",").length !== fields.length))
+    throw Error("Expected simple training rows.");
+  return toCSV([
+    cols,
+    ...Array.from({ length: n }, (_, i) => {
+      const values = rows[i % rows.length].split(",");
+      const row = Object.fromEntries(fields.map((key, k) => [key, values[k]]));
+      Object.assign(row, replace(row, i));
+      return fields.map((key) => row[key]).join(",");
+    }),
+  ]);
+}
+
+await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, dir, noClip, view }) => {
+  p.setDefaultTimeout(12000);
+  const library = "/app/decisions/planning";
+  const sheet = p.locator(".plan-sheets");
+  const open = async (name) => {
+    const target = section(p, name);
+    if (!(await target.evaluate((el) => el.parentElement.open))) await target.click();
+  };
+  const load = async (query = "exercise=tooling-ramp") => {
+    await p.goto(library + "?" + query);
+    await open("Scenario worksheets");
+  };
+  const frame = async (loc, name) => {
+    await loc.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await view(p, name);
+  };
+  const download = async (name) => {
+    const [d] = await Promise.all([p.waitForEvent("download"), button(p, name).click()]);
+    return readFileSync(await d.path(), "utf8");
+  };
+  const pick = async (table) => p.getByRole("combobox", { name: "Planning worksheet" }).selectOption(table);
+  const template = async (table) => {
+    await pick(table);
+    return download("Download current rows");
+  };
+  const save = async (version) => {
+    const saved = await clickFor(
+      p,
+      version === 1 ? "Save scenario" : "Save new version",
+      version === 1 ? "/planning/scenarios" : "/revisions",
+      201,
+    );
+    await txt(p, "Saved version " + version).waitFor();
+    rec(
+      "Saved synthetic revision " + version,
+      saved.synthetic && saved.version === version && !saved.reviews.length,
+    );
+    await open("Scenario worksheets");
+    return saved;
+  };
+  const preview = async (csv, code = 200) => {
+    await by(p, "Worksheet CSV").setInputFiles(file(csv));
+    const data = await clickFor(p, "Preview worksheet", "/planning/worksheet", code);
+    if (code === 200) await sheet.getByText(hash(csv), { exact: true }).waitFor();
+    return data;
+  };
+  await load();
+  const uses = await template("uses");
+  const row = uses.split("\r\n")[1];
+  const replay = await preview(uses + row + "\r\n");
+  rec(
+    "Family replay counts eight exact uses from nine rows",
+    replay.report.worksheets.uses.rows === 9 &&
+      replay.report.sector.use_count === 8 &&
+      replay.report.sector.pairs_possible,
+  );
+  const first = await save(1);
+  await pick("uses");
+  await preview(uses + row.replace(",pair,", ",piece,"), 422);
+  rec(
+    "A conflicting unit cannot replace the earlier version",
+    (await sheet.getByRole("alert").innerText()).includes("Row 10 conflicts") &&
+      (await button(p, "Save new version").isDisabled()) &&
+      (await req(p, "planning/scenarios/" + first.id)).data.input_sha256 === first.input_sha256,
+  );
+  rec(
+    "A rejected upload cannot display the previous ready verdict",
+    (await txt(p, "Previous calculation · Pending changes are excluded.").isVisible()) &&
+      !(await sheet.getByText("Ready for simulation review").count()),
+  );
+  await frame(sheet.getByRole("alert"), "unit-conflict");
+  await button(p, "Discard file").click();
+
+  const evidence = await template("evidence");
+  const market = generate(evidence, 2, (row) => (row.list === "MRSL" ? { market: "NA" } : {}));
+  const incomplete = await preview(market);
+  const reason = incomplete.report.sector.material_review;
+  rec(
+    "One market leaves exactly four manufacturing uses on hold",
+    reason.RSL.covered === 8 && reason.MRSL.hold && reason.MRSL.uncovered.join("|") === "MLEU|MREU|SLEU|SREU",
+  );
+  await open("4 uncovered");
+  await txt(p, "MLEU · MREU · SLEU · SREU").waitFor();
+  await frame(txt(p, "Coverage on day 10"), "uncovered");
+  const second = await save(2);
+  const replacement = generate(
+    evidence,
+    4,
+    (row, i) =>
+      [
+        {},
+        { market: "NA" },
+        { expires: 9, reference: "former" },
+        { market: "EU", reference: "current", review_day: 10 },
+      ][i],
+  );
+  await pick("evidence");
+  const backup = await preview(replacement);
+  rec(
+    "An effective replacement fills the remaining market only",
+    backup.report.sector.plan === "review" &&
+      backup.report.sector.report_findings[2].reason === "Expired before run" &&
+      backup.report.sector.report_findings[3].uses === 4 &&
+      backup.report.sector.material_review.MRSL.covered === 8,
+  );
+  await frame(txt(p, "Coverage on day 10"), "replacement");
+  const third = await save(3);
+  const endpoint = "planning/scenarios/" + third.id;
+  const past = (await req(p, endpoint + "?version=2")).data;
+  rec(
+    "Earlier worksheet remains inspectable without reusing the packet",
+    past.stale &&
+      past.input_sha256 === second.input_sha256 &&
+      past.inputs.sheets.evidence.csv === market &&
+      (await req(p, endpoint + "/packet?version=2")).status === 409 &&
+      (await req(p, endpoint + "/replay?version=3", "POST")).data.matches,
+  );
+  const sites = await template("sites");
+  const directory = generate(sites, 2, (row, i) =>
+    i ? { site: "X", qualified_site: "X", external_id: "DEMO-X" } : { suspensions: "5:6" },
+  );
+  const held = await preview(directory);
+  rec(
+    "Suspension at transfer blocks site Y even with an active sister site",
+    held.report.sector.facility_status === "denied" &&
+      held.report.worksheets.sites.scope_counts.review === 1 &&
+      held.inputs.tooling.facility.site === "Y",
+  );
+  await frame(sheet.getByText("Site Y · denied"), "site-suspension");
+  await noClip(p, 1440);
+  await noClip(p, 320);
+  await frame(sheet.getByText("Site Y · denied"), "site-mobile");
+  await noClip(p, 390, "rtl");
+  await noClip(p, 1280);
+  await button(p, "Detach site permissions").click();
+  await sheet.getByText(hash(directory), { exact: true }).waitFor({ state: "hidden" });
+  await open("Facility, transfer");
+  await by(p, "Planned run day").fill("16");
+  const expired = await clickFor(p, "Run scenario", "/planning/preview");
+  rec(
+    "Date change reopens both lists without editing the reports",
+    expired.report.sector.missing_evidence.join("|") === "MRSL|RSL" && !expired.inputs.sheets.sites,
+  );
+  await load();
+  const all = [],
+    affected = [];
+  const related = generate(uses, 100, (row, i) => {
+    const id = i < 8 ? row.id : "link-" + String(i).padStart(3, "0");
+    all.push(id);
+    if (i < 52) affected.push(id);
+    return {
+      id,
+      style: i < 8 ? row.style : "Transfer " + Math.floor(i / 8),
+      fixture: i < 52 ? "F-02" : "F-03",
+    };
+  });
+  await preview(related);
+  const scoped = generate(evidence, 2, () => ({ applies_to: all.join("|") }));
+  await pick("evidence");
+  const before = await preview(scoped);
+  rec(
+    "A wider family rechecks the eight-use bid without rejecting the transfer",
+    before.report.sector.use_count === 100 &&
+      before.report.sector.pairs_possible &&
+      before.report.sector.transfer_status === "review" &&
+      before.report.sector.material_review.RSL.covered === 100 &&
+      before.report.sector.material_review.MRSL.covered === 100 &&
+      !before.report.sector.bid_comparable &&
+      before.report.status === "hold",
+  );
+  const base = await save(1);
+  await open("Facility, transfer");
+  await by(p, "Insert revision").fill("C");
+  const move = await clickFor(p, "Run scenario", "/planning/preview");
+  const expected = affected.sort().join(" · ");
+  await txt(p, expected).waitFor();
+  rec(
+    "A revised insert reopens 52 of 100 uses and leaves the other 48 alone",
+    move.report.sector.transfer_status === "hold" &&
+      move.report.sector.affected_uses.join(" · ") === expected,
+  );
+  await frame(txt(p, expected), "affected");
+  const revision = await save(2);
+  rec(
+    "Revision two retains both original files and retires the previous transfer packet",
+    base.id === revision.id &&
+      base.input_sha256 !== revision.input_sha256 &&
+      revision.inputs.sheets.uses.file_sha256 === hash(related) &&
+      revision.inputs.sheets.evidence.file_sha256 === hash(scoped) &&
+      (await req(p, "planning/scenarios/" + base.id + "/packet?version=1")).status === 409,
+  );
+  const timings = {};
+  async function time(name, csv, run, verify) {
+    const ms = [];
+    let prior;
+    for (let i = 0; i <= 5; i++) {
+      if (i && name === "returns") {
+        await p.reload();
+        await p.getByLabel(/Returned records CSV/).waitFor();
+      }
+      const start = performance.now();
+      const value = await run(csv);
+      const elapsed = Math.round(performance.now() - start);
+      rec(
+        name + " exact 1,000-row result " + i,
+        verify(value) &&
+          value.synthetic &&
+          (!prior ||
+            (prior.input_sha256 === value.input_sha256 && prior.result_sha256 === value.result_sha256)),
+      );
+      if (i) ms.push(elapsed);
+      prior = value;
+    }
+    timings[name] = {
+      ms,
+      median_ms: [...ms].sort((a, b) => a - b)[2],
+      input_sha256: prior.input_sha256,
+      result_sha256: prior.result_sha256,
+      file_sha256: hash(csv),
+      bytes: Buffer.byteLength(csv),
+    };
+    writeFileSync(dir + "/worksheet-times.json", JSON.stringify(timings, null, 2));
+    return prior;
+  }
+  async function runSheet(name, csv, verify) {
+    await pick(name);
+    return time(
+      name,
+      csv,
+      async (text) => {
+        const value = await preview(text);
+        await sheet
+          .getByText(/1,?000 rows/)
+          .first()
+          .waitFor();
+        await p.getByText(/A worksheet is pending/).waitFor({ state: "hidden" });
+        return value;
+      },
+      (value) => {
+        const receipt = value.report.worksheets[name];
+        return (
+          receipt.rows === 1000 &&
+          receipt.unique === 1000 &&
+          receipt.file_sha256 === hash(csv) &&
+          verify(value.report.sector, receipt, value.inputs.tooling)
+        );
+      },
+    );
+  }
+  await load();
+  const family = generate(uses, 1000, (_, i) => ({
+    id: String(i).padStart(6, "0"),
+    style: "宽幅 · أزرق · " + Math.floor(i / 8),
+  }));
+  await runSheet(
+    "uses",
+    family,
+    (s, r, t) =>
+      s.use_count === 1000 &&
+      s.pairs_possible &&
+      s.plan === "hold" &&
+      t.uses[0].id === "000000" &&
+      t.uses[999].id === "000999" &&
+      s.material_review.MRSL.uncovered.length === 1000,
+  );
+  await frame(sheet.getByText("Family uses · 1000 rows · 1000 unique"), "thousand-uses");
+  await noClip(p, 320);
+  await noClip(p, 1280);
+  await load();
+  const factoryRows = generate(sites, 1000, (_, i) =>
+    i === 0
+      ? {}
+      : {
+          site: "Plant" + i,
+          qualified_site: "Plant" + i,
+          external_id: "ID" + i,
+          status: ["active", "suspended", "active", "unknown"][i % 4],
+          expires: i % 4 === 2 ? "9" : "15",
+        },
+  );
+  await runSheet(
+    "sites",
+    factoryRows,
+    (s, r) =>
+      s.facility_status === "review" &&
+      r.matched &&
+      ["denied", "expired", "review", "unknown"].every((key) => r.scope_counts[key] === 250),
+  );
+  await frame(sheet.getByText(/Directory checks/), "thousand-sites");
+  await load();
+  const reports = generate(evidence, 1000, (_, i) => ({
+    reference: "R-" + String(i).padStart(4, "0"),
+    expires: i < 998 ? "9" : "10",
+  }));
+  await runSheet(
+    "evidence",
+    reports,
+    (s) =>
+      s.plan === "review" &&
+      s.report_findings.filter((item) => item.reason === "Expired before run").length === 998 &&
+      s.material_review.MRSL.covered === 8 &&
+      s.material_review.RSL.covered === 8,
+  );
+  await by(p, "Find a material report").fill("R-0999");
+  const findings = p.getByRole("region", { name: "Material evidence by use" });
+  rec(
+    "Filter a current material report among expired reports",
+    (await findings.locator("li").count()) === 1 &&
+      (await findings.innerText()).includes("Counted for review · 8 uses"),
+  );
+  await frame(by(p, "Find a material report"), "thousand-reports");
+  await by(p, "Find a material report").fill("n".repeat(145));
+  await txt(p, "No matching reports.").waitFor();
+  await noClip(p, 320);
+  await noClip(p, 1280);
+  await load();
+  await by(p, "Good pairs · S").fill("880");
+  const changed = await clickFor(p, "Run scenario", "/planning/preview");
+  rec(
+    "Changing the order first invalidates weekly demand",
+    changed.report.sector.pairs === 1000 && changed.report.sector.demand_conflicts.length > 0,
+  );
+  const demand = generate(await template("demand"), 1000, (_, i) => ({
+    id: "W-" + i,
+    use_id: i < 880 ? "SLNA" : "MLNA",
+    quantity: 1,
+  }));
+  await runSheet(
+    "demand",
+    demand,
+    (s) =>
+      !s.demand_conflicts.length && s.demand_by_size.S === 880 && s.demand_by_size.M === 120 && s.ramp.hold,
+  );
+  await open("Prepare a frozen estimate");
+  await p.getByRole("combobox", { name: "Estimated route" }).selectOption("refurbish");
+  await clickFor(p, "Run estimate", "/planning/preview");
+  const anchor = await save(1);
+  const returns = generate(await download("Download practice CSV"), 1000, (_, i) => ({
+    invoice: "I-" + i,
+    production_ref: "P-" + i,
+    inspection_ref: "Q-" + i,
+    accepted_pairs: 1,
+    final_cost: "",
+  }));
+  await time(
+    "returns",
+    returns,
+    async (csv) => {
+      await p.getByLabel(/Returned records CSV/).setInputFiles(file(csv));
+      const data = await clickFor(p, "Compare returned file", "/planning/preview");
+      await txt(p, "Against saved version 1 · refurbish").waitFor();
+      await p.getByText(/A pilot change is pending/).waitFor({ state: "hidden" });
+      return data;
+    },
+    (value) => {
+      const check = value.report.sector.returned;
+      return (
+        check.rows === 1000 &&
+        check.matched.length === 1000 &&
+        check.accepted_pairs === 1000 &&
+        check.forecast_sha256 === anchor.result_sha256 &&
+        check.invoice_cents === null &&
+        check.unpriced.length === 1000 &&
+        check.error_cents === null &&
+        check.validation_samples === 0 &&
+        check.realized_cents === null &&
+        check.external_writes === 0
+      );
+    },
+  );
+  await frame(txt(p, "Against saved version 1 · refurbish"), "thousand-returns");
+  const invoices = section(p, "Invoices without a price");
+  rec(
+    "The unpriced invoice count fits above the individual references",
+    (await invoices.innerText()).includes("1000") &&
+      !(await invoices.evaluate((el) => el.parentElement.open)),
+  );
+  await invoices.click();
+  const actual = await invoices.evaluate((el) => el.parentElement.querySelector("p").innerText);
+  rec(
+    "The full list of unpriced invoices remains available",
+    actual ===
+      Array.from({ length: 1000 }, (_, i) => "I-" + i)
+        .sort()
+        .join(" · "),
+  );
+  await noClip(p, 320);
+  await noClip(p, 1280);
+  await load("example=spares");
+  const movements = await template("movements");
+  const stock = await preview(movements.replace("receipt,12", "receipt,9"));
+  rec(
+    "Stock movement sheet recalculates industrial balance without a price",
+    stock.report.sector.first_shortage === null &&
+      stock.report.sector.end_balance === 0 &&
+      stock.report.sector.simulated_delta_cents === null,
+  );
+});

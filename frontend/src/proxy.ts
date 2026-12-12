@@ -17,6 +17,8 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { isAppPath } from "./lib/app-routes";
 import { directUploadConnectOrigin } from "./lib/direct-upload-csp";
+import { allowDestinations } from "./lib/processors";
+import { trackingFreePath } from "./lib/privacy-choices";
 
 const SESSION_COOKIE = "dash_session";
 const SERVED_BUILD_ID =
@@ -45,7 +47,10 @@ function applySecurityHeaders(response: NextResponse, csp: string): NextResponse
   return response;
 }
 
-function contentSecurityPolicy(nonce: string): string {
+function contentSecurityPolicy(nonce: string, path: string): string {
+  const telemetry = allowDestinations(process.env) && !trackingFreePath(path)
+    ? " https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://us.i.posthog.com https://us-assets.i.posthog.com"
+    : "";
   const devEval = process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "";
   const upgrade = process.env.NODE_ENV === "development" ? "" : " upgrade-insecure-requests;";
   const directUploadOrigin = directUploadConnectOrigin(
@@ -59,7 +64,7 @@ function contentSecurityPolicy(nonce: string): string {
     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
     img-src 'self' data: blob: https:;
     font-src 'self' data: https://fonts.gstatic.com;
-    connect-src 'self' blob:${directUploadSource} https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://us.i.posthog.com https://us-assets.i.posthog.com;
+    connect-src 'self' blob:${directUploadSource} https://challenges.cloudflare.com${telemetry};
     frame-src https://challenges.cloudflare.com;
     worker-src 'self' blob:;
     media-src 'self' blob:;
@@ -77,7 +82,7 @@ export default function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const hasSession = Boolean(req.cookies.get(SESSION_COOKIE)?.value);
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
-  const csp = contentSecurityPolicy(nonce);
+  const csp = contentSecurityPolicy(nonce, pathname);
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", csp);

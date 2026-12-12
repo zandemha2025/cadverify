@@ -44,3 +44,12 @@ test("search offers to answer only where a page answers; a question elsewhere is
   assert.equal(looksLikeQuestion("machine capacity overloaded"), false);
   assert.equal(looksLikeQuestion("plate"), false);
 });
+
+test("search labels a prior sign-off as historical when it has expired", () => {
+  const record = { id: "A0000001", filename: "frame.step", created_at: "2026-10-11T11:55:00Z", approval_status: "approved" };
+  for (const [fields, label] of [[{ is_stale: true }, "out of date"], [{ stale_reason: "unverified_calibration" }, "quarantined"]] as const) {
+    const [hit] = findRecords([{ ...record, ...fields }], "frame");
+    assert(hit.sub?.includes(label));
+    assert(!hit.sub?.includes("approved"));
+  }
+});

@@ -9,6 +9,7 @@ import structlog
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
+from src.services.tenant_processors import destination_allowed
 
 try:
     import sentry_sdk
@@ -40,7 +41,7 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         structlog.contextvars.bind_contextvars(request_id=request_id)
 
         # Tag Sentry scope if available
-        if sentry_sdk is not None:
+        if sentry_sdk is not None and destination_allowed("crash"):
             sentry_sdk.set_tag("request_id", request_id)
 
         response = await call_next(request)

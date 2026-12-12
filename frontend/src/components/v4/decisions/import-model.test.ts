@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { blank, pageCount, practice, preview, readContents, resultUnknown, type Sample } from "./import-model.ts";
+
+const sample: Sample = {
+  source: "sap",
+  format: "csv",
+  schema_version: 1,
+  cursor: "00091",
+  as_of: "2026-02-27T00:30:10+03:00",
+  expected_rows: 1,
+  allowed_sites: ["0001"],
+  content: "part_id\r\n000014\r\n",
+  complete: true,
+};
+
+test("export controls keep IDs, original offsets and decimal strings without UI-only metadata", () => {
+  const draft = practice(sample);
+  const body = preview({
+    ...draft,
+    quantities: "stock/EA=0\norder/EA=50",
+    currencies: "SAR=000.10\nUSD=16.00",
+    mapping: "SKU=part_id",
+  });
+  assert.deepEqual(body, {
+    ...sample,
+    training: true,
+    quantity_totals: { "stock/EA": "0", "order/EA": "50" },
+    currency_totals: { SAR: "000.10", USD: "16.00" },
+    mapping: { SKU: "part_id" },
+    mapping_version: "v1",
+    freshness_hours: 168,
+    catalog_revision: null,
+  });
+  assert.equal(blank().complete, false);
+});
+test("a practice edit stays fictional and a cleared ordinary draft omits the practice flag", () => {
+  const draft = practice(sample);
+  const corrected = { ...draft, cursor: "corrected", content: "part_id\n000018" };
+  assert.equal(preview(corrected).training, true);
+  const normal = { ...corrected, training: false };
+  assert.ok(!("training" in preview(normal)));
+  assert.equal(preview({ ...normal, content: "part_id,ScaleCAD practice only\n000012,Yes" }).training, true);
+});
+test("ambiguous controls and local timestamps are never sent", () => {
+  const draft = practice(sample);
+  for (const override of [
+    { currencies: "USD=1\n USD = 2" },
+    { quantities: "qty=1=2" },
+    { mapping: "missing" },
+    { sites: "0001\n0001" },
+    { as_of: "2026-01-02T06:40" },
+    { as_of: "nonsenseTZ" },
+    { content: "bad\0record" },
+  ]) {
+    assert.throws(() => preview({ ...draft, ...override }));
+  }
+});
+test("file hashing retains UTF-8 preamble, CRLF and trailing line", async () => {
+  const data = "\ufeff" + sample.content;
+  assert.equal(await readContents(new Blob([data])), data);
+  await assert.rejects(readContents(new Blob([new Uint8Array([0xc0, 0x80])])), /UTF-8/);
+  await assert.rejects(readContents(new Blob([])), /nonempty/);
+  await assert.rejects(readContents(new Blob([new Uint8Array(8_000_001)])), /8 MB/);
+});
+test("row counts separate within-file duplicates from replays without double counting", () => {
+  const stats = { received: 30, accepted: 2, duplicates: 10, rejected: 6, unchanged: 22 };
+  assert.deepEqual(
+    ["", "accepted", "unchanged", "rejected", "duplicate"].map((s) => pageCount(stats, s)),
+    [30, 2, 12, 6, 10],
+  );
+});
+
+test("a missing outcome requires read-back while a denied action stays denied", () => {
+  for (const status of [0, 408, 502, 503, 504]) assert.equal(resultUnknown(status), true);
+  for (const status of [undefined, 200, 401, 403, 409, 422, 429]) assert.equal(resultUnknown(status), false);
+});

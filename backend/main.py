@@ -46,6 +46,7 @@ from src.api.admin_routes import router as admin_router
 from src.api.routes import router
 from src.api.cost_decisions import public_cost_share_router, router as cost_decisions_router
 from src.api.rfq_packages import public_package_router, router as rfq_packages_router
+from src.api.supplier_evidence import router as supplier_evidence_router
 from src.api.catalog import router as catalog_router
 from src.api.rate_library import router as rate_library_router
 from src.api.shop_library import router as shop_library_router
@@ -55,6 +56,15 @@ from src.api.notifications import router as notifications_router
 from src.api.integrations import router as integrations_router
 from src.api.scim import mount_scim
 from src.api.part_context import router as part_context_router
+from src.api.usages import router as usages_router
+from src.api.planning import router as planning_router
+from src.api.imports import router as imports_router
+from src.api.fusion import router as fusion_router
+from src.api.quality import router as quality_router
+from src.api.engineering import router as engineering_router
+from src.api.tenant_controls import router as tenant_controls_router
+from src.services.tenant_ingress import TenantIngress
+from src.services.tenant_processors import destination_allowed
 from src.api.part_preview import router as part_preview_router
 from src.api.part_fixes import router as part_fixes_router
 from src.api.part_revisions import router as part_revisions_router
@@ -323,7 +333,7 @@ structlog.configure(
     cache_logger_on_first_use=True,
 )
 
-if os.getenv("SENTRY_DSN"):
+if destination_allowed("crash") and os.getenv("SENTRY_DSN"):
     import sentry_sdk
 
     sentry_sdk.init(
@@ -438,11 +448,11 @@ app = FastAPI(
 # them when this did not activate. See src/obs/tracing.py.
 from src.obs.tracing import setup_tracing
 
-if setup_tracing(app):
+if destination_allowed("tracing") and setup_tracing(app):
     logger.info("OpenTelemetry tracing ENABLED")
 
-# Request-ID middleware — outermost so every request gets a correlation ID
-# before CORS, rate-limiting, or any router sees it.
+# Check controlled uploads before a multipart parser receives any source bytes.
+app.add_middleware(TenantIngress)
 app.add_middleware(RequestIDMiddleware)
 
 # Prometheus request instrumentation (enterprise observability). Times every
@@ -512,6 +522,7 @@ app.include_router(public_package_router, prefix="/s")
 # RFQ/supplier evidence packages: downloadable, local packages built from saved
 # decisions; no live supplier send or supplier-network claim.
 app.include_router(rfq_packages_router, prefix="/api/v1/rfq-packages")
+app.include_router(supplier_evidence_router, prefix="/api/v1/supplier-evidence", tags=["supplier-evidence"])
 # Catalog read surface (W1 step 4): the org-scoped parts×decisions grid.
 app.include_router(catalog_router, prefix="/api/v1/catalog", tags=["catalog"])
 # Governed rate-library (W4 slice 1): versioned, effective-dated rate-card asset.
@@ -549,6 +560,13 @@ app.include_router(
 app.include_router(
     part_context_router, prefix="/api/v1/part-context", tags=["part-context"]
 )
+app.include_router(usages_router, prefix="/api/v1/usages", tags=["usages"])
+app.include_router(planning_router, prefix="/api/v1/planning", tags=["planning"])
+app.include_router(imports_router, prefix="/api/v1/imports", tags=["imports"])
+app.include_router(fusion_router, prefix="/api/v1")
+app.include_router(quality_router, prefix="/api/v1/quality")
+app.include_router(engineering_router, prefix="/api/v1")
+app.include_router(tenant_controls_router, prefix="/api/v1/tenant-controls", tags=["tenant-controls"])
 # Stored-source 3D view: the org's own kept CAD, tessellated for the browser in
 # the analysis face space. Org-scoped, never the raw bytes, never a check.
 app.include_router(part_preview_router, prefix="/api/v1/parts", tags=["parts"])

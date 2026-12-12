@@ -94,6 +94,10 @@ async def upsert_signature(
     if not org_id or not mesh_hash:
         return None
 
+    from src.services.release_programs import public_programs, retire_links, rules_for
+
+    rules = await rules_for(session, org_id, changing=bool(program))
+    eligible = await public_programs(session, org_id, {mesh_hash}, rules) if rules and program else {}
     sig = _to_float_list(vector)
     stmt = pg_insert(PartSignature).values(
         org_id=org_id,
@@ -110,12 +114,16 @@ async def upsert_signature(
             "signature": stmt.excluded.signature,
             "declared_part_id": stmt.excluded.declared_part_id,
             "declared_name": stmt.excluded.declared_name,
-            "program": stmt.excluded.program,
+            # Automated refreshes cannot clear a conflicting declaration under an active rule.
+            "program": (stmt.excluded.program if not rules or mesh_hash in eligible else
+                        func.coalesce(PartSignature.program, stmt.excluded.program)),
             "source": stmt.excluded.source,
             "updated_at": func.now(),
         },
     )
     await session.execute(stmt)
+    if eligible and not await public_programs(session, org_id, {mesh_hash}, rules):
+        await retire_links(session, org_id, rules)
     return None
 
 
@@ -187,6 +195,7 @@ async def confirm_identity(
     declared_part_id: Optional[str] = None,
     declared_name: Optional[str] = None,
     program: Optional[str] = None,
+    session_user: int | None = None,
 ) -> Optional[PartSignature]:
     """Write a human-CONFIRMED identity onto the org's existing corpus row.
 
@@ -211,7 +220,11 @@ async def confirm_identity(
         set_["declared_part_id"] = declared_part_id
     if declared_name is not None:
         set_["declared_name"] = declared_name
+    rules = set()
     if program is not None:
+        from src.services.release_programs import authorize_reclassification
+
+        rules = await authorize_reclassification(session, org_id, session_user)
         set_["program"] = program
 
     stmt = (
@@ -226,6 +239,12 @@ async def confirm_identity(
     updated_id = (await session.execute(stmt)).scalar_one_or_none()
     if updated_id is None:
         return None
+    if rules:
+        from src.services.release_programs import retire_links
+        from src.services.tenant_controls import authorized_event
+
+        await retire_links(session, org_id, rules)
+        await authorized_event(session, org_id, session_user, "controls.identity_reclassified", mesh_hash)
     return (
         await session.execute(
             select(PartSignature).where(PartSignature.id == updated_id)

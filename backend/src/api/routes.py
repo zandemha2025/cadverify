@@ -52,10 +52,11 @@ from src.costing.units import mesh_source_units
 from src.db.engine import get_db_session
 from src.fixes.fix_suggester import get_priority_fixes
 from src.parsers import mesh_cache, parse_pool
+from src.services.tenant_processors import restricted
 from src.parsers.step_mesher import is_step_supported, step_to_trimesh_from_bytes
 from src.parsers.stl_parser import parse_stl_from_bytes
 from src.profiles.database import MACHINES, MATERIALS, get_all_processes
-from src.services import analysis_service, compute_budget, repair_service
+from src.services import analysis_service, compute_budget, repair_service, tenant_workload
 
 if TYPE_CHECKING:
     import trimesh
@@ -229,6 +230,8 @@ def _raw_tessellate_in_thread(data: bytes, suffix: str, filename: str) -> trimes
     try:
         if suffix == ".stl":
             enforce_stl_triangle_count_cap(data)
+            if restricted():
+                return parse_pool.submit_sync(data, suffix)
             return parse_stl_from_bytes(data, filename)
         if not is_step_supported():
             raise HTTPException(
@@ -236,6 +239,8 @@ def _raw_tessellate_in_thread(data: bytes, suffix: str, filename: str) -> trimes
                 detail="STEP parsing is unavailable on this server (gmsh not installed).",
             )
         # gmsh -> triangulated shell (DFM + cost path).
+        if restricted():
+            return parse_pool.submit_sync(data, suffix)
         return step_to_trimesh_from_bytes(data, filename)
     except HTTPException:
         raise
@@ -264,8 +269,19 @@ def _parse_mesh(data: bytes, filename: str) -> tuple[trimesh.Trimesh, str]:
     return mesh, suffix
 
 
-def _inflight_parses():
-    """Loop-local single-flight registry: ``cache_key -> shared parse Task``.
+class _SharedParse:
+    """One cold parse. An enclosing hold guarantees admission immediately."""
+
+    def __init__(self, data: bytes, filename: str, admitted: bool):
+        import asyncio
+
+        self.admitted = admitted
+        self.waiters = 0
+        self.task = asyncio.create_task(_reserved_parse(data, filename, self))
+
+
+def _inflight_parses() -> dict[tuple[str, tuple[str, str]], _SharedParse]:
+    """Loop-local registry of cold parses by tenant and file.
 
     Concurrent parses of byte-IDENTICAL content (the validate + cost + preview
     burst the Verify stage fires on ONE upload) must not each pay a full parse on
@@ -318,8 +334,7 @@ async def _parse_mesh_async(data: bytes, filename: str) -> tuple[trimesh.Trimesh
     # Disabled cache => no coordination: today's exact behavior (N concurrent =
     # N independent parses). Keeps the switch a full escape hatch.
     if mesh_cache.is_disabled():
-        async with compute_budget.hold_for_data(data, filename, label="parse"):
-            return await _parse_mesh_async_uncoordinated(data, filename)
+        return await _reserved_parse(data, filename)
 
     loop = asyncio.get_event_loop()
 
@@ -331,67 +346,74 @@ async def _parse_mesh_async(data: bytes, filename: str) -> tuple[trimesh.Trimesh
     )
     if cached is not None:
         return cached, suffix
-    # A real parse holds room in the compute budget (joining the caller's hold,
-    # when it has one), so the mesh it builds is counted while it is built.
-    async with compute_budget.hold_for_data(data, filename, label="parse"):
-        return await _parse_mesh_async_shared(data, filename, loop, cache, cache_key)
-
-
-async def _parse_mesh_async_shared(
-    data: bytes, filename: str, loop, cache, cache_key
-) -> tuple[trimesh.Trimesh, str]:
-    """The single-flight half of ``_parse_mesh_async`` (a cold cache)."""
-    import asyncio
-
     if cache is None or cache_key is None:  # defensive; disabled handled above
-        return await _parse_mesh_async_uncoordinated(data, filename)
+        return await _reserved_parse(data, filename)
 
-    # SINGLE-FLIGHT: elect one leader to run the real parse as a SHARED Task; all
-    # others await it. The Task is detached from any single request, so a caller
-    # disconnecting (its await cancelled) never kills the parse the others need.
+    # Elect before reserving. With only one file's worth of room, waiting
+    # separately for admission would repeat a failed parse for every caller.
+    # A request already holding room cannot wait on a task queued for that
+    # same room. Move the queued work to its reservation before parsing starts.
+    outer = compute_budget.current()
+    tenant = outer.permit.key if outer and outer.permit else tenant_workload.current_key()
+    key = (tenant, cache_key)
     reg = _inflight_parses()
-    task = reg.get(cache_key)
-    if task is None:
-        task = loop.create_task(_parse_mesh_async_uncoordinated(data, filename))
-        reg[cache_key] = task
+    shared = reg.get(key)
+    if shared is None or (outer is not None and not shared.admitted):
+        if shared is None:
+            shared = _SharedParse(data, filename, admitted=outer is not None)
+            reg[key] = shared
+        else:
+            shared.task.cancel()
+            shared.admitted = True
+            shared.task = asyncio.create_task(_reserved_parse(data, filename, shared))
 
-        def _clear(t: "asyncio.Task", k=cache_key, r=reg) -> None:
-            if r.get(k) is t:
-                r.pop(k, None)
+        def _clear(t: "asyncio.Task") -> None:
+            if reg.get(key) is shared and shared.task is t:
+                del reg[key]
             # Retrieve any exception so a leaderless failure doesn't log
             # "Task exception was never retrieved"; awaiters still re-raise it.
             if not t.cancelled():
                 t.exception()
 
-        task.add_done_callback(_clear)
+        shared.task.add_done_callback(_clear)
 
     # Track waiter ownership. Cancelling one request must not kill work still
     # needed by siblings, but once the final waiter disappears the shared task
     # is abandoned and must cancel/kill its parser child immediately.
-    waiters = getattr(loop, "_cadverify_parse_waiters", None)
-    if waiters is None:
-        waiters = {}
-        setattr(loop, "_cadverify_parse_waiters", waiters)
-    waiters[cache_key] = waiters.get(cache_key, 0) + 1
-    cancelled = False
+    shared.waiters += 1
     try:
-        mesh, suffix = await asyncio.shield(task)
-        return mesh.copy(), suffix
-    except asyncio.CancelledError:
-        cancelled = True
-        raise
+        while True:
+            task = shared.task
+            try:
+                mesh, suffix = await asyncio.shield(task)
+                return mesh.copy(), suffix
+            except asyncio.CancelledError:
+                # Only a replaced admission wait is retried. Always propagate
+                # cancellation of this caller or of the active parse.
+                caller = asyncio.current_task()
+                if task is shared.task or caller is None or caller.cancelling():
+                    raise
     finally:
-        remaining = waiters.get(cache_key, 1) - 1
-        if remaining > 0:
-            waiters[cache_key] = remaining
-        else:
-            waiters.pop(cache_key, None)
-            if cancelled and not task.done():
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
+        shared.waiters -= 1
+        task = shared.task
+        if not shared.waiters and not task.done():
+            # A retry gets a fresh task even if the parser takes time to
+            # stop. The first task keeps its reservation during cleanup.
+            if reg.get(key) is shared:
+                del reg[key]
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+
+async def _reserved_parse(data: bytes, filename: str, shared: _SharedParse | None = None) -> tuple[trimesh.Trimesh, str]:
+    """One reservation for the work, joining any enclosing request hold."""
+    async with compute_budget.hold_for_data(data, filename, label="parse"):
+        if shared is not None:
+            shared.admitted = True
+        return await _parse_mesh_async_uncoordinated(data, filename)
 
 
 async def _parse_mesh_async_uncoordinated(data: bytes, filename: str) -> tuple[trimesh.Trimesh, str]:
@@ -903,21 +925,16 @@ async def validate_file(
         gt=0.0,
         le=1000.0,
         description=(
-            "Opt-in: run the ASME VIII-1 UG-27 pressure wall screen at this "
-            "rated pressure (bar). Requires material_grade. The answer is a "
-            "geometry SCREEN (E=0.70 assumed per UW-12, Section II-D basis "
-            "allowables) — never a certification."
+            "Opt into a separate, unreviewed pressure_trial with geometry measurements and a "
+            "specialist referral. Requires material_grade. No threshold or service decision."
         ),
     ),
     material_grade: Optional[str] = Query(
         None,
         max_length=64,
         description=(
-            "Declared material grade for the pressure screen (e.g. '316L', "
-            "'4140', 'super duplex 2507') — resolved against the same parts-"
-            "list vocabulary as the cost engine. Required with "
-            "rated_pressure_bar; a grade with no declared strength on file "
-            "makes the screen decline honestly."
+            "Declared grade for the pressure trial. A profile match cannot verify the grade. "
+            "Required with rated_pressure_bar."
         ),
     ),
     user: AuthedUser = Depends(require_org_checker),
@@ -1781,6 +1798,7 @@ async def _cost_decision(
     orientation: Optional[str] = None,
     material_name: Optional[str] = None,
     org_id: Optional[str] = None,
+    usage_requirements: Optional[dict] = None,
     room: "compute_budget.DeferredHold | None" = None,
 ) -> dict:
     """Shared should-cost / make-vs-buy compute for the authed and public-demo
@@ -1894,7 +1912,7 @@ async def _cost_decision(
     # must be computed off this original value — filling a non-polymer class
     # FROM the CAD file must never get flagged USER (that would misrepresent an
     # unconfirmed CAD annotation as a buyer declaration).
-    material_class_is_user = material_class != "polymer" or bool(material_name)
+    material_class_is_user = usage_requirements is not None or material_class != "polymer" or bool(material_name)
     material_class_from_cad = False
 
     # Span 1/4 — mesh parse: read the upload, tessellate/parse to a trimesh,
@@ -1905,7 +1923,8 @@ async def _cost_decision(
             # Room for the parse and the price; their time limits start after it.
             # The shop lookup's connection goes back to the pool before the wait;
             # a STEP or IGES takes room for its parse, then what its mesh needs.
-            await analysis_service.release_read_connection(session)
+            if usage_requirements is None:
+                await analysis_service.release_read_connection(session)
             await room.take_for_data(data, file.filename or "", provisional=True)
 
         # ── honest "material read from CAD" slice (no-kernel text scan) ──────
@@ -1940,7 +1959,7 @@ async def _cost_decision(
         from src.services import part_geometry_cache
 
         geometry_key = (
-            part_geometry_cache.key(user.user_id, data, file.filename or "unknown", effective_units,
+            part_geometry_cache.key(user.user_id, data, file.filename or "unknown", effective_units, org_id=org_id,
                                     orientation=placed.key if placed is not None else None)
             if user is not None else None
         )
@@ -2012,7 +2031,7 @@ async def _cost_decision(
     rate_card = None  # the org's published card in effect, {"payload", "version"}
     if user is not None and session is not None:
         from src.auth.org_context import resolve_org
-        from src.services.groundtruth_service import load_served_calibration
+        from src.services.groundtruth_service import current_calibration
 
         cal_org_id = org_id if org_id is not None else await resolve_org(session, user.user_id)
         # resolve_org's contract is Optional[str]; guard on the concrete type so
@@ -2047,9 +2066,12 @@ async def _cost_decision(
                 if _inventory:
                     options.inventory = tuple(_inventory)
                     options.shop_caps = await load_shop_caps(session, cal_org_id)
-                _ctx = await get_context(
-                    session, cal_org_id, _compute_mesh_hash(data)
-                )
+                if usage_requirements is None:
+                    _ctx = await get_context(session, cal_org_id, _compute_mesh_hash(data))
+                else:
+                    from types import SimpleNamespace
+
+                    _ctx = SimpleNamespace(**usage_requirements)
                 _env = (
                     getattr(_ctx, "service_environment", None)
                     if _ctx is not None else None
@@ -2064,12 +2086,14 @@ async def _cost_decision(
                 if _specs:
                     options.part_specs = _specs
             except Exception:
+                if usage_requirements is not None:
+                    raise
                 logger.warning(
                     "machine-inventory feed failed for org %s; decision proceeds "
                     "without the machine lens", cal_org_id, exc_info=True,
                 )
 
-            residual_model, calibration = load_served_calibration(cal_org_id)
+            residual_model, calibration = await current_calibration(session, cal_org_id)
             if residual_model is not None:
                 options.residual_model = residual_model
             # Correct the served point by the per-process calibration factor so
@@ -2163,7 +2187,7 @@ async def _cost_decision(
     # identity (the demo/anon path serves identity=null). Gate the reuse of the
     # cost engine's geometry for the identity signature on that same condition so
     # the demo path pays exactly zero extra work.
-    identity_wanted = user is not None and session is not None
+    identity_wanted = usage_requirements is None and user is not None and session is not None
 
     # Snapshot the OTel context on the event loop so the DFM / should-cost spans
     # created inside the executor thread nest under the compute span (contextvars
@@ -2299,7 +2323,8 @@ async def _cost_decision(
 
     timeout = _analysis_timeout_sec()
     # The org reads above are done: their connection goes back to the pool for the compute.
-    await analysis_service.release_read_connection(session)
+    if usage_requirements is None:
+        await analysis_service.release_read_connection(session)
     # Parent span for the off-loop compute; capture the OTel context INSIDE it so
     # the executor-thread DFM / should-cost child spans nest here. No-op when off.
     with tracing.span("cost.compute"):
@@ -2401,7 +2426,7 @@ async def _cost_decision(
     # a decision's mesh hash to a tenant-scoped object instead of relying on a
     # filename or an operator-side corpus. A storage failure is not silently
     # downgraded: strict production health requires this evidence plane.
-    if isinstance(cal_org_id, str) and cal_org_id:
+    if usage_requirements is None and isinstance(cal_org_id, str) and cal_org_id:
         from src.services.analysis_service import compute_mesh_hash
         from src.services.source_artifact_service import (
             save_costable_mesh_artifact,
@@ -2473,7 +2498,7 @@ async def _cost_decision(
     # Turns the flagship decision into a durable artifact (list/export/share/
     # compare). The /demo route passes no user/session, so it stays IP-local
     # and ephemeral — honest to its docstring. Behind COST_PERSIST_ENABLED.
-    if user is not None and session is not None:
+    if usage_requirements is None and user is not None and session is not None:
         from src.services.cost_decision_service import (
             compute_params_hash,
             cost_persist_enabled,
@@ -2543,7 +2568,7 @@ async def _cost_decision(
     # ground it). Best-effort: a retrieval failure logs + degrades to null and
     # NEVER breaks the live cost response.
     identity_payload = None
-    if user is not None and session is not None:
+    if usage_requirements is None and user is not None and session is not None:
         from src.auth.org_context import resolve_org
 
         _identity_org = org_id if org_id is not None else await resolve_org(session, user.user_id)

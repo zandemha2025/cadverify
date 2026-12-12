@@ -244,10 +244,14 @@ def make_vs_buy(estimates_by_pq: dict, quantities, leadtimes_by_key,
     if not estimates_by_pq:
         return None
 
+    from src.costing.route_scope import complete
+
     quantities = list(quantities)
     q_lo, q_hi = min(quantities), max(quantities)
     excluded_pv = set(excluded_pv or ())
-    all_pv = sorted({pv for (pv, _q) in estimates_by_pq})
+    processes = {pv for pv, _ in estimates_by_pq}
+    all_pv = sorted(pv for pv in processes if all(
+        (pv, q) in estimates_by_pq and complete(estimates_by_pq[pv, q]) for q in quantities))
     proc_values = [pv for pv in all_pv if pv not in excluded_pv]
 
     def est_at(pv, q):
@@ -290,7 +294,7 @@ def make_vs_buy(estimates_by_pq: dict, quantities, leadtimes_by_key,
         outs = [(e, leadtimes_by_key.get((e.process, q)), range_by_key.get((e.process, q)), False)
                 for e in make_ready_ranked(q) if e.process not in in_house]
         for (pv, tq), (t_est, t_lt, t_rng) in (outside_twins or {}).items():
-            if tq == q and pv not in excluded_pv and _family(pv) in MAKE_NOW_FAMILIES and t_est.dfm_ready:
+            if tq == q and complete(t_est) and pv not in excluded_pv and _family(pv) in MAKE_NOW_FAMILIES and t_est.dfm_ready:
                 outs.append((t_est, t_lt, t_rng, True))
         outs.sort(key=lambda o: o[0].unit_cost_usd)
         o_est = outs[0][0] if outs else None

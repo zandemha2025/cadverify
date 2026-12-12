@@ -42,7 +42,7 @@ from ulid import ULID
 
 from src.auth.disposable import normalize_email
 from src.auth.org_context import personal_org_slug, revoke_org_api_keys
-from src.db.models import Membership, OrgInvite, Organization, User
+from src.db.models import Membership, OrgInvite, Organization, ScimIdentity, User
 
 # admin(3) > member(2) > viewer(1) — mirrors rbac.OrgRole ranks.
 ORG_ROLE_RANK = {"viewer": 1, "member": 2, "admin": 3}
@@ -363,6 +363,14 @@ async def revoke_invite(
     return inv
 
 
+async def directory_suspended(session: AsyncSession, org_id: str, user_id: int) -> bool:
+    """Serialize membership creation with directory writes, including first enrollment."""
+    await session.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+    enabled = await session.scalar(select(ScimIdentity.active).where(
+        ScimIdentity.org_id == org_id, ScimIdentity.user_id == user_id))
+    return enabled is False
+
+
 async def _redeemable_invite(
     session: AsyncSession, user_id: int, raw_token: str
 ) -> OrgInvite:
@@ -440,6 +448,8 @@ async def _redeemable_invite(
             )
         ):
             raise _403("This invite was issued to a different email address.")
+    if await directory_suspended(session, inv.org_id, user_id):
+        raise _409("Your directory administrator must reactivate this membership before you can join.")
     return inv
 
 
@@ -731,6 +741,9 @@ async def change_member_role(
             raise _409(
                 "Cannot demote the last admin — an org must keep at least one."
             )
+        from src.services.tenant_controls import check_departure
+
+        await check_departure(session, org_id, target_user_id)
     m.org_role = new_role
     await session.flush()
     return m
@@ -755,6 +768,10 @@ async def remove_member(
         raise _409(
             "Cannot remove the last admin — an org must keep at least one."
         )
+    if m.org_role == "admin":
+        from src.services.tenant_controls import check_departure
+
+        await check_departure(session, org_id, target_user_id)
     # Offboarding and key invalidation are one transaction. A key issued by the
     # removed org must not survive and authenticate against another membership.
     await revoke_org_api_keys(session, target_user_id, org_id)

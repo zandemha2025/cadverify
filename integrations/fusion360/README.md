@@ -1,66 +1,47 @@
-# ScaleCAD Check — Fusion 360 add-in
+# ScaleCAD Check for Fusion
 
-One command, **Check with ScaleCAD**, inside Fusion: silent STEP AP242
-export of the active design → one API-key check (DFM verdict + should-cost
-with honest bands) → task-pane palette with the issues, the costs, and a
-deep link to the full report.
+**Local experiment only.** There is no public installer or signed distribution. Use a disposable organization, a temporary read-write key and a synthetic sample. Native installation and behavior in specific versions of Fusion remain unverified.
 
-## Install (direct distribution, v1)
+## What the experiment does
 
-1. Package (or download the released zip): `./package.sh` →
-   `dist/scalecad-fusion-addin.zip`
-2. Fusion 360 → **UTILITIES → ADD-INS → Add-Ins tab** → green ➕ → select
-   the unzipped folder (the one containing `ScaleCADCheck.py`).
-3. Run **Check with ScaleCAD** once — it opens the palette and asks for:
-   - **API origin** — the public API address shown on the web app's
-     `/developers` page (e.g. `https://scalecad-api.onrender.com`)
-   - **API key** — web app → **Settings → Developer → New key**, scope
-     **read+write** (checks are writes). The key is stored only on this
-     machine, `~/.scalecad-addin/settings.json`, mode 600.
-4. Open a part, run the command again.
+The host bridge reads the saved [DataFile identity and version](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_DataFile.htm) and refuses unsaved changes or an older version. It exports a temporary STEP file, checks for explicit millimetre length units and computes the file digest. The palette displays the document ID, label, version, units, digest and local destinations before sending CAD. Cancel discards the pending export. The test site retains the uploaded bytes, analysis and saved cost decision after confirmation.
 
-Uninstall: remove the add-in in the same panel and delete
-`~/.scalecad-addin/`.
+Each receipt binds one organization, site, account, document and version to the bytes and declared inputs. Exact replay reuses that receipt. Different bytes or declarations under the same revision conflict, including differences introduced by the exporter itself. A newer version closes the earlier handoff. A completed analysis can remain after pricing fails. No receipt is issued without both saved records. A receipt creates no demand, purchase, release or qualification.
 
-## What it never does
+## Rehearse without Fusion
 
-- No proprietary-format parsing: Fusion's own exporter writes the STEP.
-- Nothing leaves the machine except the STEP bytes of the part you checked,
-  to the origin you configured, over the API key you pasted.
-- The friction log (`~/.scalecad-addin/friction.jsonl`) is a LOCAL file; it
-  is shared only if you choose to attach it.
+1. Activate the backend's Python environment. Use a disposable local PostgreSQL database at schema head with a private temporary object store. Never put a customer key or CAD file in this repository.
+2. From the repository root run the commands below. The script builds an unsigned ZIP and prints its digest. The local HTTP test generates its own short-lived test credentials and opens a loopback API on a temporary port.
 
-## The activation gate (definition of done)
+```sh
+./integrations/fusion360/package.sh
+python -m pytest -q integrations/fusion360/tests
+(cd backend && PYTHONPATH=. python -m pytest -q tests/test_fusion_exports_pg.py)
+```
 
-> The add-in is done when an engineer who has never seen it completes a
-> check unaided on their own design.
+The [archive layout](https://help.autodesk.com/view/fusion360/ENU/?guid=GUID-9701BBA7-EC0E-4016-A9C8-964AA4838954) pairs `ScaleCADCheck/ScaleCADCheck.py` with `ScaleCADCheck/ScaleCADCheck.manifest`. The default output is `dist/scalecad-fusion-test-only.zip` under this directory. An optional first argument selects another output file. The tests exercise the client, local policy, source guard, API, revision history, receipt replay and browser address. They cannot certify host support.
 
-Protocol for the tester:
+## Prepare an authorized host test
 
-1. A practicing engineer (not the author) receives only the zip and the
-   one-line pitch: *"check a part's manufacturability and cost inside
-   Fusion."*
-2. They install and run it with no help. Every stumble is a friction event.
-3. Afterwards, attach `~/.scalecad-addin/friction.jsonl`. The log records:
-   add-in load, settings missing/saved, check started, STEP export size,
-   upload path taken (direct vs resumable), check latency, check done, and
-   every error with its plain-words advice.
-4. Failures of the gate: any "settings_missing" after the settings screen
-   was shown, any error the tester could not self-resolve from the advice
-   text, or an abandoned run (check_started with no check_ok/check_error).
+The API refuses Fusion requests by default. A lab administrator can set the server process variable `FUSION_TEST_SITES` to a JSON object keyed by disposable organization ID. Replace the example organization, exact version, origins and short expiry before use. Both destinations must be literal local HTTP addresses on 127.0.0.1 with explicit ports. Remote, proxied or redirected destinations are unsupported.
 
-Status: **PENDING — no stranger has run it yet** (the in-Fusion layer,
-`ScaleCADCheck.py` + `step_export.py`, needs a real Fusion install; the
-client, view model, and their contract tests run in CI).
+```json
+{
+  "DISPOSABLE_ORG_ID": {
+    "site_id": "test-bench",
+    "host_versions": ["EXACT_TEST_VERSION"],
+    "api_origin": "http://127.0.0.1:8000",
+    "web_origin": "http://127.0.0.1:3000",
+    "expires_at": "2000-01-01T00:00:00Z"
+  }
+}
+```
 
-## Repository layout
+1. Bind both services to loopback. Keep cost persistence enabled. The site policy is separate from the user key. The sample expiry is deliberately in the past.
+2. Supply `FUSION_TEST_API`, `FUSION_TEST_WEB` and `FUSION_TEST_KEY` to the test host process through the lab's temporary credential mechanism. Do not save keys in settings, startup files, terminal history or screenshots. Older builds wrote a settings file. This experiment does not read or migrate that file. Revoke any key used with the earlier prototype.
+3. In the isolated host, load the extracted `ScaleCADCheck` folder and start the add-in manually. Open an unchanged, saved synthetic design. Select **Preview ScaleCAD test export**. Verify the site and source identity. Choose a material class and ascending lot sizes. Use **Send STEP and check** only for the expected local destination. The local sample limit is 5 MiB.
+4. The client reads `GET /api/v1/fusion/policy` again before posting the file and manifest to `POST /api/v1/fusion/exports`. **Open saved record** checks `GET /api/v1/fusion/exports/{id}` before opening the browser's `/app/parts/records/{decision_id}` page. Sign in as the same test user. Confirm the record matches the saved file and selected quantities.
+5. If a receipt is unconfirmed, check the digest, destination and lot sizes. **Retry same export** resends the identical file and settings from memory after checking the active revision, key and local site again. **Discard local copy** or closing the panel removes the pending export. Either leaves any record already saved on the local server.
+6. Repeat the revision. Confirm one receipt and no demand. Try a changed document, older version, missing units, expired site permission and revoked key. Verify each refusal. Remove the test add-in, revoke the test key and retire the sandbox.
 
-- `ScaleCADCheck.py` — Fusion entry (all `adsk` imports live here)
-- `step_export.py` — the ExportManager shim (thin; covered by the in-tool smoke)
-- `scalecad_client.py` — pure stdlib API client (direct + resumable flows,
-  plain-words error mapping, friction log)
-- `view_model.py` — pure response → palette model
-- `palette.html` — the task-pane UI (settings + results)
-- `tests/` — contract tests against a live local stub of the API (CI)
-
-CI: `python -m pytest integrations/fusion360/tests/` (Backend Tests job).
+Record the exact OS and host build, expected and observed behavior, digest and reviewer. Before any distribution, require independent installation tests on the intended host builds, review of the [HTML event bridge](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Palette_incomingFromHTML.htm), approval of deployment destinations and data handling, and verified package signing. No such approval is bundled here.

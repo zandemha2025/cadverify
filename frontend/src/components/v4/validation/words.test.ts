@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import type { Comparison, FactorEntry, Stats, Summary } from "./api.ts";
-import { MIN_PARTS, MIN_PER_METHOD, absPct, factorWord, actualLine, changeWord, contextLine, effectWord, hoursWord, partLines, pctWord, rangeWord, summaryLine, whyNot } from "./words.ts";
-
-const backend = (p: string) => readFileSync(new URL(`../../../../../backend/${p}`, import.meta.url), "utf8");
-
-test("thresholds match the backend", () => {
-  assert.equal(Number(/^MIN_REAL_RECORDS = (\d+)$/m.exec(backend("src/services/groundtruth_service.py"))?.[1]), MIN_PARTS);
-  assert.equal(Number(/^MIN_RESIDUALS = (\d+)$/m.exec(backend("src/costing/groundtruth.py"))?.[1]), MIN_PER_METHOD);
-});
+import { absPct, factorWord, actualLine, changeWord, contextLine, effectWord, hoursWord, partLines, pctWord, rangeWord, summaryLine, whyNot } from "./words.ts";
 
 test("the part page line reads like the brief", () => {
   assert.equal(actualLine("hours", { actual: 4.1, estimate: 4.4, low: 2.2, high: 6.6, error_pct: 7.32, inside: true }), "Your actual: 4.1 h, ScaleCAD 4.4 h (+7%)");
@@ -37,11 +29,11 @@ const summary = (parts: number, extra: Partial<Summary> = {}): Summary => ({
   hours: stats(parts, parts), cost: stats(0, 0), per_process: [], ...extra,
 });
 
-test("too few parts is said plainly; eight or more is a fair picture", () => {
-  assert.equal(summaryLine(summary(3)), "3 parts with actuals: not enough to say how accurate ScaleCAD is for you; 8 or more give a fair picture.");
-  assert.equal(summaryLine(summary(1)), "1 part with actuals: not enough to say how accurate ScaleCAD is for you; 8 or more give a fair picture.");
-  assert.equal(summaryLine(summary(9)), "Checked against your real numbers on 9 parts: machine hours within 14% (median).");
-  assert.equal(summaryLine(summary(0, { actuals: 0, test: 4 })), "Only test rows so far. Real actuals are compared here.");
+test("descriptive comparisons require enough parts and never claim independent validation", () => {
+  assert.equal(summaryLine(summary(3)), "3 parts with actuals. Comparisons start at 8 parts.");
+  assert.equal(summaryLine(summary(1)), "1 part with actuals. Comparisons start at 8 parts.");
+  assert.equal(summaryLine(summary(9)), "Median absolute error on 9 parts — machine hours 14%. These comparisons use the latest estimates.");
+  assert.equal(summaryLine(summary(0, { actuals: 0, test: 4 })), "All matching rows are excluded from the summary.");
   assert.equal(summaryLine(summary(0, { actuals: 0 })), "No actuals matched to your parts yet.");
 });
 
@@ -95,7 +87,15 @@ test("what you paid suppliers is said apart, and never calibrates (op-18)", asyn
   const s = { parts: 0, actuals: 0, compared: 0, not_compared: 0, test: 0, min_parts: 8, min_per_method: 3, enough: false, hours: none, cost: none, per_process: [],
     bought: { population: "What you paid suppliers against ScaleCAD's outside price at the same quantity", actuals: 38, compared: 38, not_compared: 0, parts: 25, enough: true, cost: stats } } as never;
   assert.match(summaryLine(s), /No job you made in-house is logged yet/);
-  assert.equal(boughtLine(s), "38 supplier invoices against ScaleCAD’s outside price at the same quantity: within 31% (median) on 25 parts. They never calibrate your machines.");
+  assert.equal(boughtLine(s), "38 supplier invoices. 38 matched the latest outside estimate at the same quantity. Median absolute error was 31% across 25 parts. Supplier records stay outside machine calibration.");
   const lead = calibrationLead({ parts: 0, min_parts: 8, min_per_method: 3, enough: false, processes: [], bought_excluded: 38 }, false);
-  assert.match(lead, /your 38 supplier invoices are compared with ScaleCAD’s outside price and never change your machines’ estimates/);
+  assert.match(lead, /38 supplier records stay outside machine calibration/);
+});
+
+test("a supplier quote cannot be described as an invoice, a payment or a model validation", async () => {
+  const { boughtLine } = await import("./words.ts");
+  const sample = summary(0, { quoted: { population: "Quotes", actuals: 7, compared: 4, not_compared: 3, parts: 2, enough: false, cost: stats(4, 2) } });
+  const words = boughtLine(sample) ?? "";
+  assert.match(words, /7 supplier quotes/);
+  assert.doesNotMatch(words, /invoice|paid|fair picture|validated/i);
 });

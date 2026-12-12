@@ -34,7 +34,8 @@ import { OrientPanel } from "../orient/panel";
 import { matOf, orientationParam, recordOf } from "../orient/orient";
 import type { Lens } from "./ctx";
 import { R } from "../routes";
-import { Empty, Failed, Loading } from "../ui";
+import { PartUses, PriceAccess } from "../decisions/part-uses";
+import { Failed, Loading } from "../ui";
 import { isQuotaErrorMessage } from "@/lib/api-recovery";
 import "./part.css";
 
@@ -162,9 +163,13 @@ export function PartPage({ partKey }: { partKey: string }) {
 
   // A re-check that stopped before any answer (out of checks) leaves the saved answers in place.
   const stoppedEarly = !!session && session.status === "failed" && !session.validation && session.failure?.kind === "quota" && !!saved;
+  // An explicit record from a stored recheck takes precedence over the
+  // original upload once its own price and access decision can be loaded.
+  const selectedRecord = sessionDone && recordId != null && saved?.latest?.id === recordId;
+  const activeCheck = stoppedEarly || selectedRecord ? null : session;
   const data = React.useMemo(
-    () => (session && !stoppedEarly ? liveData(session, saved) : saved ? savedData(partKey, saved) : null),
-    [session, saved, partKey, stoppedEarly],
+    () => (activeCheck ? liveData(activeCheck, saved) : saved ? savedData(partKey, saved) : null),
+    [activeCheck, saved, partKey],
   );
 
   const mesh: MeshSource = React.useMemo(() => {
@@ -190,14 +195,15 @@ export function PartPage({ partKey }: { partKey: string }) {
 
   const file = session?.file ?? dropped;
   // A re-check keeps the orientation of the check on screen unless it asks for another.
-  const shownOrientation = session ? session.orientation : orientationParam(matOf(recordOf(data?.validation) ?? recordOf(data?.cost)));
+  const shownOrientation = activeCheck ? activeCheck.orientation : orientationParam(matOf(recordOf(data?.validation) ?? recordOf(data?.cost)));
   const storedRunning = stored?.s === "running";
   // Show one record and keep it in the URL (?record=), so a reload shows it too.
-  const showRecord = React.useCallback((id: string) => {
+  const showRecord = React.useCallback((id: string | null) => {
     setRecordId(id);
     try {
       const u = new URL(window.location.href);
-      u.searchParams.set("record", id);
+      if (id) u.searchParams.set("record", id);
+      else u.searchParams.delete("record");
       window.history.replaceState(window.history.state, "", `${u.pathname}${u.search}${u.hash}`);
     } catch {
       /* the page still shows it */
@@ -205,14 +211,23 @@ export function PartPage({ partKey }: { partKey: string }) {
   }, []);
   const recheck = React.useCallback(
     (opts?: { materialClass?: string; orientation?: string | null; qty?: number }) => {
-      const materialClass = opts?.materialClass ?? session?.materialClass ?? data?.cost?.material_class ?? "polymer";
+      const materialClass = opts?.materialClass ?? activeCheck?.materialClass ?? data?.cost?.material_class ?? "polymer";
       // A quantity typed in Other quantity is priced by the model from the kept file (no check used),
       // then shown: the page, the problem costs and the fix savings all move to it.
-      const qty = opts?.qty != null ? withQuantity(data?.cost?.quantities ?? [], opts.qty) : null;
+      const requested = opts?.qty;
+      const qty = requested != null ? withQuantity(data?.cost?.quantities ?? [], requested) : null;
+      const openPrice = () => {
+        if (requested == null) return;
+        setLens("cost");
+        setAskedQty(requested);
+      };
       if (file && !(qty && kept === true)) {
         setQuotaClosed(false);
+        if (recordId) showRecord(null);
+        openPrice();
         startCheck(file, {
           materialClass,
+          quantity: opts?.qty,
           sample: session?.sample,
           orientation: opts?.orientation !== undefined ? opts.orientation : shownOrientation,
         });
@@ -221,7 +236,7 @@ export function PartPage({ partKey }: { partKey: string }) {
       // No file in this browser: price it again from the kept file. The decision is saved like an
       // upload's, so reloading the part shows it.
       if (kept !== true || storedRunning) return;
-      const what = qty ? `at ${qtyWord(opts!.qty!)}` : materialClass !== (data?.cost?.material_class ?? "polymer") ? `in ${MATERIAL_WORD[materialClass] ?? materialClass}` : "with your machines and conditions";
+      const what = requested != null ? `at ${qtyWord(requested)}` : materialClass !== (data?.cost?.material_class ?? "polymer") ? `in ${MATERIAL_WORD[materialClass] ?? materialClass}` : "with your machines and conditions";
       // What the page shows now, to say what the re-check changed against it.
       const before = data?.cost ?? null;
       // The records the page knew when pressed: one that appears later was saved meanwhile.
@@ -241,7 +256,7 @@ export function PartPage({ partKey }: { partKey: string }) {
           // The page moves to the new record (reloaded below) and says what moved.
           const answered = r.cost.saved?.id ?? null;
           setStored({ s: "done", text: recheckSummary(before, r.cost, pageQty, answered, answered != null && knownIds.has(answered)) });
-          if (qty) setAskedQty(opts!.qty!);
+          openPrice();
           // Show the record the re-check answered with, also when it matches an older one (not the newest).
           if (answered) showRecord(answered);
           setReload((n) => n + 1);
@@ -261,7 +276,7 @@ export function PartPage({ partKey }: { partKey: string }) {
           setStored({ s: "error", msg, detail: err?.detail ?? null, limit: !!err?.limit });
         });
     },
-    [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, session?.materialClass, session?.sample, data?.cost, askedQty, shownOrientation],
+    [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, recordId, activeCheck?.materialClass, session?.sample, data?.cost, askedQty, shownOrientation],
   );
 
   if (!lens) return null;
@@ -291,26 +306,7 @@ export function PartPage({ partKey }: { partKey: string }) {
     );
   }
   if (!session && saved && !saved.latest && !saved.validation && !saved.decisions.length) {
-    return (
-      <main className="world pv" aria-label="Part">
-        <div className="pagehead wide">
-          <Link href={R.parts} style={{ fontSize: 12.5, textDecoration: "none" }}>
-            ‹ Parts
-          </Link>
-          <h1 className="ptitle">Part not found</h1>
-          <p className="pmeta">
-            <span className="mono">{partKey.slice(0, 16)}</span>
-          </p>
-        </div>
-        <div className="content full">
-          <div className="panel">
-            <Empty title="Nothing saved for this part" actions={<Link className="btn ink sm" href={R.check}>Check a part</Link>}>
-              No check or record in your organization has this fingerprint. If you checked it in another organization, switch to it from the account menu.
-            </Empty>
-          </div>
-        </div>
-      </main>
-    );
+    return <PartUses hash={partKey} />;
   }
   const running = session?.status === "running";
   const quotaMessage = !session || quotaClosed ? null : session.failure?.kind === "quota" ? session.failure.message : isQuotaErrorMessage(session.result?.costError ?? null) ? session.result!.costError! : null;
@@ -365,11 +361,11 @@ export function PartPage({ partKey }: { partKey: string }) {
       ) : null}
     </>
   );
-  return (
+  const result = (
     <PartView
       key={partKey}
       data={data}
-      session={stoppedEarly ? null : session}
+      session={activeCheck}
       mesh={mesh}
       initialLens={lens}
       initialQty={askedQty}
@@ -384,4 +380,8 @@ export function PartPage({ partKey }: { partKey: string }) {
       file={file}
     />
   );
+  if (data.decisionId && !running && !activeCheck?.panel && !activeCheck?.sample) {
+    return <PriceAccess hash={partKey} record={data.decisionId}>{result}</PriceAccess>;
+  }
+  return result;
 }

@@ -544,7 +544,11 @@ async def oidc_callback(request: Request):
 
     dashboard_url = dashboard_origin()
     resp = RedirectResponse(url=f"{dashboard_url}/dashboard", status_code=303)
-    set_session_cookie(resp, login.user_id, session_version=login.session_version)
+    methods = claims.get("amr")
+    if isinstance(methods, list) and "mfa" in methods:
+        set_session_cookie(resp, login.user_id, session_version=login.session_version, proof="oidc_mfa")
+    else:
+        set_session_cookie(resp, login.user_id, session_version=login.session_version)
     return resp
 
 

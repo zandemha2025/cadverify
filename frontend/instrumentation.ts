@@ -15,6 +15,7 @@
  * NEXT_PUBLIC_SENTRY_DSN is unset — dev/test/local builds are unaffected.
  */
 import { directUploadConnectOrigin } from "./src/lib/direct-upload-csp";
+import { allowDestinations } from "./src/lib/processors";
 
 const DEV_RELEASES = new Set(["", "dev", "development", "local", "test", "ci"]);
 
@@ -108,7 +109,7 @@ function assertProductionRuntimeConfig() {
 
 export async function register() {
   assertProductionRuntimeConfig();
-  if (process.env.NEXT_RUNTIME === "nodejs") {
+  if (process.env.NEXT_RUNTIME === "nodejs" && allowDestinations(process.env)) {
     await import("./sentry.server.config");
   }
 }

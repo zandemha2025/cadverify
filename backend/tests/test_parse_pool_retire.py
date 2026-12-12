@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import time
 from concurrent.futures.process import BrokenProcessPool
+from types import SimpleNamespace
 
 import pytest
 import trimesh
@@ -247,6 +248,25 @@ async def _await_in_own_process(fn, seconds: float, cpu_cap: float, deadline_s: 
         parse_pool._hard_kill(ex)
         ex.shutdown(wait=False, cancel_futures=True)
         parse_pool._drop_report(report)
+
+
+@pytest.mark.asyncio
+async def test_missing_mac_cpu_counter_stops_startup_and_direct_submissions(monkeypatch):
+    monkeypatch.delenv("PARSE_PROCESS_POOL_DISABLED", raising=False)
+    monkeypatch.setattr(parse_pool, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(parse_pool, "_cpu_seconds", lambda pid: None)
+    with pytest.raises(RuntimeError, match="psutil"):
+        parse_pool.startup()
+    with pytest.raises(RuntimeError, match="psutil"):
+        async with parse_pool.pool_slot(warm=False):
+            pytest.fail("An unmetered CAD worker received a slot")
+
+
+@pytest.mark.asyncio
+async def test_worker_cpu_cap_without_psutil(monkeypatch):
+    monkeypatch.setattr(parse_pool, "psutil", None, raising=False)
+    with pytest.raises(parse_pool._RungTimeout):
+        await _await_in_own_process(_burn, 1.0, cpu_cap=0.5, deadline_s=60)
 
 
 @pytest.mark.asyncio

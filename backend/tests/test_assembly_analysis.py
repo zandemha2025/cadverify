@@ -275,8 +275,23 @@ def test_as1_interference_fasteners_vs_brackets_plate(as1_model):
     assert ("bolt", "nut") in dp
     assert ("bolt", "l-bracket") in dp
     assert ("bolt", "plate") in dp
-    # Brackets seat on the plate.
-    assert ("l-bracket", "plate") in dp
+    # AS1 seats have coplanar faces. Vertex classification used to turn four
+    # of these flush joints into false penetrations on the portable ray path.
+    from collections import Counter
+
+    assert intf["candidate_pairs"] == intf["pairs_checked"] == 44
+    assert intf["pairs_unresolved"] == 0
+    assert not intf["deadline_reached"] and not intf["pairs_capped"]
+    contacts = [p for p in pairs if p["type"] == "contact"]
+    assert Counter(tuple(sorted((p["part_a"]["name"], p["part_b"]["name"]))) for p in contacts) == {
+        ("l-bracket", "plate"): 2,
+        ("l-bracket", "nut"): 2,
+        ("nut", "plate"): 6,
+    }
+    assert all(p["min_gap_mm"] < 1e-6 and p["overlap_volume_mm3"] == 0 for p in contacts)
+    overlaps = [p for p in pairs if p["type"] == "interpenetration"]
+    assert len(overlaps) == 22
+    assert all(p["overlap_volume_mm3"] > 0 for p in overlaps)
 
     # Honest labelling: a signal, not a fault verdict.
     for p in pairs:
@@ -286,8 +301,7 @@ def test_as1_interference_fasteners_vs_brackets_plate(as1_model):
     # Non-touching parts are NOT flagged: candidate pairs (bbox overlap) strictly
     # exceed the reported pairs (some bbox-overlaps geometrically clear), and the
     # far-apart designs never pair. Two nuts on opposite L-brackets don't touch.
-    assert intf["candidate_pairs"] >= len(pairs)
-    assert intf["pairs_checked"] <= intf["candidate_pairs"]
+    assert intf["candidate_pairs"] > len(pairs)
     # plate<->rod never contact in AS1 (rod is held off the plate by the brackets).
     assert ("plate", "rod") not in dp
 

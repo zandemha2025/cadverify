@@ -168,9 +168,22 @@ def what_if_of(result_json: Any) -> Optional[dict]:
     return w if isinstance(w, dict) else None
 
 
+CALIBRATION_HOLD = "unverified_calibration"
+
+
+def is_quarantined(decision: CostDecision) -> bool:
+    return getattr(decision, "stale_reason", None) == CALIBRATION_HOLD
+
+
+def require_usable_price(decision: CostDecision) -> None:
+    if is_quarantined(decision):
+        raise HTTPException(409, "This historical price is quarantined. Recheck the part before using its price.")
+
+
 def current_price_clause():
-    """SQL: the record isn't a what-if (no ``what_if`` key in its result; PG and SQLite alike)."""
-    return CostDecision.result_json["what_if"].is_(None)
+    """A quarantined estimate and a what-if are historical records only."""
+    return (CostDecision.result_json["what_if"].is_(None)
+            & CostDecision.stale_reason.is_distinct_from(CALIBRATION_HOLD))
 
 
 def is_current_price(result_json: Any) -> bool:
@@ -183,7 +196,8 @@ async def adopt_what_if(session: AsyncSession, user: AuthedUser, ulid: str) -> C
     NEW record (saved records stay as they were): the same engine result, without the
     what-if marker, saying which what-if it adopted and when that was priced. 409 when
     the record isn't a what-if."""
-    d = await get_owned(session, ulid, user.user_id)
+    d = await get_owned(session, ulid, user.user_id, lock=True)
+    require_usable_price(d)
     w = what_if_of(d.result_json)
     if w is None:
         raise HTTPException(status_code=409, detail={
@@ -637,7 +651,7 @@ def governance_fields(d: CostDecision) -> dict:
 
 
 async def get_owned(
-    session: AsyncSession, ulid: str, user_id: int
+    session: AsyncSession, ulid: str, user_id: int, *, lock: bool = False
 ) -> CostDecision:
     """Fetch a cost decision by ulid, scoped to the caller's org, or 404.
 
@@ -649,6 +663,8 @@ async def get_owned(
         CostDecision.ulid == ulid,
         CostDecision.org_id == caller_org_subquery(user_id),
     )
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     row = (await session.execute(stmt)).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Cost decision not found")
@@ -672,7 +688,8 @@ async def approve_owned(
     note: Optional[str] = None,
 ) -> CostDecision:
     """Approve/sign off a saved decision in the caller's org."""
-    d = await get_owned(session, ulid, user_id)
+    d = await get_owned(session, ulid, user_id, lock=True)
+    require_usable_price(d)
     d.approval_status = APPROVAL_APPROVED
     d.approved_by_user_id = user_id
     d.approved_at = datetime.now(timezone.utc)
@@ -689,6 +706,8 @@ async def reopen_owned(
 ) -> CostDecision:
     """Remove approval from a saved decision without deleting the artifact."""
     d = await get_owned(session, ulid, user_id)
+    if d.share_short_id and d.is_public:
+        share_links.close_link(d)
     d.approval_status = APPROVAL_UNREVIEWED
     d.approved_by_user_id = None
     d.approved_at = None
@@ -714,7 +733,9 @@ def _disposition_estimate(
     """
     if not isinstance(result_json, dict):
         return None
-    estimates = [e for e in result_json.get("estimates", []) if isinstance(e, dict)]
+    from src.costing.route_scope import complete
+
+    estimates = [e for e in result_json.get("estimates", []) if isinstance(e, dict) and complete(e)]
     quantities = [e["quantity"] for e in estimates if type(e.get("quantity")) is int and e["quantity"] > 0]
     if quantity is None:
         quantity = min(quantities, default=None)
@@ -835,7 +856,9 @@ async def set_disposition_owned(
             detail="Disposition note must be 1000 characters or fewer",
         )
 
-    d = await get_owned(session, ulid, user_id)
+    d = await get_owned(session, ulid, user_id, lock=True)
+    if disposition is not None:
+        require_usable_price(d)
     clean_note = _clean_note(note) if disposition is not None else None
     previous = getattr(d, "user_disposition", None)
     previous_note = getattr(d, "disposition_note", None)
@@ -888,6 +911,8 @@ async def set_disposition_owned(
     d.disposition_updated_by_user_id = user_id
 
     if approval_reopened:
+        if d.share_short_id and d.is_public:
+            share_links.close_link(d)
         d.approval_status = APPROVAL_UNREVIEWED
         d.approved_by_user_id = None
         d.approved_at = None
@@ -1047,7 +1072,11 @@ def build_estimates_csv(
     """
     buf = io.StringIO()
     writer = csv.writer(buf)
+    from src.costing.route_scope import omissions
+
     gov_columns = _OUTBOUND_GOVERNANCE_COLUMNS if outbound else _GOVERNANCE_COLUMNS
+    coverage = not outbound and any("route_complete" in e or omissions(e) for e in result_json.get("estimates") or [])
+    scope_columns = ["route_complete", "missing_operations", "operation_scope"] if coverage else []
     writer.writerow(
         [
             "process",
@@ -1063,6 +1092,7 @@ def build_estimates_csv(
             "confidence_validated",
             "dfm_ready",
             *gov_columns,
+            *scope_columns,
             "line_items",
         ]
     )
@@ -1075,6 +1105,13 @@ def build_estimates_csv(
         return governance.get(key, "")
 
     for e in result_json.get("estimates", []) or []:
+        missing = omissions(e)
+        fields = [False if missing else e.get("route_complete", ""), ", ".join(missing),
+                  json.dumps(e.get("operation_scope") or {}, sort_keys=True)] if coverage else []
+        if missing:
+            if outbound:
+                continue
+            e = {k: e[k] for k in ("process", "material", "quantity", "dfm_ready") if k in e}
         ci = e.get("confidence") or {}
         # ce-01: to the cent, with the rounding line that makes them add up to
         # unit_cost_usd (src.costing.footing, the screen's and the PDF's rule).
@@ -1098,6 +1135,7 @@ def build_estimates_csv(
                     ci.get("validated", False),
                     e.get("dfm_ready", ""),
                     *(gov(key) for key in gov_columns),
+                    *fields,
                     li_str,
                 ]
             ]
@@ -1204,9 +1242,11 @@ def build_cost_inputs_csv(
     ]
     buf = io.StringIO()
     writer = csv.writer(buf)
+    from src.costing.route_scope import complete
+
     writer.writerow(COST_INPUT_COLUMNS)
     for e in rj.get("estimates") or []:
-        if not isinstance(e, dict):
+        if not isinstance(e, dict) or not complete(e):
             continue
         drivers = {d.get("name"): d for d in e.get("drivers") or [] if isinstance(d, dict)}
         ci = e.get("confidence") or {}
@@ -1285,6 +1325,7 @@ async def create_share(
     from src.services.audit_service import emit_event
 
     d = await _owned_for_share(ulid, user_id, session)
+    await share_links.check_public_scope(session, d, creating=True)
     active = share_links.status(d) == "active"
     if active and options is None:
         return _share_link(d)
@@ -1300,7 +1341,8 @@ async def create_share(
     if "quantity" in opts.model_fields_set and opts.quantity is None:
         snapshot.update(quantity=None, yearly_volume=None)
     share_links.open_link(d, user_id, opts.expires_in_days, short_id, ends_at=opts.ends_at(),
-                          shows={**opts.shown(), "request_v1": snapshot})
+                          shows={**opts.shown(), "request_v1": snapshot,
+                                 "review_v1": supplier_links.review_stamp(d)})
     await emit_event(
         session,
         actor_id=user_id,

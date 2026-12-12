@@ -42,6 +42,7 @@ from src.auth.redis_util import register_redis_client, require_redis_url
 from src.auth.require_api_key import AuthedUser, require_api_key
 from src.db.engine import get_session_factory
 from src.db.models import User
+from src.services.tenant_processors import account_allowed, destination_allowed
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -87,6 +88,8 @@ def _problem(status: int, code: str, message: str) -> HTTPException:
 
 
 def sms_configured() -> bool:
+    if not destination_allowed("sms"):
+        return False
     return all(os.getenv(name, "").strip() for name in
                ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_VERIFY_SERVICE_SID"))
 
@@ -189,6 +192,8 @@ async def _release(keys: list[str]) -> None:
 
 
 async def _twilio(path: str, data: dict[str, str]) -> dict:
+    if not destination_allowed("sms"):
+        raise _problem(503, "sms_unavailable", "Phone verification isn't available right now.")
     service = os.environ["TWILIO_VERIFY_SERVICE_SID"].strip()
     auth = (os.environ["TWILIO_ACCOUNT_SID"].strip(), os.environ["TWILIO_AUTH_TOKEN"].strip())
     async with httpx.AsyncClient(base_url=_verify_base(), timeout=_TIMEOUT, auth=auth) as client:
@@ -252,11 +257,21 @@ async def phone_on_file(user: AuthedUser = Depends(require_api_key)) -> dict:
     return {"phone": (normalize_phone(typed) or typed) if typed else None, "verified": False}
 
 
+async def _require_sms(user: AuthedUser) -> None:
+    if sms_configured():
+        try:
+            async with get_session_factory()() as db:
+                if await account_allowed(db, user.user_id):
+                    return
+        except SQLAlchemyError as exc:
+            raise _problem(503, "sms_unavailable", "Phone verification isn't available right now.") from exc
+    raise _problem(503, "sms_unavailable", "Phone verification isn't available right now.")
+
+
 @router.post("/start")
 async def phone_start(body: PhoneStartIn, request: Request, user: AuthedUser = Depends(require_api_key)) -> dict:
     _session_user(user)
-    if not sms_configured():
-        raise _problem(503, "sms_unavailable", "Phone verification isn't available right now.")
+    await _require_sms(user)
     phone = normalize_phone(body.phone)
     if phone is None:
         raise _problem(400, "invalid_phone", "Enter a mobile number with its country code, like +1 555 123 4567.")
@@ -287,8 +302,7 @@ async def phone_start(body: PhoneStartIn, request: Request, user: AuthedUser = D
 @router.post("/check")
 async def phone_check(body: PhoneCheckIn, user: AuthedUser = Depends(require_api_key)) -> dict:
     _session_user(user)
-    if not sms_configured():
-        raise _problem(503, "sms_unavailable", "Phone verification isn't available right now.")
+    await _require_sms(user)
     phone = normalize_phone(body.phone)
     code = body.code.strip()
     if phone is None or not _CODE.match(code):

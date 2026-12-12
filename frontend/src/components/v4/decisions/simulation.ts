@@ -1,0 +1,588 @@
+import { exactMoney, titleCase } from "./domain.ts";
+
+export type Sector = "spares" | "tooling";
+export const sectors: Record<Sector, string> = { spares: "Spare parts", tooling: "Footwear tooling" };
+export type Metric = {
+  label: string;
+  value: string | null;
+  unit: string;
+  source: string;
+  scope: string;
+  denominator: string | null;
+  reason: string | null;
+};
+type Scheduled = {
+  available?: number;
+  batches?: { start: number; end: number; units: number }[];
+  id: string;
+  start: number;
+  end: number;
+  resources: string[];
+  setup_min?: number;
+};
+type Unscheduled = { id: string; reason: string; alternative_minute?: number | null };
+type Comparison = {
+  job_id: string;
+  selected: string | null;
+  changed: { id: string; was: number | null; now: number | null }[];
+  routes: {
+    id: string | null;
+    count: number;
+    available: number | null;
+    reason: string | null;
+    displaced: string[];
+    conflicts: number;
+  }[];
+};
+export type CalendarResult = {
+  comparison?: Comparison;
+  conflict_keys?: string[];
+  reservation_conflicts?: {
+    reservation: number;
+    resource: string;
+    start: number;
+    end: number;
+    reason: string;
+    blocked_start: number;
+    blocked_end: number;
+    alternative_start: number | null;
+  }[];
+  assignments: Scheduled[];
+  unbooked: Unscheduled[];
+  zone?: string;
+};
+type Exposure = {
+  denominator: number | null;
+  unknown_rows: number;
+  unknown_amounts?: number;
+  unattributed?: number;
+  shares: Record<string, number>;
+  top: number | null;
+  hhi: number | null;
+};
+export type Exception = {
+  id: string;
+  owner: string;
+  version: number;
+  state: string;
+  apply_to: number;
+  due_day: number;
+  reason: string;
+  action: string;
+  escalation: string;
+  category?: string;
+  evidence?: string | null;
+};
+type MoneyLine = { id: string; amount_cents: number | null; reason: string | null };
+type PortfolioResult = CalendarResult & {
+  finance?: {
+    currency: string | null;
+    cash_currency: string | null;
+    addressable_cents: number | null;
+    opportunity_cents: number | null;
+    order_count: number;
+    suppliers: (MoneyLine & { site: string; reference: string | null; currency: string | null })[];
+    orders: (MoneyLine & { candidate: string | null; job: string | null })[];
+  };
+  ledger_hold?: string;
+  matched_postings?: boolean;
+  order_ledger?: {
+    order: string;
+    reference: string;
+    currency: string;
+    period: string;
+    terms: string;
+    reason: string | null;
+    units: number;
+    returned: number;
+    accepted: number;
+    invoice_cents: number;
+    credit_cents: number;
+    actual_cents: number;
+    posted_cents: number | null;
+    variance_cents: number | null;
+    shared_cents: number;
+    difference_cents: number | null;
+  }[];
+  capital_options?: {
+    id: string;
+    kind: string | null;
+    selected: boolean;
+    qualified_in_scenario: boolean;
+    orders: string[];
+    unassigned_orders: string[];
+    annual_net_cents: number | null;
+    annual_gross_cents: number | null;
+    annual_outlay_cents: number | null;
+    initial_cents: number | null;
+    npv_cents: number | null;
+    payback_status: string;
+    payback_years: number | null;
+    discounted_schedule: { day: number; cents: number }[];
+  }[];
+  unassigned_orders?: string[];
+  supplier_holds?: Record<string, string>;
+  supplier_conflicts?: string[];
+  allocation?: Record<string, number>;
+  eligible_suppliers?: string[];
+  family_members?: string[];
+  unmatched_members?: string[];
+  discovered_families?: unknown;
+  allocated_cents?: Record<string, number>;
+  exposure: Record<string, Record<string, Exposure>>;
+  uncovered?: Record<string, number>;
+  allocations?: { id: string; orders: string[] }[];
+  annual_net_cents?: number | null;
+  initial_cents?: number | null;
+  payback_years?: number | null;
+  payback_status?: string;
+  npv_cents?: number | null;
+  missing_orders?: string[];
+  conflicting_candidates?: string[];
+  recovery_days?: number | null;
+  unknown_demand?: number;
+  differences?: string[];
+  missing_fields?: string[];
+  affected_occurrences?: string[];
+  affected?: string[];
+  bom_conflicts?: string[];
+  reviewable_family?: boolean;
+  net_cents?: number | null;
+  currency?: string;
+  period?: string;
+  accepted?: number;
+  actual_cents?: number | null;
+  residual_cents?: number | null;
+  simulated_benefit_cents?: number | null;
+  realized_cents?: number | null;
+  identified_cents?: number | null;
+  approved_cents?: number | null;
+  committed_cents?: number | null;
+  charge_conflicts?: unknown;
+  stale_exception?: boolean;
+};
+export type SectorResult = {
+  facility_status?: string;
+  material_review?: Record<
+    string,
+    {
+      hold: boolean;
+      required: number | null;
+      covered: number | null;
+      uncovered: string[];
+      adverse: boolean;
+      exemption: { reviewer?: string; reason?: string };
+    }
+  >;
+  report_findings?: { reason: string; uses: number }[];
+  finance?: {
+    currency: string;
+    peak_gap: number;
+    inventory_exposure_cents: number | null;
+    documented_local_cents: number | null;
+    excluded_origin_cents: number | null;
+    total_cents: number | null;
+    origins: { origin?: string; amount: number; reference?: string; reason: string | null }[];
+  };
+  plan?: string;
+  reconciled?: boolean;
+  movement_count?: number;
+  opening?: number;
+  end_balance?: number;
+  open_reservations?: Record<string, number>;
+  downtime_hold?: string;
+  location_conflicts?: string[];
+  scope_eligible?: boolean;
+  process_review?: boolean;
+  reference_matches?: boolean;
+  capacity?: CalendarResult & {
+    required_minutes?: Record<string, number>;
+    combined_window_min?: number;
+    window_conflict?: { job: number; resource: string; end: number } | null;
+  };
+  first_shortage?: { day: number; units: number } | null;
+  break_even_each_cents?: number | null;
+  simulated_delta_cents?: number | null;
+  timeline?: { day: number; balance: number; change: number; gap: number }[];
+  plant_holds?: Record<string, string>;
+  eligible_plants?: string[];
+  uses?: unknown;
+  pairs?: number;
+  cycles?: number;
+  starts?: Record<string, number>;
+  free_min?: number;
+  options?: {
+    action: string;
+    required_min: number;
+    fee_ceiling_cents?: number | null;
+    shift_needed_min?: number;
+    short_min: number;
+    total_cents: number | null;
+    rounded_pair_cents?: number | null;
+    variance_cents?: number | null;
+    calendar?: CalendarResult & { arrival_min: number | null; late: boolean };
+    over_target_cents: number | null;
+    plan: string;
+    cycles_short: number;
+    fee_by_size_cents: Record<string, number> | null;
+  }[];
+};
+export type PlanReport = {
+  worksheets?: Record<
+    string,
+    {
+      file_sha256: string;
+      rows: number;
+      unique: number;
+      matched?: boolean;
+      scope_counts?: Record<string, number>;
+    }
+  >;
+  status: "hold" | "review";
+  summary: string;
+  metrics: Metric[];
+  blockers: { code: string; message: string; owner: string; action: string }[];
+  sector: SectorResult;
+  portfolio: PortfolioResult;
+  assumptions: string[];
+  denied_actions: string[];
+};
+export type Inputs = Record<string, unknown>;
+export type EditField = (path: Path) => void;
+export type Simulation = {
+  posting_trace?: {
+    from_version: number;
+    to_version: number;
+    actor_id: number;
+    changes: {
+      order: string;
+      field: string;
+      before: number | string | null;
+      after: number | string | null;
+    }[];
+  } | null;
+  evidence?: {
+    sources: {
+      source: string;
+      current: boolean;
+      held: boolean;
+      snapshot_hash: string;
+      mapping_version?: string;
+      linked_rows?: number;
+      dependency_rows?: number;
+      deviations?: number;
+      purchasing?: {
+        unit: string;
+        order_lines: number;
+        received: string;
+        outstanding: string;
+        cancelled: string;
+        invoiced_units?: string;
+        pending_receipt_units?: string;
+      }[];
+    }[];
+    receipts: {
+      id: string;
+      source: string;
+      valid_until: string;
+      quantity: number;
+      unit: string;
+      site: string;
+      process: string;
+      revision: string;
+      scope_sha256: string;
+    }[];
+  };
+  sector: Sector;
+  inputs: Inputs;
+  report: PlanReport;
+  synthetic: true;
+  usage_id: string | null;
+  usage_version: number | null;
+  input_sha256: string;
+  result_sha256: string;
+};
+export type Saved = Simulation & {
+  title: string;
+  id: string;
+  version: number;
+  latest_version: number;
+  created_at: string;
+  updated_at: string;
+  stale: boolean;
+  held_sources: string[];
+  reprice: boolean;
+  recheck_portfolio?: boolean;
+  recheck_footwear?: boolean;
+  integrity: boolean;
+  review_sha256: string;
+  review_state: "unassigned" | "pending" | "reviewed" | "rejected" | "lapsed" | "stale";
+  can_review: boolean;
+  status: PlanReport["status"];
+  summary: string;
+  reviews: {
+    role: string;
+    reviewer: number;
+    decision: string;
+    current: boolean;
+    reason: string;
+    expires_at: string;
+    recorded_at: string;
+  }[];
+  pending_reviews: string[];
+};
+export type Summary = Omit<
+  Saved,
+  "inputs" | "report" | "reviews" | "pending_reviews" | "review_sha256" | "review_state" | "can_review"
+> & {
+  exception?: Exception;
+  opened_at?: string;
+  resolution_seconds?: number | null;
+  observed_revisions?: number;
+  observed_corrections?: number;
+  overdue?: boolean;
+};
+export type Path = (string | number)[];
+export type Change = [Path, string | number | boolean | null];
+
+export function readPath(root: unknown, path: Path): unknown {
+  let node: unknown = root;
+  for (const key of path) {
+    if (!node || typeof node !== "object" || !Object.hasOwn(node, key)) return undefined;
+    node = (node as Record<string, unknown>)[key];
+  }
+  return node;
+}
+export function rowsAt(root: unknown, path: Path): Inputs[] {
+  const list = readPath(root, path);
+  return Array.isArray(list) ? list.filter((x) => !!x && typeof x === "object") : [];
+}
+
+/** Match the values shown to the calculation by identifier. Only the server determines status. */
+export function inspectionComparisons(inputs: Inputs, sector: unknown) {
+  const checks = (source: string) =>
+    new Map(rowsAt(inputs, ["spares", source, "checks"]).map((row) => [row.id, row]));
+  const baseline = checks("baseline");
+  const evidence = checks("evidence");
+  return rowsAt(sector, ["inspection_results"]).map((result) => {
+    const ambiguous = result.status === "conflicting records";
+    const requirement = ambiguous ? undefined : baseline.get(result.id);
+    const observation = ambiguous ? undefined : evidence.get(result.id);
+    return {
+      id: String(result.id),
+      status: String(result.status),
+      required: requirement ? requirement.low + " to " + requirement.high + " " + requirement.unit : null,
+      observed: observation?.value != null ? observation.value + " " + observation.unit : null,
+      method: requirement?.method,
+      observedMethod: observation?.method,
+      specification: requirement?.specification,
+      observedSpecification: observation?.specification,
+      reference: observation?.reference,
+      reviewer: observation?.reviewer,
+      day: observation?.review_day,
+    };
+  });
+}
+
+/** Only update declared fields of this scenario. Preserve every advanced input. */
+export function applyEdits<T extends Inputs>(root: T, edits: Change[]): T {
+  const result = structuredClone(root);
+  for (const [path, value] of edits) {
+    const parent = readPath(result, path.slice(0, -1));
+    const key = path.at(-1);
+    if (!parent || typeof parent !== "object" || key == null || !Object.hasOwn(parent, key)) {
+      throw new Error("The example changed. Reload it before editing this field.");
+    }
+    (parent as Record<string, unknown>)[key] = value;
+  }
+  return result;
+}
+export function minor(text: string) {
+  if (text === "") return null;
+  if (!/^\d{1,11}(\.\d{1,2})?$/.test(text))
+    throw new Error("Use a nonnegative amount with up to two decimal places.");
+  const [whole, part = ""] = text.split(".");
+  return Number(whole + part.padEnd(2, "0"));
+}
+export function fromMinor(value: unknown) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) return "";
+  const digits = Math.abs(value).toString().padStart(3, "0");
+  return (value < 0 ? "-" : "") + digits.slice(0, -2) + "." + digits.slice(-2);
+}
+export function moneyOutput(value: unknown, currency = "USD") {
+  return exactMoney(fromMinor(value), currency);
+}
+export function metricText(metric: Metric) {
+  if (metric.value == null) return "—";
+  if (metric.unit === "day") return "Day " + metric.value;
+  if (metric.value === "1" && metric.unit === "pieces") return "1 piece";
+  const money = metric.unit.match(/^([A-Z]{3})( per .+)?$/);
+  if (money && money[1] !== "HHI") return exactMoney(metric.value, money[1]) + (money[2] ?? "");
+  return metric.value + " " + metric.unit;
+}
+export function shiftCalendar(value: number) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return (
+    "Day " +
+    (Math.floor(value / 1440) + 1) +
+    " · " +
+    pad(Math.floor((value % 1440) / 60)) +
+    ":" +
+    pad(value % 60)
+  );
+}
+export function describeImpact(before: CalendarResult, after: CalendarResult) {
+  const changes: string[] = [];
+  for (const row of before.assignments) {
+    const next = after.assignments.find((t) => t.id === row.id);
+    if (next && row.end !== next.end)
+      changes.push(
+        row.id +
+          " finishes " +
+          Math.abs(next.end - row.end) +
+          " min " +
+          (next.end > row.end ? "later." : "earlier."),
+      );
+    if (!next) {
+      const issue = after.unbooked.find((t) => t.id === row.id);
+      changes.push(
+        issue
+          ? row.id + " no longer fits. " + titleCase(issue.reason) + "."
+          : row.id + " is outside the new plan.",
+      );
+    }
+  }
+  for (const row of before.unbooked) {
+    if (after.assignments.some((t) => t.id === row.id)) changes.push(row.id + " now fits.");
+  }
+  return changes;
+}
+
+export function calendarWeeks(result: CalendarResult, portfolio?: Inputs) {
+  const spans: number[][] = [];
+  const add = (start: unknown, end: unknown) => {
+    if (typeof start === "number" && typeof end === "number" && end > start)
+      spans.push([Math.floor(start / 10080), Math.floor((end - 1) / 10080)]);
+  };
+  for (const row of result.assignments) {
+    if (row.batches?.length) for (const batch of row.batches) add(batch.start, batch.end);
+    else add(row.start, row.end);
+  }
+  for (const rows of Object.values((portfolio?.calendars ?? {}) as Record<string, number[][]>))
+    for (const [a, b] of rows) add(a, b);
+  for (const row of rowsAt(portfolio, ["commitments"])) add(row.start, row.end);
+  const outage = readPath(portfolio, ["trial", "outage"]) as Inputs | undefined;
+  if (outage) add(outage.start, outage.end);
+  const weeks: number[] = [];
+  let next = 0;
+  for (const [lo, hi] of spans.sort((a, b) => a[0] - b[0])) {
+    for (next = Math.max(next, lo); next <= hi; next++) weeks.push(next);
+  }
+  return weeks;
+}
+
+export function nextException(savedVersion = 0) {
+  return { version: savedVersion + 1, apply_to: savedVersion + 1 };
+}
+
+export function applyWindow(draft: Inputs, fields: FormData) {
+  const mode = fields.get("window_mode");
+  if (!mode) return;
+  const resource = String(fields.get("window_resource"));
+  const shifts = readPath(draft, ["portfolio", "calendars", resource]);
+  if (!Array.isArray(shifts)) throw new Error("Choose a resource from the schedule.");
+  const plan = draft.portfolio as Inputs;
+  const reservations = rowsAt(plan, ["commitments"]);
+  if (mode === "release" || mode === "close") {
+    const field = fields.get("window_index");
+    const index = field ? Number(field) : -1;
+    if (mode === "release") {
+      if (reservations[index]?.resource !== resource)
+        throw new Error("Choose a reservation for this resource.");
+      reservations.splice(index, 1);
+      plan.commitments = reservations;
+    } else {
+      if (!shifts[index]) throw new Error("Choose a shift for this resource.");
+      shifts.splice(index, 1);
+    }
+    return;
+  }
+  const start = Number(fields.get("window_start") || NaN);
+  const end = Number(fields.get("window_end") || NaN);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > 100000000)
+    throw new Error("Use whole minutes. The interval must end after it starts.");
+  if (mode === "reserve") plan.commitments = [...reservations, { resource, start, end }];
+  else if (mode === "shift") shifts.push([start, end]);
+  else throw new Error("Choose a calendar change.");
+}
+
+export function postingHistory(inputs: Inputs, changes: NonNullable<Simulation["posting_trace"]>["changes"]) {
+  const current = new Map(
+    rowsAt(inputs, ["portfolio", "ledger", "lines"]).map((row) => [String(row.order), String(row.currency)]),
+  );
+  const prior = new Map(
+    changes.filter((row) => row.field === "currency").map((row) => [row.order, String(row.before)]),
+  );
+  return changes.map((row) => {
+    if (!row.field.endsWith("_cents")) return row;
+    const currency = current.get(row.order) ?? "";
+    return {
+      ...row,
+      field: row.field.slice(0, -6),
+      before: moneyOutput(row.before, prior.get(row.order) ?? currency),
+      after: moneyOutput(row.after, currency),
+    };
+  });
+}
+
+const fieldText = (fields: FormData, name: string) => String(fields.get(name) ?? "").trim();
+export function addStockMovement(draft: Inputs, fields: FormData) {
+  const kind = fieldText(fields, "stock_kind");
+  if (!kind) return;
+  const stock = draft.spares as Inputs;
+  const events = rowsAt(stock, ["movements"]);
+  const id = fieldText(fields, "stock_ref");
+  if (!id || events.some((row) => row.id === id))
+    throw new Error("Choose a movement ID that is not already in use.");
+  const day = Number(fieldText(fields, "stock_day") || NaN);
+  const event: Inputs = { id, day, kind, location: readPath(stock, ["stock", "location"]) };
+  if (kind === "reversal") {
+    const target = events.find((row) => row.id === fieldText(fields, "stock_reverse"));
+    if (!target || target.reverses) throw new Error("Choose an original stock movement to reverse.");
+    event.reverses = target.id;
+    event.quantity = -Number(target.quantity);
+  } else {
+    const units = Number(fieldText(fields, "stock_units"));
+    if (!Number.isInteger(units) || units <= 0) throw new Error("Enter a positive number of pieces.");
+    event.quantity = kind === "receipt" || kind === "return" ? units : -units;
+    const hold = fieldText(fields, "stock_hold");
+    if (kind === "issue" && hold) event.consumes = hold;
+    if (kind === "receipt") {
+      event.ordered_day = Number(fieldText(fields, "stock_ordered"));
+      event.promised_day = Number(fieldText(fields, "stock_promised"));
+    }
+  }
+  stock.movements = [...events, event];
+}
+
+export function editOccurrence(draft: Inputs, fields: FormData) {
+  const action = fieldText(fields, "part_action");
+  if (!action) return;
+  const board = draft.portfolio as Inputs;
+  const rows = rowsAt(board, ["occurrences"]);
+  const id = fieldText(fields, "part_ref");
+  if (action === "remove") {
+    if (!rows.some((row) => row.id === id)) throw new Error("Choose an existing occurrence.");
+    board.occurrences = rows.filter((row) => row.id !== id);
+    return;
+  }
+  const child = fieldText(fields, "part_child");
+  const parent = fieldText(fields, "part_parent");
+  if (!id || rows.some((row) => row.id === id)) throw new Error("Choose a new occurrence ID.");
+  if (
+    !parent ||
+    (!rows.some((row) => row.parent === child) && !rowsAt(board, ["parts"]).some((row) => row.id === child))
+  )
+    throw new Error("Choose an existing component or assembly and enter its parent.");
+  board.occurrences = [...rows, { id, child, parent }];
+}

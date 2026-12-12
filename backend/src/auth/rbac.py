@@ -173,6 +173,16 @@ async def _authorize_org_role(
                 },
             )
 
+    # Another tab may have switched organizations or logged in as a different
+    # colleague. These optional preconditions can only narrow server-side access.
+    if request is not None:
+        expected = request.query_params.getlist("expected_organization")
+        if expected and (not org_id or expected != [org_id]):
+            raise HTTPException(409, "The active organization changed. Reload before continuing.")
+        actor = request.query_params.getlist("expected_actor_id")
+        if actor and actor != [str(user.user_id)]:
+            raise HTTPException(409, "The signed-in account changed. Sign back in to the original account to continue.")
+
     return OrgAuthContext(
         user_id=user.user_id,
         api_key_id=user.api_key_id,

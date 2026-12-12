@@ -43,7 +43,7 @@ export function SetupScreen() {
     const bad = (s: Src) => () => setFailed((f) => new Set([...f, s]));
     const patch = (p: Partial<typeof d>) => setD((cur) => ({ ...cur, ...p }));
     for (const s of which) {
-      if (s === "records") api.records(fresh).then((b) => patch({ records: b.cost_decisions.length }), bad(s));
+      if (s === "records") api.records().then((b) => patch({ records: b.cost_decisions.length }), bad(s));
       if (s === "parts") api.catalogPage(1, fresh).then((b) => patch({ parts: api.catalogTotal(b.facets) }), bad(s));
       if (s === "machines") api.machines(fresh).then((m) => patch({ machines: m }), bad(s));
       if (s === "rates") api.rateSource(fresh).then((r) => patch({ rates: r }), bad(s));
@@ -52,7 +52,7 @@ export function SetupScreen() {
           const f = api.programFacts(p);
           patch({ programs: { programs: f.programs, inProgram: f.inProgram }, posture: p.summary.posture ?? null });
         }, bad(s));
-      if (s === "actuals") api.actualCount(fresh).then((n) => patch({ actuals: n }), bad(s));
+      if (s === "actuals") api.actualCount().then((n) => patch({ actuals: n }), bad(s));
       if (s === "members") api.members(fresh).then((m) => patch({ members: m }), bad(s));
       if (s === "org") api.org(fresh).then((o) => patch({ org: o.name }), bad(s));
     }

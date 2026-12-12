@@ -2,9 +2,36 @@
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import { Pause, Play } from "lucide-react";
 import { SiteShell, SiteCta, useSiteSession } from "./site-shell";
 import { HeroUpload } from "./hero-upload";
 import { SignupEmailForm } from "./signup-email-form";
+
+const processes = ["CNC turning", "CNC 3-axis", "CNC 5-axis", "Wire EDM", "MJF", "SLS", "DMLS", "SLM", "EBM", "FDM", "SLA", "DLP", "Binder jetting", "DED", "WAAM", "Injection molding", "Die casting", "Investment casting", "Sand casting", "Sheet metal", "Forging"];
+
+function ProcessRail() {
+  const [expanded, expand] = useState(false);
+  const names = processes.map(name => <li key={name}>{name}</li>);
+  return (
+    <section aria-label="Processes ScaleCAD checks" className="marquee-wrap">
+      <div className="process-rail" data-expanded={expanded}>
+        <div className="process-label">
+          <span className="display">Checks {processes.length} ways to make a part</span>
+          <button type="button" aria-controls="process-list" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+            {expanded ? <Play size={14} aria-hidden /> : <Pause size={14} aria-hidden />}
+            {expanded ? "Resume" : "Show all"}
+          </button>
+        </div>
+        <div className="marquee-window" id="process-list">
+          <div className="marquee">
+            <ul>{names}</ul>
+            <ul aria-hidden="true">{names}</ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 // Content and illustrative values ported from Main.dc.html, direction A · Precise.
 export function PreciseHome() {
@@ -119,7 +146,7 @@ return <SiteShell><div className="precise">
 </div>
 <div style={{"display": "flex", "flexWrap": "wrap", "justifyContent": "space-between", "alignItems": "center", "gap": "10px 20px", "padding": "14px 18px", "borderTop": "1px solid #EEF0EC"}}>
 
-<button className="tlink" type="button" onClick={onReplay} disabled={walking} style={{"fontSize": "14px"}}><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1M2.5 2.5v3h3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"></path></svg>{replayLabel}</button>
+<button className="tlink sample-replay" type="button" onClick={onReplay} disabled={walking} style={{"fontSize": "14px"}}><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1M2.5 2.5v3h3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"></path></svg>{replayLabel}</button>
 </div>
 </div>
 </HeroUpload>
@@ -127,21 +154,7 @@ return <SiteShell><div className="precise">
 </div>
 </section>
 
-<section aria-label="Processes ScaleCAD checks" className="marquee-wrap" style={{"background": "#0D0F0E", "color": "#F4F5F2", "overflow": "hidden"}}>
-<div style={{"display": "flex", "alignItems": "center", "gap": 0, "height": "84px"}}>
-<div style={{"flex": "none", "position": "relative", "zIndex": 1, "height": "100%", "display": "flex", "alignItems": "center", "padding": "0 28px 0 40px", "background": "#0D0F0E", "boxShadow": "24px 0 24px -8px #0D0F0E"}}><span className="display" style={{"fontSize": "20px", "fontWeight": 500, "letterSpacing": "-0.02em", "whiteSpace": "nowrap"}}>Checks 21 ways to make a part</span></div>
-<div style={{"flex": 1, "minWidth": 0, "overflow": "hidden"}}>
-<div className="marquee">
-<ul style={{"display": "flex", "alignItems": "center", "gap": "36px", "margin": 0, "padding": "0 36px 0 0", "listStyle": "none", "fontSize": "17px", "color": "#B9BEBA", "whiteSpace": "nowrap"}}>
-<li>CNC turning</li><li>CNC 3-axis</li><li>CNC 5-axis</li><li>Wire EDM</li><li>MJF</li><li>SLS</li><li>DMLS</li><li>SLM</li><li>EBM</li><li>FDM</li><li>SLA</li><li>DLP</li><li>Binder jetting</li><li>DED</li><li>WAAM</li><li>Injection molding</li><li>Die casting</li><li>Investment casting</li><li>Sand casting</li><li>Sheet metal</li><li>Forging</li>
-</ul>
-<ul aria-hidden="true" style={{"display": "flex", "alignItems": "center", "gap": "36px", "margin": 0, "padding": "0 36px 0 0", "listStyle": "none", "fontSize": "17px", "color": "#B9BEBA", "whiteSpace": "nowrap"}}>
-<li>CNC turning</li><li>CNC 3-axis</li><li>CNC 5-axis</li><li>Wire EDM</li><li>MJF</li><li>SLS</li><li>DMLS</li><li>SLM</li><li>EBM</li><li>FDM</li><li>SLA</li><li>DLP</li><li>Binder jetting</li><li>DED</li><li>WAAM</li><li>Injection molding</li><li>Die casting</li><li>Investment casting</li><li>Sand casting</li><li>Sheet metal</li><li>Forging</li>
-</ul>
-</div>
-</div>
-</div>
-</section>
+<ProcessRail />
 
 <section id="desk" className="sec" style={{"scrollMarginTop": "72px"}}>
 <div className="wrap">

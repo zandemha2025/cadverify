@@ -97,7 +97,7 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
   return (
     <form className="cv-pilot-form" onSubmit={onSubmit} aria-label="Plan a pilot">
       <h3>Tell us what you need to decide.</h3>
-      <p>Describe your workflow and question. We’ll record your request and give you a confirmation receipt.</p>
+      <p id="pilot-data-notice">Describe the decision in general terms. Leave out restricted CAD, file links and confidential supplier prices. A receipt confirms the request only. <a href="/security#review">Review data handling</a> before sharing files.</p>
       {receipt ? <div role="status" className="cv-form-note">
         <p>Request received and recorded.</p>
         <p>Keep this receipt if you contact us about your request.</p>
@@ -107,7 +107,7 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
           <label>Work email<input name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@company.com" /></label>
           <label>Company<input name="company" autoComplete="organization" required maxLength={120} placeholder="Your company" /></label>
           <label>What are you working on?<select name="workflow" defaultValue={PILOT_WORKFLOWS.includes(initialWorkflow ?? "") ? initialWorkflow : PILOT_WORKFLOWS[0]}>{PILOT_WORKFLOWS.map(workflow => <option key={workflow}>{workflow}</option>)}</select></label>
-          <label>Your question<textarea name="what" required maxLength={1900} placeholder="Tell us about the parts, the decision, and any requirements we should understand." /></label>
+          <label>Your question<textarea name="what" aria-describedby="pilot-data-notice" required maxLength={1900} placeholder="Which processes are you comparing? What decision do you need to make?" /></label>
           <label aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
             Website<input name="website" tabIndex={-1} autoComplete="off" />
           </label>
@@ -118,7 +118,7 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
           {submitting ? "Sending…" : "Send request"} <ArrowUpRight size={17} aria-hidden="true" />
         </button>
       </>}
-      <p className="cv-form-note">Please don’t attach sensitive CAD before agreeing on data handling. See our <a href="/privacy">privacy notice</a>.</p>
+      <p className="cv-form-note">See our <a href="/privacy">privacy notice</a>.</p>
       <a className="cv-text-link" href="mailto:nazeem@scalecad.ai">Email nazeem@scalecad.ai</a>
     </form>
   );

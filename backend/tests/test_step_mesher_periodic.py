@@ -1,19 +1,8 @@
-"""Regression: gmsh "Impossible to mesh periodic surface N" retry ladder.
+"""Periodic STEP regression for the tracked NIST AP203 CTC 05 solid.
 
-Certain real NIST STEP parts (~19% of the corpus) make gmsh's default
-curvature-adaptive 2D mesher abort with "Impossible to mesh periodic surface N".
-Before the retry ladder (step_mesher._MESH_RUNGS) this surfaced as the generic
-route 400 "Failed to parse mesh file". The ladder retries the failed shape with
-MeshAdapt + uniform sizing, which recovers a valid closed shell.
-
-``tests/assets/nist_periodic_ctc05.stp`` is ``nist_ctc_05_asme1_rd.stp`` from the
-NIST AP203 corpus — a real part whose primary (rung-0) tessellation raises the
-periodic-surface error. It is committed so this regression is permanent and needs
-no external data dir.
-
-These tests exercise the REAL gmsh path (no mocks) and are slow: rung 0 meshes
-the whole shape before failing (~1-3 min) and only then does the fast MeshAdapt
-retry run. They skip cleanly when gmsh is absent.
+The adaptive primary mesh, whole-body retry and specific read errors share
+the same direct reader used by offline callers. The route has an additional
+CPU-bound worker regression in test_step_mesher_periodic_budget.py.
 """
 from __future__ import annotations
 
@@ -29,14 +18,7 @@ _STEP_MAGIC = b"ISO-10303-21;"
 
 @pytest.mark.slow
 def test_periodic_surface_part_now_meshes_to_valid_shell():
-    """The real periodic-surface part meshes to a NON-EMPTY, sane, watertight shell.
-
-    Rung 0 (primary) raises "Impossible to mesh periodic surface N"; the ladder
-    recovers on the MeshAdapt rung. We assert a valid shell (faces > 0, positive
-    finite volume, a real 3D bounding box, watertight, within the 2M triangle
-    budget) — exactly what the DFM + cost layer downstream needs. This part
-    returned the generic route 400 before the ladder existed.
-    """
+    """Check actual topology and dimensions against the independent STEP solid."""
     if not is_step_supported():
         pytest.skip("gmsh not installed; STEP path unavailable")
 
@@ -52,6 +34,13 @@ def test_periodic_surface_part_now_meshes_to_valid_shell():
     # the route's enforce_triangle_cap (default 2M) does not reject it.
     assert mesh.is_watertight
     assert 100 < len(mesh.faces) < 2_000_000
+    # OCP STEPControl + BRepGProp on the source solid, in mm and mm³.
+    # These are regression limits on this fixture, never a manufacturing tolerance.
+    assert mesh.is_volume and mesh.body_count == 1
+    assert mesh.euler_number == -18
+    assert mesh.extents == pytest.approx([527.05, 558.8, 482.6], abs=0.01)
+    assert mesh.volume == pytest.approx(12_694_921.7301, rel=0.0005)
+    assert mesh.center_mass == pytest.approx([-0.00441, -1.01060, 99.72354], abs=0.1)
 
 
 def test_unmeshable_input_raises_specific_error_not_generic():

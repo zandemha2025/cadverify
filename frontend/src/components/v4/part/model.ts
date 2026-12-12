@@ -15,6 +15,7 @@ import { gapText, readVerification } from "../../../lib/verify/verification.ts";
 import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
+import { missingOperations } from "./operation-coverage.ts";
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
 
@@ -35,6 +36,24 @@ export function trimNum(v: number, digits = 1): string {
 export function dimsText(bbox: readonly number[] | null | undefined): string | null {
   if (!bbox || bbox.length !== 3 || !bbox.every((n) => Number.isFinite(n))) return null;
   return `${bbox.map((n) => trimNum(n, 1)).join(" × ")} mm`;
+}
+
+/** Current scans use mm³. Older cost-only records may have cm³ or no geometry. */
+export function savedMeasures(
+  scan?: { volume_mm3?: number; faces?: number; is_watertight?: boolean } | null,
+  saved?: { volume_cm3?: number; face_count?: number; watertight?: boolean } | null,
+) {
+  const cc = scan?.volume_mm3 != null ? scan.volume_mm3 / 1000 : saved?.volume_cm3;
+  const count = scan?.faces ?? saved?.face_count;
+  let volume = "Unavailable";
+  if ((scan?.is_watertight ?? saved?.watertight) === false) volume = "Open mesh";
+  else if (cc != null && Number.isFinite(cc) && cc > 0) {
+    volume = cc < 0.01 ? "<0.01 cm³" : cc.toLocaleString("en-US", { maximumFractionDigits: 2 }) + " cm³";
+  }
+  const faces = count != null && Number.isSafeInteger(count) && count > 0
+    ? `${count.toLocaleString("en-US")} ${count === 1 ? "triangle" : "triangles"}`
+    : "Unavailable";
+  return { volume, faces };
 }
 
 export function days(lo: number | null | undefined, hi: number | null | undefined): string {
@@ -228,7 +247,7 @@ function primaryFinding(issues: Issue[]): Finding | null {
 function cheapestByQty(estimates: CostEstimate[], process: string): Map<number, CostEstimate> {
   const out = new Map<number, CostEstimate>();
   for (const e of estimates) {
-    if (e.process !== process || e.environment_excluded || e.spec_excluded) continue;
+    if (e.process !== process || e.environment_excluded || e.spec_excluded || missingOperations(e).length) continue;
     const prev = out.get(e.quantity);
     if (!prev || e.unit_cost_usd < prev.unit_cost_usd) out.set(e.quantity, e);
   }
@@ -270,7 +289,10 @@ export function buildMethods(input: PartInputs): Method[] {
     const bySpecs = excluded && all.every((e) => e.spec_excluded && !e.environment_excluded);
     // The engine withheld every price for this process (a 20 mm block is under wire-arc printing's
     // size floor, or no setup fits the work area): ruled out in its words, not "Can make" with no price.
-    const withheld = !excluded && all.length === 0 ? feas?.cost_exclusion_reason ?? null : null;
+    const missing = !excluded && !prices.size ? [...new Set(all.flatMap(missingOperations))] : [];
+    const withheld = missing.length
+      ? "No finished price. Check " + missing.map(opWord).join(", ") + "."
+      : !excluded && all.length === 0 ? feas?.cost_exclusion_reason ?? null : null;
     const fit = verification?.per_route?.[code] ?? null;
     const dfm = (ps?.verdict ?? (feas?.verdict as ProcessScore["verdict"] | undefined) ?? null) as Method["dfm"];
     const score = ps?.score ?? feas?.score ?? null;
@@ -625,6 +647,7 @@ export interface CostLine {
 /** The dollar drivers of one estimate, largest first, each with its own derivation. */
 // Secondary ops a machine fit names (the engine's op keys), in words.
 const OP_WORD: Record<string, string> = {
+  amortized_fixed: "setup", nre: "programming", operation_scope: "the list of required operations",
   stress_relief: "stress relief", sinter: "sintering", hip: "HIP", grinding: "grinding or polishing",
   bead_blast: "bead blasting", anodize_ii: "Type II anodizing", anodize_iii: "hard anodizing", passivate: "passivation",
   electropolish: "electropolishing", powder_coat: "powder coating", plating: "plating", solution_age: "solution treating and ageing",
@@ -633,7 +656,8 @@ const OP_WORD: Record<string, string> = {
 };
 
 export function opWord(op: string): string {
-  return OP_WORD[op] ?? op.replace(/_/g, " ");
+  const key = op.replace(/^spec_/, "");
+  return Object.hasOwn(OP_WORD, key) ? OP_WORD[key] : key.replace(/_/g, " ");
 }
 
 function driverLine(d: CostDriver, q: number, value: number): CostLine {
@@ -743,12 +767,16 @@ export interface ChartModel {
 
 const NICE = [0.1, 0.3, 1, 3, 10, 30, 100, 300, 1000, 3000, 10000, 30000, 100000, 300000];
 
-export function chartModel(methods: Method[], qs: number[], q: number, selected: string | null, crossover: number | null): ChartModel {
-  const width = 760;
-  const top = 16;
-  const bottom = 340;
-  const left = 90;
-  const right = 690;
+export function chartModel(
+  methods: Method[], qs: number[], q: number, selected: string | null, crossover: number | null,
+  viewport?: { width: number; height: number },
+): ChartModel {
+  const { width, height } = viewport ?? { width: 760, height: 400 };
+  const top = 12;
+  const bottom = height - 30;
+  const left = viewport ? 66 : 90;
+  const endLabel = qtyWord(qs.at(-1) ?? 1);
+  const right = width - (viewport ? Math.max(26, endLabel.length * 4 + 2) : 70);
   const priced = methods.filter(isPriced);
   const vals = priced.flatMap((m) => [...m.prices.values()].map((e) => e.unit_cost_usd)).filter((v) => v > 0);
   const lo = vals.length ? Math.min(...vals) * 0.8 : 1;
@@ -756,10 +784,21 @@ export function chartModel(methods: Method[], qs: number[], q: number, selected:
   const lqMin = Math.log10(qs[0] ?? 1);
   const lqMax = Math.log10(qs[qs.length - 1] ?? 10);
   const span = lqMax - lqMin || 1;
-  const x = (qq: number) => left + ((Math.log10(Math.max(qq, 1e-9)) - lqMin) / span) * (right - left);
+  const x = (qq: number) => qs.length === 1 ? (left + right) / 2 : left + ((Math.log10(Math.max(qq, 1e-9)) - lqMin) / span) * (right - left);
   const y = (v: number) => top + ((Math.log(hi) - Math.log(Math.max(v, lo))) / (Math.log(hi) - Math.log(lo) || 1)) * (bottom - top);
-  const gridY = NICE.filter((v) => v >= lo && v <= hi).map((v) => ({ y: y(v), label: "$" + v.toLocaleString("en-US") }));
-  const gridX = qs.map((qq) => ({ x: x(qq), label: qtyWord(qq) }));
+  // Thin only the printed ticks. A drag or arrow key can still reach every priced quantity.
+  const gridY: ChartModel["gridY"] = [];
+  for (const v of NICE) {
+    if (v < lo || v > hi || (gridY.at(-1)?.y ?? Infinity) - y(v) < 19) continue;
+    gridY.push({ y: y(v), label: "$" + v.toLocaleString("en-US") });
+  }
+  const gridX: ChartModel["gridX"] = [];
+  const spacing = Math.max(48, endLabel.length * 8 + 4);
+  for (const qq of qs) {
+    const pos = x(qq);
+    if (qq !== qs.at(-1) && gridX.length && (pos - gridX.at(-1)!.x < spacing || right - pos < spacing)) continue;
+    gridX.push({ x: pos, label: qtyWord(qq) });
+  }
   const lines: ChartLine[] = priced.map((m) => {
     const isSel = m.code === selected;
     const draft = m.verdict === "bad";
@@ -771,7 +810,7 @@ export function chartModel(methods: Method[], qs: number[], q: number, selected:
     return {
       code: m.code,
       pts,
-      stroke: isSel ? "#141414" : m.inHouse ? "#5B3FC4" : draft ? "#7A4FD6" : "#BFC5CC",
+      stroke: isSel ? "#141414" : m.inHouse ? "#5B3FC4" : draft ? "#7A4FD6" : "#788490",
       w: isSel ? 3 : m.inHouse ? 2 : 1.6,
       dash: draft ? "5 5" : "none",
       cx: x(q),
@@ -785,7 +824,7 @@ export function chartModel(methods: Method[], qs: number[], q: number, selected:
     for (const qq of qs) if (Math.abs(x(qq) - px) < Math.abs(x(best) - px)) best = qq;
     return best;
   };
-  return { width, height: 400, x, y, gridY, gridX, lines, crossoverX, qFromX };
+  return { width, height, x, y, gridY, gridX, lines, crossoverX, qFromX };
 }
 
 /** The model's own price for a method at ``target`` parts (ce-06): read from the structure

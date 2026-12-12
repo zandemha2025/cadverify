@@ -250,6 +250,8 @@ class PartRows:
     root: str
     hashes: list[str]
     copies: list[str]
+    kept_copies: list[str]
+    lineage_steps: list[dict]
     analyses: list[Any] = field(default_factory=list)
     decisions: list[Any] = field(default_factory=list)
     items: list[Any] = field(default_factory=list)
@@ -294,8 +296,35 @@ def _package_refs(package: RfqPackage, hashes: set[str], decision_ulids: set[str
     return False
 
 
-async def _gather(session: AsyncSession, org_id: str, hashes: list[str], *, lock: bool) -> PartRows:
-    rows = PartRows(org_id=org_id, root=hashes[0], hashes=hashes, copies=hashes[1:])
+async def _gather(
+    session: AsyncSession, org_id: str, root: str, *, include_copies: bool, lock: bool,
+) -> PartRows:
+    from src.services.tenant_controls import ensure_disposal_allowed
+    from src.services.usage_access import is_controlled_many, lock_key
+
+    all_copies = await fixed_copies(session, org_id, root)
+    copies, kept = (all_copies, []) if include_copies else ([], all_copies)
+    hashes = [root, *copies]
+    deleted = set(hashes)
+    # A deleted copy whose original stays: the original's attempt records stop pointing at it.
+    parents: set[str] = set()
+    for h in hashes:
+        link = await _read_json(org_id, h, "derived-from.json")
+        parent = valid_hash((link or {}).get("parent_mesh_hash") or "")
+        if parent and parent not in deleted:
+            parents.add(parent)
+    steps = [{"kind": "unlink_copies", "value": p, "copies": sorted(deleted)} for p in sorted(parents)]
+    steps += [{"kind": "scrub_lineage", "value": c} for c in kept]
+
+    # Rewriting a retained copy or parent changes it, even though its original bytes stay.
+    affected = sorted(deleted.union(kept, parents))
+    await ensure_disposal_allowed(session, org_id, affected, lock=lock)
+    if lock:
+        for mesh in affected:
+            await lock_key(session, "mesh", org_id, mesh)
+    if await is_controlled_many(session, org_id, affected):
+        raise HTTPException(status_code=404, detail="No part with this fingerprint in your organization.")
+    rows = PartRows(org_id=org_id, root=root, hashes=hashes, copies=copies, kept_copies=kept, lineage_steps=steps)
     a_stmt = select(Analysis).where(Analysis.org_id == org_id, Analysis.mesh_hash.in_(hashes))
     d_stmt = select(CostDecision).where(CostDecision.org_id == org_id, CostDecision.mesh_hash.in_(hashes))
     if lock:
@@ -406,9 +435,7 @@ async def part_deletion_preview(
     root = valid_hash(mesh_hash)
     if root is None or not org_id:
         raise HTTPException(status_code=404, detail="No part with this fingerprint in your organization.")
-    all_copies = await fixed_copies(session, org_id, root)
-    copies = all_copies if include_copies else []
-    rows = await _gather(session, org_id, [root, *copies], lock=False)
+    rows = await _gather(session, org_id, root, include_copies=include_copies, lock=False)
     if not rows.exists():
         receipt = await _receipt_for(session, org_id, PART, root)
         if receipt is not None:
@@ -421,7 +448,7 @@ async def part_deletion_preview(
         "file_name": _latest_name(rows),
         "source_kept": rows.source_kept,
         "will_remove": _counts(rows),
-        "fixed_copies": all_copies,
+        "fixed_copies": rows.copies or rows.kept_copies,
         "can_delete": can,
         "reason": why,
         "kept": KEPT_AFTER_PART_DELETE,
@@ -573,18 +600,6 @@ async def _delete_part_rows(session: AsyncSession, rows: PartRows, deletion_ulid
     return removed
 
 
-async def _hashes_elsewhere(session: AsyncSession, org_id: str, hashes: list[str]) -> set[str]:
-    """Hashes another organization also has (their SAM-3D blob is shared)."""
-    if not hashes:
-        return set()
-    rows = (
-        await session.execute(
-            select(Analysis.mesh_hash).where(Analysis.org_id != org_id, Analysis.mesh_hash.in_(hashes)).distinct()
-        )
-    ).scalars().all()
-    return set(rows)
-
-
 def _pdf_steps(analysis_ulids: list[str], decision_ulids: list[str]) -> list[dict]:
     steps = []
     if decision_ulids:
@@ -622,15 +637,14 @@ async def delete_part(
     await session.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"part-delete:{org_id}:{root}"}
     )
-    all_copies = await fixed_copies(session, org_id, root)
-    copies = all_copies if include_copies else []
-    rows = await _gather(session, org_id, [root, *copies], lock=True)
+    rows = await _gather(session, org_id, root, include_copies=include_copies, lock=True)
     if not rows.has_records():
         # Already deleted, or an earlier delete of it is still removing its files (a
-        # double click): that deletion's receipt is the answer. The transaction ends
-        # with the session.
+        # double click): that deletion's receipt is the answer.
         receipt = await _receipt_for(session, org_id, PART, root)
         if receipt is not None and (receipt.status == "removing_files" or not rows.exists()):
+            # Release the controls lock before this request waits on the inline worker.
+            await session.commit()
             return receipt
     if not rows.exists():
         raise HTTPException(status_code=404, detail="No part with this fingerprint in your organization.")
@@ -643,22 +657,11 @@ async def delete_part(
     counts = _counts(rows)
     removed = await _delete_part_rows(session, rows, deletion_ulid, names)
 
-    elsewhere = await _hashes_elsewhere(session, org_id, rows.hashes)
     steps: list[dict] = [{"kind": "prefix", "store": "source-artifacts", "value": f"{org_id}/{h}"} for h in rows.hashes]
     steps += _pdf_steps([a.ulid for a in rows.analyses], [d.ulid for d in rows.decisions])
     steps += [{"kind": "key", "store": "batch", "value": f"{i.batch_ulid}/{i.filename}"} for i in rows.items]
-    steps += [{"kind": "key", "store": "meshes", "value": f"{h}.bin"} for h in rows.hashes if h not in elsewhere]
-    deleted = set(rows.hashes)
-    # A deleted copy whose original stays: the original's attempt records stop pointing at it.
-    parents: set[str] = set()
-    for h in rows.hashes:
-        link = await _read_json(org_id, h, "derived-from.json")
-        parent = valid_hash((link or {}).get("parent_mesh_hash") or "")
-        if parent and parent not in deleted:
-            parents.add(parent)
-    steps += [{"kind": "unlink_copies", "value": p, "copies": sorted(deleted)} for p in sorted(parents)]
-    if not include_copies:
-        steps += [{"kind": "scrub_lineage", "value": c} for c in all_copies]
+    steps += [{"kind": "key", "store": "meshes", "value": f"{h}.bin"} for h in rows.hashes]
+    steps += rows.lineage_steps
 
     session.add(
         AuditLog(
@@ -671,7 +674,7 @@ async def delete_part(
             file_hash=root,
             detail_json={
                 "deletion_id": deletion_ulid,
-                "fixed_copies": copies,
+                "fixed_copies": rows.copies,
                 "removed": {**counts, **removed},
             },
         )
@@ -683,7 +686,7 @@ async def delete_part(
         target=root,
         requested_by=user_id,
         status="removing_files",
-        removed_json={**counts, **removed, "fixed_copy_hashes": copies, "kept_fixed_copies": [] if include_copies else all_copies},
+        removed_json={**counts, **removed, "fixed_copy_hashes": rows.copies, "kept_fixed_copies": rows.kept_copies},
         steps_json=steps,
         steps_total=len(steps),
         steps_done=0,
@@ -691,7 +694,7 @@ async def delete_part(
     session.add(receipt)
     await session.commit()
     forget_cached(org_id, rows.hashes)
-    logger.info("part %s deleted in org %s by user %d (%d copies)", root[:12], org_id, user_id, len(copies))
+    logger.info("part %s deleted in org %s by user %d (%d copies)", root[:12], org_id, user_id, len(rows.copies))
     return receipt
 
 
@@ -761,9 +764,12 @@ async def _org_counts(session: AsyncSession, org_id: str) -> dict[str, int]:
 async def org_deletion_preview(
     session: AsyncSession, org_id: str, user_id: int | None = None
 ) -> dict[str, Any]:
+    from src.services.tenant_controls import ensure_disposal_allowed
+
     org = (await session.execute(select(Organization).where(Organization.id == org_id))).scalar_one_or_none()
     if org is None:
         raise HTTPException(status_code=404, detail="Organization not found")
+    await ensure_disposal_allowed(session, org_id, lock=False)
     out = {
         "org_id": org.id,
         "name": org.name,
@@ -808,6 +814,9 @@ async def remove_org_rows(
     an organization (``delete_organization``) and deleting an account
     (``account_deletion_service``) each do that their own way.
     """
+    from src.services.tenant_controls import ensure_disposal_allowed
+
+    await ensure_disposal_allowed(session, org_id)
     counts = await _org_counts(session, org_id)
     batches = (await session.execute(select(Batch.ulid).where(Batch.org_id == org_id))).scalars().all()
     recon_jobs = (
@@ -896,7 +905,10 @@ async def delete_organization(
             )
         return org
 
+    from src.services.tenant_controls import ensure_disposal_allowed
+
     _name_check((await session.execute(select(Organization).where(Organization.id == org_id))).scalar_one_or_none())
+    await ensure_disposal_allowed(session, org_id, lock=False)
     deletion_ulid = str(ULID())
     plan_cancelled = False
     if not keep_plan:
@@ -908,7 +920,7 @@ async def delete_organization(
         plan_cancelled = await ads.cancel_live_plan(
             session, user_id, f"org-delete-{deletion_ulid}", cancel_subscription
         )
-    org = _name_check(
+    _name_check(
         (
             await session.execute(
                 select(Organization).where(Organization.id == org_id).with_for_update()
@@ -916,10 +928,15 @@ async def delete_organization(
             )
         ).scalar_one_or_none()
     )
-    removal = await remove_org_rows(
-        session, org_id=org_id, user_id=user_id, deletion_ulid=deletion_ulid,
-        actor_email=await _email(session, user_id),
-    )
+    try:
+        removal = await remove_org_rows(
+            session, org_id=org_id, user_id=user_id, deletion_ulid=deletion_ulid,
+            actor_email=await _email(session, user_id),
+        )
+    except HTTPException as exc:
+        if plan_cancelled and exc.status_code == 409:
+            raise HTTPException(409, f"{exc.detail}. Your Pro plan was already cancelled.") from exc
+        raise
     counts, steps, members = removal.counts, removal.steps, removal.members
 
     # Every member lands in an organization that still exists, and is signed out.
@@ -994,11 +1011,14 @@ def _run_step_sync(org_id: str, step: dict) -> int:
     if kind == "prefix":
         if not value or ".." in value.split("/"):
             raise ValueError("unsafe prefix")
+        from src.storage.factory import DirectUploadStoreConfigurationError
+
         try:
             store = _store(step["store"])
-        except Exception:
-            if step.get("optional"):
-                return 0  # that store isn't configured on this deployment
+        except DirectUploadStoreConfigurationError:
+            if (step.get("optional") and step["store"] == "direct-uploads"
+                    and not any(k.startswith("DIRECT_UPLOAD_S3_") and v for k, v in os.environ.items())):
+                return 0  # No transient store is configured on this deployment.
             raise
         return int(store.delete_prefix(value) or 0)
     if kind == "key":
@@ -1035,9 +1055,41 @@ _DFM_PDF = re.compile(r"^([0-9A-Za-z]{26})\.[^/]+\.pdf$")
 _MESH_KEY = re.compile(r"^([0-9a-f]{64})\.bin$")
 
 
-async def _sweep_orphans(store_name: str) -> int:
-    """Remove cached PDFs / SAM-3D blobs whose record no longer exists anywhere."""
-    from src.db.engine import get_session_factory
+async def _pending_files(
+    session: AsyncSession, store: str, candidates: set[str], *, except_receipt: int | None = None,
+) -> set[str]:
+    """A paused or failed part receipt still owns its files after the database rows disappear."""
+    if not candidates:
+        return set()
+    query = select(DataDeletion.steps_json, DataDeletion.steps_done).where(
+        DataDeletion.scope == PART, DataDeletion.status.in_(("removing_files", "failed")),
+    )
+    if except_receipt is not None:
+        query = query.where(DataDeletion.id != except_receipt)
+    claimed = set()
+    pending = await session.stream(query.execution_options(yield_per=50))
+    async for steps, done in pending:
+        if store == "meshes":
+            # Older receipts could omit a shared mesh key. Their source prefix still identifies it.
+            hashes = {
+                step["value"].rsplit("/", 1)[-1] for step in steps
+                if step.get("kind") == "prefix" and step.get("store") == "source-artifacts"
+            }
+            # Two retiring copies hand off to the last one to reach its mesh step.
+            hashes.difference_update(
+                step["value"].removesuffix(".bin") for step in steps[:done]
+                if step.get("kind") == "key" and step.get("store") == "meshes"
+            )
+            claimed.update(candidates & hashes)
+        else:
+            for step in steps:
+                if step.get("kind") == store.replace("-", "_"):
+                    claimed.update(candidates.intersection(step["ulids"]))
+    return claimed
+
+
+async def _sweep_orphans(session: AsyncSession, store_name: str) -> int:
+    """Remove cached PDFs and meshes only when no live row or part deletion owns them."""
 
     # (the record's id, what removes its file)
     found: list[tuple[str, Callable[[], object]]]
@@ -1053,25 +1105,35 @@ async def _sweep_orphans(store_name: str) -> int:
         found = [(m.group(1), partial(store.delete, k)) for k in keys if (m := pattern.match(k))]
         column = CostDecision.ulid if store_name == "cost-pdf" else Analysis.mesh_hash
     removed = 0
-    async with get_session_factory()() as session:
-        for start in range(0, len(found), _ORPHAN_CHUNK):
-            chunk = found[start:start + _ORPHAN_CHUNK]
-            ids = list({i for i, _ in chunk})
-            alive = set(
-                (await session.execute(select(column).where(column.in_(ids)).distinct())).scalars().all()
-            )
-            for ident, remove in chunk:
-                if ident in alive:
-                    continue
-                await asyncio.to_thread(remove)
-                removed += 1
+    for start in range(0, len(found), _ORPHAN_CHUNK):
+        chunk = found[start:start + _ORPHAN_CHUNK]
+        ids = {i for i, _ in chunk}
+        alive = set(await session.scalars(select(column).where(column.in_(ids)).distinct()))
+        # Check receipts after live rows. A part deletion atomically replaces one with the other.
+        claimed = await _pending_files(session, store_name, ids - alive)
+        for ident, remove in chunk:
+            if ident in alive or ident in claimed:
+                continue
+            await asyncio.to_thread(remove)
+            removed += 1
     return removed
 
 
-async def _run_step(org_id: str, step: dict) -> int:
+async def _run_step(session: AsyncSession, row: DataDeletion, step: dict) -> int:
+    org_id = row.org_id
     kind = step.get("kind")
     if kind == "orphans":
-        return await _sweep_orphans(step["store"])
+        return await _sweep_orphans(session, step["store"])
+    if kind == "key" and step.get("store") == "meshes":
+        from src.services.usage_access import lock_key
+
+        # The last owner can change between queueing and execution. Serialize the handoff.
+        mesh = step["value"].removesuffix(".bin")
+        await lock_key(session, "deleting-mesh", mesh)
+        if await session.scalar(select(Analysis.id).where(Analysis.mesh_hash == mesh).limit(1)):
+            return 0
+        if await _pending_files(session, "meshes", {mesh}, except_receipt=row.id):
+            return 0
     if kind == "unlink_copies":
         return await _unlink_copies(org_id, step["value"], set(step.get("copies") or []))
     if kind == "scrub_lineage":
@@ -1116,14 +1178,46 @@ async def _scrub_lineage(org_id: str, copy_hash: str) -> int:
     return 0
 
 
+_HOLD = "Disposal paused by a legal hold"
+_POLICY = "Disposal paused by tenant policy"
+
+
+async def _disposal_pause(session: AsyncSession, row: DataDeletion) -> str | None:
+    """Lock every tenant and check every resource changed by this receipt, including old receipts."""
+    from src.services.tenant_controls import ensure_disposal_allowed, held
+
+    orgs = {row.org_id}
+    resources = {row.target} if row.scope == PART else None
+    for step in row.steps_json or []:
+        kind, store = step.get("kind"), step.get("store")
+        if resources is not None:
+            if kind == "prefix" and store == "source-artifacts":
+                resources.add(step["value"].rsplit("/", 1)[-1])
+            if kind in {"scrub_lineage", "unlink_copies"}:
+                resources.add(step["value"])
+        elif kind == "prefix" and store in {"source-artifacts", "designs"}:
+            # An account can close several organizations. org_id only names the first.
+            orgs.add(step["value"])
+    targets = sorted(resources) if resources is not None else None
+    for org in sorted(orgs):
+        try:
+            await ensure_disposal_allowed(session, org, targets)
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+            return _HOLD if await held(session, org, targets) else _POLICY
+    return None
+
+
 async def _claim(session: AsyncSession, deletion_ulid: str, *, force: bool) -> Optional[DataDeletion]:
     cond = [DataDeletion.ulid == deletion_ulid, DataDeletion.status == "removing_files"]
-    if not force:
-        cond.append(DataDeletion.updated_at < now_utc() - LEASE)
+    idle = DataDeletion.updated_at < now_utc() - LEASE
+    # An inline caller can start new work or retry a paused receipt, never take another worker's lease.
+    cond.append(or_(idle, DataDeletion.attempts == 0, DataDeletion.last_error.is_not(None)) if force else idle)
     row = (
         await session.execute(
             update(DataDeletion).where(*cond)
-            .values(updated_at=func.now(), attempts=DataDeletion.attempts + 1)
+            .values(updated_at=func.now(), attempts=DataDeletion.attempts + 1, last_error=None)
             .returning(DataDeletion.id)
         )
     ).scalar_one_or_none()
@@ -1150,7 +1244,15 @@ async def process(deletion_ulid: str, *, force: bool = False, session_factory=No
         steps = list(row.steps_json or [])
         try:
             for index in range(row.steps_done, len(steps)):
-                removed = await _run_step(row.org_id, steps[index])
+                pause = await _disposal_pause(session, row)
+                if pause:
+                    row.last_error = pause
+                    row.attempts = max(0, row.attempts - 1)
+                    row.updated_at = now_utc()
+                    await session.commit()
+                    return row
+                removed = await _run_step(session, row, steps[index])
+                row.last_error = None
                 row.steps_done = index + 1
                 row.files_removed = (row.files_removed or 0) + removed
                 row.updated_at = now_utc()
@@ -1158,7 +1260,7 @@ async def process(deletion_ulid: str, *, force: bool = False, session_factory=No
         except Exception as exc:  # noqa: BLE001 - recorded and retried
             await session.rollback()
             row = (await session.execute(select(DataDeletion).where(DataDeletion.ulid == deletion_ulid))).scalar_one()
-            row.last_error = f"{type(exc).__name__}: {str(exc)[:300]}"
+            row.last_error = type(exc).__name__  # Provider messages can contain file names and keys.
             row.updated_at = now_utc()
             if (row.attempts or 0) >= MAX_ATTEMPTS:
                 row.status = "failed"
@@ -1167,8 +1269,8 @@ async def process(deletion_ulid: str, *, force: bool = False, session_factory=No
             return row
         row.status = "done"
         row.last_error = None
-        row.completed_at = now_utc()
         row.updated_at = now_utc()
+        row.completed_at = None if row.final_sweep_due_at else row.updated_at
         await session.commit()
         return row
 
@@ -1191,13 +1293,28 @@ async def final_sweep(deletion_ulid: str, *, session_factory=None) -> Optional[D
         ).scalar_one_or_none()
         if row is None:
             return None
-        extra = 0
+        pause = await _disposal_pause(session, row)
+        if pause:
+            row.last_error = pause
+            row.updated_at = now_utc()
+            await session.commit()
+            return None
+
+        # Keep all hold locks through this short pass. Record partial progress on a provider failure.
         for step in row.steps_json or []:
             if step.get("kind") == "prefix" and step.get("store") in {"source-artifacts", "designs"}:
-                extra += await _run_step(row.org_id, step)
-        row.files_removed = (row.files_removed or 0) + extra
+                try:
+                    removed = await _run_step(session, row, step)
+                except Exception as exc:  # noqa: BLE001 - keep the receipt due for a retry
+                    row.last_error = type(exc).__name__
+                    row.updated_at = now_utc()
+                    await session.commit()
+                    logger.warning("deletion %s final sweep failed: %s", deletion_ulid, row.last_error)
+                    return None
+                row.files_removed = (row.files_removed or 0) + removed
+        row.last_error = None
         row.final_sweep_due_at = None
-        row.updated_at = now_utc()
+        row.updated_at = row.completed_at = now_utc()
         await session.commit()
         return row
 
@@ -1208,7 +1325,7 @@ async def pending_deletions(session: AsyncSession, *, limit: int = 20) -> tuple[
         await session.execute(
             select(DataDeletion.ulid).where(
                 DataDeletion.status == "removing_files", DataDeletion.updated_at < now_utc() - LEASE
-            ).order_by(DataDeletion.id).limit(limit)
+            ).order_by(DataDeletion.updated_at, DataDeletion.id).limit(limit)
         )
     ).scalars().all()
     sweeps = (
@@ -1217,7 +1334,7 @@ async def pending_deletions(session: AsyncSession, *, limit: int = 20) -> tuple[
                 DataDeletion.status == "done",
                 DataDeletion.final_sweep_due_at.is_not(None),
                 DataDeletion.final_sweep_due_at <= now_utc(),
-            ).order_by(DataDeletion.id).limit(limit)
+            ).order_by(DataDeletion.updated_at, DataDeletion.id).limit(limit)
         )
     ).scalars().all()
     return list(stale), list(sweeps)
@@ -1252,7 +1369,22 @@ def forget_cached(org_id: str, hashes: Optional[Iterable[str]]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _file_state(row: DataDeletion) -> str:
+    if row.status == "failed":
+        return "failed"
+    if row.last_error == _HOLD:
+        return "paused_hold"
+    if row.last_error == _POLICY:
+        return "paused_policy"
+    if row.last_error:
+        return "retrying"
+    if row.status == "removing_files":
+        return "removing"
+    return "pending_sweep" if row.final_sweep_due_at else "complete"
+
+
 def serialize_receipt(row: DataDeletion) -> dict[str, Any]:
+    file_state = _file_state(row)
     removed = dict(row.removed_json or {})
     return {
         "id": row.ulid,
@@ -1264,10 +1396,12 @@ def serialize_receipt(row: DataDeletion) -> dict[str, Any]:
             "steps_total": row.steps_total,
             "steps_done": row.steps_done,
             "removed": row.files_removed,
-            "retrying": row.status == "removing_files" and bool(row.last_error),
+            "state": file_state,
+            "retrying": file_state == "retrying",
+            "final_sweep_due_at": row.final_sweep_due_at.isoformat() if row.final_sweep_due_at else None,
         },
         "created_at": row.created_at.isoformat() if row.created_at else None,
-        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+        "completed_at": row.completed_at.isoformat() if file_state == "complete" and row.completed_at else None,
         "kept": {PART: KEPT_AFTER_PART_DELETE, ACCOUNT: KEPT_AFTER_ACCOUNT_DELETE}.get(row.scope, KEPT_AFTER_ORG_DELETE),
     }
 

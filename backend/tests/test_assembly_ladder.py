@@ -206,6 +206,11 @@ async def test_a_two_body_assembly_with_a_grinding_body_meshes_on_rung_1(monkeyp
 
     assert (model.kind, model.part_count) == ("assembly", 2)
     assert all(p.mesh is not None and len(p.mesh.faces) > 0 for p in model.parts)
+    cube, periodic = sorted((part.mesh for part in model.parts), key=lambda mesh: mesh.volume)
+    assert cube.is_volume and periodic.is_volume
+    assert cube.volume == pytest.approx(8_000)
+    assert periodic.extents == pytest.approx([527.05, 558.8, 482.6], abs=0.01)
+    assert periodic.volume == pytest.approx(12_694_921.7301, rel=0.001)
     text = caplog.text
     assert "assembly ladder rung 0 hit its CPU cap" in text, text
     assert "recovered on retry rung 'meshadapt-uniform'" in text, text

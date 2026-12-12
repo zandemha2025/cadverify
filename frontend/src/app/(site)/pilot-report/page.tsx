@@ -8,11 +8,13 @@ export default function Page() {
   {
     "id": "accuracy",
     "title": "Held-out accuracy.",
-    "body": "Compare results on parts that were not used to tune the model. Include residuals and misses, rather than presenting only the best examples."
+    "body": "Record which parts were set aside before fitting. Report the count and errors for each method, including the misses. Where the evidence is too thin, label the range as assumed and the accuracy as unknown.",
+    "href": "/method#evidence",
+    "link": "Check which costs qualify"
   },
   {
     "id": "floor",
-    "title": "The declared floor.",
+    "title": "Shop inputs.",
     "body": "Document the machines, rates, materials and assumptions used by the analysis. The result is only meaningful in the context of those inputs."
   },
   {
@@ -24,7 +26,7 @@ export default function Page() {
     "id": "next",
     "title": "The work that remains.",
     "body": "Call out capability gaps, supplier questions and validation work. Agree on what additional inputs would make the next pass more useful.",
-    "href": "/company#pilot",
+    "href": "/pilot#pilot",
     "link": "Plan an evaluation"
   }
 ]} />;

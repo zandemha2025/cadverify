@@ -256,6 +256,10 @@ test("list rows: summary lines, status, filters and grouping by part", () => {
   assert.deepEqual(statusOf(decided), { label: "Decided", tone: "ok" });
   assert.deepEqual(statusOf({ ...decided, approval_status: "approved" }), { label: "Approved", tone: "ok" });
   assert.deepEqual(statusOf({ ...decided, is_stale: true }), { label: "Out of date", tone: "warn" });
+  const held = { ...decided, approval_status: "approved" as const, is_stale: true, stale_reason: "unverified_calibration" };
+  assert.deepEqual(statusOf(held), { label: "Quarantined", tone: "warn" });
+  assert.equal(keepRecord(held, "review"), true);
+  assert.equal(summaryLines(held).what, "Historical result only");
   assert.equal(keepRecord(s, "decided"), false);
   assert.equal(keepRecord(decided, "decided"), true);
   assert.equal(keepRecord({ ...s, approval_status: "approved" }, "review"), false);

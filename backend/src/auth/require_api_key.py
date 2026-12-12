@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy.exc import TimeoutError as DBPoolTimeout
 
 from src.auth import verified_keys
-from src.auth.dashboard_session import COOKIE_NAME, unsign_payload
+from src.auth.dashboard_session import COOKIE_NAME, bind_boundary, check_identity_policy, unsign_payload
 from src.auth.hashing import hmac_index, verify_token
 from src.auth.models import (
     lookup_api_key,
@@ -202,6 +202,12 @@ async def require_api_key(
     request: Request,
     authorization: str | None = Header(None),
 ) -> AuthedUser:
+    # TenantIngress has already checked this GET and bound the organization.
+    # Never reuse this result on a write, whose body could arrive much later.
+    admitted = getattr(getattr(request, "state", None), "admitted_reader", None)
+    if (isinstance(admitted, AuthedUser) and request.method == "GET"
+            and authorization == request.headers.get("authorization")):
+        return admitted
     if not authorization or not authorization.startswith("Bearer cv_live_"):
         # Fallback: dashboard session cookie (forwarded by the Next.js proxy).
         # This lets the gated platform call authed routes with the session
@@ -218,6 +224,7 @@ async def require_api_key(
                 raise _403_deactivated()
             if row is not None and row.session_version != payload.session_version:
                 raise _401("session_revoked", "Dashboard session revoked. Log in again.")
+            check_identity_policy(request, payload, row)
             role = row.role if row is not None else "analyst"
             user = AuthedUser(
                 user_id=payload.user_id,
@@ -280,6 +287,8 @@ async def require_api_key(
         )
     # 0061: an expired key is refused with the date it stopped working. The
     # comparison ran on the database clock in ``lookup_api_key``.
+    if getattr(row, "outside_key_policy", False) is True:
+        raise HTTPException(403, "Rotate the key within the current tenant lifetime")
     if getattr(row, "expired", False):
         raise _401_expired(getattr(row, "expires_at", None))
     # The org requires two-step sign-in and the key's owner hasn't set it up:
@@ -302,6 +311,7 @@ async def require_api_key(
         scope=scope,
     )
     request.state.authed_user = user
+    bind_boundary(request, row, key_org_id)
     _touch_soon(row.id)
     method = (getattr(request, "method", None) or "GET").upper()
     if scope == SCOPE_READ and method not in READ_METHODS:

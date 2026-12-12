@@ -73,6 +73,7 @@ from typing import Any, AsyncIterator, Callable, Iterator, Optional, TypeVar, ca
 
 import structlog
 from fastapi import HTTPException
+from src.services import tenant_workload
 
 logger = logging.getLogger("cadverify.compute_budget")
 slog = structlog.get_logger("cadverify.compute_budget")
@@ -225,7 +226,7 @@ def available_cpus() -> int:
     """
     n = os.cpu_count() or 2
     try:
-        n = min(n, len(os.sched_getaffinity(0)) or n)
+        n = min(n, len(getattr(os, "sched_getaffinity")(0)) or n)
     except (AttributeError, OSError):
         pass
     quota = _cgroup_cpu_quota()
@@ -408,10 +409,11 @@ class Hold:
     given back when no other hold shares it).
     """
 
-    __slots__ = ("reservation", "need_bytes", "label", "heavy", "provisional", "_refs", "released")
+    __slots__ = ("reservation", "need_bytes", "label", "heavy", "provisional", "_refs", "released", "permit")
 
     def __init__(self, reservation: Reservation, need_bytes: int, label: str):
         self.reservation = reservation
+        self.permit: tenant_workload.Permit | None = None
         self.need_bytes = need_bytes
         self.label = label
         self.heavy = label not in LIGHT_WORK
@@ -443,6 +445,8 @@ class Hold:
                 return
             self.released = True
             granted, idle = budget._drop_hold(self)
+        if self.permit:
+            self.permit.release()
         budget._wake(granted)
         budget._after_release(idle)
 
@@ -937,8 +941,22 @@ def current() -> Optional[Hold]:
     return res if res is not None and not res.released else None
 
 
+async def _reserve(need: int, *, wait: Optional[float], label: str) -> Hold:
+    permit = await tenant_workload.acquire(need)
+    try:
+        res = await budget().reserve(need, wait=wait, label=label)
+        res.permit = permit
+        return res
+    except BaseException:
+        if permit:
+            permit.release()
+            await permit.drain()
+        raise
+
+
 @asynccontextmanager
-async def hold(need_bytes: int, *, wait=DEFAULT, label: str = "cad", provisional: bool = False) -> AsyncIterator[Hold]:
+async def hold(need_bytes: int, *, wait=DEFAULT, label: str = "cad", provisional: bool = False,
+               tenant: str | None = None) -> AsyncIterator[Hold]:
     """Hold room for a piece of work made of several steps.
 
     Inside another hold this joins it (no second reservation). Within a check
@@ -953,7 +971,11 @@ async def hold(need_bytes: int, *, wait=DEFAULT, label: str = "cad", provisional
         finally:
             outer.leave()
         return
-    res = await budget().reserve(need_bytes, wait=_resolve_wait(wait), label=label)
+    if tenant:
+        with tenant_workload.tenant_scope(tenant):
+            res = await _reserve(need_bytes, wait=_resolve_wait(wait), label=label)
+    else:
+        res = await _reserve(need_bytes, wait=_resolve_wait(wait), label=label)
     res.provisional = provisional
     token = _CURRENT.set(res)
     try:
@@ -964,6 +986,8 @@ async def hold(need_bytes: int, *, wait=DEFAULT, label: str = "cad", provisional
         except ValueError:  # finalized in another context
             _CURRENT.set(None)
         res.leave()
+        if res.released and res.permit:
+            await res.permit.drain()
 
 
 def hold_for_data(data: bytes, filename: str, *, wait=DEFAULT, label: str = "cad", provisional: bool = False):
@@ -1002,6 +1026,8 @@ async def size_to_mesh(mesh: Any, data: Any, filename: str, *, wait=DEFAULT) -> 
             return
     size = data if isinstance(data, int) else len(data or b"")
     need = need_for_mesh(faces, size, filename)
+    if h.permit:
+        await h.permit.resize(need)
     await budget().resize(h, need, wait=_resolve_wait(wait))
 
 
@@ -1026,7 +1052,7 @@ class DeferredHold:
         if outer is not None and outer.join():
             self.reservation = outer
             return outer
-        res = await budget().reserve(need_bytes, wait=_resolve_wait(self.wait), label=self.label)
+        res = await _reserve(need_bytes, wait=_resolve_wait(self.wait), label=self.label)
         res.provisional = provisional
         self.reservation = res
         # Set in the caller's task, so every step after this point joins it.
@@ -1054,6 +1080,8 @@ async def deferred_hold(*, wait=DEFAULT, label: str = "cad") -> AsyncIterator[De
                 _CURRENT.set(None)
         if room.reservation is not None:
             room.reservation.leave()
+            if room.reservation.released and room.reservation.permit:
+                await room.reservation.permit.drain()
 
 
 class _Thread:
@@ -1130,8 +1158,8 @@ async def run_within_budget(
     loop = asyncio.get_running_loop()
     res = current()
     if res is None or not res.join():
-        res = await budget().reserve(default_need() if need_bytes is None else need_bytes,
-                                     wait=_resolve_wait(wait), label=label)
+        res = await _reserve(default_need() if need_bytes is None else need_bytes,
+                             wait=_resolve_wait(wait), label=label)
     call = _Thread(res, label)
     ctx = contextvars.copy_context()
     try:
@@ -1154,3 +1182,6 @@ async def run_within_budget(
                       timeout_s=None if timeout is None else round(timeout, 1),
                       held_mb=round(res.reservation.need_bytes / MB))
         raise
+    finally:
+        if res.released and res.permit:
+            await res.permit.drain()

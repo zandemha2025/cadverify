@@ -11,6 +11,7 @@ import Link from "next/link";
 import { R } from "../routes";
 import { Empty, cx } from "../ui";
 import { usePart } from "./ctx";
+import { CostCoverage } from "./cost-coverage";
 import {
   VERDICT_LABEL,
   biggestTypicalNote,
@@ -51,11 +52,23 @@ export function useChartSel(): Method | null {
 export function CostLayer() {
   const p = usePart();
   const sel = useChartSel();
-  const on = p.lens === "cost" && !p.costOff && !p.interrupted && !!p.data.cost;
+  const on = p.lens === "cost" && !p.interrupted && !!p.data.cost && p.qs.length > 0;
+  const plot = React.useRef<HTMLDivElement>(null);
+  const [size, setSize] = React.useState<{ width: number; height: number }>();
+  React.useLayoutEffect(() => {
+    const el = plot.current;
+    if (!on || !el) return;
+    const resize = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width && height) setSize({ width, height });
+    });
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, [on]);
   const d = p.data.cost?.decision ?? null;
   const chart = React.useMemo(
-    () => chartModel(p.methods, p.qs, p.q, sel?.code ?? null, d?.tooling_process && d.crossover_qty ? d.crossover_qty : null),
-    [p.methods, p.qs, p.q, sel, d],
+    () => chartModel(p.methods, p.qs, p.q, sel?.code ?? null, d?.tooling_process && d.crossover_qty ? d.crossover_qty : null, size),
+    [p.methods, p.qs, p.q, sel, d, size],
   );
   const drag = React.useRef(false);
   const fromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -63,29 +76,34 @@ export function CostLayer() {
     const x = ((e.clientX - r.left) * chart.width) / Math.max(1, r.width);
     return chart.qFromX(x);
   };
+  if (!on) return null;
   const qi = p.qs.indexOf(p.q);
-  const priced = p.methods.filter(isPriced);
-  const lblY = sel && priceAt(sel, p.q) != null ? chart.y(priceAt(sel, p.q)!) : null;
+  const priced = p.methods.filter(m => isPriced(m) && m.prices.has(p.q));
+  const price = sel ? priceAt(sel, p.q) : null;
+  const choice = sel && price != null ? `${sel.name} · ${money(price)} each` : "No price for this process";
   const selHours = routeResources(sel?.prices.get(p.q), null)?.hoursEach ?? null;
   const crossName = d?.tooling_process ? p.methods.find((m) => m.code === d.tooling_process)?.name.toLowerCase() ?? "tooling" : "tooling";
   return (
-    <div className={cx("layer", !on && "off")} style={{ left: 64, top: 270, width: 800, height: 480 }} aria-hidden={!on}>
-      <div className="card" style={{ position: "absolute", inset: 0, padding: "16px 18px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-          <b style={{ fontWeight: 600 }}>Cost each, by how many you make</b>
+    <div className="layer cost-layer card">
+        <div className="cost-heading">
+          <b>Cost each, by how many you make</b>
           <span className="seg" role="group" aria-label="Quantity">
             {p.qs.map((qq) => (
-              <button key={qq} type="button" className={cx("num", qq === p.q && !p.oq && "on")} aria-pressed={qq === p.q && !p.oq} tabIndex={on ? 0 : -1} onClick={() => { p.setQ(qq); p.setOq(""); }}>
+              <button key={qq} type="button" className={cx("num", qq === p.q && !p.oq && "on")} aria-pressed={qq === p.q && !p.oq} tabIndex={0} onClick={() => { p.setQ(qq); p.setOq(""); }}>
                 {qtyWord(qq)}
               </button>
             ))}
           </span>
         </div>
-        <div style={{ position: "relative", width: 760, height: 400, marginTop: 6 }}>
-          <svg width="760" height="400" viewBox="0 0 760 400" aria-hidden="true" style={{ position: "absolute", left: 0, top: 0 }}>
-            <path d={chart.gridY.map((g) => `M40 ${g.y.toFixed(1)} H740`).join(" ")} stroke="#E3E6EA" strokeWidth="1" fill="none" />
-            {chart.crossoverX != null ? <line x1={chart.crossoverX} x2={chart.crossoverX} y1="16" y2="340" stroke="#7A4FD6" strokeOpacity="0.7" strokeWidth="1" strokeDasharray="2 4" /> : null}
-            <line x1={chart.x(p.q)} x2={chart.x(p.q)} y1="16" y2="340" stroke="#141414" strokeOpacity="0.18" strokeWidth="2" />
+        <div className="cost-caption">
+          <b className="num">{choice}{price != null && selHours != null ? ` · ${hoursText(selHours)}` : ""}</b>
+          <span>Parts per order · log scale</span>
+        </div>
+        <div className="cost-plot" ref={plot} dir="ltr">
+          <svg width="100%" height="100%" viewBox={`0 0 ${chart.width} ${chart.height}`} aria-hidden="true">
+            <path d={chart.gridY.map((g) => `M62 ${g.y.toFixed(1)} H${chart.width - 6}`).join(" ")} stroke="#D3D7DC" strokeWidth="1" fill="none" />
+            {chart.crossoverX != null ? <line x1={chart.crossoverX} x2={chart.crossoverX} y1="12" y2={chart.height - 30} stroke="#7A4FD6" strokeWidth="1" strokeDasharray="2 4" /> : null}
+            <line x1={chart.x(p.q)} x2={chart.x(p.q)} y1="12" y2={chart.height - 30} stroke="#141414" strokeOpacity="0.23" strokeWidth="2" />
             {chart.lines.map((l) => (
               <g key={l.code}>
                 <polyline points={l.pts} fill="none" stroke={l.stroke} strokeWidth={l.w} strokeDasharray={l.dash} strokeLinejoin="round" strokeLinecap="round" />
@@ -94,47 +112,20 @@ export function CostLayer() {
             ))}
           </svg>
           {chart.gridY.map((g) => (
-            <span key={g.label} className="num" style={{ position: "absolute", right: 726, top: g.y - 8, fontSize: 11.5, color: "var(--ink3)" }}>
-              {g.label}
-            </span>
+            <span key={g.label} className="num tick-price" style={{ top: g.y }}>{g.label}</span>
           ))}
           {chart.gridX.map((g) => (
-            <span key={g.label} className="num" style={{ position: "absolute", left: g.x, top: 352, transform: "translateX(-50%)", fontSize: 12, color: "var(--ink3)" }}>
-              {g.label}
-            </span>
+            <span key={g.label} className="num tick-count" style={{ left: g.x }}>{g.label}</span>
           ))}
-          {chart.crossoverX != null && d?.crossover_qty ? (
-            <span className="num" style={{ position: "absolute", left: chart.crossoverX, top: 18, transform: "translateX(6px)", fontSize: 11.5, color: "#7A4FD6", whiteSpace: "nowrap" }}>
-              {crossName} tooling crossover ≈ {qtyWord(Math.round(d.crossover_qty))}{d.tooling_dfm_ready ? "" : " · after redesign"}
-            </span>
-          ) : null}
-          <span style={{ position: "absolute", left: 40, top: 376, display: "flex", gap: 16, fontSize: 11.5, color: "var(--ink3)" }}>
-            <span>
-              <b style={{ display: "inline-block", width: 16, height: 3, borderRadius: 2, background: "#141414", verticalAlign: 3 }} /> picked
-            </span>
-            <span>
-              <b style={{ display: "inline-block", width: 16, height: 2, background: "#5B3FC4", verticalAlign: 3 }} /> on your machine
-            </span>
-            <span>
-              <b style={{ display: "inline-block", width: 16, borderTop: "2px dashed #7A4FD6", verticalAlign: 3 }} /> only after a design change
-            </span>
-          </span>
-          <span style={{ position: "absolute", right: 20, top: 376, fontSize: 11.5, color: "var(--ink3)" }}>parts per order, log scale</span>
-          {sel && lblY != null ? (
-            <span className="lbl num" style={{ left: chart.x(p.q), top: lblY }}>
-              {sel.name} · {selHours != null ? `${hoursText(selHours)} · ` : ""}
-              {money(priceAt(sel, p.q))}
-            </span>
-          ) : null}
           <div
             className="chart-hit"
             role="slider"
-            tabIndex={on ? 0 : -1}
+            tabIndex={0}
             aria-label="Quantity"
             aria-valuemin={p.qs[0]}
             aria-valuemax={p.qs[p.qs.length - 1]}
             aria-valuenow={p.q}
-            aria-valuetext={`${qtyWord(p.q)} parts; cheapest ${sel ? `${sel.name.toLowerCase()} at ${money(priceAt(sel, p.q))}` : "none"}; ${priced.length} methods priced`}
+            aria-valuetext={`${qtyWord(p.q)} ${p.q === 1 ? "part" : "parts"}. ${choice}. ${priced.length} methods priced.`}
             onPointerDown={(e) => {
               drag.current = true;
               e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -149,6 +140,7 @@ export function CostLayer() {
             }}
             onPointerUp={() => (drag.current = false)}
             onPointerCancel={() => (drag.current = false)}
+            onLostPointerCapture={() => (drag.current = false)}
             onKeyDown={(e) => {
               const step = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 0;
               if (!step && e.key !== "Home" && e.key !== "End") return;
@@ -159,7 +151,16 @@ export function CostLayer() {
             }}
           />
         </div>
-      </div>
+        <div className="cost-legend">
+          <span>Selected</span>
+          {priced.some(m => m.inHouse) ? <span className="owned">On your machine</span> : null}
+          {priced.some(m => m.verdict === "bad") ? <span className="redesign">Requires a design change</span> : null}
+          {chart.crossoverX != null && d?.crossover_qty ? (
+            <span className="num crossover">
+              {crossName} tooling crossover ≈ {qtyWord(Math.round(d.crossover_qty))}{d.tooling_dfm_ready ? "" : " · after redesign"}
+            </span>
+          ) : null}
+        </div>
     </div>
   );
 }
@@ -347,7 +348,6 @@ export function CostSheet() {
   const cost = p.data.cost;
   const priced = p.methods.filter((m) => isPriced(m) && m.prices.has(p.q));
   const ranked = [...priced].sort((a, b) => priceAt(a, p.q)! - priceAt(b, p.q)!);
-  const order = new Map(ranked.map((m, i) => [m.code, i]));
   const oq = otherQtyNote(p.methods, p.qs, p.oq);
   const oqRaw = Number.parseInt(p.oq, 10);
   const oqN = Number.isFinite(oqRaw) && oqRaw >= 1 && oqRaw <= 1_000_000 ? oqRaw : null;
@@ -402,11 +402,12 @@ export function CostSheet() {
           </Empty>
         ) : (
           <div className="swap">
+            <CostCoverage rows={cost.estimates} selected={selEst} quantity={p.q} />
             <div className="gh">
-              <span>At {qtyWord(p.q)}, cheapest first</span>
-              <span>price each</span>
+              <span>{ranked.length ? `At ${qtyWord(p.q)}, cheapest first` : "No finished prices at this quantity"}</span>
+              {ranked.length ? <span>price each</span> : null}
             </div>
-            <div className="rank" style={{ height: priced.length * 56 }}>
+            <div className="rank">
               {/* me-20: the rows are in price order on the page itself (read aloud, copied, tabbed through), not only drawn in it. */}
               {ranked.map((m) => {
                 const line = inText(rowLine(m, routeResources(m.prices.get(p.q), vol), m.prices.get(p.q)!.material), unit);
@@ -420,10 +421,9 @@ export function CostSheet() {
                     p.setCostPick(m.code);
                     p.setSel(m.code);
                   }}
-                  style={{ transform: `translateY(${(order.get(m.code) ?? 0) * 56}px)` }}
                 >
                   <span>
-                    <b>{m.name}</b>
+                    <b dir="auto">{m.name}</b>
                     <small className="num" title={line}>
                       {line}
                     </small>
@@ -448,7 +448,7 @@ export function CostSheet() {
                     <React.Fragment key={f.k}>
                       <span>
                         {f.k}
-                        {f.s ? <small style={{ display: "block", fontSize: 12 }}>{f.s}</small> : null}
+                        {f.s ? <small dir="auto" style={{ display: "block", fontSize: 12 }}>{f.s}</small> : null}
                       </span>
                       <b className="num">{f.v}</b>
                     </React.Fragment>
@@ -580,10 +580,10 @@ export function CostSheet() {
               </div>
             ) : null}
             {selEst ? <CostLines estimate={selEst} where={sel?.inHouse ? "in-house" : "process’s"} /> : null}
-            {p.data.key && p.data.decisionId ? (
+            {selEst && p.data.key && p.data.decisionId ? (
               <div className="note">
                 <b>Cost breakdown</b>
-                <span>Every line of this price, its source and rate; change a rate, compare processes and quantities, save scenarios.</span>
+                <span>Inspect each line and its source. Change a rate, compare quantities or save a scenario.</span>
                 <span>
                   <Link className="btn sm" href={wbHref("glass", p.data.key, { decision: p.data.decisionId, proc: sel?.code, q: p.q })}>
                     Open the cost breakdown

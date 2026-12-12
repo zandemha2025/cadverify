@@ -29,12 +29,12 @@ import { isAppPath } from "@/lib/app-routes";
  * showing what is on now. Supplier share pages (/s/...) load nothing and ask
  * nothing: the supplier isn't ScaleCAD's visitor.
  */
-export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
+export function Analytics({ token, nonce, blocked = false }: { token: string; nonce?: string; blocked?: boolean }) {
   const path = usePathname();
   const [choices, setChoices] = React.useState<PrivacyChoices | null>(null);
   const [ready, setReady] = React.useState(false);
   const [asked, setAsked] = React.useState(false);
-  const free = trackingFreePath(path);
+  const free = blocked || trackingFreePath(path);
   const on = free ? NONE : effectiveChoices(choices);
 
   React.useEffect(() => {
@@ -53,12 +53,13 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
   }, []);
 
   React.useEffect(() => {
-    if (!token || !ready) return;
+    if (!ready) return;
     if (!on.analytics) {
       if (posthog.__loaded) { posthog.stopSessionRecording(); posthog.opt_out_capturing(); posthog.reset(); }
       window.dispatchEvent(new Event("scalecad-analytics-ready"));
       return;
     }
+    if (!token) return;
     if (!posthog.__loaded) posthog.init(token, {
       api_host: "https://us.i.posthog.com", ui_host: "https://us.posthog.com",
       defaults: "2026-05-30", person_profiles: "identified_only",
@@ -149,7 +150,13 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
     if (stop.reload && "reb2b" in window) location.reload();
   }
 
-  if (!ready || free) return null;
+  if (!ready) return null;
+  if (free) return asked ? (
+    <aside data-private role="status" className="fixed bottom-3 left-3 right-3 sm:right-auto z-50 max-w-md rounded-xl border bg-white p-4 text-sm text-black shadow-lg">
+      <p>Analytics, recordings and visitor identification are off here. Saved choices apply only where the workspace allows them.</p>
+      <button className="mt-3 rounded border px-3 py-2" type="button" onClick={() => setAsked(false)}>Close</button>
+    </aside>
+  ) : null;
   // Inside the app nothing floats over the work unless asked (account menu, Privacy choices):
   // every signed-in route, the v4 app under /app and the Verify app's pages alike.
   const inApp = isAppPath(path);

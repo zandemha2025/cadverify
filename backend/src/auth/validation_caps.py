@@ -36,6 +36,7 @@ import hashlib
 import logging
 import os
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
@@ -46,6 +47,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
 from src.auth.catalog_allowance import catalog_usage, counted_catalog_hashes
@@ -201,14 +203,16 @@ async def _counts(session, user_id: int, now: datetime, since: datetime | None =
     return int(used or 0), int(reserved or 0)
 
 
-async def _file_counted(session, user_id: int, file_hash: str, now: datetime) -> bool:
-    """Whether this file already holds a check: completed at any time, live work,
-    or a part the account ran in its free catalog run."""
+async def _file_counted(session, user_id: int, file_hash: str, include_live_at: datetime | None = None) -> bool:
+    """Count completed and catalog files. Admission also includes live reservations."""
+    counted = TrialCheck.completed.is_(True)
+    if include_live_at is not None:
+        counted = or_(counted, _live_reservation(include_live_at))
     row = (await session.execute(
         select(TrialCheck.check_id).where(
             TrialCheck.user_id == user_id,
             TrialCheck.file_hash == file_hash,
-            or_(TrialCheck.completed.is_(True), _live_reservation(now)),
+            counted,
         ).limit(1)
     )).first()
     if row is not None:
@@ -339,7 +343,11 @@ async def reserve_check(user_id: int, check_id: str | None, file_hash: str, oper
         raise _unavailable() from exc
 
 
-async def finish_check(user_id: int, check_id: str, operation: str, success: bool) -> None:
+async def finish_check(
+    user_id: int, check_id: str, operation: str, success: bool, *,
+    receipt: Callable[[AsyncSession, bool], Awaitable[None]] | None = None,
+) -> None:
+    """Record a successful check's allowance change under the account lock."""
     try:
         async with get_session_factory()() as session, session.begin():
             # Same lock order as admission, including concurrent viewer requests.
@@ -351,6 +359,9 @@ async def finish_check(user_id: int, check_id: str, operation: str, success: boo
             if success:
                 operations[operation] = "complete"
                 if operation not in {"preview", "preview-analysis", "assembly-json", "assembly-glb"}:
+                    if receipt is not None:
+                        charged = not await _file_counted(session, user_id, row.file_hash)
+                        await receipt(session, charged)
                     row.completed = True
             else:
                 operations.pop(operation, None)

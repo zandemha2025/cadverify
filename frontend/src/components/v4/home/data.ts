@@ -89,8 +89,8 @@ export async function makeIndex(summary: MakeSummary, fresh = false): Promise<{ 
   return { byPart, partial };
 }
 
-export function records(fresh = false): Promise<{ cost_decisions: RecordRow[]; has_more: boolean }> {
-  return load(`/cost-decisions?limit=100`, fresh);
+export function records(): Promise<{ cost_decisions: RecordRow[]; has_more: boolean }> {
+  return getJson("/cost-decisions?limit=100");
 }
 
 export function machines(fresh = false): Promise<MachineRow[]> {
@@ -101,9 +101,13 @@ export function changes(fresh = false): Promise<ChangeRow[]> {
   return load<{ change_requests: ChangeRow[] }>(`/governance/change-requests`, fresh).then((b) => b.change_requests ?? []);
 }
 
-/** Real (not stand-in) actual-cost records. */
-export function actualCount(fresh = false): Promise<number> {
-  return load<{ records: { stand_in?: boolean }[] }>(`/ground-truth`, fresh).then((b) => (b.records ?? []).filter((r) => !r.stand_in).length);
+/** Recheck the eligible count on every visit after a job or quote may have changed. */
+export async function actualCount(): Promise<number> {
+  const { eligible, logged } = await getJson<{ eligible: number; logged: number }>("/ground-truth/calibration/summary");
+  if (!Number.isSafeInteger(eligible) || !Number.isSafeInteger(logged) || eligible < 0 || eligible > logged) {
+    throw new Error("Could not confirm how many costs qualify for calibration.");
+  }
+  return eligible;
 }
 
 export interface PortfolioLite {

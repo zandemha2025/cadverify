@@ -139,6 +139,37 @@ def _blocker(p: OrgPlan) -> dict[str, Any]:
     }
 
 
+async def _blockers(
+    session: AsyncSession, plans: list[OrgPlan], user_id: int, *, lock: bool,
+) -> list[dict[str, Any]]:
+    """Preview and cancellation preflight use the same checks as the locked transaction."""
+    from src.services.tenant_controls import (
+        check_departure,
+        ensure_disposal_allowed,
+        held,
+    )
+    from src.services.usage_access import lock_key
+
+    blockers = []
+    for plan in sorted(plans, key=lambda p: p.org_id):
+        try:
+            if lock:
+                await lock_key(session, "controls", plan.org_id)
+            await check_departure(session, plan.org_id, user_id, lock=lock)
+            if plan.action == DELETE:
+                await ensure_disposal_allowed(session, plan.org_id, lock=lock)
+            elif await held(session, plan.org_id):
+                raise HTTPException(409, "Account deletion is paused by an active hold")
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+            blockers.append({**_blocker(plan), "message": exc.detail})
+        else:
+            if plan.action == BLOCKED:
+                blockers.append(_blocker(plan))
+    return blockers
+
+
 async def _billing(session: AsyncSession, user_id: int, *, lock: bool = False) -> Optional[BillingAccount]:
     stmt = select(BillingAccount).where(BillingAccount.user_id == user_id)
     if lock:
@@ -190,7 +221,7 @@ async def account_deletion_preview(session: AsyncSession, user_id: int) -> dict[
     for p in plans:
         if p.action == DELETE:
             deleted.append({"org_id": p.org_id, "name": p.name, "will_remove": await dd._org_counts(session, p.org_id)})
-    blockers = [_blocker(p) for p in plans if p.action == BLOCKED]
+    blockers = await _blockers(session, plans, user_id, lock=False)
     return {
         "email": user.email,
         "can_delete": not blockers,
@@ -373,7 +404,7 @@ async def delete_account(
         )
     # Refuse a blocked deletion before Stripe is asked to cancel anything; the
     # same check runs again under the locks below.
-    early = [_blocker(p) for p in await _plan(session, user_id) if p.action == BLOCKED]
+    early = await _blockers(session, await _plan(session, user_id), user_id, lock=False)
     if early:
         raise HTTPException(
             status_code=409,
@@ -396,7 +427,7 @@ async def delete_account(
             select(Organization.id).where(Organization.id.in_(org_ids)).order_by(Organization.id).with_for_update()
         )
     plans = await _plan(session, user_id)
-    blockers = [_blocker(p) for p in plans if p.action == BLOCKED]
+    blockers = await _blockers(session, plans, user_id, lock=True)
     if blockers:
         # Something changed in the moment since the first check. The plan, if
         # any, is already cancelled at Stripe; say so.

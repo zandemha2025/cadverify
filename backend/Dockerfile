@@ -70,6 +70,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libglu1-mesa \
+    libseccomp2 \
     libxcursor1 \
     libxfixes3 \
     libxft2 \
@@ -192,6 +193,9 @@ ENV PYTHONDONTWRITEBYTECODE=1
 # after a check ends. Measured on the catalog path: peak 15-30% lower on top of
 # compute_budget's malloc_trim (docs/BIG_FILES.md). Override per service if needed.
 ENV MALLOC_ARENA_MAX=2
+# Geometry work runs in bounded processes. Do not start another worker pool
+# per process based on the CPU count of the host outside the container.
+ENV OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 # Containment envelope: untrusted-CAD analysis runs in a capped, killable
 # child process (RLIMIT_AS below the instance's memory so a runaway allocation

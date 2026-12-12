@@ -14,7 +14,7 @@ another org nor make their sign-in ambiguous.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from fastapi import HTTPException
@@ -26,7 +26,7 @@ from src.auth.org_context import org_is_personal
 from src.config.public_urls import error_doc_url
 from src.auth.sso_org import sso_org_id
 from src.db.models import Membership, SamlGroupMapping, User
-from src.services.org_service import ORG_ROLE_RANK, VALID_ORG_ROLES
+from src.services.org_service import ORG_ROLE_RANK, VALID_ORG_ROLES, directory_suspended
 
 MAX_ATTRIBUTE_NAME_LEN = 200
 MAX_GROUP_VALUE_LEN = 1000
@@ -51,9 +51,12 @@ class SamlGroupAssignment:
     unchanged: bool = False
     matched_mapping_ids: tuple[int, ...] = ()
     attribute_names: tuple[str, ...] = ()
+    suspended: bool = False
 
     @property
     def status(self) -> str:
+        if self.suspended:
+            return "suspended"
         if not self.matched:
             return "no_match"
         if self.created:
@@ -291,6 +294,8 @@ async def apply_saml_group_assignment(
     assignment = await resolve_saml_group_assignment(session, attributes)
     if not assignment.matched or assignment.org_id is None or assignment.org_role is None:
         return assignment
+    if await directory_suspended(session, assignment.org_id, user_id):
+        return replace(assignment, suspended=True)
 
     membership = (
         await session.execute(

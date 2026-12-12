@@ -1,0 +1,100 @@
+.ob .control-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px 20px;
+  padding-block: 16px;
+  border-block: 1px solid var(--rule2);
+}
+.ob .control-summary > div {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+.ob .control-summary b {
+  font-size: 16px;
+  font-weight: 550;
+}
+.ob .control-center .desk-selector {
+  margin-block: 15px;
+  gap: 5px;
+}
+.ob .control-center .desk-selector button {
+  min-height: 42px;
+}
+.ob .control-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 28%);
+  align-items: start;
+  gap: clamp(14px, 2vw, 28px);
+}
+.ob .control-body {
+  display: grid;
+  gap: 18px;
+}
+.ob .control-center .desk-form {
+  align-items: start;
+}
+.ob .control-center :where(.desk-form > :not(button), .desk-field, fieldset) {
+  width: 100%;
+}
+.ob .control-center :is(.desk-check, .desk-field, .desk-event, .desk-actions, .desk-form, .desk-facts) {
+  margin-block-start: 14px;
+}
+.ob .control-center .desk-form > :where(.desk-field, .desk-check, .desk-actions) {
+  margin-block-start: 0;
+}
+.ob .control-center .desk-event {
+  display: grid;
+  gap: 6px;
+  border-block-start: 1px solid var(--rule);
+  padding-block-start: 14px;
+}
+.ob .control-center .desk-event h3 {
+  font-weight: 550;
+  font-size: 16px;
+}
+.ob .control-center .desk-event .desk-actions {
+  margin-block-start: 5px;
+}
+.ob .control-center aside p {
+  font-size: 13.5px;
+}
+.ob .control-checks {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ob .control-center input[type="file"] {
+  font-size: 13px;
+}
+.ob .control-center input[type="date"] {
+  min-width: 0;
+}
+.ob .control-center .desk-facts.control-keys {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ob .control-center :is(.desk-note, .desk-warning) {
+  margin-block-end: 14px;
+}
+@media (max-width: 930px) {
+  .ob .control-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .ob .control-center .desk-facts.control-keys {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 525px) {
+  .ob .control-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .ob .control-summary b {
+    font-size: 14px;
+  }
+}

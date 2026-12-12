@@ -265,6 +265,7 @@ async def test_rotate_audit_failure_never_commits_revocation(monkeypatch):
             return self.row
 
     session = AsyncMock()
+    session.scalar.return_value = None  # No tenant lifetime restriction.
     session.execute.side_effect = [
         Result(("rotate-me", "org-1", "oldpref", "read", None)),
         Result(("member",)),

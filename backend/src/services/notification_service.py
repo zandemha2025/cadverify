@@ -33,7 +33,7 @@ def _clean_severity(severity: str) -> str:
     return severity if severity in VALID_SEVERITIES else "info"
 
 
-def _visible_to(user_id: int):
+def _visible_to(user_id: int, api_key_id: int = 0):
     """Rows ``user_id`` may see: no ``audience_role``, or one at or below their role
     in the notification's org (viewer < member < admin). An audience nobody
     recognises is shown to nobody; a non-member sees only audience-less rows
@@ -49,7 +49,26 @@ def _visible_to(user_id: int):
                        (caller_role == "viewer", 1), else_=0)
     needed = case((Notification.audience_role == "admin", 3), (Notification.audience_role == "member", 2),
                   (Notification.audience_role == "viewer", 1), else_=99)
-    return or_(Notification.audience_role.is_(None), caller_rank >= needed)
+    from src.db.models import CostDecision
+    from src.db.usages import PartUsage, UsageGrant
+    from src.services.usage_access import live_grants
+
+    owner_access = (select(UsageGrant.id)
+        .join(PartUsage, and_(PartUsage.org_id == UsageGrant.org_id, PartUsage.id == UsageGrant.usage_id))
+        .join(Membership, and_(Membership.org_id == UsageGrant.org_id, Membership.id == UsageGrant.membership_id,
+                               Membership.user_id == user_id))
+        .where(UsageGrant.org_id == Notification.org_id, UsageGrant.usage_id == Notification.source_id,
+               PartUsage.owner == user_id, UsageGrant.user_id == user_id, UsageGrant.action == "read",
+               UsageGrant.api_key_id == api_key_id, *live_grants(_now()))
+        .correlate(Notification).exists())
+    cost = CostDecision.__table__.c
+    hidden_cost = (select(PartUsage.id)
+        .join(CostDecision.__table__, and_(cost.org_id == PartUsage.org_id, cost.mesh_hash == PartUsage.mesh_hash))
+        .where(PartUsage.org_id == Notification.org_id, PartUsage.design_id.is_not(None),
+               cost.ulid == Notification.source_id).correlate(Notification).exists())
+    return and_(or_(Notification.audience_role.is_(None), caller_rank >= needed),
+                or_(Notification.source_type != "usage", owner_access),
+                or_(Notification.source_type != "cost_decision", ~hidden_cost))
 
 
 def _source(source_type: Optional[str], source_id: Optional[str]) -> tuple[str, str]:
@@ -155,6 +174,7 @@ async def list_notifications(
     *,
     org_id: str,
     user_id: int,
+    api_key_id: int = 0,
     status: str = "open",
     unread: bool = True,
     dismissed: bool = False,
@@ -178,7 +198,7 @@ async def list_notifications(
                 NotificationRead.user_id == user_id,
             ),
         )
-        .where(Notification.org_id == org_id, _visible_to(user_id))
+        .where(Notification.org_id == org_id, _visible_to(user_id, api_key_id))
     )
     if status != "all":
         if status not in VALID_STATUSES:
@@ -207,6 +227,7 @@ async def mark_read(
     *,
     org_id: str,
     user_id: int,
+    api_key_id: int = 0,
     notification_id: str,
 ) -> tuple[Notification, datetime, Optional[datetime]]:
     row = (
@@ -214,7 +235,7 @@ async def mark_read(
             select(Notification).where(
                 Notification.org_id == org_id,
                 Notification.ulid == notification_id,
-                _visible_to(user_id),
+                _visible_to(user_id, api_key_id),
             )
         )
     ).scalars().first()
@@ -244,6 +265,7 @@ async def dismiss_notification(
     *,
     org_id: str,
     user_id: int,
+    api_key_id: int = 0,
     notification_id: str,
 ) -> tuple[Notification, datetime, datetime]:
     """Dismiss one notification for one user without changing org state."""
@@ -252,7 +274,7 @@ async def dismiss_notification(
             select(Notification).where(
                 Notification.org_id == org_id,
                 Notification.ulid == notification_id,
-                _visible_to(user_id),
+                _visible_to(user_id, api_key_id),
             )
         )
     ).scalars().first()
@@ -288,6 +310,7 @@ async def restore_notification(
     *,
     org_id: str,
     user_id: int,
+    api_key_id: int = 0,
     notification_id: str,
 ) -> tuple[Notification, Optional[datetime], None]:
     """Restore one user's dismissed notification, preserving its read state."""
@@ -296,7 +319,7 @@ async def restore_notification(
             select(Notification).where(
                 Notification.org_id == org_id,
                 Notification.ulid == notification_id,
-                _visible_to(user_id),
+                _visible_to(user_id, api_key_id),
             )
         )
     ).scalars().first()
@@ -323,6 +346,7 @@ async def mark_all_read(
     *,
     org_id: str,
     user_id: int,
+    api_key_id: int = 0,
 ) -> tuple[int, Optional[datetime]]:
     rows = (
         await session.execute(
@@ -338,7 +362,7 @@ async def mark_all_read(
                 Notification.org_id == org_id,
                 Notification.status == "open",
                 NotificationRead.id.is_(None),
-                _visible_to(user_id),
+                _visible_to(user_id, api_key_id),
             )
         )
     ).scalars().all()

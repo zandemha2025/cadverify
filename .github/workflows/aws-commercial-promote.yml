@@ -274,6 +274,8 @@ jobs:
         id: holdout
         env:
           CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64: ${{ secrets.CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64 }}
+          CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64: ${{ vars.CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64 }}
+          CADVERIFY_HOLDOUT_SIGNATURE_B64: ${{ secrets.CADVERIFY_HOLDOUT_SIGNATURE_B64 }}
         run: python3 backend/scripts/ci/validate_supplier_holdout.py
 
       - name: Download exact scanned release image artifacts
@@ -420,6 +422,8 @@ jobs:
         id: holdout
         env:
           CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64: ${{ secrets.CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64 }}
+          CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64: ${{ vars.CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64 }}
+          CADVERIFY_HOLDOUT_SIGNATURE_B64: ${{ secrets.CADVERIFY_HOLDOUT_SIGNATURE_B64 }}
         run: python3 backend/scripts/ci/validate_supplier_holdout.py
 
       - name: Require production supplier holdout digest to equal staging

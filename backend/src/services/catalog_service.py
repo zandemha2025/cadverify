@@ -221,16 +221,20 @@ def make_now_estimate(cost_result_json: dict, *, at_opening_qty: bool = False,
     proc = (decision.get("make_now_process") or "").strip()
     if not proc:
         return None
+    from src.costing.route_scope import complete, eligible_pick
+
     estimates = [e for e in cost_result_json.get("estimates") or [] if isinstance(e, dict)]
     if at_opening_qty:
         q = opening_qty(cost_result_json.get("quantities") or [e.get("quantity") for e in estimates], declared)
         rec = (decision.get("recommendation") or {}).get(str(q)) or {}
+        if not eligible_pick(cost_result_json, rec if rec.get("process") else {"process": proc}, q):
+            return None
         if rec.get("process"):
             picked = [e for e in estimates if e.get("process") == rec["process"] and e.get("quantity") == q]
             if picked:
                 mat = rec.get("material")
                 return next((e for e in picked if mat and e.get("material") == mat), picked[0])
-    matches = [e for e in estimates if e.get("process") == proc]
+    matches = [e for e in estimates if e.get("process") == proc and complete(e)]
     if not matches:
         return None
     if at_opening_qty:
@@ -793,8 +797,10 @@ def recommendation_basis_at_quantity(
         ),
         None,
     )
+    from src.costing.route_scope import complete
+
     if estimate and (
-        estimate.get("dfm_ready") is False
+        not complete(estimate) or estimate.get("dfm_ready") is False
         or estimate.get("environment_excluded") is True
     ):
         return None
@@ -1811,9 +1817,15 @@ def route_at_quantity(result_json: dict, annual_volume: Optional[int],
     if not qs:
         return None
     q = annual_volume if annual_volume in qs else next((x for x in qs if x > 1), qs[0])
+    from src.costing.route_scope import eligible_pick
+
     r = rec.get(str(q)) or {}
+    if not eligible_pick(result_json, r, q):
+        return None
     opt = (decision.get("options") or {}).get(str(q)) or {}
     inside = opt.get("in_house") or {}
+    if not eligible_pick(result_json, inside, q):
+        inside = {}
     if not inside.get("process"):
         # No in-house side priced at this quantity: the machine the fit chose, unpriced.
         res = ((result_json or {}).get("verification") or {}).get("resource") or {}

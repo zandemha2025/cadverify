@@ -172,3 +172,51 @@ def test_a_failed_ray_cast_is_reported_not_passed():
     ctx.mesh.ray = Broken()
     (issue,) = check_undercuts_molding(ctx, ProcessType.DIE_CASTING)
     assert issue.code == "ANALYSIS_PARTIAL" and "Undercut check incomplete" in issue.message
+
+
+@pytest.mark.parametrize("elevation", [-120.0, 270.0])
+def test_dense_outer_planes_preserve_the_exact_z_release_without_rays(monkeypatch, elevation):
+    # Each cap has 32 triangles. Every point on it can move straight out.
+    # Sidewalls still belong to the draft check.
+    from trimesh.ray.ray_triangle import RayMeshIntersector
+
+    part = _box([100, 60, 3], (0, 0, elevation)).subdivide().subdivide()
+    ctx = _ctx(part)
+    ctx.mesh.ray = RayMeshIntersector(ctx.mesh)
+    monkeypatch.setenv("RAYCAST_SAMPLE_THRESHOLD", "4")
+    assert int(np.count_nonzero(ctx.angles_from_up_deg <= 80)) == 32
+    blocked = ctx.z_release_blocked
+    assert blocked is not None
+    assert not blocked.any()
+    for process in MOLDS:
+        assert check_undercuts_molding(ctx, process) == []
+
+
+def test_dense_caps_never_hide_shadowed_faces_inside_the_envelope(monkeypatch):
+    from trimesh.ray.ray_triangle import RayMeshIntersector
+
+    # Two blocks with a gap. Exactly two faces in each direction face each other.
+    mesh = trimesh.util.concatenate([_box([10, 10, 1]), _box([10, 10, 1], (0, 0, 2))])
+    ctx = _ctx(mesh)
+    ctx.mesh.ray = RayMeshIntersector(ctx.mesh)
+    expected = np.isin(mesh.triangles_center[:, 2], [0.5, 1.5])
+    assert expected.sum() == 4
+    monkeypatch.setenv("RAYCAST_SAMPLE_THRESHOLD", "2")
+    assert np.array_equal(ctx.z_release_blocked, expected)
+    monkeypatch.setenv("RAYCAST_SAMPLE_THRESHOLD", "1")
+    retry = _ctx(mesh.copy())
+    retry.mesh.ray = RayMeshIntersector(retry.mesh)
+    assert retry.z_release_blocked is None
+
+
+def test_only_exact_outer_planes_leave_the_portable_ray_budget(monkeypatch):
+    from trimesh.ray.ray_triangle import RayMeshIntersector
+
+    mesh = _box([10, 10, 1]).subdivide().subdivide()
+    # A shallow recess smaller than the normal offset still needs a real check.
+    upper = mesh.vertices[:, 2] == 0.5
+    mesh.vertices[upper & (np.abs(mesh.vertices[:, 0]) < 5), 2] -= 1e-8
+    ctx = _ctx(mesh)
+    ctx.mesh.ray = RayMeshIntersector(ctx.mesh)
+    monkeypatch.setenv("RAYCAST_SAMPLE_THRESHOLD", "2")
+    assert ctx.z_release_blocked is None

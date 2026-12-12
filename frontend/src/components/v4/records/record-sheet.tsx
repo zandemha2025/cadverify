@@ -20,6 +20,7 @@ import {
   defaultQty,
   inHouseAt,
   outcomeLocks,
+  priceHeld,
   rangeOf,
   recordFacts,
   routeOptions,
@@ -53,6 +54,40 @@ export function RecordSheet({ id, toast }: { id: string; toast: (m: string) => v
         ) : (
           <Skeleton rows={6} label={loading ? "Loading the record" : "Loading"} />
         )}
+      </RecSheet>
+    );
+  }
+  if (priceHeld(detail)) {
+    return (
+      <RecSheet label="The selected record" reveal>
+        <div className="top">
+          <h2 className="stitle" style={{ overflowWrap: "anywhere" }}>{detail.label || detail.filename}</h2>
+          <p className="idl">Record {detail.id}</p>
+        </div>
+        <div className="scroll">
+          <div className="stale" role="note">
+            <b>Price quarantined</b>
+            <span>ScaleCAD cannot verify which costs calibrated this estimate. Sharing and exports are closed.
+              Recheck the part before approving a new price.</span>
+            <span><Link href={R.check} className="btn sm">Check the part again</Link></span>
+          </div>
+          <div className="gh"><span>History</span><span>{stampUtc(detail.created_at)}</span></div>
+          <div className="kv">
+            <span>Prior approval</span><b>{detail.approved_at ? stampUtc(detail.approved_at) : "None recorded"}</b>
+            <span>Prior outcome</span><b>{detail.user_disposition_label || "None recorded"}</b>
+            <span>Quarantined</span><b>{detail.stale_at ? stampUtc(detail.stale_at) : "Time unknown"}</b>
+            <span>Engine</span><b>{detail.engine_version ?? "Unrecorded"}</b>
+          </div>
+          <div className="gh"><span>Historical estimates</span></div>
+          <div className="kv">
+            {(detail.result.estimates ?? []).map((line, index) => (
+              <React.Fragment key={index}>
+                <span>{way(line.process)} · {line.material} · {num(line.quantity)}</span>
+                <b>{money(line.unit_cost_usd)}</b>
+              </React.Fragment>
+            ))}
+          </div>
+        </div>
       </RecSheet>
     );
   }
@@ -164,11 +199,18 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   return (
     <RecSheet label="The selected record" reveal>
       <div className="top">
+        <button type="button" className="btn sm back-to-rows" onClick={() => {
+          const target = document.querySelector<HTMLButtonElement>("button.rec[aria-pressed=true]")
+            ?? document.querySelector<HTMLButtonElement>(".rc-filters button[aria-pressed=true]");
+          target?.focus({ preventScroll: true });
+          target?.scrollIntoView({ block: "center" });
+        }}>Back to list</button>
         <h2 className="stitle" style={{ overflowWrap: "anywhere" }}>
           {detail.label || detail.filename}
         </h2>
         <p className="smeta">
           {whatLine(f, tag)} · {stampUtc(detail.created_at)}
+          {detail.mesh_hash ? <> · <Link href={R.uses(detail.mesh_hash)}>Review uses</Link></> : null}
         </p>
         <p className="idl" style={{ margin: "4px 0 0" }}>
           Record {detail.id}
@@ -229,16 +271,21 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             </label>
             <label className="row2">
               <span>Route</span>
-              <select
-                aria-label="Route the outcome is about"
-                value={routeVal ?? "none"}
-                onChange={(e) => {
-                  setRoutePick(e.target.value);
-                  setWhy(null);
-                }}
-              >
-                {options.length ? options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>) : <option value="none">No price at this quantity</option>}
-              </select>
+              <span className="route-select">
+                <select
+                  aria-label="Route the outcome is about"
+                  value={routeVal ?? "none"}
+                  onChange={(e) => {
+                    setRoutePick(e.target.value);
+                    setWhy(null);
+                  }}
+                >
+                  {options.length ? options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>) : <option value="none">No price at this quantity</option>}
+                </select>
+                <span aria-hidden="true" id="record-route-detail" className="route-detail" dir="auto">
+                  {route?.label ?? "No price at this quantity"}
+                </span>
+              </span>
             </label>
             <div className="seg4" role="radiogroup" aria-label="Outcome">
               {OUTCOMES.map((o) => {

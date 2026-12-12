@@ -30,6 +30,7 @@ import { Frame, Column, Head } from "../home/frame";
 import { PartialAlert, Skeleton } from "../home/states";
 import { PartThumb } from "../home/thumb";
 import { classifyDrop, refusal } from "../home/drop";
+import { priorStatus } from "../records/standing";
 import { recentRows, yoursOf, type HomeInput } from "../home/home-derive";
 import * as api from "../home/data";
 import { allowanceLines, firstSteps, homeMode, materialWord, ranOnMachines, resumeCard, type FirstStep, type HomeMode } from "./first-run";
@@ -113,7 +114,9 @@ export function FirstHome({
   const x = useExtra(input, mode);
 
   const latest = x.latest;
-  const cost = latest?.result ?? null;
+  const current = latest ?? input.records?.[0];
+  const previous = current && priorStatus(current);
+  const cost = previous ? null : latest?.result ?? null;
   const key = latest?.mesh_hash ?? input.records?.[0]?.mesh_hash ?? null;
   const file = latest?.filename ?? input.records?.[0]?.filename ?? null;
   const partHref = key ? R.part(key) : R.parts;
@@ -139,7 +142,7 @@ export function FirstHome({
   const done = steps.filter((s) => s.tone === "done").length;
   const checkedAt = latest?.created_at ? Date.parse(latest.created_at) : NaN;
   const addedAfter = input.machines && Number.isFinite(checkedAt) ? input.machines.some((m) => !!m.created_at && Date.parse(m.created_at) > checkedAt) : null;
-  const resume = mode === "back" && file && key ? resumeCard({ file, partHref, cost, machines: nMachines, onMachines, addedAfter, hrefs: { addMachines: addHref, rates: R.rates, recheck: `${partHref}?lens=shop` } }) : null;
+  const resume = mode === "back" && file && key ? resumeCard({ file, partHref, previous: previous && current ? { status: previous, href: R.record(current.id) } : undefined, cost, machines: nMachines, onMachines, addedAfter, hrefs: { addMachines: addHref, rates: R.rates, recheck: `${partHref}?lens=shop` } }) : null;
 
   const left = usage ? (usage.unlimited ? null : usage.remaining) : null;
   const checksFact = !usage ? null : usage.unlimited ? "Pilot plan · checks aren’t counted" : `${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} ${usage.remaining === 1 ? "check" : "checks"}${mode === "back" ? " left" : ""}`;

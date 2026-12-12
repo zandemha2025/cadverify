@@ -1,84 +1,69 @@
-"""Local arithmetic rehearsals on deliberately synthetic inputs. No imports into ScaleCAD."""
+"""Run the planning engine on the standalone synthetic exercise."""
+
 import argparse
 import json
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 
-def count(value, minimum=0):
+from src.planning.portfolio import portfolio
+from src.planning.spares import spares as compute_spares
+from src.planning.tooling import tooling as compute_tooling
+
+
+def _count(value, minimum=0):
     if type(value) is not int or value < minimum:
-        raise ValueError(f"Expected an integer of at least {minimum}")
-    return value
+        raise ValueError("Counts must be whole numbers in range.")
 
 
 def spares(case):
-    uses, seen = [], set()
-    for use in case["usages"]:
-        key = tuple(use[k] for k in ("org", "part", "revision", "site", "duty"))
-        if not all(isinstance(k, str) and k.strip() for k in key) or key in seen:
-            raise ValueError("Missing or repeated usage identity")
-        seen.add(key)
-        uses.append({"key": key, "geometry": use["geometry"],
-                     "status": "review" if use["criticality"] == "noncritical" else "hold"})
-
-    stock = case["stock"]
-    balance = count(stock["on_hand"]) - count(stock["reserved"])
-    first = {"day": 0, "units": -balance} if balance < 0 else None
-    for day, change in sorted(stock["events"]):
-        count(day)
-        if type(change) is not int:
-            raise ValueError("Stock events need signed unit counts")
-        balance += change
-        if first is None and balance < 0:
-            first = {"day": day, "units": -balance}
-
-    holds = {}
-    for plant in case["plants"]:
-        if plant["valid_through"] is None or plant["valid_through"] < case["review_day"]:
-            holds[plant["name"]] = "expiry missing" if plant["valid_through"] is None else "expired"
-        elif not case["commodity"] or plant["approved_for"] != case["commodity"]:
-            holds[plant["name"]] = "wrong commodity"
-    free = case["free_minutes"]
-    resources = set(free).union(*case["jobs"])
-    overload = {}
-    for resource in sorted(resources):
-        needs = [job.get(resource) for job in case["jobs"]]
-        overload[resource] = None if free.get(resource) is None or None in needs else max(
-            0, sum(count(need) for need in needs) - count(free[resource]))
-    return {"uses": uses, "first_shortage": first, "end_balance": balance, "plant_holds": holds,
-            "overload_min": overload, "realized_savings": None, "plan": "hold",
-            "reason": "No independent qualification, cost evidence or release in this rehearsal"}
+    for key in ("on_hand", "reserved"):
+        _count(case["stock"][key])
+    for day, amount in case["stock"]["events"]:
+        _count(day)
+        if type(amount) is not int:
+            raise ValueError("Stock events need signed unit counts.")
+    for row in [case["free_minutes"], *case["jobs"]]:
+        for minutes in row.values():
+            if minutes is not None:
+                _count(minutes)
+    return compute_spares(case)
 
 
 def tooling(case):
-    rate = case["paired_yield_percent"]
-    if rate is None:
-        return {"plan": "hold", "missing": "paired yield"}
-    if count(rate, 1) > 100:
-        raise ValueError("Yield above 100%")
-    orders = [count(q, 1) for q in case["accepted_pairs"].values()]
-    if not orders:
-        return {"plan": "hold", "missing": "orders"}
-    cycles = sum((100 * qty + rate - 1) // rate for qty in orders)
-    free = count(case["shift_min"]) - count(case["committed_min"])
-    target = sum(orders) * count(case["target_cents_per_pair"])
-    runtime = cycles * count(case["minutes_per_start"], 1) + len(orders) * count(case["setup_min_per_size"])
-    base = cycles * count(case["cost_cents_per_start"]) + len(orders) * count(case["setup_cents_per_size"])
-    options = []
-    for opt in case["options"]:
-        mins = runtime + count(opt["stop_min"])
-        cost = base + count(opt["fee_cents"])
-        life = count(opt["available_cycles"])
-        options.append({"action": opt["action"], "required_min": mins,
-                        "short_min": max(0, mins - free), "total_cents": cost,
-                        "over_target_cents": max(0, cost - target), "cycles_short": max(0, cycles - life),
-                        "plan": "hold" if mins > free or cost > target or cycles > life else "review"})
-    return {"cycles": cycles, "free_min": free, "options": options}
+    for qty in case["accepted_pairs"].values():
+        _count(qty, 1)
+    for key in (
+        "shift_min",
+        "committed_min",
+        "target_cents_per_pair",
+        "minutes_per_start",
+        "setup_min_per_size",
+        "cost_cents_per_start",
+        "setup_cents_per_size",
+    ):
+        _count(case[key], 1 if key == "minutes_per_start" else 0)
+    for option in case["options"]:
+        _count(option["stop_min"])
+        _count(option["available_cycles"])
+        if option["fee_cents"] is not None:
+            _count(option["fee_cents"])
+    return compute_tooling(case)
 
 
 def run(case):
     if case["purpose"] != "synthetic workflow rehearsal":
         raise ValueError("Use only the synthetic exercise")
-    return {"purpose": case["purpose"], "spares": spares(case["spares"]), "tooling": tooling(case["tooling"])}
+    tools = case["tooling"]
+    if "tool" in tools and "revision" not in tools["tool"]:
+        tools = {**tools, "tool": {**tools["tool"], "revision": tools["transfer"]["insert"]}}
+    return {
+        "purpose": case["purpose"],
+        "spares": spares(case["spares"]),
+        "tooling": tooling(tools),
+        "portfolio": portfolio(case.get("portfolio", {}), require_booking=False),
+    }
 
 
 if __name__ == "__main__":

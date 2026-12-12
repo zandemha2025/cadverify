@@ -60,7 +60,7 @@ def test_the_summary_says_which_population_and_calibration_ignores_invoices():
     s = acc.summarize(rows)
     assert (s["parts"], s["actuals"], s["enough"]) == (0, 0, False)
     assert s["bought"]["actuals"] == 10 and s["bought"]["parts"] == 10 and s["bought"]["enough"]
-    assert s["bought"]["population"].startswith("What you paid suppliers")
+    assert s["bought"]["population"].startswith("Supplier invoices")
     assert s["population"].startswith("Your own job costs")
     prop = acc.proposal(rows)
     assert prop["parts"] == 0 and prop["processes"] == [] and not prop["enough"] and prop["bought_excluded"] == 10

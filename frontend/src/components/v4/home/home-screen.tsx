@@ -77,12 +77,12 @@ function useHomeData() {
         () => done(s, false),
       );
     for (const s of which) {
-      if (s === "records") go(s, api.records(fresh), (b) => patch({ records: b.cost_decisions, recordsMore: b.has_more }));
+      if (s === "records") go(s, api.records(), (b) => patch({ records: b.cost_decisions, recordsMore: b.has_more }));
       if (s === "parts") go(s, api.catalogPage(1, fresh), (b) => patch({ parts: b.rows, partsTotal: api.catalogTotal(b.facets) }));
       if (s === "make") go(s, api.makeRollup(fresh), (b) => patch({ make: b.summary }));
       if (s === "machines") go(s, api.machines(fresh), (m) => patch({ machines: m }));
       if (s === "changes") go(s, api.changes(fresh), (c) => patch({ changes: c }));
-      if (s === "actuals") go(s, api.actualCount(fresh), (n) => patch({ actuals: n }));
+      if (s === "actuals") go(s, api.actualCount(), (n) => patch({ actuals: n }));
       if (s === "portfolio")
         go(s, api.portfolio(fresh), (p) => {
           const f = api.programFacts(p);

@@ -279,8 +279,11 @@ async def test_snapshot_scope_and_quarantine(tmp_path, monkeypatch):
                         "process": "cnc_5axis", "quantity": 420, "actual_unit_cost_usd": price,
                         "material_class": "aluminum", "source_type": "quote", "vendor_quote_id": ref,
                     })
-                imported = await groundtruth_service.load_org_ground_truth(s, w["org"])
-                assert sorted(r.actual_unit_cost_usd for r in imported) == [16, 19, 20]
+                imported = await groundtruth_service.list_records(s, w["org"])
+                private = [r for r in imported if r.source != groundtruth_service.PUBLIC_QUOTE_SOURCE]
+                assert sorted(r.actual_unit_cost_usd for r in private) == [16, 19, 20]
+                assert all(r.stand_in for r in private)
+                assert await groundtruth_service.load_org_ground_truth(s, w["org"]) == []
                 await s.execute(text(
                     "UPDATE cost_decisions SET share_options = NULL WHERE ulid=:u"
                 ), {"u": w["single"]})

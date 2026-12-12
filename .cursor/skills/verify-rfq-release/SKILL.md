@@ -1,23 +1,111 @@
 ---
 name: verify-rfq-release
-description: Check the bounded ScaleCAD supplier package release rule with TLA+, TLC, a negative control and actual PostgreSQL-backed routes after changes to approval, links or downloads.
+description: Check ScaleCAD review authority, named delivery and anonymous release against bounded TLC models, counterexamples and real PostgreSQL routes.
 ---
 
-# Check the release rule
+# Verify supplier access
 
-A supplier copy can be released only if every record was current and approved at build time and remains eligible at the authorization check. Otherwise buyers can send outdated requirements.
+Use disposable local data. Keep invitation IDs, cookies and public links out of retained screenshots. These checks confer no authority to contact a supplier or publish a package.
 
-Run `scripts/enterprise/prove.sh` at repository root with Java 11+, curl and shasum. It uses TLC 1.7.4 pinned by SHA-256. An offline run can set TLA2TOOLS to the verified JAR. An invariant violation is required on the control with enforcement disabled. The actual model must have no errors or unfinished states. Read every result with PStack /statechart, using Release.tla with the given config and release-view.mjs. Inspect both the normal and deliberately broken charts. Then run `scripts/enterprise/verify.sh` as documented in verify-scalecad. Neither check substitutes for the other.
+## Reproduce
 
-## Scope and sync
+1. At the repository root run `scripts/enterprise/prove.sh`. It checks the digest of TLC 1.7.4. Set `TLA2TOOLS` to an offline copy or use the default Java 11+, curl and shasum setup.
+2. In the printed evidence directory, read `fixed.log`, `named.log` and `authority.log`. Require no errors and an empty queue in all three. Each of fifteen broken configurations must violate its own invariant.
+3. Set `PROOF` to that directory. Generate the charts with PStack statechart.
 
-Last verified source commit: `0dfd62d74ef79dfac4cb0ed12a06407b693585f8`. Run `git diff 0dfd62d74ef79dfac4cb0ed12a06407b693585f8 -- backend/src/api/rfq_packages.py backend/src/services/{supplier_links,rfq_package_service,cost_decision_service}.py` from a Bash or Zsh shell. Check any changed caller and downstream lookup as well. Update the sync commit after reviewing every covered change and rerunning both checks. Use /maintain-formal-verification-skill to catch drift.
+```sh
+cd "$PROOF"
+for cfg in Release Broken RetireLink CheckArchive NamedRelease CheckIdentity CheckAgain CheckDuplicate CheckTarget CheckSlot \
+  ReleaseAuthority CheckReviewer CheckIssuer CheckCurrent CheckEvidence CheckPractice CheckSeen CheckGrant
+do
+  case "$cfg" in
+    Release|Broken|RetireLink|CheckArchive) model=Release; view=release ;;
+    NamedRelease|CheckIdentity|CheckAgain|CheckDuplicate|CheckTarget|CheckSlot) model=NamedRelease; view=named ;;
+    *) model=ReleaseAuthority; view=authority ;;
+  esac
+  "$HOME/.agents/skills/statechart/scripts/statechart" "$model.tla" --config "$cfg.cfg" \
+    --view "$view-view.mjs" --out "$cfg-chart"
+done
+```
 
-* Init captures the aggregate build outcome in backend/src/services/rfq_package_service.py create_package. The draft bit stays fixed.
-* ReviewChanges models the aggregate eligibility at the scoped query in require_release. A reapproval timestamp later than creation fails the query. The boolean can toggle more freely in the model than in storage.
-* Share, Revoke and ReadLink cover backend/src/services/supplier_links.py create_package_link, revoke_package_link and _public_package. Public detail, ZIP and CAD use that check. Download covers backend/src/api/rfq_packages.py download_rfq_package.
-* The bounded model considers one package, two aggregate review flags, link state and a violation flag. A step represents the authorization decision. It does not assume a whole request is atomic. Link activity is an input at lookup. Already running transfers, concurrent revocation between reads, identity, row matching, SQL correctness, other exports and single-record links remain outside the proof.
+4. Check each `report.md` and `chart.mmd`. Broken configurations exit 1. Charts merge self-transitions. The broken reviewer model exceeds the chart budget, so inspect its shortest trace.
+5. Run the API and signed browser journeys in [the release record](../../../docs/enterprise/release-authority.md). Also run `python -m pytest -q tests/test_import_practice_pg.py` from `backend` against the disposable database. This includes a previously published inspection, three approvals and a separate issuer. Preserve failed attempts. Repeat the negative controls below in a separate archive.
 
-## Failure handling
+## Source map and limits
 
-A draft followed by Create link is the shortest negative trace. Reproduce a new trace with the HTTP test. If code permits it, fix the release path. If only the abstraction permits it, document the actual transaction boundary and correct the model. Never drop an invariant to pass. In a disposable copy disable the call to require_release in create_package_link and run the API check. It must fail at 200 versus 409. Discard that copy and rerun the intact test before trusting the check.
+Last reviewed source is `3fa2bf070e6610240201b6c8927ccaf6e69172b9`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
+
+```sh
+git diff 3fa2bf070e6610240201b6c8927ccaf6e69172b9 -- \
+  backend/src/api/{rfq_packages,supplier_evidence,tenant_controls,usages}.py \
+  backend/src/imports/{contracts,parse,practice,samples,service}.py backend/src/config/production.py \
+  backend/src/services/{supplier_inbox,supplier_links,rfq_package_service,share_links,share_service,quote_back}.py \
+  backend/src/services/{release_programs,tenant_controls,part_context_service,part_signature_service}.py \
+  backend/src/services/{usage_access,usage_service,usage_reviews,quality}.py backend/src/jobs/release_tasks.py
+```
+
+### Release
+
+`NoReleaseWithoutReview` covers one package, one short ID and the buyer archive. Review eligibility may change during archive preparation. The active program rule remains stable under the transaction lock. A fresh ID starts a separate run.
+
+| Step | Implementation |
+| --- | --- |
+| Init, ReviewChanges | `rfq_package_service.create_package` freezes the build. `releasable` checks current approvals, dates, instructions and controlled hashes. |
+| Share, Revoke, ReadLink | `supplier_links.create_package_link`, `revoke_package_link` and `_public_package` gate detail, ZIP and CAD. |
+| Protect, RollBack | `tenant_controls.change` and `release_programs.retire_links` close affected IDs. Removing rules leaves those IDs closed. |
+| StartArchive, FinishArchive, WithholdArchive | `api.rfq_packages.download_rfq_package` repeats ownership and review checks after rendering. |
+
+### NamedRelease
+
+`NamedCurrentOnly` covers the 16 combinations of ZIP, CAD, price and reply rights on a single invitation. Preview is required. Only time advances while a locked invitation prepares a file. The model tracks one competing request for the same facility contact and use after revocation. Each new invitation’s own access checks start a separate run. The model treats a closure as one operation and models the target bid and retry identity as Boolean matches. It does not simulate multiple bid versions or calculate a digest.
+
+| Step | Implementation |
+| --- | --- |
+| Init, Immediate | `supplier_inbox.issue` freezes one usage, recipient and facility. `authorize`, `_verify` and `_scope` bind identity, permission, manifest and current authority. |
+| Lapse | `usage_access.require_usage`, `usage_reviews.require_release` and `_verify` recheck policy, issuer, account, contact, expiry, revision, approvals and evidence. |
+| Fresh, Renew | `_prepare` serializes the issuance path per organization, recipient, facility and usage. `preview` and `issue` call `_require_current_slot`. An identical active request can recover its original receipt. An older request cannot replace a different current one. Check concurrent behavior in PostgreSQL separately. |
+| Close | `respond` permits a decline before the first bid or a withdrawal against the current bid. The compatibility path accepts an omitted target only for an uncorrected bid. Disputes use the same target test on the buyer route. |
+| Replay | `authorize` and `_verify` require the same named actor and invitation, key and body, including the submitted bid identifier. They recheck live authority. `respond` returns the original receipt. All new actions, file reads and previews remain closed. |
+| Start, Finish, Refuse | `supplier_inbox.download` checks permission both before and after preparation. |
+
+### ReleaseAuthority
+
+`IndependentAndCurrent` covers a strict independent issuer, one previous editor, three candidate reviewers and three seats on one decision. One loss may follow a complete chain. A new chain starts another run.
+
+| Step | Implementation |
+| --- | --- |
+| Approve | `usage_reviews.review` excludes contributors and enforces distinct actors. `_live_reviewers` and `_evaluate` match the grant to the actor, seat and usage. |
+| Change | `ReviewForm` sends the displayed assignment and review ID. `usages.Review` validates the pair. `usage_reviews.review` compares both values with the current seat before recording a change. |
+| Lapse | `_evaluate` checks revision, expiry, authority and policy. `quality.release_assessments` and `_quality_hold` compare the live lot and signed evidence. |
+| LeaveSandbox | `imports.practice.is_example` identifies marked examples and the old `local-YYYY-MM-DD` cursor. `quality._evidence` reads both the active file and the original inspection event. `_inspection` and `_describe` hold the lot when local practice is disabled. The same three signatures then fail `usage_reviews.require_release`. |
+| Release, Held | `require_release` rechecks the chain and the issuer's independence. `jobs.release_tasks` alerts the owner separately. |
+
+The Change step models the current browser form after three approvals. The service also accepts legacy requests without either ID for a first review, a first withdrawal by its original reviewer, or a new review after expiry or withdrawal under the same assignment. The model makes no claim about those requests. Exercise them in [the signed review test](../../../backend/tests/test_usages_pg.py).
+
+LeaveSandbox assumes a practice inspection for the signed lot. It models one switch out of the sandbox with the original inspection and approvals intact. The database tests separately check a legacy file, an earlier event reused by a later file and an ordinary inspection that stays eligible. No test authenticates the contents of an independently supplied file. Unmarked records with a changed cursor cannot establish whether someone copied practice data.
+
+The models omit SQL implementation, exact time, access outside locked rows, notifications, pricing, single-record links, provider identity, byte-level redaction, redistribution and recall. Test these boundaries separately. A counterexample must also be tried against the real route or service.
+
+## Broken controls
+
+In an isolated archive disable one guard at a time. Require the indicated test to fail for the stated reason. Restore the archive and rerun all cases intact.
+
+| Configuration | Shortest trace | Code change and regression |
+| --- | --- | --- |
+| Broken | Draft, share | Remove `require_release` from `create_package_link`. `test_draft_and_live_review_gate_every_supplier_download` gets 200. |
+| RetireLink | Share, protect, roll back, read | Omit `retire_links` on profile change. `test_program_activation_closes_affected_anonymous_links_even_after_rollback` finds no retirement. |
+| CheckArchive | Render, lapse, release | Omit the buyer's second check. `test_approval_withdrawn_during_zip_preparation_holds_even_completed_archive[buyer]` gets 200. |
+| CheckIdentity | Forward, open | Remove recipient equality in `authorize`. `test_named_access_and_independent_revisions` gets 200. |
+| CheckAgain | Request, expire, release | Skip the second `authorize` in `download`. `test_expiry_during_archive_preparation_denies_release` gets 200. |
+| CheckDuplicate | Close, retry with changes | Skip `previous.body` comparison in `_verify`. `test_terminal_action_can_recover_only_its_own_acknowledgement[decline]` exposes a 409 conflict to a different command on a closed request. Expect 404. |
+| CheckTarget | Close the wrong bid | Skip the `expected_offer_id` comparison in `respond`. `test_late_or_legacy_action_cannot_target_a_correction[withdraw]` closes a corrected bid from a stale tab. |
+| CheckSlot | Revoke, issue again, renew old | Skip the other invitation check in `_require_current_slot`. `test_renewal_of_older_revoked_request_cannot_fork_an_active_invitation` now permits a second preview. The concurrent HTTP test also submits both commands. |
+| CheckReviewer | Conflicted approval | Skip the other-seat conflict check. `test_overlapping_seat_assignments_do_not_allow_two_signatures_by_one_reviewer` accepts a second signature. |
+| CheckIssuer | Three approvals, conflicted issuer | Ignore earlier editors in `require_release`. `test_previous_editor_cannot_release_when_policy_requires_independence` accepts that issuer. |
+| CheckCurrent | Three approvals, authority loss, release | Skip the live grant’s actor and seat checks in `usage_reviews._evaluate`. `test_legacy_record_drift_cannot_reassign_a_signed_scope_or_seat[delegation]` accepts a different seat's grant. |
+| CheckEvidence | Three approvals, evidence loss, release | Ignore the quality hold in evaluation. `test_certificate_disappears_without_editing_requirements` leaves the decision eligible. |
+| CheckPractice | Three approvals, leave the sandbox, release | In `quality._inspection`, replace the example detection expression with `False`. `test_published_inspection_rechecked_when_leaving_the_lab[practice]` then authorizes the independent issuer instead of returning 409. Repeat for `old_example` and `old_event`. The `ordinary` control must remain eligible. |
+| CheckSeen | Three approvals, edit using an old signature | The bounded counterexample accepts a change from the earlier form. `test_review_pins_its_current_delegation_and_the_last_event` expects a conflict and only one accepted concurrent edit. |
+| CheckGrant | Three approvals, edit from a previous assignment | The model accepts an outdated form after reassignment. The same PostgreSQL case verifies that the replacement delegation signs explicitly. |
+
+As a separate HTTP control, omit the last `_public_package` call in `package_zip`. `test_expiry_during_public_file_preparation_never_returns_bytes[package]` must catch the 200 response.

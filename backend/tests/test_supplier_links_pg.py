@@ -271,3 +271,29 @@ async def test_a_links_downloads_end_with_it_and_hand_out_only_what_the_buyer_in
                 assert SINGLE not in r.content and PLATE not in r.content and b"RFQ-CAD" not in r.content
     finally:
         await _cleanup(w)
+
+
+async def test_reopening_approval_retires_previously_issued_record_links(kept):
+    from sqlalchemy import text
+
+    import src.db.engine as db
+
+    w = await _seed()
+    try:
+        async with await _client(w) as client:
+            decision = f"/api/v1/cost-decisions/{w['single']}"
+            active = await client.post(decision + "/share", json={"include_cad": True, "quantity": 250})
+            link = active.json()["share_url"]
+            async with db.get_session_factory()() as session:
+                await session.execute(text(
+                    "UPDATE cost_decisions SET share_options = share_options - 'review_v1' WHERE ulid=:ulid"
+                ), {"ulid": w["single"]})
+                await session.commit()
+            assert (await client.get(link + "/cad")).status_code == 200
+            assert (await client.delete(decision + "/approve")).status_code == 200
+            assert (await client.get(link)).status_code in (404, 410)
+            assert (await client.get(link + "/cad")).status_code in (404, 410)
+            assert (await client.post(link + "/quote", json={
+                "unit_cost_usd": 12.34, "process": "cnc_3axis"})).status_code in (404, 410)
+    finally:
+        await _cleanup(w)

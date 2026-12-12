@@ -7,6 +7,8 @@
  * something needs doing). A source that is still loading (null) or failed
  * produces no item and no zero; the screen says which sources didn't load.
  */
+import { MIN_REAL_RECORDS } from "../calibration-limits.ts";
+import { currentlyApproved, priceHeld, priorStatus } from "../records/standing.ts";
 import { R } from "../routes.ts";
 import type { Bucket, ChangeRow, MachineRow, MakeSummary, PartRow, Posture, RateSource, RecordRow } from "./model.ts";
 import { needsDesignChange, tidyReason } from "./parts-derive.ts";
@@ -250,9 +252,10 @@ export function buildQueue(input: HomeInput): QueueItem[] {
   }
 
   if (input.records && recordCount) {
-    const unreviewed = input.records.filter((r) => (r.approval_status ?? "unreviewed") !== "approved");
+    const unreviewed = input.records.filter((r) => !currentlyApproved(r));
     const approved = recordCount - unreviewed.length;
     if (unreviewed.length) {
+      const needsRecheck = unreviewed.some(priorStatus);
       const byPart = new Map<string, { name: string; n: number }>();
       for (const r of unreviewed) {
         const k = r.mesh_hash ?? r.filename;
@@ -268,15 +271,17 @@ export function buildQueue(input: HomeInput): QueueItem[] {
       }
       out.push({
         key: "review",
-        icon: "✓",
-        tone: "ok",
+        icon: needsRecheck ? "↻" : "✓",
+        tone: needsRecheck ? "warn" : "ok",
         n: `${unreviewed.length}${more}`,
-        title: `${unreviewed.length}${more} records not reviewed`,
+        title: needsRecheck
+          ? `${unreviewed.length}${more} ${unreviewed.length === 1 && !more ? "record needs" : "records need"} attention`
+          : `${unreviewed.length}${more} ${unreviewed.length === 1 && !more ? "record" : "records"} not reviewed`,
         short: `${approved} approved`,
         name: "Records",
-        meta: "Approval reopens when an outcome changes",
+        meta: needsRecheck ? "Recheck out-of-date records before approval" : "Approval reopens when an outcome changes",
         figs: [
-          { k: "Not reviewed", v: `${unreviewed.length}${more}`, s: "records" },
+          { k: needsRecheck ? "Needs attention" : "Not reviewed", v: `${unreviewed.length}${more}`, s: "records" },
           { k: "Approved", v: String(approved), s: "records" },
         ],
         partsLabel: "By part",
@@ -294,13 +299,13 @@ export function buildQueue(input: HomeInput): QueueItem[] {
       icon: "≈",
       tone: "yours",
       n: "0",
-      title: "No actual costs logged",
-      short: `0 of ${recordCount}${more} records have a real cost`,
+      title: "No costs eligible for calibration",
+      short: "Log a job with a known unit cost",
       name: "Actual costs",
-      meta: "Real hours and invoices narrow the ranges",
+      meta: "Use the cost per part in USD from a completed job",
       figs: [
-        { k: "Logged", v: "0", s: "jobs" },
-        { k: "Ranges", v: "Typical", s: "until real costs exist" },
+        { k: "Eligible", v: "0", s: "jobs" },
+        { k: "Ranges", v: "Typical", s: "until measured on held-out jobs" },
       ],
       partsLabel: "",
       parts: [],
@@ -330,7 +335,7 @@ export function homeFacts(input: HomeInput, queueLen: number | null): MetaLink[]
     const p = input.changes.filter((c) => c.status === "proposed").length;
     out.push({ n: String(p), t: p === 1 ? "change to review" : "changes to review", href: R.changes });
   }
-  if (input.actuals != null) out.push({ n: String(input.actuals), t: input.actuals === 1 ? "actual cost" : "actual costs", href: R.actuals });
+  if (input.actuals != null) out.push({ n: String(input.actuals), t: input.actuals === 1 ? "eligible cost" : "eligible costs", href: R.actuals });
   const y = yoursOf(input.posture);
   if (y) out.push({ n: `${y.yours} of ${y.total}`, t: "cost inputs yours", href: R.rates });
   return out;
@@ -359,14 +364,15 @@ export function recentRows(records: RecordRow[] | null, now: Date = new Date(), 
     return true;
   });
   return latest.slice(0, n).map((r) => {
+    if (priceHeld(r)) {
+      return { id: r.id, file: r.label || r.filename, sub: "Price quarantined · recheck required", time: shortWhen(r.created_at, now), href: R.record(r.id) };
+    }
     const way = r.make_now_process ? wayName(r.make_now_process) : "No price";
-    const state = r.user_disposition_label
+    const state = r.is_stale ? "out of date" : r.user_disposition_label
       ? `decided: ${r.user_disposition_label.toLowerCase()}`
       : r.approval_status === "approved"
         ? "approved"
-        : r.is_stale
-          ? "out of date"
-          : "not reviewed";
+        : "not reviewed";
     return { id: r.id, file: r.label || r.filename, sub: `${way} · ${state}`, time: shortWhen(r.created_at, now), href: r.mesh_hash ? R.part(r.mesh_hash) : R.record(r.id) };
   });
 }
@@ -447,9 +453,9 @@ export function setupSteps(input: HomeInput, failed: { records?: boolean; machin
     actuals = {
       key: "actuals",
       title: "Actual costs",
-      meta: `${input.actuals} logged`,
-      state: input.actuals > 0 ? "done" : "optional",
-      pct: input.actuals > 0 ? 100 : 0,
+      meta: plural(input.actuals, "eligible cost"),
+      state: input.actuals >= MIN_REAL_RECORDS ? "done" : input.actuals > 0 ? "started" : "optional",
+      pct: Math.min(100, 100 * input.actuals / MIN_REAL_RECORDS),
       act: { label: input.actuals > 0 ? "Actual costs" : "Log a job", href: R.actuals },
     };
 

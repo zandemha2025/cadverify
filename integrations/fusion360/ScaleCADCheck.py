@@ -1,207 +1,178 @@
-"""ScaleCAD Check — Fusion 360 add-in entry point.
-
-Registers one command ("Check with ScaleCAD") under UTILITIES → ADD-INS.
-All Fusion API (`adsk`) imports live in THIS file; the client and view
-model are pure modules unit-tested outside Fusion.
-
-Flow: export the active design as STEP AP242 to a temp file → one API-key
-check (validate + cost) → render in the ScaleCAD palette with a deep link
-to the full report. Settings (API origin + read+write key) live in the
-palette's settings tab and on disk at ~/.scalecad-addin/settings.json
-(chmod 600). A local friction log (~/.scalecad-addin/friction.jsonl)
-records the activation-gate events; nothing leaves the machine.
-
-Manual activation gate (the add-in is DONE only when an engineer who has
-never seen it completes a check unaided — see README.md): this file is the
-thin layer that can only be exercised inside Fusion.
-"""
+"""Fusion host bridge for a local, manually started experiment."""
+import hashlib
 import json
 import os
-import tempfile
-import traceback
+import webbrowser
+from pathlib import Path
 
 import adsk.core
 import adsk.fusion
 
-from scalecad_client import ScaleCadError, check_part
-from view_model import build
+from . import scalecad_client as client
+from . import step_export, view_model
 
 PALETTE_ID = "ScaleCADPalette"
-PALETTE_NAME = "ScaleCAD"
 CMD_ID = "ScaleCADCheckCmd"
-CMD_NAME = "Check with ScaleCAD"
-
-_SETTINGS_DIR = os.path.expanduser("~/.scalecad-addin")
-_SETTINGS_PATH = os.path.join(_SETTINGS_DIR, "settings.json")
-_FRICTION_PATH = os.path.join(_SETTINGS_DIR, "friction.jsonl")
-_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
-
-_app = None
-_ui = None
+TITLE = "Preview ScaleCAD test export"
 _handlers = []
+_palette = None
+_pending = None
+_result = None
 
 
-def _log(event, **fields):
-    try:
-        os.makedirs(_SETTINGS_DIR, exist_ok=True)
-        with open(_FRICTION_PATH, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"t": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
-                                 "event": event, **fields}) + "\n")
-    except Exception:
-        pass
+def _credentials():
+    key = os.environ.get("FUSION_TEST_KEY", "").strip()
+    if not key:
+        raise ValueError("Start the local test with a temporary read-write key in the host process.")
+    return key
 
 
-def _load_settings() -> dict:
-    try:
-        with open(_SETTINGS_PATH, encoding="utf-8") as fh:
-            data = json.load(fh)
-        if data.get("origin") and data.get("api_key"):
-            return data
-    except Exception:
-        pass
-    return {}
-
-
-def _save_settings(origin: str, api_key: str, quantities: str) -> None:
-    os.makedirs(_SETTINGS_DIR, exist_ok=True)
-    with open(_SETTINGS_PATH, "w", encoding="utf-8") as fh:
-        json.dump({"origin": origin.strip(), "api_key": api_key.strip(),
-                   "quantities": quantities.strip() or "50,5000"}, fh)
-    os.chmod(_SETTINGS_PATH, 0o600)
-    _log("settings_saved")
-
-
-def _export_step() -> tuple[bytes, str]:
-    """The active design as STEP AP242 bytes (silent export, temp file)."""
+def _design():
     app = adsk.core.Application.get()
     design = adsk.fusion.Design.cast(app.activeProduct)
-    if design is None or design.rootComponent is None:
-        raise RuntimeError("Open a solid design first (this ran with no active design).")
-    import step_export  # the tested export shim, kept separate for clarity
-    return step_export.export_active_design_step(design, _THIS_DIR)
+    if not design or not design.rootComponent:
+        raise ValueError("Open a saved sample design.")
+    return design, app.version
 
 
-def _palette():
-    return _ui.palettes.itemById(PALETTE_ID)
+def _key_tag(key):
+    return hashlib.sha256(key.encode()).digest()
 
 
-def _ensure_palette() -> None:
-    if _palette() is not None:
-        return
-    html = os.path.join(_THIS_DIR, "palette.html")
-    _ui.palettes.add(
-        PALETTE_ID, PALETTE_NAME, PALETTE_NAME, html, isEditable=False,
-        isCloseable=True, isVisible=True, width=380, height=560,
-    )
+def _check_site(site, tag):
+    key = _credentials()
+    if (tag != _key_tag(key) or site["api_origin"] != os.environ.get("FUSION_TEST_API")
+            or site["web_origin"] != os.environ.get("FUSION_TEST_WEB")):
+        raise ValueError("The local connection changed. Check the site and preview again.")
+    return key
 
 
-def _palette_post(message: dict) -> None:
-    pal = _palette()
-    if pal is None:
-        return
-    _ui.palettes.setItemText(PALETTE_ID, "")
-    try:
-        pal.sendInfoToHTML("scalecad", json.dumps(message))
-    except Exception:
-        pass
+def _prepare():
+    design, host = _design()
+    api = client.local_origin(os.environ.get("FUSION_TEST_API", ""))
+    web = client.local_origin(os.environ.get("FUSION_TEST_WEB", ""))
+    key = _credentials()
+    site = client.site_policy(api, web, key, host)
+    export = step_export.capture(design, host)
+    export["manifest"]["policy_sha256"] = site["policy_sha256"]
+    return site, export, _key_tag(key), None
 
 
-def _run_check() -> None:
-    settings = _load_settings()
-    if not settings:
-        _ensure_palette()
-        _palette_post({"view": "settings", "message":
-                       "Paste your API origin and a read+write key from ScaleCAD "
-                       "(web app → Settings → Developer), then run Check again."})
-        _log("settings_missing")
-        return
-    try:
-        _log("check_started")
-        _ensure_palette()
-        _palette_post({"view": "busy", "message": "Exporting STEP…"})
-        step_bytes, filename = _export_step()
-        _palette_post({"view": "busy", "message":
-                       f"Analyzing {filename} ({len(step_bytes) / 1e6:.1f} MB)…"})
-        result = check_part(
-            settings["origin"], settings["api_key"], step_bytes, filename,
-            quantities=settings.get("quantities", "50,5000"),
-            friction_log=_FRICTION_PATH,
-        )
-        view = build(settings["origin"], result.get("validation"), result.get("cost"))
-        _palette_post({"view": "result", "model": view})
-    except ScaleCadError as e:
-        _log("check_error", error=str(e), status=e.status)
-        _palette_post({"view": "error", "message": str(e), "advice": e.advice})
-    except Exception as e:
-        _log("check_error", error=repr(e))
-        _ui.messageBox("ScaleCAD check failed:\n{}".format(traceback.format_exc()))
+def _preview(site, export):
+    return {"view": "preview", "source": export["manifest"], "size": len(export["bytes"]),
+            "api": site["api_origin"], "site": site["site_id"], "web": site["web_origin"]}
 
 
-class ScaleCadCommandCreatedHandler(adsk.core.CommandCreatedEventHandler):
-    def notify(self, args):
-        cmd = adsk.core.CommandCreatedEventArgs.cast(args).command
-        on_execute = ScaleCadExecuteHandler()
-        cmd.execute.add(on_execute)
-        _handlers.append(on_execute)
+def _send(message):
+    if _palette and _palette.isValid:
+        _palette.sendInfoToHTML("scalecad", json.dumps(message))
 
 
-class ScaleCadExecuteHandler(adsk.core.CommandEventHandler):
-    def notify(self, args):
-        adsk.core.CommandEventArgs.cast(args)
-        _run_check()
+def _handle(action, values):
+    global _pending, _result
+    if action == "cancel":
+        _pending = _result = None
+        return {"view": "start"}
+    if action == "preview":
+        _pending = _result = None
+        _pending = _prepare()
+        site, export, _, _ = _pending
+        return _preview(site, export)
+    if action in {"confirm", "retry"} and _pending:
+        site, export, tag, manifest = _pending
+        _pending = None
+        key = _check_site(site, tag)
+        identity = step_export.identity(*_design())
+        source = export["manifest"]
+        if any(source[k] != v for k, v in identity.items()):
+            raise ValueError("The document changed. Preview it again.")
+        if action == "confirm" and manifest is None:
+            manifest = {**source, "material_class": values["material"], "quantities": list(values["quantities"])}
+        elif action != "retry" or manifest is None or values:
+            raise ValueError("Preview the current document before changing an export.")
+        try:
+            answer = client.send_export(site, key, manifest, export["bytes"])
+        except client.ScaleCadError as exc:
+            if not exc.retryable:
+                raise
+            _pending = site, export, tag, manifest
+            return {**_preview(site, export), "view": "unconfirmed", "material": manifest["material_class"],
+                    "quantities": manifest["quantities"], "retry_after_s": exc.retry_after_s}
+        _result = site, answer["receipt"], tag
+        return {"view": "result", "label": manifest["label"], "revision": manifest["revision"],
+                "model": view_model.build(site["web_origin"], answer["validation"], answer["cost"])}
+    if action == "open" and _result:
+        site, receipt, tag = _result
+        link = client.confirm_link(site, _check_site(site, tag), receipt)
+        if not webbrowser.open(link):
+            raise ValueError("The local browser did not open the saved record.")
+        return None
+    raise ValueError("Preview the current document before sending it.")
 
 
-class PaletteEventHandler(adsk.core.CustomEventEventHandler):
-    """Settings + deep-link events from the palette's HTML."""
-
+class Incoming(adsk.core.HTMLEventHandler):
     def notify(self, args):
         try:
-            arg = json.loads(adsk.core.CustomEventArgs.cast(args).additionalInfo or "{}")
+            response = _handle(args.action, json.loads(args.data or "{}"))
+            if response:
+                _send(response)
+        except (ValueError, client.ScaleCadError) as exc:
+            _send({"view": "error", "message": str(exc)})
         except Exception:
+            _send({"view": "error", "message": "Check the active sample and local site configuration."})
+
+
+class Closed(adsk.core.UserInterfaceGeneralEventHandler):
+    def notify(self, args):
+        _handle("cancel", {})
+
+
+def _listen(event, handler):
+    event.add(handler)
+    _handlers.append((event, handler))
+
+
+class Execute(adsk.core.CommandEventHandler):
+    def notify(self, args):
+        global _palette
+        _handle("cancel", {})
+        if _palette and _palette.isValid:
+            _palette.isVisible = True
+            _send({"view": "start"})
             return
-        if arg.get("event") == "save-settings":
-            _save_settings(arg.get("origin", ""), arg.get("api_key", ""),
-                           arg.get("quantities", "50,5000"))
-            _palette_post({"view": "settings-saved",
-                           "message": "Saved. Run “Check with ScaleCAD” on a part."})
-        elif arg.get("event") == "open-link":
-            adsk.core.Application.get().browserLauncher.launchURL(arg.get("url", ""))
+        ui = adsk.core.Application.get().userInterface
+        html = (Path(__file__).resolve().parent / "palette.html").as_uri()
+        _palette = ui.palettes.add(PALETTE_ID, TITLE, html, True, True, True, 420, 610, True)
+        _listen(_palette.incomingFromHTML, Incoming())
+        _listen(_palette.closed, Closed())
+
+
+class Created(adsk.core.CommandCreatedEventHandler):
+    def notify(self, args):
+        _listen(args.command.execute, Execute())
 
 
 def run(context):
-    global _app, _ui
-    _app = adsk.core.Application.get()
-    _ui = _app.userInterface
-    try:
-        cmd_defs = _ui.commandDefinitions
-        existing = cmd_defs.itemById(CMD_ID)
-        if existing:
-            existing.deleteMe()
-        cmd_def = cmd_defs.addButtonDefinition(
-            CMD_ID, CMD_NAME, "Should-cost + DFM check on the active design",
-        )
-        on_created = ScaleCadCommandCreatedHandler()
-        cmd_def.commandCreated.add(on_created)
-        _handlers.append(on_created)
-        addons = _ui.allToolbarPanels.itemById("SolidScriptsAddinsPanel")
-        if addons and not addons.controls.itemById(CMD_ID):
-            addons.controls.addCommand(cmd_def)
-        _app.registerCustomEvent("ScaleCADPaletteEvent")
-        on_palette = PaletteEventHandler()
-        _app.customEvent("ScaleCADPaletteEvent").add(on_palette)
-        _handlers.append(on_palette)
-        _log("addin_loaded")
-    except Exception:
-        if _ui:
-            _ui.messageBox("ScaleCAD add-in failed to load:\n{}".format(traceback.format_exc()))
+    ui = adsk.core.Application.get().userInterface
+    stop(context)
+    command = ui.commandDefinitions.addButtonDefinition(CMD_ID, TITLE, "Local test with a saved synthetic design")
+    _listen(command.commandCreated, Created())
+    panel = ui.allToolbarPanels.itemById("SolidScriptsAddinsPanel")
+    if panel:
+        panel.controls.addCommand(command)
 
 
 def stop(context):
-    try:
-        for handler in _handlers:
-            handler = None
-        _handlers.clear()
-        _ui = None
-        _app = None
-    except Exception:
-        pass
+    global _palette
+    _handle("cancel", {})
+    for event, handler in reversed(_handlers):
+        if event.isValid:
+            event.remove(handler)
+    _handlers.clear()
+    ui = adsk.core.Application.get().userInterface
+    panel = ui.allToolbarPanels.itemById("SolidScriptsAddinsPanel")
+    for item in (ui.palettes.itemById(PALETTE_ID), panel and panel.controls.itemById(CMD_ID),
+                 ui.commandDefinitions.itemById(CMD_ID)):
+        if item and item.isValid:
+            item.deleteMe()
+    _palette = None

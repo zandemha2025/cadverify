@@ -15,31 +15,23 @@ analysis, TRUE BLUE — every number comes from the SAME engine ``/validate`` an
      per-part ``error`` — it never breaks the whole assembly and never fakes a
      number.
 
-  2. **Real per-part quantity from the product tree.** Instances of each unique
-     design are counted from the extracted tree (``AssemblyModel.unique_designs``)
-     -> the REAL quantity that design appears in THIS assembly (AS1: 8 nuts, 6
-     bolts, 2 l-brackets, 1 rod, 1 plate). That per-assembly count is a FACT and is
-     fed to the cost engine as the real volume signal. Annual volume still needs an
-     assemblies-per-year figure, which stays USER-declared (``assemblies_per_year``)
-     — the FACT/assumption boundary is surfaced, never blurred.
+  2. **Quantity from the product tree.** Counts of occurrences are measured.
+     Grouping by label and shape is an estimate of interchangeable quantity.
+     Annual volume still needs the user's assemblies-per-year figure.
 
   3. **Real clearance / interference (pure geometry).** For part pairs whose
      bounding boxes overlap we run a REAL mesh-level check on the world-positioned
-     ``.mesh`` objects: vertex containment (``trimesh.Trimesh.contains``, embree ray
-     casting) for interpenetration + a ``scipy.cKDTree`` nearest-vertex gap for
-     surface contact. This flags GEOMETRIC overlap/contact — for fasteners (a bolt
-     through a hole, a nut on a thread) overlap is EXPECTED, not a defect. It is
-     labelled "geometric contact/interference" and is NEVER asserted to be a fault;
-     it is a real signal an engineer reads, not a verdict.
+     ``.mesh`` objects. A positive solid-intersection volume indicates overlap.
+     Otherwise measure the closest surface gap within the contact threshold.
+     This is a geometric signal. Overlap at a fastener can be intentional.
 
 Bounds (never unbounded, always honest when a bound bites):
   * per-part analysis is dispatched to a bounded thread pool AND capped at
     ``MAX_ASSEMBLY_ANALYZE_PARTS`` with a wall-clock DEADLINE derived from
     ``ANALYSIS_TIMEOUT_SEC``; parts past the cap/deadline are reported "not
     analyzed (N of M)", never silently dropped and never faked.
-  * interference is bbox-prefiltered and capped at ``MAX_INTERFERENCE_PAIRS``; the
-    ``closest_point`` surface query is deliberately NOT used (it is ~6 s/pair —
-    it would blow the budget); the fast containment + KD-tree signals are.
+  * interference uses bounding boxes, a pair limit, and the fit-check triangle
+    budget. Unmeasurable pairs are counted separately.
 
 Honesty boundaries (surfaced verbatim in the response ``boundaries`` block):
   * material_class is a DEFAULT ASSUMPTION — AP203/AP214 geometry carries no
@@ -99,14 +91,14 @@ def _analyze_workers() -> int:
 # line between FACT, DEFAULT assumption, SUGGESTION, and GATED tier.
 _BOUNDARIES = {
     "quantity": (
-        "REAL FACT: the per-part quantity is the true instance count of that "
-        "design in THIS assembly, counted from the extracted product tree. It is "
-        "fed to the cost engine as the real per-assembly volume signal."
+        "The tree gives occurrence counts. Matching labels, volumes, face counts and principal "
+        "moments suggest shared designs. Confirm part numbers and revisions before using these "
+        "quantities for an order."
     ),
     "annual_volume": (
         "USER-DECLARED: annual volume = per-assembly quantity × assemblies_per_year. "
         "assemblies_per_year is not in the geometry; unset => cost is reported at the "
-        "per-assembly quantity only (the honest FACT), never an invented annual figure."
+        "estimated group quantity unless you supply a yearly build count."
     ),
     "material_class": (
         "DEFAULT ASSUMPTION: AP203/AP214 geometry carries no material. The costed "
@@ -114,10 +106,9 @@ _BOUNDARIES = {
         "A per-part material inference is a future labelled tier."
     ),
     "interference": (
-        "REAL GEOMETRY, NOT A VERDICT: overlap/contact is measured on the world-"
-        "positioned meshes (vertex containment + nearest-vertex gap). For fasteners "
-        "(bolt through a hole, nut on a thread) this overlap is EXPECTED and is NOT "
-        "asserted to be a fault — it is a signal an engineer reads."
+        "Intersection volume and surface gap come from the positioned meshes. "
+        "A threaded fastener can have EXPECTED overlap. Review the nominal geometry, "
+        "fit and tolerance before treating a signal as a defect."
     ),
     "service_world": (
         "NOT BUILT HERE (future SUGGESTION tier): inferring a part's service world "
@@ -134,34 +125,15 @@ _BOUNDARIES = {
 
 # ── Per-part quantity from the product tree ─────────────────────────────────
 def _design_key(part) -> str:
-    """The design NAME a part instance belongs to. AP203 names each unique design
-    once (``bolt``, ``nut``, …); sibling occurrences share the name. Used only for
-    the name-keyed ``quantities_by_design`` summary (mirrors
-    ``AssemblyModel.unique_designs``). The ANALYSIS grouping keys on
-    ``_design_signature`` — real B-rep identity, not just the name — so two parts
-    that merely share a name but differ in geometry are NEVER collapsed."""
+    """Preserve the legacy count by label. Costing uses the finer groups below."""
     return part.name
 
 
 def _design_signature(part) -> tuple:
-    """REAL design identity for grouping identical instances so they get ONE shared
-    analysis. Keys on the B-REP invariants of the solid — the actual design
-    geometry, NOT the per-occurrence tessellation and NOT merely the product name:
+    """Group likely repeats using placement-independent B-rep measurements.
 
-      * product NAME (AP203 names each unique design), AND
-      * solid VOLUME from ``occ.getMass`` — a B-rep query, exact and
-        tessellation-INDEPENDENT, invariant under the instance's world placement
-        (rigid motion preserves volume), AND
-      * boundary-FACE count from the B-rep topology — orientation-invariant.
-
-    Two instances of the SAME design share all three: their meshes differ only by
-    per-occurrence tessellation jitter (triangle count wobbles a few tris), which is
-    DELIBERATELY excluded here — that jitter is exactly what used to flip a DFM
-    near-tie and give identical nuts different "best process" answers. Two genuinely
-    different designs that happen to share a name differ in volume or face count and
-    are therefore NOT collapsed (honest: real geometry decides identity, not the
-    label). Volume is rounded to absorb sub-µm transform FP noise, never enough to
-    merge distinct designs.
+    Reject incomplete matches. Rounding absorbs transform noise, so these
+    groups cannot establish drawing equivalence, handedness or revision.
     """
     try:
         vol = round(float(getattr(part.world, "volume", 0.0) or 0.0), 3)
@@ -169,7 +141,10 @@ def _design_signature(part) -> tuple:
         vol = 0.0
     gs = getattr(part, "geometry_summary", None)
     nfaces = int(getattr(gs, "num_boundary_faces", 0) or 0) if gs is not None else 0
-    return (part.name, vol, nfaces)
+    moments = getattr(part.world, "principal_moments", None)
+    if not moments or not nfaces or not math.isfinite(vol) or vol <= 0 or not part.name:
+        return (part.id,)
+    return (part.name, vol, nfaces, tuple(format(moment, ".8g") for moment in moments))
 
 
 def _quantities_by_design(model) -> dict[str, int]:
@@ -182,8 +157,7 @@ def _quantities_by_design(model) -> dict[str, int]:
 
 
 def _design_counts(parts) -> dict[tuple, int]:
-    """design SIGNATURE -> real instance count across the given parts (the FACT fed
-    to the cost engine as this design's per-assembly production volume)."""
+    """Count occurrences in each proposed costing group across the whole assembly."""
     counts: dict[tuple, int] = {}
     for p in parts:
         sig = _design_signature(p)
@@ -612,44 +586,10 @@ def _bbox_overlap(a_min, a_max, b_min, b_max, tol: float) -> bool:
     return bool(np.all(a_max + tol >= b_min) and np.all(b_max + tol >= a_min))
 
 
-def _nearest_vertex_gap(mesh_a, mesh_b) -> Optional[float]:
-    """Nearest vertex-to-vertex distance between two meshes via a KD-tree — a fast
-    (ms), REAL proximity signal for surface contact. It is a vertex-set
-    approximation of surface distance (honest: not the exact point-to-triangle
-    closest distance, which at ~6 s/pair would blow the budget); at assembly-scale
-    tessellation density it reliably separates 'touching' from 'clears'."""
-    try:
-        from scipy.spatial import cKDTree  # pyright: ignore[reportAttributeAccessIssue]  # scipy's stubs omit its compiled cKDTree export
-
-        tree = cKDTree(np.asarray(mesh_b.vertices, dtype=float))
-        d, _ = tree.query(np.asarray(mesh_a.vertices, dtype=float), k=1)
-        return float(np.min(d))
-    except Exception:
-        return None
-
-
-def _contains_count(container, points) -> Optional[int]:
-    """How many of ``points`` fall INSIDE ``container`` (real interpenetration
-    signal via ``trimesh.contains`` — embree ray casting). None if the query is
-    unavailable for this mesh (degenerate/non-watertight)."""
-    try:
-        inside = container.contains(np.asarray(points, dtype=float))
-        return int(np.count_nonzero(inside))
-    except Exception:
-        return None
-
-
 def detect_interference(model, *, deadline: Optional[float] = None) -> dict:
-    """REAL pairwise geometric overlap/contact on the world-positioned meshes.
+    """Evaluate bounded candidate pairs. Never report unmeasured geometry as clear."""
+    from src.services.assembly_interference import PositionedSolid, measure_pair
 
-    bbox-overlap prefilter (cheap) -> for each surviving pair: vertex containment
-    (interpenetration) + nearest-vertex gap (contact). Bounded by
-    ``MAX_INTERFERENCE_PAIRS`` and the shared wall-clock ``deadline``; a bound that
-    bites is reported honestly (``pairs_capped`` / ``deadline_reached``), never a
-    silent truncation. Reports interpenetrating OR contacting pairs; a bbox-overlap
-    whose geometry actually clears is NOT reported (so parts that don't touch are
-    not flagged).
-    """
     parts = [p for p in model.parts if getattr(p, "mesh", None) is not None
              and len(getattr(p.mesh, "faces", [])) > 0]
     diag = float(getattr(model, "assembly_diag", 0.0) or 0.0)
@@ -675,44 +615,40 @@ def detect_interference(model, *, deadline: Optional[float] = None) -> dict:
 
     hits: list[dict] = []
     deadline_reached = False
-    checked = 0
+    checked = unresolved = 0
+    geometry = [PositionedSolid(p.mesh) for p in parts]
     for (i, j) in to_check:
         if deadline is not None and time.monotonic() > deadline:
             deadline_reached = True
             break
-        checked += 1
         A, B = parts[i], parts[j]
-        a_in_b = _contains_count(B.mesh, A.mesh.vertices)
-        b_in_a = _contains_count(A.mesh, B.mesh.vertices)
-        pen = (a_in_b or 0) + (b_in_a or 0)
-        gap = _nearest_vertex_gap(A.mesh, B.mesh)
-        if pen > 0:
-            kind = "interpenetration"
-        elif gap is not None and gap <= contact_tol:
-            kind = "contact"
-        else:
-            continue  # bbox overlapped but the geometry clears — not flagged
+        try:
+            volume, gap, inside = measure_pair(geometry[i], geometry[j], contact_tol)
+        except (ValueError, RuntimeError, ArithmeticError, MemoryError, ImportError):
+            unresolved += 1
+            continue
+        checked += 1
+        if not volume and gap > contact_tol:
+            continue
         hits.append({
             "part_a": {"id": A.id, "name": A.name, "tree_path": A.tree_path},
             "part_b": {"id": B.id, "name": B.name, "tree_path": B.tree_path},
-            "type": kind,
-            "penetration_vertices": int(pen),
-            "min_gap_mm": round(gap, 4) if gap is not None else None,
+            "type": "interpenetration" if volume else "contact",
+            "penetration_vertices": inside,
+            "overlap_volume_mm3": volume,
+            "min_gap_mm": gap,
             "note": (
-                "Geometric contact/interference detected on the positioned meshes. "
-                "For fasteners (bolt through a hole, nut on a thread) this overlap is "
-                "EXPECTED, not a defect — this is a signal, not a fault verdict."
+                "This is a mesh measurement, not a fault verdict. A threaded joint can have "
+                "EXPECTED overlap. Check the drawing, fit and tolerances."
             ),
         })
     return {
-        "method": (
-            "bbox-overlap prefilter -> vertex containment (trimesh.contains, embree) "
-            "+ nearest-vertex KD-tree gap on world-positioned meshes"
-        ),
+        "method": "Boolean intersection and minimum surface gap on positioned meshes",
         "contact_tolerance_mm": round(contact_tol, 4),
         "meshed_parts": n,
         "candidate_pairs": len(prefilter),
         "pairs_checked": checked,
+        "pairs_unresolved": unresolved,
         "pairs_capped": pairs_capped,
         "pairs_cap": pair_cap,
         "deadline_reached": deadline_reached,
@@ -918,6 +854,8 @@ def analyze_assembly_sync(
     # Real per-design production volume (signature count across the WHOLE assembly),
     # fed to costing as this design's quantity — identical for every instance of it.
     design_counts = _design_counts(all_parts)
+    # Stable for this file only. Even unpriced rows belong to the same groups.
+    design_ids = {sig: f"design-{i}" for i, sig in enumerate(design_counts, 1)}
 
     # Group the SELECTED instances by real design identity; analyze each group ONCE.
     from collections import OrderedDict
@@ -987,16 +925,19 @@ def analyze_assembly_sync(
         if shared is None:  # design's analysis did not finish within the budget
             not_analyzed.append({
                 "id": part.id, "name": part.name, "tree_path": part.tree_path,
+                "design_id": design_ids[sig],
                 "reason": "assembly time budget reached before this design was analyzed",
             })
             continue
         row = _instance_base(part, qty)
+        row["design_id"] = design_ids[sig]
         row.update(shared)
         results.append(row)
 
     for part in all_parts[cap:]:
         not_analyzed.append({
             "id": part.id, "name": part.name, "tree_path": part.tree_path,
+            "design_id": design_ids[_design_signature(part)],
             "reason": f"beyond MAX_ASSEMBLY_ANALYZE_PARTS={cap}",
         })
 
@@ -1015,7 +956,7 @@ def analyze_assembly_sync(
             "assemblies_per_year": apy,
             "quantity_basis": (
                 "annual = per-assembly-count × assemblies_per_year"
-                if apy else "per-assembly instance count (FACT)"
+                if apy else "matching occurrences in one assembly"
             ),
         },
         "analysis_summary": {

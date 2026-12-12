@@ -1,13 +1,10 @@
 """Regression: a periodic-surface part returns a valid shell WITHIN the route
 budget — BOUNDED time, not "eventually" after a multi-minute grind + 504.
 
-The retry ladder alone (test_step_mesher_periodic.py) recovers periodic parts to
-a watertight shell, but rung 0 (gmsh's default 2D algorithm) GRINDS for 2+ minutes
-on a periodic surface before failing, and only THEN does the fast MeshAdapt rung
-run. Under the route's ``asyncio.wait_for(..., ANALYSIS_TIMEOUT_SEC)`` that means a
-504 — the recovery never reaches the user. mesh.generate is an uninterruptible
-in-thread C call, so ``parse_pool`` bounds EACH rung with a cap on its worker's
-CPU time by running it in a separately-measured, killable subprocess:
+The CTC 05 solid used to keep the primary mesher busy for minutes. It can
+now finish on the first attempt. Give the real worker a deliberately short
+CPU budget to exercise cancellation independently of the normal route test.
+Each attempt runs in a separately measured, killable process.
 
   * rung 0 runs on the shared warm pool with cap ``min(0.4*budget, 25s)``. A normal
     part meshes far under the cap (byte-identical, no regression); a periodic grind
@@ -149,44 +146,18 @@ async def test_all_rungs_capped_yields_honest_400_within_budget(monkeypatch):
 # ──────────────────────────────────────────────────────────────
 @pytest.mark.slow
 @pytest.mark.asyncio
-async def test_real_rung0_is_bounded_or_returns_an_open_fallback():
-    """The REAL periodic fixture cannot win on rung 0.
-
-    Depending on gmsh/platform, the primary algorithm either grinds and is killed
-    at its cap, or returns quickly with a non-watertight shell. Both outcomes are
-    bounded and force the full ladder to advance to the watertight recovery rung.
-    The cap is the rung worker's CPU time, so the grind is cut after the same
-    work on an idle or a loaded box; how long that takes in wall time measures
-    the load, not the part, and is not what this checks.
-    """
+async def test_real_rung0_stops_at_its_cpu_budget():
+    """The real worker must stop for CPU usage even on a meshable part."""
     _require_step()
     data = _PERIODIC_FIXTURE.read_bytes()
-    cap = 5.0
-    try:
-        mesh = await parse_pool._run_rung_killable(data, ".step", 0, cap)
-    except parse_pool._RungTimeout as exc:
-        # Killed for using its CPU budget: a bounded grind, never a multi-minute one.
-        # A grind the CPU cap failed to stop would reach the rung's own wall-clock
-        # deadline instead and raise _RungStarved, which fails this test.
-        assert "CPU" in str(exc), exc
-        mesh = None
-    if mesh is not None:
-        assert not mesh.is_watertight, "a watertight primary shell would be a valid win"
+    with pytest.raises(parse_pool._RungTimeout, match="CPU"):
+        await parse_pool._run_rung_killable(data, ".step", 0, 0.25)
 
 
 @pytest.mark.slow
 @pytest.mark.asyncio
 async def test_real_periodic_part_returns_watertight_shell_within_budget(monkeypatch):
-    """END-TO-END: the REAL periodic fixture returns a VALID watertight shell via
-    the REAL async + ANALYSIS_TIMEOUT_SEC + pool path, inside the 60 s route budget,
-    where before it 504'd after a 2-min grind.
-
-    The bound is the route's own budget. Rung 0's grind is cut at its CPU cap (24 s
-    of the worker's CPU at this budget), the same work on any load; the wall time
-    that takes depends on how busy the machine is (46 s and 58 s in two runs at
-    load average 13 on 4 CPUs), so a tighter wall-clock target would measure the
-    box, not the part. Past the budget the route answers 504, or 429 busy when the
-    ladder's worker was starved, and this test fails."""
+    """The real route returns the reference solid within its normal budget."""
     _require_step()
     monkeypatch.setenv("ANALYSIS_TIMEOUT_SEC", "60")
     budget = parse_pool._budget_sec()
@@ -201,5 +172,6 @@ async def test_real_periodic_part_returns_watertight_shell_within_budget(monkeyp
     assert suffix == ".stp"
     assert mesh.is_watertight, "recovered periodic shell must be watertight"
     assert 100 < len(mesh.faces) < 2_000_000
-    assert mesh.volume > 0
+    assert mesh.volume == pytest.approx(12_694_921.7301, rel=0.0005)
+    assert mesh.extents == pytest.approx([527.05, 558.8, 482.6], abs=0.01)
     assert dt < budget, f"periodic part must return within the {budget:.0f}s route budget, took {dt:.1f}s"

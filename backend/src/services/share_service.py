@@ -76,6 +76,7 @@ async def create_share(
     is replaced by a new short id; the old one stops resolving.
     """
     analysis = await _owned(analysis_ulid, user_id, session)
+    await share_links.check_public_scope(session, analysis, creating=True)
     if share_links.status(analysis) == "active":
         return _link(analysis)
 
@@ -150,6 +151,7 @@ async def get_shared_analysis(
     if analysis is None:
         return None
     share_links.public_or_raise(analysis, "Shared analysis not found")
+    await share_links.check_public_scope(session, analysis)
     from src.services import outbound
 
     terms = await outbound.org_names(session, getattr(analysis, "org_id", None))

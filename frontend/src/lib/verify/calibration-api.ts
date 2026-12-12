@@ -133,7 +133,9 @@ export interface GroundTruthRecord {
   region: string | null;
   currency: string;
   source: string;
-  /** True = synthetic stand-in — CAN shape a spread but NEVER flips validated. */
+  source_type?: string;
+  calibration_eligible?: boolean;
+  calibration_exclusion?: string | null;
   stand_in: boolean;
   part_path: string | null;
   source_units?: "mm" | "inch";
@@ -164,7 +166,8 @@ export interface RecalibrateResult {
   validated: boolean;
   claim: string | null;
   heldout_metrics_real: Record<string, unknown> | null;
-  saved_path?: string;
+  artifact_sha256: string;
+  validated_processes: string[];
 }
 
 /** The 422 body the backend returns below the real-record floor. */

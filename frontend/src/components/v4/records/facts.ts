@@ -9,6 +9,7 @@
  * and the screen says so. Pure, so it runs under `node --test` (facts.test.ts).
  */
 import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostReport } from "@/lib/api";
+import { currentlyApproved, priceHeld, priorStatus } from "./standing.ts";
 import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 
@@ -206,8 +207,11 @@ export function answerLine(r: CostReport | null | undefined, q: number | null): 
 
 export type RecordStatus = { label: string; tone: Tone };
 
-export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale">): RecordStatus {
-  if (r.is_stale) return { label: "Out of date", tone: "warn" };
+export { priceHeld };
+
+export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale" | "stale_reason">): RecordStatus {
+  const prior = priorStatus(r);
+  if (prior) return { label: prior, tone: "warn" };
   if (r.approval_status === "approved") return { label: "Approved", tone: "ok" };
   if (r.user_disposition) return { label: "Decided", tone: "ok" };
   return { label: "Not reviewed", tone: "unk" };
@@ -215,15 +219,16 @@ export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "use
 
 export type RecordFilter = "all" | "review" | "decided" | "stale";
 
-export function keepRecord(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale">, f: RecordFilter): boolean {
-  if (f === "review") return r.approval_status !== "approved";
+export function keepRecord(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale" | "stale_reason">, f: RecordFilter): boolean {
+  if (f === "review") return !currentlyApproved(r);
   if (f === "decided") return !!r.user_disposition;
-  if (f === "stale") return r.is_stale === true;
+  if (f === "stale") return !!priorStatus(r);
   return true;
 }
 
 /** A list row's two lines from the summary alone (the list endpoint carries no material or verdict). */
 export function summaryLines(r: CostDecisionSummary): { what: string; answer: string } {
+  if (priceHeld(r)) return { what: "Historical result only", answer: "Recheck this part before using the price." };
   const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
   const qText = qs.length ? (qs.length === 1 ? `priced at ${num(qs[0])}` : `priced at ${num(qs[0])} to ${num(qs[qs.length - 1])}`) : "no priced quantity";
   const basis = r.disposition_basis;

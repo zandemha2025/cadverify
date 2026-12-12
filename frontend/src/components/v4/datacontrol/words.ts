@@ -68,13 +68,22 @@ export interface PartPreview {
   already_deleted?: Receipt;
 }
 
+type FileState = "removing" | "paused_hold" | "paused_policy" | "retrying" | "failed" | "pending_sweep" | "complete";
+
 export interface Receipt {
   id: string;
   scope: "part" | "organization" | "account";
   target: string;
   status: "removing_files" | "done" | "failed";
   removed: Record<string, unknown>;
-  files: { steps_total: number; steps_done: number; removed: number; retrying: boolean };
+  files: {
+    steps_total: number;
+    steps_done: number;
+    removed: number;
+    retrying: boolean;
+    state?: FileState;
+    final_sweep_due_at?: string | null;
+  };
   created_at: string | null;
   completed_at: string | null;
   kept: string[];
@@ -111,15 +120,46 @@ export function fingerprint(hash: string): string {
   return hash.slice(0, 12);
 }
 
+/** Older servers used "done" for the initial pass, even with another sweep due. */
+export function receiptState(r: Receipt): FileState | "unconfirmed" {
+  const f = r.files;
+  if (r.status === "failed" || f.state === "failed") return "failed";
+  if (f.state === "paused_hold" || f.state === "paused_policy" || f.state === "retrying") return f.state;
+  if (f.state === "pending_sweep" || (r.status === "done" && f.final_sweep_due_at)) return "pending_sweep";
+  if (r.status === "removing_files" || f.state === "removing") return "removing";
+  if (r.status === "done" && f.state === "complete" && !f.retrying && f.steps_done === f.steps_total) return "complete";
+  return "unconfirmed";
+}
+
+function fileProgress(r: Receipt): string {
+  const state = receiptState(r);
+  const steps = `${r.files.steps_done} of ${r.files.steps_total} cleanup steps finished.`;
+  switch (state) {
+    case "paused_hold":
+      return "A legal hold has paused file cleanup. Protected files remain in storage.";
+    case "paused_policy":
+      return "Organization policy has paused file cleanup. Ask an administrator about the restriction.";
+    case "retrying":
+      return r.status === "done" ? "The final file check failed. A retry is pending." : `A retry is pending after an error. ${steps}`;
+    case "removing":
+      return r.files.state === "removing" && r.files.steps_done < r.files.steps_total ? steps : "File cleanup is still pending.";
+    case "pending_sweep":
+      return "A final check for files written during deletion is still pending.";
+    case "failed":
+      return `File cleanup stopped after repeated errors. Contact support with deletion ID ${r.id}.`;
+    case "complete":
+      if (!r.files.steps_total) return "No file cleanup was scheduled.";
+      return "File cleanup is complete for active storage. Backups and earlier versions may remain.";
+    case "unconfirmed":
+      return "This receipt does not confirm final file cleanup.";
+  }
+}
+
 export function receiptLine(r: Receipt): string {
   if (r.scope === "account") return accountReceiptLine(r);
-  if (r.status === "done") {
-    if (r.scope === "part") return "Deleted. The stored file and every record of it are gone.";
-    return r.removed.pro_plan_cancelled ? "Deleted. The organization's files and records are gone, and your Pro plan is cancelled." : "Deleted. The organization's files and records are gone.";
-  }
-  if (r.status === "failed") return `The records are deleted. Removing the stored files stopped after repeated errors. Send ScaleCAD support this deletion ID: ${r.id}.`;
-  const f = r.files;
-  return `The records are deleted. Removing the stored files: ${f.steps_done} of ${f.steps_total} storage areas done${f.retrying ? ", retrying" : ""}.`;
+  const access = r.scope === "part" ? "ScaleCAD removed the part from the catalog." : "Access to this organization has ended.";
+  const plan = r.removed.pro_plan_cancelled ? " Your Pro plan is cancelled." : "";
+  return `${access}${plan} ${fileProgress(r)}`;
 }
 
 export interface OrgPreview {
@@ -228,9 +268,7 @@ export function emailMatches(typed: string, email: string): boolean {
 }
 
 export function accountReceiptLine(r: Receipt): string {
-  const orgs = Number(r.removed.organizations_deleted ?? 0);
-  if (r.status === "done") return orgs ? `Deleted. Your account and ${orgs === 1 ? "the organization" : `the ${orgs} organizations`} only you were in are gone.` : "Deleted. Your account is gone.";
-  if (r.status === "failed") return `Your account is deleted. Removing stored files stopped after repeated errors; ScaleCAD support can finish it with this deletion ID: ${r.id}.`;
-  const f = r.files;
-  return `Your account is deleted. Stored files: ${f.steps_done} of ${f.steps_total} storage areas removed${f.retrying ? ", retrying" : ""}. ScaleCAD finishes the rest; nothing more is needed from you.`;
+  const count = Number(r.removed.organizations_deleted ?? 0);
+  const closed = count ? ` ScaleCAD closed ${n(count, "organization")} where you were the only member.` : "";
+  return `Your account is closed.${closed} ${fileProgress(r)}`;
 }

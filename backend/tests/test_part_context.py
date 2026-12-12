@@ -106,6 +106,9 @@ class _FakeSession:
         self.added = None
         self.flush_calls = 0
 
+    async def scalar(self, _stmt, params=None):
+        return True if params else None
+
     async def execute(self, _stmt):
         return _FakeSingleResult(self._existing)
 

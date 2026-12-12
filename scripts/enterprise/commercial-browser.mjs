@@ -1,0 +1,327 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+// Fusion pins literal loopback addresses. Sign in at the same origin as the tested handoff.
+if (/^http:\/\/localhost:\d+$/.test(process.env.APP_URL ?? "")) {
+  process.env.APP_URL = process.env.APP_URL.replace("localhost", "127.0.0.1");
+}
+const { checkWorkspace } = await import("./workspace-browser.mjs");
+
+await checkWorkspace(async (workspace) => {
+  const { p, rec, view, by, req, noClip, clickFor } = workspace;
+  p.setDefaultTimeout(14000);
+  await p.goto("/app/shop/actuals");
+  const main = p.locator("main");
+  await p.getByText("Nothing logged yet.", { exact: false }).waitFor();
+  await view(p, "empty");
+  const job = async (kind, reference, cost, expected) => {
+    await by(p, "Part").fill("共同工場-" + reference + ".step");
+    await by(p, "Method").selectOption("cnc_3axis");
+    await by(p, "Quantity").fill("10");
+    await by(p, "Kind").selectOption(kind);
+    await by(p, "Source").fill(reference);
+    if (cost) await by(p, "Cost each (USD)").fill(cost);
+    else await by(p, "Machine hours per part").fill("0.75");
+    const r = await clickFor(p, "Save job", "/ground-truth");
+    rec(
+      "Stored " + reference,
+      r.source_type === kind && r.calibration_eligible === expected && r.source === reference,
+    );
+    await main.getByText("共同工場-" + reference + ".step", { exact: true }).waitFor();
+  };
+  await job("quote", "عرض-٠٥", "18.25", false);
+  await job("invoice", "INV-03", "18.25", false);
+  await job("actual", "Hours-only", "", false);
+  await job("actual", "In-house", "12.50", true);
+  const foreign = {
+    part_id: "Foreign.step",
+    process: "cnc_3axis",
+    quantity: 10,
+    actual_unit_cost_usd: 123,
+    source: "Foreign",
+    currency: "EUR",
+    material_class: "steel",
+    source_type: "actual",
+  };
+  const saved = await req(p, "ground-truth", "POST", foreign);
+  rec("Original currency stays excluded", saved.data?.calibration_exclusion === "unconverted_currency");
+  const post = await req(p, "ground-truth/recalibrate", "POST", {});
+  rec("Fewer than eight eligible rows cannot fit", post.status === 422 && post.data?.detail?.n_real === 1);
+  await p.reload();
+  await main.getByText("EUR 123").waitFor();
+  const text = (await main.innerText()).replace(/\s+/g, " ");
+  rec(
+    "Exactly one eligible cost and four excluded rows",
+    /Eligible costs 1\b/i.test(text) && /Excluded 4\b/i.test(text),
+  );
+  rec("No invented payment or calibration claim", !/fair picture|paid a supplier|\$123/i.test(text));
+  rec("Both offers retained with independent kinds", /supplier quote/i.test(text) && /supplier invoice/i.test(text));
+  await view(p, "private-prices", true);
+  await noClip(p, 390);
+  await main.getByText("EUR 123").scrollIntoViewIfNeeded();
+  await view(p, "narrow");
+  await noClip(p, 320, "rtl");
+  await noClip(p, 1440);
+  await p.goto("/verify");
+  await p.getByRole("dialog", { name: "What do you want ScaleCAD to help you do?" }).waitFor();
+  await p.keyboard.press("Escape");
+  await p.getByText("Calibration & truth", { exact: true }).first().click();
+  await p.getByText("real records (held-out pool)", { exact: true }).first().waitFor();
+  const legacy = await p.locator("body").innerText();
+  rec(
+    "Legacy calibration excludes the same four rows and makes no supplier accuracy claim",
+    /real records \(held-out pool\)\s*1\b/i.test(legacy) &&
+      /excluded records\s*4\b/i.test(legacy) &&
+      legacy.includes("This check cannot establish supplier accuracy."),
+  );
+  await p.getByText(/eight jobs with estimates and three held-out/).waitFor();
+  const declined = p.waitForResponse(
+    (r) => r.url().includes("/ground-truth/recalibrate") && r.request().method() === "POST",
+  );
+  await p.getByRole("button", { name: "Recalibrate", exact: true }).click();
+  rec("An underpowered rebuild is refused from the visible button", (await declined).status() === 422);
+  await p.getByText("Recalibration refused. Found 1 of 8", { exact: false }).first().waitFor();
+  await view(p, "legacy-calibration", true);
+  const fx = JSON.parse(
+    execFileSync(process.env.PYTHON || "python3", ["../scripts/enterprise/commercial_fixture.py"], {
+      cwd: fileURLToPath(new URL("../../backend", import.meta.url)),
+      env: { ...process.env, PYTHONPATH: ".:" + (process.env.PYTHONPATH || "") },
+      input: workspace.acc.email,
+      encoding: "utf8",
+      timeout: 120000,
+    }),
+  );
+  rec(
+    "Packaged unsigned local client replayed the synthetic revision without demand",
+    fx.archive.length === 64 && fx.url === workspace.base + "/app/parts/records/" + fx.id,
+  );
+  const lookup = async (status) => {
+    const fresh = p.waitForResponse((r) => r.url().includes("/cost-decisions?limit=50"));
+    await p.keyboard.press("Control+k");
+    const palette = p.getByRole("dialog", { name: "Search and commands" });
+    const query = "#" + fx.historical.slice(-6);
+    const input = palette.getByRole("combobox");
+    await input.fill(query);
+    const records = await fresh;
+    const body = await records.json();
+    rec(
+      "A fresh read keeps the first search for " + status,
+      records.status() === 200 &&
+        body.cost_decisions.some((row) => row.id === fx.historical) &&
+        (await input.inputValue()) === query,
+    );
+    const item = palette.getByRole("option").filter({ hasText: "Historical.step" });
+    const words = await item.innerText();
+    rec(
+      "Search reports " + status + " for the same decision",
+      words.toLowerCase().includes(" · " + status) && (status === "approved" || !/approved/i.test(words)),
+    );
+    await view(p, "search-" + status.replaceAll(" ", "-"));
+    await p.keyboard.press("Escape");
+    await palette.waitFor({ state: "hidden" });
+  };
+  const signed = req(p, "cost-decisions/" + fx.id);
+  const outside = await workspace.open(workspace.team.outside);
+  const denied = await req(outside, "cost-decisions/" + fx.id);
+  rec("The same handoff is unavailable in an unrelated workspace", denied.status === 404);
+  const savedDraft = await signed;
+  rec(
+    "Server kept the original revision bytes, label and quantities",
+    savedDraft.data?.mesh_hash === fx.cad &&
+      savedDraft.data.filename === fx.filename &&
+      JSON.stringify(savedDraft.data.quantities) === JSON.stringify(fx.quantities),
+  );
+  await p.goto(fx.url);
+  await p.getByRole("heading", { name: fx.filename, exact: true }).waitFor();
+  await p.getByText("Record " + fx.id, { exact: false }).waitFor();
+  await view(p, "reopened");
+  await lookup("approved");
+  const target = "cost-decisions/" + fx.historical;
+  rec("A historical CSV is available before quarantine", (await req(p, target + "/export.csv")).status === 200);
+  await p.goto("/app/decisions/evidence?tab=impact");
+  await p.getByRole("heading", { name: "Quarantine historical results" }).waitFor();
+  await p.getByText("Shop adjustment on hold.", { exact: false }).first().waitFor();
+  const held = await req(p, "supplier-evidence/impact");
+  rec("An older shop adjustment is held", held.data?.promotion_blockers.includes("unverified_shop_adjustment"));
+  await p.getByRole("link", { name: "Actual costs", exact: true }).first().click();
+  await p.getByText("Shop adjustment on hold.", { exact: true }).waitFor();
+  await noClip(p, 320);
+  await p.getByText("Shop adjustment on hold.", { exact: true }).scrollIntoViewIfNeeded();
+  await view(p, "held-adjustment");
+  await p.getByRole("button", { name: "Undo held adjustment" }).click();
+  const undone = await clickFor(p, "Undo it", "/actuals/calibration/undo");
+  rec("Undo retires the held adjustment", undone.in_effect === null && undone.history[0].status === "undone");
+  await noClip(p, 1280);
+  await p.goto("/app/decisions/evidence?tab=impact");
+  await p.getByRole("heading", { name: "Quarantine historical results" }).waitFor();
+  rec(
+    "The hold clears after a fresh read",
+    !(await p.getByText("Shop adjustment on hold.", { exact: false }).count()),
+  );
+  await lookup("out of date");
+  await by(p, "Reason for quarantine").fill("Unverified synthetic source");
+  await p.getByRole("checkbox", { name: /reviewed the affected/ }).check();
+  const stopped = await clickFor(p, "Quarantine affected results", "/impact/quarantine");
+  rec(
+    "Exactly the unknown lineage is quarantined",
+    JSON.stringify(stopped.stale) === JSON.stringify([fx.historical]),
+  );
+  await p.getByText("1 decision marked stale.", { exact: true }).waitFor();
+  await p.getByRole("heading", { name: "Prior cost decisions" }).waitFor();
+  await view(p, "quarantined", true);
+  await lookup("quarantined");
+  for (const file of ["export.csv", "export.json", "pdf"])
+    rec("Held record cannot export " + file, (await req(p, target + "/" + file)).status === 409);
+  rec("No current approval for a quarantined record", (await req(p, target + "/approve", "POST", {})).status === 409);
+  await p.goto("/app/parts/records/" + fx.historical);
+  await p.getByRole("heading", { name: "Historical.step" }).waitFor();
+  const sheet = p.getByRole("complementary", { name: "The selected record" });
+  rec(
+    "Historic decision is readable, explicitly held and carries no sharing, approval or export action",
+    (await p.getByText("Price quarantined", { exact: true }).count()) > 0 &&
+      !(await sheet.getByRole("button", { name: /^(PDF|JSON|CSV of cost inputs|Approve|Share)$/ }).count()) &&
+      !(await sheet.getByRole("link", { name: /^(RFQ package|Compare)$/ }).count()),
+  );
+  rec(
+    "A held historical signoff is excluded from the current approved count",
+    /0 approved/i.test(await main.innerText()),
+  );
+  await view(p, "read-only");
+  await noClip(p, 390);
+  await sheet.getByText("Price quarantined").scrollIntoViewIfNeeded();
+  await view(p, "read-only-narrow");
+  for (let i = 0; i < 3; i++) {
+    const result = await req(p, "ground-truth", "POST", {
+      ...foreign,
+      part_id: "Second-" + i + ".step",
+      source: "Foreign " + i,
+    });
+    rec("Currency still needs evidence " + i, result.data?.calibration_exclusion === "unconverted_currency");
+  }
+  const before = await req(p, "ground-truth");
+  rec(
+    "Eight logged entries include only one eligible cost",
+    before.data.records.length === 8 && before.data.records.filter((r) => r.calibration_eligible).length === 1,
+  );
+  await p.goto("/app/setup");
+  const counts = p
+    .locator("main")
+    .getByText(/recalibration needs/i)
+    .first();
+  await counts.waitFor();
+  await counts.scrollIntoViewIfNeeded();
+  await view(p, "setup-eligibility");
+  const detail = await counts.innerText();
+  rec("Setup counts only the one eligible cost", /^1 eligible cost\b/.test(detail));
+  rec(
+    "Setup still needs more usable examples",
+    (await counts.locator("../..").getByText("Partly", { exact: true }).count()) === 1,
+  );
+  const summary = await req(p, "ground-truth/calibration/summary");
+  rec(
+    "Setup receives only the two organization counts",
+    summary.data.eligible === 1 && summary.data.logged === 8 && Object.keys(summary.data).length === 2,
+  );
+  const next = await req(p, "ground-truth", "POST", {
+    ...foreign,
+    part_id: "Ninth.step",
+    currency: "USD",
+    source: "Internal",
+  });
+  rec("Ninth entry is a second eligible cost", next.data?.calibration_eligible === true);
+  const delivered = p.waitForResponse((r) => r.url().endsWith("/ground-truth/calibration/summary"));
+  await main.getByRole("link", { name: "Close", exact: true }).click();
+  const refreshed = await (await delivered).json();
+  rec("Returning home refreshes the count after the entry", refreshed.eligible === 2 && refreshed.logged === 9);
+  const dismiss = p.getByRole("button", { name: "Dismiss setup" });
+  await dismiss.waitFor();
+  const historic = p.getByText("Historical.step", { exact: true }).first();
+  await historic.scrollIntoViewIfNeeded();
+  await view(p, "returning-customer");
+  rec(
+    "First Home labels the historical record quarantined",
+    /quarantined/i.test(await historic.locator("..").innerText()),
+  );
+  await dismiss.click();
+  const home = p.getByRole("region", { name: "Setup", exact: true });
+  await home.getByText("2 eligible costs", { exact: true }).waitFor();
+  await home.getByText("2 eligible costs", { exact: true }).scrollIntoViewIfNeeded();
+  await view(p, "home-eligibility");
+  const actualStep = home.getByText("2 eligible costs", { exact: true }).locator("..");
+  rec(
+    "Home does not mark calibration complete after only two jobs",
+    !(await actualStep.getByText("Done", { exact: true }).count()),
+  );
+  await noClip(p, 1280);
+  await noClip(p, 320, "rtl");
+  const heldDetail = await req(p, target);
+  rec("Prior approval remains in audit history", heldDetail.data.approved_at && heldDetail.data.is_stale);
+  await p.goto("/app/part/" + heldDetail.data.mesh_hash + "/history");
+  await p.getByText("Recheck the part before using its price", { exact: true }).waitFor();
+  const history = p.getByRole("complementary", { name: "Decision history" });
+  await history.getByText("none approved", { exact: true }).waitFor();
+  const record = history.getByRole("button", { name: /Quarantined/i }).first();
+  rec("Newest held record opens for review", (await record.getAttribute("aria-expanded")) === "true");
+  await record.click();
+  rec("Operator can fold the earlier information", (await record.getAttribute("aria-expanded")) === "false");
+  await record.click();
+  await history.getByRole("link", { name: "View earlier record" }).waitFor();
+  const contents = await history.innerText();
+  rec(
+    "Historical price and prior signoff are excluded from current part history",
+    !/some approved|\$|Largest drivers/i.test(contents),
+  );
+  rec(
+    "Comparison disabled for the held price",
+    !(await p.getByRole("link", { name: "Compare", exact: true }).count()),
+  );
+  await view(p, "part-history", true);
+  const geometryText = await p.locator("main").innerText();
+  const unavailable = !/\b(NaN|undefined|Infinity)\b|\b0 mesh triangles/.test(geometryText);
+  const sizes = [
+    [320, "rtl"],
+    [390, "ltr"],
+    [768, "ltr"],
+    [900, "rtl"],
+    [901, "ltr"],
+    [1024, "rtl"],
+    [1280, "ltr"],
+  ];
+  const observations = [];
+  for (const [width, dir] of sizes) {
+    await noClip(p, width, dir);
+    await p.evaluate(() => document.fonts.ready);
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    const facts = await p.locator("main").evaluate((root) => {
+      const area = (q) => root.querySelector(q).getBoundingClientRect();
+      const head = area(".pagehead"),
+        pane = area(".content"),
+        list = area(".sheet");
+      return {
+        overlapX: Math.min(pane.right, list.right) - Math.max(pane.left, list.left),
+        overlapY: Math.min(pane.bottom, list.bottom) - Math.max(pane.top, list.top),
+        headGap: pane.top - head.bottom,
+        clipped: [
+          ...root.querySelectorAll(".kv b,.sheet .mr, .content .btn, .pagehead h1, .ph, .content .panel"),
+        ].filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth + 1).length,
+      };
+    });
+    observations.push({ width, ...facts });
+    if ([320, 901, 1280].includes(width)) await view(p, "history-" + width, true);
+  }
+  if (
+    !unavailable ||
+    observations.some((x) => Math.min(x.overlapX, x.overlapY) > 0.5 || x.headGap < -0.5 || x.clipped)
+  )
+    console.log("History geometry and layout", JSON.stringify({ unavailable, observations }));
+  for (const facts of observations) {
+    rec(
+      facts.width + "px history keeps decisions clear of the part details",
+      Math.min(facts.overlapX, facts.overlapY) <= 0.5,
+    );
+    rec(
+      facts.width + "px history clears the heading and keeps numbers in their columns",
+      facts.headGap >= -0.5 && !facts.clipped,
+    );
+  }
+  rec("An older record never invents measurements or prints NaN", unavailable);
+});

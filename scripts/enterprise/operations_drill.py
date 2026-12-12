@@ -1,0 +1,247 @@
+"""Collect both local exercises or verify an existing bundle against an independent SHA-256."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from datetime import timedelta
+from pathlib import Path
+from tempfile import mkdtemp
+
+import incident_review
+from incident_review import encode, recovery_checks
+from release_policy import REQUIRED, ROLES, digest, load, release_ready, utc, window
+
+PHASES = {
+    "prior": ("prior", "prior", "prior", "prior"),
+    "new_worker_prior_schema": ("prior", "prior", "candidate", "prior"),
+    "stopped": ("candidate", "candidate", None, "candidate"),
+    "backlog": ("candidate", "candidate", None, "candidate"),
+    "stale_web": ("prior", "candidate", "candidate", "candidate"),
+    "aligned": ("candidate", "candidate", "candidate", "candidate"),
+    "drained": ("candidate", "candidate", "candidate", "candidate"),
+    "rollback": ("prior", "prior", "prior", "candidate"),
+}
+FILES = ("recovery-*.json", "postgres-restore-drill-*.json", "incident.json", "release-*.json")
+ERRORS = (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError, RecursionError, OverflowError)
+
+
+def release_checks(receipt, sha):
+    issues = []
+    if (
+        receipt["kind"] != "simulation"
+        or receipt["decision"] != "hold"
+        or receipt["completed"] is not True
+        or receipt["candidate"]["release"] != sha
+        or receipt["prior"]["release"] == sha
+        or receipt["prior"]["schema"] == receipt["candidate"]["schema"]
+        or receipt["missing_external_evidence"] != list(REQUIRED)
+        or receipt["pending_reviewers"] != list(ROLES)
+        or not receipt["exceptions"]
+        or not receipt["dependencies"]
+    ):
+        issues.append("scope_or_outstanding_approval")
+    for key in ("prior", "candidate"):
+        if (
+            not re.fullmatch("[0-9a-f]{64}", receipt[key]["requirements_lock"])
+            or receipt[key]["signed_build_provenance"]
+            or receipt[key]["image_digests"]
+        ):
+            issues.append("build_evidence")
+    observations = receipt["observations"]
+    last = utc(receipt["at"])
+    for phase, (web, api, worker, schema) in PHASES.items():
+        obs = observations[phase]
+        expected_http = 503 if not worker else 200
+        expected_workers = receipt[worker]["release"] if worker else None
+        expected_admission = phase in ("prior", "aligned", "drained", "rollback")
+        head = receipt[schema]["schema"]
+        admitted = release_ready(obs, receipt[api]["release"], head)
+        when = utc(obs["observed_at"])
+        if (
+            obs["web"] != receipt[web]["release"]
+            or obs["api"] != receipt[api]["release"]
+            or obs["worker"] != expected_workers
+            or obs["schema"] != head
+            or obs["health_http"] != expected_http
+            or obs["deep_http"] != expected_http
+            or obs["healthy"] is not bool(worker)
+            or obs["admitted"] is not admitted
+            or admitted is not expected_admission
+            or when < last
+        ):
+            issues.append("traffic:" + phase)
+        last = when
+    if observations["backlog"]["depth"] < 1 or observations["drained"]["depth"] != 0:
+        issues.append("queue")
+    results = [
+        receipt[key] for key in ("prior_result", "compatible_result", "candidate_result", "rollback_write")
+    ]
+    if (
+        receipt["rollback_result"] != receipt["candidate_result"]
+        or len({r["analysis_id"] for r in results}) != 4
+        or any(
+            type(r["analysis_id"]) is not int
+            or r["persisted_rows"] != 1
+            or not re.fullmatch("[a-f0-9]{64}", r["csv_sha256"])
+            for r in results
+        )
+    ):
+        issues.append("result_or_duplicate")
+    sample = receipt["diagnostic"]
+    end = utc(sample["minute"]) + timedelta(minutes=1)
+    scored = window([sample], end, 60000)
+    if (
+        sample["admitted"] is not False
+        or sample["outcome"] != "completed"
+        or scored != receipt["illustrative_window"]
+        or scored["bad_by_reason"]["closed"] != 1
+    ):
+        issues.append("outage_scoring")
+    return issues
+
+
+def read_receipts(directory):
+    receipts = []
+    for pattern in FILES:
+        paths = list(directory.glob(pattern))
+        if len(paths) != 1:
+            raise ValueError("Missing or duplicated receipt")
+        receipts.append(load(paths[0]))
+    if directory.joinpath("recovery-" + receipts[1]["run_id"] + ".json") != next(directory.glob(FILES[0])):
+        raise ValueError("Different recovery runs")
+    return receipts
+
+
+def review(directory, sha, errors):
+    blockers = list(errors)
+    receipts = []
+    try:
+        recovery, side, incident, release = read_receipts(directory)
+        blockers.extend(recovery_checks(recovery, side, incident))
+        blockers.extend(release_checks(release, sha))
+        receipts = [recovery, incident, release]
+    except ERRORS:
+        blockers.append("missing_or_invalid_receipt")
+    return blockers, receipts
+
+
+def inventory(directory):
+    files = {}
+    for path in sorted(directory.iterdir()):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Only regular local receipts are expected")
+        if path.name not in {"review.html", "index.json"}:
+            files[path.name] = digest(path.read_bytes())
+    return files
+
+
+def evaluate(directory, sha, errors):
+    from operations_report import render
+
+    blockers, receipts = review(directory, sha, errors)
+    manifest = {
+        "version": 1,
+        "kind": "simulation",
+        "decision": "hold",
+        "candidate": sha,
+        "errors": errors,
+        "checks_failed": blockers,
+        "completed": not blockers,
+        "files": inventory(directory),
+        "pending_reviewers": list(ROLES),
+    }
+    try:
+        page = render(manifest, *receipts).encode()
+    except ERRORS:
+        manifest["checks_failed"].append("unreadable_receipt")
+        manifest["completed"] = False
+        page = render(manifest).encode()
+    return {**manifest, "review_sha256": digest(page)}, page
+
+
+def seal(directory, sha, errors):
+    data, page = evaluate(directory, sha, errors)
+    with (directory / "review.html").open("xb") as result:
+        result.write(page)
+    with (directory / "index.json").open("xb") as index:
+        index.write(encode(data))
+    return data, digest(encode(data))
+
+
+def verify(directory, pin):
+    index = directory / "index.json"
+    if index.is_symlink() or not index.is_file() or digest(index.read_bytes()) != pin:
+        raise ValueError("The independent digest does not match")
+    stored = load(index)
+    hashes = inventory(directory)
+    if hashes != stored["files"]:
+        raise ValueError("Receipts changed")
+    data, _ = evaluate(directory, stored["candidate"], stored["errors"])
+    # Replay the decision, but verify the original HTML against its pinned digest.
+    # Later copy or layout edits must not invalidate an intact historical record.
+    data["review_sha256"] = digest((directory / "review.html").read_bytes())
+    if encode(data) != encode(stored):
+        raise ValueError("Review changed or no longer reproduces")
+    return data
+
+
+def collect(directory):
+    import release_drill
+
+    sha = release_drill.git("rev-parse", "HEAD")
+    errors = []
+    for phase, action in [
+        ("recovery", lambda: incident_review.capture(directory)),
+        ("release", lambda: release_drill.run(directory, candidate=sha)),
+    ]:
+        try:
+            action()
+        except (
+            *ERRORS,
+            RuntimeError,
+            SystemExit,
+            subprocess.SubprocessError,
+            release_drill.httpx.HTTPError,
+            release_drill.redis.RedisError,
+        ) as exc:
+            # Keep diagnostics on the operator's terminal. Do not copy subprocess output into the report.
+            issue = f"{phase}:{type(exc).__name__}"
+            print("Exercise failed", issue, file=sys.stderr)
+            errors.append(issue)
+    return seal(directory, sha, errors)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="mode", required=True)
+    run = commands.add_parser("run")
+    run.add_argument("--output", required=True, type=Path)
+    check = commands.add_parser("verify")
+    check.add_argument("folder", type=Path)
+    check.add_argument("--sha256", required=True)
+    args = parser.parse_args()
+    try:
+        if args.mode == "run":
+            args.output.mkdir(parents=True, exist_ok=True)
+            directory = Path(mkdtemp(prefix="rehearsal-", dir=args.output))
+            print(f"Bundle {directory}", flush=True)
+            record, pin = collect(directory)
+            print(f"Retain independently SHA256 {pin}")
+        else:
+            record = verify(args.folder, args.sha256)
+            print("Receipts and review match the independently supplied digest.")
+    except ERRORS:
+        print("Evidence missing, altered or unreadable. Keep the environment offline.", file=sys.stderr)
+        return 2
+    print(
+        "Local exercise completed." if record["completed"] else "Local exercise incomplete.",
+        "Admission remains on hold.",
+    )
+    return 0 if record["completed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

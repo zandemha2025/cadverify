@@ -198,8 +198,8 @@ async def seed(tag: str, password: str) -> dict[str, Any]:
                 text(
                     "INSERT INTO users "
                     "(email,email_lower,role,auth_provider,password_hash,current_org_id,"
-                    "is_active,session_version) "
-                    "VALUES (:email,:email,'analyst','password',:password_hash,:org,true,0) "
+                    "is_active,session_version,plan) "
+                    "VALUES (:email,:email,'analyst','password',:password_hash,:org,true,0,'pilot') "
                     "RETURNING id"
                 ),
                 {

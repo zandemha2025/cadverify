@@ -10,6 +10,7 @@
  * left out; nothing is invented. Pure: no React, no fetch, and only relative
  * `.ts` runtime imports, so it runs under `node --test` (first-run.test.ts).
  */
+import { MIN_HELD_OUT, MIN_REAL_RECORDS } from "../calibration-limits.ts";
 import type { CostEstimate, CostReport, ValidationResult } from "@/lib/api";
 import type { FieldProvenance, MachineInput, OwnedMachine } from "@/lib/verify/machine-api";
 import type { MachineCatalogTemplate } from "@/lib/verify/machine-catalog-api";
@@ -664,7 +665,7 @@ export function firstSteps(i: FirstStepsInput): FirstStep[] {
 
   if (!has) steps.push({ key: "actuals", title: "Actual costs", detail: "After your first checked part", chip: "Locked", tone: "lock" });
   else if (i.actuals == null) steps.push({ key: "actuals", title: "Actual costs", detail: f.actuals ? "Actual costs didn’t load" : "Checking actual costs", chip: "Unknown", tone: f.actuals ? "bad" : "unk" });
-  else steps.push({ key: "actuals", title: "Actual costs", detail: `${i.actuals} logged · a process’s range turns measured after 3 held-out jobs`, chip: i.actuals >= 8 ? "Done" : i.actuals > 0 ? "Partly" : "Optional", tone: i.actuals >= 8 ? "done" : i.actuals > 0 ? "part" : "unk", go: { label: "Add real costs", href: i.hrefs.actuals } });
+  else steps.push({ key: "actuals", title: "Actual costs", detail: `${i.actuals} eligible ${i.actuals === 1 ? "cost" : "costs"} · recalibration needs ${MIN_REAL_RECORDS} · measured range needs ${MIN_HELD_OUT} held out per method`, chip: i.actuals >= MIN_REAL_RECORDS ? "Done" : i.actuals > 0 ? "Partly" : "Optional", tone: i.actuals >= MIN_REAL_RECORDS ? "done" : i.actuals > 0 ? "part" : "unk", go: { label: "Add real costs", href: i.hrefs.actuals } });
 
   if (i.members == null) steps.push({ key: "team", title: "Team", detail: f.members ? "Team didn’t load" : "Checking team", chip: "Optional", tone: "unk", go: { label: "Invite", href: i.hrefs.team } });
   else steps.push({ key: "team", title: "Team", detail: i.members <= 1 ? `1 member · you${nm ? " · invited people get these machines and rates" : ""}` : `${pl(i.members, "member")}`, chip: i.members > 1 ? "Done" : "Optional", tone: i.members > 1 ? "done" : "unk", go: { label: "Invite", href: i.hrefs.team } });
@@ -696,8 +697,19 @@ export function resumeCard(i: {
   onMachines: boolean;
   /** Whether a machine was added after this check: true, false, or null when it isn't known. */
   addedAfter?: boolean | null;
+  previous?: { status: "Quarantined" | "Out of date"; href: string };
   hrefs: { addMachines: string; rates: string; recheck: string };
 }): ResumeCard | null {
+  if (i.previous) return {
+    k: i.previous.status,
+    title: `Recheck ${i.file}`,
+    text: i.previous.status === "Quarantined"
+      ? "ScaleCAD cannot verify the costs used to calculate the earlier price."
+      : "The saved estimate no longer reflects your current inputs.",
+    meta: "Open the earlier record to see why.",
+    go: { label: "Recheck the part", href: i.hrefs.recheck },
+    alt: { label: "Earlier record", href: i.previous.href },
+  };
   const cost = i.cost;
   // me-07: with machines declared, nothing is said about the check until its record has loaded (no flash of a wrong card).
   if (!cost && (i.machines ?? 0) > 0) return null;

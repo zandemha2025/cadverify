@@ -13,7 +13,8 @@ import { useAuth } from "@/components/ui/auth-provider";
 import { API_BASE } from "@/lib/api-base";
 import { browserPendingPartStore, normalizeEmail, peekPendingPart } from "@/lib/pending-part";
 import { ANALYTICS_PREFERENCES_EVENT } from "@/lib/analytics";
-import { CHOICES_EVENT, choicesSummary, readChoices, type PrivacyChoices } from "@/lib/privacy-choices";
+import { CHOICES_EVENT, choicesSummary, readChoices, trackingFreePath, type PrivacyChoices } from "@/lib/privacy-choices";
+import { inEnabledDocument } from "@/lib/processors";
 import { NAV, R, GO_KEYS, sectionOf } from "./routes";
 import { setPendingFile } from "./pending-file";
 import { Palette, PaletteProvider, searchWords, usePalette } from "./palette";
@@ -39,13 +40,14 @@ type Org = { org_id: string; name: string; org_role: string; is_active: boolean 
 type Orgs = { active: string | null; list: Org[] };
 
 const ShellContext = React.createContext<{
+  organization: Org | null;
   pickFile: () => void;
   openShortcuts: () => void;
   usage: Usage | null;
   refreshUsage: () => void;
   /** Set for an org viewer: the line saying why Check a part is off. */
   checkBlocked: string | null;
-}>({ pickFile: () => {}, openShortcuts: () => {}, usage: null, refreshUsage: () => {}, checkBlocked: null });
+}>({ organization: null, pickFile: () => {}, openShortcuts: () => {}, usage: null, refreshUsage: () => {}, checkBlocked: null });
 
 export function useShell() {
   return React.useContext(ShellContext);
@@ -129,7 +131,8 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   // An org viewer reads the org's parts but can't check new ones: Check a part
   // is off, and anything that would open the file picker lands on the check
   // page, which says why.
-  const checkBlocked = checkBlockedLine(orgs?.list.find((o) => o.org_id === orgs.active) ?? null);
+  const organization = orgs?.list.find((o) => o.org_id === orgs.active) ?? null;
+  const checkBlocked = checkBlockedLine(organization);
 
   const pickFile = React.useCallback(() => {
     if (checkBlocked) router.push(R.check);
@@ -185,7 +188,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
   const section = sectionOf(pathname);
   return (
-    <ShellContext.Provider value={{ pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked }}>
+    <ShellContext.Provider value={{ organization, pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked }}>
       <div className="ob" data-ui="v4">
         <header className="bar">
           <Link className="brand" href={R.home}>
@@ -461,7 +464,9 @@ function AccountMenu({
               <Link href={R.data} onClick={() => setOpen(false)} style={{ fontSize: 12.5 }}>
                 Details
               </Link>
-              <small style={{ display: "block", color: "var(--ink3)", fontSize: 12 }}>{choicesSummary(consent)}</small>
+              <small style={{ display: "block", color: "var(--ink3)", fontSize: 12 }}>
+                {inEnabledDocument() && !trackingFreePath(location.pathname) ? choicesSummary(consent) : "All off on this page"}
+              </small>
             </span>
             <button
               type="button"

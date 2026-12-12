@@ -44,7 +44,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 from typing import Optional
 
-from src.costing.confidence import ConfidenceInterval, confidence_interval
+from src.costing.confidence import MIN_RESIDUALS, ConfidenceInterval, confidence_interval, usable_residuals
+from src.costing.route_scope import complete
 
 SCHEMA_VERSION = 1
 
@@ -54,11 +55,6 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_STORE_DIR = os.path.normpath(
     os.path.join(_THIS_DIR, "..", "..", "data", "ground_truth"))
 DEFAULT_STORE_PATH = os.path.join(DEFAULT_STORE_DIR, "records.jsonl")
-
-# Below this many residuals (per process or pooled) we will not advertise an
-# empirical interval / per-process accuracy — small-n is reported but flagged.
-MIN_RESIDUALS = 3
-
 
 # ──────────────────────────────────────────────────────────────────────────
 # 1. The ground-truth record + local persistence
@@ -234,7 +230,23 @@ def split_records(records: list, test_fraction: float = 0.30,
     # parts whenever the corpus is large enough, while always retaining at
     # least one tuning part.  The split remains deterministic, order-independent
     # and strictly by part identity.
-    part_ids = sorted({r.part_id for r in records})
+    # Group all aliases of the same drawing, including transitive overlaps.
+    parents = {r.part_id: r.part_id for r in records}
+
+    def group(part):
+        while part != parents[part]:
+            parents[part] = parents[parents[part]]
+            part = parents[part]
+        return part
+
+    aliases = {}
+    for row in records:
+        sha = getattr(row, "evidence_sha256", None)
+        if sha:
+            first = aliases.setdefault(sha.lower(), row.part_id)
+            left, right = group(first), group(row.part_id)
+            parents[max(left, right)] = min(left, right)
+    part_ids = sorted({group(r.part_id) for r in records})
     if not part_ids:
         return SplitResult(tuning=[], test=[], test_fraction=test_fraction, seed=seed)
 
@@ -249,7 +261,7 @@ def split_records(records: list, test_fraction: float = 0.30,
 
     tuning, test = [], []
     for r in records:
-        (test if r.part_id in test_ids else tuning).append(r)
+        (test if group(r.part_id) in test_ids else tuning).append(r)
     return SplitResult(tuning=tuning, test=test,
                        test_fraction=test_fraction, seed=seed)
 
@@ -348,7 +360,11 @@ class EngineCostCache:
             return Prediction(record, None, False, f"geometry not costable ({rep.status})")
         for e in rep.estimates:
             if e["process"] == record.process and int(e["quantity"]) == int(record.quantity):
-                return Prediction(record, float(e["unit_cost_usd"]), True)
+                price = e.get("unit_cost_usd")
+                if (not complete(e) or e.get("spec_excluded") or e.get("environment_excluded")
+                        or type(price) not in (int, float) or not math.isfinite(price) or price <= 0):
+                    return Prediction(record, None, False, "No complete eligible price for this route")
+                return Prediction(record, float(price), True)
         avail = sorted({e["process"] for e in rep.estimates})
         return Prediction(record, None, False,
                           f"process '{record.process}' not in costed set {avail}")
@@ -482,7 +498,8 @@ def _aggregate(residuals: list) -> Optional[dict]:
         "mean_abs_pct": round(100 * statistics.mean(r.abs_err for r in residuals), 1),
         "median_abs_pct": round(100 * statistics.median(r.abs_err for r in residuals), 1),
         "p90_abs_pct": round(100 * pctile(0.90), 1),
-        "band_covers_80pct": round(100 * pctile(0.80), 1),   # "±Y% covers 80% of held-out"
+        # Interpolation and rounding down can put fewer than 80% inside the printed band.
+        "band_covers_80pct": math.ceil(1000 * absv[math.ceil(0.8 * n) - 1]) / 10,
         "worst_abs_pct": round(100 * absv[-1], 1),
         "per_process": per_proc,
     }
@@ -505,8 +522,8 @@ class Evaluation:
             m = _aggregate([r for r in self.residuals
                             if not r.stand_in and r.process in validated_processes])
             assert m is not None  # Each validated process has real residuals.
-            return (f"VALIDATED within ±{m['band_covers_80pct']:g}% across "
-                    f"{m['n_parts']} real held-out part(s) "
+            return (f"VALIDATED on this job sample. At least 80% of {m['n_records']} held-out "
+                    f"observations across {m['n_parts']} part(s) were within ±{m['band_covers_80pct']:g}% "
                     f"for {', '.join(validated_processes)} "
                     f"(mean abs error {m['mean_abs_pct']:g}%).")
         if self.metrics_real is not None:
@@ -563,7 +580,7 @@ class ResidualModel:
     @property
     def validated_processes(self) -> list[str]:
         return sorted(p for p, residuals in self._by_proc.items()
-                      if self.from_real and len(residuals) >= MIN_RESIDUALS)
+                      if self.from_real and usable_residuals(residuals))
 
     def __call__(self, process: Optional[str]):
         # Pool only for an explicitly process-agnostic report. Sparse or unseen

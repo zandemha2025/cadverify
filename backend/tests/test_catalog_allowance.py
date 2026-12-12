@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.auth import catalog_allowance as ca
 from src.auth import validation_caps as vc
-from src.db.models import TrialCheck
+from src.db.models import DeletedAccountAllowance, TrialCheck
 
 _PG = os.environ.get("DATABASE_URL", "").startswith("postgresql")
 pytestmark = pytest.mark.skipif(not _PG, reason="requires PostgreSQL (DATABASE_URL=postgresql://...)")
@@ -42,12 +42,17 @@ async def db(monkeypatch):
             ))
             await c.execute(text(
                 "CREATE TABLE batches (id bigserial PRIMARY KEY, ulid text UNIQUE NOT NULL, user_id bigint NOT NULL, "
-                "job_type text NOT NULL DEFAULT 'dfm', status text NOT NULL DEFAULT 'pending', manifest_json jsonb)"
+                "org_id text, job_type text NOT NULL DEFAULT 'dfm', status text NOT NULL DEFAULT 'pending', manifest_json jsonb)"
             ))
             await c.execute(text(
                 "CREATE TABLE batch_items (id bigserial PRIMARY KEY, batch_id bigint REFERENCES batches(id), "
-                "status text NOT NULL DEFAULT 'pending')"
+                "org_id text, cost_decision_id bigint, analysis_id bigint, status text NOT NULL DEFAULT 'pending')"
             ))
+            # Active-run visibility filters out batches with controlled files.
+            await c.execute(text("CREATE TABLE cost_decisions (id bigint PRIMARY KEY, mesh_hash text)"))
+            await c.execute(text("CREATE TABLE analyses (id bigint PRIMARY KEY, mesh_hash text)"))
+            await c.execute(text("CREATE TABLE part_usages (org_id text, mesh_hash text, design_id text)"))
+            await c.run_sync(DeletedAccountAllowance.__table__.create)
             await c.execute(text(
                 "CREATE TABLE catalog_parts (user_id bigint REFERENCES users(id) ON DELETE CASCADE, file_hash text, "
                 "batch_id bigint REFERENCES batches(id) ON DELETE SET NULL, "

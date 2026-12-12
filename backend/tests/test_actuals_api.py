@@ -262,6 +262,20 @@ async def test_import_compare_calibrate_undo_report_and_org_scoping(tmp_path, mo
             assert any("3 parts with actuals: not enough to say" in c for c in rr["caveats"])
             assert {w["part_number"] for w in rr["wins"]} >= {"PN-RUN-2"}
 
+            # An amended source must hold the applied factors before the next cost or export.
+            async with eng.get_session_factory()() as s:
+                job = (await s.scalars(select(GroundTruthRecordRow).filter_by(org_id=org_a))).first()
+                job.actual_unit_cost_usd = 61.25
+                await s.commit()
+            current = (await ac.get("/api/v1/actuals/calibration")).json()["history"][0]
+            assert current["held"] and not current["in_effect"] and not current["factors"]
+            assert "source_ids" not in current["basis"]
+            updated = await ac.post("/api/v1/validate/cost", data={"qty": "1,100"},
+                                    files={"file": ("cube.stl", _cube_bytes(2), "application/octet-stream")})
+            assert updated.status_code == 200, updated.text
+            assert all("calibration" not in e for e in updated.json()["estimates"])
+            assert (await ac.get("/api/v1/actuals/report")).json()["calibration"] is None
+
             # ---- undo: who and when, and the next estimate is the engine's again
             r = await ac.post("/api/v1/actuals/calibration/undo")
             assert r.status_code == 200, r.text

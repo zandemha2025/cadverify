@@ -111,9 +111,13 @@ async function shareWithClipboardDenied() {
   await page.setViewportSize({ width: 1440, height: 960 });
   const hash = new URL(page.url()).pathname.split("/").at(-1);
   assert.match(hash, /^[a-f0-9]{64}$/);
-  const response = await page.request.get("/api/proxy/cost-decisions?mesh_hash=" + hash);
-  assert(response.ok());
-  const rows = (await response.json()).cost_decisions.filter(row => row.filename === "tube.stl");
+  const request = (url, method = "GET") => page.evaluate(async ({ url, method }) => {
+    const response = await fetch(url, { method, cache: "no-store" });
+    if (!response.ok) throw Error("Cost record " + method + " failed HTTP " + response.status);
+    return method === "GET" ? response.json() : null;
+  }, { url, method });
+  const response = await request("/api/proxy/cost-decisions?mesh_hash=" + hash);
+  const rows = response.cost_decisions.filter(row => row.filename === "tube.stl");
   assert.equal(rows.length, 1);
   const record = "/api/proxy/cost-decisions/" + rows[0].id;
   assert(!rows[0].is_public);
@@ -147,11 +151,9 @@ async function shareWithClipboardDenied() {
   } finally {
     await page.context().clearPermissions();
     if (created) {
-      const off = await page.request.delete(record + "/share", { headers: { Origin: app } });
-      assert(off.ok());
-      const refreshed = await page.request.get(record);
-      assert(refreshed.ok());
-      check("creator revoked the saved link", (await refreshed.json()).share_status === "off");
+      await request(record + "/share", "DELETE");
+      const refreshed = await request(record);
+      check("creator revoked the saved link", refreshed.share_status === "off");
     }
   }
 }
@@ -214,11 +216,43 @@ async function upload(part) {
   }
 }
 
+// The browser considers a field covered by the fixed view bar "in view".
+// Start with it there, then use the keyboard and hit-test the actual text area.
+async function keyboardReturn(width) {
+  await page.setViewportSize({width, height: width === 320 ? 673 : 844});
+  const views = page.getByRole("navigation", {name: "Questions about this part"});
+  for (const [view, label, value] of [
+    [/^Specs/, /^Medium$/, "候補 · عينة · Probe"],
+    [/^Decision/, /^Why, and what would change it/, "Check the site before accepting. ".repeat(4)],
+  ]) {
+    await views.getByRole("button", {name: view}).click();
+    const field = page.getByLabel(label);
+    await field.fill(value);
+    await page.keyboard.press("Shift+Tab");
+    await field.evaluate((el) => {
+      const bar = document.querySelector(".dial");
+      if (getComputedStyle(bar).position === "fixed") {
+        window.scrollBy({top: el.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom, behavior: "instant"});
+      }
+    });
+    await page.keyboard.press("Tab");
+    const visible = await field.evaluate(async el => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const box = el.getBoundingClientRect();
+      return document.activeElement === el && [0.08, 0.5, 0.92].every(y =>
+        el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height * y)));
+    });
+    check(width + " " + view.source + " keyboard return keeps the full field readable", visible);
+    check(width + " " + view.source + " retains draft", await field.inputValue() === value);
+    if (!visible || width === 320) await screenshot("focus-" + width + "-" + view.source.slice(1));
+  }
+}
+
 async function mobileResult(width) {
   await page.setViewportSize({width, height: width === 320 ? 673 : 844});
   await page.getByRole("navigation", {name: "Questions about this part"}).getByRole("button", {name: /^Specs/}).click();
   const panel = page.getByRole("region", {name: "Pressure wall screen"});
-  if (await panel.locator("details").getAttribute("open") === null) {
+  if (await panel.locator(":scope > details").getAttribute("open") === null) {
     await panel.getByText("Enter a rated pressure and grade").click();
   }
   const run = panel.getByRole("button", {name: "Screen stored CAD"});
@@ -241,9 +275,15 @@ async function mobileResult(width) {
     run.click(),
   ]);
   assert.equal(response.status(), 200);
-  assert.equal((await response.json()).review_status, "unreviewed");
+  const trial = await response.json();
+  assert.equal(trial.review_status, "unreviewed");
+  check(width + " referral cannot approve", trial.referral_required === true && trial.issue.code === "PRESSURE_SCREEN_UNAVAILABLE"
+    && trial.issue.required_value == null && trial.review_gaps.includes("independent_review"));
+  check(width + " geometry survived referral", trial.issue.measurement_unit === "mm" && trial.issue.measured_value > 0);
   const status = panel.getByRole("status");
-  await status.getByText("Measured below estimate").waitFor();
+  await status.getByText("Specialist review required").waitFor();
+  check(width + " unreviewed geometry with no verdict", /unreviewed/.test(await status.innerText())
+    && !/Measured (above|below)|PASS|FAIL/.test(await status.innerText()));
   const visible = await status.evaluate(async el => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const box = el.getBoundingClientRect();
@@ -252,6 +292,15 @@ async function mobileResult(width) {
   });
   check(width + " unreviewed result clear of setup and navigation", visible);
   await screenshot("pressure-" + width);
+  const gaps = status.locator("summary");
+  await gaps.focus();
+  await page.keyboard.press("Enter");
+  const items = status.getByRole("listitem");
+  check(width + " exposes the same missing evidence by keyboard",
+    JSON.stringify(await items.allTextContents()) === JSON.stringify(trial.review_gaps.map(k => k.replaceAll("_", " "))));
+  await page.keyboard.press("Enter");
+  await rated.fill("301");
+  check(width + " changing input clears prior geometry", !(await status.innerText()).trim());
 }
 
 try {
@@ -266,6 +315,7 @@ try {
   await skip.click();
   await page.getByRole("complementary", {name: "Your shop"}).waitFor();
   for (const width of [320, 390]) await mobileResult(width);
+  for (const width of [320, 390, 768, 1280, 1440]) await keyboardReturn(width);
   await shareWithClipboardDenied();
   assert.deepEqual(errors, []);
   assert.deepEqual(checks.filter((item) => !item.pass), []);

@@ -13,20 +13,20 @@ import { forget } from "../home/data";
 import { forgetLoaded } from "../records/api";
 import { clearCachedMeshes } from "../part/mesh-cache";
 import { deleteOrg, orgDeletionPreview } from "./api";
-import { useDialogFocus, useReceipt } from "./delete-part";
-import { nameMatches, orgMembersAfterLine, orgPlanLine, orgRemovalLines, receiptLine, type OrgPreview, type Receipt } from "./words";
+import { nameMatches, orgMembersAfterLine, orgPlanLine, orgRemovalLines, type OrgPreview, type Receipt } from "./words";
+import { DeletionDialog, DeletionReceipt } from "./deletion-receipt";
 import "./data.css";
 
 export function DeleteOrgPanel({ orgName }: { orgName: string }) {
   const [open, setOpen] = React.useState(false);
   const [preview, setPreview] = React.useState<OrgPreview | null>(null);
   const [loadErr, setLoadErr] = React.useState<string | null>(null);
+  const [attempt, setAttempt] = React.useState(0);
   const [typed, setTyped] = React.useState("");
   const [keepPlan, setKeepPlan] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<Receipt | null>(null);
-  const receipt = useReceipt(done);
   const inputId = React.useId();
 
   React.useEffect(() => {
@@ -39,8 +39,15 @@ export function DeleteOrgPanel({ orgName }: { orgName: string }) {
     return () => {
       live = false;
     };
-  }, [open, preview]);
+  }, [open, preview, attempt]);
 
+  const cancel = () => {
+    setOpen(false);
+    setPreview(null);
+    setTyped("");
+    setLoadErr(null);
+    setErr(null);
+  };
   const name = preview?.name ?? orgName;
   const run = async () => {
     setBusy(true);
@@ -58,7 +65,7 @@ export function DeleteOrgPanel({ orgName }: { orgName: string }) {
     }
   };
 
-  if (receipt) return <OrgDeleted receipt={receipt} />;
+  if (done) return <OrgDeleted receipt={done} />;
 
   return (
     <>
@@ -67,7 +74,7 @@ export function DeleteOrgPanel({ orgName }: { orgName: string }) {
         {!open ? (
           <>
             <p className="dc-p">
-              Deletes {name} and everything in it, for every member: parts, their stored files, checks, records and settings. It can&apos;t be undone.
+              Closing {name} ends access for all members and schedules file cleanup. Some records and backups remain. This can&apos;t be undone.
             </p>
             <div className="dc-acts">
               <button className="btn sm" type="button" onClick={() => setOpen(true)}>
@@ -76,16 +83,23 @@ export function DeleteOrgPanel({ orgName }: { orgName: string }) {
             </div>
           </>
         ) : loadErr ? (
-          <p className="dc-err" role="alert">
-            {loadErr}
-          </p>
+          <>
+            <p className="dc-err" role="alert">{loadErr}</p>
+            <div className="dc-acts">
+              <button className="btn sm" type="button" onClick={() => {
+                setLoadErr(null);
+                setAttempt((value) => value + 1);
+              }}>Check again</button>
+              <button className="btn sm" type="button" onClick={cancel}>Cancel</button>
+            </div>
+          </>
         ) : !preview ? (
           <p className="dc-p" role="status">
             Counting what {name} holds…
           </p>
         ) : (
           <>
-            <p className="dc-p">Deletes now, for every member of {name}:</p>
+            <p className="dc-p">Members lose access to {name}. ScaleCAD schedules cleanup of the following items.</p>
             <ul className="dc-list">
               {orgRemovalLines(preview).map((l) => (
                 <li key={l}>{l}</li>
@@ -129,11 +143,7 @@ export function DeleteOrgPanel({ orgName }: { orgName: string }) {
                 className="btn sm"
                 type="button"
                 disabled={busy}
-                onClick={() => {
-                  setOpen(false);
-                  setTyped("");
-                  setErr(null);
-                }}
+                onClick={cancel}
               >
                 Cancel
               </button>
@@ -150,26 +160,19 @@ export function DeleteOrgPanel({ orgName }: { orgName: string }) {
 
 /** Over the page (which still shows the deleted organization until it reloads): the receipt and Continue. */
 function OrgDeleted({ receipt }: { receipt: Receipt }) {
-  const id = React.useId();
   const go = () => window.location.replace(new URL("/app", window.location.origin).toString());
-  const { ref, onKeyDown } = useDialogFocus(go);
   return (
-    <div className="dc-back">
-      <div ref={ref} className="dc-dlg" role="dialog" aria-modal="true" aria-labelledby={id} onKeyDown={onKeyDown}>
-        <h2 id={id}>Organization deleted</h2>
-        <p className={receipt.status === "done" ? "dc-ok" : "dc-p"} role="status">
-          {receiptLine(receipt)}
-        </p>
-        <p className="dc-p">
-          Members were signed out. Your account and your other organizations are as they were; if this was your only organization you are now in your own workspace, new and empty. Deletion ID{" "}
-          <span className="mono">{receipt.id}</span>.
-        </p>
-        <div className="dc-acts">
-          <button className="btn sm ink" type="button" onClick={go}>
-            Continue
-          </button>
-        </div>
+    <DeletionDialog title="Organization deletion receipt" onClose={go} showingReceipt>
+      <DeletionReceipt initial={receipt} />
+      <p className="dc-p">
+        You&apos;re still signed in. Your account and other organizations stay active.
+        {Number(receipt.removed.members_signed_out) > 0 ? " ScaleCAD signed out the other members." : null}
+      </p>
+      <div className="dc-acts">
+        <button className="btn sm ink" type="button" onClick={go}>
+          Continue
+        </button>
       </div>
-    </div>
+    </DeletionDialog>
   );
 }

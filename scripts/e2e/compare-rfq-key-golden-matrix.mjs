@@ -58,7 +58,6 @@ const artifacts = {
   md: path.join(outputRoot, "qa-report-compare-rfq-key-" + runId + ".md"),
   rfqZip: path.join(artifactDir, "WORK-08-rfq-package.zip"),
   supplierPdf: path.join(artifactDir, "WORK-08-supplier-brief.pdf"),
-  decisionPdfs: {},
 };
 
 const pathMeta = {
@@ -77,13 +76,13 @@ const pathMeta = {
   "WORK-08": {
     persona: "sourcing lead assembling governed supplier evidence",
     preconditions: [
-      "Three selected decisions span approved, stale, unreviewed, validated, and unvalidated states.",
+      "Three selected decisions span approved, stale and unreviewed records with unvalidated estimates.",
       "A real browser-submitted cost batch will create exactly one selected decision with a retained same-organization raw CAD blob.",
     ],
     actions: [
       "Select all three decisions, request retained raw CAD, and generate the package in the browser.",
       "Reload the package list, open the durable detail, and reconcile visible counts and warnings.",
-      "Download through the visible control, unzip the archive, parse CSV and JSON, and extract every PDF to text.",
+      "Prove draft delivery is blocked, approve the retained decision, rebuild with eligible items and inspect the supplier ZIP, CSV, manifest and PDF.",
     ],
   },
   "WORK-12": {
@@ -354,6 +353,8 @@ class CompareRfqKeyMatrix {
       if (message.type() !== "error") return;
       const text = message.text();
       if (/favicon\.ico|ResizeObserver loop limit exceeded/i.test(text)) return;
+      if (this.heldProbeUrl && message.location().url === this.heldProbeUrl &&
+          /^Failed to load resource: the server responded with a status of 409\b/.test(text)) return;
       this.consoleErrors.push({ persona, url: page.url(), text });
     });
     page.on("pageerror", (error) => {
@@ -618,20 +619,26 @@ class CompareRfqKeyMatrix {
       waitUntil: "domcontentloaded",
       timeout: 30_000,
     });
-    await actor.page.getByLabel("Email").fill(this.seedData.owner.email);
-    await actor.page.getByLabel("Password").fill(password);
-    const responsePromise = actor.page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === "/api/auth/login",
-      { timeout: 45_000 },
-    );
-    await actor.page.getByRole("button", { name: /^Log in$/i }).click();
-    const response = await responsePromise;
+    const form = actor.page.locator("form").filter({ has: actor.page.locator("#password") });
+    const submit = form.locator("button[type=submit]:enabled");
+    await submit.waitFor();
+    const consent = actor.page.getByRole("button", { name: "Decline all", exact: true });
+    if (await consent.isVisible()) await consent.click();
+    await actor.page.getByLabel("Email", { exact: true }).fill(this.seedData.owner.email);
+    await actor.page.getByLabel("Password", { exact: true }).fill(password);
+    const [response] = await Promise.all([
+      actor.page.waitForResponse(
+        r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/auth/login",
+        { timeout: 45_000 },
+      ),
+      submit.click({ timeout: 10_000 }),
+    ]);
     assert(response.status() === 200, "fixture login returned " + response.status());
     await actor.page.waitForURL((url) => url.pathname !== "/login", {
       timeout: 20_000,
     });
+    // Finish the signed-in landing page's reads before leaving it for Compare.
+    await actor.page.waitForLoadState("networkidle", { timeout: 20_000 });
     this.actor = actor;
     return actor;
   }
@@ -814,39 +821,22 @@ class CompareRfqKeyMatrix {
   expectedRfqWarnings(retained) {
     const a = this.seedData.decisions.A;
     const b = this.seedData.decisions.B;
-    const unavailable =
-      "Raw CAD was requested but is not available for this saved decision.";
+    const warning = (decision, code, suffix) => ({
+      code,
+      decision_id: decision.id,
+      message: decision.filename + suffix,
+    });
+    const noCad = (d) => warning(d, "raw_cad_unavailable",
+      ": no CAD in the package, ScaleCAD has no copy of the file. Attach it yourself.");
+    const noQty = (d) => warning(d, "quantity_missing",
+      ": no quantity was given, so the supplier is asked without one.");
     return [
-      {
-        code: "raw_cad_unavailable",
-        decision_id: a.id,
-        message: unavailable,
-      },
-      {
-        code: "decision_stale",
-        decision_id: b.id,
-        message: b.filename + " predates governed assumption changes.",
-      },
-      {
-        code: "confidence_unvalidated",
-        decision_id: b.id,
-        message: b.filename + " includes assumption-based confidence bands.",
-      },
-      {
-        code: "raw_cad_unavailable",
-        decision_id: b.id,
-        message: unavailable,
-      },
-      {
-        code: "decision_unapproved",
-        decision_id: retained.id,
-        message: retained.filename + " is not approved.",
-      },
-      {
-        code: "confidence_unvalidated",
-        decision_id: retained.id,
-        message: retained.filename + " includes assumption-based confidence bands.",
-      },
+      noCad(a),
+      noQty(a),
+      warning(b, "decision_stale", " is out of date: its rates or specs changed after it was checked."),
+      noCad(b),
+      noQty(b),
+      warning(retained, "decision_unapproved", " needs approval. Rebuild after approval to share or download."),
     ];
   }
 
@@ -925,7 +915,7 @@ class CompareRfqKeyMatrix {
     }
     await actor.page
       .getByText(
-        "Selected decisions include stale or unapproved records; the package will preserve those warnings.",
+        "This will be an internal draft. Recheck outdated records, approve all records and rebuild before sharing or downloading.",
         { exact: true },
       )
       .waitFor();
@@ -954,7 +944,7 @@ class CompareRfqKeyMatrix {
     this.equal(id, "RFQ selected item count", pkg.item_count, 3);
     this.equal(id, "RFQ approved count", pkg.approved_count, 2);
     this.equal(id, "RFQ stale count", pkg.stale_count, 1);
-    this.equal(id, "RFQ unvalidated count", pkg.unvalidated_count, 2);
+    this.equal(id, "RFQ unvalidated count", pkg.unvalidated_count, 3);
     this.equal(id, "RFQ raw CAD included", pkg.raw_cad_included, true);
     this.equal(id, "RFQ retained raw payload count", pkg.metadata.raw_payload_count, 1);
     this.equal(id, "RFQ live supplier send boundary", pkg.live_supplier_send, false);
@@ -970,8 +960,11 @@ class CompareRfqKeyMatrix {
     const packageCells = (await packageRow.locator("td").allInnerTexts()).map(
       cleanText,
     );
-    this.equal(id, "reopened RFQ list approved text", packageCells[1], "2/3 approved");
-    this.equal(id, "reopened RFQ list warning count", packageCells[2], "6");
+    this.equal(id, "reopened RFQ list approved text", packageCells[1], "2/3 approved when built");
+    this.equal(id, "reopened RFQ list warning count", packageCells[2], String(expectedWarnings.length));
+    this.equal(id, "draft release readiness", pkg.release_ready, false);
+    this.equal(id, "draft list ZIP disabled",
+      await packageRow.getByRole("button", { name: "On hold" }).isDisabled(), true);
 
     const detailPromise = actor.page.waitForResponse(
       (response) =>
@@ -989,9 +982,10 @@ class CompareRfqKeyMatrix {
     this.equal(id, "RFQ detail authorization status", detail.status, 200);
     this.equal(id, "RFQ detail exactly reopens create snapshot", detail.body.package, pkg);
 
+    await actor.page.getByText("Approved when built", { exact: true }).first().waitFor();
     const summaryGrid = actor.page
       .locator("div.grid")
-      .filter({ has: actor.page.getByText("Approved", { exact: true }) })
+      .filter({ has: actor.page.getByText("Approved when built", { exact: true }) })
       .first();
     const summaryCards = (await summaryGrid.locator(":scope > div").allInnerTexts()).map(
       cleanText,
@@ -1000,7 +994,7 @@ class CompareRfqKeyMatrix {
       id,
       "visible RFQ summary counts",
       summaryCards,
-      ["Approved 2/3", "Stale 1", "Unvalidated 2", "Raw CAD Yes"],
+      ["Approved when built 2/3", "Stale when built 1", "Unvalidated when built 3", "Raw CAD Yes"],
     );
     const warningFrequency = {};
     for (const warning of expectedWarnings) {
@@ -1028,7 +1022,7 @@ class CompareRfqKeyMatrix {
       "visible RFQ item truth",
       itemRows,
       {
-        [decisions[0].filename]: ["cnc_3axis", "approved", "clear", "--"],
+        [decisions[0].filename]: ["cnc_3axis", "approved", "unvalidated", "--"],
         [decisions[1].filename]: ["mjf", "approved", "stale, unvalidated", "--"],
         [decisions[2].filename]: [
           decisions[2].process,
@@ -1051,11 +1045,70 @@ class CompareRfqKeyMatrix {
     const refreshed = await responseJson(await refreshedPromise);
     this.equal(id, "RFQ detail survives reload exactly", refreshed.body.package, pkg);
 
+    this.equal(id, "draft detail ZIP disabled",
+      await actor.page.getByRole("button", { name: "Download ZIP" }).isDisabled(), true);
+    const draftPath = "/api/proxy/rfq-packages/" + pkg.id;
+    // Prove the server independently refuses delivery, including a direct client
+    // that submits the request while the visible download control is disabled.
+    const expectHold = async (path, label, method = "GET") => {
+      this.heldProbeUrl = new URL(path, appUrl).href;
+      try {
+        const result = await inPageProxyFetch(actor.page, path, { method });
+        this.equal(id, label, result.status, 409);
+        this.ok(id, label + " gives recovery instructions", result.text.includes("This package is on hold."));
+        return result.status;
+      } finally {
+        this.heldProbeUrl = null;
+      }
+    };
+    const heldZip = await expectHold(draftPath + "/download.zip", "draft ZIP rejected by server");
+    const heldShare = await expectHold(draftPath + "/share", "draft share rejected by server", "POST");
+
+    const retained = retainedSetup.retained;
+    const approval = await inPageProxyFetch(actor.page, "/api/proxy/cost-decisions/" + retained.id + "/approve", {
+      method: "POST", json: { note: "Reviewed synthetic cube" },
+    });
+    this.equal(id, "retained decision approval", approval.status, 200);
+    const readyTitle = "WORK-08 release " + tag;
+    const readyNote = "Quote the specified parts.";
+    const allowed = [decisions[0], retained];
+    await actor.page.goto("/rfq-packages", { waitUntil: "domcontentloaded" });
+    for (const decision of allowed) {
+      await actor.page.getByRole("checkbox", {
+        name: "Include " + decision.filename + " in the RFQ package",
+      }).check();
+    }
+    await actor.page.getByPlaceholder("Pump RFQ package").fill(readyTitle);
+    await actor.page.getByPlaceholder("optional").fill(rfqSupplier);
+    await actor.page.getByPlaceholder("Buyer note").fill(readyNote);
+    await actor.page.getByLabel("Include raw CAD only if already retained").check();
+    const rebuilt = actor.page.waitForResponse(
+      (response) => response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/proxy/rfq-packages",
+    );
+    await actor.page.getByRole("button", { name: "Generate package (2)" }).click();
+    const readyResponse = await responseJson(await rebuilt);
+    this.equal(id, "rebuilt RFQ status", readyResponse.status, 201);
+    const ready = readyResponse.body.package;
+    this.ok(id, "eligible RFQ has new identity", ready.id && ready.id !== pkg.id);
+    this.equal(id, "eligible RFQ release readiness", ready.release_ready, true);
+    this.equal(id, "eligible RFQ approved count", ready.approved_count, 2);
+    this.equal(id, "eligible RFQ stale count", ready.stale_count, 0);
+    this.equal(id, "eligible RFQ order", ready.items.map((item) => item.decision.id), allowed.map((d) => d.id));
+    this.equal(id, "eligible RFQ warnings", ready.warnings, expectedWarnings.slice(0, 2));
+    const readyRow = actor.page.getByRole("row").filter({ hasText: readyTitle });
+    this.equal(id, "eligible list ZIP enabled", await readyRow.getByRole("button", { name: "ZIP" }).isEnabled(), true);
+    await readyRow.getByRole("button", { name: readyTitle }).click();
+    await actor.page.waitForURL((url) => url.pathname === "/rfq-packages/" + ready.id);
+    this.equal(id, "eligible detail ZIP enabled",
+      await actor.page.getByRole("button", { name: "Download ZIP" }).isEnabled(), true);
+
+    const readyScreenshot = await this.shot("work-08-rfq-ready", actor, true);
     const downloadResponsePromise = actor.page.waitForResponse(
       (response) =>
         response.request().method() === "GET" &&
         new URL(response.url()).pathname ===
-          "/api/proxy/rfq-packages/" + pkg.id + "/download.zip",
+          "/api/proxy/rfq-packages/" + ready.id + "/download.zip",
       { timeout: 180_000 },
     );
     const downloadPromise = actor.page.waitForEvent("download", {
@@ -1075,293 +1128,66 @@ class CompareRfqKeyMatrix {
     const zipBytes = await readFile(artifacts.rfqZip);
     const entries = unzipSync(new Uint8Array(zipBytes));
     const names = Object.keys(entries).sort();
-    const requiredRootFiles = [
-      "cost-decisions.json",
-      "line-items.csv",
-      "package_manifest.json",
-      "supplier-brief.md",
-      "supplier-brief.pdf",
+    const retainedRawName = "parts/02-" + retained.filename.replace(/\.step$/, "") + "/" + retained.filename;
+    const expectedFiles = [
+      "supplier-brief.pdf", "supplier-brief.md", "line-items.csv", "package_manifest.json", retainedRawName,
     ];
-    for (const filename of requiredRootFiles) {
-      this.ok(id, "RFQ ZIP contains " + filename, Boolean(entries[filename]));
-    }
-    this.equal(
-      id,
-      "RFQ ZIP has no supplier PDF fallback",
-      Boolean(entries["supplier-brief-pdf-unavailable.txt"]),
-      false,
-    );
+    this.equal(id, "supplier ZIP exact entries", names, [...expectedFiles].sort());
+    this.equal(id, "retained raw CAD bytes are exact", sha256(entries[retainedRawName]), retainedSetup.sha256);
+
     const manifest = zipJson(entries, "package_manifest.json");
-    this.equal(id, "manifest id", manifest.id, pkg.id);
-    this.equal(id, "manifest title", manifest.title, rfqTitle);
-    this.equal(id, "manifest supplier", manifest.supplier_name, rfqSupplier);
-    this.equal(id, "manifest item count", manifest.item_count, 3);
-    this.equal(id, "manifest approved count", manifest.approved_count, 2);
-    this.equal(id, "manifest stale count", manifest.stale_count, 1);
-    this.equal(id, "manifest unvalidated count", manifest.unvalidated_count, 2);
-    this.equal(id, "manifest raw CAD included", manifest.raw_cad_included, true);
-    this.equal(id, "manifest exact warnings", manifest.warnings, pkg.warnings);
-    this.equal(id, "manifest buyer note", manifest.metadata.note, rfqNote);
-    this.equal(
-      id,
-      "manifest required root files",
-      requiredRootFiles.every((filename) => manifest.included_files.includes(filename)),
-      true,
-    );
-
-    const expectedHeaders = [
-      "decision_id",
-      "filename",
-      "approval_status",
-      "is_stale",
-      "unvalidated_confidence",
-      "make_now_process",
-      "crossover_qty",
-      "manifest_part_id",
-      "program",
-      "raw_cad_included",
+    this.equal(id, "manifest title", manifest.title, readyTitle);
+    this.equal(id, "manifest supplier", manifest.supplier, rfqSupplier);
+    this.equal(id, "manifest requester", manifest.requested_by.email, this.seedData.owner.email);
+    this.equal(id, "manifest cost withheld", manifest.includes_cost_estimate, false);
+    this.equal(id, "manifest file list", manifest.files, expectedFiles);
+    const expectedParts = [
+      { line: 1, name: allowed[0].filename, part_number: null, material: "Aluminum",
+        quantity: null, yearly_volume: null, cad_file: null },
+      { line: 2, name: retained.filename, part_number: null, material: "Plastic",
+        quantity: 50, yearly_volume: null, cad_file: retainedRawName },
     ];
-    const lineItems = parseCsv(zipText(entries, "line-items.csv"), "RFQ line-items.csv");
-    this.equal(id, "RFQ CSV exact headers", lineItems.headers, expectedHeaders);
-    this.equal(id, "RFQ CSV one row per selected decision", lineItems.records.length, 3);
-    const csvById = Object.fromEntries(
-      lineItems.records.map((record) => [record.decision_id, record]),
-    );
-    for (const decision of decisions) {
-      const row = csvById[decision.id];
-      this.ok(id, "RFQ CSV contains " + decision.filename, row);
-      this.equal(id, decision.filename + " CSV filename", row.filename, decision.filename);
-      this.equal(
-        id,
-        decision.filename + " CSV approval",
-        row.approval_status,
-        decision.approval_status,
-      );
-      this.equal(
-        id,
-        decision.filename + " CSV stale",
-        row.is_stale,
-        decision.is_stale ? "True" : "False",
-      );
-      this.equal(
-        id,
-        decision.filename + " CSV unvalidated",
-        row.unvalidated_confidence,
-        decision.unvalidated ? "True" : "False",
-      );
-      this.equal(
-        id,
-        decision.filename + " CSV process",
-        row.make_now_process,
-        decision.process,
-      );
-    }
-    this.equal(
-      id,
-      "RFQ CSV exact raw CAD flags",
-      decisions.map((decision) => csvById[decision.id].raw_cad_included),
-      ["False", "False", "True"],
-    );
+    this.equal(id, "manifest exact supplier parts", manifest.parts, expectedParts);
 
-    const packagedItems = zipJson(entries, "cost-decisions.json");
-    this.equal(id, "RFQ packaged decision snapshots", packagedItems, pkg.items);
-    const supplierBrief = zipText(entries, "supplier-brief.md");
-    this.ok(id, "supplier brief exact title", supplierBrief.includes("# " + rfqTitle));
-    this.ok(id, "supplier brief exact note", supplierBrief.includes(rfqNote));
-    this.ok(id, "supplier brief item count", supplierBrief.includes("Decisions included: 3"));
-    this.ok(id, "supplier brief approved count", supplierBrief.includes("Approved decisions: 2"));
-    this.ok(id, "supplier brief stale count", supplierBrief.includes("Stale decisions: 1"));
-    this.ok(
-      id,
-      "supplier brief unvalidated count",
-      supplierBrief.includes("Decisions with unvalidated confidence bands: 2"),
-    );
-    this.ok(id, "supplier brief raw CAD count boundary", supplierBrief.includes("Raw CAD included: yes"));
-    for (const warning of pkg.warnings) {
-      this.ok(
-        id,
-        "supplier brief warning " + warning.code + " " + warning.decision_id,
-        supplierBrief.includes(warning.code + ": " + warning.message),
-      );
-    }
+    const csv = parseCsv(zipText(entries, "line-items.csv"), "RFQ line-items.csv");
+    this.equal(id, "RFQ CSV exact headers", csv.headers, [
+      "line", "part", "part_number", "description", "material", "quantity", "yearly_volume",
+      "process", "size", "cad_file", "part_specs", "supplier_must_hold",
+    ]);
+    this.equal(id, "RFQ CSV exact raw CAD flags", csv.records.map((row) => row.cad_file), ["", retainedRawName]);
+    this.equal(id, "RFQ CSV exact supplier rows", csv.records, expectedParts.map((part) => ({
+      line: String(part.line), part: part.name, part_number: "", description: "", material: part.material,
+      quantity: String(part.quantity ?? ""), yearly_volume: "", process: "", size: "20 × 15 × 10 mm",
+      cad_file: part.cad_file ?? "", part_specs: "", supplier_must_hold: "",
+    })));
 
     await writeFile(artifacts.supplierPdf, entries["supplier-brief.pdf"]);
-    const supplierPdfText = await this.extractPdf(artifacts.supplierPdf);
-    const supplierPdfNormalized = cleanText(supplierPdfText);
-    this.ok(id, "supplier PDF is real", strFromU8(entries["supplier-brief.pdf"].slice(0, 5)) === "%PDF-");
-    this.ok(id, "supplier PDF exact title", supplierPdfNormalized.includes(rfqTitle));
-    this.ok(id, "supplier PDF exact buyer note", supplierPdfNormalized.includes(rfqNote));
-    this.ok(id, "supplier PDF approved count", /Approved decisions\s+2/.test(supplierPdfText));
-    this.ok(id, "supplier PDF stale count", /Stale decisions\s+1/.test(supplierPdfText));
-    this.ok(
-      id,
-      "supplier PDF unvalidated count",
-      /Unvalidated confidence\s+2/.test(supplierPdfText),
-    );
-    this.ok(id, "supplier PDF raw CAD truth", /Raw CAD included\s+yes/.test(supplierPdfText));
-    this.ok(id, "supplier PDF no-live-send truth", /Live supplier send\s+no/.test(supplierPdfText));
-    for (const warning of pkg.warnings) {
-      this.ok(
-        id,
-        "supplier PDF warning code " + warning.code + " " + warning.decision_id,
-        supplierPdfText.includes(warning.code),
-      );
-      this.ok(
-        id,
-        "supplier PDF warning message " + warning.decision_id,
-        supplierPdfNormalized.includes(cleanText(warning.message)),
-      );
-    }
-    this.equal(
-      id,
-      "supplier PDF repeated raw-CAD warning count",
-      countOccurrences(supplierPdfText, "raw_cad_unavailable"),
-      2,
-    );
-
-    const expectedPdfCost = {
-      A: "$10.00",
-      B: "$12.35",
-      BATCH: retainedSetup.retained.pdfCost,
-    };
-    const expectedDriverHeaders = [
-      "process",
-      "material",
-      "quantity",
-      "unit_cost_usd",
-      "fixed_cost_usd",
-      "variable_cost_usd",
-      "est_error_band_pct",
-      "confidence_low_usd",
-      "confidence_high_usd",
-      "confidence_label",
-      "confidence_validated",
-      "dfm_ready",
-      "approval_status",
-      "approved_by_user_id",
-      "approved_at",
-      "approval_note",
-      "user_disposition",
-      "user_disposition_label",
-      "disposition_note",
-      "disposition_basis",
-      "disposition_updated_at",
-      "disposition_updated_by_user_id",
-      "line_items",
-    ];
-    const driverGovernanceColumns = [
-      "approval_status",
-      "approved_by_user_id",
-      "approved_at",
-      "approval_note",
-      "user_disposition",
-      "user_disposition_label",
-      "disposition_note",
-      "disposition_updated_at",
-      "disposition_updated_by_user_id",
-    ];
-    for (let index = 0; index < decisions.length; index += 1) {
-      const decision = decisions[index];
-      const packagedDecision = pkg.items[index].decision;
-      const stem = path.parse(decision.filename).name;
-      const prefix =
-        "decisions/" + String(index + 1).padStart(2, "0") + "-" + stem + "/";
-      const decisionJsonName = prefix + "cost-decision.json";
-      const driverName = prefix + "cost-drivers.csv";
-      const pdfName = prefix + "should-cost-report.pdf";
-      this.ok(id, decision.filename + " packaged JSON", Boolean(entries[decisionJsonName]));
-      this.ok(id, decision.filename + " packaged drivers", Boolean(entries[driverName]));
-      this.ok(id, decision.filename + " packaged PDF", Boolean(entries[pdfName]));
-      const packagedCost = zipJson(entries, decisionJsonName);
-      this.equal(
-        id,
-        decision.filename + " packaged cost snapshot",
-        packagedCost,
-        pkg.items[index].cost_decision,
-      );
-      const driverCsv = parseCsv(zipText(entries, driverName), driverName);
-      this.equal(
-        id,
-        decision.filename + " driver CSV exact headers",
-        driverCsv.headers,
-        expectedDriverHeaders,
-      );
-      this.equal(
-        id,
-        decision.filename + " driver CSV one row per estimate",
-        driverCsv.records.length,
-        packagedCost.estimates.length,
-      );
-      for (const row of driverCsv.records) {
-        this.equal(
-          id,
-          decision.filename + " driver sourcing basis",
-          row.disposition_basis ? JSON.parse(row.disposition_basis) : null,
-          packagedDecision.disposition_basis ?? null,
-        );
-        for (const field of driverGovernanceColumns) {
-          this.equal(
-            id,
-            decision.filename + " driver governance " + field,
-            row[field],
-            String(packagedDecision[field] ?? ""),
-          );
-        }
+    const pdf = cleanText(await this.extractPdf(artifacts.supplierPdf));
+    const brief = zipText(entries, "supplier-brief.md");
+    for (const [label, text] of [["supplier PDF", pdf], ["supplier brief", brief]]) {
+      for (const value of [
+        readyTitle, rfqSupplier, readyNote, "Request for quote", allowed[0].filename,
+        "Material: Aluminum", "Quantity: not given", "CAD: not in this package",
+        retained.filename, "Material: Plastic", "Quantity: 50", retainedRawName,
+      ]) {
+        this.ok(id, label + " contains " + value, text.includes(value));
       }
-      this.equal(
-        id,
-        decision.filename + " no PDF fallback",
-        Boolean(entries[prefix + "pdf-unavailable.txt"]),
-        false,
-      );
-      const pdfPath = path.join(artifactDir, decision.id + "-should-cost-report.pdf");
-      artifacts.decisionPdfs[decision.id] = pdfPath;
-      await writeFile(pdfPath, entries[pdfName]);
-      const pdfText = await this.extractPdf(pdfPath);
-      this.ok(id, decision.filename + " PDF header", strFromU8(entries[pdfName].slice(0, 5)) === "%PDF-");
-      this.ok(id, decision.filename + " PDF filename", pdfText.includes(decision.filename));
-      this.ok(
-        id,
-        decision.filename + " PDF approval status",
-        new RegExp("Status:\\s+" + decision.approval_status).test(pdfText),
-      );
-      this.ok(
-        id,
-        decision.filename + " PDF exact unit cost",
-        pdfText.includes(expectedPdfCost[decision.key]),
-      );
+      this.equal(id, label + " size count", text.split("20 × 15 × 10 mm").length - 1, 2);
     }
-
-    const retainedIndex = 2;
-    const retainedStem = path.parse(decisions[retainedIndex].filename).name;
-    const retainedRawName =
-      "decisions/03-" +
-      retainedStem +
-      "/raw-cad/" +
-      retainedStem +
-      path.extname(decisions[retainedIndex].filename);
-    this.ok(id, "retained raw CAD file is packaged", Boolean(entries[retainedRawName]));
-    this.equal(
-      id,
-      "retained raw CAD bytes are exact",
-      sha256(entries[retainedRawName]),
-      retainedSetup.sha256,
-    );
-    for (let index = 0; index < retainedIndex; index += 1) {
-      const stem = path.parse(decisions[index].filename).name;
-      const boundaryName =
-        "decisions/" +
-        String(index + 1).padStart(2, "0") +
-        "-" +
-        stem +
-        "/raw-cad-unavailable.txt";
-      this.ok(id, decisions[index].filename + " raw CAD boundary", Boolean(entries[boundaryName]));
-      this.ok(
-        id,
-        decisions[index].filename + " raw CAD reason",
-        zipText(entries, boundaryName).includes("no_same_org_completed_batch_blob"),
-      );
+    const privateFacts = [
+      decisions[1].filename, pkg.id, ...decisions.map((d) => d.id),
+      ...expectedWarnings.flatMap((w) => [w.code, w.message]),
+      retained.pdfCost, "approval_status", "is_stale", "unit_cost_usd", "confidence_unvalidated",
+      "unreviewed", "Approved decisions", "Our estimate:", "Cost estimate",
+    ];
+    for (const [label, text] of [
+      ["supplier PDF", pdf], ["supplier brief", brief],
+      ["supplier CSV", zipText(entries, "line-items.csv")], ["manifest", JSON.stringify(manifest)],
+    ]) {
+      this.equal(id, label + " excludes internal warnings and costs",
+        privateFacts.filter((value) => text.includes(value)), []);
     }
+    await expectHold(draftPath + "/download.zip", "rebuild does not unlock previous draft");
 
     const durable = await this.snapshot();
     this.equal(id, "RFQ durable database snapshot", durable.rfq_package, {
@@ -1385,12 +1211,14 @@ class CompareRfqKeyMatrix {
       observed: {
         url: actor.page.url(),
         visible: [
-          "The durable detail showed Approved 2/3, Stale 1, Unvalidated 2, and Raw CAD Yes.",
-          "Six exact warning rows remained visible after reopening the package.",
+          "At build time two of three decisions were approved, one was stale and all three were unvalidated. The draft included retained CAD.",
+          "Six exact warning rows remained visible on the held draft. A rebuilt eligible package allowed download.",
           "Three item rows preserved approval, stale, confidence, process, and raw-CAD states.",
         ],
         persisted: {
           packageId: pkg.id,
+          releaseId: ready.id,
+          readyScreenshot,
           databaseExact: true,
           detailReloadExact: true,
           zipPath: artifacts.rfqZip,
@@ -1401,20 +1229,22 @@ class CompareRfqKeyMatrix {
           itemCount: 3,
           approvedCount: 2,
           staleCount: 1,
-          unvalidatedCount: 2,
+          unvalidatedCount: 3,
           rawCadIncludedCount: 1,
           warningCount: 6,
           zipFiles: names.length,
-          pdfFilesValidated: 4,
+          pdfFilesValidated: 1,
         },
         authorization: {
           create: created.status,
           detail: detail.status,
+          heldZip,
+          heldShare,
           download: downloadResponse.status(),
           organizationId: this.seedData.org.id,
         },
         recovery:
-          "A full detail reload reproduced the immutable package, and the downloaded ZIP independently reconstructed every count, warning, decision link, raw-CAD boundary, and PDF truth.",
+          "The draft survived reload and refused delivery. A new eligible request supplied only the expected files and the exact retained CAD.",
       },
       screenshot,
     };
@@ -1827,7 +1657,7 @@ class CompareRfqKeyMatrix {
       "## Scope",
       "",
       "- WORK-06: exact B-minus-A arithmetic, 0.01 USD and 0.1% API precision, null source handling, visible formatting, and reload recomputation.",
-      "- WORK-08: real browser package creation/reopen/download, exact counts and warnings, retained raw CAD, parsed CSV/JSON, package-level warning PDF, and per-decision PDF text.",
+      "- WORK-08: reopen a held draft, prove ZIP and sharing return 409, then rebuild and check exact CAD bytes, CSV, manifest, supplier brief and PDF.",
       "- WORK-12: create/reveal-once/prefix/rotate/revoke, bearer acceptance and rejection, durable hash-only storage, audit counts, and dashboard recovery.",
       "",
     ].join("\n");

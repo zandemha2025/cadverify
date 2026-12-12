@@ -490,9 +490,13 @@ def _num(v: Any) -> Optional[float]:
 def _estimate(result: dict, process: Optional[str], qty: int) -> Optional[dict]:
     if not process:
         return None
+    from src.costing.route_scope import complete, eligible_pick
+
+    if not eligible_pick(result, {"process": process}, qty):
+        return None
     best = None
     for e in result.get("estimates") or []:
-        if e.get("process") != process:
+        if e.get("process") != process or not complete(e):
             continue
         if e.get("quantity") == qty:
             return e

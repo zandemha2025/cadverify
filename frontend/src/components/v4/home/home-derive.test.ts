@@ -90,7 +90,7 @@ test("queue order and content come from real signals", () => {
   assert.equal(design.short, "Walls down to 0.5 mm, under the 1.5 mm min wall for metal deposition (DED) (24 mesh triangles)");
   assert.equal(design.act.label, "See why, on the part");
   const review = q.find((i) => i.key === "review")!;
-  assert.equal(review.title, "1 records not reviewed");
+  assert.equal(review.title, "1 record not reviewed");
   assert.equal(review.short, "1 approved");
   assert.equal(q.find((i) => i.key === "rates")!.short, "Default rate card (v0) · 8 of 72 cost inputs yours");
 });
@@ -244,4 +244,31 @@ test("ce-10: a tile whose price predates the org's published rates says so", asy
   assert.equal(ratesNote({ unit_cost: uc, rates: { priced: 0, current: 1, out_of_date: true, text: "" } } as never), "priced at rates v0; yours are v1");
   assert.equal(ratesNote({ unit_cost: uc, rates: { priced: 1, current: 1, out_of_date: false, text: "" } } as never), null);
   assert.equal(ratesNote({ unit_cost: { ...uc, usd: null }, rates: { priced: 0, current: 1, out_of_date: true, text: "" } } as never), null);
+});
+
+test("Home distinguishes calibration eligibility from logging any job", () => {
+  const empty = { ...EMPTY, records: [rec()], actuals: 0 };
+  const prompt = buildQueue(empty).find(item => item.key === "actuals")!;
+  assert.equal(prompt.title, "No costs eligible for calibration");
+  assert.doesNotMatch(prompt.meta, /invoice|quote/i);
+  const org = { ...empty, actuals: 1 };
+  const step = setupSteps(org, {})[3];
+  assert.equal(step.meta, "1 eligible cost");
+  assert.equal(step.state, "started");
+  assert.equal(step.pct, 12.5);
+  assert.equal(setupSteps({ ...org, actuals: 8 }, {})[3].state, "done");
+  assert.equal(setupSteps({ ...org, actuals: 23 }, {})[3].pct, 100);
+  assert(homeFacts(org, null).some(f => f.t === "eligible cost" && f.n === "1"));
+});
+
+test("a held approval is history in both Recent and Review", () => {
+  const held = rec({ approval_status: "approved", user_disposition_label: "Make", stale_reason: "unverified_calibration", is_stale: true });
+  const stale = rec({ approval_status: "approved", id: "R2", mesh_hash: "y".repeat(64), is_stale: true });
+  const rows = recentRows([held, stale]);
+  assert.equal(rows[0].sub, "Price quarantined · recheck required");
+  assert.equal(rows[0].href, "/app/parts/records/R1");
+  assert.match(rows[1].sub, /out of date/);
+  const review = buildQueue({ ...EMPTY, records: [held, stale] }).find(i => i.key === "review");
+  assert.equal(review?.short, "0 approved");
+  assert.match(review?.title ?? "", /2 records need attention/);
 });

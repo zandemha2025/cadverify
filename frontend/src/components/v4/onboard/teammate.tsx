@@ -57,7 +57,7 @@ export function useTeamSetup(enabled: boolean): TeamSetup {
       patch({ rates: `${rateCardName(r)}${y ? ` · ${y.yours} of ${y.total} cost inputs yours` : ""}` });
     }, () => undefined);
     api.catalogPage(1, true).then((c) => patch({ parts: api.catalogTotal(c.facets) }), () => undefined);
-    api.records(true).then((b) => patch({ records: `${b.cost_decisions.length}${b.has_more ? "+" : ""}` }), () => undefined);
+    api.records().then((b) => patch({ records: `${b.cost_decisions.length}${b.has_more ? "+" : ""}` }), () => undefined);
     return () => {
       live = false;
     };

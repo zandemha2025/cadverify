@@ -26,15 +26,19 @@ import hashlib
 import io
 import logging
 import os
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Optional, TypeVar
 
 from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.engine import get_session_factory
 from src.db.models import DirectUpload, Job
+from src.services.part_archive import UnpackedPart
 
 logger = logging.getLogger("cadverify.stored_check_tasks")
 
@@ -47,12 +51,46 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _claimable(job: Job) -> bool:
+    from src.services.stored_check_service import STORED_CHECK_JOB_TIMEOUT_SECONDS
+
+    if job.status == "running":
+        return bool(job.started_at and (_now() - job.started_at).total_seconds() > STORED_CHECK_JOB_TIMEOUT_SECONDS)
+    return job.status == "queued"
+
+
+def _start_attempt(job: Job) -> None:
+    job.status = "running"
+    job.started_at = _now()
+    job.result_json = {**(job.result_json or {}), "heartbeat_at": job.started_at.isoformat(),
+                       "waiting_for_room": False}
+
+
 class _Failed(Exception):
-    def __init__(self, code: str, message: str, *, charged: bool = False):
+    def __init__(self, code: str, message: str):
         super().__init__(message)
         self.code = code
         self.message = message
-        self.charged = charged
+
+
+def _check_memory(result: dict, need: int, basis: dict) -> None:
+    from src.services import stored_check_service as svc
+    from src.services import tenant_workload
+
+    worker = svc.check_memory_budget_bytes()
+    budget = tenant_workload.job_memory_budget(worker)
+    result["memory"] = {"need_bytes": need, "budget_bytes": budget, "basis": basis}
+    if need > budget:
+        message = (tenant_workload.MEMORY_LIMIT_MESSAGE if budget < worker
+                   else svc.too_heavy_message(need, basis, worker))
+        raise _Failed("CHECK_TOO_LARGE", message)
+
+
+async def _check_authority(session, user) -> None:
+    from src.services.tenant_jobs import permitted
+
+    if not await permitted(session, user.org_id, user.user_id, user.api_key_id):
+        raise _Failed("ACCESS_WITHDRAWN", "Access changed while the check was queued or running.")
 
 
 async def _patch(job_ulid: str, **fields: Any) -> None:
@@ -156,7 +194,7 @@ async def _claim(job_ulid: str) -> Optional[tuple[dict, _UploadSnapshot]]:
         job = (await session.execute(
             select(Job).where(Job.ulid == job_ulid, Job.job_type == JOB_TYPE).with_for_update()
         )).scalars().first()
-        if job is None or job.status in ("done", "failed"):
+        if job is None or not _claimable(job):
             return None
         params = dict(job.params_json or {})
         upload = (await session.execute(
@@ -173,8 +211,7 @@ async def _claim(job_ulid: str) -> Optional[tuple[dict, _UploadSnapshot]]:
                 "code": "UPLOAD_GONE", "message": "The uploaded file is no longer stored. Upload it again to check it."}}
             await session.commit()
             return None
-        job.status = "running"
-        job.started_at = job.started_at or _now()
+        _start_attempt(job)
         upload.status = "preparing"
         upload.preparation_started_at = _now()
         upload.prepare_attempts = (upload.prepare_attempts or 0) + 1
@@ -184,6 +221,7 @@ async def _claim(job_ulid: str) -> Optional[tuple[dict, _UploadSnapshot]]:
 
 async def _finish(job_ulid: str, *, ok: bool, result: dict, error: Optional[_Failed] = None) -> None:
     from src.services import direct_upload_service as uploads
+    from src.services.stored_check_service import failure_detail
 
     async with get_session_factory()() as session:
         job = (await session.execute(select(Job).where(Job.ulid == job_ulid).with_for_update())).scalars().first()
@@ -193,7 +231,7 @@ async def _finish(job_ulid: str, *, ok: bool, result: dict, error: Optional[_Fai
         job.completed_at = _now()
         merged = {**(job.result_json or {}), **result, "stage": "done" if ok else "failed", "progress": 1.0 if ok else None}
         if error is not None:
-            merged["error"] = {"code": error.code, "message": error.message, "charged": error.charged}
+            merged["error"] = failure_detail(merged, error.code, error.message)
         # The analysis is named in result_json only: jobs has one row per
         # (analysis, job type), and checks of the same bytes share an analysis.
         merged.pop("analysis_row_id", None)
@@ -209,7 +247,7 @@ async def _finish(job_ulid: str, *, ok: bool, result: dict, error: Optional[_Fai
         if upload is not None and upload.status in ("attached", "preparing"):
             await uploads.finish_part_upload(
                 session, upload, ok=ok,
-                error_code=error.code if error else None, error_message=error.message if error else None,
+                error_code=error.code if error else None, error_message=merged["error"]["message"] if error else None,
             )
 
 
@@ -231,7 +269,9 @@ async def _forget_sealed_link(job_ulid: str) -> None:
         await session.commit()
 
 
-async def _fetch_link(job_ulid: str, params: dict, upload: _UploadSnapshot, progress: "_Progress", result: dict) -> tuple[str, str]:
+async def _fetch_link(
+    job_ulid: str, params: dict, upload: _UploadSnapshot, progress: _Progress, result: dict, scratch: _Scratch,
+) -> tuple[str, str]:
     """The ``fetching`` stage: the linked file to local disk, then its upload row and job updated."""
     from src.services import direct_upload_service as uploads
     from src.services import link_import
@@ -254,9 +294,7 @@ async def _fetch_link(job_ulid: str, params: dict, upload: _UploadSnapshot, prog
 
     try:
         fetched = await link_import.fetch_to_file(plan, max_bytes=uploads.part_max_size_bytes(), on_bytes=on_bytes)
-    except link_import.LinkFetchError as exc:
-        raise _Failed(exc.code, f"{exc.message} Nothing was charged.") from None
-    try:
+        scratch.keep(fetched.path)
         name = link_import.choose_filename(params.get("given_filename"), fetched.filename, plan.filename_hint)
         async with get_session_factory()() as session:
             row = (await session.execute(
@@ -273,11 +311,7 @@ async def _fetch_link(job_ulid: str, params: dict, upload: _UploadSnapshot, prog
             )
             await session.commit()
     except link_import.LinkFetchError as exc:
-        _unlink(fetched.path)
         raise _Failed(exc.code, f"{exc.message} Nothing was charged.") from None
-    except BaseException:
-        _unlink(fetched.path)
-        raise
     result["fetched_bytes"] = fetched.size
     await _patch(job_ulid, fetched_bytes=fetched.size)
     logger.info("link fetched for %s: %d bytes from %s", job_ulid, fetched.size, fetched.final_host)
@@ -289,6 +323,38 @@ def _unlink(path: str) -> None:
         os.unlink(path)
     except OSError:
         pass
+
+
+_Produced = TypeVar("_Produced", str, UnpackedPart)
+
+
+class _Scratch:
+    """Own files from the producing thread, even if its awaiting job has ended."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._files: set[str] | None = set()
+
+    def keep(self, path: str) -> None:
+        with self._lock:
+            if self._files is not None:
+                self._files.add(path)
+                return
+        _unlink(path)
+
+    async def produce(self, fn: Callable[..., _Produced], *args, **kwargs) -> _Produced:
+        def run() -> _Produced:
+            result = fn(*args, **kwargs)
+            self.keep(result if isinstance(result, str) else result.path)
+            return result
+
+        return await asyncio.to_thread(run)
+
+    def close(self) -> None:
+        with self._lock:
+            files, self._files = self._files, None
+        for path in files or ():
+            _unlink(path)
 
 
 async def _owned_processes(session, org_id: str) -> Optional[str]:
@@ -334,11 +400,18 @@ async def requeue_for_room(ctx: dict, job_ulid: str) -> dict:
     ``ROOM_REQUEUE_DEFER_SECONDS``. The upload stays stored; the next run
     downloads and sizes it again.
     """
+    from src.services.tenant_workload import enabled
+
     async with get_session_factory()() as session:
         job = (await session.execute(select(Job).where(Job.ulid == job_ulid).with_for_update())).scalars().first()
         if job is None or job.status in ("done", "failed"):
             return {"skipped": True}
         times = int((job.result_json or {}).get("requeued_for_room") or 0) + 1
+        if enabled() and times > 3:
+            await session.rollback()
+            await _finish(job_ulid, ok=False, result={}, error=_Failed(
+                "CHECK_BUSY", "This check exhausted its capacity retries. Nothing was charged."))
+            return {"ok": False, "code": "CHECK_BUSY"}
         job.status = "queued"
         job.result_json = {**(job.result_json or {}), "stage": "queued", "progress": None,
                            "waiting_for_room": True, "requeued_for_room": times}
@@ -383,7 +456,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
     from src.auth.require_api_key import AuthedUser
     from src.auth.validation_caps import finish_check, reserve_check
     from src.config.check_limits import larger_limits
-    from src.services import analysis_service, compute_budget
+    from src.services import analysis_service, compute_budget, tenant_workload
     from src.services import direct_upload_service as uploads
     from src.services import stored_check_service as svc
     from src.services.part_archive import PartArchiveError, compression_of, unpack_part
@@ -396,37 +469,35 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
     params = meta["params"]
     progress = _Progress(job_ulid)
     progress.start()
-    paths: list[str] = []
+    scratch = _Scratch()
     result: dict[str, Any] = {}
     check_id: Optional[str] = None
     identity = None
     op: Optional[str] = None
     user = AuthedUser(user_id=meta["user_id"], api_key_id=0, key_prefix="worker", role="analyst", org_id=meta["org_id"])
     try:
+        async with get_session_factory()() as session:
+            await _check_authority(session, user)
         if params.get("source") == svc.SOURCE_LINK:
             # -- fetching (a share link) ---------------------------------
-            path, name = await _fetch_link(job_ulid, params, upload, progress, result)
-            paths.append(path)
+            path, name = await _fetch_link(job_ulid, params, upload, progress, result, scratch)
         else:
             # -- verifying -----------------------------------------------
             await progress.stage("verifying")
             progress.total = int(upload.expected_size_bytes)
             try:
-                path = await asyncio.to_thread(uploads.download_to_bounded_tempfile, upload, progress.bytes_done)
+                path = await scratch.produce(uploads.download_to_bounded_tempfile, upload, progress.bytes_done)
             except uploads.DirectUploadError as exc:
                 raise _Failed(exc.code, exc.message) from exc
-            paths.append(path)
             name = upload.filename
 
         # -- unpacking ---------------------------------------------------
         if compression_of(name) != "none":
             await progress.stage("unpacking")
             try:
-                part = await asyncio.to_thread(unpack_part, path, name, max_bytes=uploads.part_max_size_bytes())
+                part = await scratch.produce(unpack_part, path, name, max_bytes=uploads.part_max_size_bytes())
             except PartArchiveError as exc:
                 raise _Failed(exc.code, exc.message) from exc
-            if part.path != path:
-                paths.append(part.path)
             path, name = part.path, part.filename
         part_bytes = os.path.getsize(path)
         result.update(part_filename=name, part_bytes=part_bytes)
@@ -434,10 +505,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
         # -- sizing ------------------------------------------------------
         await progress.stage("sizing", part_filename=name, part_bytes=part_bytes)
         need, basis = svc.estimate_memory_bytes(path, name)
-        budget = svc.check_memory_budget_bytes()
-        result["memory"] = {"need_bytes": need, "budget_bytes": budget, "basis": basis}
-        if need > budget:
-            raise _Failed("CHECK_TOO_LARGE", svc.too_heavy_message(need, basis, budget))
+        _check_memory(result, need, basis)
 
         # Room in the compute budget for the whole check, waiting for the parts
         # already being checked; its time limits start once it has room. The wait
@@ -452,17 +520,20 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
             room.wait = compute_budget.job_wait_seconds(
                 started, 2 * budget_sec, svc.STORED_CHECK_JOB_TIMEOUT_SECONDS)
         await _patch(job_ulid, waiting_for_room=True)
-        await room.take(need)
+        with tenant_workload.tenant_scope(meta["org_id"]):
+            await room.take(need)
         await _patch(job_ulid, waiting_for_room=False)
 
+        async with get_session_factory()() as session:
+            await _check_authority(session, user)
         data = await asyncio.to_thread(lambda: open(path, "rb").read())
         mesh_hash = hashlib.sha256(data).hexdigest()
         result["mesh_hash"] = mesh_hash
         check_id, identity = await _admit(user, name, data)
+        op = "analysis"
 
         # -- measuring ---------------------------------------------------
         await progress.stage("measuring", mesh_hash=mesh_hash, memory=result["memory"])
-        op = "analysis"
         factory = get_session_factory()
         with larger_limits(budget_sec=budget_sec, max_triangles=_BIG_MAX_TRIANGLES, max_bytes=uploads.part_max_size_bytes()):
             async with factory() as session:
@@ -478,9 +549,10 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
                 except HTTPException as exc:
                     detail = exc.detail if isinstance(exc.detail, dict) else {"message": str(exc.detail)}
                     raise _Failed("CHECK_UNREADABLE" if exc.status_code < 500 else "CHECK_TIMEOUT",
-                                  str(detail.get("message") or exc.detail), charged=False) from exc
+                                  str(detail.get("message") or exc.detail)) from exc
                 if not isinstance(run, analysis_service.AnalysisRun) or run.analysis_id is None:
                     raise _Failed("CHECK_FAILED", "The analysis finished without a saved record.")
+                await _check_authority(session, user)
                 await session.commit()  # the analysis and the kept source, durable before pricing
                 result["analysis_row_id"] = run.analysis_id
                 result["analysis_timings_ms"] = run.stage_timings_ms
@@ -490,7 +562,15 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
                     select(Analysis.ulid).where(Analysis.id == run.analysis_id)
                 )).scalar_one_or_none()
                 if check_id:
-                    await finish_check(user.user_id, check_id, "analysis", True)
+                    async def record_receipt(db: AsyncSession, charged: bool) -> None:
+                        job = (await db.execute(select(Job).where(
+                            Job.ulid == job_ulid, Job.status == "running",
+                        ).with_for_update())).scalar_one()
+                        saved = job.result_json or {}
+                        job.result_json = {**saved, "analysis_id": result["analysis_id"],
+                                           "check_charged": charged or bool(saved.get("check_charged"))}
+
+                    await finish_check(user.user_id, check_id, "analysis", True, receipt=record_receipt)
                 op = None
 
                 # -- pricing ---------------------------------------------
@@ -525,6 +605,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
                     else:
                         message = detail.get("message") if detail else exc.detail
                         result["cost_error"] = str(message or "Pricing didn't finish.")
+                await _check_authority(session, user)
                 await session.commit()  # the cost decision
                 if check_id:
                     await finish_check(user.user_id, check_id, "cost", "cost_error" not in result)
@@ -574,11 +655,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
             "CHECK_FAILED", "The check didn't finish because of an error on our side. Nothing was charged."))
         return {"ok": False}
     finally:
-        for p in paths:
-            try:
-                os.unlink(p)
-            except OSError:
-                pass
+        scratch.close()
         _give_memory_back(result.get("mesh_hash"))
 
 

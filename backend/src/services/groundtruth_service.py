@@ -20,25 +20,29 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import hashlib
+import json
 import io
 import logging
 import math
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import load_only
 
 from src.analysis.models import ProcessType
 from src.costing import calibration_store as cstore
 from src.costing.groundtruth import MIN_RESIDUALS, GroundTruthRecord, run_loop
-from src.db.models import GroundTruthRecordRow
+from src.db.models import GroundTruthRecordRow, Organization
 
 logger = logging.getLogger("cadverify.groundtruth")
 
@@ -85,7 +89,7 @@ CSV_HEADER = ",".join(CSV_REQUIRED_COLUMNS + CSV_OPTIONAL_COLUMNS)
 # ``costing.groundtruth.MIN_RESIDUALS`` (3, the per-process CI floor). We pin to
 # the backtest floor (8): enough real records that a 30% by-part held-out split
 # can still surface >= MIN_RESIDUALS real residuals to MEASURE against.
-MIN_REAL_RECORDS = 8
+MIN_REAL_RECORDS = cstore.MIN_REAL_RECORDS
 
 # Includes historical public replies collected before quote scope was frozen.
 PUBLIC_QUOTE_SOURCE = "share-link quote-back"
@@ -105,10 +109,8 @@ class InsufficientGroundTruth(Exception):
         self.n_records = int(n_records)
         self.min_real = int(min_real)
         super().__init__(
-            f"Recalibration refused: {self.n_real} REAL ground-truth record(s) "
-            f"(< {self.min_real} required). Stand-in / synthetic records never "
-            f"count toward a served calibration. Ingest more real quotes "
-            f"(stand_in=false) and retry."
+            f"Recalibration refused. Found {self.n_real} of {self.min_real} required eligible jobs. "
+            "Check the part files, process and in-house USD costs, then retry."
         )
 
 
@@ -428,8 +430,34 @@ async def import_records(
 
 
 # ── serialization ──────────────────────────────────────────────────────────
+def calibration_exclusion(r: GroundTruthRecordRow | GroundTruthRecord) -> str | None:
+    """Use the same eligibility test for the dashboard and the cost calibration feed."""
+    if r.source == PUBLIC_QUOTE_SOURCE:
+        return "anonymous_reply"
+    if r.source_type in {"quote", "invoice"}:
+        return "supplier_" + r.source_type
+    if r.process == "weldment_fab":
+        return "unverified_fabrication"
+    if r.stand_in or r.source_type in SYNTHETIC_SOURCE_TYPES:
+        return "test_or_unverified"
+    if r.source_type not in {"actual", "pilot"}:
+        return "unknown_source"
+    if r.actual_unit_cost_usd is None:
+        return "hours_only"
+    if r.currency != "USD":
+        return "unconverted_currency"
+    if r.material_class not in KNOWN_MATERIAL_CLASSES or r.process not in KNOWN_PROCESSES:
+        return "unknown_route"
+    return None
+
+
 def row_to_public(r: GroundTruthRecordRow) -> dict:
     """The API view of a stored record (ULID as the opaque public id)."""
+    excluded = calibration_exclusion(r)
+    source = r.source
+    if r.source_type in {"quote", "invoice"} and source:
+        # In storage the legacy validator appends a synthetic marker to every excluded supplier row.
+        source = source.removesuffix("[STAND-IN — not real]").rstrip()
     return {
         "id": r.ulid,
         "part_id": r.part_id,
@@ -440,7 +468,7 @@ def row_to_public(r: GroundTruthRecordRow) -> dict:
         "shop": r.shop,
         "region": r.region,
         "currency": r.currency,
-        "source": r.source,
+        "source": source,
         "source_type": r.source_type,
         "vendor_quote_id": r.vendor_quote_id,
         "invoice_date": r.invoice_date.isoformat() if r.invoice_date else None,
@@ -454,6 +482,8 @@ def row_to_public(r: GroundTruthRecordRow) -> dict:
         "evidence_uri": r.evidence_uri,
         "stand_in": r.stand_in or r.source == PUBLIC_QUOTE_SOURCE,
         "unverified_quote": r.source == PUBLIC_QUOTE_SOURCE,
+        "calibration_eligible": excluded is None,
+        "calibration_exclusion": excluded,
         "part_path": r.part_path,
         "notes": r.notes,
         "part_number": r.part_number,
@@ -658,8 +688,8 @@ async def ingest_record(
 
     Validates through the ``GroundTruthRecord`` dataclass first, so the API can
     never persist a record the costing layer would reject (positive cost,
-    non-empty part_id, ...). Last write wins for one part, scope, shop,
-    evidence type, and supplier reference within the org. The caller commits.
+    non-empty part_id, ...). Replaying the same referenced receipt returns
+    its ID. A referenced correction requires a new reference. The caller commits.
 
     P1 analogy feed: when the record's ``part_path``/``part_id`` resolves to a
     mesh, the MEASURED geometry (``analogy_estimator.FEATURE_KEYS``) is extracted
@@ -673,9 +703,15 @@ async def ingest_record(
     if not isinstance(quantity, int) or isinstance(quantity, bool) or not 1 <= quantity <= 2_147_483_647:
         raise ValueError("quantity must be an integer between 1 and 2147483647")
     source_type = _normal_payload_source_type(payload)
-    stand_in = bool(payload.get("stand_in", False)) or _is_synthetic_source_type(source_type)
+    stand_in = (bool(payload.get("stand_in", False)) or _is_synthetic_source_type(source_type)
+                or source_type in {"quote", "invoice"} or payload.get("process") == "weldment_fab")
     invoice_date = _normal_invoice_date(payload.get("invoice_date"))
     evidence_sha256 = _normal_evidence_sha256(payload.get("evidence_sha256"))
+    if evidence_sha256:
+        from src.services.usage_access import is_controlled
+
+        if await is_controlled(session, org_id, evidence_sha256):
+            raise ValueError("Use the scoped receipt register for controlled revisions.")
     match_basis = payload.get("match_basis") or None
     if match_basis is not None and match_basis not in MATCH_BASES:
         raise ValueError(f"match_basis must be one of {', '.join(sorted(MATCH_BASES))}")
@@ -747,20 +783,6 @@ async def ingest_record(
 
     # A supplier reference distinguishes offers even if the file has no shop column.
     ref = gt.vendor_quote_id or (gt.source if source_type in {"quote", "invoice"} else None)
-    await session.execute(
-        delete(GroundTruthRecordRow).where(
-            GroundTruthRecordRow.org_id == org_id,
-            GroundTruthRecordRow.source != PUBLIC_QUOTE_SOURCE,
-            GroundTruthRecordRow.source_type == source_type,
-            GroundTruthRecordRow.stand_in == stand_in,
-            func.coalesce(GroundTruthRecordRow.vendor_quote_id, "") == (ref or ""),
-            GroundTruthRecordRow.part_id == gt.part_id,
-            GroundTruthRecordRow.process == gt.process,
-            GroundTruthRecordRow.quantity == int(gt.quantity),
-            func.coalesce(GroundTruthRecordRow.shop, "") == (gt.shop or ""),
-            func.coalesce(GroundTruthRecordRow.evidence_sha256, "") == (evidence_sha256 or ""),
-        )
-    )
     row = GroundTruthRecordRow(
         org_id=org_id,
         user_id=user_id,
@@ -796,9 +818,54 @@ async def ingest_record(
         machine=_short(payload.get("machine")),
         match_basis=match_basis,
     )
+    # Serialize duplicate receipt keys, including a first insert without an existing row.
+    await session.scalar(select(Organization.id).where(Organization.id == org_id).with_for_update())
+    match = select(GroundTruthRecordRow).where(
+            GroundTruthRecordRow.org_id == org_id,
+            GroundTruthRecordRow.source != PUBLIC_QUOTE_SOURCE,
+            GroundTruthRecordRow.source_type == source_type,
+            GroundTruthRecordRow.stand_in == stand_in,
+            func.coalesce(GroundTruthRecordRow.vendor_quote_id, "") == (ref or ""),
+            GroundTruthRecordRow.part_id == gt.part_id,
+            GroundTruthRecordRow.process == gt.process,
+            GroundTruthRecordRow.quantity == int(gt.quantity),
+            func.coalesce(GroundTruthRecordRow.shop, "") == (gt.shop or ""),
+            func.coalesce(GroundTruthRecordRow.evidence_sha256, "") == (evidence_sha256 or ""),
+    )
+    prior = await session.scalar(match.limit(1))
+    if prior is not None:
+        fields = ("actual_unit_cost_usd", "material_class", "currency", "region", "invoice_date",
+                  "source_units", "evidence_uri", "part_path", "source", "actual_machine_hours",
+                  "actual_setup_hours", "actual_labor_hours", "actual_inspection_hours",
+                  "actual_cycle_seconds", "machine", "notes", "part_number", "match_basis")
+        if all(getattr(row, field) == getattr(prior, field) for field in fields):
+            return prior
+        if ref:
+            raise ValueError("This reference already has a different value. Give the correction a new reference.")
+        await session.delete(prior)
     session.add(row)
     await session.flush()
     return row
+
+
+async def calibration_summary(session: AsyncSession, org_id: str) -> dict[str, int]:
+    """Count the calibration feed without returning private job details to Home."""
+    row = GroundTruthRecordRow
+    query = (
+        select(row)
+        .where(row.org_id == org_id)
+        .options(load_only(
+            row.source, row.source_type, row.process, row.stand_in,
+            row.actual_unit_cost_usd, row.currency, row.material_class, raiseload=True,
+        ))
+        .execution_options(yield_per=512)
+    )
+    logged = eligible = 0
+    async for record in await session.stream_scalars(query):
+        logged += 1
+        if calibration_exclusion(record) is None:
+            eligible += 1
+    return {"logged": logged, "eligible": eligible}
 
 
 async def list_records(session: AsyncSession, org_id: str) -> list:
@@ -833,11 +900,20 @@ async def load_org_ground_truth(session: AsyncSession, org_id: str) -> list:
     return [
         _row_to_gt(r)
         for r in await list_records(session, org_id)
-        if r.actual_unit_cost_usd is not None and r.source != PUBLIC_QUOTE_SOURCE
+        if calibration_exclusion(r) is None
     ]
 
 
 # ── recalibration trigger (item 4) ───────────────────────────────────────────
+def _input_digest(record: GroundTruthRecord) -> str:
+    content = record.to_dict()
+    # A local working path and today's dataclass default change across reads.
+    content.pop("part_path", None)
+    content.pop("created", None)
+    encoded = json.dumps(content, sort_keys=True, allow_nan=False, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
 def recalibrate_from_records(
     org_id: str,
     records: list,
@@ -847,6 +923,7 @@ def recalibrate_from_records(
     test_fraction: float = 0.30,
     seed: int = 1337,
     cache=None,
+    source_records: list[GroundTruthRecord] | None = None,
 ) -> dict:
     """Re-run the ground-truth loop over an org's records and REFRESH the served
     calibration bundle on disk. Pure orchestration around ``run_loop`` — no new
@@ -861,10 +938,9 @@ def recalibrate_from_records(
     HONESTY GATE (item 3): refuses with ``InsufficientGroundTruth`` — BEFORE the
     engine ever runs — when fewer than ``MIN_REAL_RECORDS`` real (non-stand-in)
     records are present. A calibration is emitted ONLY from sufficient REAL data;
-    stand-in records never count toward the floor and can never earn a served,
-    validated calibration.
+    the same floor applies again after removing jobs without costable parts.
     """
-    real = [r for r in records if not getattr(r, "stand_in", True)]
+    real = [r for r in records if calibration_exclusion(r) is None]
     if len(real) < MIN_REAL_RECORDS:
         raise InsufficientGroundTruth(
             n_real=len(real), n_records=len(records), min_real=MIN_REAL_RECORDS
@@ -873,12 +949,15 @@ def recalibrate_from_records(
         # Fresh env read (deployed-config honouring), same as ingest extraction.
         parts_dir = os.environ.get("CADVERIFY_PARTS_DIR")
     loop = run_loop(
-        records,
+        real,
         parts_dir=parts_dir,
         test_fraction=test_fraction,
         seed=seed,
         cache=cache,
     )
+    costable = loop.n_records - len(loop.skipped)
+    if costable < MIN_REAL_RECORDS:
+        raise InsufficientGroundTruth(n_real=costable, n_records=len(records))
     he = loop.heldout_eval
     # A real row is not enough by itself: the served empirical interval needs
     # MIN_RESIDUALS costable REAL rows for the SAME held-out process. Bind this
@@ -890,19 +969,29 @@ def recalibrate_from_records(
         and he.n_real >= MIN_RESIDUALS
         and bool(loop.residual_model.validated_processes)
     )
+    # Bind the input in its original units, before materializing a normalized mesh.
+    originals = real if source_records is None else source_records
+    if source_records is not None and any(
+        replace(source, part_path=job.part_path, source_units=job.source_units) != job
+        for source, job in zip(originals, real, strict=True)
+    ):
+        raise ValueError("The source records differ from the costed jobs.")
+    inputs = [_input_digest(r) for r in originals]
     bundle = cstore.CalibrationBundle(
+        input_digests=sorted(inputs),
         org_id=org_id,
         calibration=loop.calibration,
         residuals=he.residuals,
         from_real=bool(validated),
         n_records=loop.n_records,
+        n_costable=costable,
         n_real=he.n_real,
         n_standin=he.n_standin,
         heldout_metrics_real=he.metrics_real,
         claim=he.claim,
         fitted_on=loop.calibration.fitted_on,
     )
-    path = cstore.save_bundle(bundle, store_dir=store_dir)
+    cstore.save_bundle(bundle, store_dir=store_dir)
     return {
         "org_id": org_id,
         "n_records": loop.n_records,
@@ -924,7 +1013,7 @@ def recalibrate_from_records(
         "claim": he.claim,
         "calibration": loop.calibration.to_dict(),
         "heldout_metrics_real": he.metrics_real,
-        "saved_path": path,
+        "artifact_sha256": bundle.artifact_sha256,
     }
 
 
@@ -994,6 +1083,7 @@ async def recalibrate_org(
             lambda: recalibrate_from_records(
                 org_id,
                 resolved_records,
+                source_records=records,
                 parts_dir=temp_root,
                 store_dir=store_dir,
             ),
@@ -1002,26 +1092,48 @@ async def recalibrate_org(
 
 
 # ── serve (item 2/3) ─────────────────────────────────────────────────────────
+async def inspect_calibration(session: AsyncSession, org_id: str):
+    """Compare a single immutable read with the current authorized job records."""
+    try:
+        bundle = await asyncio.to_thread(cstore.load_bundle, org_id)
+        if bundle is None:
+            return None, "absent"
+        if not bundle.traceable(org_id):
+            return None, "untraceable"
+        jobs = await load_org_ground_truth(session, org_id)
+        current = Counter(_input_digest(r) for r in jobs)
+        if Counter(bundle.input_digests) - current:
+            return None, "source_changed"
+        return bundle, "traceable"
+    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, AttributeError):
+        return None, "unreadable"
+
+
+async def current_calibration(session: AsyncSession, org_id: str):
+    """Bind interactive and batch costing to a bundle whose sources still match."""
+    bundle, _ = await inspect_calibration(session, org_id)
+    return _served(bundle, org_id)
+
+
 def load_served_calibration(org_id: str, store_dir: Optional[str] = None):
-    """Load the org's persisted served CI binding: ``(ResidualModel, Calibration)``.
-
-    Called at ``/validate/cost`` time. Pure local disk read — no DB, no network.
-    ``(None, None)`` => never calibrated => the caller leaves both unset => the CI
-    is the assumption band (byte-identical to pre-W5 behaviour).
-
-    Honesty seam / coherence rail — the ``Calibration`` is returned ONLY when the
-    bundle carries REAL held-out residuals (``from_real``). The served point is
-    corrected by ``calibration.factor_for(process)`` BEFORE it enters
-    ``confidence_interval`` — mirroring how ``run_loop`` measures residuals on the
-    CORRECTED prediction (``corrected = baseline × factor``; ``groundtruth.py``
-    ``_residuals``). Without real ground truth the calibration stays ``None`` so
-    the point is UNCORRECTED and the band is byte-identical to today's assumption
-    band / stand-in spread — a stand-in bundle cannot move the served number.
-    """
-    bundle = cstore.load_bundle(org_id, store_dir=store_dir)
-    if bundle is None:
+    """Offline bundle check only. Live estimates must also check the current job records."""
+    try:
+        bundle = cstore.load_bundle(org_id, store_dir=store_dir)
+    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, AttributeError):
         return None, None
-    model = bundle.residual_model()
+    return _served(bundle, org_id)
+
+
+def _served(bundle: cstore.CalibrationBundle | None, org_id: str):
+    try:
+        if bundle is None or bundle.org_id != org_id:
+            return None, None
+        if bundle.from_real and not bundle.traceable(org_id):
+            return None, None
+        model = bundle.residual_model()
+    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, AttributeError):
+        logger.warning("Unusable calibration. Serving the uncorrected estimate.")
+        return None, None
     # ``bundle.from_real`` is the durable release gate, not merely a redundant
     # copy of ResidualModel.from_real.  It is false for under-powered real
     # recalibrations (< 3 held-out residuals per process), which must not tune the served
@@ -1044,7 +1156,7 @@ def load_served_calibration(org_id: str, store_dir: Optional[str] = None):
 def load_served_residual_model(org_id: str, store_dir: Optional[str] = None):
     """Back-compat shim: the served ``ResidualModel`` alone (None if uncalibrated).
 
-    Prefer ``load_served_calibration`` at the served path — it also returns the
+    Use ``current_calibration`` at the served path. It also returns the
     Calibration needed to correct the point so the MEASURED band stays coherent
     with its centre.
     """

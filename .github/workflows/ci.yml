@@ -103,6 +103,10 @@ jobs:
       REDIS_URL: redis://localhost:6379
       RATE_LIMIT_DISABLED: "1"
       SIGNUP_RATE_LIMIT_DISABLED: "1"
+      # Geometry work already runs in separate processes, including on large hosts.
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
       CADVERIFY_ENFORCE_SKIP_POLICY: "1"
       # CI keeps Redis live for worker/async coverage, but disables route/signup
       # throttles so unrelated integration tests do not share one job-wide
@@ -357,6 +361,9 @@ jobs:
       REDIS_URL: redis://localhost:6379
       RATE_LIMIT_DISABLED: "1"
       SIGNUP_RATE_LIMIT_DISABLED: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
       RATE_LIBRARY_ENABLED: "1"
       SHOP_LIBRARY_ENABLED: "1"
       MATERIAL_LIBRARY_ENABLED: "1"
@@ -416,6 +423,7 @@ jobs:
             libxinerama1 \
             libgomp1 \
             poppler-utils \
+            redis-tools \
             postgresql-client-16
           echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
           python -m venv backend/.venv
@@ -430,13 +438,41 @@ jobs:
         run: |
           set -euo pipefail
           scripts/enterprise/prove.sh
-          python -m unittest discover -s scripts/enterprise -p 'test_*.py'
+          backend/.venv/bin/python -m unittest discover -s scripts/enterprise -p 'test_*.py'
           if ! command -v initdb >/dev/null; then
             (cd "$RUNNER_TEMP" && apt-get download postgresql-16 && dpkg-deb -x postgresql-16_*.deb pg)
             export PATH="$RUNNER_TEMP/pg/usr/lib/postgresql/16/bin:$PATH"
+            echo "$RUNNER_TEMP/pg/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
           fi
-          frontend/node_modules/.bin/playwright-core install --only-shell chromium
+          # The accessibility and planning journeys drive native tab zoom.
+          frontend/node_modules/.bin/playwright-core install --with-deps chromium
           scripts/enterprise/verify.sh "$RUNNER_TEMP/supplier-proof"
+
+      - name: Reopen the offline price study and customer review in Chromium
+        run: |
+          set -euo pipefail
+          export PYTHON="$PWD/backend/.venv/bin/python"
+          node scripts/enterprise/price_study_browser.mjs "$RUNNER_TEMP/price-study"
+          node scripts/enterprise/acceptance-browser.mjs "$RUNNER_TEMP/customer-review"
+
+      - name: Verify signed decisions and replay the evidence at this revision
+        run: |
+          set -euo pipefail
+          # Use the server binary on a private port. Avoid starting another
+          # system service on the port owned by the GitHub Redis container.
+          if ! command -v redis-server >/dev/null; then
+            (
+              cd "$RUNNER_TEMP"
+              apt-get download redis-server redis-tools
+              for package in redis-server_*.deb redis-tools_*.deb; do
+                dpkg-deb -x "$package" private-redis
+              done
+            )
+            export PATH="$RUNNER_TEMP/private-redis/usr/bin:$PATH"
+          fi
+          evidence="$RUNNER_TEMP/decision-proof"
+          backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$evidence"
+          backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$evidence" --verify --expect "$GITHUB_SHA"
 
       - name: Start full local app
         run: |

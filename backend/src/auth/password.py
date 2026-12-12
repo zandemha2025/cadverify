@@ -670,17 +670,20 @@ async def me_usage(user_id: int = Depends(require_dashboard_session)) -> dict:
 
 @router.get("/me")
 async def me(user_id: int = Depends(require_dashboard_session)) -> dict:
+    from src.services.tenant_processors import destination_allowed
+
     row = await get_user_public(user_id)
     if row is None:
         # Valid signature but the user no longer exists.
         raise _err(401, "dashboard_auth_required", "Dashboard session required.")
-    email, role, auth_provider, has_password = row
+    email, role, auth_provider, has_password, unrestricted = row
     return {
         "id": user_id,
         "email": email,
         "role": role,
         "auth_provider": auth_provider,
         "has_password": has_password,
+        "nonessential_processors": unrestricted and destination_allowed("analytics"),
     }
 
 
@@ -716,8 +719,10 @@ async def crm_location(
     import json
     from sqlalchemy import text
 
+    from src.services.tenant_processors import UNRESTRICTED_ACCOUNT, destination_allowed
+
     token = os.getenv("POSTHOG_CRM_WEBHOOK_TOKEN", "").strip()
-    if len(token) < 32:
+    if not destination_allowed("crm") or len(token) < 32:
         raise _err(503, "crm_location_unavailable", "CRM location sync is unavailable.")
     if not hmac.compare_digest(request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()):
         raise _err(401, "unauthorized", "Unauthorized.")
@@ -728,7 +733,7 @@ async def crm_location(
             "UPDATE users SET signup_metadata = signup_metadata || CAST(:metadata AS jsonb), "
             "crm_sync_after = LEAST(crm_sync_after, now()) "
             "WHERE id = :uid AND is_active AND signup_metadata->>'analytics_consent' = 'true' "
-            "AND NOT (signup_metadata @> CAST(:metadata AS jsonb))"
+            "AND NOT (signup_metadata @> CAST(:metadata AS jsonb)) AND " + UNRESTRICTED_ACCOUNT
         ), {"uid": int(body.account_id.removeprefix("scalecad-user-")), "metadata": json.dumps(metadata)})
         await session.commit()
     return {"ok": True}

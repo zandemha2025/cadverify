@@ -1,18 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { MIN_HELD_OUT, MIN_REAL_RECORDS, bandPos, countRecords, methodRows, parseJob, rangeOf, type GtRecord, type JobForm } from "./actuals-derive.ts";
+import { bandPos, countRecords, methodRows, parseJob, rangeOf, type GtRecord, type JobForm } from "./actuals-derive.ts";
 import type { EstimateRow } from "./shop-api.ts";
 
-const backend = (p: string) => readFileSync(new URL(`../../../../../backend/${p}`, import.meta.url), "utf8");
-
-test("floors match the backend constants", () => {
-  assert.equal(Number(/^MIN_REAL_RECORDS = (\d+)$/m.exec(backend("src/services/groundtruth_service.py"))?.[1]), MIN_REAL_RECORDS);
-  assert.equal(Number(/^MIN_RESIDUALS = (\d+)$/m.exec(backend("src/costing/groundtruth.py"))?.[1]), MIN_HELD_OUT);
-});
-
-const rec = (process: string, stand_in = false): GtRecord => ({ part_id: "a.stl", process, quantity: 10, actual_unit_cost_usd: 30, stand_in, source: "PO-1", created_at: null });
+const rec = (process: string, stand_in = false): GtRecord => ({ part_id: "a.stl", process, quantity: 10, actual_unit_cost_usd: 30, stand_in, calibration_eligible: !stand_in, source: "PO-1", created_at: null });
 
 test("stand-ins never count as real records", () => {
   assert.deepEqual(countRecords([rec("cnc_3axis"), rec("cnc_3axis", true), rec("sls")]), { real: 2, standIn: 1 });
@@ -77,4 +69,16 @@ test("a part's range comes from its estimate's band", () => {
   assert.equal(Math.round(bandPos(r, r.point)), 50);
   assert.equal(bandPos(r, r.low), 6);
   assert.equal(rangeOf(null), null);
+});
+
+test("only backend cost-pool candidates count toward the legacy floor", () => {
+  const sample = rec("cnc_3axis");
+  const logged = [
+    { ...sample, calibration_eligible: true },
+    { ...sample, source_type: "quote", calibration_eligible: false },
+    { ...sample, actual_unit_cost_usd: null, calibration_eligible: false },
+    { ...sample, calibration_eligible: undefined },
+  ];
+  assert.deepEqual(countRecords(logged), { real: 1, standIn: 3 });
+  assert.equal(methodRows({ machines: [], records: logged, savedProcesses: [], estimates: [], recal: null })[0].real, 1);
 });

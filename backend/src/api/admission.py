@@ -71,7 +71,7 @@ from fastapi import HTTPException, Request
 from starlette.datastructures import UploadFile as _UploadFile
 
 from src.auth.models import lookup_org_membership
-from src.services import compute_budget
+from src.services import compute_budget, tenant_workload
 
 logger = logging.getLogger("cadverify.admission")
 
@@ -454,7 +454,7 @@ async def admit_analysis(request: Request) -> AsyncGenerator[None, None]:
 
     try:
         # The compute budget gives the calls of this check one reservation.
-        with compute_budget.check_scope(key):
+        with compute_budget.check_scope(key), tenant_workload.tenant_scope(org_id):
             yield
         note()
     except HTTPException as exc:

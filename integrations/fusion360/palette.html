@@ -1,111 +1,146 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>ScaleCAD test export</title>
 <style>
-  :root { color-scheme: light; }
-  body { font: 13px/1.45 -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 12px; color: #1a1a1a; }
-  h2 { font-size: 14px; margin: 0 0 8px; }
-  .verdict { font-weight: 600; margin-bottom: 6px; }
-  .verdict.pass { color: #1b7f3b; } .verdict.issues { color: #a15c00; }
-  .verdict.fail, .error { color: #b3261e; }
-  .muted { color: #666; font-size: 12px; }
-  .issue { border-left: 3px solid #ddd; padding: 4px 8px; margin: 6px 0; }
-  .issue.ERROR { border-color: #b3261e; } .issue.WARNING { border-color: #a15c00; }
-  .issue .where { color: #888; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-  table { border-collapse: collapse; width: 100%; margin: 8px 0; }
-  th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid #eee; font-size: 12px; }
-  th { color: #666; font-weight: 500; }
-  .band { color: #666; }
-  .unvalidated { border-bottom: 1px dotted #999; cursor: help; }
-  label { display: block; margin: 8px 0 2px; font-size: 12px; color: #444; }
-  input { width: 100%; box-sizing: border-box; padding: 5px; border: 1px solid #ccc; border-radius: 4px; }
-  button { margin-top: 10px; padding: 6px 14px; border: 0; border-radius: 4px;
-           background: #1a1a1a; color: #fff; cursor: pointer; }
-  .advice { background: #fdeceA; border-radius: 4px; padding: 6px 8px; margin-top: 6px; }
-  a { color: #0b57d0; }
-  .spinner { display: inline-block; animation: pulse 1.2s infinite; }
-  @keyframes pulse { 50% { opacity: .35; } }
+:root{color-scheme:light; font:14px/1.5 system-ui,sans-serif;color:#183127;background:#f7f9f6}
+body{margin:0;padding:18px;overflow-wrap:anywhere}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;align-items:center;border-bottom:1px solid #c7d3cc;padding-bottom:14px}
+strong{font-weight:680}header span{color:#865024;font-size:12px;font-weight:600}
+h1{font-size:21px;line-height:1.25;margin:18px 0 10px;letter-spacing:-.4px}
+h2{font-size:15px;margin:18px 0 4px}
+p{margin:8px 0 12px}
+dl{margin:12px 0}
+dt{font-size:12px;color:#496458;margin-top:8px}
+dd{margin:0;font-weight:560}
+label{display:block;font-weight:600;margin:14px 0 0}
+input,select,button{box-sizing:border-box;font:inherit;color:inherit;min-height:42px;border-radius:6px;border:1px solid #80978b;background:white;width:100%;padding:8px 10px;margin:5px 0}
+button{cursor:pointer;font-weight:650}
+button.primary{background:#14573f;color:white;border-color:#14573f}
+:focus-visible{outline:3px solid #208563;outline-offset:2px}
+.error{color:#963c24}
+small{color:#506458}table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+td,th{text-align:left;vertical-align:top;border-bottom:1px solid #c7d3cc;padding:6px 5px 6px 0}
+@media(max-width:600px){
+  tr{display:block;border-top:1px solid #c7d3cc;padding:6px 0}
+  tr:first-child{position:absolute;clip-path:inset(100%);height:1px;width:1px;overflow:hidden}
+  td{display:grid;grid-template-columns:70px 1fr;gap:6px;border:0;padding:3px 0;text-align:right;font-variant-numeric:tabular-nums}
+  td::before{content:attr(data-label);text-align:left;color:#496458}
+  td:last-child{display:block;text-align:right}
+  td:last-child::before{display:block}
+}
 </style>
 </head>
 <body>
-<div id="app"><p class="spinner">Working…</p></div>
+<header><strong>ScaleCAD</strong><span>Local experiment</span></header>
+<main id="app" aria-live="polite"></main>
 <script>
+const app = document.getElementById("app");
+function el(tag, text, parent=app, style="") {
+  const item=document.createElement(tag);
+  item.textContent=text;
+  if(style) item.className=style;
+  parent.appendChild(item);
+  return item;
+}
+function button(text, fn, primary=false) {
+  const elem=el("button",text,app,primary?"primary":"");
+  elem.onclick=fn;
+}
+async function send(action, body={}) {
+  if(!window.adsk?.fusionSendData) return render({view:"error",message:"The Fusion bridge is unavailable."});
+  if(action!=="open") {
+    const text=action==="cancel"?"Discarding local copy…":action==="preview"?"Preparing local preview…":"Checking the saved export…";
+    app.replaceChildren(el("p",text));
+  }
+  try {
+    await window.adsk.fusionSendData(action, JSON.stringify(body));
+  } catch {
+    render({view:"error",message:"Fusion bridge disconnected. Reopen the test panel and check the saved record before sending another copy."});
+  }
+}
 function render(msg) {
-  const app = document.getElementById("app");
-  if (msg.view === "busy") {
-    app.innerHTML = `<p><span class="spinner">${esc(msg.message)}</span></p>`; return;
-  }
-  if (msg.view === "error") {
-    app.innerHTML = `<p class="error">${esc(msg.message)}</p>` +
-      (msg.advice ? `<p class="advice">${esc(msg.advice)}</p>` : "");
+  app.replaceChildren();
+  if(msg.view==="unconfirmed") {
+    const s=msg.source;
+    el("h1","Receipt unconfirmed");
+    el("p","The site may already have saved this export. Retry to request the same receipt with the original file and settings.");
+    const detail=el("dl","");
+    for(const [k,v] of [["Design",s.label],["Revision",s.revision],["Material",msg.material],
+        ["Lot sizes",msg.quantities.join(", ")],["Site",msg.site],["Server",msg.api],["SHA-256",s.artifact_sha256]]) {
+      el("dt",k,detail);el("dd",String(v),detail);
+    }
+    if(msg.retry_after_s>0) {
+      const seconds=Math.ceil(msg.retry_after_s);
+      el("p","The site asks you to wait "+seconds+(seconds===1?" second":" seconds")+" before retrying.");
+    }
+    button("Retry same export",()=>send("retry"),true);
+    button("Discard local copy",()=>send("cancel"));
+    el("small","Discarding a local copy leaves any saved record at the site.");
     return;
   }
-  if (msg.view === "settings" || msg.view === "settings-saved") {
-    app.innerHTML = `<h2>Connect ScaleCAD</h2>` +
-      (msg.message ? `<p class="muted">${esc(msg.message)}</p>` : "") +
-      `<label>API origin <input id="origin" placeholder="https://scalecad-api.onrender.com"></label>` +
-      `<label>API key (read+write) <input id="key" placeholder="cv_live_…"></label>` +
-      `<label>Quantities <input id="qty" value="50,5000"></label>` +
-      `<p class="muted">The key comes from the web app: Settings → Developer → New key (read+write).
-         It is stored only on this machine.</p>` +
-      `<button id="save">Save</button>`;
-    document.getElementById("save").onclick = () => send({
-      event: "save-settings",
-      origin: document.getElementById("origin").value,
-      api_key: document.getElementById("key").value,
-      quantities: document.getElementById("qty").value,
-    });
+  if(msg.view==="preview") {
+    const s=msg.source;
+    el("h1","Review your export");
+    el("p","Only send synthetic data. The local test site retains this STEP file and the saved results.");
+    const detail=el("dl","");
+    for(const [k,v] of [["Design",s.label],["Document",s.document_id],["Revision",s.revision],["Version",s.version_id],
+        ["Fusion build",s.host_version],["STEP units",s.exported_units],["File size",msg.size+" bytes"],
+        ["SHA-256",s.artifact_sha256],["Site",msg.site],["Server",msg.api],["Browser",msg.web]]) {
+      el("dt",k,detail);el("dd",String(v),detail);
+    }
+    const material=el("select","",el("label","Material class"));
+    for(const name of ["","aluminum","polymer","steel","stainless","titanium"]) el("option",name||"Select a material",material).value=name;
+    const qty=el("input","",el("label","Lot sizes, separated by commas"));
+    qty.placeholder="50, 500";
+    const error=el("p","",app,"error");
+    button("Send STEP and check",()=>{
+      const values=qty.value.split(",").map(x=>x.trim());
+      if(!material.value||values.length>10||values.some(v=>!/^([1-9][0-9]{0,5}|1000000)$/.test(v)))
+        return error.textContent="Select a material and enter 1 to 10 whole lot sizes between 1 and 1,000,000.";
+      const items=values.map(Number);
+      if(items.some((v,i)=>i&&items[i-1]>=v)) return error.textContent="Use distinct lot sizes in ascending order.";
+      send("confirm",{material:material.value,quantities:items});
+    },true);
+    button("Cancel",()=>send("cancel"));
     return;
   }
-  if (msg.view === "result") {
-    const m = msg.model;
-    const cls = {"pass": "pass", "issues": "issues", "fail": "fail"}[
-      (m.verdict || "").split(" —")[0]] || "";
-    app.innerHTML =
-      `<div class="verdict ${cls}">${esc(m.verdict)}</div>` +
-      `<div class="muted">${esc(m.geometry)}</div>` +
-      (m.issues.length ? `<h2>What to fix</h2>${m.issues.map(i =>
-        `<div class="issue ${i.severity}"><div class="where">${esc(i.where)}</div>` +
-        `<div>${esc(i.message)}</div>` +
-        (i.fix ? `<div class="muted">Fix: ${esc(i.fix)}</div>` : "") +
-        `</div>`).join("")}` : "") +
-      `<h2>Should-cost</h2><table><tr><th>Process</th><th>Qty</th><th>$/unit</th><th>Band</th></tr>` +
-      m.costs.map(c =>
-        `<tr><td>${esc(c.process)}</td><td>${c.qty ?? ""}</td>` +
-        `<td>${c.unit_cost_usd == null ? "—" : "$" + c.unit_cost_usd.toFixed(2)}${c.validated ? "" :
-          '<span class="unvalidated" title="assumption band, not yet validated"> *</span>'}</td>` +
-        `<td class="band">${c.band_low == null ? "" :
-          "$" + c.band_low.toFixed(2) + "–" + "$" + c.band_high.toFixed(2)}</td></tr>`).join("") +
-      `</table>` +
-      (m.costs.some(c => !c.validated) ?
-        `<p class="muted">* assumption band — not yet validated against real quotes.</p>` : "") +
-      (m.recommendation ? `<p>${esc(m.recommendation)}</p>` : "") +
-      `<p><a href="#" id="link">Open the full report in ScaleCAD</a></p>`;
-    document.getElementById("link").onclick = (e) => {
-      e.preventDefault(); send({event: "open-link", url: m.deep_link});
-    };
+  if(msg.view==="result") {
+    const model=msg.model;
+    el("h1",msg.label+" · Revision "+msg.revision);
+    el("p",model.verdict);
+    for(const issue of model.issues) {
+      el("h2",issue.severity+" · "+issue.where);el("p",issue.message);
+    }
+    el("h2","Cost estimates");
+    el("p","Review the assumptions. These estimates have no supplier validation in this experiment.");
+    if(!model.costs.length) el("p","No complete route has an available price.");
+    else {
+      const table=el("table",""),head=el("tr","",table);
+      const fields=["Process","Lot","USD each","Range (USD)"];
+      fields.forEach(x=>el("th",x,head));
+      const amount=n=>Number.isFinite(n)?n.toFixed(2):"—";
+      for(const c of model.costs) {
+        const row=el("tr","",table);
+        [c.process,c.qty,amount(c.unit_cost_usd),amount(c.band_low)+" – "+amount(c.band_high)].forEach((x,i)=>{
+          el("td",x,row).dataset.label=fields[i];
+        });
+      }
+    }
+    if(model.deep_link)button("Open saved record",()=>send("open"),true);
+    button("Close result",()=>send("cancel"));
     return;
   }
-  app.innerHTML = `<p class="muted">Unexpected message.</p>`;
+  el("h1","Check a saved sample");
+  if(msg.view==="error") el("p",msg.message,app,"error");
+  el("p","Preview a local STEP export before sending any CAD. Use a saved sample with a site-approved Fusion build.");
+  button("Preview export",()=>send("preview"),true);
 }
-function esc(s) { return String(s ?? "").replace(/[&<>"]/g,
-  c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
-function send(msg) {
-  // Fusion's palette bridge: adsk.core sends custom events back to the add-in.
-  if (window.fusionJavaScriptHost) {
-    window.fusionJavaScriptHost.send("ScaleCADPaletteEvent", JSON.stringify(msg));
-  } else {
-    render({view: "error", message: "Not running inside Fusion (palette bridge absent).",
-            advice: ""});
-  }
-}
-if (window.fusionJavaScriptHost) {
-  window.fusionJavaScriptHost.addEventListener("scalecad", (_, data) => {
-    try { render(JSON.parse(data)); } catch (e) { console.error(e); }
-  });
-  send({event: "hello"});
-}
+window.fusionJavaScriptHandler={handle(action,data){if(action==="scalecad")render(JSON.parse(data));return "OK";}};
+render({view:"start"});
 </script>
 </body>
 </html>

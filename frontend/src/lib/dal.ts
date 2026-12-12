@@ -28,6 +28,7 @@ export type SessionUser = {
   role: string;
   auth_provider: string;
   has_password?: boolean;
+  nonessential_processors?: boolean;
 };
 
 export const getUser = cache(async (): Promise<SessionUser | null> => {

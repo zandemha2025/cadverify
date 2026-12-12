@@ -57,6 +57,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.groundtruth import MIN_RESIDUALS
+from src.costing.route_scope import complete, eligible_pick
 from src.services.groundtruth_service import MIN_REAL_RECORDS
 
 MIN_PARTS = MIN_REAL_RECORDS          # 8 parts give a fair picture
@@ -200,7 +201,9 @@ def estimate_at(result_json: dict, process: Optional[str], quantity: int) -> Opt
     """
     from src.costing import quantity_model
 
-    ests = [e for e in (result_json or {}).get("estimates") or [] if e.get("process") == process
+    if not eligible_pick(result_json or {}, {"process": process}, quantity):
+        return None
+    ests = [e for e in (result_json or {}).get("estimates") or [] if e.get("process") == process and complete(e)
             and isinstance(e.get("quantity"), (int, float))]
     pairs = sorted(((raw_view(e), e) for e in ests), key=lambda p: p[0]["quantity"])
     views = [v for v, _ in pairs]
@@ -311,10 +314,14 @@ def compare(actual: dict, record: Optional[dict], rates: Optional[dict] = None) 
         "rates": rates,
         "hour_lines": [],
         "kind": actual_kind(actual),
+        "source_type": actual.get("source_type"),
         "compared_with": None,
     }
     if record is None:
         base["note"] = "The part this actual matched is no longer in ScaleCAD"
+        return base
+    if actual.get("currency", "USD") != "USD":
+        base["note"] = "The source currency needs a documented conversion to USD."
         return base
     if base["kind"] == "bought":
         return _compare_bought(actual, record, rates, base)
@@ -373,14 +380,16 @@ def buy_price_at(result_json: dict, quantity: int) -> Optional[dict]:
     options = decision.get("options") or {}
     opt = options.get(str(q)) if isinstance(options, dict) else None
     side = (opt or {}).get("outside") if isinstance(opt, dict) else None
-    if isinstance(side, dict) and _num(side.get("unit_cost_usd")):
+    if (isinstance(side, dict) and _num(side.get("unit_cost_usd"))
+            and eligible_pick(result_json, side, q)):
         return {"cost": _num(side["unit_cost_usd"]), "low": _num(side.get("low_usd")), "high": _num(side.get("high_usd")),
                 "process": side.get("process"), "job_shop": bool(side.get("same_process")), "quantity": q}
     if options:
         return None  # a part one of your machines makes: only its outside side is a buy price
     best = None
     for e in (result_json or {}).get("estimates") or []:
-        if not isinstance(e, dict) or e.get("quantity") != q or e.get("dfm_ready") is False or e.get("spec_excluded"):
+        if (not isinstance(e, dict) or e.get("quantity") != q or e.get("dfm_ready") is False
+                or e.get("spec_excluded") or not complete(e)):
             continue
         if _driver(e, "owned_in_house") is not None:
             continue
@@ -447,6 +456,22 @@ def _stats(rows: list[dict], metric: str) -> dict:
     }
 
 
+def _supplier_summary(rows, source_type):
+    items = [r for r in rows if r.get("kind") == "bought" and r.get("source_type") == source_type]
+    compared = [r for r in items if r.get("cost")]
+    parts = len({r["part_key"] for r in compared if r.get("part_key")})
+    return {
+        "population": ("Supplier quotes" if source_type == "quote" else "Supplier invoices")
+                      + " against the latest outside estimate at the same process and quantity",
+        "actuals": len(items),
+        "compared": len(compared),
+        "not_compared": len(items) - len(compared),
+        "parts": parts,
+        "enough": parts >= MIN_PARTS,
+        "cost": _stats(items, "cost"),
+    }
+
+
 def summarize(rows: list[dict]) -> dict:
     """Overall and per method, for hours and for cost. Test rows never count.
 
@@ -455,7 +480,6 @@ def summarize(rows: list[dict]) -> dict:
     own block (``bought``), never mixed into the same median.
     """
     everything = [r for r in rows if not r.get("test")]
-    bought = [r for r in everything if r.get("kind") == "bought"]
     real = [r for r in everything if r.get("kind") != "bought"]
     procs = sorted({r["process"] for r in real if r.get("process")})
     per = []
@@ -468,8 +492,6 @@ def summarize(rows: list[dict]) -> dict:
     compared = [r for r in real if r.get("hours") or r.get("cost")]
     excluded = [r for r in real if r.get("rates_excluded")]
     cards = sorted({r["rates"].get("priced") for r in real if r.get("cost") and r.get("rates")} - {None})
-    bought_compared = [r for r in bought if r.get("cost")]
-    bought_parts = len({r.get("part_key") for r in bought_compared})
     return {
         "population": "Your own job costs and hours against ScaleCAD's estimate for the same part, method and quantity",
         "parts": len({r.get("part_key") for r in compared}),
@@ -477,15 +499,9 @@ def summarize(rows: list[dict]) -> dict:
         "compared": len(compared),
         "not_compared": len(real) - len(compared),
         "test": len(rows) - len(everything),
-        "bought": {
-            "population": "What you paid suppliers against ScaleCAD's outside price at the same quantity",
-            "actuals": len(bought),
-            "compared": len(bought_compared),
-            "not_compared": len(bought) - len(bought_compared),
-            "parts": bought_parts,
-            "enough": bought_parts >= MIN_PARTS,
-            "cost": _stats(bought, "cost"),
-        },
+        "bought": _supplier_summary(everything, "invoice"),
+        "quoted": _supplier_summary(everything, "quote"),
+        "supplier_validation": False,
         "min_parts": MIN_PARTS,
         "min_per_method": MIN_PER_METHOD,
         "enough": len({r.get("part_key") for r in compared}) >= MIN_PARTS,

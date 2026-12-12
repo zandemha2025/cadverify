@@ -76,6 +76,7 @@ def _make_decision(
 ) -> CostDecision:
     dec = CostDecision(
         ulid=ulid,
+        org_id="persistence-test-org",
         user_id=user_id,
         api_key_id=1,
         mesh_hash="mesh_" + ulid,
@@ -112,6 +113,7 @@ def client(monkeypatch):
 
 def _session_returning(*, scalar_one=None, all_rows=None, first=None):
     session = AsyncMock()
+    session.scalar.return_value = None  # This fixture has no tenant restrictions.
     session.add = MagicMock()
     exec_result = MagicMock()
     exec_result.scalar_one_or_none.return_value = scalar_one
@@ -1140,10 +1142,14 @@ async def test_cost_pdf_content_addressed_cache(real_result_json, tmp_path, monk
 # ---------------------------------------------------------------------------
 
 
-def test_share_create_and_revoke(client, real_result_json):
+def test_share_create_and_revoke(client, real_result_json, monkeypatch):
     cl, app = client
     dec = _make_decision("01SHARE00000000000000000A", real_result_json)
-    _override(app, _session_returning(scalar_one=dec))
+    # This fixture returns a CostDecision for every row. Audit reads the membership separately.
+    monkeypatch.setattr("src.auth.org_context.resolve_org", AsyncMock(return_value="org-share"))
+    session = _session_returning(scalar_one=dec)
+    session.scalar.return_value = None
+    _override(app, session)
 
     r = cl.post("/api/v1/cost-decisions/01SHARE00000000000000000A/share")
     assert r.status_code == 200

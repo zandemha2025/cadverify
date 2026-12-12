@@ -13,7 +13,7 @@ import { API_BASE } from "@/lib/api-base";
 import { R } from "./routes";
 import { cx } from "./ui";
 import { useFocusTrap } from "./moments/focus";
-import { findParts, findRecords, looksLikeQuestion, searchWords, type SearchPart } from "./palette-search";
+import { findParts, findRecords, looksLikeQuestion, searchWords, type SearchPart, type SearchRecord } from "./palette-search";
 
 export { searchWords };
 
@@ -73,7 +73,6 @@ export function useRegisterPaletteItems(owner: string, items: PaletteItem[]) {
   }, [owner, sig, setExtra]);
 }
 
-type Rec = { id: string; filename: string; created_at: string; approval_status?: string };
 type Pkg = { id: string; title: string; supplier_name?: string | null; item_count?: number; created_at?: string };
 type Mach = { id: string; name: string; process?: string };
 
@@ -81,6 +80,10 @@ type Mach = { id: string; name: string; process?: string };
 const GO: [string, string, string, string?, string[]?][] = [
   ["Home", "Needs you, recent parts, setup", R.home, "H"],
   ["Parts", "Every checked part", R.parts, "P"],
+  ["Decision queue", "Review a revision by program, site and use", R.queue, undefined, ["approvals", "requirements", "usage"]],
+  ["Planning", "Compare inventory, tooling and capacity scenarios", R.plan, undefined, ["shortage", "fixture"]],
+  ["Supplier requests", "Named recipients, questions and offers", R.sourcing, undefined, ["inbox", "bids"]],
+  ["Price evidence", "Review private quotes, receipts and invoices", R.ledger, undefined, ["evidence", "invoice"]],
   ["Cost records", "Saved costs and decisions, with their sources", R.records, "R", ["records"]],
   ["DFM checks", "Every manufacturability check, newest first", R.analyses, undefined, ["analyses"]],
   ["Programs", "Parts by program and yearly volume", R.programs, "G"],
@@ -104,7 +107,7 @@ export function Palette({ onPickFile, onShortcuts, singleKeys, checkBlocked = nu
   const router = useRouter();
   const [query, setQuery] = React.useState("");
   const [sel, setSel] = React.useState(-1);
-  const [recs, setRecs] = React.useState<Rec[] | null>(null);
+  const [recs, setRecs] = React.useState<SearchRecord[] | null>(null);
   const [machines, setMachines] = React.useState<Mach[] | null>(null);
   const [pkgs, setPkgs] = React.useState<Pkg[] | null>(null);
   const [parts, setParts] = React.useState<SearchPart[] | null>(null);
@@ -113,21 +116,24 @@ export function Palette({ onPickFile, onShortcuts, singleKeys, checkBlocked = nu
   const close = React.useCallback(() => setOpen(false), [setOpen]);
   const onDialogKeyDown = useFocusTrap(dialogRef, close, open);
 
-  // Opening starts with an empty box, once. It used to clear the box again each time one of the
-  // lists below arrived, so on a slow phone "plate" typed straight away became "ate" (buyer-16).
   React.useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setSel(-1);
+    if (!open) {
+      // Clear on close. An effect after opening can erase the first input.
+      setQuery("");
+      setSel(-1);
+      setRecs(null);
+      return;
+    }
+    const request = new AbortController();
+    fetch(`${API_BASE}/cost-decisions?limit=50`, { cache: "no-store", signal: request.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => { if (!request.signal.aborted) setRecs(b?.cost_decisions ?? []); })
+      .catch(() => { if (!request.signal.aborted) setRecs([]); });
+    return () => request.abort();
   }, [open]);
 
   React.useEffect(() => {
     if (!open) return;
-    if (recs == null)
-      fetch(`${API_BASE}/cost-decisions?limit=50`, { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((b) => setRecs(b?.cost_decisions ?? []))
-        .catch(() => setRecs([]));
     if (machines == null)
       fetch(`${API_BASE}/machine-inventory`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
@@ -144,7 +150,7 @@ export function Palette({ onPickFile, onShortcuts, singleKeys, checkBlocked = nu
         .then((r) => (r.ok ? r.json() : null))
         .then((b) => setParts(b?.parts ?? []))
         .catch(() => setParts([]));
-  }, [open, recs, machines, pkgs, parts]);
+  }, [open, machines, pkgs, parts]);
 
   // A key typed while the box opens (focus not there yet) goes into the box, not nowhere.
   React.useEffect(() => {

@@ -129,6 +129,28 @@ def test_rotated_bar_report_keeps_the_same_costed_routes():
         (e['process'], e['quantity']) for e in reports[1].estimates]
 
 
+@pytest.mark.parametrize("extents,sheet_verdict", [
+    ([200, 20, 10.23456789], None),
+    ([280, 120, .49999], "fail"),
+    ([280, 120, .50001], "pass"),
+])
+def test_routing_report_preserves_distinct_gauges_after_rotation(extents, sheet_verdict):
+    reports = []
+    for angle, offset in [(0, [0, 0, 0]), (.71, [100, -200, 300])]:
+        mesh = trimesh.creation.box(extents=extents)
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(angle, [1, 2, 3]))
+        mesh.apply_translation(offset)
+        result, mesh, _, features = _analyze(mesh)
+        report = estimate_decision(result, mesh, features,
+            EstimateOptions(quantities=[100], material_class="aluminum"))
+        assert report.routing is not None
+        assert report.routing["drivers"]["sheet_gauge_mm"] == extents[2]
+        if sheet_verdict is not None:
+            assert _est(report, "sheet_metal")[0]["dfm_verdict"] == sheet_verdict
+        reports.append(report)
+    assert reports[0].routing == reports[1].routing
+
+
 def test_transverse_hole_bar_keeps_both_milling_options():
     solid = trimesh.creation.box(extents=[80, 12, 12])
     hole = trimesh.creation.cylinder(radius=2, height=14, sections=48)

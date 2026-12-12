@@ -191,6 +191,7 @@
 .cv-document-sections p { color: var(--site-body); margin-bottom: 17px; line-height: 1.8; }
 .cv-document-sections ul { padding-left: 20px; color: var(--site-body); }
 .cv-document-sections li { margin-bottom: 10px; }
+.cv-document-sections #hosting li { overflow-wrap: anywhere; }
 .cv-document-sections .cv-text-link { color: var(--site-ink); }
 .cv-document-sections pre { overflow-x: auto; background: var(--site-soft); padding: 25px; font-size: 12px; border-radius: 8px; margin-top: 24px; }
 .cv-document-close { padding: 30px; background: var(--site-soft); border-radius: 12px; }

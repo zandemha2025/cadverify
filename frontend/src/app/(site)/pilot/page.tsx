@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 export default async function PilotPage({ searchParams }: { searchParams: Promise<{ workflow?: string }> }) {
   const [{ workflow }, plans] = await Promise.all([searchParams, getPlans()]);
   const catalog = plans.free.catalog_parts;
-  return <DocumentPage label="Pilot" title="Find out which work belongs on your floor." intro="Start with a free, team-assisted 25-part qualification. If the fit is right, agree on a measured pilot before committing." sections={[
+  return <DocumentPage label="Pilot" title="Find out which work belongs on your floor." intro="Start with a free discussion of up to 25 representative parts. Use synthetic examples while data handling is under review." sections={[
     {
       id: "self-serve",
       title: `Or run ${catalog} parts yourself, free.`,
@@ -24,7 +24,9 @@ export default async function PilotPage({ searchParams }: { searchParams: Promis
     {
       id: "inputs",
       title: "Start with representative inputs.",
-      body: "Bring up to 25 representative STL, STEP or IGES parts, material and tolerance requirements, your equipment list, rates, volumes and current buy prices. Agree on a data boundary before sharing CAD. Missing inputs stay visible as unknowns.",
+      body: "Agree on data handling before sharing CAD. After approval, choose up to 25 representative STL, STEP or IGES parts and describe the equipment, material, tolerances and volumes. If buy prices are missing, leave them unknown and compare machine hours and material first.",
+      href: "/security#review",
+      link: "Review restricted files before upload",
     },
     {
       id: "scope",
@@ -36,7 +38,9 @@ export default async function PilotPage({ searchParams }: { searchParams: Promis
     {
       id: "outcome",
       title: "Review a decision brief, including the misses.",
-      body: "Review in-house candidates, capability gaps, resource estimates against your supplied buy prices, and validation against held-out actuals. Candidate equipment upgrades need a machine-specific engineering review. Preliminary screening is not a validated make-vs-buy decision; turnaround is agreed after intake.",
+      body: "Review capability gaps and estimates. Compare documented buy prices where available. Measure error only with enough real jobs held out for each method. Confirm the turnaround after intake and ask an engineer to review any proposed equipment change.",
+      href: "/method#evidence",
+      link: "Check which costs qualify",
     },
   ]} cta={false}><section id="pilot"><h2>Request a 25-part qualification.</h2><PilotForm initialWorkflow={workflow} /></section></DocumentPage>;
 }
