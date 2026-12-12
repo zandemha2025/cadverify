@@ -5,14 +5,15 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import json
 import math
 import re
-from urllib.parse import urlsplit
-import json
 import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime
+from urllib.parse import urlsplit
 
 # Above this size the direct web path is skipped for the resumable
 # uploads+checks flow: the server's web memory gate sits around ~9 MB STEP
@@ -88,8 +89,8 @@ def _request(origin: str, method: str, path: str, api_key: str,
         try:
             doc = json.loads(e.read())
             code = doc.get("code") or (doc.get("detail") or {}).get("code")
-        except Exception:
-            pass
+        except (AttributeError, ValueError, OSError, http.client.HTTPException):
+            code = None
         retry_after = None
         ra = e.headers.get("Retry-After") if e.headers else None
         if ra:
@@ -163,7 +164,7 @@ def check_part(origin: str, api_key: str, step_bytes: bytes, filename: str,
 
 def _direct_validate(origin, api_key, step_bytes, filename, check_id) -> dict:
     body, ctype = multipart_body("file", filename, step_bytes, "application/step")
-    status, _hdrs, payload = _request(
+    _status, _hdrs, payload = _request(
         origin, "POST", "/api/v1/validate", api_key, body,
         headers={"Content-Type": ctype, "X-Part-Check-ID": check_id, "Accept": "application/json"})
     return json.loads(payload)
@@ -175,20 +176,18 @@ def _direct_cost(origin, api_key, step_bytes, filename, check_id,
     if material_class:
         form["material_class"] = material_class
     body, ctype = multipart_body("file", filename, step_bytes, "application/step", form)
-    status, _hdrs, payload = _request(
+    _status, _hdrs, payload = _request(
         origin, "POST", "/api/v1/validate/cost", api_key, body,
         headers={"Content-Type": ctype, "X-Part-Check-ID": check_id, "Accept": "application/json"})
     return json.loads(payload)
 
 
 def _sha256_hex(data: bytes) -> str:
-    import hashlib
     return hashlib.sha256(data).hexdigest()
 
 
 def _resumable_check(origin, api_key, step_bytes, filename, check_id,
                      quantities, region, material_class, friction_log) -> dict:
-    import hashlib
 
     # 1. open the upload
     meta = json.dumps({
@@ -232,7 +231,6 @@ def _resumable_check(origin, api_key, step_bytes, filename, check_id,
 
     # 4. poll, with the honest ETA endpoint alongside
     deadline = time.monotonic() + 900.0
-    last_eta = None
     while time.monotonic() < deadline:
         _status, _hdrs, payload = _request(origin, "GET", check_path, api_key,
                                            headers={"Accept": "application/json"})
@@ -269,8 +267,8 @@ def _friction(log, event: str, **fields):
         with open(log, "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"t": datetime.datetime.now().isoformat(timespec="seconds"),
                                  "event": event, **fields}) + "\n")
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError):
+        return
 
 
 def _local_reply(data):
@@ -286,10 +284,30 @@ def _local_reply(data):
 def site_policy(api, web, key, host):
     _, _, raw = _request(api, "GET", "/api/v1/fusion/policy", key)
     site = _local_reply(raw)
-    if (site.get("api_origin") != local_origin(api) or site.get("web_origin") != local_origin(web)
-            or site.get("mode") != "local_experiment" or host not in site.get("host_versions", [])
-            or not re.fullmatch("[a-f0-9]{64}", site.get("policy_sha256", ""))):
-        raise ScaleCadError("The site, browser or Fusion version is outside the local test policy.")
+    versions = site.get("host_versions")
+    try:
+        stamp = site["expires_at"]
+        if stamp.endswith("Z"):  # Fusion test hosts can embed Python 3.10.
+            stamp = stamp[:-1] + "+00:00"
+        expiry = datetime.fromisoformat(stamp)
+        active = expiry.tzinfo is not None and expiry > datetime.now(expiry.tzinfo)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        active = False
+    if (
+        site.get("api_origin") != local_origin(api)
+        or site.get("web_origin") != local_origin(web)
+        or site.get("mode") != "local_experiment"
+        or not active
+        or not isinstance(versions, list)
+        or host not in versions
+        or any(
+            not isinstance(item, str) or not re.fullmatch(r"[^\s\x00-\x1f]{1,384}", item)
+            for item in [site.get("site_id"), *versions]
+        )
+        or not isinstance(site.get("policy_sha256"), str)
+        or not re.fullmatch("[a-f0-9]{64}", site["policy_sha256"])
+    ):
+        raise ScaleCadError("Check the local site, browser, Fusion build and policy expiry.")
     return site
 
 

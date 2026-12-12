@@ -11,8 +11,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import step_export
 import view_model
+from installed_host import Installed
 
 
 def test_local_archive_is_complete_reproducible_and_excludes_settings(tmp_path):
@@ -24,15 +24,21 @@ def test_local_archive_is_complete_reproducible_and_excludes_settings(tmp_path):
         assert bundle.testzip() is None
         files = {Path(name).name for name in bundle.namelist()}
         assert files == {"ScaleCADCheck.manifest", "ScaleCADCheck.py", "palette.html", "scalecad_client.py",
-                         "view_model.py", "step_export.py", "README.md"}
+                         "view_model.py", "step_export.py", "README.md", "fusion_step.py"}
         assert all(name.startswith("ScaleCADCheck/") and ".." not in name for name in bundle.namelist())
         manifest = json.loads(bundle.read("ScaleCADCheck/ScaleCADCheck.manifest"))
         assert manifest["autodeskProduct"] == "Fusion" and manifest["type"] == "addin"
         assert manifest["runOnStartup"] is False
-        assert all(bundle.read(name) == (ROOT / Path(name).name).read_bytes() for name in bundle.namelist())
+        for entry in bundle.namelist():
+            name = Path(entry).name
+            source = ROOT.parents[1] / "backend/src/services" / name if name == "fusion_step.py" else ROOT / name
+            assert bundle.read(entry) == source.read_bytes()
 
 
 def test_export_source_is_stable_and_refuses_modified_or_out_of_date_designs(tmp_path, monkeypatch):
+    step_export = Installed(tmp_path / "host", monkeypatch).bridge.step_export
+    tmp_path = tmp_path / "export"
+    tmp_path.mkdir()
     data = (ROOT.parents[1] / "backend/tests/assets/cube.step").read_bytes()
     monkeypatch.setattr(step_export.tempfile, "tempdir", str(tmp_path))
     file = SimpleNamespace(id="item1", versionId="version:3", versionNumber=3, isComplete=True, name="Bracket 試作")
@@ -77,18 +83,8 @@ def test_local_only_origins_and_manifest_binding():
 
 
 @pytest.fixture
-def host(monkeypatch):
-    import importlib
-    import types
-
-    adsk = types.ModuleType("adsk")
-    adsk.core = SimpleNamespace(HTMLEventHandler=object, UserInterfaceGeneralEventHandler=object,
-                                CommandEventHandler=object, CommandCreatedEventHandler=object)
-    adsk.fusion = SimpleNamespace()
-    for name, value in (("adsk", adsk), ("adsk.core", adsk.core), ("adsk.fusion", adsk.fusion)):
-        monkeypatch.setitem(sys.modules, name, value)
-    monkeypatch.syspath_prepend(str(ROOT.parent))
-    bridge = importlib.import_module("fusion360.ScaleCADCheck")
+def host(monkeypatch, tmp_path):
+    bridge = Installed(tmp_path, monkeypatch).bridge
     monkeypatch.setenv("FUSION_TEST_KEY", "temporary-test-token")
     monkeypatch.setenv("FUSION_TEST_API", "http://127.0.0.1:8000")
     monkeypatch.setenv("FUSION_TEST_WEB", "http://127.0.0.1:3000")
@@ -190,6 +186,7 @@ def test_refused_export_clears_the_local_copy(host, monkeypatch, status):
 @pytest.mark.parametrize("error", ["timeout", "url", "truncated", "disconnect"])
 def test_transport_failure_is_retryable_without_revealing_details(monkeypatch, error):
     import http.client
+
     import scalecad_client as client
 
     def lose(*args, **kwargs):

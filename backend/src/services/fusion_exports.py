@@ -4,18 +4,26 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, StringConstraints, ValidationError
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StringConstraints,
+    ValidationError,
+)
 from sqlalchemy import select
 
 from src.db.fusion_exports import FusionExport
 from src.db.models import Analysis, CostDecision
 from src.services import usage_access
 from src.services.cost_decision_service import cost_persist_enabled
+from src.services.fusion_step import assigned_millimetres
 from src.services.tenant_controls import authorized_event, governance
 
 Name = Annotated[str, StringConstraints(min_length=1, max_length=384, pattern=r"^[^\s\x00-\x1f]+$")]
@@ -93,12 +101,7 @@ def parse(raw: str, data: bytes, site):
         raise HTTPException(422, "Check the display label, quantities and STEP checksum.")
     if not data.lstrip().startswith(b"ISO-10303-21;"):
         raise HTTPException(422, "Expected a STEP export.")
-    dimensions = [block for block in data.upper().split(b";") if b"LENGTH_UNIT" in block]
-    if not dimensions or any(
-        b"CONVERSION_BASED_UNIT" in part or part.count(b"LENGTH_UNIT") != 1
-        or not re.search(rb"SI_UNIT\s*\(\s*\.MILLI\.\s*,\s*\.METRE\.\s*\)", part)
-        for part in dimensions
-    ):
+    if not assigned_millimetres(data):
         raise HTTPException(422, "Only a STEP export declaring unambiguous millimetre units is supported.")
     return source
 
@@ -128,7 +131,7 @@ async def read(session, user, site, row):
     if (site["policy_sha256"] != source.policy_sha256 or source.host_version not in site["host_versions"]
             or await current(session, user, site, source) is not row):
         raise HTTPException(409, "This receipt is no longer current.")
-    ids = dict(user_id=user.user_id, org_id=user.org_id, mesh_hash=source.artifact_sha256)
+    ids = {"user_id": user.user_id, "org_id": user.org_id, "mesh_hash": source.artifact_sha256}
     decision = await session.scalar(select(CostDecision).filter_by(id=row.decision_id, **ids))
     analysis = await session.scalar(select(Analysis).filter_by(id=row.analysis_id, **ids))
     if not decision or decision.stale_at or decision.filename != source.label + ".step" or not analysis:
@@ -140,7 +143,11 @@ async def read(session, user, site, row):
 
 
 async def export(session, request, user, file, manifest):
-    from src.api.routes import _read_capped, _run_cost_decision, refuse_over_memory_budget
+    from src.api.routes import (
+        _read_capped,
+        _run_cost_decision,
+        refuse_over_memory_budget,
+    )
     from src.services.analysis_service import AnalysisRun, run_analysis
 
     site = await policy(session, user, request)

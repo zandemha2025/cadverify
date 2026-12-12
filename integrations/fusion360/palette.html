@@ -19,6 +19,7 @@ dd{margin:0;font-weight:560}
 label{display:block;font-weight:600;margin:14px 0 0}
 input,select,button{box-sizing:border-box;font:inherit;color:inherit;min-height:42px;border-radius:6px;border:1px solid #80978b;background:white;width:100%;padding:8px 10px;margin:5px 0}
 button{cursor:pointer;font-weight:650}
+summary{cursor:pointer;font-weight:600;color:#14573f;padding:8px 0}
 button.primary{background:#14573f;color:white;border-color:#14573f}
 :focus-visible{outline:3px solid #208563;outline-offset:2px}
 .error{color:#963c24}
@@ -60,6 +61,17 @@ async function send(action, body={}) {
     await window.adsk.fusionSendData(action, JSON.stringify(body));
   } catch {
     render({view:"error",message:"Fusion bridge disconnected. Reopen the test panel and check the saved record before sending another copy."});
+  }
+}
+function savedSource(msg,parent=app) {
+  const s=msg.source;
+  const detail=el("dl","",parent);
+  for(const [label,value] of [["Design",s.label],["Document",s.document_id],["Revision",s.revision],
+      ["Version",s.version_id],["Fusion build",s.host_version],["STEP units",s.exported_units],
+      ["Material",s.material_class],["Lot sizes",s.quantities.join(", ")],["Site",msg.site],
+      ["SHA-256",s.artifact_sha256]]) {
+    el("dt",label,detail);
+    el("dd",String(value),detail).dir="auto";
   }
 }
 function render(msg) {
@@ -108,16 +120,43 @@ function render(msg) {
     button("Cancel",()=>send("cancel"));
     return;
   }
+  if(msg.view==="opened") {
+    el("h1","Sent to your browser");
+    el("p","The active revision matched the saved record. Sign in with the same test account to review it.");
+    button("Open saved record",()=>send("open"),true);
+    button("Close result",()=>send("cancel"));
+    savedSource(msg);
+    return;
+  }
+  if(msg.view==="resume") {
+    el("h1","Saved record on hold");
+    el("p","Switch back to the unchanged design and revision shown here. If a newer revision exists, close this result and preview the latest saved design.");
+    button("Check active design and open",()=>send("open"),true);
+    button("Close result",()=>send("cancel"));
+    el("small","Checking again does not upload a STEP file.");
+    savedSource(msg);
+    return;
+  }
   if(msg.view==="result") {
     const model=msg.model;
     el("h1",msg.label+" · Revision "+msg.revision);
     el("p",model.verdict);
+    if(msg.source) {
+      el("p","Opening the saved record requires this unchanged document and revision.");
+      const details=el("details","");
+      el("summary","Saved source and lot sizes",details);
+      savedSource(msg,details);
+    }
     for(const issue of model.issues) {
       el("h2",issue.severity+" · "+issue.where);el("p",issue.message);
     }
     el("h2","Cost estimates");
     el("p","Review the assumptions. These estimates have no supplier validation in this experiment.");
-    if(!model.costs.length) el("p","No complete route has an available price.");
+    if(model.withheld) {
+      el("p","Excluded "+model.withheld+" of "+(model.withheld+model.costs.length)+
+        " estimates because a process check failed, the route is incomplete or supporting data is missing.");
+    }
+    if(!model.costs.length) el("p","No price is available for comparison.");
     else {
       const table=el("table",""),head=el("tr","",table);
       const fields=["Process","Lot","USD each","Range (USD)"];

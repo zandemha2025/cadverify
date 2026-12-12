@@ -1,19 +1,48 @@
 """Read a saved Fusion revision and the actual units declared by the STEP writer."""
+
 import hashlib
 import re
 import tempfile
 from pathlib import Path
 
+from .fusion_step import assigned_millimetres
+
 
 def identity(design, host):
     doc = design.parentDocument
     file = doc.dataFile
-    if (not host or doc.isModified or not file or not file.isComplete or not file.id or not file.versionId
-            or not file.name or file.versionNumber <= 0 or not file.latestVersion
-            or file.versionNumber != file.latestVersion.versionNumber or file.versionId != file.latestVersion.versionId):
+    latest = file.latestVersion if file and file.isComplete else None
+    if (
+        not latest
+        or doc.isModified
+        or type(file.versionNumber) is not int
+        or not 0 < file.versionNumber <= 2_147_483_647
+        or file.versionNumber != latest.versionNumber
+        or file.versionId != latest.versionId
+        or latest.id != file.id
+        or not latest.isComplete
+        or any(
+            not isinstance(key, str) or not re.fullmatch(r"[^\s\x00-\x1f]{1,384}", key)
+            for key in (file.id, file.versionId, host)
+        )
+    ):
         raise ValueError("Save and reopen the latest completed Fusion document before previewing.")
-    return {"document_id": file.id, "version_id": file.versionId, "revision": file.versionNumber,
-            "latest_revision": file.versionNumber, "label": file.name, "host_version": host}
+    if (
+        not isinstance(file.name, str)
+        or file.name != file.name.strip(" .")
+        or not re.fullmatch(r'[^<>:"|?*/\\\x00-\x1f]{1,112}', file.name)
+    ):
+        raise ValueError(
+            "Use a saved design name of 1 to 112 characters without path separators or reserved punctuation."
+        )
+    return {
+        "document_id": file.id,
+        "version_id": file.versionId,
+        "revision": file.versionNumber,
+        "latest_revision": file.versionNumber,
+        "label": file.name,
+        "host_version": host,
+    }
 
 
 def capture(design, host):
@@ -27,10 +56,7 @@ def capture(design, host):
         raw = path.read_bytes()
     if identity(design, host) != source:
         raise ValueError("The active revision changed. Preview the latest version again.")
-    units = [block for block in raw.upper().split(b";") if b"LENGTH_UNIT" in block]
-    if not raw.lstrip().startswith(b"ISO-10303-21;") or not units or any(
-            b"CONVERSION_BASED_UNIT" in u or u.count(b"LENGTH_UNIT") != 1
-            or not re.search(rb"SI_UNIT\s*\(\s*\.MILLI\.\s*,\s*\.METRE\.\s*\)", u) for u in units):
+    if not assigned_millimetres(raw):
         raise ValueError("Use a STEP export that declares millimetres throughout.")
     manifest = {**source, "exported_units": "mm", "artifact_sha256": hashlib.sha256(raw).hexdigest()}
     return {"manifest": manifest, "bytes": raw}
