@@ -654,6 +654,26 @@ async function main() {
       detailText = await page.locator("body").innerText();
       assert(/Recommendation by quantity/i.test(detailText), "refreshed decision lost its quantity recommendations");
 
+      const decisionPath = `/cost-decisions/${liveCostReport.saved.id}`;
+      const approval = page.waitForResponse(
+        (response) => isProxyResponse(response, "POST", `${decisionPath}/approve`),
+        { timeout: 20_000 }
+      );
+      await page.getByRole("button", { name: "Approve", exact: true }).click();
+      const approved = await approval;
+      assert(approved.ok(), `decision approval returned HTTP ${approved.status()}`);
+      const approvedDetail = page.waitForResponse(
+        (response) => isProxyResponse(response, "GET", decisionPath),
+        { timeout: 20_000 }
+      );
+      await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
+      const afterApproval = await approvedDetail;
+      assert(afterApproval.ok(), `approved decision returned HTTP ${afterApproval.status()}`);
+      durableCostDetail = await afterApproval.json();
+      assert(durableCostDetail.approval_status === "approved" && durableCostDetail.approved_at,
+        "decision approval was not persisted before packaging");
+      assertDurableCostEqual(liveCostReport, durableCostDetail.result);
+
       cadEvidence = {
         fixture: { bytes: cubeBytes.length, sha256: cubeSha256 },
         ...costSummary,
@@ -801,6 +821,7 @@ async function main() {
       assert(createResponse.status() === 201, `RFQ create returned HTTP ${createResponse.status()}`);
       rfqPackage = (await createResponse.json()).package;
       assert(rfqPackage?.id, "RFQ create response did not expose a durable package id");
+      assert(rfqPackage.release_ready === true, "approved RFQ is not ready to release");
       assert(rfqPackage.title === rfqTitle, "RFQ create response title drifted");
       assert(rfqPackage.supplier_name === rfqSupplier, "RFQ create response supplier drifted");
       assert(rfqPackage.item_count === 1 && rfqPackage.items?.length === 1, "RFQ create response did not contain exactly one decision");
