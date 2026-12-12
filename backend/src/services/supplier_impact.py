@@ -152,12 +152,27 @@ async def _fit_view(session, ctx, row):
             "reviewed_by": row.reviewed_by}
 
 
+async def scoped_fits(session, ctx):
+    grants = await access.permitted(session, ctx)
+    fits = []
+    for row in await session.scalars(select(EvidenceFit).filter_by(
+            org_id=ctx.org_id).order_by(EvidenceFit.created_at.desc())):
+        usages = {i["usage"] for i in row.body["calculation"]["inputs"]}
+        if not usages or not usages.issubset(grants):
+            continue
+        independent = row.actor_id != ctx.user_id and all("purchasing" in grants[uid] for uid in usages)
+        if independent:
+            owns_input = await session.scalar(select(CostEvidence.id).where(
+                CostEvidence.org_id == ctx.org_id, CostEvidence.actor_id == ctx.user_id,
+                CostEvidence.id.in_(row.body["evidence_ids"])).limit(1))
+            independent = owns_input is None
+        fits.append({**await _fit_view(session, ctx, row), "may_review": independent})
+    return fits
+
+
 async def impact(session, ctx):
     legacy, _ = await _legacy(session, ctx)
-    visible = (await access.permitted(session, ctx)).keys()
-    fits = [await _fit_view(session, ctx, row) for row in await session.scalars(
-        select(EvidenceFit).filter_by(org_id=ctx.org_id).order_by(EvidenceFit.created_at.desc()))
-        if all(i["usage"] in visible for i in row.body["calculation"]["inputs"])]
+    fits = await scoped_fits(session, ctx)
     blockers = []
     if legacy["bundle"]["status"] in ("untraceable", "unreadable"):
         blockers.append("unverified_calibration")

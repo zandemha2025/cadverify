@@ -148,14 +148,21 @@ async def record_view(session, row):
                                                               .order_by(EvidenceReview.created_at, EvidenceReview.id))]}
 
 
-async def scoped_rows(session, ctx):
-    visible = (await access.permitted(session, ctx)).keys()
+async def scoped_rows(session, ctx, *, grants=None):
+    if grants is None:
+        grants = await access.permitted(session, ctx)
     return list(await session.scalars(select(CostEvidence).where(
-        CostEvidence.org_id == ctx.org_id, CostEvidence.usage_id.in_(visible)).order_by(CostEvidence.id.desc())))
+        CostEvidence.org_id == ctx.org_id, CostEvidence.usage_id.in_(grants.keys())).order_by(CostEvidence.id.desc())))
 
 
 async def register(session, ctx):
-    records = [await record_view(session, row) for row in await scoped_rows(session, ctx)]
+    grants = await access.permitted(session, ctx)
+    records = []
+    for row in await scoped_rows(session, ctx, grants=grants):
+        own = row.actor_id == ctx.user_id
+        rights = grants[row.usage_id]
+        records.append({**await record_view(session, row), "own_receipt": own,
+                        "may_review": not own and "purchasing" in rights, "may_write": "write" in rights})
     return {"records": records, "counts": Counter(r["status"] for r in records)}
 
 

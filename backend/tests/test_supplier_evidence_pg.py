@@ -374,11 +374,19 @@ async def test_private_fit_recomputation_withdrawal_and_rollback(plant):
         staged = success(await buyer.post("/imports/preview", json={"rows": [payload]}))
         record = success(await buyer.post(f"/imports/{staged['id']}/commit"))["rows"][0]["evidence_id"]
         data = {"evidence_ids": [record], "reason": "Synthetic mechanics only"}
+        uploaded, = success(await buyer.get("/register"))["records"]
+        assigned, = success(await reviewer.get("/register"))["records"]
+        assert not uploaded["may_review"] and uploaded["own_receipt"]
+        assert assigned["may_review"] and not assigned["own_receipt"]
         assert (await buyer.post("/fits", json=data)).status_code == 409
         approval = {"decision": "accepted", "reason": "Independent test"}
         success(await reviewer.post(f"/register/{record}/review", json=approval))
         fit = success(await buyer.post("/fits", json=data))
         assert fit["status"] == "pending" and not fit["validated"]
+        assert success(await outsider.get("/fits"))["fits"] == []
+        visible, = success(await reviewer.get("/fits"))["fits"]
+        assert visible["id"] == fit["id"] and visible["may_review"]
+        assert not success(await buyer.get("/fits"))["fits"][0]["may_review"]
         assert (await outsider.get(f"/fits/{fit['id']}")).status_code == 404
         check = {"decision": "approve", "fingerprint": fit["fingerprint"], "reason": "Compare again"}
         url = f"/fits/{fit['id']}/review"

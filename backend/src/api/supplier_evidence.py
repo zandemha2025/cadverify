@@ -256,6 +256,11 @@ async def quarantine(db: DB, body: lineage.Confirm, ctx: OrgAuthContext = Depend
     return await lineage.quarantine(db, buyer(ctx), body)
 
 
+@router.get("/fits")
+async def fits(db: DB, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    return {"fits": await lineage.scoped_fits(db, buyer(ctx))}
+
+
 @router.post("/fits")
 async def create_fit(db: DB, body: lineage.FitRequest, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
     return await lineage.create_fit(db, buyer(ctx), body)
