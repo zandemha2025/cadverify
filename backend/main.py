@@ -58,6 +58,9 @@ from src.api.scim import mount_scim
 from src.api.part_context import router as part_context_router
 from src.api.usages import router as usages_router
 from src.api.planning import router as planning_router
+from src.api.imports import router as imports_router
+from src.api.tenant_controls import router as tenant_controls_router
+from src.services.tenant_ingress import TenantIngress
 from src.api.part_preview import router as part_preview_router
 from src.api.part_fixes import router as part_fixes_router
 from src.api.part_revisions import router as part_revisions_router
@@ -444,8 +447,8 @@ from src.obs.tracing import setup_tracing
 if setup_tracing(app):
     logger.info("OpenTelemetry tracing ENABLED")
 
-# Request-ID middleware — outermost so every request gets a correlation ID
-# before CORS, rate-limiting, or any router sees it.
+# Check controlled uploads before a multipart parser receives any source bytes.
+app.add_middleware(TenantIngress)
 app.add_middleware(RequestIDMiddleware)
 
 # Prometheus request instrumentation (enterprise observability). Times every
@@ -555,6 +558,8 @@ app.include_router(
 )
 app.include_router(usages_router, prefix="/api/v1/usages", tags=["usages"])
 app.include_router(planning_router, prefix="/api/v1/planning", tags=["planning"])
+app.include_router(imports_router, prefix="/api/v1/imports", tags=["imports"])
+app.include_router(tenant_controls_router, prefix="/api/v1/tenant-controls", tags=["tenant-controls"])
 # Stored-source 3D view: the org's own kept CAD, tessellated for the browser in
 # the analysis face space. Org-scoped, never the raw bytes, never a check.
 app.include_router(part_preview_router, prefix="/api/v1/parts", tags=["parts"])
