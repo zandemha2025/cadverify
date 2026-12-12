@@ -12,7 +12,7 @@ if [[ ! -f "$jar" ]]; then
     curl -fsSL --retry 2 --max-time 90 https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$jar"
 fi
 echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $jar" | shasum -a 256 -c -
-cp Release.tla Release.cfg release-view.mjs "$out"
+cp Release.tla Release.cfg release-view.mjs NamedRelease.tla NamedRelease.cfg named-view.mjs "$out"
 cd "$out"
 sed 's/EnforceReview = TRUE/EnforceReview = FALSE/' Release.cfg > Broken.cfg
 tlc() {
@@ -23,4 +23,15 @@ grep -F 'Invariant NoReleaseWithoutReview is violated' broken.log
 tlc Release.cfg > fixed.log 2>&1 || { cat fixed.log; exit 1; }
 grep -F 'No error has been found' fixed.log
 grep 'distinct states' fixed.log | tail -1
+named_tlc() {
+    java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -config "$1" NamedRelease.tla
+}
+for guard in CheckIdentity CheckAgain; do
+    sed "s/$guard = TRUE/$guard = FALSE/" NamedRelease.cfg > "$guard.cfg"
+    if named_tlc "$guard.cfg" > "$guard.log" 2>&1; then echo "Control $guard unexpectedly passed"; exit 1; fi
+    grep -F 'Invariant NamedCurrentOnly is violated' "$guard.log"
+done
+named_tlc NamedRelease.cfg > named.log 2>&1 || { cat named.log; exit 1; }
+grep -F 'No error has been found' named.log
+grep 'distinct states' named.log | tail -1
 echo "Model evidence in $out"

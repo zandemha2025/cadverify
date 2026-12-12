@@ -1,23 +1,86 @@
 ---
 name: verify-rfq-release
-description: Check the bounded ScaleCAD supplier package release rule with TLA+, TLC, a negative control and actual PostgreSQL-backed routes after changes to approval, links or downloads.
+description: Verify bounded ScaleCAD supplier release and named delivery with TLC controls and PostgreSQL routes after changes to review, access, replies or downloads.
 ---
 
-# Check the release rule
+# Verify supplier access
 
-A supplier copy can be released only if every record was current and approved at build time and remains eligible at the authorization check. Otherwise buyers can send outdated requirements.
+Keep the tests local. Use synthetic fixtures and a disposable PostgreSQL instance. An external release requires separate authority.
 
-Run `scripts/enterprise/prove.sh` at repository root with Java 11+, curl and shasum. It uses TLC 1.7.4 pinned by SHA-256. An offline run can set TLA2TOOLS to the verified JAR. An invariant violation is required on the control with enforcement disabled. The actual model must have no errors or unfinished states. Read every result with PStack /statechart, using Release.tla with the given config and release-view.mjs. Inspect both the normal and deliberately broken charts. Then run `scripts/enterprise/verify.sh` as documented in verify-scalecad. Neither check substitutes for the other.
+## Reproduce the checks
 
-## Scope and sync
+1. Run `scripts/enterprise/prove.sh` at repository root. The script uses Java 11 or newer, curl, and shasum. Set `TLA2TOOLS` to an offline copy of TLC 1.7.4 if needed. The script verifies the file digest. It prints the proof directory.
+2. Read the logs in that directory. Both intact models must finish with no errors and no queued states. Each deliberately broken config must violate its invariant.
+3. Set `PROOF` to the printed directory. Use PStack statechart to inspect both intact models and all three controls.
 
-Last verified source commit: `0dfd62d74ef79dfac4cb0ed12a06407b693585f8`. Run `git diff 0dfd62d74ef79dfac4cb0ed12a06407b693585f8 -- backend/src/api/rfq_packages.py backend/src/services/{supplier_links,rfq_package_service,cost_decision_service}.py` from a Bash or Zsh shell. Check any changed caller and downstream lookup as well. Update the sync commit after reviewing every covered change and rerunning both checks. Use /maintain-formal-verification-skill to catch drift.
+```sh
+cd "$PROOF"
+for cfg in Release Broken NamedRelease CheckIdentity CheckAgain
+do
+	case "$cfg" in
+		Release|Broken) model=Release; view=release ;;
+		*) model=NamedRelease; view=named ;;
+	esac
+	"$HOME/.agents/skills/statechart/scripts/statechart" "$model.tla" --config "$cfg.cfg" \
+		--view "$view-view.mjs" --out "$cfg-chart"
+done
+```
 
-* Init captures the aggregate build outcome in backend/src/services/rfq_package_service.py create_package. The draft bit stays fixed.
-* ReviewChanges models the aggregate eligibility at the scoped query in require_release. A reapproval timestamp later than creation fails the query. The boolean can toggle more freely in the model than in storage.
-* Share, Revoke and ReadLink cover backend/src/services/supplier_links.py create_package_link, revoke_package_link and _public_package. Public detail, ZIP and CAD use that check. Download covers backend/src/api/rfq_packages.py download_rfq_package.
-* The bounded model considers one package, two aggregate review flags, link state and a violation flag. A step represents the authorization decision. It does not assume a whole request is atomic. Link activity is an input at lookup. Already running transfers, concurrent revocation between reads, identity, row matching, SQL correctness, other exports and single-record links remain outside the proof.
+4. Read each `report.md` and `chart.mmd`. Expect exit 1 on broken controls. Charts merge self-transitions and collapse permissions and causes with the same visible outcome.
+5. From the repository root, run `scripts/enterprise/verify.sh` as documented in verify-scalecad. Use the API-only argument to isolate the database checks. Browser verification remains separate.
 
-## Failure handling
+## Source map and bounds
 
-A draft followed by Create link is the shortest negative trace. Reproduce a new trace with the HTTP test. If code permits it, fix the release path. If only the abstraction permits it, document the actual transaction boundary and correct the model. Never drop an invariant to pass. In a disposable copy disable the call to require_release in create_package_link and run the API check. It must fail at 200 versus 409. Discard that copy and rerun the intact test before trusting the check.
+Last reviewed source commit for both models is `bde19a4d7678c9d5575b041520e54b35bf41fa18`.
+Run the following command from a Bash or Zsh shell. Review changed callers, identity checks and data lookups too.
+Use maintain-formal-verification-skill to update the model before moving the sync commit.
+
+```sh
+git diff bde19a4d7678c9d5575b041520e54b35bf41fa18 -- backend/src/api/{rfq_packages,supplier_evidence}.py \
+	backend/src/services/{supplier_inbox,supplier_links,rfq_package_service,cost_decision_service,usage_access,usage_reviews}.py
+```
+
+### Package release
+
+`Release.tla` checks `NoReleaseWithoutReview`. A package needs approval at build time and current eligibility at each authorization decision.
+
+| Step | Code |
+| --- | --- |
+| Init | `rfq_package_service.create_package` records the build outcome. A draft stays a draft. |
+| ReviewChanges | `rfq_package_service.releasable` and `require_release` recheck decisions, approvals, specs and controlled hashes. |
+| Share, Revoke, ReadLink | `supplier_links.create_package_link`, `revoke_package_link` and `_public_package` gate public detail, ZIP and CAD. |
+| Download | `api/rfq_packages.download_rfq_package` checks the buyer export. |
+
+The model covers one package, current eligibility, build approval, link state and a violation flag.
+Eligibility can toggle more freely than in storage. The invariant checks the authorization decision only.
+
+### Named delivery
+
+`NamedRelease.tla` checks `NamedCurrentOnly`. An active invitation permits only its named recipient and granted rights.
+A file requires an additional check after preparation.
+
+| Step | Code |
+| --- | --- |
+| Init | `supplier_inbox.issue` freezes one approved usage, one contact and one set of rights. Preview is required. |
+| Immediate | `supplier_inbox.authorize` checks the recipient. `_verify` evaluates the contact, manifest, permission and current authority. `_scope` projects the permitted estimate. |
+| Start | `supplier_inbox.download` calls `authorize` before opening a file. |
+| Lapse | `_verify`, `usage_access.require_usage` and `usage_reviews.require_release` check expiry, revocation, contact, revision, issuer grants and approval history. |
+| Finish, Refuse | `download` repeats authorization after file preparation. An expired request gets no file. |
+
+The model covers all 16 combinations of ZIP, CAD, price and reply rights on one invitation.
+It models one request at a time. The invitation row stays locked through preparation. Only time advances during that step.
+Replacement closes the old invitation. The new invitation starts a separate run.
+The models omit SQL correctness, identity-provider behavior, concurrent changes outside locked rows, byte-level redaction, redistribution, single-record links and bytes already released.
+
+## Prove the tests detect broken guards
+
+In a disposable archive only, remove these checks. Rerun the targeted tests, restore the archive and confirm they pass intact.
+
+| Broken config | Shortest trace | Disposable code change and expected failure |
+| --- | --- | --- |
+| Broken | Draft, create link | Omit `require_release` in `create_package_link`. `test_rfq_release_pg.py` gets 200 instead of 409. |
+| CheckIdentity | Open a forwarded invitation | Remove the recipient equality check in `authorize`. `test_named_access_and_independent_revisions` gets 200 instead of 404. |
+| CheckAgain | Request a file, expire during preparation, skip the final check | Omit the second `authorize` in `download`. `test_expiry_during_archive_preparation_denies_release` gets 200 instead of 404. |
+
+Replay any new trace through the actual routes. If only the abstraction allows it, correct the model and document the transaction boundary.
+Keep the invariants intact.
