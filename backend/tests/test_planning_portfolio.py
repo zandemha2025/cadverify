@@ -414,7 +414,7 @@ def test_reservation_and_maintenance_overlap_names_the_precise_slot():
     (conflict,) = result["reservation_conflicts"]
     assert conflict["reason"] == "Overlaps reservation 1" and conflict["reservation"] == 2
     assert (conflict["blocked_start"], conflict["blocked_end"]) == (60, 90)
-    assert conflict["alternative_start"] == 1440
+    assert conflict["alternative_start"] == 90
     plan["commitments"][1] = booking(90, 150)
     assert not simulate(plan)["conflicts"]  # A maintenance window can extend beyond the shift.
     plan["trial"]["outage"]["start"] = 149
@@ -450,3 +450,23 @@ def test_reversing_all_accepted_units_retains_cost_but_no_attributed_difference(
     assert result["simulated_benefit_cents"] is None and not result["matched_postings"]
     assert all(row["difference_cents"] is None for row in result["order_ledger"])
     assert result["ledger_hold"]
+
+
+def test_alternatives_release_just_one_booking_and_preserve_outages_and_future_holds():
+    from src.planning.schedule import schedule
+
+    def interval(start, end):
+        return {"resource": "crew", "start": start, "end": end}
+
+    for mask in range(32):
+        staffed = {minute for minute in range(5) if mask & (1 << minute)}
+        windows = [[minute, minute + 1] for minute in sorted(staffed)]
+        for duration in range(1, 5):
+            for keep in range(5):
+                bookings = [interval(0, 1), interval(0, duration), interval(keep, keep + 1)]
+                case = {"calendars": {"crew": windows}, "commitments": bookings}
+                issues = schedule(case, outage=interval(3, 4))["reservation_conflicts"]
+                second = next(r for r in issues if r["reservation"] == 2)
+                free = staffed - {0, 3, keep}
+                expected = next((i for i in range(5) if set(range(i, i + duration)) <= free), None)
+                assert second["alternative_start"] == expected, (windows, bookings)

@@ -127,12 +127,36 @@ def _blocked(windows, busy, start, end):
             break
         cursor = max(cursor, right)
     unavailable = [
-        (max(start, a), min(end, b), "Overlaps " + name) for a, b, name in busy if start < b and end > a
+        (max(start, a), min(end, b), f"Overlaps reservation {index}" if index else "Overlaps outage")
+        for a, b, index in busy if start < b and end > a
     ]
     if cursor < end:
         resume = next((a for a, _ in windows if a > cursor), end)
         unavailable.append((cursor, min(end, resume), "Outside staffed hours"))
     return min(unavailable, default=None)
+
+
+def _alternative(shifts, occupied, issue):
+    """Vacate only this reservation. Intersect the remaining gaps with the original shifts."""
+    if not shifts:
+        return None
+    gaps = []
+    cursor = issue["start"]
+    for left, right, index in occupied:
+        if index == issue["reservation"]:
+            continue
+        if left > cursor:
+            gaps.append((cursor, left))
+        cursor = max(cursor, right)
+    if cursor < shifts[-1][1]:
+        gaps.append((cursor, shifts[-1][1]))
+    start, _ = _slot(
+        {"staff": shifts, "space": gaps},
+        ["staff", "space"],
+        issue["start"],
+        issue["end"] - issue["start"],
+    )
+    return start
 
 
 def reserved_calendar(case, outage=None):
@@ -144,7 +168,7 @@ def reserved_calendar(case, outage=None):
         resource, start, end = outage["resource"], outage["start"], outage["end"]
         if resource not in free or end <= start:
             raise ValueError("Select an existing resource and a positive outage interval.")
-        busy[resource].append((start, end, "outage"))
+        busy[resource].append((start, end, 0))
         free[resource] = _without(free[resource], start, end)
     for index, row in enumerate(case.get("commitments", []), 1):
         resource, start, end = row["resource"], row["start"], row["end"]
@@ -164,14 +188,15 @@ def reserved_calendar(case, outage=None):
                     "blocked_end": right,
                 }
             )
-        busy[resource].append((start, end, f"reservation {index}"))
+        busy[resource].append((start, end, index))
         if resource in free:
             free[resource] = _without(free[resource], start, end)
     # Each alternative stands alone. A planner must rerun the jobs before saving.
+    for windows in busy.values():
+        windows.sort()
     for issue in issues:
-        issue["alternative_start"], _ = _slot(
-            free, [issue["resource"]], issue["end"], issue["end"] - issue["start"]
-        )
+        resource = issue["resource"]
+        issue["alternative_start"] = _alternative(staffed.get(resource), busy[resource], issue)
     return free, issues
 
 
