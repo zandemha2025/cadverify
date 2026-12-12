@@ -358,11 +358,13 @@ export function Lineage() {
           </p>
         )}
         <p className={result.promotion_blockers.includes("unverified_calibration") ? "desk-warning" : "desk-note"}>
-          {result.promotion_blockers.includes("unverified_calibration") &&
-            "The saved job study cannot be verified. New estimates exclude its measured ranges. "}
-          To rebuild ranges, review the source jobs in <Link href="/verify">Verify</Link>, open Calibration &amp;
-          truth and choose Recalibrate. This needs eight jobs with estimates and marks prior decisions stale.
-          Shop adjustments are separate.
+          <span>
+            {result.promotion_blockers.includes("unverified_calibration") &&
+              "The saved job study cannot be verified. New estimates exclude its measured ranges. "}
+            To rebuild ranges, review the source jobs in <Link href="/verify">Verify</Link>, open Calibration &amp;
+            truth and choose Recalibrate. This needs eight jobs with estimates and marks prior decisions stale.
+            Shop adjustments are separate.
+          </span>
         </p>
         <h3>Historical records by source</h3>
         <Facts values={legacy.sources} />

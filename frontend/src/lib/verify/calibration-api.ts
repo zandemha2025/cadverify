@@ -166,7 +166,8 @@ export interface RecalibrateResult {
   validated: boolean;
   claim: string | null;
   heldout_metrics_real: Record<string, unknown> | null;
-  saved_path?: string;
+  artifact_sha256: string;
+  validated_processes: string[];
 }
 
 /** The 422 body the backend returns below the real-record floor. */
