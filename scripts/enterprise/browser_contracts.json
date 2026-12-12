@@ -409,5 +409,21 @@
       "Authenticated part removal displays its own confirmed receipt"
     ],
     "artifact": "held.png"
+  },
+  "footwear": {
+    "minimum": 110,
+    "required": [
+      "Family replay counts eight exact uses from nine rows",
+      "A conflicting unit cannot replace the earlier version",
+      "One market leaves exactly four manufacturing uses on hold",
+      "An effective replacement fills the remaining market only",
+      "Suspension at transfer blocks site Y even with an active sister site",
+      "returns exact 1,000-row result 5",
+      "Stock movement sheet recalculates industrial balance without a price",
+      "A revised insert reopens 52 of 100 uses and leaves the other 48 alone",
+      "The full list of unpriced invoices remains available",
+      "A rejected upload cannot display the previous ready verdict"
+    ],
+    "artifact": "uncovered.png"
   }
 }
