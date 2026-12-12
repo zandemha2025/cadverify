@@ -175,3 +175,61 @@ test("posting history formats each side in the original currency, including unkn
     ],
   );
 });
+
+test("a reservation, its consuming issue and its reversal keep independent source controls unchanged", async () => {
+  const { addStockMovement } = await import("./simulation.ts");
+  const source = { movement_count: 2, opening_units: 4, closing_units: 0 };
+  const data: {
+    spares: { stock: { location: string }; movements: Record<string, unknown>[]; source: typeof source };
+  } = { spares: { stock: { location: "A" }, movements: [], source } };
+  const fields = new FormData();
+  fields.set("stock_kind", "reservation");
+  fields.set("stock_ref", "lot-1");
+  fields.set("stock_day", "5");
+  fields.set("stock_units", "3");
+  addStockMovement(data, fields);
+  assert.throws(() => addStockMovement(data, fields), /already/);
+  fields.set("stock_kind", "issue");
+  fields.set("stock_ref", "line-1");
+  fields.set("stock_hold", "lot-1");
+  fields.set("stock_units", "2");
+  addStockMovement(data, fields);
+  fields.set("stock_kind", "reversal");
+  fields.set("stock_ref", "rev-1");
+  fields.set("stock_reverse", "line-1");
+  addStockMovement(data, fields);
+  assert.deepEqual(
+    data.spares.movements.map(({ quantity, location, consumes, reverses }) => [
+      quantity,
+      location,
+      consumes,
+      reverses,
+    ]),
+    [
+      [-3, "A", undefined, undefined],
+      [-2, "A", "lot-1", undefined],
+      [2, "A", undefined, "line-1"],
+    ],
+  );
+  assert.deepEqual(source, { movement_count: 2, opening_units: 4, closing_units: 0 });
+});
+
+test("an occurrence is a link to a known component or assembly", async () => {
+  const { editOccurrence } = await import("./simulation.ts");
+  const data = {
+    portfolio: { parts: [{ id: "tool" }], occurrences: [{ id: "one", child: "tool", parent: "assembly" }] },
+  };
+  const fields = new FormData();
+  fields.set("part_action", "add");
+  fields.set("part_ref", "two");
+  fields.set("part_child", "missing");
+  fields.set("part_parent", "station");
+  assert.throws(() => editOccurrence(data, fields), /component/);
+  fields.set("part_child", "assembly");
+  editOccurrence(data, fields);
+  assert.deepEqual(data.portfolio.occurrences[1], { id: "two", child: "assembly", parent: "station" });
+  fields.set("part_action", "remove");
+  fields.set("part_ref", "one");
+  editOccurrence(data, fields);
+  assert.deepEqual(data.portfolio.occurrences, [{ id: "two", child: "assembly", parent: "station" }]);
+});

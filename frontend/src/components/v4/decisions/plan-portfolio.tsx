@@ -65,7 +65,9 @@ export function OrderReconciliation({ plan, edit }: { plan: Simulation; edit?: E
   const amount = (value: unknown) => (report.currency ? moneyOutput(value, report.currency) : "—");
   return (
     <>
-      <h3>Order reconciliation</h3>
+      <h3 id="plan-postings" tabIndex={-1}>
+        Order reconciliation
+      </h3>
       <PostingHistory plan={plan} />
       {report.ledger_hold && <p className="desk-warning">{report.ledger_hold}</p>}
       {!rows.length ? (
@@ -231,32 +233,124 @@ export function Replenishment({ plan }: { plan: Simulation }) {
   const currency = String(readPath(plan.inputs, ["spares", "cost", "currency"]));
   const amount = (name: string) => moneyOutput(readPath(sector, [name]), currency);
   const options = rowsAt(sector, ["replenishment_scenarios"]);
-  if (readPath(plan.inputs, ["spares", "stock", "reorder_point"]) === undefined) return null;
+  const source = readPath(plan.inputs, ["spares", "source"]) as Inputs;
+  const stock = readPath(plan.inputs, ["spares", "stock"]) as Inputs;
+  if (stock.reorder_point === undefined) return null;
   return (
     <>
+      <h3>Movement reconciliation</h3>
+      <p>
+        Source {String(source.id)} · {String(stock.location ?? "location unknown")} · pieces
+      </p>
+      <ul className="desk-list">
+        {(
+          [
+            ["Distinct movements", sector.movement_count, source.movement_count],
+            ["Opening free stock", sector.opening, source.opening_units],
+            ["Closing free stock", sector.end_balance, source.closing_units],
+          ] as const
+        ).map(([label, actual, expected]) => (
+          <li key={label} className="desk-spread">
+            <b>{label}</b>
+            <span>
+              {actual ?? "—"} modeled · {String(expected ?? "unknown")} in source
+            </span>
+          </li>
+        ))}
+      </ul>
+      {sector.reconciled ? (
+        <p className="desk-note">Movement controls match this exercise.</p>
+      ) : (
+        <p className="desk-warning">
+          Replenishment and inventory valuations are on hold. Check Source stock totals against the movement
+          file, locations, missing dates and duplicate IDs.
+        </p>
+      )}
+      {!!sector.location_conflicts?.length && (
+        <p className="desk-warning">
+          Wrong or unknown location · {sector.location_conflicts.join(", ")}. Check each movement against the
+          stock location.
+        </p>
+      )}
+      <details className="desk-fold">
+        <summary>Inspect movement IDs and holds</summary>
+        <ul className="desk-list">
+          {rowsAt(plan.inputs, ["spares", "movements"]).map((movement, i) => (
+            <li key={i}>
+              <b dir="auto">
+                {String(movement.id)} · day {String(movement.day)}
+              </b>
+              <p>
+                {titleCase(String(movement.kind ?? "movement"))} · {String(movement.quantity)} pieces
+                {movement.consumes ? " against " + movement.consumes : ""}
+                {movement.reverses ? " reversing " + movement.reverses : ""}
+              </p>
+            </li>
+          ))}
+        </ul>
+        <p>
+          Exact repeats count once. An issue against a reservation uses held pieces without a second
+          deduction.
+        </p>
+      </details>
       <h3>Replenishment scenarios</h3>
       <p>
-        Each row applies a separate lead-time assumption. These estimates do not place orders or change stock
-        policy.
+        Each lead time is a separate scenario. Count confirmed receipts and withdrawals through arrival before
+        restoring the higher of the reorder point and the service floor. The minimum lot is{" "}
+        {stock.minimum_lot === 1 || stock.minimum_lot == null
+          ? "1 piece"
+          : String(stock.minimum_lot) + " pieces"}
+        .
       </p>
       {options.length ? (
         <ul className="desk-list">
           {options.map((row, i) => (
             <li key={i}>
-              {String(row.assumed_lead_days)} days in transit · {String(row.quantity)} pieces due day{" "}
-              {String(row.day)}
+              <b>
+                {String(row.assumed_lead_days)} {row.assumed_lead_days === 1 ? "day" : "days"} in transit ·
+                arrival day {String(row.day)}
+              </b>
+              {row.quantity == null ? (
+                <p>Beyond the inventory horizon. Quantity unknown.</p>
+              ) : row.balance_at_receipt === undefined ? (
+                <p>Run this older forecast again to check the stock at arrival.</p>
+              ) : (
+                <>
+                  <p>
+                    Trigger day {String(row.trigger_day)} · Target {String(row.target)} · Projected balance{" "}
+                    {String(row.balance_at_receipt)}
+                  </p>
+                  <p>
+                    {row.quantity === 0
+                      ? "No lot needed"
+                      : String(row.quantity) +
+                        (row.quantity === 1 ? " piece" : " pieces") +
+                        " in this lot"}{" "}
+                    · {String(row.after_receipt)} after receipt
+                  </p>
+                </>
+              )}
             </li>
           ))}
         </ul>
       ) : (
-        <p>No reorder trigger with reconciled movements.</p>
+        <p>
+          {sector.reconciled
+            ? "Check the trigger, planning scope and lead times. No lot was calculated."
+            : "No quantity calculated from unsettled movements."}
+        </p>
       )}
+      {Object.entries(sector.open_reservations ?? {}).map(([id, count]) => (
+        <p key={id}>
+          Reservation <b dir="auto">{id}</b> · {count} {count === 1 ? "piece" : "pieces"} still held
+        </p>
+      ))}
+      {sector.downtime_hold && <p className="desk-warning">{sector.downtime_hold}</p>}
       <Facts
         values={{
           carrying: amount("carrying_cents"),
           expedited_freight: amount("expedite_cents"),
           downtime: amount("downtime_cents"),
-          remaining_reservations: readPath(sector, ["open_reservations"]),
           service_test: readPath(plan.inputs, ["spares", "stock", "service_test"]),
           owner_reference: readPath(plan.inputs, ["spares", "stock", "owner_review"]),
         }}

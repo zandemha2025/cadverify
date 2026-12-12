@@ -2,6 +2,7 @@
 
 import { useState, useRef, useImperativeHandle, type Ref, type FormEvent } from "react";
 import { exercises, formValue, moneyFields, type Control, type Group, type Kind } from "./plan-exercises";
+import { StockChange, OccurrenceChange } from "./plan-changes";
 import { ShiftChange } from "./plan-shift";
 import { Trial, applyTrial } from "./plan-trial";
 import { Field, Save } from "./components";
@@ -9,6 +10,8 @@ import { titleCase } from "./domain";
 import {
   applyEdits,
   applyWindow,
+  addStockMovement,
+  editOccurrence,
   type EditField,
   nextException,
   fromMinor,
@@ -48,11 +51,20 @@ function controls({ inputs, sector }: Simulation) {
     );
     main(["spares", "stock", "on_hand"], "Pieces on hand");
     main(["spares", "stock", "reserved"], "Reserved pieces");
+    const totals = group(
+      "Source stock totals",
+      "Use the separate movement extract. Opening and closing counts cover free pieces after holds. Duplicate rows with the same ID and content count once.",
+    );
+    totals(["spares", "source", "movement_count"], "Source movement count");
+    totals(["spares", "source", "opening_units"], "Source opening pieces", "integer");
+    totals(["spares", "source", "closing_units"], "Source closing pieces", "integer");
+    totals(["spares", "stock", "location"], "Stock location", "text", true);
     const seenMovements = new Set<unknown>();
     rowsAt(inputs, ["spares", "movements"]).forEach((r, i) => {
       const repeated = seenMovements.has(r.id);
       seenMovements.add(r.id);
       const prefix = titleCase(String(r.id)) + (repeated ? " repeat · row " + (i + 1) : "");
+      totals(["spares", "movements", i, "location"], prefix + " location", "text", true);
       main(["spares", "movements", i, "day"], prefix + " day");
       main(["spares", "movements", i, "quantity"], prefix + " change in pieces", "integer");
     });
@@ -251,7 +263,10 @@ function Edit({ control, inputs, name }: { control: Control; inputs: Inputs; nam
   );
 }
 
-function IssueFields({ issue, mark }: { issue?: Exception; mark: () => void }) {
+function IssueFields({ issue, reviewDay, mark }: { issue?: Exception; reviewDay: number; mark: () => void }) {
+  const [owner, assign] = useState(issue?.owner ?? "");
+  const [escalation, backup] = useState(issue?.escalation ?? "");
+  const [handoff, pending] = useState(false);
   const [enabled, toggle] = useState(!!issue);
   const [state, change] = useState(issue?.state ?? "open");
   const closed = !!issue && issue.state !== "open";
@@ -268,6 +283,34 @@ function IssueFields({ issue, mark }: { issue?: Exception; mark: () => void }) {
         />
         Track an exception
       </label>
+      {enabled && issue && state === "open" && (
+        <div className={reviewDay > issue.due_day ? "desk-warning" : "desk-note"}>
+          <p>
+            Review day {reviewDay} ·{" "}
+            {reviewDay > issue.due_day
+              ? reviewDay - issue.due_day + " days overdue"
+              : "Due day " + issue.due_day}
+            . This exercise sends no messages.
+          </p>
+          {handoff ? (
+            <p>Check the new owner, backup, due day and action. Run the scenario, then save this handoff.</p>
+          ) : (
+            <button
+              className="btn sm"
+              type="button"
+              disabled={!escalation.trim() || owner === escalation}
+              onClick={() => {
+                assign(escalation);
+                backup("");
+                pending(true);
+                mark();
+              }}
+            >
+              Assign to escalation contact
+            </button>
+          )}
+        </div>
+      )}
       {enabled && (
         <div className="desk-grid">
           <Field label="Exception category">
@@ -289,7 +332,25 @@ function IssueFields({ issue, mark }: { issue?: Exception; mark: () => void }) {
               ))}
             </select>
           </Field>
-          {(["id", "owner", "reason", "action", "escalation", "evidence"] as const).map((key) => (
+          <Field label="Owner">
+            <input
+              name="owner"
+              value={owner}
+              onChange={(e) => assign(e.target.value)}
+              maxLength={160}
+              required
+            />
+          </Field>
+          <Field label="Escalation">
+            <input
+              name="escalation"
+              value={escalation}
+              onChange={(e) => backup(e.target.value)}
+              maxLength={160}
+              required
+            />
+          </Field>
+          {(["id", "reason", "action", "evidence"] as const).map((key) => (
             <Field label={key === "id" ? "Exception ID" : titleCase(key)} key={key}>
               <input
                 name={key}
@@ -441,6 +502,8 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fie
       );
       const draft = applyEdits(plan.inputs, edits);
       applyWindow(draft, data);
+      addStockMovement(draft, data);
+      editOccurrence(draft, data);
       applyTrial(draft, data);
       if (data.has("exception") || issue) {
         (draft.portfolio as Inputs).exception = {
@@ -512,6 +575,8 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fie
         ) : (
           <>
             <ShiftChange inputs={plan.inputs} />
+            <StockChange plan={plan} />
+            <OccurrenceChange plan={plan} />
             {groups.map((group, index) => (
               <PagedFields
                 show={(fn) => {
@@ -524,7 +589,11 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fie
               />
             ))}
             <Trial inputs={plan.inputs} />
-            <IssueFields mark={mark} issue={issue} />
+            <IssueFields
+              mark={mark}
+              issue={issue}
+              reviewDay={Number(readPath(plan.inputs, ["portfolio", "review_day"]) ?? 0)}
+            />
           </>
         )}
       </fieldset>

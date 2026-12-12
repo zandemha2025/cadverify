@@ -288,7 +288,7 @@ function portfolioFields(inputs: Inputs, group: GroupBuilder) {
     ])
       supplier([...root, key], r.id + " · " + label, "text", ["region", "resource"].includes(key));
     supplier([...root, "demand"], r.id + " · required units", "count", true);
-    supplier([...root, "recovery_days"], r.id + " · recovery days");
+    supplier([...root, "recovery_days"], r.id + " · recovery days", "count", true);
     supplier([...root, "status"], r.id + " · facility status", "choice", false, [
       "active",
       "suspended",

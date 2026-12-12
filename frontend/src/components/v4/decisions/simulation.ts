@@ -54,6 +54,8 @@ export type CalendarResult = {
 type Exposure = {
   denominator: number | null;
   unknown_rows: number;
+  unknown_amounts?: number;
+  unattributed?: number;
   shares: Record<string, number>;
   top: number | null;
   hhi: number | null;
@@ -120,6 +122,7 @@ type PortfolioResult = CalendarResult & {
   }[];
   unassigned_orders?: string[];
   supplier_holds?: Record<string, string>;
+  supplier_conflicts?: string[];
   allocation?: Record<string, number>;
   eligible_suppliers?: string[];
   family_members?: string[];
@@ -127,7 +130,7 @@ type PortfolioResult = CalendarResult & {
   discovered_families?: unknown;
   allocated_cents?: Record<string, number>;
   exposure: Record<string, Record<string, Exposure>>;
-  uncovered?: unknown;
+  uncovered?: Record<string, number>;
   allocations?: { id: string; orders: string[] }[];
   annual_net_cents?: number | null;
   initial_cents?: number | null;
@@ -138,9 +141,12 @@ type PortfolioResult = CalendarResult & {
   conflicting_candidates?: string[];
   recovery_days?: number | null;
   unknown_demand?: number;
-  differences?: unknown;
+  differences?: string[];
   missing_fields?: string[];
-  affected_occurrences?: unknown;
+  affected_occurrences?: string[];
+  affected?: string[];
+  bom_conflicts?: string[];
+  reviewable_family?: boolean;
   net_cents?: number | null;
   currency?: string;
   period?: string;
@@ -166,6 +172,13 @@ export type SectorResult = {
     origins: { origin?: string; amount: number; reference?: string; reason: string | null }[];
   };
   plan?: string;
+  reconciled?: boolean;
+  movement_count?: number;
+  opening?: number;
+  end_balance?: number;
+  open_reservations?: Record<string, number>;
+  downtime_hold?: string;
+  location_conflicts?: string[];
   scope_eligible?: boolean;
   process_review?: boolean;
   reference_matches?: boolean;
@@ -496,4 +509,56 @@ export function postingHistory(inputs: Inputs, changes: NonNullable<Simulation["
       after: moneyOutput(row.after, currency),
     };
   });
+}
+
+const fieldText = (fields: FormData, name: string) => String(fields.get(name) ?? "").trim();
+export function addStockMovement(draft: Inputs, fields: FormData) {
+  const kind = fieldText(fields, "stock_kind");
+  if (!kind) return;
+  const stock = draft.spares as Inputs;
+  const events = rowsAt(stock, ["movements"]);
+  const id = fieldText(fields, "stock_ref");
+  if (!id || events.some((row) => row.id === id))
+    throw new Error("Choose a movement ID that is not already in use.");
+  const day = Number(fieldText(fields, "stock_day") || NaN);
+  const event: Inputs = { id, day, kind, location: readPath(stock, ["stock", "location"]) };
+  if (kind === "reversal") {
+    const target = events.find((row) => row.id === fieldText(fields, "stock_reverse"));
+    if (!target || target.reverses) throw new Error("Choose an original stock movement to reverse.");
+    event.reverses = target.id;
+    event.quantity = -Number(target.quantity);
+  } else {
+    const units = Number(fieldText(fields, "stock_units"));
+    if (!Number.isInteger(units) || units <= 0) throw new Error("Enter a positive number of pieces.");
+    event.quantity = kind === "receipt" || kind === "return" ? units : -units;
+    const hold = fieldText(fields, "stock_hold");
+    if (kind === "issue" && hold) event.consumes = hold;
+    if (kind === "receipt") {
+      event.ordered_day = Number(fieldText(fields, "stock_ordered"));
+      event.promised_day = Number(fieldText(fields, "stock_promised"));
+    }
+  }
+  stock.movements = [...events, event];
+}
+
+export function editOccurrence(draft: Inputs, fields: FormData) {
+  const action = fieldText(fields, "part_action");
+  if (!action) return;
+  const board = draft.portfolio as Inputs;
+  const rows = rowsAt(board, ["occurrences"]);
+  const id = fieldText(fields, "part_ref");
+  if (action === "remove") {
+    if (!rows.some((row) => row.id === id)) throw new Error("Choose an existing occurrence.");
+    board.occurrences = rows.filter((row) => row.id !== id);
+    return;
+  }
+  const child = fieldText(fields, "part_child");
+  const parent = fieldText(fields, "part_parent");
+  if (!id || rows.some((row) => row.id === id)) throw new Error("Choose a new occurrence ID.");
+  if (
+    !parent ||
+    (!rows.some((row) => row.parent === child) && !rowsAt(board, ["parts"]).some((row) => row.id === child))
+  )
+    throw new Error("Choose an existing component or assembly and enter its parent.");
+  board.occurrences = [...rows, { id, child, parent }];
 }

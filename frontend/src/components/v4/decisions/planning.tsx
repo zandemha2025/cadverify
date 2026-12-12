@@ -81,7 +81,17 @@ function Library({ usage }: { usage: Usage | null }) {
     open_on_page?: number;
     corrections_on_page?: number;
   }>("/planning/" + (exceptions ? "exceptions" : "scenarios") + "?offset=" + offset + "&limit=25");
-  const rows = results.data?.exceptions ?? results.data?.scenarios;
+  const [owner, search] = useState("");
+  const [overdue, filter] = useState(false);
+  const rows = exceptions
+    ? results.data?.exceptions?.filter(
+        (r) =>
+          (!overdue || r.overdue) &&
+          [r.title, r.exception?.owner, r.exception?.escalation, r.exception?.category].some((v) =>
+            v?.toLowerCase().includes(owner.trim().toLowerCase()),
+          ),
+      )
+    : results.data?.scenarios;
   return (
     <>
       <ScreenTitle
@@ -137,7 +147,33 @@ function Library({ usage }: { usage: Usage | null }) {
       </nav>
       {results.loading && <Waiting />}
       <Problem error={results.error} retry={results.retry} />
-      {rows && rows.length === 0 && (
+      {exceptions && !!results.data?.exceptions?.length && (
+        <section className="desk-panel">
+          <Field label="Find owner or escalation contact">
+            <input type="search" value={owner} onChange={(e) => search(e.target.value)} />
+          </Field>
+          <label className="desk-check">
+            <input type="checkbox" checked={overdue} onChange={(e) => filter(e.target.checked)} />
+            Needs escalation
+          </label>
+          <p aria-live="polite">
+            {rows?.length} of {results.data.exceptions.length} on this page · overdue follows the saved review
+            day
+          </p>
+          {!rows?.length && (
+            <button
+              className="btn sm"
+              onClick={() => {
+                search("");
+                filter(false);
+              }}
+            >
+              Clear exception filters
+            </button>
+          )}
+        </section>
+      )}
+      {rows && rows.length === 0 && !results.data?.exceptions?.length && (
         <Empty title={exceptions ? "No exceptions here" : "No saved scenarios here"}>
           <p>
             {exceptions
@@ -190,6 +226,12 @@ function Library({ usage }: { usage: Usage | null }) {
                       </b>{" "}
                       · {row.exception.reason}
                     </p>
+                    {row.overdue && (
+                      <p className="desk-warning">
+                        Needs escalation to {row.exception.escalation}. Open this version and assign the
+                        follow-up under Exception owner and follow-up.
+                      </p>
+                    )}
                     <p>
                       {row.exception.action} · Due day {row.exception.due_day} · Escalate to{" "}
                       {row.exception.escalation}
@@ -216,7 +258,7 @@ function Library({ usage }: { usage: Usage | null }) {
             Previous
           </button>
         )}
-        {rows?.length === 25 && (
+        {(results.data?.exceptions ?? results.data?.scenarios)?.length === 25 && (
           <button className="btn" onClick={() => skip((n) => n + 25)}>
             Next
           </button>
@@ -524,8 +566,8 @@ function Model({
       )}
       {saved?.recheck_portfolio && (
         <p className="desk-warning">
-          This older result missed a reservation or posting conflict. Run the saved inputs again before using
-          the figures or requesting reviews.
+          This older result used an outdated portfolio or inventory check. Run the saved inputs again before
+          using the figures or requesting reviews.
         </p>
       )}
       {saved?.stale && !saved.recheck_portfolio && !saved.reprice && !saved.held_sources?.length && (

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { OrderReconciliation, InvestmentCases, Replenishment } from "./plan-portfolio";
+import { Disruption } from "./plan-disruption";
 import { Finance, ReviewTrail } from "./plan-finance";
 import { Capacity } from "./plan-resources";
 import { Badge, Field } from "./components";
@@ -20,7 +21,6 @@ import {
   shiftCalendar,
   type CalendarResult,
   type Metric,
-  type PlanReport,
   type Simulation,
 } from "./simulation";
 
@@ -502,90 +502,6 @@ function Schedule({
   );
 }
 
-function Risk({ report }: { report: PlanReport }) {
-  const [dimension, pick] = useState("parent");
-  const [basis, choose] = useState("spend");
-  const data = report.portfolio;
-  const exposure = data.exposure ?? {};
-  const shares = exposure[dimension]?.[basis];
-  return (
-    <>
-      <h3>Common suppliers and dependencies</h3>
-      <div className="desk-grid">
-        <Field label="Group by">
-          <select value={dimension} onChange={(e) => pick(e.target.value)}>
-            {Object.keys(exposure).map((k) => (
-              <option key={k} value={k}>
-                {k === "parent" ? "Legal parent" : titleCase(k)}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Measure">
-          <select value={basis} onChange={(e) => choose(e.target.value)}>
-            {["spend", "demand", "capacity"].map((k) => (
-              <option key={k} value={k}>
-                {titleCase(k)}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
-      {shares ? (
-        <>
-          <Facts
-            values={{
-              denominator: shares.denominator,
-              unknown_rows: shares.unknown_rows,
-              largest_share: shares.top == null ? null : (shares.top * 100).toFixed(2) + "%",
-              concentration: shares.hhi,
-            }}
-          />
-          <p>
-            Concentration adds the squared shares of the known {basis}. One means one source accounts for the
-            full denominator.
-          </p>
-          <ol className="desk-list">
-            {Object.entries(shares.shares).map(([label, value]) => (
-              <li key={label} className="desk-spread">
-                <b>{label}</b>
-                <span>{(100 * value).toFixed(2)}%</span>
-              </li>
-            ))}
-          </ol>
-        </>
-      ) : (
-        <p>No comparable rows.</p>
-      )}
-      <Facts
-        values={{
-          uncovered_units: data.uncovered,
-          unknown_demand: data.unknown_demand,
-          eligible_suppliers: data.eligible_suppliers,
-          assigned_units: data.allocation,
-          excluded_capacity: data.supplier_holds,
-          recovery_days: data.recovery_days,
-        }}
-      />
-      <h3>Standard part candidates</h3>
-      <Facts
-        values={{
-          matching_parts: data.family_members,
-          outside_family: data.unmatched_members,
-          discovered_groups: data.discovered_families,
-          differences: data.differences,
-          missing_fields: data.missing_fields,
-          affected_occurrences: data.affected_occurrences,
-          modeled_net: data.finance?.cash_currency
-            ? moneyOutput(data.net_cents, data.finance.cash_currency)
-            : "—",
-        }}
-      />
-      <p>Geometry is a search aid. Only the design owner can release a substitution.</p>
-    </>
-  );
-}
-
 function Ledger({ plan, edit }: { plan: Simulation; edit?: EditField }) {
   const r = plan.report.portfolio;
   const amount = (value?: number | null) => (r.currency ? moneyOutput(value, r.currency) : "—");
@@ -639,7 +555,7 @@ function Ledger({ plan, edit }: { plan: Simulation; edit?: EditField }) {
             <b>{a.id}</b> · {a.orders.length ? a.orders.join(", ") : "No incremental orders"}
           </p>
         ))}
-      <Risk report={plan.report} />
+      <Disruption plan={plan} edit={edit} />
     </>
   );
 }
@@ -733,6 +649,17 @@ export function PlanReportView({
             Portfolio figures use separate example orders. A change to one part or tool does not update those
             orders.
           </p>
+          <nav className="desk-actions" aria-label="Finance sections">
+            <a className="btn sm" href="#plan-postings">
+              Order totals
+            </a>
+            <a className="btn sm" href="#plan-dependencies">
+              Supply risk
+            </a>
+            <a className="btn sm" href="#plan-family">
+              Assembly impact
+            </a>
+          </nav>
           <Ledger plan={plan} edit={edit} />
         </>
       )}
