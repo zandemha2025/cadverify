@@ -2,6 +2,26 @@
 
 The signed-in planning API calculates synthetic scenarios. A reviewer can inspect the same revision later. Linking a usage supplies its revision and accessible source references. The scenario still carries the synthetic label. No route qualifies a supplier or process, releases a part, changes a stock level, sends an order or books a saving.
 
+## Try both examples without a supplier quote
+
+Open **Decisions → Planning** in a test organization. These two examples use invented numbers. Leave the controlled reference blank. In either example, **How the example works** explains the assumptions. Each button under **Try one change** recalculates the result and keeps your other inputs. After typing a value, choose **Run scenario** or reset the edits before trying another change. The shared schedule and finance tabs use separate practice orders.
+
+### Can the store cover demand?
+
+1. Choose **Try spare parts**. On day 10 the store is one piece short. **Move the receipt to day 9** removes that gap.
+2. Choose **Match total minutes**. The mill needs 360 minutes, the operator 320 and inspection 40. All three windows start at minute zero. Inspection closes at minute 40, before the second job can start. **Keep stations open through minute 360** lets both jobs finish.
+3. Choose **Try $7.25 per piece**. From the $100 budget, subtract $12 for qualification and $3 for freight. That leaves $85 for ten pieces, or $8.50 each. The assumed price puts the lot $12.50 below budget. The site and inspection holds still apply. **Clear the assumed price** removes the comparison and keeps the limit.
+4. Under **Job durations**, change the second job’s mill time to 210 minutes. Run again. The suggested common window now extends to minute 390.
+
+### Can the shop refurbish the fixture in time and on budget?
+
+1. Choose **Try footwear tooling**. In **Tool life and alternatives**, change additional freight for refurbishment from $0 to $10. Run again. The fee limit falls from $79.20 to $69.20. Replacement still allows $79.20. Clear the freight amount and run again. With that charge unknown, the refurbishment total and suggested fee disappear.
+2. Choose **Reset assumptions**, then **Discard changes**. At 90% yield, 60 small and 120 medium pairs need 67 and 134 starts respectively. **Test a 642-minute shift** allows 552 minutes for refurbishment after 90 minutes of earlier commitments. Cost still exceeds the target by $10.80.
+3. Choose **Try the $79.20 fee limit**. The total reaches the $270 target. The option passes to internal review. A shift calculation cannot promise a shipment date.
+4. Choose **Test 80% paired yield**. The same 180 pairs now need 225 starts. The shift falls short by 48 minutes and the fee limit drops to $60. **Clear the refurbish fee** to leave total cost unknown.
+
+If an older saved comparison applied one fee limit across options with separate charges, you can still inspect it. Run the calculation again and save a new version before seeking review or downloading a decision packet.
+
 ## Inspect and edit a request
 
 Use a development or test organization. With a signed-in session, `GET /api/v1/planning/examples` lists the cases. Fetch `GET /api/v1/planning/examples/{id}` and send that JSON object unchanged to `POST /api/v1/planning/preview`. Change one field, preview again and inspect `report.sector`, `report.portfolio`, `report.blockers` and the input and result hashes. Preview creates no scenario rows. Add a title and unique command ID before posting the same body to `/api/v1/planning/scenarios` to save a revision. Protected usage linkage requires both `usage_id` and `usage_version`.
@@ -110,6 +130,8 @@ At revision `0675cb3b`, the 100 postings covered 26,895 accepted units after 10 
 
 For the comparison with `6bfc590f`, the earlier sample inputs were frozen in both runs. Five paired launches of 21 warm measurements gave 1.110 ms before and 1.058 ms after for the original 100-job case. The per-order check is a new workload. Its initial local median was 1.299 ms. One repeat reached 1.569 ms, which triggered the 20% investigation. Five further launches of 21 runs with identical input and output hashes produced a pooled median of 1.276 ms and process high-water memory of 48,578,560 bytes. The slowdown did not persist across these launches. These timings cover in-process synthetic calculations only.
 
-The integrated run at `b63475fa` passed 245 backend tests and seven lab cases. The subsequent measurement screen passed seven form tests. Browser runs checked 130 planning assertions, 43 portfolio assertions, 61 transfer assertions, 13 visible-list timing assertions and [61 quality assertions](quality-evidence.md). Weakening four guards in an isolated copy caused seven failures across qualification, reversal validity, order tolerance and usage identity. Restoring the guards gave 34 passing portfolio cases. The [industry checks](industry-verification.md) describe the separate spares and fixture cases.
+The integrated run at `82458991` passed 250 backend tests, seven lab cases and seven form tests. Browser runs checked 31 guided-example assertions, 130 planning assertions, 43 portfolio assertions, 61 transfer assertions and 13 visible-list timing assertions. The [61 quality assertions](quality-evidence.md) ran separately. The [industry checks](industry-verification.md) describe the spares and fixture cases.
+
+Disabling four checks in an isolated copy of `82458991` caused four of five targeted tests to fail. They caught the missing inspection warning, freight omitted from the fee limit, earlier commitments omitted from shift length and reuse of an outdated limit. An earlier exercise weakened four guards across qualification, reversal validity, order tolerance and usage identity. Seven tests failed. Restoring those guards gave 34 passing portfolio cases.
 
 In an isolated copy of `b63475fa`, weakening eight checks caused 13 failures among 20 targeted tests. These covered historical version selection, incomplete certificate evidence, independent quality roles, altered journal entries, changed calculations, review expiry on retry, review after rejection and the review fingerprint on downloads. The full unmodified suite passed.

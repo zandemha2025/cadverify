@@ -1,10 +1,12 @@
 # What the two industry exercises prove
 
-Start in **Decisions → Planning** with a disposable organization. Open **Reconcile inventory and four routes** or **Check paired demand and weekly capacity**. Change a single assumption, run again and compare the results. A preview creates no scenario. Saving writes an internal version. No step contacts a supplier, reserves real capacity, changes stock, authorizes a release or posts a saving.
+Start in **Decisions → Planning** with a disposable organization. [Try both examples without a supplier quote](planning-evidence.md#try-both-examples-without-a-supplier-quote). For a larger case, open **Reconcile inventory and four routes** or **Check paired demand and weekly capacity**. Change a single assumption, run again and compare the results. A preview creates no scenario. Saving writes an internal version. No step contacts a supplier, reserves real capacity, changes stock, authorizes a release or posts a saving.
 
 These exercises use fictional inputs. The [spare-parts proposal](aramco.md) and [fixture proposal](nike.md) do not establish a customer relationship. A matching measurement or reported qualification can support a simulated comparison. The customer still has to confirm scope, supplier access, supporting records, location and authority.
 
 ## Reproduce the checks
+
+The [interactive examples](../../frontend/src/components/v4/decisions/plan-guide.tsx) send edits to the same preview endpoint as manual input. The [starter tests](../../backend/tests/test_planning_starters.py) check shift length, inspection windows, yield, extra charges and absent prices. The [browser driver](../../scripts/enterprise/planning-guide-browser.mjs) also delays a real preview and checks that its response cannot overwrite a later edit.
 
 Follow the [planning setup](planning-evidence.md#inspect-and-edit-a-request). The [calculation tests](../../backend/tests/test_planning_engine.py), [acceptance cases](../../backend/tests/test_planning_acceptance.py), [sector tests](../../backend/tests/test_planning_industry.py), [decision tests](../../backend/tests/test_planning_decisions.py), [signed scenario tests](../../backend/tests/test_planning_api_pg.py) and [synchronized source test](../../backend/tests/test_planning_exchange_pg.py) run in the disposable database suite.
 
@@ -16,7 +18,7 @@ node --test frontend/src/components/v4/decisions/simulation.test.ts
 For the browser runs, use the [local signed-in setup](../../.cursor/skills/verify-scalecad/SKILL.md#signed-in-browser) and a V4 production build on loopback. Set `APP_URL`, `API_URL`, `DATABASE_URL` and the absolute path to `PYTHON`. Each driver creates fresh synthetic accounts. Read its `results.json`, screenshots and any failure before interpreting the result.
 
 ```sh
-for driver in planning-browser planning-portfolio-browser planning-transfer-browser planning-timing
+for driver in planning-guide-browser planning-browser planning-portfolio-browser planning-transfer-browser planning-timing
 do
   out=$(mktemp -d)
   echo "$driver → $out"
@@ -80,4 +82,4 @@ The following engine medians compare the same hashed fixtures on one host, with 
 | 100 affected uses, calculation only | 0.400 ms | 0.402 ms | 2,000 ms |
 | 100 unsupported process assessments | 14.288 ms | 14.264 ms | 1,000 ms |
 
-The 1,000-row measurement covers validated synthetic calculations in memory. It excludes network and staging time. A separate Chromium run on the updated screen measured 106, 99, 98, 98 and 99 ms from opening the family through changing the revision and checking the visible list, after one warm-up. The median was 99 ms against the two-second local target. Neither measurement predicts production latency.
+The 1,000-row measurement covers validated synthetic calculations in memory. It excludes network and staging time. A separate Chromium run at `82458991` measured 98, 93, 96, 96 and 96 ms from opening the family through changing the revision and checking the visible list, after one warm-up. The median was 96 ms against the two-second local target. Neither measurement predicts production latency.
