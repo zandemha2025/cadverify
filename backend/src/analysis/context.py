@@ -659,11 +659,11 @@ class GeometryContext:
         walls, judged by the draft check (the same 80–100° band).
 
         Rays are vertical, so they are cheap with the Embree backend. Without
-        it (pure-Python rays, ~0.4 ms each) a mesh with more than
-        ``RAYCAST_SAMPLE_THRESHOLD`` faces to cast in one direction is not
-        guessed from a sample, because a face's answer does not carry to its
-        neighbours (a hole's floor sits next to an open top). ``None`` then, and
-        when a ray batch fails, so callers never read "unknown" as a release.
+        it, first resolve dense outer planes analytically. A ray starting
+        on the highest plane and pointing up cannot meet any triangle. The
+        same holds going down from the lowest plane. If more than
+        ``RAYCAST_SAMPLE_THRESHOLD`` rays still need tracing in one direction,
+        return ``None``, as on a failed batch. Never guess from nearby faces.
         """
         count = len(self.normals)
         blocked = np.zeros(count, dtype=bool)
@@ -678,8 +678,17 @@ class GeometryContext:
             if len(faces) == 0:
                 continue
             if not fast and len(faces) > _raycast_sample_threshold():
-                logger.info("Z-release check skipped: %d rays without Embree", len(faces))
-                return None
+                # All three vertices must lie exactly on the outermost plane.
+                # A tolerance or an offset centroid could conceal a shallow recess.
+                height = mesh.vertices[:, 2]
+                outer = height == (height.max() if pull > 0 else height.min())
+                on_plane = outer[mesh.faces].all(axis=1)
+                faces = faces[~on_plane[faces]]
+                if not len(faces):
+                    continue
+                if len(faces) > _raycast_sample_threshold():
+                    logger.info("Z-release check skipped: %d rays without Embree", len(faces))
+                    return None
             hits = np.zeros(len(faces), dtype=bool)
             batch = 65536 if fast else _wall_thickness_ray_batch()
             for start in range(0, len(faces), batch):
