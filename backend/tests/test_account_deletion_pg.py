@@ -418,7 +418,9 @@ async def test_a_webhook_during_the_cancel_doesnt_block_the_delete(stores, monke
     me = w.users["me"]
 
     async def cancel_with_webhook(sub_id: str, key: str) -> None:
-        conn = await asyncpg.connect(os.environ["DATABASE_URL"])
+        # The isolated proof suite uses SQLAlchemy's driver-qualified socket URL.
+        dsn = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://", 1)
+        conn = await asyncpg.connect(dsn)
         try:
             async with conn.transaction():
                 await asyncio.wait_for(
