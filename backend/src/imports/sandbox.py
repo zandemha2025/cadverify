@@ -142,6 +142,31 @@ async def detail(session, ctx, bid, cid):
     return _detail(row)
 
 
+async def panel(session, ctx, data):
+    """Show pending simulation work only for a current, supported and authorized snapshot."""
+    if data["source"] != "sap" or not data["active"] or not data["fresh"]:
+        return None
+    try:
+        _key()
+    except HTTPException:
+        return None
+    batch, _ = await load_batch(session, ctx, data["id"])
+    if batch.settings["references"]:
+        return None
+    rows = await session.scalars(
+        select(SandboxChange)
+        .filter_by(org_id=ctx.org_id, batch_id=batch.id)
+        .order_by(SandboxChange.updated_at.desc(), SandboxChange.id)
+    )
+    proposals = [
+        {"id": row.id, "status": row.status, "ticket": row.statement["ticket"]}
+        for row in rows
+        if row.statement.get("snapshot_hash") == data["snapshot_hash"]
+        and hmac.compare_digest(_sign(ctx.org_id, row.statement), row.signature)
+    ]
+    return {"external_writes": 0, "proposals": proposals}
+
+
 async def review(session, ctx, bid, cid, body):
     batch, row = await _load(session, ctx, bid, cid, body.signature)
     if row.actor == ctx.user_id:

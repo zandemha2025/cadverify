@@ -78,7 +78,8 @@ async def detail(
     session: Session,
     ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.admin))],
 ):
-    return await service.detail(session, ctx, batch_id)
+    result = await service.detail(session, ctx, batch_id)
+    return {**result, "simulation": await sandbox.panel(session, ctx, result)}
 
 
 @router.get("/{batch_id}/rows")

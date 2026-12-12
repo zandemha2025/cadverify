@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import os
+from datetime import timedelta
 from typing import get_args
 
 import pytest
@@ -116,6 +117,10 @@ async def test_six_local_sources_produce_distinct_reconciliations(exchange):
         else:
             assert report["parent_first"] == ["parent", "insert"]
     assert len((await owner.get(BASE)).json()["imports"]) == 6
+    page1 = (await owner.get(BASE, params={"limit": 3})).json()
+    page2 = (await owner.get(BASE, params={"offset": 3, "limit": 3})).json()
+    assert page1["more"] and not page2["more"]
+    assert len({row["id"] for row in page1["imports"] + page2["imports"]}) == 6
 
 
 async def test_retry_race_missing_rows_and_rollback_preserve_old_cursors(exchange, plant):
@@ -127,6 +132,7 @@ async def test_retry_race_missing_rows_and_rollback_preserve_old_cursors(exchang
     assert a["id"] == b["id"] and await inspect(org) == ([1, 5, 0, 0], None)
     first, again = await asyncio.gather(publish(owner, a), publish(owner, a))
     assert sorted([first["applied"], again["applied"]]) == [0, 5]
+    assert not (await owner.get(path(first))).json()["can_restore"]
     _, current = await inspect(org)
     for edited in [rows[:-1], [{**rows[0], "description": "new bytes"}, *rows[1:]], rows[1:]]:
         bad = await stage(owner, {**data, "content": json.dumps(edited)})
@@ -138,6 +144,7 @@ async def test_retry_race_missing_rows_and_rollback_preserve_old_cursors(exchang
     assert next_batch["counts"]["accepted"] == 1
     shadow = await stage(owner, {**data, "cursor": "parallel", "content": json.dumps(rows)})
     published = await publish(owner, next_batch)
+    assert (await owner.get(path(published))).json()["can_restore"]
     assert published["applied"] == 1 and published["snapshot_hash"] != first["snapshot_hash"]
     assert (await owner.post(path(shadow) + "/publish", json={"digest": shadow["digest"]})).status_code == 409
     assert (await inspect(org))[0][2:] == [6, 10]
@@ -148,6 +155,58 @@ async def test_retry_race_missing_rows_and_rollback_preserve_old_cursors(exchang
     )
     assert restored["status"] == "restored" and (await inspect(org))[1] == current
     assert (await inspect(org))[0][2:] == [6, 10]
+
+
+async def test_preview_expires_before_publication(exchange, monkeypatch):
+    from src.imports import service
+
+    owner = exchange["owner"]
+    data = sample("sap")
+    ready = await stage(owner, data)
+    assert ready["publishable"] and ready["fresh"]
+    later = service.now() + timedelta(days=8)
+    monkeypatch.setattr(service, "now", lambda: later)
+    held = (await owner.get(path(ready))).json()
+    assert not held["fresh"] and not held["publishable"]
+    assert held["settings"]["freshness_hours"] == 168 and "content" not in held["settings"]
+    assert (await owner.post(path(ready) + "/publish", json={"digest": ready["digest"]})).status_code == 409
+
+
+async def test_expiry_during_publication_rolls_back_every_row(exchange, plant, monkeypatch):
+    from src.imports import service
+
+    owner = exchange["owner"]
+    ready = await stage(owner, sample("sap"))
+    before = await inspect(plant[0]["org"])
+    point = service._point
+    later = service.now() + timedelta(days=8)
+
+    def slow_change(latest, batch):
+        point(latest, batch)
+        monkeypatch.setattr(service, "now", lambda: later)
+
+    monkeypatch.setattr(service, "_point", slow_change)
+    result = await owner.post(path(ready) + "/publish", json={"digest": ready["digest"]})
+    assert result.status_code == 409
+    assert before == await inspect(plant[0]["org"])
+
+
+async def test_cannot_restore_stale_parent(exchange, plant, monkeypatch):
+    from src.imports import service
+
+    owner = exchange["owner"]
+    body = sample("sap")
+    first = await stage(owner, body)
+    await publish(owner, first)
+    second = await stage(owner, {**body, "cursor": "refresh", "freshness_hours": 500})
+    await publish(owner, second)
+    before = await inspect(plant[0]["org"])
+    later = service.now() + timedelta(days=8)
+    monkeypatch.setattr(service, "now", lambda: later)
+    updated = (await owner.get(path(second))).json()
+    assert updated["active"] and updated["fresh"] and not updated["can_restore"]
+    result = await owner.post(path(second) + "/restore", json={"digest": second["digest"], "reason": "rollback"})
+    assert result.status_code == 409 and before == await inspect(plant[0]["org"])
 
 
 async def test_access_invalid_scope_and_usage_revoke(exchange, plant):
@@ -167,7 +226,7 @@ async def test_access_invalid_scope_and_usage_revoke(exchange, plant):
     data["content"] = json.dumps(rows)
     preview = await stage(owner, data)
     assert (await exchange["other"].get(path(preview))).status_code == 404
-    assert (await exchange["other"].get(BASE)).json() == {"imports": []}
+    assert (await exchange["other"].get(BASE)).json() == {"imports": [], "more": False}
     assert (await exchange["other"].post(BASE + "/preview", json=data)).status_code == 404
     assert (
         await clients["owner"].patch(API + "/" + usage["id"], json=cmd(requirements={"annual_volume": 450}))
@@ -181,7 +240,7 @@ async def test_access_invalid_scope_and_usage_revoke(exchange, plant):
         )
         await db.commit()
     assert (await owner.get(path(preview) + "/rows")).status_code == 404
-    assert (await owner.get(BASE)).json() == {"imports": []}
+    assert (await owner.get(BASE)).json() == {"imports": [], "more": False}
 
 
 async def test_mid_publish_exception_rolls_back_entire_batch(exchange, plant, monkeypatch):
@@ -219,6 +278,7 @@ async def test_signed_proposal_timeout_reconciliation_and_permission_loss(exchan
         "command_id": "try-1",
     }
     assert (await owner.post(url, json=payload)).status_code == 403
+    assert (await owner.get(path(batch))).json()["simulation"] is None
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("ENABLE_LOCAL_IMPORT_SANDBOX", "1")
     monkeypatch.setenv("LOCAL_IMPORT_SIGNING_KEY", os.urandom(32).hex())
@@ -239,6 +299,9 @@ async def test_signed_proposal_timeout_reconciliation_and_permission_loss(exchan
             await db.commit()
 
     await role("admin")
+    panel = (await reviewer.get(path(batch))).json()["simulation"]
+    assert panel["external_writes"] == 0
+    assert panel["proposals"] == [{"id": proposal["id"], "status": "proposed", "ticket": "DEMO-001"}]
     assert (await reviewer.get(endpoint)).json()["statement"] == proposal["statement"]
     approved = await post(reviewer, endpoint + "/review", review, 200)
     execute = {"signature": approved["signature"], "authorize_local_simulation": True, "simulate_timeout": True}

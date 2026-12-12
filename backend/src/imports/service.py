@@ -5,7 +5,8 @@ import hashlib
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import and_, insert, select, text
+from sqlalchemy import Text, and_, cast, insert, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from starlette.concurrency import run_in_threadpool
 from ulid import ULID
 
@@ -105,10 +106,11 @@ def freshness(batch):
 def describe(batch, latest, current=True, *, short=False):
     active = bool(latest and latest.batch_id == batch.id)
     report = batch.report
+    fresh = freshness(batch) and current
     gate = (
         batch.status == "ready"
         and report["publishable"]
-        and current
+        and fresh
         and batch.parent_id == (latest.batch_id if latest else None)
     )
     return {
@@ -126,7 +128,7 @@ def describe(batch, latest, current=True, *, short=False):
         "snapshot_hash": batch.snapshot_hash,
         "last_complete": latest.as_of if latest else None,
         "active": active,
-        "fresh": freshness(batch) and current,
+        "fresh": fresh,
         "publishable": gate,
         "external_writes": 0,
         "counts": report["counts"],
@@ -366,6 +368,8 @@ async def publish(session, ctx, bid, signature):
     _point(latest, batch)
     await session.flush()
     await audit(session, ctx, batch, "published", snapshot_hash=batch.snapshot_hash, applied=len(accepted))
+    if not freshness(batch):
+        raise HTTPException(409, "This snapshot expired during publication. Export a current file.")
     return {**describe(batch, latest), "applied": len(accepted), "unchanged": len(rows) - len(accepted)}
 
 
@@ -375,6 +379,16 @@ def _point(latest, batch):
     latest.as_of = batch.as_of
     latest.snapshot_hash = batch.snapshot_hash
     latest.updated_at = now()
+
+
+def _can_restore(batch, parent):
+    if not parent or not freshness(parent):
+        return False
+    if batch.source == "quality" and set(batch.report["summary"]["held_lots"]) - set(
+        parent.report["summary"]["held_lots"]
+    ):
+        return False
+    return True
 
 
 async def restore(session, ctx, bid, body):
@@ -387,20 +401,46 @@ async def restore(session, ctx, bid, body):
     if latest.batch_id != bid:
         raise HTTPException(409, "Only the active snapshot can be rolled back")
     parent = await session.get(ImportBatch, (ctx.org_id, batch.parent_id))
+    if not parent or not freshness(parent):
+        raise HTTPException(409, "The previous snapshot is missing or out of date.")
     await _access(session, ctx, parent.settings["references"], write=True)
-    if batch.source == "quality" and set(batch.report["summary"]["held_lots"]) - set(
-        parent.report["summary"]["held_lots"]
-    ):
-        raise HTTPException(409, "Rollback cannot remove a quality hold")
     _point(latest, parent)
     batch.status = "restored"
     await audit(session, ctx, batch, "restored", reason=body.reason, parent=parent.id)
+    if not _can_restore(batch, parent):
+        raise HTTPException(409, "Rollback cannot remove a quality hold or restore stale data")
     return describe(batch, latest)
 
 
 async def detail(session, ctx, bid):
     batch, current = await load_batch(session, ctx, bid)
-    return describe(batch, await head(session, ctx.org_id, batch.source), current)
+    data = describe(batch, await head(session, ctx.org_id, batch.source), current)
+    # The row view is permission-checked separately. Do not include raw source bytes here.
+    settings = {
+        key: batch.settings[key]
+        for key in (
+            "expected_rows", "allowed_sites", "mapping", "mapping_version",
+            "currency_totals", "quantity_totals", "freshness_hours", "catalog_revision", "format",
+        )
+    }
+    can_restore = data["active"] and batch.parent_id is not None
+    if can_restore:
+        parent = await session.get(ImportBatch, (ctx.org_id, batch.parent_id))
+        can_restore = _can_restore(batch, parent)
+        if can_restore:
+            try:
+                can_restore = await _access(session, ctx, parent.settings["references"])
+            except HTTPException as exc:
+                if exc.status_code not in {403, 404, 409}:
+                    raise
+                can_restore = False
+    return {
+        **data,
+        "actor": batch.actor_id,
+        "can_restore": can_restore,
+        "settings": settings,
+        "independent_quality_review": batch.settings["quality_closure"],
+    }
 
 
 async def rows(session, ctx, bid, offset, limit, status):
@@ -430,16 +470,23 @@ async def batches(session, ctx, offset, limit):
     await member(session, ctx)
     grants = await permitted(session, ctx)
     latest = {s.source: s for s in await session.scalars(select(SourceHead).filter_by(org_id=ctx.org_id))}
+    # Subtract authorized IDs before paginating. A page of hidden rows would
+    # otherwise hide older permitted snapshots and disclose another program's volume.
+    ungranted = ImportBatch.settings["references"].op("-")(cast(list(grants), ARRAY(Text)))
     query = (
-        select(ImportBatch).filter_by(org_id=ctx.org_id).order_by(ImportBatch.created_at.desc(), ImportBatch.id)
+        select(ImportBatch)
+        .filter_by(org_id=ctx.org_id)
+        .where(ungranted == {})
+        .order_by(ImportBatch.created_at.desc(), ImportBatch.id)
     )
     visible = []
-    for batch in await session.scalars(query.offset(offset).limit(limit)):
+    result = (await session.scalars(query.offset(offset).limit(limit + 1))).all()
+    for batch in result[:limit]:
         refs = batch.settings["references"]
         if set(refs) <= grants.keys():
             current = await _access(session, ctx, refs)
             visible.append(describe(batch, latest.get(batch.source), current, short=True))
-    return {"imports": visible}
+    return {"imports": visible, "more": len(result) > limit}
 
 
 async def planning_sources(session, org_id, usage_id, version):
