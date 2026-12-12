@@ -1,0 +1,222 @@
+"""Named delivery and evidence, with real PostgreSQL, signed sessions and synthetic prices."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import io
+import os
+import zipfile
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete
+
+from src.auth.dashboard_session import COOKIE_NAME, sign
+from src.auth.rbac import OrgAuthContext
+from src.db.engine import get_session_factory
+from src.db.models import Membership, User
+from src.services import usage_reviews, usage_service
+from src.services.usage_access import SEATS, now
+from tests.test_rfq_supplier_copy_pg import RESULT, SINGLE, _cleanup, _seed
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(
+    not os.environ.get("DATABASE_URL", "").startswith("postgresql"), reason="Requires migrated PostgreSQL")]
+
+
+def command(**values):
+    return {"command_id": uuid4().hex, "reason": "Synthetic workflow", "expected_version": 1, **values}
+
+
+def ctx(w, name):
+    return OrgAuthContext(user_id=w[name], role="analyst", api_key_id=0, key_prefix="session",
+                          org_id=w["org"], org_role="admin" if name == "buyer" else "member", is_superadmin=False)
+
+
+def client(w, name):
+    cookies = {COOKIE_NAME: sign(w[name])} if name else {}
+    return AsyncClient(transport=ASGITransport(app=w["app"]), base_url="http://t", cookies=cookies)
+
+
+async def review(s, w, seat, action):
+    return await usage_reviews.review(s, ctx(w, seat), w["usage_id"], w["decision_id"],
+                                      command(seat=seat, action=action, snapshot_hash=w["snapshot_hash"]))
+
+
+@pytest_asyncio.fixture
+async def plant(tmp_path, monkeypatch):
+    from src.api.supplier_evidence import router
+
+    monkeypatch.setenv("SOURCE_ARTIFACT_BLOB_DIR", str(tmp_path / "kept"))
+    monkeypatch.delenv("OBJECT_STORE_LOCAL_ROOT", raising=False)
+    monkeypatch.delenv("OBJECT_STORE_BACKEND", raising=False)
+    for key in ("DASHBOARD_SESSION_SECRET", "API_KEY_PEPPER"):
+        monkeypatch.setenv(key, base64.b64encode(os.urandom(32)).decode())
+    w = await _seed()
+    w["app"] = FastAPI()
+    w["app"].include_router(router)
+    names = [*SEATS, "buyer2", "alfa", "bravo"]
+    w["buyer"] = w["user"]
+    w["cad"] = hashlib.sha256(SINGLE).hexdigest()
+    try:
+        async def synthetic_price(*args):
+            return RESULT
+
+        monkeypatch.setattr(usage_reviews, "_price", synthetic_price)
+        async with get_session_factory()() as s:
+            for name in names:
+                email = f"{name}-{w['tag']}@example.com"
+                user = User(email=email, email_lower=email, full_name=name.title(), auth_provider="password")
+                s.add(user)
+                await s.flush()
+                w[name] = user.id
+                if name in SEATS or name == "buyer2":
+                    user.current_org_id = w["org"]
+                    s.add(Membership(user_id=user.id, org_id=w["org"], org_role="member"))
+            await s.flush()
+            buyer = ctx(w, "buyer")
+            w["usage_id"] = await usage_service.create_usage(s, buyer, command(
+                mesh_hash=w["cad"], site="Site-01", duty="fixture", variant="small", program="pilot", occurrence="1",
+                design=dict(source="fixture", part_number="ASSEMBLY-1", revision="B", iteration="1", units="mm",
+                            configuration="default", representation="stl", lifecycle="released", evidence="fixture"),
+                requirements=dict(process="cnc_3axis", quantity=250, material="aluminum", tolerance_class="standard")))
+            for name, actions in [("buyer", ["release"]), *[(seat, ["read", seat]) for seat in SEATS]]:
+                for action in actions:
+                    await usage_service.grant_action(s, buyer, w["usage_id"], command(
+                        action=action, user_id=w[name], expires_at=(now() + timedelta(days=20)).isoformat()))
+            decision = await usage_reviews.make_decision(s, buyer, w["usage_id"], command(rerun=True))
+            w.update(decision_id=decision["id"], snapshot_hash=decision["snapshot_hash"])
+            for seat in SEATS:
+                decision = await review(s, w, seat, "approve")
+            assert decision["release_ready"], decision
+            await s.commit()
+        yield w
+    finally:
+        await _cleanup(w)
+        async with get_session_factory()() as s:
+            await s.execute(delete(User).where(User.id.in_([w[n] for n in names if n in w])))
+            await s.commit()
+
+
+def success(response):
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def invite(w, name, *, rights=None):
+    async with client(w, "buyer") as buyer, client(w, name) as supplier:
+        identity = success(await supplier.get("/identity"))
+        contact = dict(email=f"{name}-{w['tag']}@example.com", facility_id="Shop-01", supplier_group=name,
+                       verification_ref="fixture-check", proof=identity["proof"], contact_label="Quote desk",
+                       expires_at=(now() + timedelta(days=30)).isoformat())
+        assert (await buyer.post("/contacts", json={**contact, "proof": "0" * 64})).status_code == 422
+        w[name + "_contact"] = success(await buyer.post("/contacts", json=contact))["id"]
+        spec = dict(usage_id=w["usage_id"], usage_version=1, decision_id=w["decision_id"],
+                    snapshot_hash=w["snapshot_hash"], recipient_id=w[name], facility_id="Shop-01",
+                    supplier_group=name, expires_at=(now() + timedelta(days=5)).isoformat(),
+                    permissions=rights or ["preview", "zip", "reply"])
+        w[name + "_spec"] = spec
+        invitation = success(await buyer.post("/invitations", json=spec))
+        assert success(await buyer.post("/invitations", json=spec)) == invitation
+        return invitation["id"]
+
+
+OFFER = dict(line=1, amount="12.75", lead_days=10, currency="USD", idempotency_key="round1")
+
+
+async def test_named_access_and_independent_revisions(plant):
+    w = plant
+    a, b = await invite(w, "alfa"), await invite(w, "bravo")
+    path = f"/inbox/{a}"
+    async with client(w, "alfa") as one, client(w, "bravo") as two, client(w, "buyer") as buyer:
+        assert [x["id"] for x in success(await one.get("/inbox"))["invitations"]] == [a]
+        assert len(success(await buyer.get("/contacts"))["contacts"]) == 2
+        for url in (path, path + "/download.zip", path + "/cad/1"):
+            assert (await two.get(url)).status_code == 404
+        assert (await two.post(path + "/offers", json=OFFER)).status_code == 404
+        assert (await one.get(path + "/cad/1")).status_code == 404
+        assert "estimate" not in success(await one.get(path))["parts"][0]
+        raw = await one.get(path + "/download.zip")
+        assert raw.status_code == 200 and "no-store" in raw.headers["cache-control"]
+        with zipfile.ZipFile(io.BytesIO(raw.content)) as z:
+            assert set(z.namelist()) == {"request.json", "request.pdf"}
+            assert z.read("request.pdf").startswith(b"%PDF")
+            data = z.read("request.json")
+            assert b"Shop-01" in data and b"Alfa" in data
+            for field in (b"estimate", b"193.18", b"unit_cost_usd", b"actor", b"approvals", b"snapshot"):
+                assert field not in data
+        for amount in ("0", None, "NaN", -42):
+            assert (await one.post(path + "/offers", json={**OFFER, "amount": amount})).status_code == 422
+        x, y, z = [success(r) for r in await asyncio.gather(
+            one.post(path + "/offers", json=OFFER), one.post(path + "/offers", json=OFFER),
+            two.post(f"/inbox/{b}/offers", json=OFFER))]
+        assert x == y and x["id"] != z["id"] and z["amount"] == x["amount"]
+        assert (await one.post(path + "/offers", json={**OFFER, "amount": "1"})).status_code == 409
+        question = dict(action="question", message="When?", idempotency_key="Q")
+        success(await one.post(path + "/actions", json=question))
+        success(await buyer.post(f"/invitations/{a}/actions", json={**question, "action": "dispute"}))
+        assert success(await one.get(path))["invitation"]["status"] == "disputed"
+        fix = {**OFFER, "amount": "10", "previous_id": x["id"], "idempotency_key": "correction"}
+        assert success(await one.post(path + "/offers", json=fix))["version"] == 2
+        assert [e["amount"] for e in success(await buyer.get(f"/invitations/{a}"))["offers"]] == ["12.75", "10"]
+        assert success(await two.get(f"/inbox/{b}"))["offers"] == [z]
+        success(await buyer.delete(f"/invitations/{a}"))
+        assert (await one.post(path + "/offers", json=OFFER)).status_code == 404
+        assert (await one.get(path + "/download.zip")).status_code == 404
+        assert success(await buyer.get(f"/invitations/{a}/transfers"))["transfers"][0]["outcome"] == "denied"
+
+
+async def test_approval_withdrawal_and_explicit_renewal(plant):
+    w = plant
+    original = await invite(w, "alfa", rights=["preview", "cad", "price", "zip", "reply"])
+    path = f"/inbox/{original}"
+    async with client(w, "alfa") as supplier, client(w, "buyer") as buyer, client(w, "buyer2") as unassigned:
+        assert (await unassigned.get("/contacts")).status_code == 404
+        assert (await unassigned.get(f"/invitations/{original}")).status_code == 404
+        assert success(await supplier.get(path))["parts"][0]["estimate"]["unit_cost_usd"] == 193.18
+        assert (await supplier.get(path + "/cad/1")).content == SINGLE
+        zipped = await supplier.get(path + "/download.zip")
+        with zipfile.ZipFile(io.BytesIO(zipped.content)) as z:
+            assert z.read("part.stl") == SINGLE
+        async with get_session_factory()() as s:
+            await review(s, w, "quality", "withdraw")
+            await s.commit()
+        assert success(await supplier.get("/inbox"))["invitations"] == []
+        for endpoint in ("", "/cad/1", "/download.zip"):
+            assert (await supplier.get(path + endpoint)).status_code == 404
+        assert (await supplier.post(path + "/offers", json=OFFER)).status_code == 404
+        renewed = {**w["alfa_spec"], "previous_id": original, "permissions": ["preview"]}
+        assert (await buyer.post("/invitations", json=renewed)).status_code == 409
+        async with get_session_factory()() as s:
+            await review(s, w, "quality", "approve")
+            await s.commit()
+        assert (await supplier.get(path)).status_code == 404
+        new_id = success(await buyer.post("/invitations", json=renewed))["id"]
+        assert new_id != original
+        assert (await supplier.get(path)).status_code == 404
+        new_path = f"/inbox/{new_id}"
+        assert "estimate" not in success(await supplier.get(new_path))["parts"][0]
+        assert (await supplier.post(new_path + "/offers", json=OFFER)).status_code == 404
+        assert (await supplier.get(new_path + "/download.zip")).status_code == 404
+        assert (await supplier.get(new_path + "/cad/1")).status_code == 404
+        success(await buyer.delete("/contacts/" + w["alfa_contact"]))
+        assert (await supplier.get(new_path)).status_code == 404
+
+
+async def test_expiry_and_decline(plant, monkeypatch):
+    from src.services import supplier_inbox
+
+    w = plant
+    one, two = await invite(w, "alfa"), await invite(w, "bravo")
+    async with client(w, "alfa") as first, client(w, "bravo") as second, client(w, None) as anonymous:
+        assert (await anonymous.get(f"/inbox/{one}")).status_code == 401
+        success(await first.post(f"/inbox/{one}/actions", json=dict(
+            action="decline", message="At capacity", idempotency_key="declined")))
+        assert (await first.post(f"/inbox/{one}/offers", json=OFFER)).status_code == 404
+        monkeypatch.setattr(supplier_inbox, "now", lambda: now() + timedelta(days=31))
+        assert (await second.get(f"/inbox/{two}")).status_code == 404
+        assert (await second.post(f"/inbox/{two}/offers", json=OFFER)).status_code == 404

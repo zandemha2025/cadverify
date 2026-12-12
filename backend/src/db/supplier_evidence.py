@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from ulid import ULID
 
-from src.db.models import Base
+from src.db.engine import Base
 
 
 def scoped(column: str, table: str) -> ForeignKeyConstraint:
