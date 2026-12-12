@@ -100,7 +100,7 @@ def finance(case, schedule, capital):
 
 def stock_exposure(case, inventory):
     stock = case["stock"]
-    unit = stock.get("unit_value_cents")
+    unit = stock.get("unit_value_cents") if inventory["reconciled"] else None
     peak = max((row["gap"] for row in inventory["timeline"]), default=0)
     content = case.get("content") or {}
     total = content.get("total_cents")

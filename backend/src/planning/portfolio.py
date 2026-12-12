@@ -122,20 +122,29 @@ def _capital(cash, schedule_result, require_booking):
 
 def _concentration(rows, field, amount):
     grouped = Counter()
-    missing = 0
+    missing = unknown_amounts = unattributed = 0
+    # Without a subcontractor field there is no declared subcontracting scope.
+    declared = field != "subcontractor" or any(field in row for row in rows)
     for row in rows:
         value = row.get(amount)
-        if value is None or not row.get(field):
+        if value is None:
             missing += 1
+            unknown_amounts += 1
+        elif not row.get(field):
+            missing += 1
+            if declared:
+                unattributed += value
         else:
             grouped[row[field]] += value
-    total = sum(grouped.values())
+    total = sum(grouped.values()) + unattributed
     fractions = {k: v / total for k, v in sorted(grouped.items())} if total else {}
     return {
         "denominator": total,
         "unknown_rows": missing,
         "shares": fractions,
-        "top": max(fractions.values(), default=None),
+        **({"unattributed": unattributed} if unattributed else {}),
+        **({"unknown_amounts": unknown_amounts} if unknown_amounts else {}),
+        "top": max(fractions.values(), default=None) if not missing else None,
         "hhi": round(sum(f * f for f in fractions.values()), 8) if total and not missing else None,
     }
 
@@ -149,6 +158,9 @@ def _sourcing(case):
     suppliers, disputes = unique(case.get("suppliers", []))
     rows = list(suppliers.values())
     outage = case.get("outage_site")
+    if outage and not any(row["site"] == outage for row in rows):
+        raise ValueError("Choose a supplier site from this scenario or clear the outage.")
+    review_day = case.get("review_day", 0)
     lost = {k for s in rows if outage and s["site"] == outage for k in _dependencies(s)}
     demand = Counter()
     capacities = defaultdict(list)
@@ -156,7 +168,7 @@ def _sourcing(case):
     holds = {}
     for row in rows:
         op = row["operation"]
-        if row.get("demand") is None:
+        if row.get("demand") is None or row["id"] in disputes:
             missing += 1
         else:
             demand[op] += row["demand"]
@@ -169,8 +181,12 @@ def _sourcing(case):
             holds[key] = "shared outage"
         elif row.get("status") != "active" or row.get("expires") is None:
             holds[key] = "qualification missing"
-        elif row["expires"] < case.get("review_day", 0):
+        elif row["expires"] < review_day:
             holds[key] = "expired"
+        elif row.get("recovery_days") is None:
+            holds[key] = "recovery time unknown"
+        elif row["expires"] < review_day + row["recovery_days"]:
+            holds[key] = "expires before recovery"
         elif not row.get("capacity"):
             holds[key] = "no confirmed capacity"
         else:
@@ -216,7 +232,7 @@ def _sourcing(case):
                 "top": None,
                 "hhi": None,
             }
-            if m == "spend" and suppress
+            if disputes or (m == "spend" and suppress)
             else _concentration(eligible if m == "capacity" else rows, field, m)
             for m in ("capacity", "spend", "demand")
         }
@@ -233,6 +249,36 @@ def _sourcing(case):
         "unknown_demand": missing,
         "recovery_days": None if missing or any(uncovered.values()) or None in dates else max(dates, default=None),
     }
+
+
+def needs_recalculation(inputs, report):
+    """Older decisions may have counted expired capacity, incomplete matches or obsolete forecasts."""
+    result = report["portfolio"]
+    if result.get("reviewable_family") and result.get("missing_fields"):
+        return True
+    try:
+        risk = _sourcing(inputs["portfolio"])
+    except ValueError:
+        return True
+    if any(result.get(key) != value for key, value in risk.items()):
+        return True
+    if "spares" not in inputs:
+        return False
+    inventory = report["sector"]
+    if not inventory["reconciled"] and any(
+        value is not None
+        for value in (
+            inventory.get("carrying_cents"),
+            inventory.get("downtime_cents"),
+            (inventory.get("finance") or {}).get("inventory_exposure_cents"),
+        )
+    ):
+        return True
+    if inventory.get("downtime_cents") is not None:
+        hours = inputs["spares"]["stock"].get("lost_hours")
+        if hours is not None and hours > 24 * inventory["shortage_days"]:
+            return True
+    return any("balance_at_receipt" not in row for row in inventory.get("replenishment_scenarios", []))
 
 
 def _family(parts, occurrences, economics, anchor):
@@ -269,11 +315,7 @@ def _family(parts, occurrences, economics, anchor):
     )
     differences = [k for k in keys if len({p.get(k) for p in parts}) > 1]
     unknown = [k for k in keys if any(not p.get(k) for p in parts)]
-    comparable = (
-        len({p["id"] for p in parts}) > 1
-        and not differences
-        and not set(unknown).intersection(keys[:1] + keys[2:5])
-    )
+    comparable = len(chosen) > 1 and not differences and not unknown
     affected = set(chosen)
     parents = defaultdict(list)
     for item in occurrences:

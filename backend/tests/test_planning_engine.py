@@ -228,10 +228,15 @@ def test_plant_reversal_effectivity_service_floor_and_content():
     assert result["local_cents"] + result["imported_cents"] + result["unallocated_cents"] == 10000
     assert result["unallocated_cents"] == 3500 and result["official_score"] is None
     case["stock"].update(stops_work=True, redundant=False, owner_review="DEMO owner")
+    all_movements = case["movements"]
+    case["movements"] = [row for row in all_movements if row.get("confirmed", True)]
+    confirmed = run(inputs)["sector"]
+    assert confirmed["reconciled"] and confirmed["downtime_cents"] == 297
+    case["movements"] = all_movements
     case["plants"][0]["qualified_site"] = "sibling"
     case["movements"].append({"id": "reverse2", "reverses": "issue", "day": 17, "quantity": 5})
     result = run(inputs)["sector"]
-    assert result["downtime_cents"] == 297 and result["eligible_plants"] == []
+    assert result["downtime_cents"] is None and result["eligible_plants"] == []
     assert not result["reconciled"] and result["end_balance"] == 4
 
 

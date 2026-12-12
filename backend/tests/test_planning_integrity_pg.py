@@ -207,3 +207,28 @@ async def test_legacy_calendar_result_can_be_inspected_but_must_be_rerun(lots):
     assert (await owner.get(path + "/packet")).status_code == 409
     refreshed = await q.u.post(owner, path + "/revisions", {"expected_version": 1, "inputs": data["inputs"]})
     assert not refreshed["stale"] and refreshed["report"]["portfolio"]["conflicts"] == 1
+
+
+async def test_legacy_expired_recovery_needs_a_new_run_before_packet(lots):
+    from src.planning.examples import preview_body
+
+    api, usage, *_ = lots
+    owner = api["owner"]
+    data = preview_body("portfolio-exception")
+    board = data["inputs"]["portfolio"]
+    board["suppliers"][1].update(resource="other", subcontractor="other", expires=13)
+    item = await q.u.post(owner, scenarios, dict(title="Subcontractor gap", **data))
+    report = item["report"]
+    assert not item["stale"] and not report["portfolio"]["eligible_suppliers"]
+    report["portfolio"].update(eligible_suppliers=["Two"], allocation={"Two": 5}, uncovered={"mill": 5})
+    async with get_session_factory()() as db:
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=usage["org_id"], scenario_id=item["id"], version=1)
+            .values(report=report, result_sha256=service.digest(report))
+        )
+        await db.commit()
+    path = scenarios + "/" + item["id"]
+    old = (await owner.get(path)).json()
+    assert old["stale"] and old["recheck_portfolio"] and old["integrity"]
+    assert (await owner.get(path + "/packet")).status_code == 409

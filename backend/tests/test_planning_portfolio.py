@@ -470,3 +470,137 @@ def test_alternatives_release_just_one_booking_and_preserve_outages_and_future_h
                 free = staffed - {0, 3, keep}
                 expected = next((i for i in range(5) if set(range(i, i + duration)) <= free), None)
                 assert second["alternative_start"] == expected, (windows, bookings)
+
+
+def independent_routes():
+    data = outage()
+    board = data["portfolio"]
+    board["outage_site"] = None
+    board["suppliers"][1].update(resource="B", subcontractor="C")
+    return data
+
+
+def test_recovery_date_qualifies_only_rows_active_until_they_supply():
+    data = independent_routes()
+    board = data["portfolio"]
+    alternate = board["suppliers"][1]
+    for day in range(11, 17):
+        alternate["expires"] = day
+        result = run(data)
+        assert result["allocation"] == ({"One": 6, "Two": 4} if day >= 15 else {"One": 6})
+        assert result["uncovered"]["mill"] == (0 if day >= 15 else 4)
+        assert result["recovery_days"] == (3 if day >= 15 else None)
+        assert result["exposure"]["site"]["capacity"]["denominator"] == (11 if day >= 15 else 6)
+    alternate.pop("recovery_days")
+    assert run(data)["supplier_holds"]["Two"] == "recovery time unknown"
+    board["outage_site"] = "typo"
+    with pytest.raises(ValueError, match="supplier site"):
+        run(data)
+
+
+def test_missing_ownership_does_not_turn_sixty_percent_into_a_monopoly():
+    data = independent_routes()
+    board = data["portfolio"]
+    alternate = board["suppliers"][1]
+    alternate["parent"] = None
+    result = run(data)
+    for measure, total, first in (("spend", 10000, 6000), ("demand", 10, 5), ("capacity", 11, 6)):
+        exposure = result["exposure"]["parent"][measure]
+        assert exposure["denominator"] == total
+        assert exposure["shares"] == {"Group 1": first / total}
+        assert exposure["unattributed"] == total - first
+        assert exposure["top"] is None and exposure["hhi"] is None
+    alternate["parent"] = "other"
+    alternate["spend"] = None
+    incomplete = run(data)["exposure"]["parent"]["spend"]
+    assert incomplete["denominator"] == 6000 and incomplete["unknown_amounts"] == 1
+    assert incomplete["top"] is None and incomplete["hhi"] is None
+    alternate.update(spend=4000, currency="EUR")
+    assert run(data)["exposure"]["parent"]["spend"]["denominator"] is None
+
+
+def test_shared_resource_and_shared_subcontractor_cannot_be_counted_twice():
+    data = independent_routes()
+    board = data["portfolio"]
+    a, b = board["suppliers"]
+    for field in ("resource", "subcontractor"):
+        initial = b[field]
+        b[field] = a[field]
+        board["outage_site"] = "X"
+        result = run(data)
+        assert result["allocation"] == {} and result["uncovered"] == {"mill": 10}
+        board["outage_site"] = None
+        result = run(data)
+        assert result["allocation"] == {"One": 6} and result["supplier_holds"] == {"Two": "shared capacity"}
+        b[field] = initial
+
+
+def test_missing_requirements_are_never_a_positive_family_match():
+    data = outage()
+    board = data["portfolio"]
+    first, second = board["parts"]
+    second["hand"] = first["hand"]
+    assert run(data)["net_cents"] == 480
+    for key in (
+        "certification",
+        "interchangeability",
+        "fit",
+        "duty",
+        "maintenance",
+        "interface",
+        "function",
+        "tolerance",
+        "finish",
+    ):
+        value = first[key]
+        first[key] = second[key] = None
+        result = run(data)
+        assert not result["reviewable_family"] and result["missing_fields"] == [key]
+        assert result["net_cents"] is None and not result["automatic_substitution"]
+        first[key] = second[key] = value
+    board["occurrences"].append({"id": "o-2", "child": "assembly", "parent": "machine"})
+    assert run(data)["affected"] == ["assembly", "left", "machine", "right"]
+    board["occurrences"].append({"id": "o-3", "child": "machine", "parent": "left"})
+    assert run(data)["net_cents"] is None and not run(data)["reviewable_family"]
+
+
+def test_replenishment_projects_open_holds_at_receipt_and_does_not_count_consumption_twice():
+    data = preview_body("spares-replay")["inputs"]
+    case = data["spares"]
+    case["stock"].update(minimum_lot=1, lead_days=[1, 3, 6, 10, 21])
+    case["movements"].extend(
+        [
+            {"id": "hold", "kind": "reservation", "day": 11, "quantity": -5, "location": "A"},
+            {"id": "use", "kind": "issue", "day": 12, "quantity": -3, "consumes": "hold", "location": "A"},
+            {"id": "return", "kind": "return", "day": 16, "quantity": 2, "location": "A"},
+            {"id": "receipt2", "kind": "receipt", "day": 20, "quantity": 5, "location": "A"},
+        ]
+    )
+    failed = report(data)["sector"]
+    assert not failed["reconciled"] and failed["replenishment_scenarios"] == []
+    assert failed["finance"]["inventory_exposure_cents"] is None
+    case["source"].update(movement_count=6, closing_units=2)
+    result = report(data)["sector"]
+    assert result["reconciled"] and result["open_reservations"] == {"hold": 2}
+    options = result["replenishment_scenarios"]
+    assert [x["balance_at_receipt"] for x in options] == [-6, -5, -3, 2, None]
+    assert [x["quantity"] for x in options] == [7, 6, 4, 0, None]
+    assert [x["after_receipt"] for x in options] == [1, 1, 1, 2, None]
+    assert result["first_shortage"] == {"day": 10, "units": 1}
+    assert not result["stock_change_authorized"]
+
+
+def test_impossible_hours_and_unreconciled_events_withhold_monetary_claims():
+    data = preview_body("spares-replay")["inputs"]
+    stock = data["spares"]["stock"]
+    stock.update(
+        owner_review="DEMO", stops_work=True, redundant=False, lost_hours=48, loss_per_hour_cents=500
+    )
+    assert report(data)["sector"]["downtime_cents"] == 24000
+    stock["lost_hours"] = 49
+    result = report(data)["sector"]
+    assert result["downtime_cents"] is None and result["downtime_hold"]
+    stock.update(lost_hours=2, missing_periods=["November"])
+    result = report(data)["sector"]
+    assert not result["reconciled"] and result["downtime_cents"] is None
+    assert result["carrying_cents"] is None and result["finance"]["inventory_exposure_cents"] is None

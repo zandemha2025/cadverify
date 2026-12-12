@@ -446,3 +446,26 @@ async def test_posting_trace_is_derived_from_both_immutable_versions(planning):
     assert (await owner.post(path + "/replay?version=2")).json()["matches"]
     again = await post(owner, path + "/revisions", body)
     assert again["posting_trace"] == trace
+
+
+async def test_reopened_exception_needs_a_fresh_resolution_reference(planning):
+    owner = planning["owner"]
+    sample = (await owner.get(BASE + "/examples/portfolio-exception")).json()
+    saved = await post(owner, SCENARIOS, dict(title="Handoff", **sample))
+    path = SCENARIOS + "/" + saved["id"]
+    data = sample["inputs"]
+    issue = data["portfolio"]["exception"]
+
+    async def send(version, state, evidence):
+        issue.update(version=version, apply_to=version, state=state, evidence=evidence)
+        return await owner.post(path + "/revisions", json={"expected_version": version - 1, "inputs": data})
+
+    assert (await send(2, "resolved", "DEMO-2")).status_code == 201
+    data["portfolio"]["suppliers"][1]["capacity"] += 1
+    issue.update(owner="Quality", escalation="Plant lead", action="Check changed capacity")
+    assert (await send(3, "open", None)).status_code == 201
+    assert (await send(4, "resolved", " demo-2 ")).status_code == 409
+    assert (await owner.get(path)).json()["version"] == 3
+    assert (await send(4, "resolved", "DEMO-4")).status_code == 201
+    issue = (await owner.get(BASE + "/exceptions")).json()["exceptions"][0]
+    assert issue["observed_corrections"] == 1 and issue["observed_revisions"] == 4

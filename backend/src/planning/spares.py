@@ -1,5 +1,6 @@
 """Inventory and alternative sourcing for a noncritical, read-only exercise."""
 
+from bisect import bisect_right
 from collections import defaultdict
 from statistics import median
 
@@ -8,6 +9,37 @@ from .schedule import schedule
 
 SUPPORTED_DUTIES = {"label holder", "store-room label holder"}
 REVIEW_ROLES = {"engineering", "quality", "sourcing"}
+
+
+def _replenishment(stock, timeline):
+    trigger = stock.get("reorder_point")
+    if trigger is None:
+        return []
+    breach = next((row for row in timeline if row["balance"] <= trigger), None)
+    if not breach:
+        return []
+    days = [row["day"] for row in timeline]
+    target = max(trigger, stock.get("minimum", 0))
+    scenarios = []
+    for delay in stock.get("lead_days", []):
+        day = breach["day"] + delay
+        balance = quantity = after = None
+        if day <= days[-1]:
+            balance = timeline[bisect_right(days, day) - 1]["balance"]
+            quantity = max(stock.get("minimum_lot", 1), target - balance) if balance < target else 0
+            after = balance + quantity
+        scenarios.append(
+            {
+                "trigger_day": breach["day"],
+                "day": day,
+                "balance_at_receipt": balance,
+                "target": target,
+                "quantity": quantity,
+                "assumed_lead_days": delay,
+                "after_receipt": after,
+            }
+        )
+    return scenarios
 
 
 def _inventory(case):
@@ -137,19 +169,9 @@ def _inventory(case):
         and stock.get("lost_hours") is not None
     ):
         downtime = stock["loss_per_hour_cents"] * stock["lost_hours"]
-    trigger = stock.get("reorder_point")
-    suggestions = []
-    if trigger is not None and not (conflicts or locations or notes or stock.get("missing_periods")):
-        breach = next((row for row in timeline if row["balance"] <= trigger), None)
-        if breach:
-            for delay in stock.get("lead_days", []):
-                suggestions.append(
-                    {
-                        "day": breach["day"] + delay,
-                        "quantity": max(stock.get("minimum_lot", 1), trigger - breach["balance"]),
-                        "assumed_lead_days": delay,
-                    }
-                )
+    downtime_hold = downtime is not None and stock["lost_hours"] > shortage * 24
+    if downtime_hold:
+        downtime = None
     return {
         "open_reservations": {key: units for key, units in open_holds.items() if units},
         "opening": opening,
@@ -170,7 +192,8 @@ def _inventory(case):
         "carrying_cents": carrying,
         "downtime_cents": downtime,
         "expedite_cents": stock.get("expedite_cents"),
-        "replenishment_scenarios": suggestions,
+        **({"downtime_hold": "Lost hours exceed the shortage interval."} if downtime_hold else {}),
+        "replenishment_scenarios": [],
         "stock_change_authorized": False,
     }
 
@@ -482,8 +505,6 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
             item for item in uses if item["status"] == "review" and item["key"][2] == case["baseline"]["drawing"]
         ]
         allowed = allowed and bound and len(matches) == 1
-    if not allowed:
-        inventory["replenishment_scenarios"] = []
     source = case.get("source", {})
     accepted = source.get("kind") == "synthetic"
     reconciled = bool(
@@ -501,6 +522,10 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
         and source.get("closing_units", inventory["end_balance"]) == inventory["end_balance"]
         and ("total_cents" not in source or source["total_cents"] == case["cost"]["baseline_cents"])
     )
+    if not reconciled:
+        inventory.update(carrying_cents=None, downtime_cents=None)
+    elif allowed:
+        inventory["replenishment_scenarios"] = _replenishment(case["stock"], inventory["timeline"])
     day = case.get("release_day")
     if day is not None and day < case["review_day"]:
         raise ValueError("Planned release precedes the review.")
@@ -529,6 +554,8 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
             "Data owner",
             "Check identity, units, duplicates and opening balance.",
         )
+    if inventory.get("downtime_hold"):
+        flag(inventory["downtime_hold"], "Asset owner", "Review the affected hours.")
     if not candidates:
         flag("No eligible facility.", "Supplier quality", "Review site-specific approvals and dates.")
     if not evidence["lot_reviewed"]:

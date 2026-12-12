@@ -138,7 +138,7 @@ class Supplier(Input):
     spend: Cents | None = None
     demand: Count | None = None
     capacity: Count | None = None
-    recovery_days: Count = 0
+    recovery_days: Count | None = None
     status: Name = "unknown"
     expires: Count = 0
 

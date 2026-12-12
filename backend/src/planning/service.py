@@ -21,6 +21,7 @@ from .common import digest
 from .contracts import Create, Preview, Review, Revision
 from .evaluate import evaluate
 from .ledger import needs_reconciliation, posting_changes
+from .portfolio import needs_recalculation
 from .samples import TITLES, inputs_for
 from .schedule import reserved_calendar
 
@@ -216,7 +217,9 @@ def _item(head, revision, basis, *, intact=True):
     if intact:
         portfolio = revision.inputs["portfolio"]
         result = revision.report["portfolio"]
-        recheck_portfolio = needs_reconciliation(result)
+        recheck_portfolio = needs_reconciliation(result) or needs_recalculation(
+            revision.inputs, revision.report
+        )
         if portfolio.get("commitments") and "reservation_conflicts" not in result:
             outage = (portfolio.get("trial") or {}).get("outage")
             _, issues = reserved_calendar(portfolio, outage)
@@ -522,6 +525,27 @@ def _check_exception(inputs, version, previous, basis):
         raise HTTPException(422, "Clear stale evidence when reopening an exception.")
 
 
+async def _check_resolution(session, head, inputs, previous):
+    issue = inputs["portfolio"].get("exception")
+    prior = previous.inputs["portfolio"].get("exception")
+    if not issue or issue["state"] != "resolved" or not prior or prior["state"] != "open":
+        return
+    stored = ScenarioRevision.inputs["portfolio"]["exception"]
+    reused = await session.scalar(
+        select(ScenarioRevision.version)
+        .where(
+            ScenarioRevision.org_id == head.org_id,
+            ScenarioRevision.scenario_id == head.id,
+            stored["id"].astext == issue["id"],
+            stored["state"].astext == "resolved",
+            func.lower(stored["evidence"].astext) == func.lower(issue["evidence"]),
+        )
+        .limit(1)
+    )
+    if reused is not None:
+        raise HTTPException(409, "This exception was reopened. Enter a fresh resolution reference.")
+
+
 async def _check_baseline(session, head, inputs):
     ledger = inputs["portfolio"].get("ledger") or {}
     ref = ledger.get("baseline_ref")
@@ -549,6 +573,7 @@ async def _check_baseline(session, head, inputs):
 async def _save(session, ctx, head, inputs, basis, title, previous=None):
     _check_exception(inputs, head.version, previous, basis)
     if previous:
+        await _check_resolution(session, head, inputs, previous)
         await _check_baseline(session, head, inputs)
     frozen = await _forecast(session, ctx, inputs, basis, head)
     data = await _calculate(head.sector, inputs, basis, frozen)
