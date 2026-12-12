@@ -66,6 +66,7 @@ def evidence(users):
                    inventory=[{"kind": kind, "processor": "lab", "classification": "synthetic",
                                "region": "fixture-east", "key_owner": "lab", "access": "operator",
                                "disposal": "delete", "contract_ref": "demo", "evidence_date": str(date.today()),
+                               "valid_until": str(date.today() + timedelta(days=30)),
                                "decision": "allowed"} for kind in COPY_PURPOSES])
 
 
@@ -479,3 +480,28 @@ async def test_recheck_restrictions_after_slow_request_body(lab):
     assert response.status_code == 409
     await put(owner, 1, profile(users))
     assert (await owner.get(API)).json()["count"] == 0
+
+
+async def test_inventory_renewal_is_mandatory_before_allowing_bytes(lab, monkeypatch):
+    tenant, users, clients, _, data = lab
+    owner = clients["owner"]
+    ring = {"region": "fixture-east", "current": "k1", "keys": {"k1": base64.b64encode(os.urandom(32)).decode()}}
+    monkeypatch.setenv("TENANT_KEYRING_JSON", json.dumps({tenant["org"]: ring}))
+    config = evidence(users)
+    config["inventory"][0].pop("valid_until", None)
+    await put(owner, 0, config)
+    rules = [{"data_class": name, "days": 30} for name in ("originals", "backups")]
+    res = await owner.put(ROOT + "/retention", json=cmd(1, rules=rules))
+    assert "expiry:upload" in res.json()["blockers"]
+    url = ROOT + "/objects?command_id=sealed&expected_version="
+    assert (await owner.post(url + "2", content=data)).status_code == 409
+    await put(owner, 2, evidence(users))
+    assert (await owner.post(url + "3", content=data)).status_code == 201
+    assert (await owner.get(ROOT + "/objects/sealed")).content == data
+    from src.services import tenant_controls as controls
+
+    today = controls.now()
+    monkeypatch.setattr(controls, "now", lambda: today + timedelta(days=31))
+    assert "expiry:upload" in (await owner.get(ROOT)).json()["blockers"]
+    assert (await owner.get(ROOT + "/objects/sealed")).status_code == 409
+    assert (await owner.post(url + "3", content=data)).status_code == 409

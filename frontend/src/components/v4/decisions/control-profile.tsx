@@ -394,6 +394,9 @@ export function Deployment(ctx: Context) {
                 defaultValue={details?.evidence_date ?? ""}
               />
             </Field>
+            <Field label="Valid through" hint="Encrypted uploads and downloads pause after this date in UTC.">
+              <input type="date" required name="valid_until" defaultValue={details?.valid_until ?? ""} />
+            </Field>
             {Object.entries(fields).map(([name, label]) => (
               <Field key={name} label={label}>
                 <input

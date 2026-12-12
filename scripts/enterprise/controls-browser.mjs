@@ -87,6 +87,7 @@ await checkWorkspace(async ({ p, team, open, rec, view, button, noClip, req }) =
     "Disposal method": "On expiry",
     "Contract reference": "Synthetic",
     "Evidence date": "2025-01-01",
+    "Valid through": new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
   }))
     await value(label, text);
   await save("Save evidence", "Evidence recorded for Upload.");

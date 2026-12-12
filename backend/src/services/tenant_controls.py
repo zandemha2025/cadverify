@@ -78,7 +78,7 @@ async def governance(session: AsyncSession, org_id: str) -> dict:
 
 def inventory(profile: dict, retention: dict) -> list[dict]:
     supplied = {item["kind"]: item for item in profile.get("inventory", [])}
-    return [{"kind": kind, "purpose": purpose, "decision": "unknown", "evidence_date": None,
+    return [{"kind": kind, "purpose": purpose, "decision": "unknown", "evidence_date": None, "valid_until": None,
              "processor": None, "classification": None, "region": None, "key_owner": None, "access": None,
              "contract_ref": None, "disposal": None, "retention": retention.get(kind),
              **supplied.get(kind, {})} for kind, purpose in COPY_PURPOSES.items()]
@@ -93,10 +93,13 @@ def blockers(profile: dict, retention: dict) -> list[str]:
     region = profile.get("region")
     if not region or region != os.getenv("DEPLOYMENT_DATA_REGION"):
         problems.append("deployment_region")
+    today = now().date()
     for entry in inventory(profile, retention):
         kind = entry["kind"]
         if entry["decision"] == "unknown":
             problems.append(f"unresolved:{kind}")
+        elif not entry.get("valid_until") or date.fromisoformat(entry["valid_until"]) < today:
+            problems.append(f"expiry:{kind}")
         elif entry["decision"] == "allowed" and entry["region"] != region:
             problems.append(f"region:{kind}")
         elif entry["decision"] == "forbidden" and kind in ("upload", "originals", "database", "backups", "logs"):
@@ -191,8 +194,11 @@ async def _profile(session: AsyncSession, org: str, incoming: dict, current: dic
     if len(keys) != len(set(keys)) or set(keys) - COPY_PURPOSES.keys():
         raise HTTPException(422, "Duplicate or unsupported inventory item")
     for row in incoming["inventory"]:
-        if date.fromisoformat(row["evidence_date"]) > now().date():
+        issued = date.fromisoformat(row["evidence_date"])
+        if issued > now().date():
             raise HTTPException(422, "Evidence date is in the future")
+        if row.get("valid_until") and date.fromisoformat(row["valid_until"]) < issued:
+            raise HTTPException(422, "The evidence end date precedes the issue date")
     return incoming
 
 

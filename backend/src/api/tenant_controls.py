@@ -55,6 +55,7 @@ class Evidence(_Input):
     disposal: Name
     contract_ref: Name
     evidence_date: date
+    valid_until: date | None = None
     decision: Literal["allowed", "forbidden", "unknown"]
 
 

@@ -18,6 +18,7 @@ export type Evidence = {
   disposal: string;
   contract_ref: string;
   evidence_date: string;
+  valid_until: string | null;
   decision: "allowed" | "unknown" | "forbidden";
 };
 export type Profile = {
@@ -85,6 +86,8 @@ export function explainBlocker(value: string) {
       return "An incident pause is in force.";
     case "retention":
       return "Set retention for " + kind + ".";
+    case "expiry":
+      return titleCase(kind) + " needs current evidence and an end date.";
     case "unresolved":
       return titleCase(kind) + " needs a processing decision.";
     case "forbidden":
