@@ -92,7 +92,7 @@ export async function checkWorkspace(run, { secondOrganization = false } = {}) {
         page.waitForResponse((r) => r.request().method() === method && new URL(r.url()).pathname.endsWith(suffix)),
         button(page, name).click(),
       ]);
-      if (response.status() !== code) console.log(name, response.status(), (await response.text()).slice(0, 170));
+      if (response.status() !== code) console.log(name, "unexpected HTTP status", response.status());
       rec(name + " returns " + code, response.status() === code);
       return response.json();
     };

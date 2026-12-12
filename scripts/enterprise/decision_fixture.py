@@ -21,7 +21,13 @@ async def seed(second_organization=False):
     from tests.test_pressure_screen import _tube_mesh
 
     users = {}
-    company = str(ULID())
+    # Only the vault exercise needs a tenant-specific key provisioned before
+    # the API process starts. Other journeys keep their own random company.
+    company = (
+        str(ULID.from_str(os.environ["CONTROLS_FIXTURE_ORG"]))
+        if os.getenv("CONTROLS_VAULT_FIXTURE") == "1"
+        else str(ULID())
+    )
     roles = {
         "owner": "admin", "engineering": "member", "quality": "member", "purchasing": "member",
         "editor": "member", "deputy": "admin", "viewer": "viewer",
