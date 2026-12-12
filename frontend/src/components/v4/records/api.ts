@@ -202,13 +202,13 @@ async function loadDetail(id: string): Promise<void> {
 
 /** One record with its full result. Loaded once; Retry reloads. */
 export function useRecord(id: string | null) {
-  const all = useStore(details);
+  const read = () => id ? details.get()[id] : undefined;
+  const s = React.useSyncExternalStore(details.subscribe, read, read);
   React.useEffect(() => {
     if (!id) return;
     const s = details.get()[id];
     if (!s || (!s.detail && !s.loading && !s.error)) void loadDetail(id);
   }, [id]);
-  const s = id ? all[id] : undefined;
   return { detail: s?.detail ?? null, error: s?.error ?? null, notFound: s?.status === 404, loading: !!id && (!s || s.loading), retry: () => id && loadDetail(id) };
 }
 

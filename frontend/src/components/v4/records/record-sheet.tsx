@@ -164,6 +164,12 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   return (
     <RecSheet label="The selected record" reveal>
       <div className="top">
+        <button type="button" className="btn sm back-to-rows" onClick={() => {
+          const target = document.querySelector<HTMLButtonElement>("button.rec[aria-pressed=true]")
+            ?? document.querySelector<HTMLButtonElement>(".rc-filters button[aria-pressed=true]");
+          target?.focus({ preventScroll: true });
+          target?.scrollIntoView({ block: "center" });
+        }}>Back to list</button>
         <h2 className="stitle" style={{ overflowWrap: "anywhere" }}>
           {detail.label || detail.filename}
         </h2>
@@ -229,16 +235,21 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             </label>
             <label className="row2">
               <span>Route</span>
-              <select
-                aria-label="Route the outcome is about"
-                value={routeVal ?? "none"}
-                onChange={(e) => {
-                  setRoutePick(e.target.value);
-                  setWhy(null);
-                }}
-              >
-                {options.length ? options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>) : <option value="none">No price at this quantity</option>}
-              </select>
+              <span className="route-select">
+                <select
+                  aria-label="Route the outcome is about"
+                  value={routeVal ?? "none"}
+                  onChange={(e) => {
+                    setRoutePick(e.target.value);
+                    setWhy(null);
+                  }}
+                >
+                  {options.length ? options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>) : <option value="none">No price at this quantity</option>}
+                </select>
+                <span aria-hidden="true" id="record-route-detail" className="route-detail" dir="auto">
+                  {route?.label ?? "No price at this quantity"}
+                </span>
+              </span>
             </label>
             <div className="seg4" role="radiogroup" aria-label="Outcome">
               {OUTCOMES.map((o) => {

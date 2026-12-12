@@ -8,10 +8,11 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { R, TABS } from "../routes";
 import { Chip, Content, PageHead, cx } from "../ui";
-import { useRecordList } from "./api";
+import { useRecord, useRecordList } from "./api";
+import { includeSelected, recordFilter, withFilter } from "./list-position";
 import { Glyph, ListFoot, RecWorld, LoadFailed, NoneYet, Skeleton, useToast } from "./common";
 import { groupByPart, keepRecord, statusOf, summaryLines, type RecordFilter } from "./facts";
 import { RecordSheet } from "./record-sheet";
@@ -29,10 +30,18 @@ export function RecordsScreen() {
   const routeId = typeof params?.id === "string" ? decodeURIComponent(params.id) : null;
   const router = useRouter();
   const list = useRecordList();
-  const [filter, setFilter] = React.useState<RecordFilter>("all");
+  const query = useSearchParams().toString();
+  const filter = React.useMemo(() => recordFilter(query), [query]);
+  const setFilter = (next: RecordFilter) => {
+    window.history.replaceState(null, "", withFilter(window.location.pathname, query, next));
+  };
+  // The sheet already reads the detail. Subscribe here only to fill a gap on a deep link.
+  const outsidePage = routeId && list.rows && !list.rows.some((r) => r.id === routeId) ? routeId : null;
+  const { detail } = useRecord(outsidePage);
   const [toastNode, toast] = useToast();
 
-  const rows = list.rows;
+  const rows = React.useMemo(() => includeSelected(list.rows, outsidePage, detail), [list.rows, outsidePage, detail]);
+  const pinned = rows !== list.rows;
   const n = rows?.length ?? 0;
   const plus = list.more ? "+" : "";
   const counts = React.useMemo(() => {
@@ -85,7 +94,8 @@ export function RecordsScreen() {
           <div className="rc-filters">
             <span className="seg" role="group" aria-label="Show">
               {FILTERS.map(([k, label]) => (
-                <button key={k} type="button" className={cx(filter === k && "on")} aria-pressed={filter === k} onClick={() => setFilter(k)}>
+                <button key={k} type="button" className={cx(filter === k && "on")} aria-pressed={filter === k}
+                  onClick={() => setFilter(k)}>
                   {label}{" "}
                   <span className="num" style={{ opacity: 0.7 }}>
                     {counts[k]}
@@ -94,6 +104,11 @@ export function RecordsScreen() {
                 </button>
               ))}
             </span>
+            {pinned && detail ? (
+              <small role="status">
+                {shown[0]?.id === routeId ? "Your selection is pinned above the latest records." : "Your selection is outside this filter."}
+              </small>
+            ) : null}
           </div>
         ) : null}
         <section className="panel" aria-label="Records by part">
@@ -142,7 +157,7 @@ export function RecordsScreen() {
                           type="button"
                           className={cx("lrow rec", on && "on")}
                           aria-pressed={on}
-                          onClick={() => router.push(R.record(r.id), { scroll: false })}
+                          onClick={() => router.push(withFilter(R.record(r.id), query, filter), { scroll: false })}
                         >
                           <span style={{ minWidth: 0 }}>
                             <b>{l.what}</b>
