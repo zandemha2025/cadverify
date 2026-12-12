@@ -3,24 +3,31 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+import respx
+from cryptography.fernet import Fernet
 from fastapi import FastAPI, HTTPException, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
 from src.api import scim, tenant_controls, usages
-from src.auth import keys_api
+from src.auth import keys_api, oidc, password, totp, two_step
 from src.auth.dashboard_session import COOKIE_NAME, sign
 from src.auth.rate_limit import limiter
 from src.db.engine import get_session_factory
-from src.db.models import ApiKey, Membership, User
+from src.db.models import ApiKey, AuthIdentity, Membership, User
 from src.services import org_saml_service, org_service, scim_service
 from src.services.tenant_ingress import TenantIngress
+from starlette.middleware.sessions import SessionMiddleware
 
+from tests.test_oidc import ISSUER, MockIdP, _wire_idp
+from tests.test_oidc import oidc_env as oidc_env  # noqa: PLC0414
 from tests.test_usages_pg import API, body, cmd, grant, post
 from tests.test_usages_pg import plant as plant  # noqa: PLC0414
 
@@ -387,3 +394,88 @@ async def test_suspension_during_issuance_does_not_move_a_key_to_the_other_organ
         assert issuing.result().status_code == 409
         assert await db.scalar(select(ApiKey.id).where(ApiKey.user_id == uid)) is None
         assert await role(other, uid) == "member"
+
+
+async def test_signed_oidc_mfa_and_separate_local_recovery(workplace, plant, oidc_env, monkeypatch):
+    app, _, org, _, _ = workplace
+    _, users, _, _, _ = plant
+    owner, backup = users["owner"], users["engineering"]
+    subject = uuid4().hex
+    passphrase = uuid4().hex
+    step = totp.step_at()
+    monkeypatch.setattr(totp, "step_at", lambda now=None: step)
+    monkeypatch.setenv("PASSWORD_LOGIN_ENABLED", "1")
+    monkeypatch.setenv("CONNECTOR_SECRET_KEY", Fernet.generate_key().decode())
+    async with get_session_factory()() as db:
+        email = await db.scalar(select(User.email).where(User.id == owner))
+        db.add(AuthIdentity(provider="oidc", issuer=ISSUER, subject=subject, user_id=owner, email_at_link=email))
+        local = await db.get(User, backup)
+        assert local
+        local.password_hash = password.hash_password(passphrase)
+        local_email = local.email
+        await db.execute(update(Membership).where(
+            Membership.user_id == backup, Membership.org_id == org).values(org_role="admin"))
+        enrolment = await two_step.begin_enrolment(db, backup, local_email)
+        secret = enrolment["manual_key"].replace(" ", "")
+        codes = await two_step.confirm_enrolment(db, backup, totp.code_at_step(secret, step))
+        await db.commit()
+    step += 1
+
+    login = FastAPI()
+    login.state.limiter = limiter
+    login.add_middleware(SessionMiddleware, secret_key=uuid4().hex)
+    login.include_router(oidc.router, prefix="/auth")
+    login.include_router(password.router, prefix="/auth")
+    idp = MockIdP()
+
+    async def sign_in(methods):
+        holder = {}
+        with respx.mock(assert_all_called=False) as router:
+            _wire_idp(router, idp, id_token_holder=holder)
+            async with client(login) as browser:
+                start = await browser.get("/auth/oidc/login")
+                params = parse_qs(urlsplit(start.headers["location"]).query)
+                holder["id_token"] = idp.mint(nonce=params["nonce"][0], claims={
+                    "sub": subject, "email": email, "email_verified": True,
+                    "groups": ["Workshop"], "amr": methods})
+                response = await browser.get("/auth/oidc/callback", params={
+                    "code": "local-directory-code", "state": params["state"][0]})
+                assert response.status_code == 303
+                return response.cookies[COOKIE_NAME]
+
+    single = await sign_in(["pwd"])
+    multiple = await sign_in(["pwd", "mfa"])
+    policy = cmd(0, profile={"legal_owner_id": owner, "mode": "standard", "identity": "oidc_mfa",
+                             "recovery_admin_id": backup})
+    async with client(app, cookies={COOKIE_NAME: single}) as plain, client(
+            app, cookies={COOKIE_NAME: multiple}) as strict:
+        assert (await plain.put(CONTROLS + "/profile", json=policy)).status_code == 409
+        assert (await strict.put(CONTROLS + "/profile", json=policy)).status_code == 200
+        assert (await plain.get(CONTROLS)).status_code == 403
+        assert (await strict.get(CONTROLS)).status_code == 200
+
+    async def local_session(**proof):
+        async with client(login) as browser:
+            begin = await browser.post("/auth/login", json={"email": local_email, "password": passphrase})
+            assert begin.status_code == 200 and begin.json()["two_step"] == "verify"
+            verified = await browser.post("/auth/two-step/challenge/verify", json={
+                "challenge": begin.json()["challenge"], **proof})
+            assert verified.status_code == 200
+            return verified.json()["session"]
+
+    path = CONTROLS + "/recovery?organization=" + org
+    code_session = await local_session(recovery_code=codes[0])
+    async with client(app, cookies={COOKIE_NAME: code_session}) as backup_code:
+        assert (await backup_code.get(path)).status_code == 403
+    fresh = await local_session(code=totp.code_at_step(secret, step))
+    async with client(app, cookies={COOKIE_NAME: fresh}) as recovery:
+        assert (await recovery.get(API)).status_code == 403
+        page = await recovery.get(path)
+        assert page.status_code == 200
+        ticket = re.search(r'name="ticket" value="([a-f0-9]+)"', page.text)
+        assert ticket
+        form = {"confirm": "restore", "ticket": ticket[1]}
+        assert (await recovery.post(path, data=form)).status_code == 200
+        assert (await recovery.post(path, data=form)).status_code == 403
+    async with client(app, cookies={COOKIE_NAME: single}) as restored:
+        assert (await restored.get(CONTROLS)).status_code == 200
