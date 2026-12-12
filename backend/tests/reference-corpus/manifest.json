@@ -1,0 +1,314 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "warm-box",
+      "representation": "STEP",
+      "units": "MILLIMETRE",
+      "origin": "ScaleCAD deterministic synthetic control",
+      "license": "Repository fixture",
+      "family": "box",
+      "split": "control",
+      "reference_method": "Analytic dimensions in source units",
+      "xyz_mm": [
+        20,
+        15,
+        10
+      ],
+      "uncertainty_mm": 0.0001,
+      "bodies": 1,
+      "expected": "geometry",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "sha256": "76923244d66efcbf1eb1639a26a6b4b6bd20fd73eaf44ad1b95268dddf61103a"
+    },
+    {
+      "id": "metric",
+      "representation": "STL",
+      "units": "mm",
+      "origin": "ScaleCAD deterministic synthetic control",
+      "license": "Repository fixture",
+      "family": "triangles",
+      "split": "control",
+      "reference_method": "Analytic dimensions in source units",
+      "xyz_mm": [
+        12,
+        7,
+        5
+      ],
+      "uncertainty_mm": 0.0001,
+      "bodies": 1,
+      "expected": "geometry",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "coordinates": [
+        12,
+        7,
+        5
+      ],
+      "sha256": "fe15b164e3c677a368fe78ec4005fae0ff3c8af0d3c5e66fcd479d780facc3ea"
+    },
+    {
+      "id": "mirror",
+      "representation": "STL",
+      "units": "mm",
+      "origin": "ScaleCAD deterministic synthetic control",
+      "license": "Repository fixture",
+      "family": "triangles",
+      "split": "control",
+      "reference_method": "Analytic dimensions in source units",
+      "xyz_mm": [
+        12,
+        7,
+        5
+      ],
+      "uncertainty_mm": 0.0001,
+      "bodies": 1,
+      "expected": "geometry",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "coordinates": [
+        -12,
+        7,
+        5
+      ],
+      "sha256": "2069d6b60a30d1e3a90374677de40239c948707989989533561b30a2d4c5f49c"
+    },
+    {
+      "id": "inch",
+      "representation": "STL",
+      "units": "inch",
+      "origin": "ScaleCAD deterministic synthetic control",
+      "license": "Repository fixture",
+      "family": "triangles",
+      "split": "control",
+      "reference_method": "Analytic dimensions in source units",
+      "xyz_mm": [
+        25.4,
+        50.8,
+        76.19999999999999
+      ],
+      "uncertainty_mm": 0.0001,
+      "bodies": 1,
+      "expected": "geometry",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "coordinates": [
+        1,
+        2,
+        3
+      ],
+      "sha256": "5acb1e44470e08f01c110a476e16b8ac96ef18aff4a3b698e1981e17fcdfa9be"
+    },
+    {
+      "id": "tiny",
+      "representation": "STL",
+      "units": "mm",
+      "origin": "ScaleCAD deterministic synthetic control",
+      "license": "Repository fixture",
+      "family": "limits",
+      "split": "holdout",
+      "reference_method": "Analytic dimensions in source units",
+      "xyz_mm": [
+        0.12,
+        0.1,
+        0.2
+      ],
+      "uncertainty_mm": 0.0001,
+      "bodies": 1,
+      "expected": "geometry",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "coordinates": [
+        0.12,
+        0.1,
+        0.2
+      ],
+      "sha256": "eda523585e6ae968b7aacc88ddfa9c86f0b6a23cb5b1fb602372ed646331dde7"
+    },
+    {
+      "id": "large",
+      "representation": "STL",
+      "units": "mm",
+      "origin": "ScaleCAD deterministic synthetic control",
+      "license": "Repository fixture",
+      "family": "limits",
+      "split": "holdout",
+      "reference_method": "Analytic dimensions in source units",
+      "xyz_mm": [
+        12000,
+        8000,
+        5000
+      ],
+      "uncertainty_mm": 0.0001,
+      "bodies": 1,
+      "expected": "geometry",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "coordinates": [
+        12000,
+        8000,
+        5000
+      ],
+      "sha256": "1748dce6695677eaf15de8b69632f8ee57437e67d13155922bd3a3c9febda940"
+    },
+    {
+      "id": "bad-stl",
+      "representation": "STL",
+      "units": "mm",
+      "origin": "ScaleCAD deterministic synthetic control",
+      "license": "Repository fixture",
+      "family": "reject",
+      "split": "control",
+      "reference_method": "Analytic dimensions in source units",
+      "xyz_mm": [],
+      "uncertainty_mm": 0.0001,
+      "bodies": 0,
+      "expected": "invalid",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "sha256": "c3e5fc787786ebde70c6e8bb8cade727a2b2bf3c173a4796509b648ad9a6e5f1"
+    },
+    {
+      "id": "unsupported",
+      "representation": "UNKNOWN",
+      "units": "unknown",
+      "origin": "ScaleCAD deterministic synthetic control",
+      "license": "Repository fixture",
+      "family": "reject",
+      "split": "control",
+      "reference_method": "Analytic dimensions in source units",
+      "xyz_mm": [],
+      "uncertainty_mm": 0.0001,
+      "bodies": 0,
+      "expected": "unsupported",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "sha256": "cd67017ae5d4c022cf092d4a20b2d1397b103d7578f436441b6987190d338701"
+    },
+    {
+      "id": "FTC06-AP203",
+      "representation": "AP203",
+      "units": "INCH",
+      "origin": "https://www.nist.gov/document/nist-pmi-step-files",
+      "license": "External NIST archive. Check the release terms before reuse. No redistribution here.",
+      "family": "FTC06",
+      "split": "control",
+      "reference_method": "OpenCascade solid-only XYZ extents in millimetres",
+      "xyz_mm": [
+        304.8,
+        97.79,
+        247.65
+      ],
+      "uncertainty_mm": 0.1,
+      "bodies": 1,
+      "expected": "geometry",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "sha256": "5e30f0903f9470c14a98e70395ca005fe90bcd3fb704c381a80a69958838f169",
+      "member": "AP203 geometry only/nist_ftc_06_asme1_rd.stp"
+    },
+    {
+      "id": "FTC06-AP242",
+      "representation": "AP242",
+      "units": "MILLIMETRE",
+      "origin": "https://www.nist.gov/document/nist-pmi-step-files",
+      "license": "External NIST archive. Check the release terms before reuse. No redistribution here.",
+      "family": "FTC06",
+      "split": "control",
+      "reference_method": "OpenCascade solid-only XYZ extents in millimetres",
+      "xyz_mm": [
+        304.8,
+        97.79,
+        247.65
+      ],
+      "uncertainty_mm": 0.1,
+      "bodies": 1,
+      "expected": "geometry",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "sha256": "b87afb7f25adc0d44d12e182209d50f0b085b533c0742fb8ffd58f4c87403447",
+      "member": "nist_ftc_06_asme1_ap242-e2.stp"
+    },
+    {
+      "id": "FTC07-AP203",
+      "representation": "AP203",
+      "units": "INCH",
+      "origin": "https://www.nist.gov/document/nist-pmi-step-files",
+      "license": "External NIST archive. Check the release terms before reuse. No redistribution here.",
+      "family": "FTC07",
+      "split": "holdout",
+      "reference_method": "OpenCascade solid-only XYZ extents in millimetres",
+      "xyz_mm": [
+        311.605909,
+        135.89,
+        222.705909
+      ],
+      "uncertainty_mm": 0.1,
+      "bodies": 1,
+      "expected": "geometry",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "sha256": "a0bc551656780b26d7a0ee1beedbc07d43f41efa092f74f3c2d8383417f04481",
+      "member": "AP203 geometry only/nist_ftc_07_asme1_rd.stp"
+    },
+    {
+      "id": "FTC07-AP242",
+      "representation": "AP242",
+      "units": "INCH",
+      "origin": "https://www.nist.gov/document/nist-pmi-step-files",
+      "license": "External NIST archive. Check the release terms before reuse. No redistribution here.",
+      "family": "FTC07",
+      "split": "holdout",
+      "reference_method": "OpenCascade solid-only XYZ extents in millimetres",
+      "xyz_mm": [
+        311.60591,
+        135.89,
+        222.70591
+      ],
+      "uncertainty_mm": 0.1,
+      "bodies": 1,
+      "expected": "geometry",
+      "exclusions": [
+        "Manufacturing eligibility",
+        "Commercial validation",
+        "Engineering approval"
+      ],
+      "sha256": "aa8115c12e12a99cc439477cbfd222916f9ec629fbb3c9002b18e0c264c9a892",
+      "member": "nist_ftc_07_asme1_ap242-e2.stp"
+    }
+  ]
+}

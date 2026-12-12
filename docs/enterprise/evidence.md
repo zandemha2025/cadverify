@@ -29,7 +29,7 @@ For an actual pilot, separate developer, integration, user acceptance and produc
 
 ## Engineering qualification backlog
 
-These are proposed changes, not current capabilities. The named owner can start on local data. Each item is independently reviewable. For every item replay the named scenario, save input and output digests and compare the same fixture against the previous revision. Repeat five times after warm-up. Investigate any change in classification, a new timeout or more than 20% median time regression before acceptance. This is an internal review threshold, not a published benchmark.
+These criteria govern qualification. The section below records which checks run locally and which still require an independent reviewer. Each item is independently reviewable. For every item replay the named scenario, save input and output digests and compare the same fixture against the previous revision. Repeat five times after warm-up. Investigate any change in classification, a new timeout or more than 20% median time regression before acceptance. This is an internal review threshold, not a published benchmark.
 
 | ID, owner, depends on | Implementation | Evidence required to close |
 | --- | --- | --- |
@@ -46,3 +46,42 @@ These are proposed changes, not current capabilities. The named owner can start 
 Every result needs input hashes, original units, coordinate frame, revision, usage, assumptions, rate and rules versions, engine SHA, solver or parser version, observation time, validity interval, actor and reproducible reason codes. Distinguish a missing charge from a documented zero. A scenario range is not a measured confidence interval. Compare estimates with what the alternative would have cost for the same delivered quantity, currency, duty, quality and timing. Freeze a copy before the outcome is known.
 
 For a no-data sanity check, the published campus example adds to $8.55. A manufacturing quote with an undisclosed setup charge cannot pass that test as an actual. Test missing material, minutes versus hours, per-100 price versus per-unit, stale exchange rate, foreign currency and tax-included invoices. Each must either normalize exactly once with recorded provenance or stay incomparable.
+
+## Geometry and blind review checks
+
+### E01 and E02
+
+Start from the repository root with Python 3.12 and the backend dependencies. Follow [the archive instructions](nist.md#reproduce-the-check) to set `work` and obtain the pinned NIST ZIP. For an offline smoke check, run the first command alone with `--family triangles` and omit the ZIP. Run the worker check with a trusted local image that has the backend dependencies and a Python entry point. Set `WORKER_IMAGE` to its tag or digest. The script never pulls an image.
+
+```sh
+PYTHONPATH=backend PARSE_POOL_WORKERS=1 python scripts/enterprise/reference_corpus.py "$work/PMI.zip" > "$work/host.json"
+scripts/enterprise/reference_worker.sh "$work/PMI.zip" > "$work/linux.json"
+PYTHONPATH=backend PARSE_POOL_WORKERS=3 COMPUTE_MEMORY_BUDGET_MB=4096 python -m pytest -q backend/tests/test_parse_diagnostics.py backend/tests/test_parse_pool_retire.py backend/tests/test_parse_pool.py backend/tests/test_assembly_ladder.py
+python -m unittest discover -s scripts/enterprise -p 'test_*.py'
+```
+
+The [manifest](../../backend/tests/reference-corpus/manifest.json) pins 12 cases. The [runner](../../scripts/enterprise/reference_corpus.py) checks the manifest, archive and individual file hashes before parsing. It rejects split overlap by file digest or family. The analytic STL cases cover explicit inch conversion, metric scale, orientation, and extreme sizes. The upload preflight must return HTTP 400 with a reason for the invalid STL and unknown extension. The NIST FTC 06 control and FTC 07 holdout each have two representations. The archive stays outside the repository.
+
+The [Linux runner](../../scripts/enterprise/reference_worker.sh) mounts a read-only snapshot of committed backend sources from `HEAD` or `WORKER_REVISION`. It uses an isolated network, two CPUs and a 4 GiB limit. Record the image digest, parser revision and report together. Each STEP test runs the [solid reference](../../scripts/enterprise/nist.py), document annotation reader and production parser in separate processes. The [stage recorder](../../backend/src/parsers/parse_trace.py) tracks each attempt in [the worker pool](../../backend/src/parsers/parse_pool.py) and [the mesher](../../backend/src/parsers/step_mesher.py). Elapsed time includes startup and the recovery part. Peak bytes are the largest single process observation. They cannot establish total memory consumption.
+
+**Local observation at parser revision `08b5f294`.** All 12 cases passed on macOS arm64 and on an emulated Linux amd64 worker with that revision's parser modules mounted on the cached `99a96892` release image. No native exits occurred. The Linux run used Python 3.12.16, OCP 7.9.3.1.1, Gmsh 4.15.2 and Trimesh 5.1.0. The four NIST cases returned one watertight body with consistent winding, dimensions within 0.1 mm of the frozen reference, and a successful 20 × 15 × 10 mm recovery box.
+
+| Linux input | Source units | Parser wall seconds | Peak bytes | Outcome of first method |
+| --- | --- | ---: | ---: | --- |
+| FTC 06 AP203 | inch | 15.005 | 914702336 | Completed |
+| FTC 06 AP242 | mm | 45.989 | 892215296 | CPU cap, recovered on retry |
+| FTC 07 AP203 | inch | 31.719 | 1514872832 | Completed |
+| FTC 07 AP242 | inch | 39.149 | 953888768 | Mesher exception, recovered on retry |
+
+Direct shape links were present for 46 of 47 dimensions, 27 of 27 tolerances and 4 of 59 datums on FTC 06 AP242. FTC 07 AP242 had 17 of 27, 25 of 25 and 59 of 59 respectively. Indirect references need human interpretation. Matching bounds and nonempty links cannot validate local surfaces, tolerance semantics, a drawing or a production deployment. Any failed assertion holds the family in the report. The [forced-exit test](../../backend/tests/test_parse_diagnostics.py) separately kills disposable workers and checks recovery on the same pool. Preserve failed reports when rerunning.
+
+### E04
+
+Run `python scripts/enterprise/blind_review.py demo` for two synthetic cases evaluated twice. The first run matches both labels. The second introduces one critical false eligible and holds FTC 07. [The tests](../../scripts/enterprise/test_blind_review.py) also cover false blocks, abstention, absent reviews, split votes, expired authority, signer reuse and tampering. These results describe fixture behavior only.
+
+1. The coordinator builds the input using the `Review` schema in [blind_review.py](../../scripts/enterprise/blind_review.py). Record a dated method, held-out case, site, drawing digest, criterion, severity and prediction. Include distinct public Ed25519 keys, identities, expiry dates and authority references for roles `a`, `b` and `adjudicator`. Verify credentials and independence outside this tool.
+2. Run `python scripts/enterprise/blind_review.py prepare input.json batch`. Keep the printed SHA-256 in an independent record before reading labels. Retain `frozen.json` privately. Give each reviewer only `packet.json` and access to the corresponding drawings in the approved environment. Check that the criteria themselves do not disclose predictions.
+3. Each reviewer signs the canonical UTF-8 JSON for a `Label` with their own key. The `sign` helper accepts an in-memory signing object. Supply the drawing-based reasoning, any exception and the uncertainty separately. Keep votes separate until both have signed. For a disagreement, the third signer must inspect the drawing and bind both ballots with `conflict`. Combine the signed envelopes in one JSON array.
+4. Run `python scripts/enterprise/blind_review.py score batch/frozen.json ballots.json --expected-sha256 "$anchor"` with the recorded digest. Compare each family, site and severity. Coverage divides classified predictions with a resolved reference by all cases. An absent or abstaining reference counts as missing. Predictions that abstain against a resolved reference count separately. Any unresolved case, adverse result, uncertainty or exception returns a hold. A clean fixture run still sets `qualified` to false.
+
+No human reviewer has endorsed these fixtures. Signatures authenticate possession of a key. The coordinator remains responsible for identity, competence, applicable scope, drawing access and independent custody of the freeze digest.
