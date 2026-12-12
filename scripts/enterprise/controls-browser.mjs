@@ -244,6 +244,26 @@ await checkWorkspace(async ({ p, team, open, rec, view, button, noClip, req }) =
     await snap("receipt");
     await noClip(p, 320);
     await view(p, "receipt-320", true);
+    await nav("Profile");
+    await field("Upload policy").selectOption("standard");
+    await field("I reviewed how").check();
+    await save("Save policy", "Organization policy saved.");
+    await nav("Encrypted files");
+    await notice(createHash("sha256").update(payload).digest("hex"));
+    await snap("standard-receipt");
+    rec(
+      "Standard policy keeps the receipt and withholds the original",
+      (await button(p, "Verify and download").count()) === 0 &&
+        (await field("Original file").count()) === 0 &&
+        (await button(p, "Check disposal").isEnabled()),
+    );
+    await nav("Profile");
+    await field("Upload policy").selectOption("restricted");
+    await field("I reviewed how").check();
+    await save("Save policy", "Organization policy saved.");
+    await nav("Encrypted files");
+    const original = await verifyDownload("Verify and download");
+    rec("Restoring the restricted policy returns the same original", original.equals(payload));
   } else
     console.log("Vault round trip not run. Requires an ephemeral deployment region and synthetic key ring.");
 });
