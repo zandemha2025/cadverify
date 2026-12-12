@@ -149,19 +149,20 @@ async def describe(session: AsyncSession, org: str) -> dict:
             "events_count": count, "blockers": blockers(profile, retention), "classes": DATA_CLASSES}
 
 
+def audit_reference(policy: TenantPolicy, value: str) -> str:
+    return hmac.digest(policy.audit_salt, value.encode(), "sha256").hex()
+
+
 async def control_event(session: AsyncSession, policy: TenantPolicy, actor: int | None, action: str,
                         resource: str, *, outcome: str = "allowed", reason: str = "policy",
                         revision: int | None = None, actor_type: str = "user", correlation: str | None = None) -> None:
     """Use a fixed vocabulary and pseudonyms. Never copy the request, CAD, link or free-text note."""
-    def pseudonym(value: str) -> str:
-        return hmac.digest(policy.audit_salt, value.encode(), "sha256").hex()
-
     uid = str(ULID())
-    payload = {"id": uid, "actor_type": actor_type, "principal": pseudonym(f"user:{actor}"),
-               "tenant": pseudonym("organization:" + policy.org_id), "scope": action.partition(".")[0],
-               "resource": pseudonym("resource:" + resource), "revision": revision, "action": action,
+    payload = {"id": uid, "actor_type": actor_type, "principal": audit_reference(policy, f"user:{actor}"),
+               "tenant": audit_reference(policy, "organization:" + policy.org_id), "scope": action.partition(".")[0],
+               "resource": audit_reference(policy, "resource:" + resource), "revision": revision, "action": action,
                "result": outcome, "reason": reason, "policy_version": policy.version, "utc": now().isoformat(),
-               "correlation": pseudonym(correlation) if correlation else uid}
+               "correlation": audit_reference(policy, correlation) if correlation else uid}
     session.add(ControlEvent(org_id=policy.org_id, id=uid, payload=payload, digest=digest(payload)))
     await session.flush()
 
@@ -290,7 +291,9 @@ async def change(session: AsyncSession, ctx: OrgAuthContext, operation: str, bod
                 raise HTTPException(422, "Duplicate or unknown data class")
             policy.retention = {**policy.retention, **rules}
         elif operation == "hold":
-            session.add(DataHold(org_id=org, owner_id=ctx.user_id, resource=body["resource"], reason=body["reason"]))
+            hold_id = str(ULID())
+            session.add(DataHold(org_id=org, id=hold_id, owner_id=ctx.user_id,
+                                 resource=body["resource"], reason=body["reason"]))
         elif operation == "release_hold":
             hold = await session.get(DataHold, (org, hold_id))
             if not hold or hold.owner_id != ctx.user_id:
