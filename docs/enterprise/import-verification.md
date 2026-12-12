@@ -1,8 +1,39 @@
 # Verify the local file exchange
 
-Review a file under **Decisions → Source imports** as an organization administrator. The preview and the published snapshot are separate records. The browser can change a training description only when the isolated local simulator is explicitly enabled. It never submits a purchase, moves inventory, releases a drawing or contacts a supplier.
+Open **Decisions → Imports** as an organization administrator. Choose **Check a spreadsheet** for a one-period inventory or paired-demand calculation. Choose **New import** to reconcile an export from a business system. Only the latter offers local publication. The browser can change a training description only when the isolated local simulator is explicitly enabled. It never submits a purchase, moves inventory, releases a drawing or contacts a supplier.
+
+## Check a spreadsheet without supplier data
+
+The [worksheet form](../../frontend/src/components/v4/decisions/import-worksheet.tsx) accepts a UTF-8 text export. In your spreadsheet application, export one sheet as CSV or tab-separated text. Remove confidential and restricted data before uploading. ScaleCAD receives the full text when you check the columns. It records the selected values, mapping, omitted column names, checksums and results when you save. Administrators in your organization can inspect those records.
+
+1. Choose a calculation. Use **Download sample** for an editable example or **Use sample data** to try it immediately. You can also upload a file or paste text. Keep the original bytes for verification. Editing or pasting can change line endings.
+2. Confirm the separator and the line containing the headers. Choose **Check columns**. Inspect suggested mappings and excluded columns. Enter the date of the data, a name and the number format. The default accepts digits only. Decimal-comma format reads `1.250` as 1,250 pieces. Decimal-point format would reject this quantity as fractional.
+3. Choose **Save worksheet check**. Filter **Source lines** to **Rejected**. A rejected row stops the overall calculation. Expand **Source values and row hash** for the selected fields. Correct the source and use **Check a corrected file** with the entire export. Confirm the retained settings. The earlier worksheet stays accessible through **Previous worksheet**. A second simultaneous correction must reopen the new version first.
+
+| Calculation | Inputs and interpretation | Check by hand |
+| --- | --- | --- |
+| Stock | One row per site and part. Demand excludes pieces already reserved. Count individual pieces. If the sheet only includes `Item,Stock,Demand`, specify a single site and explicitly confirm the units and that no further reservations apply. A blank reserved cell in a mapped column is unknown. | The example has 1,250 pieces on hand and 260 reserved. Demand for 1,000 more pieces leaves a gap of ten. Stock at another site cannot offset it. Check pending receipts and reconcile excess reservations before acting. |
+| Pairs | One row per site, style and size. Enter good pairs and a whole yield percentage. If a yield column is absent you can declare one assumption for the sheet. A shared limit counts available starts at a single site. Blank capacity means unknown. | At 90% yield the two sizes require 67 and 134 starts. At 80% they require 75 and 150. A limit of 201 falls short by 24 starts. This calculation excludes tool life, staffing, transfer eligibility and shipping dates. |
+
+Use at most 8 MB, 80 named columns, 10,000 records including blanks and a header on line 1 through 25. The [calculator](../../backend/src/imports/worksheet.py) recognizes commas, semicolons and tabs. It rejects ambiguous keys, unsupported units and malformed quantities. It does not read native workbooks, execute formulas, verify the supplied period or infer omitted rows. The [journal](../../backend/src/imports/worksheet_store.py) keeps the results outside published sources. A passing calculation confers no qualification or release authority.
+
+### Reproduce a saved result offline
+
+Open **Sources and offline checks** and keep the source and evidence SHA-256 values separately. Choose **Download evidence**. The JSON includes the prior evidence digest for a correction. The source digest covers the entire text, including the preamble, line endings and excluded values. A row digest covers the ordered list of parsed cells before trimming. A line number identifies the first physical line of the record.
+
+Use Python 3.11 or later with the [standalone verifier](../../backend/src/imports/worksheet.py) from the matching release. Replace the example filenames and digest with the saved values. No install, database or network is needed for this replay.
+
+```sh
+python3 -I -S backend/src/imports/worksheet.py worksheet-report.json stock.csv "$EVIDENCE_SHA256"
+```
+
+The verifier checks the downloaded bytes against the separately recorded digest and repeats the calculation from the source text. A match establishes reproducibility only. The report carries no independent signature or proof that the source was accurate.
 
 ## Reproduce the evidence
+
+The [worksheet browser](../../scripts/enterprise/imports-worksheet-browser.mjs) uses the loopback setup below. At `ac45cb79` it passed 32 assertions including a multilingual 22-line correction, a three-column file, a downloaded sample, a capacity change, a reload and a digest check. The separate source and linked-source browsers passed 157 and 48 checks. The latter asserts that the screen names the quality hold and the saved scenario is stale for that reason.
+
+The [file tests](../../backend/tests/test_import_worksheet.py) and [signed tests](../../backend/tests/test_import_worksheet_pg.py) include a trial administrator, denied viewers and other organizations, altered bytes, concurrent edits, publication refusal and historical replay. The focused import run passed 108 tests and five form checks. Three catalog measurements were excluded while other suites shared the host. In a separate copy, weakening the arithmetic, duplicate, provenance, correction and storage checks caused seven of 19 worksheet tests to fail.
 
 Use a disposable database and generated fixture accounts. From the repository root, run `scripts/enterprise/planning_verify.sh --runs 21` with `PYTHON` set to the absolute path of the backend environment. It creates a private PostgreSQL cluster, migrates it, exercises the signed service and deletes the cluster. The path it prints contains the recorded measurements and test results. Use `node --test frontend/src/components/v4/decisions/import-model.test.ts` to test control fields, byte preservation and reject counts.
 
