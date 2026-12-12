@@ -14,8 +14,8 @@ adds what the file's own geometry says:
 * weldments: each member's stock (plate, sheet, tube, bar, angle, from its
   cross-section and length), its weight and material at list price, the joints
   where members touch (count, and a weld length labelled as an estimate) and
-  the fabrication route (cut, prep, weld, finish). ScaleCAD has no weld pricing:
-  the response says so and gives no number for it.
+  the fabrication route. Where the steel reference model applies, report its
+  uncalibrated estimate and exclusions separately from raw stock values.
 
 Quantities are per file: at a quantity of 10 frames, a tube that appears twice
 in the frame is costed at 20. Bounded by a design cap and a deadline; a body not
@@ -268,9 +268,7 @@ def check_bodies_sync(
 ) -> dict:
     """Every body of the file checked as its own part, plus the file's total.
 
-    ``weldment_quotes`` (from the async caller, which owns the session) is the
-    org's count of quote-typed ground-truth rows for process ``weldment_fab``;
-    it feeds the weldment block's calibration state honestly."""
+    ``weldment_quotes`` is a record count for display only."""
     from src.costing.rates import build_rate_card
 
     started = time.monotonic()
@@ -332,7 +330,7 @@ def check_bodies_sync(
     checked = sum(len(d["bodies"]) for d in designs if d.get("status") == "ok")
     out["checked"] = {"bodies": checked, "of": len(bodies), "designs": len(designs)}
     if weldment:
-        members = [d for d in designs if d.get("stock_material")]
+        members = [d for d in designs if d.get("status") == "ok" and d.get("stock_material")]
         material = round(sum(d["stock_material"]["usd"] * d["copies"] for d in members), 2) if members else None
         mass = round(sum(d["stock_material"]["mass_kg"] * d["copies"] for d in members), 3) if members else None
         complete = len(members) == len(designs)
@@ -342,12 +340,16 @@ def check_bodies_sync(
             if not d.get("cut_blank"):
                 kind = (d.get("stock") or {}).get("kind")
                 uncut[kind] = uncut.get(kind, 0) + int(d.get("copies") or 1)
-        cut_n = sum(int(d.get("copies") or 1) for d in designs if d.get("cut_blank"))
+        # Sheet-route blanks already include stock. Their raw stock remains
+        # in material_usd as a separate reference, never in the fabrication sum.
+        stock_usd = sum(d["stock_material"]["usd"] * d["copies"] for d in members if not d.get("cut_blank"))
+        blank_designs = [d for d in designs if d.get("cut_blank")]
+        cut_n = sum(d["copies"] for d in blank_designs)
         cut_usd = {}
         for q in quantities:
             vals = [d["cut_blank"][str(q)]["unit_cost_usd"] * d["copies"]
-                    for d in designs if d.get("cut_blank") and (d["cut_blank"].get(str(q)) or {}).get("unit_cost_usd") is not None]
-            cut_usd[str(q)] = round(sum(vals), 2) if vals else None
+                    for d in blank_designs if (d["cut_blank"].get(str(q)) or {}).get("unit_cost_usd") is not None]
+            cut_usd[str(q)] = round(sum(vals), 2) if vals and len(vals) == len(blank_designs) else None
         # ── weldment fabrication economics (src.costing.weldment) ──────────
         # Member cutting + weld deposition priced with every constant either
         # cited (AWS D1.1 Table 5.7 fillet sizing) or labeled UNCALIBRATED;
@@ -369,24 +371,34 @@ def check_bodies_sync(
                 priced_cut_copies += copies
         weld_len = joints.get("weld_length_mm_estimate")
         breakdown = None
-        if material is not None and weld_len and max_member_mm > 0:
+        if mclass != "steel":
+            why = "the reference model only covers steel"
+        elif not complete or material is None:
+            why = "incomplete member check or missing stock price"
+        elif not weld_len:
+            why = "no weld length estimate"
+        elif max_member_mm <= 0:
+            why = "no member thickness"
+        elif cut_n and None in cut_usd.values():
+            why = "missing plate blank price at a requested quantity"
+        else:
+            why = None
             try:
                 breakdown = weld_cost.weldment_breakdown(
                     weld_length_mm=float(weld_len),
                     thicker_member_mm=max_member_mm,
                     members=cut_members,
-                    material_usd=float(material),
-                    cut_blanks_usd=float(sum(v or 0.0 for v in cut_usd.values()) / max(1, len(cut_usd)))
-                    if cut_usd else 0.0,
+                    material_usd=float(stock_usd),
+                    member_count=len(bodies),
+                    cut_blanks_usd=cut_usd if cut_n else 0.0,
                     quantities=quantities,
                 )
             except Exception:
+                why = "the fabrication calculation failed"
                 logger.warning("weldment breakdown failed", exc_info=True)
-        # What remains honestly unpriced: members the breakdown couldn't cut-
-        # price (no section area read), plus finishing (surface treatment).
         uncut_copies = sum(uncut.values())
         uncut_residual = uncut_copies - priced_cut_copies if breakdown is not None else uncut_copies
-        not_priced = (["cutting some members (no section read)"] if uncut_residual > 0 else []) + ["finishing"]
+        not_priced = (["cutting some members (no section read)"] if uncut_residual > 0 else []) + ["edge prep", "finishing"]
         out["weldment"] = {
             "route": ["cut", "prep", "weld", "finish"],
             "members": len(bodies),
@@ -399,15 +411,9 @@ def check_bodies_sync(
             "weld_length_mm_estimate": joints.get("weld_length_mm_estimate"),
             "not_priced": not_priced,
             "words": (
-                "The frame is priced as member stock at list $/kg"
-                + ("" if complete else " (for the members read as stock)")
-                + (f"; {cut_n} plate{'s' if cut_n != 1 else ''} as laser-cut blanks on the sheet-metal route"
-                   if cut_n else "")
-                + ", plus member cutting and weld deposition on UNCALIBRATED "
-                  "reference rates (AWS D1.1 Table 5.7 fillet sizing) — the "
-                  "band is the wide assumption tier until real quotes accrue; "
-                  + (", ".join(not_priced[:-1]) + " and " + not_priced[-1] if len(not_priced) > 1
-                     else not_priced[0]) + " isn't priced."
+                "The estimate uses UNCALIBRATED rates for steel fabrication and "
+                "AWS D1.1 Table 5.7 for assumed fillet sizing. Plate blank prices include stock. "
+                "The range reflects assumptions. Exclusions include " + ", ".join(not_priced) + "."
             ),
         }
         if breakdown is not None:
@@ -423,18 +429,14 @@ def check_bodies_sync(
                 "confidence": {q: v["confidence"] for q, v in breakdown["totals"].items()},
             }
         else:
-            why = ("no weld length estimate" if not weld_len
-                   else "no member thickness" if max_member_mm <= 0 else "no material price")
             out["weldment"]["not_priced"] = (
                 ([f"cutting {part_types._count_words(uncut)}"] if uncut else [])
                 + ["edge prep", "welding", "finishing"]
             )
             out["weldment"]["words"] = (
-                "The members' material is at list price per kg"
-                + ("" if complete else " (for the members read as stock)")
-                + (f"; {cut_n} plate{'s' if cut_n != 1 else ''} priced as laser-cut blanks on the sheet-metal route"
-                   if cut_n else "")
-                + f"; welding couldn't be priced for this frame ({why}) — see not_priced."
+                f"No fabrication estimate because {why}. "
+                + ("Stock values use net weight and list prices." if material is not None
+                   else "No member material price is available.")
             )
             out["total"] = None
     else:

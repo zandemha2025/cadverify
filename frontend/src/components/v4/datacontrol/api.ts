@@ -101,6 +101,7 @@ export interface ShareLinkFields {
 }
 
 export interface ShareLinkRow {
+  release_ready?: boolean;
   kind: LinkKind;
   id: string;
   /** null for a package's link. */

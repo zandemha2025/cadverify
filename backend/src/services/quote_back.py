@@ -1,43 +1,32 @@
-"""Vendor quote-back on public share links — the flywheel's front door.
+"""Collect supplier prices against exactly what the buyer shared.
 
-A supplier opening ``/s/cost/{short_id}`` can answer with their actual price
-(and optional lead time) in 30 seconds. The answer lands as a ground-truth
-record on the SHARER's org (``source_type='quote'`` — a real quote, real
-data), plus a notification so the owner sees it. This is how a share link
-stops being a one-way view and becomes the should-cost loop's ground-truth
-collector: every shared part starts measuring the estimate against reality.
-
-Honesty rails, matching the ground-truth service's own:
-* the record is QUOTE-typed and labelled vendor-entered; it never flips any
-  ``validated`` flag by itself (calibration apply is still the owner's
-  explicit, pilot-gated action);
-* a vendor cannot see anything the share didn't already show them — the form
-  accepts only price/lead/shop/contact/note;
-* rate-limited at the route (10/hour/link), so a link can't be spammed into
-  the org's ground-truth table.
+A link grants access, not a verified supplier identity. Keep incoming answers
+append-only and outside calibration until the buyer independently checks and
+imports the evidence. Never let public responses overwrite actuals.
 """
 from __future__ import annotations
 
-import logging
+import hashlib
+import json
+import re
 from typing import Any, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.db.models import CostDecision
-from src.services import share_links
-
-logger = logging.getLogger("cadverify.quote_back")
+from src.db.models import CostDecision, GroundTruthRecordRow
+from src.services import groundtruth_service, notification_service, share_links, supplier_links
 
 _MAX_NOTE = 500
 _MAX_TEXT = 120
 
 
 def _clean_text(value: Any, limit: int) -> Optional[str]:
-    if not isinstance(value, str):
+    if value is None:
         return None
-    value = value.strip()
-    return value[:limit] or None
+    if not isinstance(value, str) or len(value) > limit or "\x00" in value:
+        raise ValueError(f"Use plain text up to {limit} characters.")
+    return value.strip() or None
 
 
 async def submit_quote_back(
@@ -51,7 +40,7 @@ async def submit_quote_back(
     links propagate untouched.
     """
     d = (
-        await session.execute(select(CostDecision).where(CostDecision.share_short_id == short_id))
+        await session.execute(select(CostDecision).where(CostDecision.share_short_id == short_id).with_for_update())
     ).scalar_one_or_none()
     d = share_links.public_or_raise(d, "Shared cost decision not found")
 
@@ -60,84 +49,83 @@ async def submit_quote_back(
         raise ValueError("unit_cost_usd must be a number (dollars per part)")
     try:
         unit_cost = float(raw_cost)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError("unit_cost_usd must be a number (dollars per part)") from None
     if not 0.0001 <= unit_cost <= 10_000_000.0:
         raise ValueError("unit_cost_usd must be between $0.0001 and $10,000,000")
 
-    quantity = payload.get("quantity")
-    if quantity is None:
-        from src.services import supplier_links
-
-        quantity = supplier_links.shows(d)["quantity"] or 100
-    if not isinstance(quantity, int) or isinstance(quantity, bool) or not 1 <= quantity <= 2_147_483_647:
-        raise ValueError("quantity must be a whole number of parts")
+    req = supplier_links.frozen_request(d)
+    if not req or not supplier_links.quotable(d):
+        raise ValueError("Ask the buyer for a new link with a quantity and material.")
+    quantity = payload.get("quantity", req["quantity"])
+    if type(quantity) is not int or quantity != req["quantity"]:
+        raise ValueError("Quote the quantity shown in this request.")
+    process = payload.get("process", req["process"])
+    if not isinstance(process, str) or process not in groundtruth_service.KNOWN_PROCESSES:
+        raise ValueError("Choose the manufacturing process you are quoting.")
+    if req["process"] and process != req["process"]:
+        raise ValueError("Quote the process requested by the buyer.")
 
     lead_days = payload.get("lead_days")
     if lead_days is not None:
         if not isinstance(lead_days, int) or isinstance(lead_days, bool) or not 1 <= lead_days <= 3650:
             raise ValueError("lead_days must be 1-3650 days")
 
-    result = d.result_json or {}
-    decision = result.get("decision") or {}
-    process = d.make_now_process or decision.get("make_now_process") or ""
-    if not process:
-        estimates = result.get("estimates") or []
-        process = (estimates[0] or {}).get("process") if estimates else ""
-    if not process:
-        raise ValueError("This record carries no routed process to quote against")
-
     shop = _clean_text(payload.get("shop_name"), _MAX_TEXT)
     contact = _clean_text(payload.get("contact"), _MAX_TEXT)
     note = _clean_text(payload.get("note"), _MAX_NOTE)
-    notes = "; ".join(
-        part for part in (
-            f"vendor lead {lead_days} days" if lead_days else "",
-            f"contact {contact}" if contact else "",
-            note or "",
-        ) if part)
+    # The decision lock serializes retries and revocation. Store no bearer token.
+    fingerprint = json.dumps([short_id, process, quantity, unit_cost, lead_days, shop, contact, note])
+    receipt = hashlib.sha256(fingerprint.encode()).hexdigest()
+    response = {
+        "ok": True, "quantity": quantity, "process": process,
+        "message": "Thank you — the buyer received your quote.",
+    }
+    existing = (await session.execute(
+        select(GroundTruthRecordRow.id).where(
+            GroundTruthRecordRow.org_id == d.org_id,
+            GroundTruthRecordRow.part_id == d.mesh_hash,
+            GroundTruthRecordRow.source == groundtruth_service.PUBLIC_QUOTE_SOURCE,
+            GroundTruthRecordRow.vendor_quote_id == receipt,
+        ).limit(1)
+    )).first()
+    if existing:
+        return response
 
-    from src.services import groundtruth_service, notification_service
-
-    record = await groundtruth_service.ingest_record(
-        session, org_id=d.org_id, user_id=None,
-        payload={
-            "part_id": d.mesh_hash,
-            "process": process,
-            "quantity": quantity,
-            "actual_unit_cost_usd": unit_cost,
-            "material_class": result.get("material_class") or "polymer",
-            "shop": shop,
-            "source": "share-link quote-back",
-            "source_type": "quote",
-            "match_basis": "chosen",
-            "vendor_quote_id": short_id,
-            "notes": notes or "vendor quote via share link",
-        },
-    )
+    # Generic ingest would replace earlier evidence with the same shop and scope.
+    digest = d.mesh_hash if re.fullmatch(r"[a-fA-F0-9]{64}", d.mesh_hash) else None
+    buyer_note = supplier_links.shows(d)["note"]
+    notes = "\n".join(line for line in (
+        f"Material · {req['material']}",
+        *req.get("specs", []),
+        f"Buyer note · {buyer_note}" if buyer_note else None,
+        f"Supplier lead time · {lead_days} days" if lead_days else None,
+        f"Supplier contact · {contact}" if contact else None,
+        f"Supplier note · {note}" if note else None,
+    ) if line)
+    session.add(GroundTruthRecordRow(
+        org_id=d.org_id, user_id=None, part_id=d.mesh_hash, process=process,
+        quantity=quantity, actual_unit_cost_usd=unit_cost, shop=shop,
+        material_class=d.result_json["material_class"], source_type="quote",
+        source=groundtruth_service.PUBLIC_QUOTE_SOURCE, stand_in=True,
+        evidence_sha256=digest, match_basis="file_hash" if digest else None,
+        vendor_quote_id=receipt,
+        notes=notes,
+    ))
     await notification_service.emit_notification(
         session,
         org_id=d.org_id,
         kind="quote.received",
-        title=f"Quote received: {shop or 'a vendor'} — ${unit_cost:,.2f} each at {quantity:,}",
-        body=(f"{d.filename or 'a shared part'}: a vendor answered the share link with "
+        title=f"Unverified quote: {shop or 'a vendor'} — ${unit_cost:,.2f} each at {quantity:,}",
+        body=(f"{d.filename or 'a shared part'}: {process} via share link, "
               f"${unit_cost:,.2f} per part at quantity {quantity:,}"
               + (f", lead {lead_days} days" if lead_days else "")
-              + ". It landed in Ground truth (source: quote); calibration stays your explicit call."),
-        dest="app",
+              + ". Review the reply in Shop, Actual costs. This reply is excluded from calibration."),
+        dest="records",
         source_type="cost_decision",
         source_id=str(d.ulid),
         metadata={"unit_cost_usd": unit_cost, "quantity": quantity,
-                  "lead_days": lead_days, "vendor_quote_id": short_id},
+                  "lead_days": lead_days, "vendor_quote_id": receipt, "process": process},
     )
     await session.commit()
-    logger.info(
-        "quote_back recorded short_id=%s org=%s process=%s qty=%s unit_cost=%.4f",
-        short_id, d.org_id, process, quantity, unit_cost,
-    )
-    return {
-        "ok": True,
-        "quantity": quantity,
-        "process": process,
-        "message": "Thank you — the buyer received your quote.",
-    }
+    return response

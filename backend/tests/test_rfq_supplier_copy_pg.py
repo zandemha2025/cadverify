@@ -88,7 +88,7 @@ async def _seed():
             return CostDecision(user_id=uid, org_id=org, mesh_hash=h, params_hash=f"p-{uuid.uuid4().hex}",
                                 engine_version="t", filename=name, file_type=ftype, result_json=RESULT,
                                 make_now_process="cnc_3axis", crossover_qty=241, quantities=[1, 100, 1000],
-                                approval_status="unreviewed", created_at=when)
+                                approval_status="approved", approved_at=when, created_at=when)
 
         now = datetime.now(timezone.utc)
         single = record(h_single, "single.stl", "stl", now)
@@ -168,6 +168,20 @@ async def test_a_package_carries_the_kept_cad_of_a_single_check_and_of_a_recheck
                                                       "email": f"buyer-{w['tag']}@example.com"}
             light = await client.post("/api/v1/rfq-packages/preview", json={"decision_ids": ids, "cad": False})
             assert [r["cad_kept"] for r in light.json()["items"]] == [None, None]
+
+            for asked in (None, 420):
+                edited = await client.post("/api/v1/rfq-packages", json={
+                    "decision_ids": ids, "quantities": {ids[0]: asked, ids[1]: None}})
+                assert edited.status_code == 201, edited.text
+                updated = edited.json()["package"]
+                assert [item["request"]["quantity"] for item in updated["items"]] == [asked, None]
+                download = await client.get(f"/api/v1/rfq-packages/{updated['id']}/download.zip")
+                assert download.status_code == 200
+                with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+                    rows = list(csv.DictReader(io.StringIO(archive.read("line-items.csv").decode())))
+                    assert [(row["quantity"], row["yearly_volume"]) for row in rows] == [
+                        (str(asked or ""), ""), ("", "")]
+                    assert b"1,200" not in archive.read("supplier-brief.md")
 
         lines = list(csv.DictReader(io.StringIO(files["line-items.csv"].decode())))
         assert [(r["part"], r["quantity"], r["yearly_volume"]) for r in lines] == [

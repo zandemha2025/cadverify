@@ -179,8 +179,9 @@
 
 /* ---------- phones (N7) ---------- */
 @media (max-width:900px){
-.ob .nb-shopcard{position:fixed;left:12px;right:12px;width:auto;bottom:76px;z-index:8}
-.ob .nb-shopchip{position:fixed;left:12px;bottom:76px;z-index:8}
+.ob .pv:has(>.nb-shopcard,>.nb-shopchip)>.sheet{margin-bottom:12px}
+.ob .nb-shopcard,.ob .nb-shopchip{position:static;width:auto;z-index:auto;margin:0 12px 104px}
+.ob .nb-shopchip{align-self:flex-start}
 .ob .nb-toast{position:fixed;left:12px;right:12px;width:auto;bottom:76px;z-index:8}
 .ob .nb-tip{position:fixed;left:12px;right:12px;width:auto;bottom:80px;top:auto}
 .ob .nb-over{position:fixed}

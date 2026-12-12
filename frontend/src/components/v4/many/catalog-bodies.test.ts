@@ -15,7 +15,7 @@ const row = (extra: Partial<BoardRow>): BoardRow =>
     quantity_source: "run",
     verdict: null,
     bucket: "not_sorted",
-    reason: "Weldment member: Square tube 40 × 40 × 3 mm, 600 mm long. Welding isn't priced yet",
+    reason: "Weldment member: Square tube 40 × 40 × 3 mm, 600 mm long. Frame fabrication is excluded from member rows",
     route: null,
     material: { declared: null, class: null, note: null, name: "Mild Steel", mass_kg_each: 2.091, mass_basis: null },
     hours_each: null,
@@ -23,7 +23,7 @@ const row = (extra: Partial<BoardRow>): BoardRow =>
     mass_kg_total: 41.82,
     unit_cost_usd: null,
     total_cost_usd: null,
-    price_withheld: "welding isn't priced yet",
+    price_withheld: "frame fabrication is excluded from member rows",
     machine_rate_usd: null,
     marginal: false,
     capability: null,
@@ -41,6 +41,6 @@ test("a body of a split file says which file and how many per file", () => {
 });
 
 test("the board's search finds a split file's bodies by their own names", () => {
-  const rows = [row({ filename: "frame - body 1.stl" }), row({ filename: "cube.stl", item_id: "IT2" })];
+  const rows = [row({ filename: "frame - body 1.stl" }), row({ filename: "cube.stl", item_id: "IT2", reason: "No route", price_withheld: null })];
   assert.deepEqual(filterRows(rows, "all", "frame").map((r) => r.filename), ["frame - body 1.stl"]);
 });

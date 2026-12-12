@@ -38,6 +38,7 @@ import contextvars
 import logging
 import multiprocessing
 import os
+import sys
 import tempfile
 import threading
 import uuid
@@ -48,6 +49,13 @@ from concurrent.futures.process import BrokenProcessPool
 import trimesh
 
 logger = logging.getLogger("cadverify.parse_pool")
+
+if sys.platform == "darwin":
+    try:
+        import psutil
+    except ImportError:
+        psutil = None
+        logger.warning("Install the macOS development dependencies to enable per-worker CPU limits")
 
 # Upper bound on workers regardless of CPU count — parsing is memory-heavy
 # (each gmsh worker holds a full OCC context + mesh), so we cap independently
@@ -71,7 +79,7 @@ RETIRE_GRACE_SEC = 30.0
 # uninterruptible in-thread C call, so the ONLY way to bound a rung is to run it
 # in a KILLABLE subprocess and hard-kill it at its cap.
 #
-# The caps are CPU seconds in the rung's worker process (read from /proc), not
+# The caps are CPU seconds in the rung's worker process, not
 # wall time: on a loaded box a rung's wall time measures the load, and a
 # wall-clock cap gave the same part a different strategy and mesh, or a false
 # "can't be meshed". Wall time bounds the whole ladder only; running out of it
@@ -149,7 +157,15 @@ _CLK_TCK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 
 
 def _cpu_seconds(pid: int) -> float | None:
-    """CPU seconds (user + system) a process has used, from /proc; None when unreadable."""
+    """Worker CPU seconds (user + system), or None if the counter is unavailable."""
+    if sys.platform == "darwin":
+        if psutil is None:
+            return None
+        try:
+            times = psutil.Process(pid).cpu_times()
+            return times.user + times.system
+        except (psutil.Error, OSError):
+            return None
     try:
         with open(f"/proc/{pid}/stat") as fh:
             fields = fh.read().rsplit(")", 1)[1].split()
@@ -245,7 +261,7 @@ def _budget_sec() -> float:
 
 
 def _rung_caps(budget: float, n_rungs: int) -> list[float]:
-    """Per-rung wall-clock caps. rung 0 gets min(0.4*budget, 25s); the recovery
+    """Per-rung CPU caps. rung 0 gets min(0.4*budget, 25s); the recovery
     rungs evenly share 0.5*budget. Sum < budget so the honest 400 (all rungs
     failed) beats the route's total-budget 504."""
     # A big file's own budget (src.config.check_limits) lifts the fixed rung-0

@@ -15,7 +15,7 @@ import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { R } from "../routes";
 import { cx } from "../ui";
 import { methodName, money, plural, qtyWord, trimNum } from "./model";
-import { KIND_TITLE, bodyRows, bodyTitle, designOf, materialNote, metaLine, priceOf, quantitiesOf, totalOf, weldmentLines } from "./bodies-model";
+import { KIND_TITLE, bodyRows, bodyTitle, designOf, fabricationAt, materialNote, metaLine, priceOf, quantitiesOf, totalOf, weldmentLines } from "./bodies-model";
 import { SheetTop, type FigItem } from "./sheet-bits";
 import { startCheck } from "./store";
 import type { PartData } from "./ctx";
@@ -51,29 +51,35 @@ export function useBodies(data: PartData, opts: { sourceKept: boolean | null; qs
   const [opening, setOpening] = React.useState<number | null>(null);
   const [openError, setOpenError] = React.useState<string | null>(null);
   const asked = React.useRef<string | null>(null);
-  const material = data.cost?.material_class ?? null;
+  const cost = data.cost;
+  const defaultPolymer = pt?.kind === "weldment" && cost?.material_class === "polymer" && cost.assumptions?.some((a) => a.name === "material_class" && a.provenance === "DEFAULT");
+  const material = defaultPolymer ? null : cost?.material_class ?? null;
   const key = data.key;
+  const request = React.useMemo(
+    () => ({ materialClass: material, qty: opts.qs.slice(0, 6), owned: ownedProcessesFrom(data.machines ?? []) }),
+    [material, opts.qs, data.machines],
+  );
+  const sig = JSON.stringify([key, request]);
   // A file of several bodies opens on its bodies: the whole-file figures treat it as one block.
   React.useEffect(() => {
     if (multi && !opts.checking) setOpen(true);
   }, [!!multi, opts.checking]); // eslint-disable-line react-hooks/exhaustive-deps
   const run = React.useCallback(() => {
     if (!key || !multi) return;
+    asked.current = sig;
     setRunning(true);
+    setCheck(null);
     setError(null);
-    checkBodies(key, { materialClass: material, qty: opts.qs.slice(0, 6), owned: ownedProcessesFrom(data.machines ?? []) })
-      .then((c) => setCheck(c))
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "The bodies weren’t checked."))
-      .finally(() => setRunning(false));
-  }, [key, multi, material, opts.qs, data.machines]);
+    checkBodies(key, request)
+      .then((c) => { if (asked.current === sig) setCheck(c); })
+      .catch((e: unknown) => { if (asked.current === sig) setError(e instanceof Error ? e.message : "The bodies weren’t checked."); })
+      .finally(() => { if (asked.current === sig) setRunning(false); });
+  }, [key, multi, request, sig]);
   // Checked once the sheet is open and the file is kept (no upload, no check used).
   React.useEffect(() => {
     if (!open || !multi || !key || opts.checking || opts.sourceKept === false) return;
-    const sig = `${key}|${material ?? ""}`;
-    if (asked.current === sig) return;
-    asked.current = sig;
-    run();
-  }, [open, multi, key, material, opts.checking, opts.sourceKept, run]);
+    if (asked.current !== sig) run();
+  }, [open, multi, key, sig, opts.checking, opts.sourceKept, run]);
   const openBody = React.useCallback(
     (id: number) => {
       if (!key) return;
@@ -129,6 +135,8 @@ export function BodiesSheet({ b, qs, aligned, has3d }: { b: BodiesState; qs: num
   const rows = provisional ? [] : bodyRows(pt, b.check, q);
   const sel = pt.bodies.find((x) => x.id === b.pick) ?? pt.bodies[0];
   const total = totalOf(b.check, q);
+  const fabricated = fabricationAt(b.check, q);
+  const materialOnly = b.check?.weldment && !b.check.total && !b.check.weldment.breakdown;
   const figs: FigItem[] = [
     provisional
       ? { k: "Bodies", v: "Several", s: "from the product tree", tone: "warn" }
@@ -141,7 +149,10 @@ export function BodiesSheet({ b, qs, aligned, has3d }: { b: BodiesState; qs: num
           // Close pairs whose contact wasn't checked: "none found", not "none", and how many weren't checked.
           s: `${pt.contacts?.length ? "pairs of bodies" : pt.contacts_unchecked ? "none found" : "none"}${pt.contacts_unchecked?.pairs ? ` · ${pt.contacts_unchecked.pairs} not checked` : ""}`,
         },
-    { k: weldment ? "Members’ material" : `Total at ${qtyWord(q)}`, v: total.value, s: total.note, tone: b.check ? undefined : "warn" },
+    {
+      k: materialOnly ? "Members’ material" : `${weldment ? "Per frame" : "Total"} at ${qtyWord(q)}`,
+      v: total.value, s: total.note, tone: weldment || !b.check ? "warn" : undefined,
+    },
   ];
   const mnote = materialNote(b.check);
   return (
@@ -182,9 +193,9 @@ export function BodiesSheet({ b, qs, aligned, has3d }: { b: BodiesState; qs: num
           </div>
         ) : null}
         {mnote ? <p className="pmeta" style={{ margin: "6px 12px 0" }}>{mnote}</p> : null}
-        {quantities.length > 1 && b.check && (!weldment || b.check.weldment?.cut_blanks) ? (
-          <div className="gh">
-            <span>Per file, at</span>
+        {quantities.length > 1 && b.check ? (
+          <div className="gh" style={{ gap: 8 }}>
+            <span>{weldment ? "Frames" : "Per file, at"}</span>
             <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
               {quantities.map((n) => (
                 <button key={n} type="button" className={cx("btn sm", n === q && "ink")} aria-pressed={n === q} onClick={() => setQ(n)} style={{ height: 24, padding: "0 8px" }}>
@@ -201,7 +212,7 @@ export function BodiesSheet({ b, qs, aligned, has3d }: { b: BodiesState; qs: num
         {rows.map((r) => (
           <button key={r.id} type="button" className={cx("mr", r.id === sel?.id && "on")} aria-pressed={r.id === sel?.id} onClick={() => b.setPick(r.id)}>
             <span>
-              <b>
+              <b style={{ overflowWrap: "anywhere" }}>
                 {r.title}
                 {r.copyOf ? (
                   <span className="num" style={{ fontWeight: 500, color: "var(--ink3)" }}>
@@ -226,11 +237,11 @@ export function BodiesSheet({ b, qs, aligned, has3d }: { b: BodiesState; qs: num
           <>
             <div className="gh" style={{ marginTop: 6 }}>
               <span>Fabrication</span>
-              <span>cut · prep · weld · finish</span>
+              <span>{fabricated ? `Per frame at ${qtyWord(q)}` : "Stock and joints"}</span>
             </div>
             <div className="lines">
-              {weldmentLines(b.check, pt).map((l) => (
-                <div className="ln" key={l.k} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>
+              {weldmentLines(b.check, pt, q).map((l) => (
+                <div className="ln" key={l.k} style={{ gridTemplateColumns: "minmax(0,1fr) fit-content(60%)", overflowWrap: "anywhere" }}>
                   <span>
                     <b style={{ display: "block", textAlign: "left" }}>{l.k}</b>
                     {l.note ? <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{l.note}</span> : null}
@@ -242,8 +253,12 @@ export function BodiesSheet({ b, qs, aligned, has3d }: { b: BodiesState; qs: num
               ))}
             </div>
             <div className="note">
-              <b>Welding isn’t priced yet</b>
-              <span>{b.check?.weldment?.words ?? "ScaleCAD doesn’t price welding yet. The members are shown with their stock; their material is priced once the bodies are checked."}</span>
+              <b>{fabricated ? "Uncalibrated fabrication estimate" : "No fabrication estimate"}</b>
+              <span>{fabricated
+                ? "The range uses assumptions about steel and shop rates. No practitioner has reviewed this model. Confirm the scope and price with a fabricator."
+                : materialOnly ? b.check?.weldment?.words
+                : b.check ? "This check has no matching per-frame breakdown. Check the original file again."
+                : "Check the bodies to see which work can be priced."}</span>
             </div>
           </>
         ) : null}
@@ -278,7 +293,7 @@ function BodyDetail({ b, body, q, weldment }: { b: BodiesState; body: BodyInfo; 
   return (
     <div className="swap">
       <div className="gh">
-        <span>
+        <span style={{ overflowWrap: "anywhere" }}>
           {bodyTitle(body)}
           {body.copies > 1 ? ` · ${body.copies} of this shape` : ""}
         </span>
@@ -320,9 +335,8 @@ function BodyDetail({ b, body, q, weldment }: { b: BodiesState; body: BodyInfo; 
       {weldment && d?.status === "ok" ? (
         <p style={{ margin: "4px 12px 0", color: "var(--ink2)", fontSize: 13 }}>
           {d.cut_blank?.[String(q)]
-            ? `As a laser-cut blank on the sheet-metal route: ${price.value} each.`
-            : `Cutting this member from ${(body.stock?.kind ?? "").includes("tube") ? "tube" : "stock"} isn’t priced yet.`}
-          {at?.unit_cost_usd != null ? ` Made on its own as a finished part, the engine’s cheapest route is ${methodName(at.process)} at ${money(at.unit_cost_usd)} each; that isn’t how a weldment member is made.` : ""}
+            ? `The laser-cut blank costs ${price.value} each, including material.`
+            : "The member row shows stock only. See Fabrication for cutting and welding."}
         </p>
       ) : null}
       {!weldment && at?.unit_cost_usd != null ? (

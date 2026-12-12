@@ -12,7 +12,6 @@ import { useRouter } from "next/navigation";
 import { downloadCostPdf } from "@/lib/api";
 import { partFacts, shareRecord } from "../records/api";
 import { ShareDialog } from "../share/share-dialog";
-import { madeText } from "../share/words";
 import { CAD_ACCEPT } from "../pending-file";
 import { R } from "../routes";
 import { cx } from "../ui";
@@ -192,7 +191,7 @@ export function PartView({
   const toast = React.useCallback((t: Toast) => {
     setToastState(t);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    if (!t.sticky) toastTimer.current = window.setTimeout(() => setToastState(null), 3600);
+    toastTimer.current = window.setTimeout(() => setToastState(null), 3600);
   }, []);
   React.useEffect(() => () => {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -580,11 +579,6 @@ export function PartView({
                   {toastState.link.label}
                 </Link>
               ) : null}
-              {toastState.sticky ? (
-                <button type="button" className="btn sm ghost" onClick={() => setToastState(null)} aria-label="Dismiss" style={{ marginLeft: toastState.link ? 0 : "auto" }}>
-                  Dismiss
-                </button>
-              ) : null}
             </div>
           ) : null}
           {sharing && data.decisionId ? (
@@ -592,7 +586,6 @@ export function PartView({
               target={{ kind: "record", id: data.decisionId, name: data.fileName }}
               loadPart={() => partFacts(data.decisionId as string)}
               create={(link) => shareRecord(data.decisionId as string, link)}
-              onMade={(m) => toast({ text: madeText(m.share_expires_at), link: { label: "Share links", href: R.links }, sticky: true })}
               onClose={() => setSharing(false)}
             />
           ) : null}

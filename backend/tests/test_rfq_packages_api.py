@@ -64,6 +64,8 @@ async def test_create_list_detail_and_download_rfq_package(monkeypatch):
     monkeypatch.setattr(rfq_packages.svc, "create_package", AsyncMock(return_value=package))
     monkeypatch.setattr(rfq_packages.svc, "list_packages", AsyncMock(return_value=[package]))
     monkeypatch.setattr(rfq_packages.svc, "get_package", AsyncMock(return_value=package))
+    gate = AsyncMock()
+    monkeypatch.setattr(rfq_packages.svc, "require_release", gate)
     monkeypatch.setattr(rfq_packages.svc, "build_zip", AsyncMock(return_value=b"PKZIP"))
 
     app = _build_app(session)
@@ -97,4 +99,5 @@ async def test_create_list_detail_and_download_rfq_package(monkeypatch):
         assert download.content == b"PKZIP"
 
     rfq_packages.svc.create_package.assert_awaited_once()
+    gate.assert_awaited_once_with(session, package)
     session.commit.assert_awaited_once()

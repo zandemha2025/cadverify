@@ -23,6 +23,7 @@ import {
   endsText,
   linkPayload,
   madeText,
+  parseQuoteQuantity,
   replacesText,
   seesLines,
   type LinkChoice,
@@ -44,6 +45,8 @@ export interface PartFacts {
   quantity: number | null;
   specs: string[];
   cadKept: boolean;
+  currentLink?: { expiresAt: string | null } | null;
+  process?: string | null;
 }
 
 /** For a package: what it holds. */
@@ -66,7 +69,6 @@ export function ShareDialog({
   pkg,
   create,
   onClose,
-  onMade,
 }: {
   target: ShareTarget;
   /** The link that is on now, if any. */
@@ -77,7 +79,6 @@ export function ShareDialog({
   pkg?: PackageFacts | null;
   create: (body: LinkPayload) => Promise<MadeLink>;
   onClose: () => void;
-  onMade?: (made: MadeLink) => void;
 }) {
   const [choice, setChoice] = React.useState<LinkChoice>({ days: DEFAULT_LINK_DAYS, date: null });
   const [shows, setShows] = React.useState<LinkShows>({ includeCost: false, includeCad: false, note: "", quantity: "" });
@@ -112,17 +113,18 @@ export function ShareDialog({
     };
   }, [givenPart]);
   const part = givenPart ?? loaded;
+  const existing = part?.currentLink === undefined ? current : part.currentLink;
+  const unavailable = target.kind === "record" && !!loadPart && !reading && !part;
 
-  // Prefill from the part: its quantity, and the CAD when ScaleCAD holds it; never over what was typed or ticked.
+  // Only quantity can be prefilled. Retaining a file never authorizes sharing it.
   const prefilled = React.useRef(false);
-  const touched = React.useRef({ quantity: false, cad: false });
+  const quantityEdited = React.useRef(false);
   React.useEffect(() => {
     if (!part || prefilled.current) return;
     prefilled.current = true;
     setShows((s) => ({
       ...s,
-      quantity: !touched.current.quantity && part.quantity != null ? String(part.quantity) : s.quantity,
-      includeCad: touched.current.cad ? s.includeCad : part.cadKept,
+      quantity: !quantityEdited.current && part.quantity != null ? String(part.quantity) : s.quantity,
     }));
   }, [part]);
 
@@ -142,6 +144,7 @@ export function ShareDialog({
     }
   };
   const submit = async () => {
+    if (unavailable || reading) return;
     const p = linkPayload(target.kind, choice, target.kind === "record" ? shows : null);
     if (!p.ok) {
       setErr(p.error);
@@ -152,7 +155,6 @@ export function ShareDialog({
     try {
       const m = await create(p.body);
       setMade(m);
-      onMade?.(m);
       if (m.share_url) await copy(m.share_url.startsWith("/") ? window.location.origin + m.share_url : m.share_url);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "The link wasn't made. Nothing was shared.");
@@ -166,6 +168,7 @@ export function ShareDialog({
     name: target.name,
     shows,
     specs: part?.specs,
+    process: part?.process,
     cadKept: part?.cadKept,
     parts: pkg?.parts,
     cadParts: pkg?.cadParts,
@@ -221,7 +224,8 @@ export function ShareDialog({
               <input type="text" readOnly value={full ?? ""} onFocus={(e) => e.currentTarget.select()} data-first />
             </label>
             <p className="shd-line" role="status">
-              {copied === false ? "Copy didn't work. Select the link and copy it." : madeText(made.share_expires_at)}
+              {copied === false ? "Copy didn't work. Select the link and copy it."
+                : copied ? madeText(made.share_expires_at) : "Link created."}
             </p>
             <div className="shd-acts">
               <button type="button" className="btn sm ink" onClick={() => full && void copy(full)}>
@@ -278,7 +282,18 @@ export function ShareDialog({
                 <div className="shd-two">
                   <label className="field">
                     Quantity
-                    <input type="text" inputMode="numeric" placeholder={reading ? "Reading…" : "Not given"} value={shows.quantity} onChange={(e) => ((touched.current.quantity = true), setShows({ ...shows, quantity: e.target.value }))} />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder={reading ? "Reading…" : "Not given"}
+                      value={shows.quantity}
+                      aria-invalid={parseQuoteQuantity(shows.quantity) === undefined}
+                      onChange={(e) => {
+                        quantityEdited.current = true;
+                        setShows({ ...shows, quantity: e.target.value });
+                        setErr(null);
+                      }}
+                    />
                   </label>
                   <label className="field">
                     Note to the supplier
@@ -286,10 +301,10 @@ export function ShareDialog({
                   </label>
                 </div>
                 <label className={`shd-chk${part && !part.cadKept ? " off" : ""}`}>
-                  <input type="checkbox" checked={shows.includeCad} disabled={reading || (!!part && !part.cadKept)} onChange={(e) => ((touched.current.cad = true), setShows({ ...shows, includeCad: e.target.checked }))} />
+                  <input type="checkbox" checked={shows.includeCad} disabled={reading || !part?.cadKept} onChange={(e) => setShows({ ...shows, includeCad: e.target.checked })} />
                   <span>
                     Include the CAD file
-                    <small>{reading ? "Looking for the file ScaleCAD kept…" : part && !part.cadKept ? "ScaleCAD has no copy of this file." : "They can download the file you checked."}</small>
+                    <small>{reading ? "Looking for the file ScaleCAD kept…" : !part ? "Couldn’t confirm a retained file." : !part.cadKept ? "ScaleCAD has no copy of this file." : "Anyone with this link can download the original file if you select this."}</small>
                   </span>
                 </label>
                 <label className="shd-chk">
@@ -317,14 +332,15 @@ export function ShareDialog({
               <small>{NEVER_SHOWN}</small>
             </div>
 
-            {current ? <p className="shd-line">{replacesText(current.expiresAt)}</p> : null}
+            {existing ? <p className="shd-line">{replacesText(existing.expiresAt)}</p> : null}
+            {unavailable ? <p className="shd-err" role="alert">Couldn’t check this record and its link. Close and try again.</p> : null}
             {err ? (
               <p className="shd-err" role="alert">
                 {err}
               </p>
             ) : null}
             <div className="shd-acts">
-              <button type="button" className="btn sm ink" onClick={() => void submit()} disabled={busy || reading}>
+              <button type="button" className="btn sm ink" onClick={() => void submit()} disabled={busy || reading || unavailable}>
                 {busy ? "Making the link…" : reading ? "Reading the part…" : "Create and copy"}
               </button>
               <button type="button" className="btn sm" onClick={onClose}>

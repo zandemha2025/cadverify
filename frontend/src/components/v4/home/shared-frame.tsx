@@ -2,7 +2,7 @@
  * Frame for public shared links in the v4 look (boards P7, P9, P8 "turned
  * off"). A share link is what a buyer sends a supplier, so the page is the
  * buyer's, not ScaleCAD's: no session, no app nav, no sign-up call to action,
- * only what this page is ("view only") and a small "Sent with ScaleCAD" line
+ * only what this page is and a small "Sent with ScaleCAD" line
  * (buyer-14).
  */
 import type * as React from "react";
@@ -13,12 +13,12 @@ import "../v4.css";
 import "./home.css";
 import "./supplier.css";
 
-export function SharedFrame({ kind, children }: { kind: string | null; children: React.ReactNode }) {
+export function SharedFrame({ kind, canReply, children }: { kind: string | null; canReply?: boolean; children: React.ReactNode }) {
   return (
     <div className={`${v4Sans.variable} ${v4Disp.variable}`}>
       <div className="ob" data-ui="v4">
         <header className="bar">
-          {kind ? <span className="h-ro">{kind} · view only</span> : null}
+          {kind ? <span className="h-ro">{kind}{canReply ? "" : " · view only"}</span> : null}
           <span className="h-sent">Sent with ScaleCAD</span>
         </header>
         {children}

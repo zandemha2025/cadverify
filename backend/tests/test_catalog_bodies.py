@@ -45,7 +45,7 @@ def test_weldment_members_show_stock_and_no_machining_price():
     tube, opened, late = rows
     assert tube["bucket"] == "not_sorted" and tube["quantity"] == 10 and tube["quantity_source"] == "list"
     assert tube["reason"].startswith("Weldment member: Square tube 40 × 40 × 3 mm")
-    assert tube["price_withheld"] == "welding isn't priced yet" and tube["unit_cost_usd"] is None
+    assert tube["price_withheld"] == "frame fabrication is excluded from member rows" and tube["unit_cost_usd"] is None
     assert tube["material"]["name"] == "Mild Steel" and tube["mass_kg_total"] == pytest.approx(20.91)
     assert tube["part_key"] == "a" * 64 and tube["item_id"] == "IT1:1"
     assert tube["body"] == {"file": "frame.stl", "file_key": "f" * 64, "kind": "weldment", "ids": [1, 2],
@@ -54,7 +54,7 @@ def test_weldment_members_show_stock_and_no_machining_price():
     assert late["bucket"] == "not_checked" and late["reason"].startswith("The time for this file ran out")
     note = split_file_note("frame.stl", entry)
     assert note["rows"] == 3 and note["bodies"] == 4
-    assert "counts as one part of the run's allowance" in note["words"] and "welding isn't priced yet" in note["words"]
+    assert "counts as one part of the run's allowance" in note["words"] and "Frame fabrication is excluded from member rows" in note["words"]
 
 
 # ── end to end ──────────────────────────────────────────────────────────────
@@ -87,7 +87,7 @@ async def test_a_catalog_run_puts_each_body_shape_on_the_board(world):
     # the frame: its two member shapes, cut stock, welding not priced
     members = [row for row in board["rows"] if (row.get("body") or {}).get("file") == "frame.stl"]
     assert len(members) == 2 and all(m["bucket"] == "not_sorted" for m in members)
-    assert all(m["price_withheld"] == "welding isn't priced yet" and m["material"]["mass_kg_each"] for m in members)
+    assert all(m["price_withheld"] == "frame fabrication is excluded from member rows" and m["material"]["mass_kg_each"] for m in members)
     assert {m["quantity"] for m in members} == {20}
     # the one solid is a row of its own, as before
     assert "body" not in rows["cube.stl"] and rows["cube.stl"]["cost_decision_id"]

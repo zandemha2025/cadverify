@@ -7,7 +7,6 @@ import { useAuth } from "@/components/ui/auth-provider";
 import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } from "@/lib/api";
 import { partFacts, shareRecord } from "../records/api";
 import { ShareDialog } from "../share/share-dialog";
-import { madeText } from "../share/words";
 import { R } from "../routes";
 import { cx } from "../ui";
 import { usePart } from "./ctx";
@@ -494,7 +493,6 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
                     target={{ kind: "record", id, name: p.data.fileName }}
                     loadPart={() => partFacts(id)}
                     create={(link) => shareRecord(id, link)}
-                    onMade={(m) => p.toast({ text: madeText(m.share_expires_at), link: { label: "Share links", href: R.links }, sticky: true })}
                     onClose={() => setSharing(false)}
                   />
                 ) : null}

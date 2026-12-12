@@ -87,6 +87,9 @@ CSV_HEADER = ",".join(CSV_REQUIRED_COLUMNS + CSV_OPTIONAL_COLUMNS)
 # can still surface >= MIN_RESIDUALS real residuals to MEASURE against.
 MIN_REAL_RECORDS = 8
 
+# Includes historical public replies collected before quote scope was frozen.
+PUBLIC_QUOTE_SOURCE = "share-link quote-back"
+
 
 class InsufficientGroundTruth(Exception):
     """Recalibration was requested below the ``MIN_REAL_RECORDS`` real-record floor.
@@ -449,7 +452,8 @@ def row_to_public(r: GroundTruthRecordRow) -> dict:
         "evidence_sha256": r.evidence_sha256,
         "source_units": r.source_units,
         "evidence_uri": r.evidence_uri,
-        "stand_in": r.stand_in,
+        "stand_in": r.stand_in or r.source == PUBLIC_QUOTE_SOURCE,
+        "unverified_quote": r.source == PUBLIC_QUOTE_SOURCE,
         "part_path": r.part_path,
         "notes": r.notes,
         "part_number": r.part_number,
@@ -654,9 +658,8 @@ async def ingest_record(
 
     Validates through the ``GroundTruthRecord`` dataclass first, so the API can
     never persist a record the costing layer would reject (positive cost,
-    non-empty part_id, ...). Dedup: last write wins on
-    ``(org_id, part_id, process, quantity, shop)`` — mirrors
-    ``groundtruth.add_record``. Does NOT commit; the caller owns the txn.
+    non-empty part_id, ...). Last write wins for one part, scope, shop,
+    evidence type, and supplier reference within the org. The caller commits.
 
     P1 analogy feed: when the record's ``part_path``/``part_id`` resolves to a
     mesh, the MEASURED geometry (``analogy_estimator.FEATURE_KEYS``) is extracted
@@ -742,11 +745,15 @@ async def ingest_record(
             )
             geom = None
 
-    # last-wins dedup within the org. Two parts can share a file name (two
-    # revisions); a row bound to a part's file hash only replaces that part's.
+    # A supplier reference distinguishes offers even if the file has no shop column.
+    ref = gt.vendor_quote_id or (gt.source if source_type in {"quote", "invoice"} else None)
     await session.execute(
         delete(GroundTruthRecordRow).where(
             GroundTruthRecordRow.org_id == org_id,
+            GroundTruthRecordRow.source != PUBLIC_QUOTE_SOURCE,
+            GroundTruthRecordRow.source_type == source_type,
+            GroundTruthRecordRow.stand_in == stand_in,
+            func.coalesce(GroundTruthRecordRow.vendor_quote_id, "") == (ref or ""),
             GroundTruthRecordRow.part_id == gt.part_id,
             GroundTruthRecordRow.process == gt.process,
             GroundTruthRecordRow.quantity == int(gt.quantity),
@@ -768,7 +775,7 @@ async def ingest_record(
         currency=gt.currency,
         source=gt.source,
         source_type=gt.source_type,
-        vendor_quote_id=gt.vendor_quote_id,
+        vendor_quote_id=ref,
         invoice_date=invoice_date,
         actual_machine_hours=gt.actual_machine_hours,
         actual_setup_hours=gt.actual_setup_hours,
@@ -826,7 +833,7 @@ async def load_org_ground_truth(session: AsyncSession, org_id: str) -> list:
     return [
         _row_to_gt(r)
         for r in await list_records(session, org_id)
-        if r.actual_unit_cost_usd is not None
+        if r.actual_unit_cost_usd is not None and r.source != PUBLIC_QUOTE_SOURCE
     ]
 
 

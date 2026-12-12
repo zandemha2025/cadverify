@@ -18,6 +18,9 @@ export type GtRecord = {
   /** Empty when the actual carries machine hours only. */
   actual_unit_cost_usd: number | null;
   stand_in: boolean;
+  unverified_quote?: boolean;
+  shop?: string | null;
+  notes?: string | null;
   source: string;
   created_at: string | null;
   source_type?: string | null;

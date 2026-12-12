@@ -522,13 +522,20 @@ def _get_route_helpers():
 # ---------------------------------------------------------------------------
 
 
+def _pressure_fingerprint(screen) -> str:
+    """Isolate pre-guardrail results and keep every input bit in the cache key."""
+    import json
+
+    values = [screen.rated_pressure_bar, screen.material_grade, screen.yield_mpa, screen.tensile_mpa]
+    return "pressure-v2=" + hashlib.sha256(json.dumps(values).encode()).hexdigest()
+
+
 def _resolve_pressure_material(rated_pressure_bar: float, grade: str):
     """Build the screen's input from the caller's declared pressure + grade.
 
-    The grade resolves against the engine's own material files (the parts-list
-    vocabulary, ``src.costing.material_grades``); an unresolvable grade is NOT
-    rejected — the screen itself declines loudly with the reason, which keeps
-    the honesty in one place.
+    Pressure requires a specific metal profile or an explicit alias. The cost
+    parser accepts partial descriptions and substitutes such as 316 for 316L.
+    Those must never silently select strengths here.
     """
     from src.analysis.pressure_screen import PressureScreenInput
 
@@ -536,16 +543,25 @@ def _resolve_pressure_material(rated_pressure_bar: float, grade: str):
     tensile_mpa: float | None = None
     if grade.strip():
         try:
-            from src.costing.material_grades import engine_names_for
+            from src.costing.material_grades import family_of_grade, grade_of
             from src.profiles.loader import MATERIALS_STRUCTURED
 
-            wanted = {n.lower() for n in engine_names_for(grade.strip())}
+            key = " ".join(grade.casefold().split())
+            wanted = {
+                "316l": "ss316l", "ss 316l": "ss316l", "316l stainless": "ss316l",
+                "4130": "aisi 4130", "4140": "aisi 4140", "a105": "astm a105",
+                "a182 f22": "astm a182 f22", "2205": "duplex 2205", "2507": "super duplex 2507",
+            }.get(key, key)
             for m in MATERIALS_STRUCTURED:
-                if m.name.lower() in wanted:
-                    if m.yield_strength is not None or m.tensile_strength is not None:
-                        yield_mpa = m.yield_strength
-                        tensile_mpa = m.tensile_strength
-                        break
+                if m.name.casefold() != wanted:
+                    continue
+                material_key = grade_of(m.name)
+                if material_key != "mild_steel" and family_of_grade(material_key) in {
+                    "steel", "stainless", "aluminum", "nickel", "titanium",
+                }:
+                    yield_mpa = m.yield_strength
+                    tensile_mpa = m.tensile_strength
+                    break
         except Exception:
             logger.warning("pressure material resolution failed", exc_info=True)
     return PressureScreenInput(
@@ -699,12 +715,8 @@ async def _run_analysis(
     # 40-bar answer can never be served for a 150-bar question.
     pressure_in = None
     if rated_pressure_bar is not None:
-        from src.analysis.pressure_screen import PressureScreenInput
-
         pressure_in = _resolve_pressure_material(rated_pressure_bar, material_grade or "")
-        process_fingerprint.append(
-            f"pressure={rated_pressure_bar:g}bar@{pressure_in.material_grade or 'undeclared'}"
-        )
+        process_fingerprint.append(_pressure_fingerprint(pressure_in))
     process_set_hash = compute_process_set_hash(
         process_fingerprint
     )

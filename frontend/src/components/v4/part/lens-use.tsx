@@ -26,6 +26,7 @@ import { SpecsSection } from "./specs-section";
 import { normalizeSpecs, specLines } from "./specs";
 import { ReadOnlyLine, useReadOnly } from "../read-only";
 import { reconcileSavedDraft } from "./requirements-draft";
+import { PressureScreen } from "./pressure-screen";
 
 const CLASSES: [string, string][] = [
   ["polymer", "Plastic"],
@@ -135,7 +136,7 @@ export function UseSheet() {
   if (specsSaved.length) figs.push({ k: "Specs", v: specsSaved[0], s: specsSaved.slice(1).join(" · ") || "saved with this part" });
   if (!hasServiceConditions(stored)) figs.push({ k: "Material class", v: MATERIAL_CLASS_LABEL[cls] ?? cls, s: cls === "polymer" ? "default" : "this check" });
   else {
-    figs.push({ k: "Checked in", v: MATERIAL_CLASS_LABEL[cls] ?? cls, s: c ? `${c.name.toLowerCase()} survives` : "nothing survives", tone: c ? "ok" : "bad" });
+    figs.push({ k: "Costed in", v: MATERIAL_CLASS_LABEL[cls] ?? cls, s: c ? `${c.name.toLowerCase()} priced` : "nothing priced" });
     if (strikes.length) figs.push({ k: "Ruled out", v: [...new Set(strikes.map((s) => s.material))].slice(0, 3).join(", "), s: `${strikes.length} by the conditions`, tone: "bad" });
     if (c) figs.push({ k: `From, at ${qtyWord(p.q)}`, v: money(priceAt(c, p.q)), s: c.name.toLowerCase() });
   }
@@ -209,7 +210,7 @@ export function UseSheet() {
                 <input type="text" inputMode="decimal" disabled={!!ro} value={draft.min_temp_c} placeholder="°C" onChange={(e) => set("min_temp_c", e.target.value)} />
               </label>
               <label className="field">
-                Pressure, bar
+                Operating pressure, bar
                 <input type="text" inputMode="decimal" disabled={!!ro} value={draft.pressure_bar} placeholder="bar" onChange={(e) => set("pressure_bar", e.target.value)} />
               </label>
               <label className="field">
@@ -264,6 +265,7 @@ export function UseSheet() {
                 {err}
               </p>
             ) : null}
+            <PressureScreen key={key} partKey={key} stl={/\.?stl$/i.test(p.data.fileType) || /\.stl$/i.test(p.data.fileName)} blocked={roCheck} />
             <SpecsSection materialClass={curMat} />
             {strikes.length ? (
               <>

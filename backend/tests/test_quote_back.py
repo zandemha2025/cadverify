@@ -2,7 +2,7 @@
 honesty rails (live-Postgres integration, the repo's own pattern):
 
   * a supplier's answer lands as QUOTE-typed ground truth on the SHARER's org
-    (match_basis=chosen, vendor_quote_id=the link), and the owner is notified;
+    (public quote receipt, excluded from calibration), and the owner is notified;
   * the share's declared quantity is used when the vendor omits one;
   * garbage input maps to plain-word 422s; dead links 404; nothing is ever
     written to another org;
@@ -16,6 +16,7 @@ Skipped unless DATABASE_URL is Postgres at schema head. Run:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import uuid
@@ -79,7 +80,7 @@ async def test_quote_back_lands_as_quote_typed_ground_truth_plus_notification():
             " CAST(:opt AS jsonb), now())").bindparams(
             u=str(ULID()), uid=uid, o=org, m=mesh, p=f"p{tag}", f=f"shaft_{tag}.stp",
             r=json.dumps(result_json), sid=short_id,
-            opt=json.dumps({"quantity": 100})))
+            opt=json.dumps({"quantity": 100, "request_v1": {"quantity": 100, "process": "cnc_turning", "material": "Aluminum"}})))
         await s.commit()
 
     app = _build_app()
@@ -155,7 +156,7 @@ async def test_quote_back_row_shape():
             " VALUES (:u, :uid, :o, :m, :p, 't', :f, 'stp', '[50]', 'sheet_metal',"
             " CAST(:r AS jsonb), :sid, true, CAST(:opt AS jsonb), now())").bindparams(
             u=str(ULID()), uid=uid, o=org, m=mesh, p=f"p{tag}", f=f"plate_{tag}.stp",
-            r=_json.dumps(result_json), sid=short_id, opt=_json.dumps({"quantity": 50})))
+            r=_json.dumps(result_json), sid=short_id, opt=_json.dumps({"quantity": 50, "request_v1": {"quantity": 50, "process": "sheet_metal", "material": "Steel"}})))
         await s.commit()
 
     async with eng.get_session_factory()() as session:
@@ -171,9 +172,9 @@ async def test_quote_back_row_shape():
             " WHERE org_id = :o"), {"o": org})).all()
         assert len(rows) == 1
         (st, mb, proc, cost, qty, vqid, shop, user_id, notes) = rows[0]
-        assert st == "quote" and mb == "chosen"
+        assert st == "quote" and mb is None  # test fixture has no real CAD digest
         assert proc == "sheet_metal" and cost == 4.10 and qty == 50
-        assert vqid == short_id and shop == "BendCo" and user_id is None
+        assert len(vqid) == 64 and short_id not in vqid and shop == "BendCo" and user_id is None
         note = (await s.execute(text(
             "SELECT count(*) FROM notifications WHERE org_id = :o AND kind = 'quote.received'"),
             {"o": org})).scalar()
@@ -190,3 +191,133 @@ async def test_quote_back_row_shape():
         ):
             await s.execute(text(stmt), {"o": org, "uid": uid})
         await s.commit()
+
+
+@_requires_pg
+@pytest.mark.asyncio
+async def test_snapshot_scope_and_quarantine(tmp_path, monkeypatch):
+    """The share, browser and ledger agree even after an owner edits the record."""
+    from sqlalchemy import text
+
+    import src.db.engine as eng
+    from src.auth.rate_limit import limiter
+    from src.services import accuracy_service, groundtruth_service
+    from tests.test_supplier_links_pg import _cleanup, _client, _seed
+
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setenv("SOURCE_ARTIFACT_BLOB_DIR", str(tmp_path / "kept"))
+    monkeypatch.delenv("OBJECT_STORE_LOCAL_ROOT", raising=False)
+    monkeypatch.delenv("OBJECT_STORE_BACKEND", raising=False)
+    w = await _seed()
+    try:
+        async with await _client(w) as c:
+            target = f"/api/v1/cost-decisions/{w['single']}/share"
+            cleared = (await c.post(target, json={"quantity": None})).json()["share_url"]
+            page = (await c.get(cleared)).json()
+            assert page["quantity"] is None and page["yearly_volume"] is None
+            assert not page["quote_enabled"]
+            open_url = (await c.post(target, json={})).json()["share_url"]
+            page = (await c.get(open_url)).json()
+            assert page["process"] is None and page["quantity"] == 1200
+            assert page["quote_enabled"] and page["cad"] is None
+            assert (await c.post(f"{open_url}/quote", json={"unit_cost_usd": 9})).status_code == 422
+            resp = await c.post(f"{open_url}/quote", json={"unit_cost_usd": 9, "process": "sheet_metal"})
+            assert resp.status_code == 200 and resp.json()["quantity"] == 1200
+
+            async with eng.get_session_factory()() as s:
+                await s.execute(text(
+                    "UPDATE cost_decisions SET user_disposition='outside', disposition_basis=CAST(:b AS jsonb) "
+                    "WHERE ulid=:u"), {"u": w["single"], "b": json.dumps(
+                        {"process": "cnc_5axis", "quantity": 420, "material": "6061-T6 Aluminum"})})
+                await s.commit()
+
+            url = (await c.post(target, json={})).json()["share_url"]
+            page = (await c.get(url)).json()
+            assert page["process"] == "cnc_5axis" and page["quantity"] == 420
+            assert "cnc_3axis" not in str(page)
+            assert page["yearly_volume"] is None
+            async with eng.get_session_factory()() as s:
+                await s.execute(text(
+                    "UPDATE cost_decisions SET user_disposition=NULL, disposition_basis=NULL WHERE ulid=:u"
+                ), {"u": w["single"]})
+                await s.execute(text(
+                    "UPDATE part_contexts SET annual_volume=222, part_specs=NULL WHERE org_id=:o"
+                ), {"o": w["org"]})
+                await s.commit()
+            assert (await c.get(url)).json() == page
+            for bad in ({"quantity": True}, {"quantity": 100}, {"process": "cnc_3axis"}, {"process": []},
+                        {"shop_name": "a" * 121}, {"note": "a" * 501}, {"contact": "\x00"}):
+                assert (await c.post(f"{url}/quote", json={"unit_cost_usd": 17, **bad})).status_code == 422
+            reply = {"unit_cost_usd": 17, "quantity": 420, "process": "cnc_5axis"}
+            for response in await asyncio.gather(*(c.post(f"{url}/quote", json=reply) for _ in range(2))):
+                assert response.status_code == 200, response.text
+            assert (await c.post(f"{url}/quote", json={**reply, "unit_cost_usd": 18})).status_code == 200
+            # One exact retry, two different unnamed answers. No lost history or training.
+            async with eng.get_session_factory()() as s:
+                rows = await groundtruth_service.list_records(s, w["org"])
+                assert [(r.quantity, r.process, r.actual_unit_cost_usd) for r in rows] == [
+                    (420, "cnc_5axis", 18), (420, "cnc_5axis", 17), (1200, "sheet_metal", 9)]
+                assert all(r.stand_in and r.source_type == "quote" for r in rows)
+                assert await groundtruth_service.load_org_ground_truth(s, w["org"]) == []
+                assert await accuracy_service.comparisons(s, w["org"], accuracy_service.Scope()) == []
+                # Simulate a reply saved before quarantine. It remains excluded.
+                rows[0].stand_in = False
+                await s.flush()
+                assert groundtruth_service.row_to_public(rows[0])["unverified_quote"]
+                assert groundtruth_service.row_to_public(rows[0])["stand_in"]
+                assert await groundtruth_service.load_org_ground_truth(s, w["org"]) == []
+                await groundtruth_service.ingest_record(s, w["org"], w["user"], {
+                    "part_id": rows[0].part_id, "evidence_sha256": rows[0].evidence_sha256,
+                    "process": "cnc_5axis", "quantity": 420, "actual_unit_cost_usd": 16,
+                    "material_class": "aluminum", "source_type": "invoice",
+                })
+                assert len(await groundtruth_service.list_records(s, w["org"])) == 4
+                # The buyer importer maps the reference, but it may not name a shop.
+                for ref, price in (("offer-A", 19), ("offer-B", 20), ("offer-A", 19)):
+                    await groundtruth_service.ingest_record(s, w["org"], w["user"], {
+                        "part_id": rows[0].part_id, "evidence_sha256": rows[0].evidence_sha256,
+                        "process": "cnc_5axis", "quantity": 420, "actual_unit_cost_usd": price,
+                        "material_class": "aluminum", "source_type": "quote", "vendor_quote_id": ref,
+                    })
+                imported = await groundtruth_service.load_org_ground_truth(s, w["org"])
+                assert sorted(r.actual_unit_cost_usd for r in imported) == [16, 19, 20]
+                await s.execute(text(
+                    "UPDATE cost_decisions SET share_options = NULL WHERE ulid=:u"
+                ), {"u": w["single"]})
+                await s.commit()
+            assert not (await c.get(url)).json()["quote_enabled"]
+            assert (await c.post(f"{url}/quote", json={
+                "process": "sheet_metal", "quantity": 222, "unit_cost_usd": 9})).status_code == 422
+            async with eng.get_session_factory()() as s:
+                await s.execute(text(
+                    "UPDATE part_contexts SET annual_volume=NULL WHERE org_id=:o"
+                ), {"o": w["org"]})
+                await s.commit()
+            unknown = (await c.post(target, json={})).json()["share_url"]
+            page = (await c.get(unknown)).json()
+            assert page["quantity"] is None and not page["quote_enabled"]
+            assert (await c.post(f"{unknown}/quote", json=reply)).status_code == 422
+            assert (await c.post(f"{url}/quote", json=reply)).status_code == 404
+    finally:
+        await _cleanup(w)
+
+
+def test_sharing_rejects_coerced_cad_and_quantity():
+    from pydantic import ValidationError
+
+    from src.services.share_links import ShareOptions
+    for bad in ({"include_cad": 1}, {"include_cad": "yes"}, {"quantity": True}, {"quantity": 1.5}):
+        with pytest.raises(ValidationError):
+            ShareOptions(**bad)
+
+
+def test_supplier_price_never_scores_against_another_process():
+    from src.services.accuracy_service import compare
+
+    decision = {"result_json": {"decision": {"options": {
+        "250": {"outside": {"process": "cnc_3axis", "unit_cost_usd": 24}}
+    }}}}
+    quote = {"source_type": "quote", "process": "cnc_5axis", "quantity": 250, "actual_unit_cost_usd": 25}
+    row = compare(quote, decision)
+    assert row["cost"] is None and "process" in row["note"]
+    assert compare({**quote, "process": "cnc_3axis"}, decision)["cost"]["estimate"] == 24

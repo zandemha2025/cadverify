@@ -209,9 +209,7 @@ def test_a_weldment_prices_members_cutting_and_weld_with_honest_labels():
     assert r["material_class"] == "steel" and r["material_basis"] == "weldment_default"
     w = r["weldment"]
     assert w["joints"] == 4 and w["material_complete"] is True
-    # Welding is NOW priced (AWS D1.1 Table 5.7 sizing, uncalibrated rates);
-    # only finishing stays out, and the words say exactly that.
-    assert w["not_priced"] == ["finishing"]
+    assert w["not_priced"] == ["edge prep", "finishing"]
     assert "UNCALIBRATED" in w["words"] and "AWS D1.1 Table 5.7" in w["words"]
     # 4 tubes of 40 x 40 x 3: 0.000816 m^3 of steel, about 6.4 kg
     assert w["material_kg"] == pytest.approx(0.81696 * 7.85, rel=0.05)
@@ -235,6 +233,53 @@ def test_a_declared_material_is_kept_for_a_weldment():
     r = check_bodies_sync(_mesh(cases.t_joint()), filename="t.stl", quantities=[1],
                           material_class="aluminum", material_class_is_user=True)
     assert r["material_class"] == "aluminum" and r["material_basis"] == "request"
+
+
+def test_steel_reference_costs_do_not_price_aluminum_or_an_incomplete_frame(monkeypatch):
+    from src.services.body_check_service import check_bodies_sync
+
+    def check(**kwargs):
+        return check_bodies_sync(_mesh(cases.welded_frame()), filename="frame.stl", quantities=[1], **kwargs)
+
+    aluminum = check(material_class="aluminum", material_class_is_user=True)
+    assert aluminum["total"] is None
+    assert "steel" in aluminum["weldment"]["words"]
+    monkeypatch.setenv("BODY_CHECK_MAX_DESIGNS", "1")
+    incomplete = check()
+    assert incomplete["total"] is None
+    assert incomplete["weldment"]["material_complete"] is False
+    assert "welding" in incomplete["weldment"]["not_priced"]
+
+
+def test_weldment_calculation_failure_keeps_only_the_stock_reference(monkeypatch):
+    from src.services.body_check_service import check_bodies_sync
+    from src.costing import weldment
+
+    def fail(**kwargs):
+        raise RuntimeError("calculation unavailable")
+
+    monkeypatch.setattr(weldment, "weldment_breakdown", fail)
+    result = check_bodies_sync(_mesh(cases.welded_frame()), filename="frame.stl", quantities=[10])
+    assert result["total"] is None
+    assert result["weldment"]["material_usd"] > 0
+    assert "calculation failed" in result["weldment"]["words"]
+    assert "welding" in result["weldment"]["not_priced"]
+
+
+def test_plate_blank_costs_include_material_once_at_each_quantity():
+    from src.services.body_check_service import check_bodies_sync
+
+    def check(qtys):
+        return check_bodies_sync(_mesh(cases.l_bracket_welded()), filename="frame.stl", quantities=qtys)
+
+    multi = check([1, 10, 100])
+    w = multi["weldment"]
+    assert w["cut_blanks"] == 2
+    assert multi["total"]["per_file_usd"]["10"] == check([10])["total"]["per_file_usd"]["10"]
+    for q, row in w["breakdown"]["totals"].items():
+        assert row["components_usd"]["Plate blanks including stock"] == w["cut_blanks_usd"][q]
+        assert row["components_usd"]["Other member stock"] == 0.0
+        assert sum(row["components_usd"].values()) == pytest.approx(row["unit_cost_usd"], abs=0.04)
 
 
 def test_one_solid_has_no_body_checks():

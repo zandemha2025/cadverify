@@ -70,24 +70,27 @@ export default function RfqPackageDetailPage({
             <Button variant="ghost" size="sm" onClick={() => router.push("/rfq-packages")}>
               <ArrowLeft /> Back
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => void download()} disabled={downloading}>
+            <Button variant="secondary" size="sm" onClick={() => void download()} disabled={downloading || pkg.release_ready === false}>
               <Download /> {downloading ? "Downloading" : "Download ZIP"}
             </Button>
           </div>
         }
       />
 
+      {pkg.release_ready === false && (
+        <p role="status">Export on hold. Check the latest specs and approvals, then rebuild the package.</p>
+      )}
       <div className="grid gap-4 lg:grid-cols-4">
         <Card>
-          <CardHeader><CardTitle className="text-sm">Approved</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-sm">Approved when built</CardTitle></CardHeader>
           <CardContent className="text-2xl font-semibold">{pkg.approved_count}/{pkg.item_count}</CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle className="text-sm">Stale</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-sm">Stale when built</CardTitle></CardHeader>
           <CardContent className="text-2xl font-semibold">{pkg.stale_count}</CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle className="text-sm">Unvalidated</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-sm">Unvalidated when built</CardTitle></CardHeader>
           <CardContent className="text-2xl font-semibold">{pkg.unvalidated_count}</CardContent>
         </Card>
         <Card>
@@ -98,7 +101,8 @@ export default function RfqPackageDetailPage({
 
       {!pkg.live_supplier_send && (
         <p className="text-sm text-muted-foreground">
-          Not sent by ScaleCAD: download the ZIP and send it yourself. Replies aren&apos;t tracked.
+          Not sent by ScaleCAD. Replies aren&apos;t tracked.
+          {pkg.release_ready !== false && " Download the ZIP and send it yourself."}
         </p>
       )}
 
@@ -135,7 +139,7 @@ export default function RfqPackageDetailPage({
                 <tr>
                   <th className="py-2 pr-4">Decision</th>
                   <th className="py-2 pr-4">Process</th>
-                  <th className="py-2 pr-4">Approval</th>
+                  <th className="py-2 pr-4">Approval when built</th>
                   <th className="py-2 pr-4">Flags</th>
                   <th className="py-2 pr-4">Manifest</th>
                 </tr>

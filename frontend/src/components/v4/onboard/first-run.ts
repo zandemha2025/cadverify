@@ -55,7 +55,7 @@ export function askCopy(
   if (!picked) {
     return {
       state: "Not chosen",
-      note: "Prices depend on it; the shape checks don’t. Skip it and prices use plastic, the default.",
+      note: "For a single part, prices use plastic, the default, unless the check infers another material.",
     };
   }
   const w = materialWord(picked);

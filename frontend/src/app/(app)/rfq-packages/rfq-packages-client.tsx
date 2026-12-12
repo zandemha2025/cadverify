@@ -112,7 +112,7 @@ export function RfqPackagesClient() {
     <div className="space-y-6">
       <PageHeader
         title="RFQ packages"
-        subtitle="Requests for quote built from saved cost decisions. ScaleCAD doesn't send packages or track replies: download the ZIP and send it yourself."
+        subtitle="Drafts stay internal. You send ready packages yourself. ScaleCAD doesn't send packages or track replies."
         actions={
           <Button variant="secondary" size="sm" onClick={() => void refresh()} disabled={loading}>
             <RefreshCw /> Refresh
@@ -167,7 +167,7 @@ export function RfqPackagesClient() {
           {selectedRisk && (
             <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-              <span>Selected decisions include stale or unapproved records; the package will preserve those warnings.</span>
+              <span>This will be an internal draft. Recheck outdated records, approve all records and rebuild before sharing or downloading.</span>
             </div>
           )}
 
@@ -243,7 +243,7 @@ export function RfqPackagesClient() {
                   <tr>
                     <th className="py-2 pr-4">Package</th>
                     <th className="py-2 pr-4">Items</th>
-                    <th className="py-2 pr-4">Warnings</th>
+                    <th className="py-2 pr-4">Warnings when built</th>
                     <th className="py-2 pr-4">Created</th>
                     <th className="py-2 pr-4">Actions</th>
                   </tr>
@@ -264,7 +264,7 @@ export function RfqPackagesClient() {
                         </span>
                       </td>
                       <td className="py-3 pr-4">
-                        {pkg.approved_count}/{pkg.item_count} approved
+                        {pkg.approved_count}/{pkg.item_count} approved when built
                       </td>
                       <td className="py-3 pr-4">
                         {pkg.warnings.length === 0 ? (
@@ -283,10 +283,10 @@ export function RfqPackagesClient() {
                           variant="secondary"
                           size="sm"
                           onClick={() => void download(pkg)}
-                          disabled={downloading === pkg.id}
+                          disabled={downloading === pkg.id || pkg.release_ready === false}
                         >
                           <Download />
-                          {downloading === pkg.id ? "Downloading" : "ZIP"}
+                          {pkg.release_ready === false ? "On hold" : downloading === pkg.id ? "Downloading" : "ZIP"}
                         </Button>
                       </td>
                     </tr>

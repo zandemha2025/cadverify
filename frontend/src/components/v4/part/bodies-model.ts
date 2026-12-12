@@ -3,13 +3,12 @@
  *
  * Reads the check's `part_type` (what the file holds) and, once it has run, the
  * body check (POST /parts/{hash}/bodies). Every figure is the engine's: a body
- * not checked yet shows no price, a weldment shows its members' material and
- * says what isn't priced, never a made-up weld cost.
+ * not checked yet shows no price. Stock prices are separate from frame costs.
  *
  * Pure: relative `.ts` imports only, so it runs under `node --test`.
  */
 import type { BodiesCheck, BodyDesignCheck, BodyInfo, PartType } from "../../../lib/verify/bodies.ts";
-import { methodName, money, plural, trimNum } from "./model.ts";
+import { methodName, money, plural, qtyWord, trimNum } from "./model.ts";
 
 export const KIND_TITLE: Record<string, string> = {
   separate_bodies: "Separate bodies",
@@ -60,7 +59,7 @@ export function chipOf(d: BodyDesignCheck | null, weldment: boolean, loaded: boo
   if (d.status === "not_checked") return { cls: "c-unk", label: "Not checked" };
   if (d.status === "error") return { cls: "c-bad", label: "Didn’t check" };
   if (d.cots?.is_cots) return { cls: "c-unk", label: "Buy" };
-  if (weldment && d.stock_material) return { cls: "c-ok", label: "Cut from stock" };
+  if (weldment && d.status === "ok" && d.stock_material) return { cls: "c-ok", label: "Cut from stock" };
   if (d.status === "geometry_invalid") return { cls: "c-bad", label: "Can’t as drawn" };
   const v = d.verdict;
   if (v === "pass") return { cls: "c-ok", label: "Can make" };
@@ -70,7 +69,7 @@ export function chipOf(d: BodyDesignCheck | null, weldment: boolean, loaded: boo
 
 /** The figure on a body's row at file quantity q: a price each, a buy price, or the member's material. */
 export function priceOf(d: BodyDesignCheck | null, q: number, weldment: boolean): { value: string; note: string } {
-  if (!d) return { value: "—", note: "" };
+  if (!d || d.status !== "ok") return { value: "—", note: d?.reason ?? "" };
   if (d.cots?.is_cots && d.cots.buy_price_usd != null) return { value: money(d.cots.buy_price_usd), note: "catalog estimate, each" };
   if (weldment) {
     const cut = d.cut_blank?.[String(q)];
@@ -111,12 +110,21 @@ export function metaLine(pt: PartType, check: BodiesCheck | null): string {
   return bits.join(" · ");
 }
 
+export function fabricationAt(check: BodiesCheck | null, q: number) {
+  const row = check?.weldment?.breakdown?.totals[String(q)];
+  // Before batch_cost_usd was added, unit_cost_usd contained the entire order.
+  return row?.batch_cost_usd != null && row.unit_cost_usd === check?.total?.per_file_usd[String(q)] ? row : null;
+}
+
 /** The file's total at quantity q, or why there isn't one. */
 export function totalOf(check: BodiesCheck | null, q: number): { value: string; note: string } {
   if (!check) return { value: "—", note: "check the bodies to see it" };
   if (check.weldment) {
     const w = check.weldment;
-    return { value: money(w.material_usd), note: `members’ material${w.material_complete ? "" : ", stock members only"}; welding not priced` };
+    const row = fabricationAt(check, q);
+    if (row) return { value: money(row.unit_cost_usd), note: "uncalibrated · see exclusions" };
+    if (check.total || w.breakdown) return { value: "—", note: "no matching estimate at this quantity" };
+    return { value: money(w.material_usd), note: w.material_complete ? "material only · welding excluded" : "stock members only · incomplete" };
   }
   const t = check.total;
   const v = t?.per_file_usd?.[String(q)];
@@ -124,16 +132,24 @@ export function totalOf(check: BodiesCheck | null, q: number): { value: string; 
   return { value: money(v), note: "sum of the bodies, each made as its own part" };
 }
 
-export function weldmentLines(check: BodiesCheck | null, pt: PartType): { k: string; v: string; note?: string }[] {
+export function weldmentLines(check: BodiesCheck | null, pt: PartType, q: number): { k: string; v: string; note?: string }[] {
   const j = pt.joints;
   const w = check?.weldment;
   const out: { k: string; v: string; note?: string }[] = [];
   if (j) out.push({ k: "Joints", v: plural(j.count, "joint"), note: "where members touch" });
   if (j?.weld_length_mm_estimate != null) out.push({ k: "Weld length", v: `≈ ${Math.round(j.weld_length_mm_estimate).toLocaleString("en-US")} mm`, note: "an estimate: each contact welded all round" });
   if (w?.material_kg != null) out.push({ k: "Members’ weight", v: `${trimNum(w.material_kg, 2)} kg`, note: check?.material_class ? `in ${check.material_class === "steel" ? "steel" : check.material_class}` : undefined });
-  if (w?.material_usd != null) out.push({ k: "Members’ material", v: money(w.material_usd), note: "list price per kg, net weight" });
-  if (w?.cut_blanks) out.push({ k: "Cut plates", v: plural(w.cut_blanks, "blank"), note: "priced on the sheet-metal route" });
-  if (w) out.push({ k: "Not priced", v: w.not_priced.join(", ") });
+  const row = fabricationAt(check, q);
+  if (row) {
+    for (const [name, usd] of Object.entries(row.components_usd)) {
+      if (usd > 0) out.push({ k: name, v: money(usd) });
+    }
+    out.push({ k: "Assumed range per frame", v: `${money(row.confidence.low_usd)}–${money(row.confidence.high_usd)}` });
+    if (q > 1) out.push({ k: `Order for ${qtyWord(q)}`, v: money(row.batch_cost_usd), note: "before rounding each frame" });
+  } else if (w?.material_usd != null) {
+    out.push({ k: "Members’ material", v: money(w.material_usd), note: "list price per kg, net weight" });
+  }
+  if (w?.not_priced.length) out.push({ k: "Not priced", v: w.not_priced.join(", ") });
   return out;
 }
 
@@ -144,6 +160,6 @@ export function quantitiesOf(check: BodiesCheck | null, fallback: number[]): num
 
 export function materialNote(check: BodiesCheck | null): string | null {
   if (!check?.material_class) return null;
-  if (check.material_basis === "weldment_default") return "Priced in steel: welded plate and tube is metal, and no material was given. Change it with the part’s material.";
+  if (check.material_basis === "weldment_default") return "Priced in steel by default. Confirm the material before using this estimate.";
   return null;
 }

@@ -8,8 +8,8 @@ nothing else:
 
 * per part: its name, part number, material, the quantity asked for (and the
   yearly volume when the part has one), its specs (finish, inspection,
-  certifications the supplier must hold, tolerances), the buyer's note and the
-  CAD file the organization kept;
+  certifications the supplier must hold, tolerances), the buyer's note and, only on request,
+  the CAD file the organization kept;
 * for the package: who asks (name, company, email), the reply-by date and a
   plain list of what is in it.
 
@@ -98,7 +98,7 @@ class RfqPackageOptions:
     # {"name", "company", "email"}; None uses the requester's account.
     requested_by: dict | None = None
     # decision id → the quantity to ask for, as the buyer set it in the builder.
-    quantities: dict[str, int] = field(default_factory=dict)
+    quantities: dict[str, int | None] = field(default_factory=dict)
 
 
 def _now() -> datetime:
@@ -730,6 +730,7 @@ async def _decision_item(
     include_raw_cad: bool,
     include_cost: bool = False,
     quantity: int | None = None,
+    quantity_set: bool = False,
     terms: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], list[dict[str, Any]], tuple[str | None, bytes | None]]:
     status = _decision_status(decision)
@@ -740,6 +741,11 @@ async def _decision_item(
     manifest = await _manifest_match(session, decision)
     context = await _part_context(session, decision)
     run = await _run_facts(session, decision)
+    request = _request(decision, requested, manifest, context, run, quantity)
+    if quantity_set:
+        request["yearly_volume"] = None
+        if quantity is None:
+            request["quantity"] = request["quantity_source"] = None
     item = outbound.rfq_item(
         {
             "decision": {
@@ -759,7 +765,7 @@ async def _decision_item(
             "declared_part": manifest,
             "part_context": context,
             "raw_cad": raw_meta,
-            "request": _request(decision, requested, manifest, context, run, quantity),
+            "request": request,
         },
         terms=terms,
     )
@@ -768,7 +774,7 @@ async def _decision_item(
     warnings: list[dict[str, Any]] = []
     if not status["approved"]:
         warnings.append({"code": "decision_unapproved", "decision_id": decision.ulid,
-                         "message": f"{name} isn't approved in ScaleCAD. The supplier isn't told."})
+                         "message": f"{name} needs approval. Rebuild after approval to share or download."})
     if status["stale"]:
         warnings.append({"code": "decision_stale", "decision_id": decision.ulid,
                          "message": f"{name} is out of date: its rates or specs changed after it was checked."})
@@ -786,12 +792,10 @@ async def _decision_item(
     return item, warnings, (raw_name, raw_bytes)
 
 
-def _quantities(options: RfqPackageOptions) -> dict[str, int]:
-    out: dict[str, int] = {}
+def _quantities(options: RfqPackageOptions) -> dict[str, int | None]:
+    out: dict[str, int | None] = {}
     for key, value in (options.quantities or {}).items():
-        if isinstance(value, bool) or not isinstance(value, int):
-            continue
-        if not 1 <= value <= 10_000_000:
+        if value is not None and (type(value) is not int or not 1 <= value <= 10_000_000):
             raise HTTPException(status_code=400, detail="A quantity is a whole number from 1 to 10,000,000.")
         out[str(key)] = value
     return out
@@ -838,7 +842,8 @@ async def create_package(
     for did in ids:
         item, item_warnings, _raw = await _decision_item(
             session, by_id[did], include_raw_cad=options.include_raw_cad,
-            include_cost=options.include_cost_estimate, quantity=overrides.get(did), terms=terms,
+            include_cost=options.include_cost_estimate, quantity=overrides.get(did),
+            quantity_set=did in overrides, terms=terms,
         )
         items.append(item)
         warnings.extend(item_warnings)
@@ -969,7 +974,7 @@ async def preview_items(
 
         out.append({
             "id": d.ulid, **{k: req[k] for k in ("name", "part_number", "material", "quantity",
-                                                  "quantity_source", "yearly_volume")},
+                                                  "quantity_source", "yearly_volume", "process")},
             "specs": spec_summary(specs) if specs else [],
             "price": price_at(d.result_json, req["quantity"], fallback=True),
             "cad_kept": bool(kept.get("included")) if cad else None,
@@ -1039,6 +1044,62 @@ async def get_package(
     if package is None:
         raise HTTPException(status_code=404, detail="RFQ package not found.")
     return package
+
+
+def _reviewed_lines(package: RfqPackage) -> dict[str, dict | None]:
+    items = package.items_json or []
+    if len(items) != package.item_count:
+        return {}
+    lines = {}
+    for item in items:
+        meta = item.get("decision") if isinstance(item, dict) else None
+        if (not isinstance(meta, dict) or not isinstance(meta.get("id"), str)
+                or meta.get("approval_status") != cost_decision_service.APPROVAL_APPROVED
+                or meta.get("is_stale") is not False):
+            return {}
+        context = item.get("part_context") or {}
+        if not isinstance(context, dict):
+            return {}
+        lines[meta["id"]] = outbound.part_specs(context.get("part_specs"))
+    return lines if len(lines) == len(items) else {}
+
+
+async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[str]:
+    """One review query for either a single export or the whole caller-scoped page."""
+    if not packages:
+        return set()
+    org = packages[0].org_id
+    lines = {p.ulid: _reviewed_lines(p) for p in packages if p.org_id == org}
+    ids = {key for parts in lines.values() for key in parts}
+    if not ids:
+        return set()
+    rows = await session.execute(
+        select(CostDecision.ulid, CostDecision.approved_at, PartContext.part_specs)
+        .outerjoin(PartContext, (PartContext.org_id == CostDecision.org_id)
+                   & (PartContext.mesh_hash == CostDecision.mesh_hash))
+        .where(CostDecision.org_id == org, CostDecision.ulid.in_(ids),
+               CostDecision.approval_status == cost_decision_service.APPROVAL_APPROVED,
+               CostDecision.approved_at.is_not(None),
+               CostDecision.stale_at.is_(None) | (CostDecision.stale_at > _now()))
+    )
+    # A general tolerance changes the supplier's instructions without changing the cost.
+    live = {did: (approved_at, outbound.part_specs(specs)) for did, approved_at, specs in rows}
+    return {
+        p.ulid for p in packages if p.org_id == org and lines[p.ulid] and p.created_at and all(
+            did in live and live[did][0] <= p.created_at and live[did][1] == specs
+            for did, specs in lines[p.ulid].items()
+        )
+    }
+
+
+async def require_release(session: AsyncSession, package: RfqPackage, *, public: bool = False) -> None:
+    if package.ulid not in await releasable(session, [package]):
+        raise HTTPException(
+            status_code=404 if public else 409,
+            detail="Shared package not found" if public else (
+                "This package is on hold. Recheck outdated records, approve all records and rebuild the package."
+            ),
+        )
 
 
 async def _live_decision(session: AsyncSession, org_id: str, ulid: Any) -> CostDecision | None:

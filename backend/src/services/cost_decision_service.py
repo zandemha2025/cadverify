@@ -952,7 +952,7 @@ async def mark_org_decisions_stale(
         .where(
             CostDecision.org_id == org_id,
             CostDecision.created_at < when,
-            CostDecision.stale_at.is_(None),
+            CostDecision.stale_at.is_(None) | (CostDecision.stale_at > when),
         )
         .values(stale_at=when, stale_reason=reason)
     )
@@ -989,7 +989,7 @@ async def mark_part_decisions_stale(
             CostDecision.org_id == org_id,
             CostDecision.mesh_hash == mesh_hash,
             CostDecision.created_at < when,
-            CostDecision.stale_at.is_(None),
+            CostDecision.stale_at.is_(None) | (CostDecision.stale_at > when),
         )
         .values(stale_at=when, stale_reason=reason)
     )
@@ -1281,6 +1281,7 @@ async def create_share(
     what the link shows and how long it lasts, so a new link is made and one
     that was on stops working.
     """
+    from src.services import supplier_links
     from src.services.audit_service import emit_event
 
     d = await _owned_for_share(ulid, user_id, session)
@@ -1295,7 +1296,11 @@ async def create_share(
     opts = options or share_links.ShareOptions(expires_in_days=expires_in_days)
     short_id = generate_short_id()
     replaced = d.share_short_id if active else None
-    share_links.open_link(d, user_id, opts.expires_in_days, short_id, ends_at=opts.ends_at(), shows=opts.shown())
+    snapshot = await supplier_links.record_request(session, d, opts.quantity)
+    if "quantity" in opts.model_fields_set and opts.quantity is None:
+        snapshot.update(quantity=None, yearly_volume=None)
+    share_links.open_link(d, user_id, opts.expires_in_days, short_id, ends_at=opts.ends_at(),
+                          shows={**opts.shown(), "request_v1": snapshot})
     await emit_event(
         session,
         actor_id=user_id,
@@ -1305,13 +1310,13 @@ async def create_share(
         detail={
             "cost_decision_ulid": ulid,
             "expires_at": d.share_expires_at.isoformat() if d.share_expires_at else None,
-            "shows": d.share_options,
+            "shows": opts.shown(),
             "replaced": replaced,
         },
         org_id=d.org_id,
     )
     await session.commit()
-    logger.info("Cost decision %s shared as /s/cost/%s by user %d", ulid, short_id, user_id)
+    logger.info("Cost decision %s shared by user %d", ulid, user_id)
     return _share_link(d)
 
 

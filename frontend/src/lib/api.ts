@@ -1518,6 +1518,7 @@ export interface RfqPackageWarning {
 }
 
 export interface RfqPackageSummary {
+  release_ready?: boolean;
   id: string;
   title: string;
   supplier_name: string | null;

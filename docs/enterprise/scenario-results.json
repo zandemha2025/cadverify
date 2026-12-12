@@ -1,0 +1,70 @@
+{
+  "purpose": "synthetic workflow rehearsal",
+  "spares": {
+    "end_balance": 0,
+    "first_shortage": {
+      "day": 10,
+      "units": 1
+    },
+    "overload_min": {
+      "inspection": 0,
+      "mill": 120,
+      "operator": 20
+    },
+    "plan": "hold",
+    "plant_holds": {
+      "X": "expired",
+      "Y": "wrong commodity"
+    },
+    "realized_savings": null,
+    "reason": "No independent qualification, cost evidence or release in this rehearsal",
+    "uses": [
+      {
+        "geometry": "holder01",
+        "key": [
+          "demo",
+          "Tag-A",
+          "B",
+          "A",
+          "indoor"
+        ],
+        "status": "review"
+      },
+      {
+        "geometry": "holder01",
+        "key": [
+          "demo",
+          "Tag-B",
+          "B",
+          "B",
+          "outdoor"
+        ],
+        "status": "hold"
+      }
+    ]
+  },
+  "tooling": {
+    "cycles": 201,
+    "free_min": 390,
+    "options": [
+      {
+        "action": "refurbish",
+        "cycles_short": 0,
+        "over_target_cents": 1080,
+        "plan": "hold",
+        "required_min": 552,
+        "short_min": 162,
+        "total_cents": 28080
+      },
+      {
+        "action": "replace",
+        "cycles_short": 0,
+        "over_target_cents": 22080,
+        "plan": "hold",
+        "required_min": 432,
+        "short_min": 42,
+        "total_cents": 49080
+      }
+    ]
+  }
+}

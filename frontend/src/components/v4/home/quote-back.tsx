@@ -1,19 +1,14 @@
 "use client";
 
-/**
- * The vendor's quote-back (flywheel gear 1): a supplier opening a part's share
- * link can answer with their actual price — and optional lead time — in about
- * thirty seconds. The answer POSTs through the same-origin public-share proxy
- * (the one write that surface accepts) and lands, server-side, as quote-typed
- * ground truth on the BUYER's org plus a notification. No account, no PII
- * beyond what the vendor types; the short link is the capability.
- */
 import * as React from "react";
+import { WAY, wayName } from "./words";
 
 type State = { kind: "idle" } | { kind: "sending" } | { kind: "done" } | { kind: "error"; message: string };
 
-export function QuoteBack({ shortId, quantity }: { shortId: string; quantity: number | null }) {
+export function QuoteBack({ shortId, quantity, requestedProcess }: { shortId: string; quantity: number; requestedProcess: string | null }) {
   const [state, setState] = React.useState<State>({ kind: "idle" });
+  const [selectedProcess, setSelectedProcess] = React.useState("");
+  const process = requestedProcess || selectedProcess;
   const [unitCost, setUnitCost] = React.useState("");
   const [leadDays, setLeadDays] = React.useState("");
   const [shop, setShop] = React.useState("");
@@ -23,7 +18,7 @@ export function QuoteBack({ shortId, quantity }: { shortId: string; quantity: nu
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setState({ kind: "sending" });
-    const payload: Record<string, unknown> = { unit_cost_usd: Number(unitCost) };
+    const payload: Record<string, unknown> = { unit_cost_usd: Number(unitCost), quantity, process };
     if (leadDays) payload.lead_days = Number(leadDays);
     if (shop.trim()) payload.shop_name = shop.trim();
     if (contact.trim()) payload.contact = contact.trim();
@@ -34,11 +29,13 @@ export function QuoteBack({ shortId, quantity }: { shortId: string; quantity: nu
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const body = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
-      if (res.ok) {
+      const body = await res.json().catch(() => null);
+      if (res.ok && body?.ok && body.quantity === quantity && body.process === process) {
         setState({ kind: "done" });
       } else {
-        setState({ kind: "error", message: body.detail || "The quote didn't send — try again." });
+        const detail = body?.detail;
+        const message = typeof detail === "string" ? detail : detail?.message ?? body?.message;
+        setState({ kind: "error", message: typeof message === "string" ? message : "Could not confirm your quote. Check the link with the buyer." });
       }
     } catch {
       setState({ kind: "error", message: "No connection — try again." });
@@ -52,9 +49,9 @@ export function QuoteBack({ shortId, quantity }: { shortId: string; quantity: nu
           <span>Quote sent</span>
           <span />
         </div>
-        <p className="sp-line">
-          Thank you — the buyer received your price{leadDays ? ` and ${leadDays}-day lead` : ""}. They
-          may contact you{contact ? ` at ${contact}` : ""} about the order.
+        <p className="sp-line" role="status">
+          The buyer received your price for {wayName(process)}, quantity {quantity.toLocaleString("en-US")}.
+          {leadDays ? ` Lead time in days is ${leadDays}.` : ""}
         </p>
       </section>
     );
@@ -65,13 +62,24 @@ export function QuoteBack({ shortId, quantity }: { shortId: string; quantity: nu
       <form onSubmit={submit}>
         <div className="gh">
           <span>This is my quote</span>
-          <span>{quantity ? `for ${quantity.toLocaleString("en-US")} pieces` : ""}</span>
+          <span>Quantity {quantity.toLocaleString("en-US")}</span>
         </div>
-        <p className="sp-line">What you&apos;d charge per part. The buyer sees it as a quote against their should-cost; it takes 30 seconds and needs no account.</p>
+        {requestedProcess ? (
+          <p className="sp-line">Requested process · <b>{wayName(requestedProcess)}</b></p>
+        ) : (
+          <label className="field">
+            Manufacturing process
+            <select required value={selectedProcess} onChange={(e) => setSelectedProcess(e.target.value)} disabled={state.kind === "sending"}>
+              <option value="">Choose your process</option>
+              {Object.entries(WAY).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+            </select>
+          </label>
+        )}
+        <p className="sp-line">Enter your price per part for this quantity. The buyer will review your reply.</p>
         <label className="field">
           Price each (USD)
           <input
-            type="number" step="0.01" min="0" inputMode="decimal" required
+            type="number" step="any" min="0.0001" max="10000000" inputMode="decimal" required
             placeholder="12.75" value={unitCost}
             onChange={(e) => setUnitCost(e.target.value)}
             disabled={state.kind === "sending"}
@@ -80,7 +88,7 @@ export function QuoteBack({ shortId, quantity }: { shortId: string; quantity: nu
         <label className="field">
           Lead time (days, optional)
           <input
-            type="number" min="1" inputMode="numeric" placeholder="21"
+            type="number" min="1" max="3650" inputMode="numeric" placeholder="21"
             value={leadDays} onChange={(e) => setLeadDays(e.target.value)}
             disabled={state.kind === "sending"}
           />
@@ -104,7 +112,7 @@ export function QuoteBack({ shortId, quantity }: { shortId: string; quantity: nu
             disabled={state.kind === "sending"} />
         </label>
         {state.kind === "error" ? <p role="alert" style={{ color: "#b3261e" }}>{state.message}</p> : null}
-        <button className="btn ink" type="submit" disabled={state.kind === "sending" || !unitCost}>
+        <button className="btn ink" type="submit" disabled={state.kind === "sending" || !unitCost || !process}>
           {state.kind === "sending" ? "Sending…" : "Send quote"}
         </button>
       </form>

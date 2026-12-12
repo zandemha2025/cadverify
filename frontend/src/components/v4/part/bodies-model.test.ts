@@ -93,7 +93,7 @@ test("each body is priced as its own part, and the total is their sum", () => {
   assert.equal(metaLine(twoCubes, { ...twoCubesCheck, checked: { bodies: 2, of: 2, designs: 1 } }), "2 bodies · 1 shape · 2 of 2 checked");
 });
 
-test("a weldment shows members' stock and material, and says welding isn't priced", () => {
+test("a weldment without a fabrication estimate shows only members’ stock and material", () => {
   const frame: PartType = {
     version: 1,
     kind: "weldment",
@@ -135,7 +135,7 @@ test("a weldment shows members' stock and material, and says welding isn't price
       joints: 4,
       weld_length_mm_estimate: 604,
       not_priced: ["cutting 4 tubes", "edge prep", "welding", "finishing"],
-      words: "ScaleCAD doesn't price welding yet.",
+      words: "No fabrication estimate for this frame.",
     },
     checks_used: 0,
   };
@@ -144,11 +144,39 @@ test("a weldment shows members' stock and material, and says welding isn't price
   assert.deepEqual(rows[0].chip, { cls: "c-ok", label: "Cut from stock" });
   assert.equal(rows[0].price, "$2.51");
   assert.equal(rows[0].priceNote, "material, 2.09 kg mild steel");
-  assert.deepEqual(totalOf(check, 1), { value: "$7.70", note: "members’ material; welding not priced" });
-  const lines = weldmentLines(check, frame);
+  assert.deepEqual(totalOf(check, 1), { value: "$7.70", note: "material only · welding excluded" });
+  const lines = weldmentLines(check, frame, 1);
   assert.deepEqual(lines.find((l) => l.k === "Weld length"), { k: "Weld length", v: "≈ 604 mm", note: "an estimate: each contact welded all round" });
   assert.equal(lines.find((l) => l.k === "Not priced")?.v, "cutting 4 tubes, edge prep, welding, finishing");
   assert.match(materialNote(check) ?? "", /^Priced in steel/);
+
+  const priced: BodiesCheck = {
+    ...check, quantities: [1, 10, 100],
+    total: { basis: "weldment fabrication", per_file_usd: { "1": 92.76, "10": 35.38 } },
+    weldment: {
+      ...check.weldment!, not_priced: ["edge prep", "finishing"], words: "Reference rates",
+      breakdown: {
+        totals: {
+          "10": {
+            unit_cost_usd: 35.38, batch_cost_usd: 353.82, components_usd: { "Welding labor": 2.75 },
+            confidence: { point_usd: 35.38, low_usd: 14.15, high_usd: 56.61, validated: false, method: "assumption-band" },
+          },
+        },
+      },
+    },
+  };
+  assert.equal(totalOf(priced, 10).value, "$35.38");
+  assert.match(totalOf(priced, 10).note, /uncalibrated/i);
+  assert.equal(totalOf(priced, 100).value, "—");
+  const pricedLines = weldmentLines(priced, frame, 10);
+  assert.equal(pricedLines.find((l) => l.k === "Welding labor")?.v, "$2.75");
+  assert.equal(pricedLines.find((l) => l.k === "Order for 10")?.v, "$353.82");
+  assert.equal(pricedLines.find((l) => l.k === "Assumed range per frame")?.v, "$14.15–$56.61");
+  assert.equal(pricedLines.find((l) => l.k === "Not priced")?.v, "edge prep, finishing");
+  assert.equal(weldmentLines(priced, frame, 1).some((l) => l.k === "Welding labor"), false);
+  // Older API builds sent an order total as the unit price. Never expose it as a per-frame cost.
+  const old = { ...priced, weldment: { ...priced.weldment!, breakdown: undefined } };
+  assert.equal(totalOf(old, 10).value, "—");
 });
 
 test("body chips follow the engine's verdicts and states", () => {

@@ -16,9 +16,7 @@ Cited:
     (Lincoln Electric, "Determining the Cost of Welding" / Procedure
     Handbook of Arc Welding cost chapters).
 
-UNCALIBRATED (defaults; governed shop rate cards and the quote-back flywheel
-tighten them — a weldment share link's vendor quotes land as ground truth
-with process ``weldment_fab``):
+UNCALIBRATED reference defaults:
   deposition rate, operator factor, weld-station $/hr, consumables $/kg,
   saw area-removal rate, setup/handling/min-charge/lot.
 
@@ -150,7 +148,8 @@ def weldment_breakdown(
     thicker_member_mm: float,
     members: Sequence[MemberCut],
     material_usd: float,
-    cut_blanks_usd: float = 0.0,
+    cut_blanks_usd: float | dict[str, float] = 0.0,
+    member_count: int | None = None,
     quantities: Sequence[int] = (1,),
     rates: Optional[WeldmentRates] = None,
 ) -> dict:
@@ -179,34 +178,49 @@ def weldment_breakdown(
     # saw_cut_mm2_min is an AREA-PER-MINUTE rate; the station rate is hourly.
     cut_hr = cut_area_mm2 / r.saw_cut_mm2_min / 60.0 if cut_area_mm2 > 0 else 0.0
     cut_usd = cut_hr * r.weld_station_usd_hr if cut_hr else None
-    handling_usd = (len(members) and
-                    sum(max(1, int(m.copies)) for m in members)
-                    * r.handling_hr_per_member * r.weld_station_usd_hr)
+    # Plate blanks skip the saw but still need positioning and handling.
+    count = member_count if member_count is not None else sum(max(1, int(m.copies)) for m in members)
+    handling_usd = count * r.handling_hr_per_member * r.weld_station_usd_hr
     setup_usd = r.setup_hr * r.weld_station_usd_hr
 
-    one_off = (material_usd + cut_blanks_usd + (cut_usd or 0.0)
-               + (weld_labor_usd or 0.0) + (weld_consumables_usd or 0.0)
-               + handling_usd + setup_usd)
+    # Blank prices include their own material. Never mix prices from other lot sizes.
+    def blanks(q: int) -> float | None:
+        return cut_blanks_usd.get(str(q)) if isinstance(cut_blanks_usd, dict) else cut_blanks_usd
 
+    one_blank = blanks(1)
+    one_off = None if one_blank is None else (
+        material_usd + one_blank + (cut_usd or 0.0) + (weld_labor_usd or 0.0)
+        + (weld_consumables_usd or 0.0) + handling_usd + setup_usd
+    )
+    from src.costing.learning import lot_average_factor
+    from src.costing.rates import build_rate_card
+
+    rc = build_rate_card()
     per_qty: dict[str, dict] = {}
     for q in quantities:
         q = max(1, int(q))
-        # Learning on repetition: the HOUSE curve (rate-card learning_rate/
-        # floor globals, their own stated assumptions) on TOUCH LABOR only —
-        # cut + weld labor + handling. Material and consumables scale with
-        # mass, never learn. Setup amortizes across the batch.
-        from src.costing.learning import lot_average_factor
-        from src.costing.rates import build_rate_card
-
-        rc = build_rate_card()
-        touch_usd = (cut_usd or 0.0) + (weld_labor_usd or 0.0) + handling_usd
+        blank_usd = blanks(q)
+        if blank_usd is None:
+            raise ValueError(f"missing blank cost at quantity {q}")
+        # Apply learning to touch labor alone. Setup and the order minimum
+        # affect the entire batch, then normalize the estimate AND band per file.
+        lf = 1.0
         if q > r.lot_size:
             lf = lot_average_factor(rc.g("learning_rate") or 0.9,
                                     r.lot_size, rc.g("learning_floor") or 0.7, q)
-            touch_usd *= lf
-        total = (material_usd + cut_blanks_usd
-                 + (weld_consumables_usd or 0.0)) * q + touch_usd * q + setup_usd
-        total = max(total, r.min_charge_usd)
+        components = {
+            "Other member stock": material_usd,
+            "Plate blanks including stock": blank_usd,
+            "Saw cutting": (cut_usd or 0.0) * lf,
+            "Welding labor": (weld_labor_usd or 0.0) * lf,
+            "Weld consumables": weld_consumables_usd or 0.0,
+            "Handling": handling_usd * lf,
+            "Setup per frame": setup_usd / q,
+        }
+        subtotal = sum(components.values())
+        batch = max(subtotal * q, r.min_charge_usd)
+        total = batch / q
+        components["Order minimum adjustment"] = max(0.0, total - subtotal)
         from src.costing.confidence import ConfidenceInterval
 
         ci = ConfidenceInterval(
@@ -221,13 +235,15 @@ def weldment_breakdown(
         )
         per_qty[str(q)] = {
             "unit_cost_usd": round(total, 2),
+            "batch_cost_usd": round(batch, 2),
+            "components_usd": {name: round(value, 2) for name, value in components.items()},
             "confidence": ci.to_dict(),
         }
 
     lines = [
         {"line": "member stock (list $/kg)", "usd": round(material_usd, 2),
          "provenance": "measured stock × list price"},
-        {"line": "plate blanks (sheet route)", "usd": round(cut_blanks_usd, 2),
+        {"line": "plate blanks (sheet route)", "usd": one_blank,
          "provenance": "sheet-metal route"},
         {"line": "member cutting (saw)", "usd": None if cut_usd is None else round(cut_usd, 2),
          "provenance": "uncalibrated: " + PROVENANCE["saw_cut_mm2_min"]["source"]},
@@ -247,24 +263,19 @@ def weldment_breakdown(
         "member_cut_area_mm2": round(cut_area_mm2, 1),
         "lines": lines,
         "totals": per_qty,
-        "one_off_usd": round(one_off, 2),
+        "one_off_usd": None if one_off is None else round(one_off, 2),
         "basis": "uncalibrated_reference_rates",
         "review": "unreviewed_by_practitioner",
     }
 
 
 def calibration_summary(quote_rows: int) -> dict:
-    """The honest calibration state for the payload: quotes accumulate under
-    process ``weldment_fab`` (share-link quote-back lands them as ground
-    truth); the band stays the wide assumption tier until prediction↔quote
-    pairing is wired and n ≥ 3 REAL quotes exist."""
+    """A record count alone does not establish prediction accuracy."""
     return {
-        "status": "uncalibrated" if quote_rows < 3 else "quotes_accruing",
+        "status": "uncalibrated",
         "weldment_quotes_on_file": quote_rows,
         "words": (
-            "Rates are uncalibrated reference defaults; the band is the wide "
-            "assumption tier. Vendor quotes on a weldment's share link land as "
-            "ground truth (process weldment_fab) and tighten this once "
-            "prediction↔quote pairing ships and ≥3 real quotes exist."
+            "Rates use uncalibrated reference values. The record count does not "
+            "change the assumed range. Public replies cannot validate an estimate."
         ),
     }

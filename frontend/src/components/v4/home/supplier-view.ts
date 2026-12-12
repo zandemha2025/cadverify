@@ -20,6 +20,8 @@ export interface SupplierPart {
   label: string | null;
   material: string | null;
   quantity: number | null;
+  process: string | null;
+  quote_enabled: boolean;
   yearly_volume: number | null;
   bbox_mm: number[] | null;
   specs: string[];

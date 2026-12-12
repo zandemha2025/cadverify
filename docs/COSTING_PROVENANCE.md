@@ -38,9 +38,10 @@ across t/R 0.05–0.25 — see `docs/pressure-screen-fea-verification.md`.
 | Setup / handling / min-charge / lot | 0.75 h / 0.05 h / $75 / 25 | **uncalibrated** | shop-specific |
 | Assumption band | ±60% | house-stated | the widest tier (DED: "deposition-rate models coarse + shop-specific"); assumption-band, never validated until n≥3 REAL pairs |
 
-Tightener: vendor quotes on weldment share links land as ground truth
-(process `weldment_fab`); the org's quote count is reported in every
-weldment payload's `calibration` block.
+Weldment prices remain uncalibrated. Public replies require buyer review
+and cannot establish price accuracy. A count of historical quote rows alone
+does not qualify a fabrication process. The current reply vocabulary lacks
+a dedicated verified weldment route. See [the evidence plan](enterprise/quotes.md).
 
 ## Pre-existing house constants (reference)
 

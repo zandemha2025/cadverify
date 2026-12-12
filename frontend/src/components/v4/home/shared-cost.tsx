@@ -20,7 +20,7 @@ export function SharedCost({ data, shortId }: { data: SupplierPart; shortId: str
   const facts = [size, data.material, data.quantity != null ? `quantity ${data.quantity.toLocaleString("en-US")}` : ""].filter(Boolean).join(" · ");
   const ends = dayOf(data.link_expires_at);
   return (
-    <SharedFrame kind="Request for quote">
+    <SharedFrame kind="Request for quote" canReply={data.quote_enabled}>
       <main className="world" aria-label="Request for quote">
         <SharedStage title={title} facts={facts} foot={data.cad ? "The CAD file is in the panel" : "Ask the buyer for the CAD file"} />
         <aside className="sheet" aria-label="The part">
@@ -76,7 +76,11 @@ export function SharedCost({ data, shortId }: { data: SupplierPart; shortId: str
               <p className="sp-line">Not included with this link. Ask the buyer for it.</p>
             )}
             {data.cost ? <CostEstimate cost={data.cost} quantity={data.quantity} /> : null}
-            <QuoteBack shortId={shortId} quantity={data.quantity} />
+            {data.quote_enabled && data.quantity != null ? (
+              <QuoteBack key={shortId} shortId={shortId} quantity={data.quantity} requestedProcess={data.process} />
+            ) : (
+              <p className="sp-line">Ask the buyer for a new link with a quantity and material.</p>
+            )}
           </div>
         </aside>
       </main>

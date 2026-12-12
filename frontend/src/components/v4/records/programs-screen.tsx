@@ -444,7 +444,7 @@ export function ProgramsScreen() {
                               </button>
                             </span>
                           ) : (
-                            <Confirm inline label="Move part" question={`Move out of ${other}?`} action="Move" onCancel={() => setConfirm(null)} onConfirm={() => add(r)} />
+                            <Confirm inline label="Move part" question={`Move out of ${other}? This file has one shared set of specs and conditions. Moving it keeps those settings.`} action="Move" onCancel={() => setConfirm(null)} onConfirm={() => add(r)} />
                           )}
                         </span>
                         <label className="vol">

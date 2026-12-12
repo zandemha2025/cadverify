@@ -32,6 +32,7 @@ import numpy as np
 
 from src.analysis.features.base import FeatureKind
 from src.analysis.models import Citation, Issue, Severity
+from src.analysis.serialization import format_measurement
 
 # UW-12, Type 1 (full-penetration butt) joint, no radiography: E = 0.70.
 # Nothing about a random uploaded part's joints is known, so the lowest
@@ -139,6 +140,38 @@ def _outer_diameter_mm(ctx) -> Optional[float]:
         return None
 
 
+def _straight_tube(ctx, od: float, bore_r: float) -> bool:
+    """Reject partial, offset, stepped, joined or decimated geometry.
+
+    Parallel directions alone cannot establish coaxiality. Check both radii
+    about one axis through the center of mass. Every face must be part of
+    either cylindrical surface or a flat end. Uncertain profiles decline.
+    """
+    mesh = ctx.mesh
+    axis = _verified_axis(ctx)
+    if axis is None or ctx.metadata.get("decimation") or mesh.body_count != 1:
+        return False
+    offset = np.asarray(mesh.vertices) - mesh.center_mass
+    axial = offset @ axis
+    radial = np.linalg.norm(np.cross(offset, axis), axis=1)
+    # Numerical fit allowance only, never a manufacturing tolerance.
+    eps = od * 1e-6
+    low, high = np.min(axial), np.max(axial)
+    faces = np.asarray(mesh.faces)
+    ends = ((axial[faces] <= low + eps).all(axis=1)
+            | (axial[faces] >= high - eps).all(axis=1))
+    covered = ends.copy()
+    for kind, radius in ((FeatureKind.CYLINDER_HOLE, bore_r), (FeatureKind.CYLINDER_BOSS, od / 2)):
+        features = [f for f in ctx.features if f.kind == kind]
+        if len(features) != 1:
+            return False
+        indices = features[0].face_indices
+        if not np.all(np.abs(radial[faces[indices]] - radius) <= eps):
+            return False
+        covered[indices] = True
+    return bool(covered.all())
+
+
 def _measured_min_wall_mm(ctx) -> tuple[Optional[float], Optional[float]]:
     """(measured minimum finite wall, its proved upper bound) in mm.
 
@@ -165,7 +198,7 @@ def run_pressure_screen(ctx, screen_in: PressureScreenInput) -> list[Issue]:
     not-a-certification boundary in the message.
     """
     boundary = (
-        "Geometry screen per ASME VIII-1 UG-27 — not a certification. "
+        "Unreviewed geometry screen per ASME VIII-1 UG-27 — not a certification. "
         f"E = {JOINT_EFFICIENCY_ASSUMED:.2f} assumed (UW-12, un-radiographed butt joint). "
         "Allowable computed on the Section II-D basis from declared room-temperature "
         "properties; no temperature derating."
@@ -194,6 +227,11 @@ def run_pressure_screen(ctx, screen_in: PressureScreenInput) -> list[Issue]:
     s_mpa, s_basis = allowable_stress_mpa(screen_in.yield_mpa, screen_in.tensile_mpa)
     if s_mpa is None:
         return decline(f"material '{screen_in.material_grade}' has {s_basis}")
+    if not all(x is not None and np.isfinite(x) and x > 0
+               for x in (screen_in.yield_mpa, screen_in.tensile_mpa, p_mpa, bore_r, od)):
+        return decline("positive pressure, dimensions and both material strengths are required")
+    if not _straight_tube(ctx, od, bore_r):
+        return decline("the mesh does not establish one straight, concentric cylindrical tube")
 
     nominal_wall = (od - 2.0 * bore_r) / 2.0
     if nominal_wall <= 0:
@@ -209,17 +247,23 @@ def run_pressure_screen(ctx, screen_in: PressureScreenInput) -> list[Issue]:
             "Appendix 1-1 formulas are not implemented"
         )
 
+    if s_mpa * JOINT_EFFICIENCY_ASSUMED <= 0.6 * p_mpa:
+        return decline("the pressure is outside the formula's valid numerical range")
     t_circ, t_long = ug27_required_thickness_mm(p_mpa, bore_r, s_mpa, JOINT_EFFICIENCY_ASSUMED)
     t_required = max(t_circ, t_long)  # circumferential governs unless degenerate
+    if not np.isfinite(t_required) or t_required <= 0:
+        return decline("required wall thickness cannot be resolved")
 
     measured_min, upper_min = _measured_min_wall_mm(ctx)
-    tol = None
     try:
         from src.analysis.context import wall_thickness_tolerance
 
-        tol = wall_thickness_tolerance(ctx.mesh, ctx.scale_eps)
+        tol = max(wall_thickness_tolerance(ctx.mesh, ctx.scale_eps),
+                  2 * float(ctx.mesh.metadata.get("coordinate_error") or 0), od * 1e-6)
     except Exception:
-        tol = None
+        return decline("wall measurement precision is unknown")
+    if not np.isfinite(tol) or (upper_min is not None and not np.isfinite(upper_min)):
+        return decline("wall measurement precision is unknown")
 
     breakdown = [
         {"label": "bore_radius_R_mm", "value": round(bore_r, 3), "clause": "UG-27"},
@@ -250,13 +294,16 @@ def run_pressure_screen(ctx, screen_in: PressureScreenInput) -> list[Issue]:
     if measured_min is None:
         return decline("wall thickness could not be measured on this mesh")
 
-    if measured_min < t_required - (tol or 0.0):
+    wall = format_measurement(measured_min, t_required)
+    required = format_measurement(t_required, measured_min)
+    rating = str(screen_in.rated_pressure_bar).removesuffix(".0")
+    if measured_min < t_required - tol:
         return [Issue(
             code="PRESSURE_SCREEN_FAIL",
             severity=Severity.ERROR,
             message=(
-                f"Measured minimum wall {measured_min:.2f}mm is below the UG-27 required "
-                f"{t_required:.2f}mm at {screen_in.rated_pressure_bar:g} bar for "
+                f"Measured minimum wall {wall}mm is below the UG-27 required "
+                f"{required}mm at {rating} bar for "
                 f"{screen_in.material_grade}. {boundary}"
             ),
             process=None,
@@ -272,20 +319,18 @@ def run_pressure_screen(ctx, screen_in: PressureScreenInput) -> list[Issue]:
             ),
         )]
 
-    unresolved = tol is not None and (measured_min - t_required) < tol
+    unresolved = (measured_min - t_required) <= tol
     severity = Severity.WARNING if unresolved else Severity.INFO
     code = "PRESSURE_SCREEN_MARGIN_UNRESOLVED" if unresolved else "PRESSURE_SCREEN_PASS"
-    margin = measured_min - t_required
-    ratio = measured_min / t_required if t_required > 0 else float("inf")
     lead = (
-        f"Measured minimum wall {measured_min:.2f}mm vs UG-27 required {t_required:.2f}mm "
-        f"({ratio:.2f}×) at {screen_in.rated_pressure_bar:g} bar for {screen_in.material_grade}."
+        f"Measured minimum wall {wall}mm vs UG-27 required {required}mm "
+        f"at {rating} bar for {screen_in.material_grade}."
     )
     if unresolved:
         lead = (
-            f"Measured minimum wall {measured_min:.2f}mm is within measuring precision "
-            f"({tol:.2f}mm) of the UG-27 required {t_required:.2f}mm — the screen cannot "
-            f"resolve the margin at {screen_in.rated_pressure_bar:g} bar."
+            f"Measured minimum wall {wall}mm is within measuring precision "
+            f"({format_measurement(tol)}mm) of the UG-27 required {required}mm — the screen cannot "
+            f"resolve the margin at {rating} bar."
         )
     return [Issue(
         code=code,

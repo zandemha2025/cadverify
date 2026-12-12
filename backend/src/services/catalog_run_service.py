@@ -1170,8 +1170,8 @@ def body_rows(
     analysis id to ``{ulid, mesh_hash}`` and ``decisions`` a decision ulid to
     ``{ulid, mesh_hash, result_json}`` (the board's slice). The quantity is the
     file's times the copies of that shape in the file. A weldment member has no
-    machining price: its row gives its stock and material, and says welding isn't
-    priced. Pure.
+    machining price. Its row shows stock and material. The frame estimate
+    belongs to the whole file.
     """
     parent_meta = parent_meta or {}
     base = int(parent_meta.get("quantity") or default_quantity)
@@ -1223,8 +1223,8 @@ def body_rows(
         if status == "member":
             stock = d.get("stock_material") or {}
             row["bucket"] = "not_sorted"
-            row["reason"] = f"Weldment member: {d.get('shape') or 'cut stock'}. Welding isn't priced yet"
-            row["price_withheld"] = "welding isn't priced yet"
+            row["reason"] = f"Weldment member: {d.get('shape') or 'cut stock'}. Frame fabrication is excluded from member rows"
+            row["price_withheld"] = "frame fabrication is excluded from member rows"
             if stock.get("mass_kg") is not None:
                 row["material"]["name"] = stock.get("material")
                 row["material"]["mass_kg_each"] = stock.get("mass_kg")
@@ -1244,7 +1244,7 @@ def split_file_note(filename: str, entry: dict) -> dict:
              f"{'row' if shapes == 1 else 'rows'}, one per shape, at the file's quantity times its copies. "
              "It counts as one part of the run's allowance.")
     if entry.get("kind") == "weldment":
-        words += " Its members are cut stock; welding isn't priced yet."
+        words += " Frame fabrication is excluded from member rows. Check the original file in Bodies for a steel fabrication estimate."
     return {
         "filename": filename,
         "part_key": entry.get("parent_mesh_hash"),

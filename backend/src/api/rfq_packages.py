@@ -13,7 +13,7 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.kill_switch import require_kill_switch_open
@@ -41,14 +41,14 @@ class CreateRfqPackageBody(BaseModel):
     title: str | None = None
     supplier_name: str | None = None
     note: str | None = None
-    include_raw_cad: bool = False
+    include_raw_cad: StrictBool = False
     # Off unless the buyer deliberately sends our should-cost with this package.
-    include_cost_estimate: bool = False
+    include_cost_estimate: StrictBool = False
     reply_by: Optional[date] = None
     # Omitted: the requester's name and email and the organization's name.
     requested_by: Optional[RequestedBy] = None
-    # decision id → quantity to ask for (the builder prefills it, the buyer edits it).
-    quantities: dict[str, int] = Field(default_factory=dict)
+    # Omitted lines inherit their preview. An explicit null clears the quantity.
+    quantities: dict[str, StrictInt | None] = Field(default_factory=dict)
 
 
 class PreviewBody(BaseModel):
@@ -90,7 +90,8 @@ async def create_rfq_package(
     )
     await session.commit()
     response.status_code = 201
-    return {"package": svc.serialize_package(package, include_items=True)}
+    ready = await svc.releasable(session, [package])
+    return {"package": {**svc.serialize_package(package, include_items=True), "release_ready": package.ulid in ready}}
 
 
 @router.post("/preview")
@@ -121,7 +122,8 @@ async def list_rfq_packages(
     session: AsyncSession = Depends(get_db_session),
 ):
     rows = await svc.list_packages(session, user.user_id, limit=limit)
-    return {"packages": [svc.serialize_package(row) for row in rows]}
+    ready = await svc.releasable(session, rows)
+    return {"packages": [{**svc.serialize_package(row), "release_ready": row.ulid in ready} for row in rows]}
 
 
 @router.get("/{package_id}")
@@ -134,7 +136,8 @@ async def get_rfq_package(
     session: AsyncSession = Depends(get_db_session),
 ):
     package = await svc.get_package(session, package_id, user.user_id)
-    return {"package": svc.serialize_package(package, include_items=True)}
+    ready = await svc.releasable(session, [package])
+    return {"package": {**svc.serialize_package(package, include_items=True), "release_ready": package.ulid in ready}}
 
 
 @router.get("/{package_id}/download.zip")
@@ -146,6 +149,7 @@ async def download_rfq_package(
     session: AsyncSession = Depends(get_db_session),
 ) -> Response:
     package = await svc.get_package(session, package_id, user.user_id)
+    await svc.require_release(session, package)
     zip_bytes = await svc.build_zip(session, package)
     filename = _safe_zip_name(package.title, package.ulid)
     return Response(
