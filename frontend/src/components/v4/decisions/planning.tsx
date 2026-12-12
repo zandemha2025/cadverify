@@ -146,13 +146,27 @@ function Library({ usage }: { usage: Usage | null }) {
             {rows.map((row) => (
               <li key={row.id}>
                 <div className="desk-spread">
-                  <Link href={savedPath(row.id)} dir="auto">
-                    {row.title} · v{row.version}
-                  </Link>
+                  {row.integrity === false ? (
+                    <b dir="auto">
+                      {row.title} · v{row.version}
+                    </b>
+                  ) : (
+                    <Link href={savedPath(row.id)} dir="auto">
+                      {row.title} · v{row.version}
+                    </Link>
+                  )}
                   <span>
                     {sectors[row.sector]} · {age(row.updated_at)}
                   </span>
-                  <Badge status={row.stale ? "superseded" : row.status} />
+                  <Badge
+                    status={
+                      row.integrity === false || row.held_sources?.length
+                        ? "hold"
+                        : row.stale
+                          ? "superseded"
+                          : row.status
+                    }
+                  />
                 </div>
                 <p>{row.summary}</p>
                 {row.exception && (
@@ -214,6 +228,7 @@ function SavedReview({
   const writable = useWritable();
   const [match, report] = useState<{ matches: boolean; stale: boolean } | null>(null);
   const latest = item.version === item.latest_version;
+  const blocked = item.review_state === "rejected" || item.review_state === "lapsed";
   const roles = item.pending_reviews.filter((role) =>
     usage?.permissions.includes((role === "sourcing" ? "purchasing" : role) as Action),
   );
@@ -266,12 +281,15 @@ function SavedReview({
         {latest &&
           !changed &&
           !item.stale &&
+          !blocked &&
           item.report.sector.scope_eligible !== false &&
           !item.report.sector.process_review &&
           item.report.sector.reference_matches !== false && (
             <DownloadFile
               label="Review packet"
-              path={endpoint(item.id) + "/packet?version=" + item.version}
+              path={
+                endpoint(item.id) + "/packet?version=" + item.version + "&review_sha256=" + item.review_sha256
+              }
             />
           )}
       </div>
@@ -293,7 +311,35 @@ function SavedReview({
       {item.usage_id && (
         <>
           <h3>Internal scenario reviews</h3>
-          <p>These reviews have no effect on supplier release or engineering approval.</p>
+          {item.review_state === "reviewed" ? (
+            <p className="desk-note">
+              Three internal reviews recorded. This simulation cannot authorize release.
+            </p>
+          ) : (
+            <p>These reviews have no effect on supplier release or engineering approval.</p>
+          )}
+          {blocked && (
+            <p className="desk-warning">
+              {item.review_state === "rejected"
+                ? "A reviewer rejected this version."
+                : "A review expired or its reviewer lost access."}{" "}
+              Resolve the issue and save a new version before requesting fresh reviews.
+            </p>
+          )}
+          <details className="desk-fold">
+            <summary>Calculation and review fingerprints</summary>
+            {(
+              [
+                ["Inputs and sources", item.input_sha256],
+                ["Result", item.result_sha256],
+                ["Review record", item.review_sha256],
+              ] as const
+            ).map(([label, value]) => (
+              <div className="desk-source" key={label}>
+                {label} · SHA-256 <code>{value}</code>
+              </div>
+            ))}
+          </details>
           {item.reviews.map((r) => (
             <p key={r.role}>
               {titleCase(r.role)} · {r.decision} by member {r.reviewer} · {r.reason} ·{" "}
@@ -301,7 +347,7 @@ function SavedReview({
             </p>
           ))}
           {item.pending_reviews.length > 0 && <p>Pending · {item.pending_reviews.join(", ")}</p>}
-          {latest && !changed && !item.stale && writable && roles.length > 0 && (
+          {latest && !changed && !blocked && item.can_review && writable && roles.length > 0 && (
             <form className="desk-form" onSubmit={review}>
               <div className="desk-grid">
                 <Field label="Planning role">
@@ -442,7 +488,16 @@ function Model({
         Use invented inputs. Running a scenario cannot order parts, approve tooling, book a shift or post
         savings.
       </p>
-      {saved?.stale && (
+      {!!saved?.held_sources?.length && (
+        <p className="desk-warning">
+          On hold ·{" "}
+          {saved.held_sources
+            .map((k) => (k === "quality_cases" ? "Lot inspection" : titleCase(k)))
+            .join(", ")}
+          . Resolve the source issue before recording a review.
+        </p>
+      )}
+      {saved?.stale && !saved.held_sources?.length && (
         <p className="desk-warning">
           The saved reference is out of date. Its earlier reviews cannot be used. Inspect the current
           requirements and run a new simulation.
@@ -452,6 +507,11 @@ function Model({
         <p className="desk-warning">
           The numbers below use sample data. Run the scenario to check against the current part reference.
         </p>
+      )}
+      {usage && saved?.held_sources?.includes("quality_cases") && (
+        <Link className="desk-back" href={R.quality + "?usage=" + usage.id}>
+          Inspect this lot
+        </Link>
       )}
       {usage && (
         <Link className="desk-back" href={R.queue + "?usage=" + usage.id}>

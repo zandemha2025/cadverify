@@ -1,0 +1,158 @@
+"""Keep synthetic planning packets bound to the calculation, scope and review set the reader saw."""
+
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import update
+from src.db.engine import get_session_factory
+from src.db.planning import ScenarioRevision
+from src.planning import service
+
+from tests import test_quality_cases_pg as q
+
+plant, lots, pytestmark = q.plant, q.lots, q.pytestmark
+scenarios = q.planning.SCENARIOS
+
+
+async def _linked(lots):
+    api, usage, owner, path, _ = lots
+    response = await owner.patch(
+        path, json=q.u.cmd(requirements={"process": "inspection_fixture", "quantity": 180})
+    )
+    assert response.status_code == 200, response.text[:240]
+    request = q.planning.new(usage_id=usage["id"], usage_version=2)
+    data = request["inputs"]["tooling"]
+    data["facility"]["site"] = usage["site"]
+    for row in data["uses"]:
+        row["mesh"] = usage["mesh_hash"]
+    saved = await q.u.post(api["owner"], scenarios, request)
+    assert saved["report"]["sector"]["reference_matches"]
+    return scenarios + "/" + saved["id"], saved
+
+
+def _review(item, decision="reviewed"):
+    return {
+        "expected_version": item["version"],
+        "input_sha256": item["input_sha256"],
+        "role": "quality",
+        "decision": decision,
+        "reason": "Scope and date checked",
+        "valid_days": 3,
+    }
+
+
+async def test_unchanged_quality_hold_cannot_record_a_review(lots):
+    api, usage, *_ = lots
+    await q.u.post(api["owner"], q.BASE, q.start(usage))
+    plan = await q.u.post(api["owner"], scenarios, q.planning.new(usage_id=usage["id"], usage_version=1))
+    assert plan["stale"]
+    path = scenarios + "/" + plan["id"]
+    assert (await api["quality"].post(path + "/reviews", json=_review(plan))).status_code == 409
+    assert (await api["owner"].get(path)).json()["reviews"] == []
+    assert "quality_cases" in plan["held_sources"]
+
+
+async def test_retry_with_changed_expiry_conflicts(lots):
+    api, *_ = lots
+    path, saved = await _linked(lots)
+    body = _review(saved)
+    for _ in range(2):
+        assert (await api["quality"].post(path + "/reviews", json=body)).status_code == 200
+    assert (await api["quality"].post(path + "/reviews", json={**body, "valid_days": 30})).status_code == 409
+
+
+async def test_packet_rechecks_expiry_and_current_review_set(lots, monkeypatch):
+    api, *_ = lots
+    path, saved = await _linked(lots)
+    packet = path + "/packet?version=1"
+    assert (await api["owner"].get(packet)).status_code == 200
+    reviewed = await q.u.post(api["quality"], path + "/reviews", _review(saved), 200)
+    assert (await api["owner"].get(packet + "&review_sha256=" + "f" * 64)).status_code == 409
+    assert saved["review_sha256"] != reviewed["review_sha256"]
+    assert (await api["owner"].get(packet + "&review_sha256=" + saved["review_sha256"])).status_code == 409
+    exact = packet + "&review_sha256=" + reviewed["review_sha256"]
+    evidence = (await api["owner"].get(exact)).json()
+    assert evidence["review_sha256"] == reviewed["review_sha256"] and evidence["review_state"] == "pending"
+    assert evidence["synthetic"] and not evidence["release_authorized"]
+    instant = service.now()
+    monkeypatch.setattr(service, "now", lambda: instant + timedelta(days=4))
+    stale = (await api["owner"].get(path)).json()
+    assert stale["review_state"] == "lapsed" and not stale["reviews"][0]["current"]
+    assert (await api["owner"].get(exact)).status_code == 409
+    assert (await api["owner"].get(packet)).status_code == 409
+
+
+async def test_rejected_review_blocks_packet_until_a_clean_revision(lots):
+    api, *_ = lots
+    path, saved = await _linked(lots)
+    await q.u.post(api["quality"], path + "/reviews", _review(saved, "rejected"), 200)
+    assert (await api["owner"].get(path + "/packet")).status_code == 409
+    new = await q.u.post(
+        api["owner"], path + "/revisions", {"expected_version": 1, "inputs": saved["inputs"]}
+    )
+    assert not new["reviews"] and new["review_state"] == "pending"
+    assert (await api["owner"].get(path + "/packet")).status_code == 200
+
+
+@pytest.mark.parametrize("field", ["inputs", "report", "basis"])
+async def test_quarantine_changed_snapshot_without_poisoning_the_list(lots, field):
+    api, usage, *_ = lots
+    path, saved = await _linked(lots)
+    other = await q.u.post(api["owner"], scenarios, q.planning.new())
+    async with get_session_factory()() as db:
+        row = await db.get(ScenarioRevision, (usage["org_id"], saved["id"], 1))
+        record = {**getattr(row, field), "summary": "unverified alteration"}
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=usage["org_id"], scenario_id=saved["id"], version=1)
+            .values(**{field: record})
+        )
+        await db.commit()
+    owner = api["owner"]
+    assert (await owner.get(path + "/packet")).status_code == 409
+    assert (await owner.get(path)).status_code == 409
+    assert (await api["quality"].post(path + "/reviews", json=_review(saved))).status_code == 409
+    assert (
+        await owner.post(path + "/revisions", json={"expected_version": 1, "inputs": saved["inputs"]})
+    ).status_code == 409
+    assert (await owner.post(path + "/replay")).status_code == 409
+    result = await owner.get(scenarios)
+    items = {item["id"]: item for item in result.json()["scenarios"]}
+    assert not items[saved["id"]]["integrity"] and items[saved["id"]]["stale"]
+    assert items[other["id"]]["integrity"] and "unverified alteration" not in result.text
+
+
+async def test_other_roles_cannot_sign_after_a_rejection(lots, plant):
+    api, _, owner, usage_path, _ = lots
+    users = plant[1]
+    for action in ("read", "engineering"):
+        await q.u.grant(owner, usage_path, users["engineering"], action)
+    path, saved = await _linked(lots)
+    await q.u.post(api["quality"], path + "/reviews", _review(saved, "rejected"), 200)
+    engineer = api["engineering"]
+    response = await engineer.post(path + "/reviews", json={**_review(saved), "role": "engineering"})
+    assert response.status_code == 409
+    assert not (await engineer.get(path)).json()["can_review"]
+
+
+async def test_replacing_a_certificate_does_not_reactivate_previous_plan_reviews(lots):
+    api, _, owner, usage_path, _ = lots
+    path, saved = await _linked(lots)
+    await q.u.post(api["quality"], path + "/reviews", _review(saved), 200)
+    current = (await owner.get(usage_path)).json()
+    item = await q.u.post(api["owner"], q.BASE, q.start(current))
+    record = q.BASE + "/" + item["id"] + "/events"
+    blocked = (await api["owner"].get(path)).json()
+    assert blocked["held_sources"] == ["quality_cases"] and blocked["review_state"] == "stale"
+    await q.u.post(api["owner"], record, q.certificate(1))
+    await q.u.post(api["quality"], record, q.command(2, "accept"))
+    earlier = (await api["owner"].get(path)).json()
+    assert earlier["stale"] and not earlier["reviews"][0]["current"]
+    revision = await q.u.post(
+        api["owner"], path + "/revisions", {"expected_version": 1, "inputs": saved["inputs"]}
+    )
+    assert not revision["stale"] and revision["reviews"] == []
+    await q.u.post(api["quality"], path + "/reviews", _review(revision), 200)
+    assert (await api["owner"].get(path + "/packet?version=2")).status_code == 200
+    await q.u.post(api["owner"], record, q.command(3, "replacement"))
+    assert (await api["owner"].get(path + "/packet?version=2")).status_code == 409

@@ -243,6 +243,11 @@ export type Saved = Simulation & {
   created_at: string;
   updated_at: string;
   stale: boolean;
+  held_sources: string[];
+  integrity: boolean;
+  review_sha256: string;
+  review_state: "unassigned" | "pending" | "reviewed" | "rejected" | "lapsed" | "stale";
+  can_review: boolean;
   status: PlanReport["status"];
   summary: string;
   reviews: {
@@ -256,7 +261,10 @@ export type Saved = Simulation & {
   }[];
   pending_reviews: string[];
 };
-export type Summary = Omit<Saved, "inputs" | "report" | "reviews" | "pending_reviews"> & {
+export type Summary = Omit<
+  Saved,
+  "inputs" | "report" | "reviews" | "pending_reviews" | "review_sha256" | "review_state" | "can_review"
+> & {
   exception?: Exception;
   opened_at?: string;
   resolution_seconds?: number | null;

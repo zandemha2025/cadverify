@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { approvedUse } from "./approved-use.mjs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
@@ -96,6 +97,10 @@ await checkWorkspace(async (workspace) => {
       new Set(signed.reviews.map((r) => r.reviewer)).size === 3 &&
       signed.report.denied_actions.includes("release"),
   );
+  rec(
+    "An outdated review set cannot download a newer packet",
+    (await req(p, path + "/packet?version=1&review_sha256=" + saved.review_sha256)).status === 409,
+  );
   await p.reload();
   await txt(p, "Saved version 1").waitFor();
   await button(p, "Finance").click();
@@ -106,6 +111,16 @@ await checkWorkspace(async (workspace) => {
     "Version-bound packet downloaded",
     download.suggestedFilename().endsWith("-v1.json") && !(await download.failure()),
   );
+  const packet = JSON.parse(readFileSync(await download.path(), "utf8"));
+  rec(
+    "Packet pins the three named simulation reviews and the held business scope",
+    packet.review_sha256 === signed.review_sha256 &&
+      packet.review_state === "reviewed" &&
+      packet.synthetic &&
+      packet.reviews.length === 3 &&
+      !packet.release_authorized,
+  );
+  await txt(p, "Three internal reviews recorded. This simulation cannot authorize release.").waitFor();
   await view(p, "three-reviews");
   await button(p, "Result").click();
   await section(p, "Facility, transfer").click();

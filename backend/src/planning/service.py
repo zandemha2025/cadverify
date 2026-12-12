@@ -64,7 +64,9 @@ async def _basis(session, ctx, usage_id, expected_version=None, *, action="read"
     }
     usage["revision"] = item["design"]["revision"]
     usage["part_number"] = item["design"]["part_number"]
-    usage["requirements"] = {k: item["requirements"].get(k) for k in ("material", "grade", "process", "quantity")}
+    usage["requirements"] = {
+        k: item["requirements"].get(k) for k in ("material", "grade", "process", "quantity")
+    }
     evidence = await query_planning_evidence(session, ctx.org_id, usage_id, item["version"])
     receipts = [
         {
@@ -148,14 +150,28 @@ async def _snapshot(session, head, version):
     snapshot = await session.get(ScenarioRevision, (head.org_id, head.id, version or head.version))
     if not snapshot:
         raise _missing()
+    if not _intact(head, snapshot):
+        raise HTTPException(
+            409,
+            "Saved calculation failed its integrity check. Restore the recorded version before continuing.",
+        )
     return snapshot
 
 
-def _item(head, revision, basis):
+def _intact(head, revision):
+    return (
+        _fingerprint(head.sector, revision.inputs, revision.basis) == revision.input_sha256
+        and digest(revision.report) == revision.result_sha256
+    )
+
+
+def _item(head, revision, basis, *, intact=True):
+    held_sources = sorted({s["source"] for s in basis.get("sources", []) if not s["current"] or s["held"]})
     stale = (
-        revision.version != head.version
+        not intact
+        or revision.version != head.version
         or revision.basis != basis
-        or any(not s["current"] or s["held"] for s in basis.get("sources", []))
+        or bool(held_sources)
         or not basis.get("usage", {}).get("active", True)
     )
     return {
@@ -166,13 +182,15 @@ def _item(head, revision, basis):
         "latest_version": head.version,
         "synthetic": True,
         "usage_id": head.usage_id,
-        "usage_version": revision.basis.get("usage", {}).get("version"),
+        "usage_version": revision.basis.get("usage", {}).get("version") if intact else None,
+        "integrity": intact,
+        "held_sources": held_sources,
         "stale": stale,
         "input_sha256": revision.input_sha256,
         "result_sha256": revision.result_sha256,
         "created_at": head.created_at,
         "updated_at": revision.recorded_at,
-        "summary": revision.report["summary"],
+        "summary": revision.report["summary"] if intact else "Saved calculation failed its integrity check.",
         "status": "hold" if stale else revision.report["status"],
     }
 
@@ -216,6 +234,33 @@ async def _receipts(session, ctx, head, revision):
     return receipts
 
 
+def _review_state(item, reviews, pending):
+    if item["stale"]:
+        return "stale"
+    if not item["usage_id"]:
+        return "unassigned"
+    if any(r["decision"] == "rejected" for r in reviews):
+        return "rejected"
+    if any(not r["current"] for r in reviews):
+        return "lapsed"
+    return "pending" if pending else "reviewed"
+
+
+def _review_digest(item, reviews):
+    return digest(
+        [
+            item["id"],
+            item["version"],
+            item["input_sha256"],
+            item["result_sha256"],
+            [
+                {k: v.isoformat() if k in ("recorded_at", "expires_at") else v for k, v in receipt.items()}
+                for receipt in reviews
+            ],
+        ]
+    )
+
+
 async def _detail(session, ctx, head, rev, basis):
     item = _item(head, rev, basis)
     reviews = await _receipts(session, ctx, head, rev)
@@ -223,11 +268,26 @@ async def _detail(session, ctx, head, rev, basis):
         for receipt in reviews:
             receipt["current"] = False
     pending = set(SEATS) - {r["role"] for r in reviews if r["current"] and r["decision"] == "reviewed"}
+    state = _review_state(item, reviews, pending)
+    can_review = False
+    if (
+        state == "pending"
+        and not ctx.api_key_id
+        and not ctx.is_superadmin
+        and ctx.user_id not in (head.owner_id, rev.actor_id)
+        and all(r["reviewer"] != ctx.user_id for r in reviews)
+    ):
+        actions = (await permitted(session, ctx, usage_id=head.usage_id)).get(head.usage_id, {})
+        can_review = any(SEATS[role] in actions for role in pending)
     return {
         **item,
         "inputs": rev.inputs,
         "report": rev.report,
         "reviews": reviews,
+        "review_state": state,
+        "review_sha256": _review_digest(item, reviews),
+        "release_authorized": False,
+        "can_review": can_review,
         "pending_reviews": sorted(pending) if head.usage_id else [],
         "reference": rev.basis.get("usage"),
         "evidence": _evidence({} if item["stale"] else rev.basis),
@@ -270,7 +330,12 @@ async def scenarios(session, ctx, offset, limit, *, exceptions=False):
     for head, rev in rows:
         if head.usage_id not in refs:
             refs[head.usage_id] = await _basis(session, ctx, head.usage_id)
-        item = _item(head, rev, refs[head.usage_id])
+        intact = _intact(head, rev)
+        if exceptions and not intact:
+            raise HTTPException(
+                409, "An exception calculation failed its integrity check. Open the saved scenarios list."
+            )
+        item = _item(head, rev, refs[head.usage_id], intact=intact)
         if exceptions:
             item["exception"] = rev.inputs["portfolio"]["exception"]
             item["overdue"] = rev.report["portfolio"]["overdue_exception"]
@@ -505,22 +570,32 @@ async def review(session, ctx, sid, body: Review):
         raise HTTPException(403, "Reviews require a named member with an assigned usage role")
     basis = await _basis(session, ctx, head.usage_id, action=SEATS[body.role], lock=True)
     rev = await _snapshot(session, head, None)
-    if head.version != body.expected_version or body.input_sha256 != rev.input_sha256 or rev.basis != basis:
+    if (
+        head.version != body.expected_version
+        or body.input_sha256 != rev.input_sha256
+        or _item(head, rev, basis)["stale"]
+    ):
         raise _changed()
     if ctx.user_id in (rev.actor_id, head.owner_id):
         raise HTTPException(403, "Preparers cannot review their own scenario")
-    rows = await session.scalars(
-        select(ScenarioReview).filter_by(org_id=ctx.org_id, scenario_id=head.id, version=head.version)
-    )
-    for row in rows:
-        if row.actor_id == ctx.user_id and (row.role, row.decision, row.reason) == (
-            body.role,
-            body.decision,
-            body.reason,
+    receipts = await _receipts(session, ctx, head, rev)
+    for row in receipts:
+        if (
+            row["reviewer"] == ctx.user_id
+            and row["expires_at"] - row["recorded_at"] == timedelta(days=body.valid_days)
+            and (row["role"], row["decision"], row["reason"])
+            == (
+                body.role,
+                body.decision,
+                body.reason,
+            )
         ):
             return await _detail(session, ctx, head, rev, basis)
-        if row.role == body.role or row.actor_id == ctx.user_id:
+        if row["role"] == body.role or row["reviewer"] == ctx.user_id:
             raise HTTPException(409, "Reviewer or role already recorded. Start a new revision.")
+    if any(r["decision"] == "rejected" or not r["current"] for r in receipts):
+        raise HTTPException(409, "A review was rejected or lapsed. Start a fresh revision.")
+    instant = now()
     session.add(
         ScenarioReview(
             org_id=ctx.org_id,
@@ -530,7 +605,8 @@ async def review(session, ctx, sid, body: Review):
             role=body.role,
             decision=body.decision,
             reason=body.reason,
-            expires_at=now() + timedelta(days=body.valid_days),
+            recorded_at=instant,
+            expires_at=instant + timedelta(days=body.valid_days),
         )
     )
     await session.flush()
