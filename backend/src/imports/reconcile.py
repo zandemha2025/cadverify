@@ -131,6 +131,7 @@ def _links(entries, issues):
         ):
             _reject(entry, "Product reference is missing or ambiguous")
     tree = TopologicalSorter()
+    order_lines = set()
     packs = defaultdict(set)
     for key, row in active.items():
         entry = entries[key]
@@ -143,6 +144,11 @@ def _links(entries, issues):
             _reject(entry, "Product reference is missing or ambiguous")
         if kind in ("order", "stock"):
             packs[row["part_id"], row["site_id"]].add((row["unit"], row.get("pack_size", "1")))
+        if kind == "order":
+            line = row["site_id"], row["document"], row["line"]
+            if line in order_lines:
+                _reject(entry, "Duplicate purchase order line at this site")
+            order_lines.add(line)
         if row.get("parent_assembly"):
             parent = products.get(row["parent_assembly"])
             if not parent or len(parent) != 1:
@@ -164,26 +170,52 @@ def _links(entries, issues):
                 "award",
                 "withdrawal",
             ):
-                if any(
-                    row.get(k) != parent.get(k) for k in ("part_id", "site_id", "unit", "pack_size") if k in row
+                if any(row[k] != parent.get(k) for k in ("part_id", "site_id", "unit") if k in row) or (
+                    ("quantity" in row or "pack_size" in row)
+                    and Decimal(row.get("pack_size", "1")) != Decimal(parent.get("pack_size", "1"))
                 ):
                     _reject(entry, "Commercial units, pack or site do not match the parent")
+                if kind in ("award", "withdrawal") and any(
+                    row[k] != parent.get(k)
+                    for k in (
+                        "supplier_site_id",
+                        "supplier_parent",
+                        "quote_id",
+                        "line",
+                        "drawing",
+                        "finish",
+                        "terms",
+                    )
+                    if k in row
+                ):
+                    _reject(entry, "Commercial event does not match the quote and recipient")
                 if row.get("currency", parent.get("currency")) != parent.get("currency"):
                     _reject(entry, "Commercial currency differs from the parent")
                 if row["event_time"] < parent["event_time"]:
                     _reject(entry, "Child event predates its parent")
+            if kind == "deviation" and any(
+                row.get(k) != parent.get(k)
+                for k in ("part_id", "site_id", "drawing", "lot", "usage_id", "usage_version")
+            ):
+                _reject(entry, "Deviation does not match the affected lot and drawing")
             if kind == "occurrence":
                 child = active.get(row["child_key"])
                 if not child or child["kind"] not in ("part", "product"):
                     _reject(entry, "Missing critical BOM child")
-                elif any(row.get(k) != linked.get(k) for linked in (child, parent) for k in ("variant", "rule")):
+                elif any(
+                    row.get(k) != linked.get(k) for linked in (child, parent) for k in ("variant", "rule")
+                ):
                     _reject(entry, "BOM configuration differs")
                 else:
                     tree.add(row["child_key"], row["parent_key"])
-            elif kind == "dataset" and row.get("part_id") != parent.get("part_id"):
-                _reject(entry, "Dataset belongs to a different item")
+            elif kind in ("dataset", "document", "change") and (
+                row.get("part_id") != parent.get("part_id")
+                or any(row.get(k) != parent.get(k) for k in ("rule", "variant"))
+            ):
+                _reject(entry, "Document, dataset or change belongs to a different item or configuration")
     if any(len(sizes) > 1 for sizes in packs.values()):
         issues.append("Mixed units or pack sizes for one item at a site.")
+    active = {key: row for key, row in active.items() if entries[key]["status"] != "rejected"}
     try:
         return active, list(tree.static_order())
     except CycleError:
@@ -195,6 +227,9 @@ def _purchasing(active, issues):
     received = defaultdict(Decimal)
     reversed_units = defaultdict(Decimal)
     cancelled = defaultdict(Decimal)
+    scheduled = defaultdict(Decimal)
+    invoices = defaultdict(Decimal)
+    taxes = defaultdict(Decimal)
     for row in active.values():
         qty = Decimal(row.get("quantity", "0"))
         if row["kind"] == "receipt":
@@ -206,22 +241,38 @@ def _purchasing(active, issues):
                 received[prior["parent_key"]] -= qty
         if row["kind"] == "cancellation":
             cancelled[row["parent_key"]] += qty
+        if row["kind"] == "schedule":
+            scheduled[row["parent_key"]] += qty
+        if row["kind"] == "invoice":
+            invoices[row["parent_key"]] += qty * Decimal(row["unit_price"])
+        if row["kind"] == "tax":
+            parent = active.get(row["parent_key"])
+            if parent:
+                order = parent["parent_key"] if parent["kind"] == "invoice" else row["parent_key"]
+                taxes[order] += qty * Decimal(row["unit_price"])
     if any(q > Decimal(active[key]["quantity"]) for key, q in reversed_units.items()):
         issues.append("Reversal exceeds the referenced receipt.")
     orders = []
     for key, row in active.items():
         if row["kind"] == "order":
+            if scheduled.get(key, 0) > Decimal(row["quantity"]):
+                issues.append("Scheduled quantity exceeds the purchase order line.")
             remaining = Decimal(row["quantity"]) - received[key] - cancelled[key]
             if remaining < 0 or received[key] < 0:
                 issues.append("Receipt balance exceeds outstanding units.")
             orders.append(
                 {
                     "key": key,
+                    "document": row["document"],
+                    "line": row["line"],
                     "received": str(received[key]),
                     "cancelled": str(cancelled[key]),
                     "outstanding": str(remaining),
                     "unit": row["unit"],
                     "currency": row["currency"],
+                    **({"scheduled": str(scheduled[key])} if key in scheduled else {}),
+                    **({"invoiced_amount": str(invoices[key])} if key in invoices else {}),
+                    **({"tax_amount": str(taxes[key])} if key in taxes else {}),
                 }
             )
     return {"orders": orders}
@@ -229,16 +280,30 @@ def _purchasing(active, issues):
 
 def _plant_time(rows, issues):
     calendars = defaultdict(lambda: defaultdict(list))
+    work = defaultdict(lambda: [Decimal(0), Decimal(0)])
     for row in rows:
         start, end = [int(timestamp(row[k]).timestamp()) for k in ("start", "end")]
-        if start % 60 or end % 60 or start >= end:
-            issues.append("Shift records must use whole minutes.")
-            continue
-        calendars[(row["site_id"], row["resource"])][row["kind"]].append((start, end))
+        key = row["site_id"], row["resource"]
+        calendars[key][row["kind"]].append((start, end))
+        if row["kind"] == "operation":
+            work[key][0] += Decimal(row["setup_minutes"])
+            work[key][1] += Decimal(row["run_minutes"])
     durations = []
     for (site, resource), events in sorted(calendars.items()):
         free = _union(events.pop("shift", []))
         total = sum(b - a for a, b in free) // 60
+        # Both lists are ordered. Multiple outages can overlap, but the same
+        # resource cannot carry out two production operations at once.
+        shift = 0
+        previous_end = None
+        for start, end in sorted(events.get("operation", [])):
+            while shift < len(free) and free[shift][1] <= start:
+                shift += 1
+            if shift == len(free) or free[shift][0] > start or end > free[shift][1]:
+                issues.append("An operation falls outside the staffed calendar.")
+            if previous_end is not None and previous_end > start:
+                issues.append("Two operations overlap on one resource.")
+            previous_end = end
         for a, b in _union([span for ranges in events.values() for span in ranges]):
             free = _without(free, a, b)
         usable = sum(b - a for a, b in free) // 60
@@ -249,6 +314,8 @@ def _plant_time(rows, issues):
                 "staffed_min": total,
                 "free_min": usable,
                 "blocked_min": total - usable,
+                "setup_min": int(work[site, resource][0]),
+                "run_min": int(work[site, resource][1]),
                 "free_epoch_min": [[a // 60, b // 60] for a, b in free],
             }
         )
@@ -265,7 +332,8 @@ def _sourcing(rows, as_of):
         current = (
             row["status"] == "active"
             and row["source_key"] not in withdrawn
-            and timestamp(row["valid_until"]) >= as_of
+            and ("valid_from" not in row or timestamp(row["valid_from"]) <= as_of)
+            and as_of < timestamp(row["valid_until"])
         )
         if current:
             terms.add(
@@ -283,6 +351,7 @@ def _sourcing(rows, as_of):
                         "exclusions",
                     )
                 )
+                + (row.get("pack_size", "1"),)
             )
         total = (
             Decimal(row["quantity"]) * Decimal(row["unit_price"])
@@ -293,6 +362,7 @@ def _sourcing(rows, as_of):
             {
                 "key": row["source_key"],
                 "site": row["supplier_site_id"],
+                "parent": row["supplier_parent"],
                 "active": current,
                 "currency": row["currency"],
                 "total": str(total),
@@ -300,7 +370,7 @@ def _sourcing(rows, as_of):
         )
     return {
         "offers": offers,
-        "comparable_terms": len(terms) == 1 and sum(o["active"] for o in offers) > 1,
+        "comparable_terms": len(terms) == 1 and len({o["site"] for o in offers if o["active"]}) > 1,
         "award_authorized": False,
     }
 
@@ -312,7 +382,8 @@ def _quality(rows, as_of):
             r["kind"] != "inspection"
             or r["disposition"] != "pass"
             or r["first_article"] != "pass"
-            or ("valid_until" in r and timestamp(r["valid_until"]) < as_of)
+            or ("valid_until" in r and timestamp(r["valid_until"]) <= as_of)
+            or ("valid_from" in r and timestamp(r["valid_from"]) > as_of)
         ):
             held.add(r["lot"])
     return {"held_lots": sorted(held), "release_authorized": False}

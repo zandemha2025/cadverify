@@ -250,7 +250,14 @@ def validate(row, body, as_of, connector):
         raise ValueError("Unsupported unit")
     if "currency" in row and row["currency"] not in CURRENCIES:
         raise ValueError("Unsupported currency")
-    for key in ("pack_size", "units_per_parent", "sample_count", "annual_volume", "setup_minutes", "run_minutes"):
+    for key in (
+        "pack_size",
+        "units_per_parent",
+        "sample_count",
+        "annual_volume",
+        "setup_minutes",
+        "run_minutes",
+    ):
         if key in row:
             amount(row[key], whole=True, positive=key in ("pack_size", "units_per_parent", "sample_count"))
     for key in ("lot_charge", "tooling", "unit_price"):
@@ -293,6 +300,10 @@ def validate(row, body, as_of, connector):
             raise ValueError("Unsupported commercial unit")
     if kind in ("order", "invoice", "tax", "quote", "award"):
         require(row, "currency", "unit_price")
+    if kind == "order":
+        require(row, "document", "line")
+    if kind == "stock":
+        require(row, "stock_status")
     if kind in (
         "receipt",
         "schedule",
@@ -315,23 +326,34 @@ def validate(row, body, as_of, connector):
             raise ValueError("A released source revision is required")
         if body.source == "teamcenter":
             require(row, "rule", "variant")
-        if kind == "part":
+        if kind in ("part", "document"):
             require(row, "document")
+        if kind == "change":
+            require(row, "change_notice")
         if kind == "dataset":
             require(row, "reference", "sha256")
             if not SHA.fullmatch(row["sha256"]):
                 raise ValueError("Missing dataset digest")
         if any(
-            key in row and (timestamp(row[key]) > as_of if key == "valid_from" else timestamp(row[key]) <= as_of)
+            key in row
+            and (timestamp(row[key]) > as_of if key == "valid_from" else timestamp(row[key]) <= as_of)
             for key in ("valid_from", "valid_until")
         ):
             raise ValueError("Revision outside its effective period")
     if body.source == "mes":
         require(row, "site_id", "resource", "start", "end")
-        if row["start"] >= row["end"]:
+        start, end = timestamp(row["start"]), timestamp(row["end"])
+        if start >= end:
             raise ValueError("End must follow start")
+        if any(t.second or t.microsecond for t in (start, end)):
+            raise ValueError("Shift records must use whole minutes")
+        if kind == "downtime":
+            require(row, "reason")
         if kind == "operation":
             require(row, "order", "operation", "disposition", "setup_minutes", "run_minutes")
+            work = Decimal(row["setup_minutes"]) + Decimal(row["run_minutes"])
+            if work > int((end - start).total_seconds()) // 60:
+                raise ValueError("Setup and run time exceed the operation window")
     if kind == "quote":
         require(row, "supplier_site_id", "quote_id")
         if body.source == "sourcing":
@@ -364,6 +386,8 @@ def validate(row, body, as_of, connector):
             amount(row["result"])
         if kind == "deviation":
             require(row, "authority", "valid_until", "parent_key")
+            if row["disposition"] != "deviation":
+                raise ValueError("A deviation cannot close a quality hold")
         if row["disposition"] not in ("pass", "fail", "hold", "deviation"):
             raise ValueError("Unrecognized quality disposition")
     return occurred
