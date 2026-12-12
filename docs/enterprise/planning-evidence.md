@@ -122,6 +122,24 @@ The [portfolio tests](../../backend/tests/test_planning_portfolio.py) vary each 
 | P06 · [Ledger](../../backend/src/planning/ledger.py) | Ten receipts less two returns at $20 each give a $160 baseline. Add $20 setup and $0.10 freight to the $140 invoice and deduct the $10 credit. Order postings of $57.70 and $92.40 reconcile to $150.10. Moving two cents between orders flags both despite the unchanged total. Repricing a saved baseline under its old reference returns 409. | A ledger covers one period, currency and set of terms. Each order can vary by at most one minor unit, and the posted total must match exactly. Shared charges use largest remainders with stable ID ties. Identified and committed amounts are modeled. Approved estimates and realized benefits stay empty without authorized finance records. |
 | P07 · [Exception history](../../backend/src/planning/service.py) | Save a disputed outcome, resolve with a reference and reopen it. Version 3 records one correction. Version 2 keeps its decision. Changing assumptions behind a closed disposition fails. All nine categories accept assignment, deadline and escalation. A rejected, superseded or withdrawn case cannot claim savings. | Counts cover the visible page. A correction is a recorded reopening. Time runs from the latest opening until closure. The inbox tracks one current exception per scenario. It sends no external notifications. |
 
+### Resolve a shift conflict and a posting error in the same scenario
+
+Open **Schedule 100 orders across 14 shifts**. Save the initial scenario. The [plant and finance exercise](../../scripts/enterprise/plant-browser.mjs) uses seven versions, two browser sessions and a separate organization.
+
+```sh
+out=$(mktemp -d)
+E2E_ARTIFACT_DIR="$out" node scripts/enterprise/plant-browser.mjs
+cat "$out/results.json"
+```
+
+1. Under **Schedule**, find `operator-0` and choose **Edit first shift**. Set the start to minute 31. Reservation 3 covers minutes 0–30 outside staffed hours. The $300 annual opportunity disappears. A competing save based on the previous calendar returns HTTP 409.
+2. Move reservation 3 to 31–61. Add a reservation for 60–80 on that operator. The one-minute overlap survives filtering. Moving the second booking to 61–81 lets `order-000` start at 81. The [calendar](../../backend/src/planning/schedule.py) proposes one opening at a time, with all other bookings and outages fixed. Run the change to check which jobs move.
+3. Remove the second booking. Add a staffed shift at 20160–20640. Week 3 shows an eight-hour shift with no jobs.
+4. Under **Finance**, open **How order-000 was calculated**. The day 1 baseline is 118 accepted units at $20. The $1,666 invoice less a $5 credit plus $0.34 of shared charges gives $1,661.34. The modeled difference is $698.66.
+5. Give that order the reference from `order-001` and post $1,661.36 in the exercise. Both orders appear under **Only flagged orders**. Restoring the reference leaves a two-cent discrepancy. Restore $1,661.34 and save. **Posting changes** identifies the person who saved the version and both edits. The downloaded packet includes the preceding input fingerprint. A superseded version still replays. Its packet is unavailable.
+
+The [calendar and ledger tests](../../backend/tests/test_planning_portfolio.py) compare 480 staffing cases and 640 possible moves with minute-by-minute enumeration. Full returns retain the costs and withhold any attributed benefit. The [integrity checks](../../backend/tests/test_planning_integrity_pg.py) require a rerun before using a legacy result that overlooked an unavailable shift. All postings are invented and the exercise cannot approve savings or reserve factory time.
+
 ### Reconciliation and timing receipt
 
 The [benchmark](../../scripts/enterprise/planning_benchmark.py) uses seed 71401. The 100 jobs use 10 machine, operator and tool sets over 14 shifts. The original aggregate case and the new per-order case share job definitions. The checks independently sum each batch, reject overlaps and missed deadlines, verify one attribution per order and require the exception to remain visible.
@@ -135,3 +153,7 @@ The integrated run at `82458991` passed 250 backend tests, seven lab cases and s
 Disabling four checks in an isolated copy of `82458991` caused four of five targeted tests to fail. They caught the missing inspection warning, freight omitted from the fee limit, earlier commitments omitted from shift length and reuse of an outdated limit. An earlier exercise weakened four guards across qualification, reversal validity, order tolerance and usage identity. Seven tests failed. Restoring those guards gave 34 passing portfolio cases.
 
 In an isolated copy of `b63475fa`, weakening eight checks caused 13 failures among 20 targeted tests. These covered historical version selection, incomplete certificate evidence, independent quality roles, altered journal entries, changed calculations, review expiry on retry, review after rejection and the review fingerprint on downloads. The full unmodified suite passed.
+
+For the planning changes through `49eb82a4`, 180 planning tests, 12 form checks and 437 signed browser checks passed on disposable local services. The latter include 59 in the plant exercise. The browser checked a 320-pixel right-to-left layout and native 200% desktop zoom. An isolated copy with checks weakened for staffing, proposed openings, duplicate references and fully returned units failed seven of 41 portfolio tests.
+
+Using the same synthetic inputs as `2195677e`, nine measured runs yielded medians of 1.033 ms before and 1.073 ms after for 100 jobs, and 1.402 ms before and 1.273 ms after for their postings. Input and output fingerprints matched for both workloads. Process high-water memory after the posting case was 50,954,240 bytes. These measurements exclude browser, database and network time.
