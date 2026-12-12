@@ -1,6 +1,6 @@
 """Summarize annual declarations once per site, program, occurrence, variant and stream."""
 from collections import Counter
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +11,11 @@ from src.services.usage_access import permitted, usage_data, usage_rows
 
 def _stream(basis):
     return "build" if basis in ("flat", "bom") else basis
+
+
+def exact_units(count: int) -> int | str:
+    """JSON numbers larger than this cannot round-trip through a browser."""
+    return str(count) if count > 2**53 - 1 else count
 
 
 def _occurrence(item):
@@ -49,21 +54,25 @@ def summarize(items: list[dict], year: int) -> dict:
             total = totals[stream]
             total["units"] += quantity
             if unit is not None:
-                cost = Decimal(str(unit)) * quantity
+                with localcontext() as precision:
+                    precision.prec = 60
+                    cost = Decimal(str(unit)) * quantity
+                    total["usd"] += cost
                 total["priced_units"] += quantity
-                total["usd"] += cost
                 usd = format(cost, ".2f")
         rows.append({
             "usage_id": item["id"], "version": item["version"], "requirements_hash": item["requirements_hash"],
             "mesh_hash": item["mesh_hash"], "design_id": item["design_id"], "part_number": item["design"]["part_number"],
             "revision": item["design"]["revision"], "site": item["site"], "program": item["program"],
             "occurrence": item["occurrence"], "variant": item["variant"], "duty": item["duty"],
-            "year": req.get("demand_year"), "basis": basis, "units": quantity, "reason": reason, "usd": usd,
+            "year": req.get("demand_year"), "basis": basis, "units": exact_units(quantity) if quantity else None,
+            "reason": reason, "usd": usd,
             "parent": req.get("parent_assembly"), "units_per_parent": req.get("units_per_parent"),
             "roots": req.get("bom_roots_per_year"), "usd_each": unit,
         })
     return {"year": year, "rows": rows, "held": sum(bool(row["reason"]) for row in rows),
-            "totals": {key: {**total, "usd": format(total["usd"], ".2f")} for key, total in totals.items()}}
+            "totals": {key: {"units": exact_units(total["units"]), "priced_units": exact_units(total["priced_units"]),
+                             "usd": format(total["usd"], ".2f")} for key, total in totals.items()}}
 
 
 async def portfolio(session: AsyncSession, ctx: OrgAuthContext, year: int) -> dict:

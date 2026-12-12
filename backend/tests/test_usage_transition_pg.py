@@ -256,3 +256,39 @@ async def test_replacing_decisions_requires_the_opened_snapshot_and_queue_slices
     assert first_page["count"] == second_page["count"] == 2 and sizes == [1, 1]
     assert first_page["items"][0]["id"] != second_page["items"][0]["id"]
     assert (await owner.get(API + "?limit=1&status=blocked")).json()["count"] == 2
+
+
+async def test_first_calculation_of_next_requirements_version_keeps_superseded_record(plant):
+    _, _, clients, mesh, _ = plant
+    owner = clients["owner"]
+    row = await post(owner, API, body(mesh))
+    path = API + "/" + row["id"]
+    first = await post(owner, path + "/decisions", cmd(rerun=True))
+    edit = await owner.patch(path, json=cmd(requirements={"quantity": 8}))
+    assert edit.json()["decision"]["status"] == "superseded"
+    next_run = await post(owner, path + "/decisions", cmd(2, rerun=True, expected_decision_id=None))
+    assert next_run["snapshot"]["inputs"]["quantity"] == 8
+    history = (await owner.get(path + "/history")).json()["decisions"]
+    assert len(history) == 2 and history[1]["snapshot_hash"] == first["snapshot_hash"]
+
+
+async def test_largest_assembly_occurrence_roundtrips_exact_units_and_cents(plant):
+    from decimal import Decimal, localcontext
+
+    _, _, clients, mesh, _ = plant
+    owner = clients["owner"]
+    limit = 2_147_483_647
+    payload = scoped(mesh, "C", annual_volume=None, demand_basis="bom",
+                     parent_assembly="R", units_per_parent=limit, bom_roots_per_year=limit,
+                     buy_price={"usd_each": 999999.123456})
+    await post(owner, API, payload)
+    report = (await owner.get(API + "/portfolio?year=2031")).json()
+    assert report["rows"][0]["units"] == str(limit * limit)
+    assert report["totals"]["build"]["units"] == report["totals"]["build"]["priced_units"] == str(limit * limit)
+    with localcontext() as decimal:
+        decimal.prec = 50
+        expected = format(Decimal("999999.123456") * limit * limit, ".2f")
+    assert report["rows"][0]["usd"] == report["totals"]["build"]["usd"] == expected
+    preview = await inspect(owner)
+    chosen = next(row for row in preview["rows"] if row["mesh_hash"] == mesh)
+    assert chosen["choices"][0]["demand"]["units"] == str(limit * limit)

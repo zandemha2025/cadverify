@@ -82,7 +82,8 @@ async def _snapshot(session: AsyncSession, ctx: OrgAuthContext, item: dict, body
 async def _opened(session: AsyncSession, item: dict, expected: str | None) -> DecisionUsage | None:
     current = list(await session.scalars(select(DecisionUsage).filter_by(
         org_id=item["org_id"], usage_id=item["id"], superseded_at=None)))
-    if [row.id for row in current] != ([expected] if expected else []):
+    visible = [row.id for row in current if row.version == item["version"]]
+    if len(current) > 1 or visible != ([expected] if expected else []):
         raise HTTPException(409, "The active calculation changed. Check the new decision before replacing it.")
     return current[0] if current else None
 

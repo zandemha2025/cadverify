@@ -10,6 +10,7 @@ from src.db.models import Organization
 from src.db.usages import PartUsage
 from src.services.audit_service import append_audit_entry
 from src.services.usage_access import lock_key
+from src.services.usage_portfolio import exact_units
 from src.services.usage_service import digest
 
 # Read the legacy tables directly, including historical files that already have
@@ -57,7 +58,7 @@ def reconcile(org_id: str, records: dict) -> dict:
                 total += Decimal(str(price)) * quantity
                 priced += 1
     return {"digest": digest({"org_id": org_id, "sources": records}), "source_counts": counts,
-            "hashes": len(records), "declared_flat_units": volume, "priced_contexts": priced,
+            "hashes": len(records), "declared_flat_units": exact_units(volume), "priced_contexts": priced,
             "declared_flat_usd": str(total)}
 
 

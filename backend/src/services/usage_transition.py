@@ -1,6 +1,6 @@
 """Review a tenant's old source keys, reconcile the journal and change write policy atomically."""
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -13,7 +13,7 @@ from src.db.usages import (
 from src.services.audit_service import append_audit_entry
 from src.services.usage_access import lock_key, permitted, usage_data, usage_rows
 from src.services.usage_backfill import backfill, reconcile, sources
-from src.services.usage_portfolio import summarize
+from src.services.usage_portfolio import exact_units, summarize
 from src.services.usage_service import _mapping_owner, digest
 
 _ALLOWED = {
@@ -142,9 +142,12 @@ async def _state(db: AsyncSession, ctx: OrgAuthContext, events: list[UsageTransi
         target = mapped if row["usage_id"] else unresolved
         source = (ref or {}) if row["usage_id"] else row
         target["hashes"] += 1
-        target["units"] += source.get("units") or 0
-        target["usd"] += Decimal(source.get("usd") or "0")
+        target["units"] += int(source.get("units") or 0)
+        with localcontext() as precision:
+            precision.prec = 60
+            target["usd"] += Decimal(source.get("usd") or "0")
     for result in (mapped, unresolved):
+        result["units"] = exact_units(result["units"])
         result["usd"] = format(result["usd"], ".2f")
     version = len(events)
     safe = bool(valid and baseline and baseline["commands"] == ledger and legacy == journal
