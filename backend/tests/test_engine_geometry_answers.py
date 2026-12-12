@@ -348,12 +348,17 @@ def test_a_turned_recheck_uses_that_orientation_for_the_pull_and_says_so():
 
 
 # ── M16: moving or mirroring a part changes no finding ───────────────────────
-def test_mirroring_a_wedge_reads_the_same_walls():
+@pytest.mark.parametrize("portable", [False, True], ids=["default", "portable"])
+def test_mirroring_a_wedge_reads_the_same_walls(portable):
     wedge = trimesh.creation.extrude_polygon(
         __import__("shapely.geometry", fromlist=["Polygon"]).Polygon([(0, 0), (30, 0), (30, 4), (0, 2)]), 20)
     mirrored = wedge.copy()
     mirrored.apply_transform(np.diag([-1.0, 1.0, 1.0, 1.0]))
-    a, b = _ctx(_stl(wedge)), _ctx(_stl(mirrored))
+    original, reflected = _stl(wedge), _stl(mirrored)
+    if portable:
+        for mesh in (original, reflected):
+            mesh.ray = trimesh.ray.ray_triangle.RayMeshIntersector(mesh)
+    a, b = _ctx(original), _ctx(reflected)
     assert np.min(a.wall_thickness) == pytest.approx(np.min(b.wall_thickness), abs=1e-4)
     for process in ("injection_molding", "waam", "fdm"):
         assert _codes(a, process) == _codes(b, process), process
