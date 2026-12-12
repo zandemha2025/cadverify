@@ -6,7 +6,7 @@ import { R } from "../routes";
 import { stamp, titleCase } from "./domain";
 import { Field, Problem, Save, Waiting } from "./components";
 import { useOperation, useRead } from "./data";
-import { bytes, download, Pager } from "./control-files";
+import { Pager } from "./control-files";
 import type { Context, Page } from "./control-model";
 
 type SupportGrant = {
@@ -25,18 +25,7 @@ type SupportGrant = {
   state: string;
   revoked_at: string | null;
 };
-type AuditEvent = {
-  id: string;
-  action: string;
-  result: string;
-  reason: string;
-  utc: string;
-  principal: string;
-  digest: string;
-  resource: string;
-  policy_version: number;
-};
-type Batch = { id: string; digest: string; events: AuditEvent[]; acknowledged_at: string | null };
+export { Audit } from "./control-audit";
 
 function SupportRow({ grant, ctx }: { grant: SupportGrant; ctx: Context }) {
   const op = useOperation();
@@ -125,153 +114,5 @@ export function Support(ctx: Context) {
       {rows.data?.items.map((row) => <SupportRow grant={row} key={row.id} ctx={ctx} />)}
       <Pager offset={offset} more={!!rows.data?.has_more} page={page} />
     </section>
-  );
-}
-
-function Export({ ctx }: { ctx: Context }) {
-  const op = useOperation();
-  const [batch, setBatch] = useState<Batch | null>(null);
-  const [downloaded, mark] = useState(false);
-  const due = ctx.admin.pending;
-  const command = { expected_version: ctx.policy.version };
-  const endpoint = ctx.path("/audit/export");
-  function prepare() {
-    const complete = (result: Batch) => {
-      setBatch(result);
-      mark(false);
-    };
-    if (due) void op.run(() => op.submit<Batch>(endpoint, { ...command, command_id: due.id }), complete);
-    else void op.send<Batch>(endpoint, command, complete);
-  }
-  function json(result: Batch) {
-    download(
-      new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }),
-      "events-" + result.id + ".json",
-    );
-    mark(true);
-  }
-  function csv(result: Batch) {
-    void op.run(
-      () =>
-        bytes(op.resource(endpoint), {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...command, command_id: result.id, format: "csv" }),
-        }),
-      (blob) => {
-        download(blob, "events-" + result.id + ".csv");
-        mark(true);
-      },
-    );
-  }
-  return (
-    <section className="desk-panel">
-      <h2>Audit export</h2>
-      <p>
-        Prepare up to 500 undelivered events. The organization can replay one pending batch until an
-        administrator confirms receipt.
-      </p>
-      {!batch && due && (
-        <p className="desk-note">
-          Pending batch · {due.count} events ·{" "}
-          <time dateTime={due.created_at} dir="ltr">
-            {stamp(due.created_at)}
-          </time>
-        </p>
-      )}
-      {!batch ? (
-        <button className="btn" disabled={op.busy || !ctx.policy.version} onClick={prepare}>
-          {due ? "Recover pending export" : "Prepare export"}
-        </button>
-      ) : (
-        <>
-          <p role="status">{batch.events.length} events · Delivery digest</p>
-          <code>{batch.digest}</code>
-          <div className="desk-actions">
-            <button className="btn" disabled={op.busy} onClick={() => json(batch)}>
-              Download JSON
-            </button>
-            <button className="btn" disabled={op.busy} onClick={() => csv(batch)}>
-              Download CSV
-            </button>
-          </div>
-          {batch.acknowledged_at ? (
-            <p>This delivery has been acknowledged.</p>
-          ) : (
-            <form
-              className="desk-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void op.run(
-                  () =>
-                    op.submit<Batch>(endpoint, { ...command, command_id: batch.id, acknowledge: batch.digest }),
-                  () => ctx.done("Audit delivery acknowledged."),
-                );
-              }}
-            >
-              <label className="desk-check">
-                <input type="checkbox" required disabled={!downloaded && !!batch.events.length} />I verified
-                receipt of this batch in the intended destination.
-              </label>
-              <Save
-                busy={op.busy}
-                disabled={!downloaded && !!batch.events.length}
-                label="Acknowledge receipt"
-              />
-            </form>
-          )}
-        </>
-      )}
-      <Problem error={op.error} />
-    </section>
-  );
-}
-
-export function Audit(ctx: Context) {
-  const events = useRead<{ items: AuditEvent[] }>(ctx.path("/audit?limit=100"));
-  return (
-    <>
-      {ctx.policy.version > 0 && <Export ctx={ctx} />}
-      <section className="desk-panel">
-        <h2>Recent activity</h2>
-        <p>Up to 100 recent control events. Actor and resource references are pseudonyms.</p>
-        <Problem error={events.error} retry={events.retry} />
-        {events.loading && <Waiting />}
-        {events.data && !events.data.items.length && <p>No events recorded.</p>}
-        {events.data?.items.map((event) => (
-          <details key={event.id} className="desk-fold">
-            <summary>
-              {titleCase(event.action.replaceAll(".", " "))} · {titleCase(event.result)} ·{" "}
-              <time dateTime={event.utc} dir="ltr">
-                {stamp(event.utc)}
-              </time>
-            </summary>
-            <p>
-              {titleCase(event.reason)} · Policy {event.policy_version}
-            </p>
-            <dl className="desk-facts">
-              <div>
-                <dt>Actor</dt>
-                <dd>
-                  <code>{event.principal}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>Resource</dt>
-                <dd>
-                  <code>{event.resource}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>Event digest</dt>
-                <dd>
-                  <code>{event.digest}</code>
-                </dd>
-              </div>
-            </dl>
-          </details>
-        ))}
-      </section>
-    </>
   );
 }
