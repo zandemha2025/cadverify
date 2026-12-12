@@ -245,6 +245,10 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
         issues.append(
             blocker("capacity", "Demand has no confirmed source.", "Buyer", "Review qualified capacity.")
         )
+    if totals["bom_conflicts"]:
+        issues.append(blocker("bom", "Conflicting or cyclic occurrences.", "Design owner", "Reconcile the BOM."))
+    if totals.get("ledger_hold"):
+        issues.append(blocker("ledger", totals["ledger_hold"], "Finance", "Reconcile against the source ledger."))
     exception = plan.get("exception")
     if exception and (exception["state"] != "resolved" or totals["stale_exception"]):
         issues.append(blocker("exception", exception["reason"], exception["owner"], exception["action"]))

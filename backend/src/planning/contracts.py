@@ -148,6 +148,10 @@ class Charge(Input):
 
 
 class Ledger(Input):
+    baseline_day: Count | None = None
+    action_day: Count | None = None
+    expected_actual_cents: Cents | None = None
+    baseline_ref: Name | None = None
     units: Count | None
     returned: Count | None
     baseline_each: Cents | None
@@ -226,6 +230,9 @@ class Baseline(Input):
 
 
 class Movement(Input):
+    location: Name | None = None
+    kind: Literal["issue", "receipt", "reservation", "return", "backorder", "obsolete", "reversal"] | None = None
+    promised_day: Count | None = None
     id: Name
     day: Count
     quantity: int = Field(ge=-100_000_000, le=100_000_000)
@@ -235,6 +242,10 @@ class Movement(Input):
 
 
 class Inventory(Input):
+    location: Name | None = None
+    missing_periods: list[Name] = []
+    service_test: Literal["pass", "fail"] | None = None
+    owner_review: Name | None = None
     on_hand: Count
     reserved: Count
     events: list[list[int]] = Field(max_length=0)
@@ -293,6 +304,9 @@ class Content(Input):
 
 
 class Source(Input):
+    movement_count: Count | None = None
+    opening_units: int | None = Field(default=None, ge=-100_000_000, le=100_000_000)
+    currency: Currency | None = None
     id: Name
     kind: Literal["synthetic"]
     revision: Name
@@ -343,6 +357,8 @@ class Alternative(Input):
 
 
 class Spares(Input):
+    release_day: Count | None = None
+    outage_site: Name | None = None
     calendar: SpareSchedule | None = None
     alternatives: list[Alternative] = Field(default_factory=list, max_length=32)
     scope: Scope

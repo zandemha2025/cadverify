@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from decimal import Decimal
+from graphlib import CycleError, TopologicalSorter
 
 from .common import allocate, unique
 from .schedule import schedule
@@ -14,6 +15,7 @@ def _capital(cash, schedule_result, require_booking):
     orders = cash.get("annual_benefit_cents", {})
     ownership = {}
     offers = []
+    funded = set()
     for key, machine in sorted(candidates.items(), key=lambda kv: (kv[1].get("priority", 0), kv[0])):
         qualified = machine.get("qualified", True) and machine.get("ready_day", 0) <= cash.get("start_day", 0)
         picked = []
@@ -23,7 +25,8 @@ def _capital(cash, schedule_result, require_booking):
                 continue
             if (require_booking or order in machine.get("requires", {})) and required not in booked:
                 continue
-            if order not in ownership:
+            if order not in ownership and required not in funded:
+                funded.add(required)
                 picked.append(order)
                 ownership[order] = key
         offers.append({"id": key, "orders": picked, "qualified_in_scenario": qualified})
@@ -112,7 +115,7 @@ def _sourcing(case):
         left = demand[op]
         for row in sorted(capacities[op], key=lambda r: (r.get("recovery_days", 10**9), r["id"])):
             resource = row.get("resource") or row.get("subcontractor") or row["site"]
-            if resource in held:
+            if resource in held or not left or row["capacity"] == 0:
                 continue
             held.add(resource)
             eligible.append(row)
@@ -141,6 +144,11 @@ def _sourcing(case):
 
 
 def _family(parts, occurrences, economics):
+    members, conflicts = unique(parts)
+    links, duplicates = unique(occurrences)
+    parts = list(members.values())
+    occurrences = list(links.values())
+    conflicts.extend(duplicates)
     keys = (
         "geometry",
         "dimensions",
@@ -168,6 +176,12 @@ def _family(parts, occurrences, economics):
     parents = defaultdict(list)
     for item in occurrences:
         parents[item["child"]].append(item["parent"])
+
+    try:
+        TopologicalSorter(parents).prepare()
+    except CycleError as exc:
+        conflicts.extend(exc.args[1])
+    comparable = comparable and not conflicts
     queue = list(affected)
     while queue:
         for parent in parents[queue.pop()]:
@@ -177,6 +191,7 @@ def _family(parts, occurrences, economics):
     costs = [economics.get(k) for k in ("qualification", "inventory", "scrap", "commitments", "retooling")]
     gross = economics.get("gross")
     return {
+        "bom_conflicts": sorted(set(conflicts)),
         "reviewable_family": comparable,
         "differences": differences,
         "missing_fields": unknown,
@@ -202,6 +217,12 @@ def _ledger(data):
         "period": data.get("period"),
         "allocated_cents": {},
     }
+    baseline = data.get("baseline_day")
+    action = data.get("action_day")
+    if ("baseline_day" in data or "action_day" in data) and (
+        baseline is None or action is None or baseline > action
+    ):
+        return {**out, "ledger_hold": "Freeze a comparable baseline before the change."}
     fields = ("units", "returned", "baseline_each", "invoice_cents", "setup_cents", "credit_cents")
     if (
         any(data.get(f) is None for f in fields)
@@ -218,6 +239,8 @@ def _ledger(data):
     charged = data["invoice_cents"] + data["setup_cents"] + charges_total - data["credit_cents"]
     if charged < 0:
         raise ValueError("Credits exceed total charges.")
+    if data.get("expected_actual_cents", charged) != charged:
+        return {**out, "ledger_hold": "Ledger differs from the finance extract."}
     weights = data.get("allocation", {})
     shared = data["setup_cents"] + charges_total
     allocated = allocate(shared, weights)
@@ -228,6 +251,9 @@ def _ledger(data):
         residual_cents=shared - sum(allocated.values()) if weights else 0,
         simulated_benefit_cents=good * data["baseline_each"] - charged,
     )
+    if out["residual_cents"]:
+        out["ledger_hold"] = "Shared costs remain unallocated."
+        out["simulated_benefit_cents"] = None
     return out
 
 
@@ -243,4 +269,9 @@ def portfolio(case, *, require_booking=True):
         **family,
         **_ledger(case.get("ledger") or {}),
         "stale_exception": bool(exception and exception["version"] != exception["apply_to"]),
+        "overdue_exception": bool(
+            exception
+            and exception.get("state") == "open"
+            and exception.get("due_day", 0) < case.get("review_day", 0)
+        ),
     }

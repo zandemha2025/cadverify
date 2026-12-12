@@ -17,10 +17,28 @@ def _inventory(case):
     changes = defaultdict(int)
     notes = []
     leads = []
+    late = []
+    locations = set()
     for day, amount in [] if movements else stock["events"]:
         changes[day] += amount
     reversed_ids = set()
     for key, movement in sorted(movements.items(), key=lambda p: (p[1]["day"], p[0])):
+        if key in conflicts:
+            continue
+        if stock.get("location") and movement.get("location") != stock["location"]:
+            locations.add(key)
+            continue
+        kind = movement.get("kind")
+        if (
+            kind in ("issue", "reservation", "backorder", "obsolete")
+            and movement["quantity"] >= 0
+            or kind in ("return", "receipt")
+            and movement["quantity"] <= 0
+            or kind == "reversal"
+            and not movement.get("reverses")
+        ):
+            conflicts.append(key)
+            continue
         if not movement.get("confirmed", True):
             notes.append(key)
             continue
@@ -29,6 +47,10 @@ def _inventory(case):
             prior = movements.get(original)
             if (
                 not prior
+                or original in locations
+                or original in conflicts
+                or stock.get("location")
+                and prior.get("location") != stock["location"]
                 or prior.get("reverses")
                 or not prior.get("confirmed", True)
                 or original in reversed_ids
@@ -42,6 +64,9 @@ def _inventory(case):
             if movement["ordered_day"] > movement["day"]:
                 raise ValueError("Receipt precedes the order.")
             leads.append(movement["day"] - movement["ordered_day"])
+        promised = movement.get("promised_day")
+        if promised is not None and movement["quantity"] > 0 and movement["day"] > promised:
+            late.append({"id": key, "late_days": movement["day"] - promised})
         changes[movement["day"]] += movement["quantity"]
     if stock.get("expiry_day") is not None:
         changes[stock["expiry_day"]] -= stock.get("expired_units", 0)
@@ -76,7 +101,7 @@ def _inventory(case):
         downtime = stock["loss_per_hour_cents"] * stock["lost_hours"]
     trigger = stock.get("reorder_point")
     suggestions = []
-    if trigger is not None:
+    if trigger is not None and not (conflicts or locations or notes or stock.get("missing_periods")):
         breach = next((row for row in timeline if row["balance"] <= trigger), None)
         if breach:
             for delay in stock.get("lead_days", []):
@@ -89,6 +114,10 @@ def _inventory(case):
                 )
     return {
         "opening": opening,
+        "movement_count": len(movements),
+        "location_conflicts": sorted(locations),
+        "missing_periods": stock.get("missing_periods", []),
+        "late_deliveries": late,
         "end_balance": balance,
         "first_shortage": first,
         "shortage_days": shortage,
@@ -133,11 +162,18 @@ def _scope(case):
 def _qualification(case, day):
     plants, conflicts = unique(case["plants"], "name")
     holds = {}
+    suspended = {
+        r["site"]
+        for r in case["plants"]
+        if r.get("site") and r.get("status") in ("suspended", "revoked", "denied")
+    }
     for name, plant in plants.items():
         if name in conflicts:
             holds[name] = "conflicting records"
         elif plant.get("status", "active") != "active":
             holds[name] = plant["status"]
+        elif plant.get("site") in suspended:
+            holds[name] = "conflicting facility status"
         elif plant.get("valid_through") is None:
             holds[name] = "expiry missing"
         elif plant["valid_through"] < day:
@@ -225,12 +261,15 @@ def _alternatives(case, candidates, calendar):
         reason = None
         if option["currency"] != baseline["currency"] or option["quantity"] != baseline["quantity"]:
             reason = "terms differ"
-        elif option["valid_through"] < case["review_day"]:
+        elif option["valid_through"] < (case.get("release_day") or case["review_day"]):
             reason = "expired"
         elif option["route"] != "stock" and option.get("plant") not in candidates:
             reason = "site ineligible"
         elif option["route"] == "on_demand" and (
-            calendar["unbooked"] or calendar["conflicts"] or not case.get("calendar")
+            calendar["unbooked"]
+            or calendar["conflicts"]
+            or not case.get("calendar")
+            or not calendar["assignments"]
         ):
             reason = "delivery unconfirmed"
         elif option["unit_cents"] is None or None in extras:
@@ -304,15 +343,35 @@ def spares(case, *, require_match=False, bound=True):
     reconciled = bool(
         accepted
         and not inventory["conflicts"]
+        and not inventory["missing_periods"]
+        and not inventory["location_conflicts"]
+        and not inventory["ignored_unconfirmed"]
+        and source.get("movement_count", inventory["movement_count"]) == inventory["movement_count"]
+        and source.get("opening_units", inventory["opening"]) == inventory["opening"]
+        and source.get("currency", case.get("cost", {}).get("currency")) == case.get("cost", {}).get("currency")
         and source.get("unit") == "each"
         and source.get("quantity") == case.get("cost", {}).get("quantity")
         and source.get("revision") == case.get("baseline", {}).get("drawing")
         and source.get("closing_units", inventory["end_balance"]) == inventory["end_balance"]
         and ("total_cents" not in source or source["total_cents"] == case["cost"]["baseline_cents"])
     )
-    holds, candidates = _qualification(case, case["review_day"])
+    day = case.get("release_day")
+    if day is not None and day < case["review_day"]:
+        raise ValueError("Planned release precedes the review.")
+    holds, reviewed = _qualification(case, case["review_day"])
+    if day is not None:
+        failed, _ = _qualification(case, day)
+        holds.update(failed)
+    sites = {p["name"]: p.get("site", p["name"]) for p in case["plants"]}
+    qualified_sites = {sites[name] for name in reviewed if name not in holds}
+    outage = case.get("outage_site")
+    if outage:
+        holds.update({name: "outage" for name in reviewed if sites[name] == outage})
+    candidates = [name for name in reviewed if name not in holds]
     overload, calendar = _load(case)
     evidence = _evidence(case)
+    if day is not None:
+        evidence = _evidence({**case, "review_day": day})
     issues = []
 
     def flag(reason, owner, action):
@@ -356,6 +415,16 @@ def spares(case, *, require_match=False, bound=True):
             "Inventory planner",
             "Reconcile demand against receipt dates.",
         )
+    scheduled = bool(
+        case.get("calendar")
+        and calendar["assignments"]
+        and not calendar["unbooked"]
+        and not calendar["conflicts"]
+        and all(n == 0 for n in overload.values())
+        and candidates
+        and allowed
+    )
+    arrival = max((row["available"] for row in calendar["assignments"]), default=0) if scheduled else None
     return {
         **inventory,
         **evidence,
@@ -365,6 +434,7 @@ def spares(case, *, require_match=False, bound=True):
         "source_accepted": accepted,
         "source_writes": 0,
         "reconciled": reconciled,
+        "baseline_sha256": digest(case.get("baseline", {})),
         "plant_holds": holds,
         "eligible_plants": candidates if allowed else [],
         "alternatives": _alternatives(case, candidates, calendar) if allowed else [],
@@ -372,5 +442,14 @@ def spares(case, *, require_match=False, bound=True):
         "capacity": calendar,
         "blockers": issues,
         "plan": "hold" if issues else "review",
-        "supplier_lead_days": None,
+        "review_plants": reviewed if allowed else [],
+        "single_source": allowed and len(qualified_sites) == 1,
+        "arrival_min": arrival,
+        "supplier_lead_days": (arrival + 1439) // 1440 if arrival is not None else None,
+        "on_demand_review": bool(
+            scheduled
+            and not issues
+            and case["stock"].get("service_test") == "pass"
+            and case["stock"].get("owner_review")
+        ),
     }

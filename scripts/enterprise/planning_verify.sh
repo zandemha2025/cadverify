@@ -30,6 +30,6 @@ run -m alembic downgrade 0066_part_usages >>"$out/migrate.log" 2>&1
 run -m alembic upgrade 0069_import_staging >>"$out/migrate.log" 2>&1
 run -m alembic downgrade 0068_supplier_evidence >>"$out/migrate.log" 2>&1
 run -m alembic upgrade head >>"$out/migrate.log" 2>&1
-run -m pytest -q -s tests/test_planning_api_pg.py tests/test_planning_engine.py \
+run -m pytest -q -s tests/test_planning_api_pg.py tests/test_planning_engine.py tests/test_planning_acceptance.py \
     tests/test_import_staging.py tests/test_import_staging_pg.py | tee "$out/tests.log"
 grep -Eq '^[0-9]+ passed in' "$out/tests.log"

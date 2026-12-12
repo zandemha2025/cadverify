@@ -27,13 +27,17 @@ def _facility(site):
     return "review"
 
 
-def _cycle_ledger(tool):
+def _cycle_ledger(tool, run_day):
     entries, conflicts = unique(tool.get("events", []))
     left = tool["rated"] - tool["counter"]
     available = True
     transit = False
     spent = restored = 0
+    future = []
     for key, item in sorted(entries.items(), key=lambda p: (p[1]["day"], p[0])):
+        if item["day"] > run_day:
+            future.append(key)
+            continue
         action = item["kind"]
         if action in {"scrap", "test", "run"}:
             spent += item["cycles"]
@@ -74,6 +78,9 @@ def _cycle_ledger(tool):
         "in_transit": transit,
         "cycles_spent": spent,
         "cycles_restored": restored,
+        "future_events": future,
+        "remaining_book_cents": tool.get("remaining_book_cents"),
+        "sunk_cents": tool.get("sunk_cents"),
     }
 
 
@@ -98,6 +105,8 @@ def _uses(case, tool):
                 "fixture",
             )
         )
+        if use["side"] in groups[ident]:
+            conflicts.append(use["id"])
         groups[ident].add(use["side"])
         if (
             use.get("fixture_revision", use["revision"]) != tool["revision"]
@@ -113,7 +122,7 @@ def _uses(case, tool):
         and set(case["accepted_pairs"]).issubset({r["size"] for r in records.values()})
     )
     matched = {size: min(row["left"], row["right"]) for size, row in case.get("pieces", {}).items()}
-    paired = paired and all(matched.get(k, q) >= q for k, q in case["accepted_pairs"].items())
+    paired = paired and all(matched.get(k, 0 if matched else q) >= q for k, q in case["accepted_pairs"].items())
     return {
         "use_count": len(records),
         "conflicts": len(conflicts),
@@ -264,9 +273,10 @@ def _option_schedule(case, starts, option):
 
 
 def tooling(case):
+    review = case.get("process", "inspection_fixture") != "inspection_fixture"
     rate = case["paired_yield_percent"]
     if rate is None:
-        return {"plan": "hold", "missing": "paired yield"}
+        return {"plan": "hold", "missing": "paired yield", "process_review": review}
     if type(rate) is not int or not 1 <= rate <= 100:
         raise ValueError("Paired yield must be a whole percentage from 1 to 100.")
     orders = case["accepted_pairs"]
@@ -280,7 +290,6 @@ def tooling(case):
     base = cycles * case["cost_cents_per_start"] + len(orders) * case["setup_cents_per_size"]
     site, tool = case.get("facility", {}), case.get("tool", {})
     extended = bool(tool)
-    review = case.get("process", "inspection_fixture") != "inspection_fixture"
     issues = []
     details = {"process_review": review}
     if review:
@@ -297,7 +306,9 @@ def tooling(case):
             eligibility = "unknown"
         if tool.get("machines") and site.get("line") not in tool["machines"]:
             eligibility = "unknown"
-        life = _cycle_ledger(tool)
+        if "permissions" not in site and any(use.get("intent") == "production" for use in case["uses"]):
+            eligibility = "unknown"
+        life = _cycle_ledger(tool, site["run_day"])
         uses = _uses(case, tool)
         missing = _chemistry(case, site)
         received = _transfer(case.get("transfer"), site, life) and tool.get("site", site["site"]) == site["site"]
@@ -366,7 +377,8 @@ def tooling(case):
         total = base + fee + sum(extras) if fee is not None and None not in extras and not review else None
         life = opt["available_cycles"]
         if extended and opt["action"] in ("reuse", "refurbish"):
-            life = min(life, details["available_cycles"] + opt.get("restored_cycles", 0))
+            service = opt.get("restored_cycles", 0) if opt["action"] == "refurbish" else 0
+            life = min(life, details["available_cycles"] + service)
         calendar = _option_schedule(case, starts, opt)
         if calendar is not None:
             shipping = sum(case["calendar"].get(k, 0) for k in ("packing_min", "freight_min", "receiving_min"))
