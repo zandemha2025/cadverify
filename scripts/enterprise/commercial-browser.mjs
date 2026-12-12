@@ -98,8 +98,17 @@ await checkWorkspace(async (workspace) => {
     const fresh = p.waitForResponse((r) => r.url().includes("/cost-decisions?limit=50"));
     await p.keyboard.press("Control+k");
     const palette = p.getByRole("dialog", { name: "Search and commands" });
-    await palette.getByRole("combobox").fill("#" + fx.historical.slice(-6));
-    await fresh;
+    const query = "#" + fx.historical.slice(-6);
+    const input = palette.getByRole("combobox");
+    await input.fill(query);
+    const records = await fresh;
+    const body = await records.json();
+    rec(
+      "A fresh read keeps the first search for " + status,
+      records.status() === 200 &&
+        body.cost_decisions.some((row) => row.id === fx.historical) &&
+        (await input.inputValue()) === query,
+    );
     const item = palette.getByRole("option").filter({ hasText: "Historical.step" });
     const words = await item.innerText();
     rec(

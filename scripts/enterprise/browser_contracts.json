@@ -230,12 +230,15 @@
     "artifact": "quarantined.png"
   },
   "commercial": {
-    "minimum": 80,
+    "minimum": 83,
     "required": [
       "Setup counts only the one eligible cost",
       "Prior approval remains in audit history",
       "Historical price and prior signoff are excluded from current part history",
-      "An older record never invents measurements or prints NaN"
+      "An older record never invents measurements or prints NaN",
+      "A fresh read keeps the first search for approved",
+      "A fresh read keeps the first search for out of date",
+      "A fresh read keeps the first search for quarantined"
     ],
     "artifact": "history-320.png"
   },

@@ -116,16 +116,11 @@ export function Palette({ onPickFile, onShortcuts, singleKeys, checkBlocked = nu
   const close = React.useCallback(() => setOpen(false), [setOpen]);
   const onDialogKeyDown = useFocusTrap(dialogRef, close, open);
 
-  // Opening starts with an empty box, once. It used to clear the box again each time one of the
-  // lists below arrived, so on a slow phone "plate" typed straight away became "ate" (buyer-16).
-  React.useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setSel(-1);
-  }, [open]);
-
   React.useEffect(() => {
     if (!open) {
+      // Clear on close. An effect after opening can erase the first input.
+      setQuery("");
+      setSel(-1);
       setRecs(null);
       return;
     }
