@@ -40,6 +40,8 @@ await checkWorkspace(async ({ p, by, button, rec, view }) => {
   await p.getByRole("radio", { name: /^Aluminum/ }).click();
   const metal = await check(p.getByRole("button", { name: /^Re-check in aluminum/i }));
   await lens(/^Cost/);
+  const tips = button(p, "Skip tips");
+  if (await tips.isVisible()) await tips.click();
   await button(quantity, "10,000").click();
   const rows = metal.estimates.filter((e) => e.quantity === 10000);
   const mill = rows.find((e) => e.process === "cnc_3axis");
@@ -87,19 +89,83 @@ await checkWorkspace(async ({ p, by, button, rec, view }) => {
   rec("The stored recheck supersedes the upload",
     new URL(p.url()).searchParams.get("record") !== metal.saved.id && !(await button(quantity, "2,000").count()));
   await view(p, "repriced");
+  await p.locator(".hud a").filter({ hasText: "History" }).click();
+  await p.waitForURL((url) => url.pathname.endsWith("/history"));
+  await p.goBack();
+  await selected.waitFor();
+  rec("Back from history keeps the new record over the cached upload",
+    await selected.getAttribute("aria-pressed") === "true" && (await caption.innerText()).includes("$51.44"));
   await p.reload();
   await selected.waitFor();
   rec("Reopened price keeps the requested quantity",
     await selected.getAttribute("aria-pressed") === "true" && (await caption.innerText()).includes("$51.44"));
 
-  for (const width of [1280, 320]) {
+  for (const width of [1280, 640, 390, 320]) {
     await p.setViewportSize({ width, height: width === 320 ? 790 : 920 });
+    await p.locator("html").evaluate((el, width) => (el.style.fontSize = width === 640 ? "200%" : ""), width);
     await assumptions.click();
-    await assumptions.scrollIntoViewIfNeeded();
+    await coverage.evaluate((el) => el.scrollIntoView({ block: "center" }));
     rec(width + "px setup detail fits", await coverage.evaluate((el) =>
       document.documentElement.scrollWidth <= innerWidth && el.scrollWidth <= el.clientWidth + 1 &&
       [...el.querySelectorAll("summary,span")].every((item) => item.scrollWidth <= item.clientWidth + 1)));
     await view(p, "coverage-" + width);
     await assumptions.click();
+  }
+  await button(quantity, "1").click();
+  await assumptions.click();
+  rec("One part still includes both setups", (await coverage.innerText()).includes("2 setups for 1 part."));
+  await assumptions.click();
+  await other.fill("1000000");
+  const priceMillion = p.getByRole("button", { name: /^Price 1,000,000/ });
+  await priceMillion.click();
+  await button(quantity, "1,000,000").waitFor();
+  await p.waitForURL((url) => url.searchParams.get("qty") === "1000000");
+  rec("The maximum quantity reaches a fresh estimate",
+    (await caption.innerText()).includes("3-axis milling") && await button(quantity, "1,000,000").getAttribute("aria-pressed") === "true");
+  await caption.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await view(p, "million");
+
+  // Stress only the browser's copy of this fixture after the live journey.
+  // A damaged saved price can still carry an old completion flag.
+  const record = new URL(p.url()).searchParams.get("record");
+  for (const mode of ["one", "damaged", "empty"]) {
+    await p.route("**/api/proxy/cost-decisions/" + record, async (route) => {
+      const response = await route.fetch();
+      const detail = await response.json();
+      const cost = detail.result;
+      cost.estimates = mode === "empty" ? [] : cost.estimates.filter((e) => e.process === "cnc_5axis");
+      cost.decision = null;
+      if (mode === "damaged") {
+        for (const row of cost.estimates) {
+          delete row.line_items.inspection;
+          row.material = "EN AW-6061-T6 / AlMg1SiCu — 原材料検査証明書 — Werkstoffprüfbescheinigung";
+        }
+      }
+      await route.fulfill({ response, json: detail });
+    }, { times: 1 });
+    await p.reload();
+    await button(quantity, "1,000,000").waitFor();
+    await p.locator("html").evaluate((el) => (el.dir = "rtl"));
+    if (mode !== "empty") {
+      rec(mode + " English method and count read in order under RTL", await coverage.evaluate((el) => getComputedStyle(el).direction === "ltr"));
+    }
+    if (mode === "one") {
+      rec("A single priced method has one setup",
+        (await coverage.innerText()).includes("5-axis milling · 1 setup") && (await rank.getByRole("button").count()) === 1);
+    } else {
+      rec(mode + " rows supply no total", (await rank.getByRole("button").count()) === 0 &&
+        (await caption.innerText()).includes("No price") && !(await sheet.innerText()).includes("Cheapest at"));
+      if (mode === "damaged") {
+        await omissions.click();
+        rec("A stale flag cannot price missing inspection",
+          (await coverage.innerText()).includes("missing inspection") &&
+          (await coverage.innerText()).includes("原材料検査証明書") &&
+          await coverage.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      } else {
+        rec("Empty results make no coverage claim", !(await coverage.count()));
+      }
+    }
+    await sheet.getByText(mode === "one" ? /5-axis milling · 1 setup/ : /No finished prices/).first().scrollIntoViewIfNeeded();
+    await view(p, mode + "-rtl");
   }
 });
