@@ -72,14 +72,19 @@ async def record(session: AsyncSession, cmd: UsageCommand, usage_id: str, versio
     await session.flush()
 
 
-async def alert_owner(session: AsyncSession, org: str, usage_id: str, actor: int, version: int) -> None:
+async def alert_owner(session: AsyncSession, org: str, usage_id: str, actor: int | None, version: int,
+                      *, kind="usage.review", reason="Requirements or authority changed.") -> None:
+    from sqlalchemy import delete
+
+    from src.db.models import NotificationRead
     from src.services.notification_service import emit_notification
 
-    await emit_notification(session, org_id=org, actor_user_id=actor, kind="usage.review",
-                            source_type="usage", source_id=usage_id, severity="cond", dest="records",
-                            title="Recheck this usage before release",
-                            body="Requirements or authority changed. Inspect the current review status.",
-                            metadata={"version": version})
+    await lock_key(session, "usage-owner-alert", org, usage_id)
+    notice = await emit_notification(
+        session, org_id=org, actor_user_id=actor, kind=kind, source_type="usage", source_id=usage_id,
+        severity="cond", dest="records", title="Recheck this usage before release",
+        body=reason + " Inspect the current review status.", metadata={"version": version})
+    await session.execute(delete(NotificationRead).where(NotificationRead.notification_id == notice.id))
 
 
 async def next_requirements(session: AsyncSession, usage: PartUsage, author: int, fields: dict,

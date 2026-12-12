@@ -42,6 +42,12 @@ async def _price(session: AsyncSession, ctx: OrgAuthContext, item: dict, inputs:
         org_id=item["org_id"], usage_requirements=item["requirements"])
 
 
+def _identity(item: dict) -> dict:
+    return {key: item[key] for key in (
+        "org_id", "mesh_hash", "design_id", "design", "program", "site", "duty",
+        "variant", "occurrence", "version", "requirements_hash", "requirements")}
+
+
 async def _snapshot(session: AsyncSession, ctx: OrgAuthContext, item: dict, body: dict) -> dict:
     source = body.get("cost_decision_id")
     legacy = None
@@ -68,8 +74,7 @@ async def _snapshot(session: AsyncSession, ctx: OrgAuthContext, item: dict, body
         engine = legacy.engine_version
     else:
         raise HTTPException(422, "Choose a saved decision or run a new calculation")
-    identity = {k: item[k] for k in ("org_id", "mesh_hash", "design_id", "design", "program", "site", "duty",
-                "variant", "occurrence", "version", "requirements_hash", "requirements")}
+    identity = _identity(item)
     policy = await governance(session, item["org_id"])
     if policy.pop("incident_hold"):
         raise HTTPException(409, "New decisions are paused during an incident")
@@ -105,6 +110,9 @@ async def make_decision(session: AsyncSession, ctx: OrgAuthContext, usage_id: st
                                  version=item["version"], snapshot=snapshot, snapshot_hash=digest(snapshot))
         session.add(decision)
         await record(session, cmd, usage_id, item["version"], decision.id)
+        if previous:
+            await alert_owner(session, cmd.org_id, usage_id, cmd.actor, item["version"],
+                              reason="A replacement calculation closed the previous approvals.")
     return await decision_detail(session, item, cmd.result_id)
 
 
@@ -135,7 +143,7 @@ async def make_batch(session: AsyncSession, ctx: OrgAuthContext, body: dict) -> 
             "files": len({item["mesh_hash"] for item in items.values()})}
 
 
-async def _live_reviewers(session: AsyncSession, org: str, ids: list[str], rules: dict, *, lock: bool = False) -> set[str]:
+async def _live_reviewers(session: AsyncSession, org: str, ids: list[str], rules: dict, *, lock: bool = False) -> dict[str, tuple[str, int, str]]:
     query = (select(UsageGrant, Membership.org_role).join(Membership, and_(
              Membership.id == UsageGrant.membership_id, Membership.user_id == UsageGrant.user_id,
              Membership.org_id == UsageGrant.org_id)).join(User, User.id == Membership.user_id).where(
@@ -152,7 +160,7 @@ async def _live_reviewers(session: AsyncSession, org: str, ids: list[str], rules
                 grant.expires_at - grant.valid_from > timedelta(days=rules["max_delegation_days"])):
             continue
         live.setdefault((grant.usage_id, grant.user_id, grant.action), []).append(grant.id)
-    return {values[0] for (uid, actor, seat), values in live.items() if seat in SEATS and len(values) == 1
+    return {values[0]: (uid, actor, seat) for (uid, actor, seat), values in live.items() if seat in SEATS and len(values) == 1
             and len(live.get((uid, actor, "read"), [])) == 1}
 
 
@@ -162,7 +170,7 @@ def _review_data(row: UsageReview) -> dict:
         "valid_until", "sequence", "created_at")}
 
 
-def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview], live: set[str], rules: dict, incident: bool) -> dict:
+def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview], live: dict[str, tuple[str, int, str]], rules: dict, incident: bool) -> dict:
     snapshot = decision.snapshot
     issues: dict[str, str] = {}
     stale = (decision.version != item["version"] or decision.superseded_at is not None or
@@ -172,8 +180,8 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview], li
     if incident:
         issues["authority"] = "Releases paused during an incident"
     if (snapshot.get("review_policy") != rules or decision.snapshot_hash != digest(snapshot) or snapshot["policy_version"] != POLICY_VERSION
-            or snapshot["usage_id"] != item["id"] or snapshot["org_id"] != item["org_id"]
-            or snapshot["design"] != item["design"] or snapshot["mesh_hash"] != item["mesh_hash"]
+            or snapshot["usage_id"] != item["id"] or snapshot.get("required_seats") != list(SEATS)
+            or (not stale and any(snapshot.get(key) != value for key, value in _identity(item).items()))
             or digest(item["requirements"]) != snapshot["requirements_hash"]):
         issues["integrity"] = "Snapshot or policy changed"
     if item["design"]["lifecycle"] != "released":
@@ -206,7 +214,7 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview], li
             if event.valid_until and event.valid_until <= now():
                 expired = True
                 issues["expired"] = f"{seat} approval expired"
-            elif event.grant_id not in live:
+            elif live.get(event.grant_id) != (item["id"], event.actor, seat):
                 issues["authority"] = f"{seat} authority ended"
             elif event.actor in accepted or event.actor in (item["owner"], item["author"], decision.author):
                 issues["authority"] = f"{seat} needs an independent reviewer"
@@ -291,6 +299,8 @@ async def review(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, deci
     if body["action"] != "withdraw":
         if rules != decision["snapshot"].get("review_policy"):
             raise HTTPException(409, "Review policy changed or incident hold active")
+        if not grant.expires_at or grant.expires_at - grant.valid_from > timedelta(days=rules["max_delegation_days"]):
+            raise HTTPException(403, "This delegation exceeds the current review policy")
         if seat in rules["admin_seats"] and ctx.org_role != "admin":
             raise HTTPException(403, "This seat requires an administrator")
         if rules["separate_grantor"] and grant.grantor in (actor, item["owner"], decision["author"], item["author"]):
@@ -309,13 +319,17 @@ async def review(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, deci
                         exception_scope=body.get("exception_scope"), valid_until=until)
     session.add(event)
     await record(session, cmd, usage_id, item["version"], event.id)
+    if event.action == "approve":
+        from src.jobs.release_tasks import schedule_watch
+
+        await schedule_watch(session, cmd.org_id, usage_id)
     result = await decision_detail(session, item, decision_id)
     if event.action in ("reject", "withdraw"):
         await alert_owner(session, cmd.org_id, usage_id, cmd.actor, item["version"])
     elif result["release_ready"]:
         from src.services.notification_service import resolve_by_source
 
-        await resolve_by_source(session, org_id=cmd.org_id, source_type="usage", source_id=usage_id)
+        await resolve_by_source(session, org_id=cmd.org_id, source_type="usage", source_id=usage_id, kind="usage.review")
     return {"withdrawn": True} if held else result
 
 
@@ -330,7 +344,9 @@ async def require_release(session: AsyncSession, ctx: OrgAuthContext, usage_id: 
         raise HTTPException(409, "Decision needs a current, independently approved snapshot")
     if result["snapshot"]["review_policy"]["separate_releaser"]:
         excluded = {item["owner"], item["author"], result["author"]} | {r["actor"] for r in result["reviews"]}
-        if ctx.user_id in excluded:
+        editor = await session.scalar(select(UsageRequirements.author).filter_by(
+            org_id=item["org_id"], usage_id=usage_id, author=ctx.user_id))
+        if editor or ctx.user_id in excluded:
             raise HTTPException(403, "Release requires an independent person")
     await authorized_event(session, item["org_id"], ctx.user_id, "usage.release_authorized",
                            usage_id, revision=item["version"])

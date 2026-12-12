@@ -187,7 +187,20 @@ async def revoke_contact(session, ctx, contact_id):
         SupplierContact.org_id == ctx.org_id, SupplierContact.id == contact_id).with_for_update())
     if not row:
         raise unavailable()
-    row.revoked_at = row.revoked_at or now()
+    if not row.revoked_at:
+        from src.db.usages import PartUsage
+        from src.services.usage_service import alert_owner
+
+        row.revoked_at = now()
+        active = select(SupplierInvitation.usage_id).where(
+            SupplierInvitation.org_id == ctx.org_id, SupplierInvitation.contact_id == row.id,
+            SupplierInvitation.revoked_at.is_(None), SupplierInvitation.expires_at > row.revoked_at,
+            SupplierInvitation.state.not_in(("withdrawn", "declined", "superseded")))
+        affected = select(PartUsage.id, PartUsage.version).where(
+            PartUsage.org_id == ctx.org_id, PartUsage.id.in_(active)).order_by(PartUsage.id)
+        for uid, version in await session.execute(affected):
+            await alert_owner(session, ctx.org_id, uid, ctx.user_id, version, kind="usage.contact",
+                              reason="A facility approval was withdrawn. Its requests are closed.")
     return {"status": "revoked"}
 
 

@@ -206,3 +206,12 @@ class UsageTransition(Base):
     proof: Mapped[dict[str, Any]] = mapped_column(JSONB)
     chain_hash: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class UsageReleaseWatch(Base):
+    __tablename__ = "usage_release_watch"
+    __table_args__ = (_usage_fk(), Index("ix_usage_release_due", "due_at", "org_id", "usage_id"))
+    org_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    usage_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    due_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    finding: Mapped[str | None] = mapped_column(Text)
