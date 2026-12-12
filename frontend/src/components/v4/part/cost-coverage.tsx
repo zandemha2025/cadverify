@@ -21,11 +21,11 @@ export function CostCoverage({ rows, selected, quantity }: {
   function time(key: "setup_hr" | "fai_hr" | "nre_hr") {
     const hours = setup?.[key];
     if (hours == null || !Number.isFinite(hours)) return "Not included";
-    return hoursText(hours) + " · " + (scope?.sources?.[key] === "declared" ? "declared" : "reference");
+    return hoursText(hours) + " · " + (scope?.sources?.[key] ?? "source unknown");
   }
 
   return (
-    <section aria-label="Operation coverage" className="note" style={{ overflowWrap: "anywhere" }}>
+    <section aria-label="Operation coverage" dir="auto" className="note" style={{ overflowWrap: "anywhere" }}>
       {scope && selected ? (
         <details>
           <summary style={{ cursor: "pointer", minHeight: 24 }}>
@@ -41,13 +41,13 @@ export function CostCoverage({ rows, selected, quantity }: {
               </>
             ) : null}
             <span>Included · {scope.required.map(opWord).join(", ")}</span>
-            <span>Grade · <bdi>{scope.grade}</bdi> · {scope.sources?.grade}</span>
-            <span>Tolerance · {scope.tolerance_class} · {scope.sources?.tolerance_class}</span>
+            <span>Grade · <bdi>{scope.grade || "Not supplied"}</bdi> · {scope.sources?.grade ?? "source unknown"}</span>
+            <span>Tolerance · {scope.tolerance_class || "Not supplied"} · {scope.sources?.tolerance_class ?? "source unknown"}</span>
             <span>Machine envelope · {scope.machine_envelope && scope.machine_envelope !== "missing"
-              ? inText(scope.machine_envelope, unit) + " · " + scope.sources?.machine_envelope
+              ? inText(scope.machine_envelope, unit) + " · " + (scope.sources?.machine_envelope ?? "source unknown")
               : "Not supplied"}</span>
             {scope.rate_sha256 ? (
-              <span>Rate card · {scope.sources?.rate} · SHA-256 <bdi dir="ltr">{scope.rate_sha256}</bdi></span>
+              <span>Rate card · {scope.sources?.rate ?? "source unknown"} · SHA-256 <bdi dir="ltr">{scope.rate_sha256}</bdi></span>
             ) : null}
           </div>
         </details>

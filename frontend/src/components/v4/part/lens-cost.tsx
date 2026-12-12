@@ -405,7 +405,7 @@ export function CostSheet() {
             <CostCoverage rows={cost.estimates} selected={selEst} quantity={p.q} />
             <div className="gh">
               <span>{ranked.length ? `At ${qtyWord(p.q)}, cheapest first` : "No finished prices at this quantity"}</span>
-              <span>price each</span>
+              {ranked.length ? <span>price each</span> : null}
             </div>
             <div className="rank">
               {/* me-20: the rows are in price order on the page itself (read aloud, copied, tabbed through), not only drawn in it. */}
