@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { MIN_HELD_OUT, MIN_REAL_RECORDS, bandPos, countRecords, methodRows, parseJob, rangeOf, type GtRecord, type JobForm } from "./actuals-derive.ts";
+import { bandPos, countRecords, methodRows, parseJob, rangeOf, type GtRecord, type JobForm } from "./actuals-derive.ts";
 import type { EstimateRow } from "./shop-api.ts";
-
-const backend = (p: string) => readFileSync(new URL(`../../../../../backend/${p}`, import.meta.url), "utf8");
-
-test("floors match the backend constants", () => {
-  assert.equal(Number(/^MIN_REAL_RECORDS = (\d+)$/m.exec(backend("src/services/groundtruth_service.py"))?.[1]), MIN_REAL_RECORDS);
-  assert.equal(Number(/^MIN_RESIDUALS = (\d+)$/m.exec(backend("src/costing/groundtruth.py"))?.[1]), MIN_HELD_OUT);
-});
 
 const rec = (process: string, stand_in = false): GtRecord => ({ part_id: "a.stl", process, quantity: 10, actual_unit_cost_usd: 30, stand_in, calibration_eligible: !stand_in, source: "PO-1", created_at: null });
 

@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import type { Comparison, FactorEntry, Stats, Summary } from "./api.ts";
-import { MIN_PARTS, MIN_PER_METHOD, absPct, factorWord, actualLine, changeWord, contextLine, effectWord, hoursWord, partLines, pctWord, rangeWord, summaryLine, whyNot } from "./words.ts";
-
-const backend = (p: string) => readFileSync(new URL(`../../../../../backend/${p}`, import.meta.url), "utf8");
-
-test("thresholds match the backend", () => {
-  assert.equal(Number(/^MIN_REAL_RECORDS = (\d+)$/m.exec(backend("src/services/groundtruth_service.py"))?.[1]), MIN_PARTS);
-  assert.equal(Number(/^MIN_RESIDUALS = (\d+)$/m.exec(backend("src/costing/groundtruth.py"))?.[1]), MIN_PER_METHOD);
-});
+import { absPct, factorWord, actualLine, changeWord, contextLine, effectWord, hoursWord, partLines, pctWord, rangeWord, summaryLine, whyNot } from "./words.ts";
 
 test("the part page line reads like the brief", () => {
   assert.equal(actualLine("hours", { actual: 4.1, estimate: 4.4, low: 2.2, high: 6.6, error_pct: 7.32, inside: true }), "Your actual: 4.1 h, ScaleCAD 4.4 h (+7%)");

@@ -19,6 +19,7 @@ import { CalibrationPanel } from "../validation/calibration-panel";
 import { ImportDialog } from "../validation/import-dialog";
 import type { ImportResult } from "../validation/api";
 import { basisWord, hoursWord } from "../validation/words";
+import { MIN_HELD_OUT, MIN_REAL_RECORDS } from "../calibration-limits";
 import { Banner, ShopWorld, usePartRecords } from "./common";
 import { downloadText, logJob, ShopApiError, type RecordDetail } from "./shop-api";
 import { PROCS, longDate, procName } from "./shop-derive";
@@ -26,8 +27,6 @@ import { headlineEstimate, headlineQty } from "./rates-derive";
 import {
   JOB_KINDS,
   MATERIAL_CLASSES,
-  MIN_HELD_OUT,
-  MIN_REAL_RECORDS,
   bandPos,
   countRecords,
   parseJob,

@@ -189,6 +189,10 @@ async def test_ingest_persist_recalibrate_serve_and_cross_tenant(tmp_path, monke
             assert body["total"] == _N_PARTS
             a_ids = [row["id"] for row in body["records"]]
             one_id = a_ids[0]
+            counts = await ac.get("/api/v1/ground-truth/calibration/summary")
+            assert counts.status_code == 200
+            assert counts.json() == {"logged": _N_PARTS, "eligible": _N_PARTS}
+
             # dedup: re-ingesting the same (part,process,qty,shop) keeps total flat
             r = await ac.post(
                 "/api/v1/ground-truth",
@@ -213,6 +217,9 @@ async def test_ingest_persist_recalibrate_serve_and_cross_tenant(tmp_path, monke
             _act_as(app, b1)
             # B has no records yet
             assert (await ac.get("/api/v1/ground-truth")).json()["total"] == 0
+            assert (await ac.get("/api/v1/ground-truth/calibration/summary")).json() == {
+                "logged": 0, "eligible": 0
+            }
             # B cannot read A's record (cross-tenant 404)
             assert (await ac.get(f"/api/v1/ground-truth/{one_id}")).status_code == 404
 

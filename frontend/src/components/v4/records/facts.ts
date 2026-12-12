@@ -9,6 +9,7 @@
  * and the screen says so. Pure, so it runs under `node --test` (facts.test.ts).
  */
 import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostReport } from "@/lib/api";
+import { currentlyApproved, priceHeld, priorStatus } from "./standing.ts";
 import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 
@@ -206,13 +207,11 @@ export function answerLine(r: CostReport | null | undefined, q: number | null): 
 
 export type RecordStatus = { label: string; tone: Tone };
 
-export function priceHeld(r: Pick<CostDecisionSummary, "stale_reason">): boolean {
-  return r.stale_reason === "unverified_calibration";
-}
+export { priceHeld };
 
 export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale" | "stale_reason">): RecordStatus {
-  if (priceHeld(r)) return { label: "Quarantined", tone: "warn" };
-  if (r.is_stale) return { label: "Out of date", tone: "warn" };
+  const prior = priorStatus(r);
+  if (prior) return { label: prior, tone: "warn" };
   if (r.approval_status === "approved") return { label: "Approved", tone: "ok" };
   if (r.user_disposition) return { label: "Decided", tone: "ok" };
   return { label: "Not reviewed", tone: "unk" };
@@ -221,9 +220,9 @@ export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "use
 export type RecordFilter = "all" | "review" | "decided" | "stale";
 
 export function keepRecord(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale" | "stale_reason">, f: RecordFilter): boolean {
-  if (f === "review") return !!r.is_stale || priceHeld(r) || r.approval_status !== "approved";
+  if (f === "review") return !currentlyApproved(r);
   if (f === "decided") return !!r.user_disposition;
-  if (f === "stale") return r.is_stale === true || priceHeld(r);
+  if (f === "stale") return !!priorStatus(r);
   return true;
 }
 

@@ -54,10 +54,7 @@ await checkWorkspace(async (workspace) => {
     /Eligible costs 1\b/i.test(text) && /Excluded 4\b/i.test(text),
   );
   rec("No invented payment or calibration claim", !/fair picture|paid a supplier|\$123/i.test(text));
-  rec(
-    "Both offers retained with independent kinds",
-    /supplier quote/i.test(text) && /supplier invoice/i.test(text),
-  );
+  rec("Both offers retained with independent kinds", /supplier quote/i.test(text) && /supplier invoice/i.test(text));
   await view(p, "private-prices", true);
   await noClip(p, 390);
   await main.getByText("EUR 123").scrollIntoViewIfNeeded();
@@ -97,6 +94,20 @@ await checkWorkspace(async (workspace) => {
     "Packaged unsigned local client replayed the synthetic revision without demand",
     fx.archive.length === 64 && fx.url === workspace.base + "/app/parts/records/" + fx.id,
   );
+  const lookup = async (status) => {
+    const fresh = p.waitForResponse((r) => r.url().includes("/cost-decisions?limit=50"));
+    await p.keyboard.press("Control+k");
+    const palette = p.getByRole("dialog", { name: "Search and commands" });
+    await palette.getByRole("combobox").fill("#" + fx.historical.slice(-6));
+    await fresh;
+    const item = palette.getByRole("option").filter({ hasText: "Historical.step" });
+    const words = await item.innerText();
+    rec("Search reports " + status + " for the same decision", words.toLowerCase().includes(" · "+status) &&
+        (status==="approved" || !/approved/i.test(words)));
+    await view(p, "search-"+status.replaceAll(" ","-"));
+    await p.keyboard.press("Escape");
+    await palette.waitFor({ state: "hidden" });
+  };
   const signed = req(p, "cost-decisions/" + fx.id);
   const outside = await workspace.open(workspace.team.outside);
   const denied = await req(outside, "cost-decisions/" + fx.id);
@@ -112,6 +123,7 @@ await checkWorkspace(async (workspace) => {
   await p.getByRole("heading", { name: fx.filename, exact: true }).waitFor();
   await p.getByText("Record " + fx.id, { exact: false }).waitFor();
   await view(p, "reopened");
+  await lookup("approved");
   const target = "cost-decisions/" + fx.historical;
   rec("A historical CSV is available before quarantine", (await req(p, target + "/export.csv")).status === 200);
   await p.goto("/app/decisions/evidence?tab=impact");
@@ -130,7 +142,11 @@ await checkWorkspace(async (workspace) => {
   await noClip(p, 1280);
   await p.goto("/app/decisions/evidence?tab=impact");
   await p.getByRole("heading", { name: "Quarantine historical results" }).waitFor();
-  rec("The hold clears after a fresh read", !(await p.getByText("Shop adjustment on hold.", { exact: false }).count()));
+  rec(
+    "The hold clears after a fresh read",
+    !(await p.getByText("Shop adjustment on hold.", { exact: false }).count()),
+  );
+  await lookup("out of date");
   await by(p, "Reason for quarantine").fill("Unverified synthetic source");
   await p.getByRole("checkbox", { name: /reviewed the affected/ }).check();
   const stopped = await clickFor(p, "Quarantine affected results", "/impact/quarantine");
@@ -141,12 +157,10 @@ await checkWorkspace(async (workspace) => {
   await p.getByText("1 decision marked stale.", { exact: true }).waitFor();
   await p.getByRole("heading", { name: "Prior cost decisions" }).waitFor();
   await view(p, "quarantined", true);
+  await lookup("quarantined");
   for (const file of ["export.csv", "export.json", "pdf"])
     rec("Held record cannot export " + file, (await req(p, target + "/" + file)).status === 409);
-  rec(
-    "No current approval for a quarantined record",
-    (await req(p, target + "/approve", "POST", {})).status === 409,
-  );
+  rec("No current approval for a quarantined record", (await req(p, target + "/approve", "POST", {})).status === 409);
   await p.goto("/app/parts/records/" + fx.historical);
   await p.getByRole("heading", { name: "Historical.step" }).waitFor();
   const sheet = p.getByRole("complementary", { name: "The selected record" });
@@ -164,4 +178,91 @@ await checkWorkspace(async (workspace) => {
   await noClip(p, 390);
   await sheet.getByText("Price quarantined").scrollIntoViewIfNeeded();
   await view(p, "read-only-narrow");
+  for (let i = 0; i < 3; i++) {
+    const result = await req(p, "ground-truth", "POST", {
+      ...foreign,
+      part_id: "Second-" + i + ".step",
+      source: "Foreign " + i,
+    });
+    rec("Currency still needs evidence " + i, result.data?.calibration_exclusion === "unconverted_currency");
+  }
+  const before = await req(p, "ground-truth");
+  rec(
+    "Eight logged entries include only one eligible cost",
+    before.data.records.length === 8 && before.data.records.filter((r) => r.calibration_eligible).length === 1,
+  );
+  await p.goto("/app/setup");
+  const counts = p
+    .locator("main")
+    .getByText(/recalibration needs/i)
+    .first();
+  await counts.waitFor();
+  await counts.scrollIntoViewIfNeeded();
+  await view(p, "setup-eligibility");
+  const detail = await counts.innerText();
+  rec("Setup counts only the one eligible cost", /^1 eligible cost\b/.test(detail));
+  rec(
+    "Setup still needs more usable examples",
+    (await counts.locator("../..").getByText("Partly", { exact: true }).count()) === 1,
+  );
+  const summary = await req(p, "ground-truth/calibration/summary");
+  rec(
+    "Setup receives only the two organization counts",
+    summary.data.eligible === 1 && summary.data.logged === 8 && Object.keys(summary.data).length === 2,
+  );
+  const next = await req(p, "ground-truth", "POST", {
+    ...foreign,
+    part_id: "Ninth.step",
+    currency: "USD",
+    source: "Internal",
+  });
+  rec("Ninth entry is a second eligible cost", next.data?.calibration_eligible === true);
+  const delivered = p.waitForResponse((r) => r.url().endsWith("/ground-truth/calibration/summary"));
+  await main.getByRole("link", { name: "Close", exact: true }).click();
+  const refreshed = await (await delivered).json();
+  rec("Returning home refreshes the count after the entry", refreshed.eligible === 2 && refreshed.logged === 9);
+  const dismiss = p.getByRole("button", { name: "Dismiss setup" });
+  await dismiss.waitFor();
+  const historic = p.getByText("Historical.step", { exact: true }).first();
+  await historic.scrollIntoViewIfNeeded();
+  await view(p, "returning-customer");
+  rec(
+    "First Home labels the historical record quarantined",
+    /quarantined/i.test(await historic.locator("..").innerText()),
+  );
+  await dismiss.click();
+  const home = p.getByRole("region", { name: "Setup", exact: true });
+  await home.getByText("2 eligible costs", { exact: true }).waitFor();
+  await home.getByText("2 eligible costs", { exact: true }).scrollIntoViewIfNeeded();
+  await view(p, "home-eligibility");
+  const actualStep = home.getByText("2 eligible costs", { exact: true }).locator("..");
+  rec(
+    "Home does not mark calibration complete after only two jobs",
+    !(await actualStep.getByText("Done", { exact: true }).count()),
+  );
+  await noClip(p, 1280);
+  await noClip(p, 320, "rtl");
+  const heldDetail = await req(p, target);
+  rec("Prior approval remains in audit history", heldDetail.data.approved_at && heldDetail.data.is_stale);
+  await p.goto("/app/part/" + heldDetail.data.mesh_hash + "/history");
+  await p.getByText("Recheck the part before using its price", { exact: true }).waitFor();
+  const history = p.getByRole("complementary", { name: "Decision history" });
+  await history.getByText("none approved", { exact: true }).waitFor();
+  const record=history.getByRole("button",{name:/Quarantined/i}).first();
+  rec("Newest held record opens for review",await record.getAttribute("aria-expanded")==="true");
+  await record.click();
+  rec("Operator can fold the earlier information",await record.getAttribute("aria-expanded")==="false");
+  await record.click();
+  await history.getByRole("link", { name: "View earlier record" }).waitFor();
+  const contents = await history.innerText();
+  rec(
+    "Historical price and prior signoff are excluded from current part history",
+    !/some approved|\$|Largest drivers/i.test(contents),
+  );
+  rec(
+    "Comparison disabled for the held price",
+    !(await p.getByRole("link", { name: "Compare", exact: true }).count()),
+  );
+  await view(p, "part-history", true);
+  await noClip(p, 1280);
 });

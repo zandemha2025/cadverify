@@ -37,6 +37,7 @@ from typing import Optional
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import load_only
 
 from src.analysis.models import ProcessType
 from src.costing import calibration_store as cstore
@@ -845,6 +846,26 @@ async def ingest_record(
     session.add(row)
     await session.flush()
     return row
+
+
+async def calibration_summary(session: AsyncSession, org_id: str) -> dict[str, int]:
+    """Count the calibration feed without returning private job details to Home."""
+    row = GroundTruthRecordRow
+    query = (
+        select(row)
+        .where(row.org_id == org_id)
+        .options(load_only(
+            row.source, row.source_type, row.process, row.stand_in,
+            row.actual_unit_cost_usd, row.currency, row.material_class, raiseload=True,
+        ))
+        .execution_options(yield_per=512)
+    )
+    logged = eligible = 0
+    async for record in await session.stream_scalars(query):
+        logged += 1
+        if calibration_exclusion(record) is None:
+            eligible += 1
+    return {"logged": logged, "eligible": eligible}
 
 
 async def list_records(session: AsyncSession, org_id: str) -> list:

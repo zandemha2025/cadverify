@@ -243,6 +243,18 @@ async def list_ground_truth(
     return {"records": [svc.row_to_public(r) for r in rows], "total": len(rows)}
 
 
+@router.get("/calibration/summary")
+@limiter.limit("120/hour;1000/day")
+async def get_calibration_summary(
+    request: Request,
+    response: Response,
+    user: AuthedUser = Depends(require_role(Role.viewer)),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, int]:
+    """Counts for this organization before matching eligible jobs to estimates."""
+    return await svc.calibration_summary(session, await _require_org(session, user))
+
+
 @router.get("/{record_id}")
 @limiter.limit("120/hour;1000/day")
 async def get_ground_truth(

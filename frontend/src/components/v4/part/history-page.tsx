@@ -21,6 +21,7 @@ import { bomAnnualVolume, fetchBomAncestry, type BomAncestry } from "@/lib/verif
 import { readVerification } from "@/lib/verify/verification";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { CAD_ACCEPT } from "../pending-file";
+import { currentlyApproved, priorStatus } from "../records/standing";
 import { R } from "../routes";
 import { ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
 import { startCheck } from "./store";
@@ -54,6 +55,19 @@ function rowTitle(row: CatalogRowApi): string {
 
 /** The latest record's headline: which route, what it costs, and how sure. */
 function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null) {
+  const previous = d && priorStatus(d);
+  if (previous) {
+    return {
+      chip: "c-warn",
+      verdict: previous,
+      title: "Recheck the part before using its price",
+      line: previous === "Quarantined"
+        ? "The sources used to calibrate this price could not be verified."
+        : "The earlier estimate no longer reflects your current inputs.",
+      rows: [] as [string, string][],
+      kicker: "Earlier decision",
+    };
+  }
   if (!d) {
     return {
       chip: "c-unk",
@@ -271,7 +285,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                         if (f) void recheck(f);
                       }}
                     />
-                    {latest ? (
+                    {latest && !priorStatus(latest) ? (
                       <Link className="btn sm" href={`${R.compare}?a=${encodeURIComponent(latest.id)}`}>
                         Compare
                       </Link>
@@ -541,7 +555,7 @@ function HistorySheet({ partKey }: { partKey: string }) {
           <div className="fig">
             <span>Outcomes recorded</span>
             <b className="num">{outcomes}</b>
-            <small>{rows.filter((r) => r.approval_status === "approved").length ? "some approved" : "none approved"}</small>
+            <small>{rows.some(currentlyApproved) ? "some approved" : "none approved"}</small>
           </div>
         </div>
       </div>
@@ -568,7 +582,8 @@ function HistorySheet({ partKey }: { partKey: string }) {
                 const det = d && d !== "error" ? d : null;
                 const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
                 const q = qs.includes(10) ? 10 : qs[0];
-                const rec = det?.result.decision?.recommendation?.[String(q)] ?? null;
+                const previous = (det && priorStatus(det)) || priorStatus(r);
+                const rec = previous ? null : det?.result.decision?.recommendation?.[String(q)] ?? null;
                 const est = rec && det ? det.result.estimates.find((e) => e.quantity === q && e.process === rec.process && e.material === rec.material) ?? null : null;
                 const isOpen = open === r.id;
                 const cls = det?.result.material_class;
@@ -578,12 +593,12 @@ function HistorySheet({ partKey }: { partKey: string }) {
                       <span>
                         <b>{when(r.created_at)}</b>
                         <small>
-                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, r.make_now_process ? methodName(r.make_now_process) : "no route priced", qs.length ? `${qtyWord(qs[0])}–${qtyWord(qs[qs.length - 1])}` : null, r.is_stale ? "stale" : null].filter(Boolean).join(" · ")}
+                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, r.make_now_process ? methodName(r.make_now_process) : "no route priced", qs.length ? `${qtyWord(qs[0])}–${qtyWord(qs[qs.length - 1])}` : null, previous].filter(Boolean).join(" · ")}
                         </small>
                       </span>
-                      <span className={`chip ${r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>
+                      <span className={`chip ${previous ? "c-warn" : r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>
                         <i />
-                        {r.user_disposition ? DISPOSITION[r.user_disposition] ?? r.user_disposition : r.make_now_process ? "No outcome" : "Not priced"}
+                        {previous ?? (r.user_disposition ? DISPOSITION[r.user_disposition] ?? r.user_disposition : r.make_now_process ? "No outcome" : "Not priced")}
                       </span>
                       <span className="c num">{rec ? money(rec.unit_cost_usd) : ""}</span>
                     </button>
@@ -593,10 +608,12 @@ function HistorySheet({ partKey }: { partKey: string }) {
                           <span role="alert">This record didn&apos;t load.</span>
                         ) : !det ? (
                           <span>Loading…</span>
+                        ) : previous ? (
+                          <span>{previous}. Recheck this part before using the price. <Link href={R.record(r.id)}>View earlier record</Link></span>
                         ) : (
                           <>
                             <span className="num" style={{ color: "var(--ink2)" }}>
-                              {rec ? `${methodName(rec.process)}, ${rec.material} · ${money(rec.unit_cost_usd)} a part at ${qtyWord(q)}` : "No route priced"} · {r.approval_status === "approved" ? "approved" : "unreviewed"}
+                              {rec ? `${methodName(rec.process)}, ${rec.material} · ${money(rec.unit_cost_usd)} a part at ${qtyWord(q)}` : "No route priced"} · {currentlyApproved(det) ? "approved" : "unreviewed"}
                             </span>
                             <span className="num" style={{ color: "var(--ink3)" }}>
                               {est ? `Largest drivers: ${costLines(est).slice(0, 4).map((l) => `${l.name.split(",")[0]} ${money(l.value)}`).join(" · ")}` : "No per-driver breakdown on this record"}

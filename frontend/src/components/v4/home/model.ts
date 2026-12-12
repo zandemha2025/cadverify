@@ -92,6 +92,7 @@ export interface RecordRow {
   created_at: string;
   approval_status?: string | null;
   is_stale?: boolean;
+  stale_reason?: string | null;
   user_disposition?: string | null;
   user_disposition_label?: string | null;
 }

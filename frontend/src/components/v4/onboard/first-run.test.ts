@@ -302,3 +302,14 @@ test("the own-part card says the phone check comes first and keeps the catalog a
   assert.equal(later.batch, "Many parts at once: 38 of 50 free catalog parts left, separate from your 1 free check");
   assert.equal(allowanceLines({ checksLeft: null, plan: "pilot", phoneFirst: false, catalog: null }).batch, null);
 });
+
+test("resume sends an out-of-date decision to its history without a price", () => {
+  for (const status of ["Quarantined", "Out of date"] as const) {
+    const card = resumeCard({ file: "bracket.step", partHref: "/p", cost: BEFORE, machines: 0, onMachines: false,
+      previous: { status, href: "/original" }, hrefs: { addMachines: "/add", rates: "/r", recheck: "/re" } });
+    assert.equal(card?.k, status);
+    assert.equal(card?.alt.href, "/original");
+    assert.equal(card?.go.href, "/re");
+    assert(!JSON.stringify(card).includes("$"));
+  }
+});

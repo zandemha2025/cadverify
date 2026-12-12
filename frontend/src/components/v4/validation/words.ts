@@ -3,13 +3,9 @@
  * summary with its honest thresholds, and what a calibration would change.
  * Pure (type imports only), so it runs under `node --test`.
  */
+import { MIN_REAL_RECORDS as MIN_PARTS, MIN_HELD_OUT as MIN_PER_METHOD } from "../calibration-limits.ts";
 import { processLabel, processName } from "../process-names.ts";
 import type { Comparison, FactorEntry, HourLine, Metric, Proposal, Stats, Summary } from "./api.ts";
-
-/** Minimum distinct parts before displaying descriptive comparisons (groundtruth_service.MIN_REAL_RECORDS). */
-export const MIN_PARTS = 8;
-/** Actuals a method needs before its own figure says much (costing/groundtruth.MIN_RESIDUALS). */
-export const MIN_PER_METHOD = 3;
 
 const MINUS = "−";
 

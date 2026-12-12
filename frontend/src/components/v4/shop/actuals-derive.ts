@@ -1,15 +1,9 @@
 /**
  * Pure helpers for Actual costs (board S2): the recalibration floors, the
  * per-method calibration rows, the "Log a job" form, and the range shown for
- * one part. Floors mirror the backend: groundtruth_service.MIN_REAL_RECORDS and
- * costing/groundtruth.MIN_RESIDUALS (a test reads both from the Python source).
+ * one part.
  */
 import type { EstimateRow, GroundTruthIn } from "./shop-api";
-
-/** Eligible job costs an organization needs before recalibration runs. */
-export const MIN_REAL_RECORDS = 8;
-/** Held-out real results a method needs for a measured range. */
-export const MIN_HELD_OUT = 3;
 
 export type GtRecord = {
   part_id: string;

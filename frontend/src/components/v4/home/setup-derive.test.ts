@@ -27,7 +27,7 @@ test("current org: done, partly and optional steps from real counts", () => {
   assert.equal(s[2].detail, "Default rate card (v0) · 8 of 65 cost inputs yours");
   assert.equal(s[2].sub, "Machine hourly rates are yours. Labor, setup and programming are typical.");
   assert.equal(s[3].detail, "0 programs · 9 parts not in a program");
-  assert.equal(s[4].detail, "0 logged · recalibration needs 8 · measured range needs 3 held out per method");
+  assert.equal(s[4].detail, "0 eligible costs · recalibration needs 8 · measured range needs 3 held out per method");
   assert.equal(s[5].detail, "1 member · you're the only admin");
   assert.equal(primaryStep(s), "rates");
   assert.deepEqual(setupFacts(s), { done: 2, partly: 1, label: "2 of 6 steps done" });
@@ -44,4 +44,11 @@ test("failed sources are Unknown, never To do", () => {
   const s = setupChecklist({ ...BASE, rates: RATES, failed: { records: true, machines: true } });
   assert.deepEqual(s.slice(0, 5).map((x) => `${x.chip}:${x.tone}`), ["Unknown:bad", "Unknown:bad", "Typical:unk", "Unknown:bad", "Unknown:bad"]);
   assert.equal(s[0].detail, "Records not loaded");
+});
+
+test("the setup checklist counts eligible costs with the same minimum as the shop", () => {
+  const states = [1, 7, 8].map(actuals => setupChecklist({ ...BASE, records: 1, parts: 1, actuals })[4]);
+  assert.match(states[0].detail, /^1 eligible cost ·/);
+  assert.deepEqual(states.map(s => s.chip), ["Partly", "Partly", "Done"]);
+  assert.match(states[2].sub ?? "", /estimate/);
 });
