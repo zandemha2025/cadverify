@@ -154,6 +154,18 @@ function Overview({ row, done }: { row: Usage; done: (s: string) => void }) {
       <p>
         Changing the lot, process, material, tolerances or other requirements needs a fresh calculation and review.
       </p>
+      {(row.requirements.quality || decision?.quality?.required || decision?.quality?.blocked) && (
+        <div className="desk-note">
+          <b>Lot inspection</b>
+          {row.requirements.quality && (
+            <p>
+              Lot <bdi>{row.requirements.quality.lot}</bdi> · <bdi>{row.requirements.quality.specification}</bdi> ·{" "}
+              {row.requirements.quantity} units
+            </p>
+          )}
+          <Link href={R.quality + "?usage=" + row.id}>Review quality evidence</Link>
+        </div>
+      )}
       <div className={row.blockers.length ? "desk-warning" : "desk-note"}>
         <b>{row.next_action}</b>
         {row.blockers.map((r) => (

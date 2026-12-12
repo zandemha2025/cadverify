@@ -107,6 +107,8 @@ async def next_requirements(session: AsyncSession, usage: PartUsage, author: int
             document.pop(key, None)
         else:
             document[key] = value
+    if document.get("quality") and not document.get("quantity"):
+        raise HTTPException(422, "A quality lot needs the quantity covered by the inspection")
     fabrication = document.get("fabrication")
     if document.get("demand_basis") == "bom":
         if document.get("annual_volume") is not None or not all(

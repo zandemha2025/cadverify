@@ -6,6 +6,7 @@ import { Badge, Field, Problem, Save } from "./components";
 import { useOperation } from "./data";
 import {
   actions,
+  inspectionBlocksApproval,
   seats,
   stamp,
   titleCase,
@@ -77,9 +78,11 @@ function ReviewForm({
   const { send, busy, error } = useOperation();
   const [action, pick] = useState(withdraw ? "withdraw" : "");
   const [exception, setException] = useState(false);
+  const inspectionHold = inspectionBlocksApproval(decision.snapshot?.quality, decision.quality);
   function review(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
+    if (action === "approve" && inspectionHold) return;
     const scope = action === "approve" && exception ? data.get("exception_scope") : null;
     void send(
       "/usages/" + row.id + "/decisions/" + decision.id + "/reviews",
@@ -113,12 +116,19 @@ function ReviewForm({
           ) : (
             <>
               <option value="">Choose an action</option>
-              <option value="approve">Approve this snapshot</option>
+              <option value="approve" disabled={inspectionHold}>
+                Approve this snapshot
+              </option>
               <option value="reject">Reject and return to owner</option>
             </>
           )}
         </select>
       </Field>
+      {!withdraw && inspectionHold && (
+        <p className="desk-warning">
+          Resolve the inspection and recalculate before approving this lot. You can still return it to the owner.
+        </p>
+      )}
       <Field label="Reason for review">
         <textarea required name="reason" rows={3} maxLength={2000} />
       </Field>

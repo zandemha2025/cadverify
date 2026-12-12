@@ -58,7 +58,16 @@ class Fabrication(_Body):
     breakdown: dict | None = None
 
 
+QualityName = Annotated[Name, StringConstraints(pattern=r"^[^\x00-\x1f]+$")]
+
+
+class QualityRequirement(_Body):
+    lot: QualityName
+    specification: QualityName
+
+
 class Requirements(_Body):
+    quality: QualityRequirement | None = None
     fabrication: Fabrication | None = None
     quantity: Count | None = None
     annual_volume: Count | None = None
@@ -178,7 +187,11 @@ async def create_usage(
     ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
     session: AsyncSession = Depends(get_db_session),
 ):
-    uid = await service.create_usage(session, ctx, body.model_dump(mode="json"))
+    values = body.model_dump(mode="json")
+    if body.requirements.quality is None:
+        # Preserve the receipt fingerprint for requests sent before lot binding was available.
+        del values["requirements"]["quality"]
+    uid = await service.create_usage(session, ctx, values)
     return await reviews.detail(session, ctx, uid)
 
 

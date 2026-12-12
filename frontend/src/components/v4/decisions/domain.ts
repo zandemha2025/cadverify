@@ -12,6 +12,7 @@ export const reasons = {
   rejected: "Review rejected",
   authority: "Authority ended",
   approval: "Awaiting approval",
+  quality: "Inspection evidence",
   reviewed: "Reviews complete",
   integrity: "Check source",
 };
@@ -32,6 +33,7 @@ export type Design = {
   valid_to: string | null;
 };
 export type Requirements = {
+  quality?: { lot: string; specification: string };
   fabrication?: {
     shop_process: string;
     inspection: string;
@@ -90,7 +92,27 @@ export type Estimate = {
     sources: Record<string, string>;
   };
 };
+type InspectionEvidence = {
+  required: boolean;
+  status: "not_required" | "unresolved" | "held" | "missing" | "current";
+  blocked: boolean;
+  reason: string | null;
+  evidence_sha256: string | null;
+};
+
+export function inspectionBlocksApproval(frozen?: InspectionEvidence, current?: InspectionEvidence) {
+  if (frozen?.blocked || current?.blocked) return true;
+  if (!frozen?.required && !current?.required) return false;
+  return (
+    frozen?.status !== "current" ||
+    current?.status !== "current" ||
+    !validHash(current.evidence_sha256) ||
+    current.evidence_sha256 !== frozen.evidence_sha256
+  );
+}
+
 export type Snapshot = {
+  quality?: InspectionEvidence;
   inputs: { process?: string; quantity?: number };
   result: { estimates?: Estimate[] };
   reference_only?: boolean;
@@ -114,6 +136,7 @@ export type Review = {
   exception_scope: string | null;
 };
 export type Decision = {
+  quality?: InspectionEvidence;
   id: string;
   snapshot_hash: string;
   version: number;

@@ -115,6 +115,37 @@ async def grant(owner, path, user_id, action, **extra):
         user_id=user_id, action=action, reason="Assigned for this fixture", expires_at=future(), **extra))
 
 
+async def test_quality_scope_follows_the_use_version_and_whole_order_quantity(plant):
+    _, _, clients, mesh, _ = plant
+    owner = clients["owner"]
+    lot = {"lot": "0003", "specification": "QA-値-B"}
+    request = body(mesh)
+    for invalid in ({"lot": "0003"}, {**lot, "lot": " "}, {**lot, "lot": "A\x00B"},
+                    {**lot, "specification": "A\nB"}, {**lot, "approved": True}):
+        await post(owner, API, {**request, "requirements": {"quality": invalid, "quantity": 250}}, 422)
+    await post(owner, API, {**request, "requirements": {"quality": lot}}, 422)
+    request["requirements"]["quality"] = {**lot, "lot": " 0003 "}
+    saved = await post(owner, API, request)
+    assert saved["requirements"]["quality"] == lot
+    path = API + "/" + saved["id"]
+
+    async def update(version, values, status=200):
+        response = await owner.patch(path, json=cmd(version, requirements=values))
+        assert response.status_code == status, response.text[:250]
+        return response.json()
+
+    await update(1, {"quantity": None}, 422)
+    updated = await update(1, {"quantity": 249})
+    assert updated["requirements"]["quality"] == lot and updated["version"] == 2
+    changed = await update(2, {"quality": {**lot, "lot": "0041"}})
+    assert changed["requirements"]["quality"] == {**lot, "lot": "0041"}
+    await update(2, {"quality": None}, 409)
+    cleared = await update(3, {"quality": None, "quantity": None})
+    assert "quality" not in cleared["requirements"] and "quantity" not in cleared["requirements"]
+    versions = (await owner.get(path + "/history")).json()["requirements"]
+    assert [v["requirements"].get("quality") for v in versions] == [None, {**lot, "lot": "0041"}, lot, lot]
+
+
 async def test_opening_a_cached_price_rechecks_the_exact_record_in_the_current_workspace(plant):
     tenant, _, clients, mesh, _ = plant
     owner, other = clients["owner"], clients["other"]

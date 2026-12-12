@@ -40,6 +40,9 @@ function readRequirements(fields: FormData, hash: string, original: Requirements
   const process = get(fields, "process");
   return {
     quantity,
+    quality: fields.has("require_inspection")
+      ? { lot: get(fields, "inspection_lot"), specification: get(fields, "inspection_specification") }
+      : null,
     process: process || null,
     annual_volume: integer(fields, "annual_volume"),
     demand_year: integer(fields, "demand_year"),
@@ -245,6 +248,7 @@ function Inputs({ value = {}, members }: { value?: Requirements; members?: Membe
   const [process, choose] = useState(value.process ?? "");
   const specs = normalizeSpecs(value.part_specs);
   const fabrication = value.fabrication;
+  const [inspection, requireInspection] = useState(!!value.quality);
   return (
     <>
       <fieldset>
@@ -258,7 +262,7 @@ function Inputs({ value = {}, members }: { value?: Requirements; members?: Membe
               max="2147483647"
               name="quantity"
               defaultValue={value.quantity}
-              required={process === "weldment_fab"}
+              required={inspection || process === "weldment_fab"}
             />
           </Field>
           <Field label="Process">
@@ -318,6 +322,52 @@ function Inputs({ value = {}, members }: { value?: Requirements; members?: Membe
             ))}
           </div>
         </details>
+      </fieldset>
+      <fieldset>
+        <legend>Lot inspection</legend>
+        <label className="desk-check">
+          <input
+            type="checkbox"
+            name="require_inspection"
+            checked={inspection}
+            onChange={(event) => requireInspection(event.target.checked)}
+          />
+          Require inspection of a specific lot
+        </label>
+        <div hidden={!inspection}>
+          <p>
+            Use the lot and specification on the inspection record. Evidence must cover this order quantity and site.
+          </p>
+          <div className="desk-grid">
+            <Field label="Inspection lot">
+              <input
+                name="inspection_lot"
+                required={inspection}
+                disabled={!inspection}
+                maxLength={180}
+                pattern=".*\S.*"
+                dir="auto"
+                defaultValue={value.quality?.lot}
+              />
+            </Field>
+            <Field label="Inspection specification">
+              <input
+                name="inspection_specification"
+                required={inspection}
+                disabled={!inspection}
+                maxLength={180}
+                pattern=".*\S.*"
+                dir="auto"
+                defaultValue={value.quality?.specification}
+              />
+            </Field>
+          </div>
+        </div>
+        {!inspection && value.quality && (
+          <p role="status" className="desk-warning">
+            Saving removes the inspection requirement from this revision. Existing evidence stays in history.
+          </p>
+        )}
       </fieldset>
       <fieldset>
         <legend>Demand and ownership</legend>

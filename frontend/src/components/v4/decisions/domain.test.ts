@@ -4,6 +4,7 @@ import {
   dueLabel,
   exactMoney,
   explain,
+  inspectionBlocksApproval,
   queueQuery,
   requiredInputs,
   visibleEstimate,
@@ -87,4 +88,26 @@ test("UTC expiry never moves across time zones and exact decimals retain their f
   assert.equal(await worksheet({ ...costs, material: "1e7" }), null);
   assert.equal(await worksheet({ ...costs, finishing: "0.0000005" }), null);
   assert.equal((await worksheet({ ...costs, consumables: "1.000001" }))?.total, "20.000001");
+});
+
+test("lot review requires the same current evidence as the frozen decision", () => {
+  const receipt = {
+    status: "current",
+    required: true,
+    blocked: false,
+    reason: null,
+    evidence_sha256: "a".repeat(64),
+  } as const;
+  const none = { ...receipt, status: "not_required", required: false, evidence_sha256: null } as const;
+  assert(!inspectionBlocksApproval(undefined, none));
+  assert(!inspectionBlocksApproval(none, none));
+  assert(!inspectionBlocksApproval(receipt, receipt));
+  assert(inspectionBlocksApproval(receipt, undefined));
+  assert(inspectionBlocksApproval(undefined, receipt));
+  assert(inspectionBlocksApproval(receipt, none));
+  assert(inspectionBlocksApproval(receipt, { ...receipt, evidence_sha256: "b".repeat(64) }));
+  assert(inspectionBlocksApproval(receipt, { ...receipt, status: "held", blocked: true }));
+  assert(inspectionBlocksApproval({ ...receipt, status: "missing", blocked: true }, receipt));
+  assert(inspectionBlocksApproval({ ...receipt, evidence_sha256: null }, { ...receipt, evidence_sha256: null }));
+  assert.equal(queueQuery("reason=quality"), "reason=quality");
 });
