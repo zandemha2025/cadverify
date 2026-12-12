@@ -23,7 +23,15 @@ def _facility(site):
         return "expired"
     if any(start <= day < end for start, end in site.get("suspensions", []) for day in days):
         return "denied"
-    if any(site.get(f"qualified_{k}", site.get(k)) != site.get(k) for k in ("market", "line", "process")):
+    if (
+        site.get("role") == "finished_goods"
+        or site.get("role") == "prototype"
+        and "production" in site.get("permissions", ())
+    ):
+        return "denied"
+    if "external_id" in site and any(not site.get(k) for k in ("entity", "reviewer", "evidence_digest")):
+        return "unknown"
+    if any(site.get(f"qualified_{k}") != site.get(k) for k in ("market", "line", "process")):
         return "unknown"
     return "review"
 
@@ -46,7 +54,7 @@ def _cycle_ledger(tool, run_day):
             if left < 0 or transit or not available:
                 conflicts.append(key)
         elif action == "service":
-            if item.get("record") and available and not transit:
+            if item.get("record") and available and not transit and left + item["cycles"] <= tool["rated"]:
                 restored += item["cycles"]
                 left += item["cycles"]
             else:
@@ -72,7 +80,13 @@ def _cycle_ledger(tool, run_day):
     free = left - tool["reserved"] - sum(b["cycles"] for b in bookings)
     if free < 0:
         conflicts.append("over-reserved")
+    rating_only = max(0, free - restored)
     return {
+        "replacement_promise": None,
+        "cycle_sensitivity": {
+            "rating_only": rating_only if available and not transit else 0,
+            "with_service": max(0, free) if available and not transit else 0,
+        },
         "available_cycles": max(0, free) if available and not transit else 0,
         "cycle_conflicts": conflicts,
         "retired": not available,
@@ -89,6 +103,8 @@ def _uses(case, tool):
     records, conflicts = unique(case.get("uses", []))
     groups = defaultdict(set)
     changed = []
+    transfer = case.get("transfer", {})
+    fixture = transfer.get("fixture") or tool.get("fixture")
     for use in records.values():
         ident = tuple(
             use.get(k)
@@ -113,9 +129,10 @@ def _uses(case, tool):
         if use["side"] in groups[ident]:
             conflicts.append(use["id"])
         groups[ident].add(use["side"])
-        if (
+        if (not fixture or fixture == use["fixture"]) and (
             use.get("fixture_revision", use["revision"]) != tool["revision"]
-            or case.get("transfer", {}).get("insert", tool["revision"]) != tool["revision"]
+            or transfer.get("insert", tool["revision"]) != tool["revision"]
+            or transfer.get("insert") != transfer.get("reviewed_insert")
         ):
             changed.append(use["id"])
         if use["unit"] != "pair" and use.get("pieces_per_pair") != 2:
@@ -154,13 +171,20 @@ def _chemistry(case, site):
                 if k in scope
             )
         ]
+        scoped = any(scope.get(k) for k in ("formulation", "colorant", "operation")) or any(
+            "applies_to" in row for row in candidates
+        )
         coverage_gap = False
-        if candidates and all("applies_to" in row for row in candidates):
-            covered = {key for row in candidates for key in row["applies_to"]}
-            coverage_gap = any(
-                row["id"] not in covered
-                for row in case["uses"]
-                if not scope.get("market") or row.get("market") == scope["market"]
+        if scoped:
+            valid = [
+                row
+                for row in candidates
+                if all(row.get(k) for k in ("issuer", "method", "reviewer", "applies_to"))
+            ]
+            covered = {key for row in valid for key in row["applies_to"]}
+            required_uses = {row["id"] for row in case["uses"]}
+            coverage_gap = required_uses != covered or any(
+                scope.get("market") and row["market"] != scope["market"] for row in case["uses"]
             )
         if (
             not candidates
@@ -195,7 +219,12 @@ def _transfer(data, site, tool):
         return False
     if "receipts" in data:
         receipts, conflicts = unique(data["receipts"])
-        if conflicts or len(receipts) != 1 or not data.get("authorized_by") or not data.get("inspection_plan"):
+        if (
+            conflicts
+            or len(receipts) != 1
+            or not data.get("authorized_by")
+            or not data.get("inspection_plan")
+        ):
             return False
         receipt = next(iter(receipts.values()))
         if receipt["site"] != site["site"] or receipt["day"] != data.get("received_day"):
@@ -213,12 +242,16 @@ def _transfer(data, site, tool):
     return sample == production or bool(data.get("change_reason") and data.get("change_reviewed"))
 
 
-def _bid(bid, site, quantity, revision):
+def _bid(bid, site, quantity, revision, case):
     if not bid or bid.get("amount_cents") is None:
         return None
     day = site["run_day"]
     if (
         bid.get("valid_until", day) < day
+        or ("route" in bid and bid["route"] != case.get("process"))
+        or ("uses" in bid and set(bid["uses"]) != {row["id"] for row in case["uses"]})
+        or (bid.get("min_quantity") is not None and quantity < bid["min_quantity"])
+        or (bid.get("max_quantity") is not None and quantity > bid["max_quantity"])
         or bid.get("quantity", quantity) != quantity
         or bid.get("unit", "pair") != "pair"
         or bid.get("site", site["site"]) != site["site"]
@@ -240,20 +273,33 @@ def _bid(bid, site, quantity, revision):
 def _actuals(case, revision, site, total, estimate):
     rows, conflicts = unique(case.get("invoices", []))
     uses = {row["id"] for row in case.get("uses", [])} if rows else set()
-    accepted = [
-        r
-        for key, r in rows.items()
-        if key not in conflicts
-        and r["revision"] == revision
-        and not r.get("cancelled")
-        and not r.get("disputed")
-        and r.get("site", site) == site
-        and r.get("fixture", case["tool"]["serial"]) == case["tool"]["serial"]
-        and (not r.get("use_id") or r["use_id"] in uses)
-        and (r.get("received") is None or r["received"] >= r.get("shipped", 0))
-        and r.get("currency", "USD") == "USD"
-        and r.get("order", case.get("order")) == case.get("order")
-    ]
+    accepted = []
+    excluded = []
+    for key, row in sorted(rows.items()):
+        reason = None
+        if key in conflicts:
+            reason = "conflicting duplicate"
+        elif row["revision"] != revision:
+            reason = "revision differs"
+        elif row.get("cancelled") or row.get("disputed"):
+            reason = "cancelled" if row.get("cancelled") else "disputed"
+        elif (
+            row.get("site", site) != site
+            or row.get("fixture", case["tool"]["serial"]) != case["tool"]["serial"]
+        ):
+            reason = "facility or fixture differs"
+        elif row.get("use_id") and row["use_id"] not in uses:
+            reason = "unknown use"
+        elif row.get("received") is not None and row["received"] < row.get("shipped", 0):
+            reason = "receipt precedes shipment"
+        elif row.get("currency", "USD") != "USD":
+            reason = "currency differs"
+        elif row.get("order", case.get("order")) != case.get("order"):
+            reason = "order differs"
+        if reason:
+            excluded.append({"id": key, "reason": reason})
+        else:
+            accepted.append(row)
     amount = sum(row["cents"] for row in accepted) if accepted else None
     units = (
         sum(row["accepted"] for row in accepted)
@@ -262,6 +308,8 @@ def _actuals(case, revision, site, total, estimate):
     )
     return {
         "matched_count": len(accepted),
+        "excluded_invoices": excluded,
+        "duplicate_invoices": len(case.get("invoices", [])) - len(rows),
         "excluded_count": len(rows) - len(accepted),
         "invoice_conflicts": conflicts,
         "invoice_cents": amount,
@@ -288,10 +336,12 @@ def _actuals(case, revision, site, total, estimate):
     }
 
 
-def _option_schedule(case, starts, option):
+def _option_schedule(case, starts, option, unavailable):
     calendar = case.get("calendar")
     if not calendar:
         return None
+    if unavailable:
+        calendar = {**calendar, "calendars": {**calendar["calendars"], calendar["tool"]: []}}
     tasks = []
     for size, quantity in sorted(starts.items()):
         tasks.append(
@@ -383,10 +433,23 @@ def tooling(case: dict) -> dict:
         if "permissions" not in site and any(use.get("intent") == "production" for use in case["uses"]):
             eligibility = "unknown"
         life = _cycle_ledger(tool, site["run_day"])
+        transfer = case["transfer"]
+        if transfer.get("state") == "in_transit":
+            life.update(
+                in_transit=True, available_cycles=0, cycle_sensitivity={"rating_only": 0, "with_service": 0}
+            )
         uses = _uses(case, tool)
         missing = _chemistry(case, site)
-        received = _transfer(case.get("transfer"), site, life) and tool.get("site", site["site"]) == site["site"]
-        comparable = _bid(case.get("bid"), site, pairs, tool["revision"])
+        received = (
+            _transfer(case.get("transfer"), site, life) and tool.get("site", site["site"]) == site["site"]
+        )
+        if transfer.get("fixture"):
+            received = (
+                received
+                and transfer["fixture"] == tool.get("fixture")
+                and any(row["fixture"] == transfer["fixture"] for row in case["uses"])
+            )
+        comparable = _bid(case.get("bid"), site, pairs, tool["revision"], case)
         for held, code, message, owner, action in (
             (
                 eligibility != "review",
@@ -459,7 +522,7 @@ def tooling(case: dict) -> dict:
         if extended and opt["action"] in ("reuse", "refurbish"):
             service = opt.get("restored_cycles", 0) if opt["action"] == "refurbish" else 0
             life = min(life, details["available_cycles"] + service)
-        calendar = _option_schedule(case, starts, opt)
+        calendar = _option_schedule(case, starts, opt, details.get("in_transit") or details.get("retired"))
         if calendar is not None:
             shipping = sum(case["calendar"].get(k, 0) for k in ("packing_min", "freight_min", "receiving_min"))
             completion = max((row["available"] for row in calendar["assignments"]), default=0)
@@ -480,6 +543,7 @@ def tooling(case: dict) -> dict:
                 "short_min": max(0, mins - free),
                 "total_cents": total,
                 "each_pair_cents": total / pairs if total is not None else None,
+                "rounded_pair_cents": (2 * total + pairs) // (2 * pairs) if total is not None else None,
                 "over_target_cents": max(0, total - target) if total is not None else None,
                 "variance_cents": total - target if total is not None else None,
                 "fee_by_size_cents": allocate(fee, starts) if fee is not None else {},

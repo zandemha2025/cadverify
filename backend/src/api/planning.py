@@ -173,8 +173,9 @@ async def packet(
     scenario_id: str,
     ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    version: Version = None,
 ):
-    item = await service.detail(session, ctx, scenario_id)
+    item = await service.detail(session, ctx, scenario_id, version)
     sector = item["report"]["sector"]
     if (
         item["stale"]

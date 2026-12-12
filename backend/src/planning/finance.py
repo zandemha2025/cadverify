@@ -110,6 +110,10 @@ def stock_exposure(case, inventory):
             reason = "Imported." if row.get("origin") == "imported" else "Origin unknown."
         elif not row.get("reference"):
             reason = "Missing origin record."
+        elif row.get("valid_through") is not None and row["valid_through"] < (
+            case.get("release_day") or case["review_day"]
+        ):
+            reason = "Expired origin record."
         else:
             supported += row["amount"]
         rows.append({**row, "reason": reason})

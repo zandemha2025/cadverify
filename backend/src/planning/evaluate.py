@@ -192,8 +192,17 @@ def _reference_matches(sector, case, ref):
     if not ref or not ref["active"]:
         return False
     if sector == "tooling":
-        return ref["site"] == case["facility"]["site"] and any(
-            (row["mesh"], row["revision"]) == (ref["mesh_hash"], ref["revision"]) for row in case["uses"]
+        requirements = ref.get("requirements", {})
+        return (
+            ref["site"] == case["facility"]["site"]
+            and requirements.get("process") == case["process"]
+            and requirements.get("quantity") == sum(case["accepted_pairs"].values())
+            and all(
+                (row["mesh"], row["revision"]) == (ref["mesh_hash"], ref["revision"])
+                for row in case["uses"]
+                if row["fixture"] == case["tool"].get("fixture", row["fixture"])
+            )
+            and any(row["fixture"] == case["tool"].get("fixture", row["fixture"]) for row in case["uses"])
         )
     return (ref["site"], ref["part_number"], ref["duty"], ref["mesh_hash"], ref["revision"]) in {
         (row["site"], row["part"], row["duty"], row["geometry"], row["revision"])

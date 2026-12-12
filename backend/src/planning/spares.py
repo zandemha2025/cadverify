@@ -141,12 +141,25 @@ def _scope(case):
     duty = scope.get("duty")
     uses = []
     seen = set()
+    references = defaultdict(set)
     for use in case["usages"]:
+        identity = tuple(
+            use.get(k) for k in ("org", "part", "revision", "site", "program", "equipment", "occurrence")
+        )
+        references[identity].add((use["duty"], use["criticality"], use["geometry"]))
+    for use in case["usages"]:
+        identity = tuple(
+            use.get(k) for k in ("org", "part", "revision", "site", "program", "equipment", "occurrence")
+        )
         key = tuple(use[k] for k in ("org", "part", "revision", "site", "duty"))
         if not all(isinstance(k, str) and k.strip() for k in key) or key in seen:
             raise ValueError("Missing or repeated usage identity")
         seen.add(key)
-        ok = use["criticality"] == "noncritical" and use.get("match", "id") == "id"
+        ok = (
+            len(references[identity]) == 1
+            and use["criticality"] == "noncritical"
+            and use.get("match", "id") == "id"
+        )
         if scope:
             ok = ok and use["duty"] == duty
         uses.append({"key": list(key), "geometry": use["geometry"], "status": "review" if ok else "hold"})
@@ -168,12 +181,18 @@ def _qualification(case, day):
         if r.get("site") and r.get("status") in ("suspended", "revoked", "denied")
     }
     for name, plant in plants.items():
+        if any(end <= start for start, end in plant.get("suspensions", [])):
+            raise ValueError("A facility suspension must have a positive duration.")
         if name in conflicts:
             holds[name] = "conflicting records"
         elif plant.get("status", "active") != "active":
             holds[name] = plant["status"]
         elif plant.get("site") in suspended:
             holds[name] = "conflicting facility status"
+        elif any(start <= day < end for start, end in plant.get("suspensions", [])):
+            holds[name] = "suspended"
+        elif case.get("item") and (not plant.get("qualified_site") or not plant.get("qualification")):
+            holds[name] = "missing approval scope"
         elif plant.get("valid_through") is None:
             holds[name] = "expiry missing"
         elif plant["valid_through"] < day:
@@ -191,16 +210,58 @@ def _qualification(case, day):
     return holds, sorted(plants.keys() - holds.keys())
 
 
-def _evidence(case):
+def _inspection(base, proof, review_day):
+    required, duplicates = unique(base.get("checks", []))
+    measured, conflicts = unique(proof.get("checks", []))
+    outcomes = []
+    for key, item in required.items():
+        found = measured.get(key, {})
+        status = "matched"
+        if key in duplicates or key in conflicts:
+            status = "conflicting records"
+        elif not found:
+            status = "missing measurement"
+        elif any(item[k] != found[k] for k in ("specification", "method", "unit")):
+            status = "measurement scope differs"
+        elif found["reviewer"] == base["prepared_by"] or found["review_day"] > review_day:
+            status = "review unavailable"
+        elif not item["low"] <= found["value"] <= item["high"] or found["disposition"] != "accepted":
+            status = "outside acceptance criteria"
+        outcomes.append(
+            {
+                "id": key,
+                "status": status,
+                "reference": found.get("reference"),
+                "reviewer": found.get("reviewer"),
+                "specification": item["specification"],
+            }
+        )
+    return outcomes
+
+
+def _evidence(case, candidates):
     base = case.get("baseline", {})
-    day = case["review_day"]
+    day = case.get("release_day") or case["review_day"]
     proof = case.get("evidence") or {}
+    observations = _inspection(base, proof, case["review_day"])
+    scoped = not observations or (
+        proof.get("issuer")
+        and proof.get("site") in {row["site"] for row in case["plants"] if row["name"] in candidates}
+        and all(row["status"] == "matched" for row in observations)
+    )
     tested = all(
         proof.get(k) == base[k]
         for k in ("lot", "inspection", "grade", "form", "specification", "heat_treatment", "tests")
         if k in base
     )
-    lot_reviewed = bool(base and proof.get("accepted") and proof.get("expires", -1) >= day and tested)
+    lot_reviewed = bool(
+        base
+        and proof.get("accepted")
+        and proof.get("expires", -1) >= day
+        and tested
+        and scoped
+        and proof.get("reviewer") != base.get("prepared_by")
+    )
     reviews, conflicts = unique(case.get("reviews", []), "role")
     frozen_hash = digest({k: v for k, v in case.items() if k != "reviews"})
     current = (
@@ -217,7 +278,12 @@ def _evidence(case):
             for r in reviews.values()
         )
     )
-    return {"lot_reviewed": lot_reviewed, "packet_current": current, "packet_sha256": frozen_hash}
+    return {
+        "lot_reviewed": lot_reviewed,
+        "packet_current": current,
+        "packet_sha256": frozen_hash,
+        **({"inspection_results": observations} if observations else {}),
+    }
 
 
 def _economics(case):
@@ -259,7 +325,12 @@ def _alternatives(case, candidates, calendar):
             for field in ("carrying", "qualification", "freight", "disposal", "interruption")
         ]
         reason = None
-        if option["currency"] != baseline["currency"] or option["quantity"] != baseline["quantity"]:
+        if (
+            option["currency"] != baseline["currency"]
+            or option["quantity"] != baseline["quantity"]
+            or not baseline.get("comparable", True)
+            or ("horizon_day" in option and option["horizon_day"] != case["stock"].get("horizon_day"))
+        ):
             reason = "terms differ"
         elif option["valid_through"] < (case.get("release_day") or case["review_day"]):
             reason = "expired"
@@ -275,9 +346,18 @@ def _alternatives(case, candidates, calendar):
         elif option["unit_cents"] is None or None in extras:
             reason = "costs incomplete"
         total = None if reason else option["unit_cents"] * option["quantity"] + sum(extras)
+        ceiling = None
+        if (
+            reason in (None, "costs incomplete")
+            and None not in extras
+            and baseline.get("baseline_cents") is not None
+            and baseline["baseline_cents"] >= sum(extras)
+        ):
+            ceiling = (baseline["baseline_cents"] - sum(extras)) // option["quantity"]
         rows.append(
             {
                 "route": option["route"],
+                "ceiling_cents": ceiling,
                 "plant": option.get("plant"),
                 "total_cents": total,
                 "reason": reason,
@@ -369,9 +449,7 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
         holds.update({name: "outage" for name in reviewed if sites[name] == outage})
     candidates = [name for name in reviewed if name not in holds]
     overload, calendar = _load(case)
-    evidence = _evidence(case)
-    if day is not None:
-        evidence = _evidence({**case, "review_day": day})
+    evidence = _evidence(case, candidates)
     issues = []
 
     def flag(reason, owner, action):
@@ -434,7 +512,9 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
         "source_accepted": accepted,
         "source_writes": 0,
         "reconciled": reconciled,
-        "baseline_sha256": digest(case.get("baseline", {})),
+        "baseline_sha256": digest({"requirements": case["baseline"], "uses": uses})
+        if case.get("baseline", {}).get("checks")
+        else digest(case.get("baseline", {})),
         "plant_holds": holds,
         "eligible_plants": candidates if allowed else [],
         "alternatives": _alternatives(case, candidates, calendar) if allowed else [],

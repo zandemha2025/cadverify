@@ -228,6 +228,9 @@ class Scope(Input):
 
 
 class Use(Input):
+    program: Name | None = None
+    equipment: Name | None = None
+    occurrence: Name | None = None
     org: Literal["demo"]
     part: Name
     site: Name
@@ -238,7 +241,29 @@ class Use(Input):
     match: Literal["id", "filename", "missing"] = "id"
 
 
+class InspectionRequirement(Input):
+    id: Name
+    specification: Name
+    method: Name
+    unit: Name
+    low: int = Field(ge=-100_000_000, le=100_000_000)
+    high: int = Field(ge=-100_000_000, le=100_000_000)
+
+
+class InspectionFinding(Input):
+    id: Name
+    specification: Name
+    method: Name
+    unit: Name
+    value: int = Field(ge=-100_000_000, le=100_000_000)
+    disposition: Literal["accepted", "rejected", "deviation"]
+    reference: Name
+    reviewer: Name
+    review_day: Count
+
+
 class Baseline(Input):
+    checks: list[InspectionRequirement] = Field(default_factory=list, max_length=128)
     drawing: Name
     tolerance_um: Positive
     inspection: Name
@@ -255,7 +280,9 @@ class Baseline(Input):
 
 class Movement(Input):
     location: Name | None = None
-    kind: Literal["issue", "receipt", "reservation", "return", "backorder", "obsolete", "reversal"] | None = None
+    kind: Literal["issue", "receipt", "reservation", "return", "backorder", "obsolete", "reversal"] | None = (
+        None
+    )
     promised_day: Count | None = None
     id: Name
     day: Count
@@ -291,6 +318,8 @@ class Inventory(Input):
 
 
 class Plant(Input):
+    suspensions: Windows = Field(default_factory=list)
+    qualification: Name | None = None
     name: Name
     site: Name
     approved_for: Name | None
@@ -317,6 +346,7 @@ class SpareCost(Input):
 
 
 class Origin(Input):
+    valid_through: Count | None = None
     reference: Name | None = None
     amount: Cents
     origin: Literal["local", "imported", "unknown"] = "unknown"
@@ -342,6 +372,9 @@ class Source(Input):
 
 
 class Lot(Input):
+    checks: list[InspectionFinding] = Field(default_factory=list, max_length=128)
+    issuer: Name | None = None
+    site: Name | None = None
     lot: Name
     inspection: Name
     accepted: bool
@@ -368,6 +401,7 @@ class SpareSchedule(Calendar):
 
 
 class Alternative(Input):
+    horizon_day: Count | None = None
     route: Literal["stock", "original", "local", "on_demand"]
     plant: Name | None = None
     quantity: Positive
@@ -434,6 +468,7 @@ class FamilyUse(Input):
 
 
 class Facility(Input):
+    role: Literal["fixture", "finished_goods", "prototype"] | None = None
     permissions: list[Literal["trial", "prototype", "production"]] = Field(default_factory=list)
     external_id: Name | None = None
     entity: Name | None = None
@@ -473,6 +508,8 @@ class Reservation(Input):
 
 
 class Tool(Input):
+    life_record: Name | None = None
+    fixture: Name | None = None
     owner: Name | None = None
     custodian: Name | None = None
     machines: list[Name] = Field(default_factory=list)
@@ -532,6 +569,7 @@ class TransferReceipt(Input):
 
 
 class Transfer(Input):
+    fixture: Name | None = None
     receipts: list[TransferReceipt] = Field(default_factory=list)
     packing_day: Count | None = None
     inspection_plan: Name | None = None
@@ -563,6 +601,10 @@ class ExchangeRate(Input):
 
 
 class Bid(Input):
+    uses: list[Name] = Field(default_factory=list, max_length=1000)
+    route: Name | None = None
+    min_quantity: Positive | None = None
+    max_quantity: Positive | None = None
     currency: Currency
     reporting_currency: Literal["USD"]
     amount_cents: Cents | None

@@ -62,15 +62,40 @@ def _spares(outage):
     case.update(release_day=12, operation="cut", material="sheet", item="demo-holder", size_mm=30)
     if outage:
         case["outage_site"] = "Y"
-    case["baseline"].update(heat_treatment="as received", tests=["visual", "dimensions"])
+    for item in case["usages"]:
+        item.update(program="Storage", equipment="Rack-" + item["site"], occurrence="01")
+    check = {"id": "length", "method": "DEMO gauge", "unit": "um", "specification": "DEMO-2026"}
+    case["baseline"].update(
+        heat_treatment="as received",
+        tests=["visual", "dimensions"],
+        checks=[{**check, "low": 29950, "high": 30050}],
+    )
     case["evidence"] = {
         k: case["baseline"][k]
         for k in ("lot", "inspection", "grade", "form", "specification", "tests", "heat_treatment")
     }
-    case["evidence"].update(accepted=True, expires=25, certificate="DEMO-LOT", reviewer="Synthetic inspector")
+    case["evidence"].update(
+        accepted=True,
+        expires=25,
+        certificate="DEMO-LOT",
+        reviewer="Synthetic inspector",
+        issuer="DEMO lab",
+        site="Y",
+        checks=[
+            {
+                **check,
+                "value": 30000,
+                "disposition": "accepted",
+                "reference": "DEMO-LENGTH",
+                "reviewer": "Synthetic inspector",
+                "review_day": 9,
+            }
+        ],
+    )
     case["plants"][1].update(
         approved_for=case["commodity"],
         qualified_site="Y",
+        qualification="DEMO-SCOPE-Y",
         valid_from=1,
         min_mm=5,
         max_mm=60,
@@ -111,6 +136,7 @@ def _spares(outage):
     case["alternatives"] = [
         {
             "route": route,
+            "horizon_day": 30,
             "plant": None if route == "stock" else "Y",
             "quantity": 10,
             "currency": "USD",
@@ -139,6 +165,7 @@ def _tooling(name):
     ]
     case["facility"].update(
         entity="Practice tools",
+        role="fixture",
         external_id="DEMO-Y",
         permissions=["trial"],
         line="1",
@@ -148,7 +175,14 @@ def _tooling(name):
         reviewer="Synthetic quality",
         evidence_digest="DEMO-scope",
     )
-    case["tool"].update(owner="Demo", custodian="Y", machines=["1"], remaining_book_cents=1200, sunk_cents=25000)
+    case["tool"].update(
+        fixture="F-02",
+        owner="Demo",
+        custodian="Y",
+        machines=["1"],
+        remaining_book_cents=1200,
+        sunk_cents=25000,
+    )
     for row in case["uses"]:
         row.update(
             size_system="Demo",
@@ -194,6 +228,7 @@ def _tooling(name):
         )
     case["transfer"].update(
         from_site="X",
+        fixture="F-02",
         authorized_by="Synthetic owner",
         packing_day=3,
         departed_day=5,
@@ -203,8 +238,24 @@ def _tooling(name):
         inspection="pass",
         state="received",
         receipts=[{"id": "receipt1", "site": "Y", "day": 6}],
-        sample={"drawing": "A"},
-        production={"drawing": "B"},
+        sample={
+            "drawing": "A",
+            "unit": "mm",
+            "material": "DEMO-A",
+            "tolerance": "50 um",
+            "process": "inspection_fixture",
+            "cost": "245 USD",
+            "lead": "4 days",
+        },
+        production={
+            "drawing": "B",
+            "unit": "mm",
+            "material": "DEMO-B",
+            "tolerance": "50 um",
+            "process": "inspection_fixture",
+            "cost": "270 USD",
+            "lead": "5 days",
+        },
         change_reason="Practice insert change",
         change_reviewed=True,
     )
@@ -224,6 +275,10 @@ def _tooling(name):
         "required_skills": {"inspector": "measure"},
     }
     case["bid"] = {
+        "uses": [row["id"] for row in case["uses"]],
+        "route": "inspection_fixture",
+        "min_quantity": 100,
+        "max_quantity": 200,
         "currency": "EUR",
         "reporting_currency": "USD",
         "amount_cents": 21000,

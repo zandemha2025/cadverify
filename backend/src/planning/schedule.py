@@ -240,6 +240,13 @@ def simulate(case):
         run = schedule({**case, "jobs": options, "commitments": changes})
         after = {item["id"]: item["available"] for item in run["assignments"]}
         conflicts = [row["reason"] for row in run["unbooked"] if row["id"] == key]
+        if (
+            route
+            and conflicts
+            and proposed["due"] < job["due"]
+            and proposed["due"] < proposed["ready"] + proposed["minutes"]
+        ):
+            conflicts = ["qualification expires before completion"]
         changed = [
             {"id": name, "was": before.get(name), "now": after.get(name)}
             for name in sorted(before.keys() | after.keys())
