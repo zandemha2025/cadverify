@@ -11,6 +11,7 @@ import Link from "next/link";
 import { R } from "../routes";
 import { Empty, cx } from "../ui";
 import { usePart } from "./ctx";
+import { CostCoverage } from "./cost-coverage";
 import {
   VERDICT_LABEL,
   biggestTypicalNote,
@@ -401,8 +402,9 @@ export function CostSheet() {
           </Empty>
         ) : (
           <div className="swap">
+            <CostCoverage rows={cost.estimates} selected={selEst} quantity={p.q} />
             <div className="gh">
-              <span>At {qtyWord(p.q)}, cheapest first</span>
+              <span>{ranked.length ? `At ${qtyWord(p.q)}, cheapest first` : "No finished prices at this quantity"}</span>
               <span>price each</span>
             </div>
             <div className="rank">
