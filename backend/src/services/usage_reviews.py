@@ -305,18 +305,29 @@ async def review(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, deci
     prior = {r["seat"]: r for r in decision["reviews"]}
     previous = prior.get(seat)
     actor = ctx.user_id
+    grant = (await permitted(session, ctx, usage_id=usage_id)).get(usage_id, {}).get(seat)
+    if not grant:
+        raise HTTPException(403, "Delegation ended")
     if body["action"] == "withdraw":
         if not previous or previous["actor"] != actor or previous["action"] == "withdraw":
             raise HTTPException(403, "Only the active reviewer can withdraw")
+        if previous["grant_id"] != grant.id:
+            raise HTTPException(409, "A new delegation cannot withdraw an earlier delegation's review.")
     else:
         editor = await session.scalar(select(UsageRequirements.author).filter_by(
             org_id=cmd.org_id, usage_id=usage_id, author=actor))
         if editor or actor in (item["owner"], decision["author"]) or any(
                 r["actor"] == actor and r["action"] == "approve" for s, r in prior.items() if s != seat):
             raise HTTPException(403, "Reviewers must be independent of authors and other seats")
-    grant = (await permitted(session, ctx, usage_id=usage_id)).get(usage_id, {}).get(seat)
-    if not grant:
-        raise HTTPException(403, "Delegation ended")
+    if body.get("expected_grant_id"):
+        if (body["expected_grant_id"] != grant.id or
+                body.get("expected_review_id") != (previous["id"] if previous else None)):
+            raise HTTPException(409, "The seat or its review changed. Reopen the decision.")
+    elif previous:
+        first_withdrawal = body["action"] == "withdraw" and sum(r["seat"] == seat for r in decision["reviews"]) == 1
+        expired = previous["valid_until"] and previous["valid_until"] <= now()
+        if previous["grant_id"] != grant.id or not (first_withdrawal or expired or previous["action"] == "withdraw"):
+            raise HTTPException(409, "Review the latest delegation and signature before changing this seat.")
     if body["action"] != "withdraw":
         if rules != decision["snapshot"].get("review_policy"):
             raise HTTPException(409, "Review policy changed or incident hold active")
@@ -401,6 +412,12 @@ def _queue_item(item: dict, decision: dict | None) -> dict:
 async def detail(session: AsyncSession, ctx: OrgAuthContext, usage_id: str) -> dict:
     item = await require_usage(session, ctx, usage_id)
     results = await _decisions(session, item["org_id"], {usage_id: item})
+    if any(seat in item["permissions"] for seat in SEATS):
+        grants = (await permitted(session, ctx, usage_id=usage_id)).get(usage_id, {})
+        item["review_authority"] = {
+            seat: {"id": grants[seat].id, "expires_at": grants[seat].expires_at}
+            for seat in SEATS if seat in grants and seat in item["permissions"]
+        }
     return _queue_item(item, results.get(usage_id, [None])[0])
 
 

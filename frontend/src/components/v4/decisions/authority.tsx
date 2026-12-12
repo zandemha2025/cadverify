@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/ui/auth-provider";
 import { Badge, Field, Problem, Save } from "./components";
 import { useOperation } from "./data";
@@ -67,15 +67,24 @@ function ReviewForm({
   decision,
   seat,
   withdraw,
+  authority,
+  previous,
+  refresh,
   done,
 }: {
   row: Usage;
   decision: Decision;
   seat: Seat;
   withdraw: boolean;
+  authority: Pick<Grant, "id" | "expires_at">;
+  previous: string | null;
+  refresh: (seat: Seat) => void;
   done: Done;
 }) {
   const { send, busy, error } = useOperation();
+  useEffect(() => {
+    if (error && [401, 403, 404, 409].includes(error.status)) refresh(seat);
+  }, [error, refresh, seat]);
   const [action, pick] = useState(withdraw ? "withdraw" : "");
   const [exception, setException] = useState(false);
   const inspectionHold = inspectionBlocksApproval(decision.snapshot?.quality, decision.quality);
@@ -89,6 +98,8 @@ function ReviewForm({
       {
         seat,
         action,
+        expected_grant_id: authority.id,
+        expected_review_id: previous,
         reason: data.get("reason"),
         snapshot_hash: decision.snapshot_hash,
         expected_version: row.version,
@@ -109,6 +120,7 @@ function ReviewForm({
         You are signing v{row.version} as the {seat} reviewer. Any release must separately pass the recipient and
         facility checks.
       </p>
+      {authority.expires_at && <p>Delegation ends {stamp(authority.expires_at)}.</p>}
       <Field label={titleCase(seat) + " decision"}>
         <select value={action} onChange={(e) => pick(e.target.value)} required>
           {withdraw ? (
@@ -168,13 +180,23 @@ export function Reviews({
   decision,
   history,
   done,
+  refresh,
 }: {
   row: Usage;
   decision: Decision;
   history: History | null;
+  refresh: () => void;
   done: Done;
 }) {
   const { user } = useAuth();
+  const [failed, setFailed] = useState<Seat>();
+  const conflict = useCallback(
+    (seat: Seat) => {
+      setFailed(seat);
+      refresh();
+    },
+    [refresh],
+  );
   const latest = new Map(decision.reviews?.map((r) => [r.seat, r]));
   const hasRole = seats.some((s) => row.permissions.includes(s));
   const author =
@@ -189,11 +211,14 @@ export function Reviews({
       <ol className="desk-list">
         {seats.map((seat) => {
           const last = latest.get(seat);
-          const mine = !!user && last?.actor === user.id && last.action !== "withdraw";
+          const authority = row.review_authority?.[seat];
+          const mine =
+            !!user && last?.actor === user.id && last.grant_id === authority?.id && last.action !== "withdraw";
           const occupied = Array.from(latest.values()).some(
             (r) => r.actor === user?.id && r.seat !== seat && r.action === "approve",
           );
-          const eligible = current && row.permissions.includes(seat) && history && (mine || (!author && !occupied));
+          const eligible =
+            current && row.permissions.includes(seat) && history && (mine || (!author && !occupied));
           const missing = decision.missing_seats.includes(seat);
           return (
             <li key={seat}>
@@ -202,10 +227,28 @@ export function Reviews({
                 <Badge status={missing ? "required" : "approved"} />
               </div>
               {last ? <ReviewEvent item={last} /> : <p>No signature for this snapshot.</p>}
-              {eligible && (
-                <details className="desk-fold">
+              {failed === seat && (
+                <p role="alert" className="desk-warning">
+                  Your review was not saved. Check the current signature, your delegation and the review
+                  requirements before trying again.
+                </p>
+              )}
+              {eligible && authority && (
+                <details
+                  className="desk-fold"
+                  key={[decision.id, decision.snapshot_hash, row.version, authority.id, last?.id].join(":")}
+                >
                   <summary>{mine ? "Withdraw my review" : "Review as " + seat}</summary>
-                  <ReviewForm row={row} seat={seat} decision={decision} withdraw={mine} done={done} />
+                  <ReviewForm
+                    row={row}
+                    seat={seat}
+                    decision={decision}
+                    withdraw={mine}
+                    authority={authority}
+                    previous={last?.id ?? null}
+                    refresh={conflict}
+                    done={done}
+                  />
                 </details>
               )}
             </li>

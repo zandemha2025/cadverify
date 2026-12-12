@@ -172,6 +172,7 @@ export type Usage = {
   due_date: string | null;
   assignee: number;
   permissions: Action[];
+  review_authority?: Partial<Record<Seat, { id: string; expires_at: string | null }>>;
   decision: Decision | null;
   assignee_label?: string;
   estimate?: Estimate | null;

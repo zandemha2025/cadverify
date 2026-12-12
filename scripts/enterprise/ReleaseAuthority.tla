@@ -1,10 +1,10 @@
 ------------------------ MODULE ReleaseAuthority -------------------------
-CONSTANT CheckReviewer, CheckIssuer, CheckCurrent, CheckEvidence
+CONSTANT CheckReviewer, CheckIssuer, CheckCurrent, CheckEvidence, CheckSeen, CheckGrant
 Seats == {"engineering", "quality", "purchasing"}
 Reviewers == {"first", "second", "third"}
 Actors == Reviewers \cup {"previousEditor", "issuer"}
 EvidenceLoss == {"missing", "replaced", "newHold"}
-AuthorityLoss == {"superseded", "revoked", "expired", "policy", "role"}
+AuthorityLoss == {"superseded", "revoked", "expired", "policy", "role", "withdrawn"}
 VARIABLES signed, mode, unsafe
 vars == <<signed, mode, unsafe>>
 Init == /\ signed = [seat \in Seats |-> "vacant"]
@@ -21,8 +21,15 @@ Approve == \E actor \in Reviewers \cup {"previousEditor"}, seat \in Seats :
            /\ unsafe' = ~Independent(actor)
            /\ UNCHANGED mode
 Lapse == /\ Complete /\ mode = "current"
-         /\ mode' \in (AuthorityLoss \cup EvidenceLoss)
+         /\ mode' \in ((AuthorityLoss \ {"withdrawn"}) \cup EvidenceLoss)
          /\ UNCHANGED <<signed, unsafe>>
+Change == \E seenGrant, seenReview \in BOOLEAN :
+          /\ Complete /\ mode = "current"
+          /\ (~CheckSeen \/ seenReview)
+          /\ (~CheckGrant \/ seenGrant)
+          /\ mode' = "withdrawn"
+          /\ unsafe' = ~(seenReview /\ seenGrant)
+          /\ UNCHANGED signed
 Release == \E issuer \in Actors :
            /\ Complete
            /\ (~CheckIssuer \/ (issuer \notin Signers /\ issuer # "previousEditor"))
@@ -31,6 +38,6 @@ Release == \E issuer \in Actors :
            /\ unsafe' = ~(mode = "current" /\ issuer = "issuer" /\ Signers = Reviewers)
            /\ UNCHANGED <<signed, mode>>
 Held == /\ mode # "current" /\ UNCHANGED vars
-Next == Approve \/ Lapse \/ Release \/ Held
+Next == Change \/ Approve \/ Lapse \/ Release \/ Held
 IndependentAndCurrent == ~unsafe
 =========================================================================

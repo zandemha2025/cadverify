@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { RefreshCw } from "lucide-react";
 import { useShell } from "../shell";
 import { processName } from "../process-names";
@@ -231,13 +231,54 @@ export function RecordView({ id, back, created }: Props) {
     revision,
   );
   const history = useRead<History>(
-    row && (tab === "access" || tab === "history" || (tab === "decision" && row.decision)) ? base + "/history" : null,
+    row && (tab === "access" || tab === "history" || (tab === "decision" && row.decision))
+      ? base + "/history"
+      : null,
     revision,
   );
   const title = useRef<HTMLHeadingElement>(null);
+  const key = row && [row.id, row.version, revision].join(":");
   useEffect(() => {
-    if (row) title.current?.focus({ preventScroll: true });
-  }, [row]);
+    if (key) title.current?.focus({ preventScroll: true });
+  }, [key]);
+  const { revalidate } = data;
+  const { revalidate: approvals } = history;
+  const { revalidate: roster } = members;
+  const refresh = useCallback(() => {
+    revalidate();
+    approvals();
+    roster();
+  }, [revalidate, approvals, roster]);
+  useEffect(() => {
+    if (!row) return;
+    let timer: number;
+    const check = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) refresh();
+    };
+    const resume = (event: PageTransitionEvent) => {
+      if (event.persisted) check();
+    };
+    const now = Date.now();
+    const deadlines = [
+      ...Object.values(row.review_authority ?? {}).map((grant) => grant?.expires_at),
+      ...(row.decision?.reviews ?? []).map((event) => event.valid_until),
+      row.requirements.valid_to,
+      row.design.valid_to,
+    ]
+      .map((value) => (value ? Date.parse(value) : NaN))
+      .filter((end) => end > now);
+    if (deadlines.length)
+      timer = window.setTimeout(check, Math.min(Math.min(...deadlines) - now + 100, 2_147_483_647));
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("online", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("online", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [row, refresh]);
   function done(status: string) {
     inspect(null);
     showGeometry(false);
@@ -348,12 +389,15 @@ export function RecordView({ id, back, created }: Props) {
           {tab === "decision" && (
             <>
               <Overview row={row} done={done} />
-              {row.decision && <Reviews row={row} decision={row.decision} history={history.data} done={done} />}
+              {row.decision && (
+                <Reviews row={row} decision={row.decision} history={history.data} done={done} refresh={refresh} />
+              )}
             </>
           )}
           {tab === "requirements" &&
             (mode === "edit" && limited ? (
               <EditRequirements
+                key={key}
                 row={row}
                 members={members.data?.items}
                 done={(r) => done("Showing requirements v" + r.version + ".")}

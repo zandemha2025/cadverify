@@ -432,3 +432,49 @@ async def test_legacy_bom_and_manifest_hide_exact_references_without_partial_rol
         assert counts["skipped"] == 2
         # The legacy rows survive. An incomplete hierarchy would change quantities.
         assert len((await db.execute(select(BomEdge.__table__).where(BomEdge.org_id == org))).all()) == 6
+
+
+async def test_review_pins_its_current_delegation_and_the_last_event(plant):
+    _, users, clients, mesh, _ = plant
+    owner, peer = clients["owner"], clients["quality"]
+    usage = await post(owner, API, body(mesh))
+    path = API + "/" + usage["id"]
+    await grant(owner, path, users["quality"], "read")
+    first = await grant(owner, path, users["quality"], "quality")
+    priced = await post(owner, path + "/decisions", cmd(rerun=True))
+    line = path + "/decisions/" + priced["id"] + "/reviews"
+    command = dict(seat="quality", action="approve", reason="Original review", snapshot_hash=priced["snapshot_hash"])
+    old = await post(peer, line, cmd(**command), 200)
+    prior = old["reviews"][-1]
+    scope = dict(expected_grant_id=first["id"], expected_review_id=prior["id"])
+    stale = {**command, **scope, "action": "withdraw"}
+    updated = await post(peer, line, cmd(**command, **scope), 200)
+    event = updated["reviews"][-1]
+    assert event["grant_id"] == first["id"] and event["id"] != prior["id"]
+    assert (await peer.post(line, json=cmd(**command))).status_code == 409
+    assert (await peer.post(line, json=cmd(**{**command, "action": "withdraw"}))).status_code == 409
+    assert (await peer.post(line, json=cmd(**stale))).status_code == 409
+    for partial in (dict(expected_grant_id=first["id"]), dict(expected_review_id=event["id"])):
+        assert (await peer.post(line, json=cmd(**command, **partial))).status_code == 422
+    await post(owner, path + "/grants/" + first["id"] + "/revoke", cmd(reason="Role changed"), 200)
+    second = await grant(owner, path, users["quality"], "quality")
+    peer_view = (await peer.get(path)).json()
+    assert peer_view["review_authority"] == {"quality": {"id": second["id"], "expires_at": second["expires_at"]}}
+    assert (await owner.get(path)).json().get("review_authority", {}) == {}
+    assert "review_authority" not in priced["snapshot"]
+    stale["expected_review_id"] = event["id"]
+    assert (await peer.post(line, json=cmd(**stale))).status_code == 409
+    expired = {**stale, "action": "approve"}
+    assert (await peer.post(line, json=cmd(**expired))).status_code == 409
+    assert (await peer.post(line, json=cmd(**command))).status_code == 409
+    scope.update(expected_review_id=event["id"], expected_grant_id=second["id"])
+    inherited = {**command, **scope, "action": "withdraw"}
+    assert (await peer.post(line, json=cmd(**inherited))).status_code == 409
+    renewed = cmd(**command, **scope)
+    confirmed = await post(peer, line, renewed, 200)
+    assert confirmed["reviews"][-1]["grant_id"] == second["id"]
+    assert len((await post(peer, line, renewed, 200))["reviews"]) == 3
+    assert (await peer.post(line, json=cmd(**command, **scope))).status_code == 409
+    last = {**scope, "expected_review_id": confirmed["reviews"][-1]["id"]}
+    one, two = await asyncio.gather(*(peer.post(line, json=cmd(**command, **last)) for _ in range(2)))
+    assert sorted([one.status_code, two.status_code]) == [200, 409]

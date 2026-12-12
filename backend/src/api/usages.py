@@ -5,7 +5,7 @@ from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.admission import admit_analysis
@@ -162,6 +162,15 @@ class Review(Command):
     reason: Reason
     exception_scope: Reason | None = None
     valid_until: AwareDatetime | None = None
+    expected_grant_id: Name | None = None
+    expected_review_id: Name | None = None
+
+    @model_validator(mode="after")
+    def _review_context(self):
+        fields = self.model_fields_set & {"expected_grant_id", "expected_review_id"}
+        if fields and (len(fields) != 2 or not self.expected_grant_id):
+            raise ValueError("Supply the active delegation and last review ID or null for a first review.")
+        return self
 
 
 @router.get("")
@@ -344,7 +353,8 @@ async def review_decision(
     ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member)),
     session: AsyncSession = Depends(get_db_session),
 ):
-    return await reviews.review(session, ctx, usage_id, decision_id, body.model_dump(mode="json"))
+    omitted = {"expected_grant_id", "expected_review_id"} if body.expected_grant_id is None else set()
+    return await reviews.review(session, ctx, usage_id, decision_id, body.model_dump(mode="json", exclude=omitted))
 
 
 @router.get("/{usage_id}/history")

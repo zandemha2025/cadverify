@@ -69,8 +69,11 @@ async def test_clock_or_authority_loss_notifies_once_without_supplier_traffic(pl
     attach(w)
     if loss == "approval":
         async with get_session_factory()() as db:
+            item = await usage_reviews.detail(db, ctx(w, "engineering"), w["usage_id"])
+            latest = next(r for r in item["decision"]["reviews"] if r["seat"] == "engineering")
             await usage_reviews.review(db, ctx(w, "engineering"), w["usage_id"], w["decision_id"],
                 command(seat="engineering", action="approve", snapshot_hash=w["snapshot_hash"],
+                        expected_grant_id=latest["grant_id"], expected_review_id=latest["id"],
                         exception_scope="One internal fixture", valid_until=(now()+timedelta(minutes=15)).isoformat()))
             await db.commit()
     key = await invite(w, "alfa", rights=RIGHTS)
@@ -189,8 +192,11 @@ async def test_legacy_record_drift_cannot_reassign_a_signed_scope_or_seat(plant,
 async def test_overlapping_seat_assignments_do_not_allow_two_signatures_by_one_reviewer(plant):
     w = plant
     async with get_session_factory()() as db:
-        await usage_service.grant_action(db, ctx(w, "buyer"), w["usage_id"], command(
+        grant = await usage_service.grant_action(db, ctx(w, "buyer"), w["usage_id"], command(
             action="quality", user_id=w["engineering"], expires_at=(now() + timedelta(days=2)).isoformat()))
+        item = await usage_reviews.detail(db, ctx(w, "engineering"), w["usage_id"])
+        latest = next(r for r in item["decision"]["reviews"] if r["seat"] == "quality")
         with pytest.raises(HTTPException, match="403"):
             await usage_reviews.review(db, ctx(w, "engineering"), w["usage_id"], w["decision_id"],
-                command(seat="quality", action="approve", snapshot_hash=w["snapshot_hash"]))
+                command(seat="quality", action="approve", snapshot_hash=w["snapshot_hash"],
+                        expected_grant_id=grant["id"], expected_review_id=latest["id"]))
