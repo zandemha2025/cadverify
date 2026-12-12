@@ -39,7 +39,7 @@ _RESTRICTED = re.compile(
     r"|tenant-controls/objects/[^/]+)"
     r"|PATCH usages/[A-Z0-9]{26}"
     r"|POST (?:usages/[A-Z0-9]{26}/grants|tenant-controls/(?:objects|objects/[^/]+/dispose|holds/[^/]+/release))"
-    r"|PUT tenant-controls/retention"
+    r"|PUT tenant-controls/(?:retention|objects/[A-Za-z0-9_-]{1,128}/encryption)"
 )
 
 

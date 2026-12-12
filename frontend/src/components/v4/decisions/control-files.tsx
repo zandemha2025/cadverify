@@ -200,6 +200,14 @@ type Receipt = {
   disposed_at: string | null;
   policy_version: number;
 };
+type KeyStatus = "current" | "previous" | "unavailable" | "other_region";
+type StoredFile = Receipt & {
+  key_status: KeyStatus | "disposed";
+  held: boolean;
+  expired: boolean;
+  rotation_target: string | null;
+};
+type FilePage = Page<StoredFile> & { key_counts: Record<KeyStatus, number> };
 type Disposal = Receipt & {
   eligible: boolean;
   state: string;
@@ -208,11 +216,66 @@ type Disposal = Receipt & {
   backup_disposal: string;
 };
 
-function FileReceipt({ ctx, record, allowDownload }: { ctx: Context; record: Receipt; allowDownload: boolean }) {
+function KeyCounts({ counts }: { counts: FilePage["key_counts"] }) {
+  return (
+    <>
+      <dl className="desk-facts" aria-label="Key status across all retained files">
+        <div>
+          <dt>Current key</dt>
+          <dd>{counts.current}</dd>
+        </div>
+        <div>
+          <dt>Earlier key</dt>
+          <dd>{counts.previous}</dd>
+        </div>
+        <div>
+          <dt>Key unavailable</dt>
+          <dd>{counts.unavailable}</dd>
+        </div>
+        <div>
+          <dt>Other region</dt>
+          <dd>{counts.other_region}</dd>
+        </div>
+      </dl>
+      <p className="desk-note">
+        Counts cover all retained files. They reflect the configured keys. Verify a download to check the
+        contents. Backups may still need earlier keys.
+      </p>
+    </>
+  );
+}
+
+function FileReceipt({
+  ctx,
+  record,
+  allowDownload,
+}: {
+  ctx: Context;
+  record: StoredFile;
+  allowDownload: boolean;
+}) {
   const [preview, review] = useState<Disposal | null>(null);
   const op = useOperation();
   const [notice, notify] = useState("");
   const base = "/objects/" + encodeURIComponent(record.id);
+  function renew(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!allowDownload || !ctx.owner || !record.rotation_target) return;
+    const command = { expected_version: ctx.policy.version, target: record.rotation_target };
+    void op.run(
+      async () => {
+        const updated = await op.submit<Receipt>(ctx.path(base + "/encryption"), command, "PUT");
+        if (
+          updated.id !== record.id ||
+          updated.sha256 !== record.sha256 ||
+          updated.created_at !== record.created_at ||
+          updated.region !== record.region
+        )
+          throw new RequestProblem(409, "The receipt changed. Reload the files before trying again.");
+      },
+      () => ctx.done("File re-encrypted. The digest, region and retention date are unchanged."),
+    );
+  }
   function retrieve() {
     void op.run(
       async () => {
@@ -239,9 +302,37 @@ function FileReceipt({ ctx, record, allowDownload }: { ctx: Context; record: Rec
         Policy {record.policy_version} · {record.region}
       </small>
       <p>SHA-256</p>
-      <code>{record.sha256}</code>
-      {!record.disposed_at && record.region !== ctx.policy.profile.region && (
+      <code dir="ltr">{record.sha256}</code>
+      {record.key_status === "current" && <p>Uses the current key.</p>}
+      {record.key_status === "previous" && (
+        <p>
+          {ctx.owner ? "Uses an earlier key." : "Uses an earlier key. Only the legal owner can change it."}
+        </p>
+      )}
+      {record.key_status === "unavailable" && (
+        <p className="desk-warning">
+          The key for this file is unavailable. Ask the deployment owner to restore it.
+        </p>
+      )}
+      {record.key_status === "other_region" && (
         <p className="desk-warning">This file belongs to a different region. Review the deployment record.</p>
+      )}
+      {record.held && !record.disposed_at && <p>A legal hold prevents changing this file’s encryption.</p>}
+      {record.expired && !record.disposed_at && <p>Access expired. Check disposal to review its status.</p>}
+      {allowDownload && ctx.owner && record.rotation_target && (
+        <details className="desk-fold">
+          <summary>Move to the current key</summary>
+          <form className="desk-form" onSubmit={renew}>
+            <p>
+              ScaleCAD verifies the original and the new copy before replacing the stored ciphertext. The
+              region and retention date stay the same.
+            </p>
+            <label className="desk-check">
+              <input type="checkbox" required />I reviewed the digest for this file.
+            </label>
+            <Save label="Re-encrypt file" busy={op.busy} />
+          </form>
+        </details>
       )}
       <div className="desk-actions">
         {allowDownload && !record.disposed_at && (
@@ -305,7 +396,7 @@ export function Pager({ offset, more, page }: { offset: number; more: boolean; p
 export function EncryptedFiles(ctx: Context) {
   const [offset, page] = useState(0);
   const [upload, choose] = useState<{ file: File; id: string } | null>(null);
-  const files = useRead<Page<Receipt>>(ctx.path("/objects?offset=" + offset));
+  const files = useRead<FilePage>(ctx.path("/objects?offset=" + offset));
   const op = useOperation();
   const blocked =
     ctx.policy.blockers.length > 0
@@ -370,13 +461,19 @@ export function EncryptedFiles(ctx: Context) {
         <h2>Storage receipts</h2>
         <Problem error={files.error} retry={files.retry} />
         {files.loading && <Waiting />}
+        {files.data?.key_counts && <KeyCounts counts={files.data.key_counts} />}
         {files.data && !files.data.items.length && <p>No receipts on this page.</p>}
         {files.data?.items.map((row) => (
           <FileReceipt
             ctx={ctx}
             key={row.id}
             record={row}
-            allowDownload={!blocked && row.region === ctx.policy.profile.region}
+            allowDownload={
+              !blocked &&
+              !row.expired &&
+              row.region === ctx.policy.profile.region &&
+              (row.key_status === "current" || row.key_status === "previous")
+            }
           />
         ))}
         <Pager offset={offset} more={!!files.data?.has_more} page={page} />

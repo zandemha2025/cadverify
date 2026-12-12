@@ -377,5 +377,17 @@
       "The denial lookup resolves one exact event and its delivery"
     ],
     "artifact": "receipt.png"
+  },
+  "location": {
+    "minimum": 20,
+    "required": [
+      "A missing key has no download or renewal",
+      "Earlier and unavailable keys are counted separately",
+      "A new hold stops an open confirmation",
+      "Held file remains readable",
+      "Current key protects the same stored file",
+      "Renewed download matches the original bytes"
+    ],
+    "artifact": "renewed-320.png"
   }
 }

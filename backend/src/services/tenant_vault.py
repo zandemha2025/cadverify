@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 from datetime import datetime, timedelta
@@ -14,14 +15,17 @@ from datetime import datetime, timedelta
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import HTTPException, Request
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from src.auth.dashboard_session import COOKIE_NAME
 from src.auth.rbac import OrgAuthContext
 from src.db.engine import get_session_factory
-from src.db.tenant_controls import ControlledObject, TenantPolicy
+from src.db.tenant_controls import ControlledObject, DataHold, TenantPolicy
 from src.services.tenant_controls import (
     admin,
+    audit_reference,
     blockers,
     confirm_admin_session,
     control_event,
@@ -33,18 +37,25 @@ from src.services.usage_access import lock_key, now
 MAX_BYTES = 4 * 1024 * 1024
 
 
-def _key(org: str, region: str, version: str | None = None) -> tuple[str, AESGCM]:
+def _material(org: str, region: str, version: str | None = None) -> tuple[str, bytes]:
     try:
         config = json.loads(os.environ["TENANT_KEYRING_JSON"])[org]
         if config["region"] != region or region != os.getenv("DEPLOYMENT_DATA_REGION"):
             raise ValueError
-        selected = version or config["current"]
+        selected = config["current"] if version is None else version
+        if not isinstance(selected, str) or not selected.strip():
+            raise ValueError
         key = base64.b64decode(config["keys"][selected], validate=True)
         if len(key) != 32:
             raise ValueError
-        return selected, AESGCM(key)
+        return selected, key
     except (ValueError, TypeError, KeyError):
         raise HTTPException(503, "Tenant encryption key unavailable") from None
+
+
+def _key(org: str, region: str, version: str | None = None) -> tuple[str, AESGCM]:
+    selected, material = _material(org, region, version)
+    return selected, AESGCM(material)
 
 
 def configured(org: str, region: str | None) -> bool:
@@ -128,9 +139,7 @@ async def upload(session: AsyncSession, ctx: OrgAuthContext, command_id: str, ve
     return receipt(obj)
 
 
-async def download(session: AsyncSession, org: str, actor: int, object_id: str) -> tuple[bytes, str]:
-    policy = await _tenant(session, org)
-    obj = await _object(session, org, object_id)
+def _readable(policy: TenantPolicy, obj: ControlledObject) -> None:
     if obj.disposed_at or obj.ciphertext is None:
         raise HTTPException(410, "Controlled object disposed")
     _require_restricted(policy)
@@ -138,15 +147,63 @@ async def download(session: AsyncSession, org: str, actor: int, object_id: str) 
         raise HTTPException(409, "Confirm the approved region and data boundary")
     if _expired(policy, obj, now()):
         raise HTTPException(410, "Controlled object expired")
-    _, key = _key(org, obj.region, obj.key_version)
+
+
+def _verified_bytes(obj: ControlledObject, key: AESGCM) -> bytes:
+    if obj.ciphertext is None:
+        raise HTTPException(410, "Controlled object disposed")
     try:
         data = key.decrypt(obj.nonce, obj.ciphertext, _authenticated_fields(obj))
     except InvalidTag:
         raise HTTPException(409, "Object authentication failed") from None
     if hashlib.sha256(data).hexdigest() != obj.digest:
         raise HTTPException(409, "Object verification failed")
+    return data
+
+
+async def download(session: AsyncSession, org: str, actor: int, object_id: str) -> tuple[bytes, str]:
+    policy = await _tenant(session, org)
+    obj = await _object(session, org, object_id)
+    _readable(policy, obj)
+    _, key = _key(org, obj.region, obj.key_version)
+    data = _verified_bytes(obj, key)
     await control_event(session, policy, actor, "vault.download_authorized", obj.id, revision=obj.policy_version)
     return data, obj.digest
+
+
+def _target(policy: TenantPolicy, obj: ControlledObject, current: tuple[str, bytes]) -> str:
+    """Bind a confirmation to one file and destination, including a replaced key under the same label."""
+    label, material = current
+    return audit_reference(policy, json.dumps([
+        "vault-encryption", policy.version, obj.id, obj.digest, obj.region, label, hashlib.sha256(material).hexdigest(),
+    ]))
+
+
+async def reencrypt(session: AsyncSession, ctx: OrgAuthContext, cookie: str, object_id: str,
+                    version: int, target: str) -> dict:
+    org = await admin(session, ctx)
+    policy = await _tenant(session, org, version=version)
+    await confirm_admin_session(session, ctx, cookie)
+    if ctx.user_id != policy.profile["legal_owner_id"]:
+        raise HTTPException(403, "Named legal owner required")
+    obj = await _object(session, org, object_id)
+    _readable(policy, obj)
+    if await held(session, org, [obj.digest]):
+        raise HTTPException(409, "A legal hold prevents changing this file's encryption.")
+    current = _material(org, obj.region)
+    if not hmac.compare_digest(_target(policy, obj, current), target):
+        raise HTTPException(409, "The file or key changed. Reload the storage receipt.")
+    _, previous = _key(org, obj.region, obj.key_version)
+    data = _verified_bytes(obj, previous)
+    if obj.key_version != current[0]:
+        key = AESGCM(current[1])
+        obj.key_version = current[0]
+        obj.nonce = os.urandom(12)
+        obj.ciphertext = key.encrypt(obj.nonce, data, _authenticated_fields(obj))
+        if _verified_bytes(obj, key) != data:
+            raise HTTPException(409, "Object verification failed")
+        await control_event(session, policy, ctx.user_id, "vault.reencrypted", obj.id, revision=obj.policy_version)
+    return receipt(obj)
 
 
 def _expired(policy: TenantPolicy, obj: ControlledObject, at: datetime) -> bool:
@@ -175,12 +232,51 @@ async def disposal(session: AsyncSession, org: str, actor: int, object_id: str,
             "backup_disposal": "unverified"}
 
 
-async def receipts(session: AsyncSession, org: str, offset: int) -> dict:
-    from sqlalchemy import select
-    from sqlalchemy.orm import load_only
+async def receipts(session: AsyncSession, org: str, offset: int, actor: int) -> dict:
+    """List key dependencies across all retained files without loading ciphertext."""
+    policy = await policy_for(session, org)
+    region = policy.profile.get("region") if policy else None
+    try:
+        current = _material(org, region) if region else None
+    except HTTPException:
+        current = None
 
+    def status(location: str, label: str) -> str:
+        if location != region or location != os.getenv("DEPLOYMENT_DATA_REGION"):
+            return "other_region"
+        if current and label == current[0]:
+            return "current"
+        try:
+            _material(org, location, label)
+        except HTTPException:
+            return "unavailable"
+        return "previous"
+
+    counts = {"current": 0, "previous": 0, "unavailable": 0, "other_region": 0}
     obj = ControlledObject
-    rows = list(await session.scalars(select(obj).where(obj.org_id == org).options(
-        load_only(obj.id, obj.digest, obj.data_class, obj.created_at, obj.policy_version, obj.region, obj.disposed_at)
+    groups = await session.execute(select(obj.region, obj.key_version, func.count()).where(
+        obj.org_id == org, obj.disposed_at.is_(None)).group_by(obj.region, obj.key_version))
+    for location, label, total in groups:
+        counts[status(location, label)] += total
+
+    protected = select(DataHold.id).where(
+        DataHold.org_id == org, DataHold.released_at.is_(None),
+        or_(DataHold.resource.is_(None), DataHold.resource == obj.digest),
+    ).exists()
+    rows = list(await session.execute(select(obj, protected).where(obj.org_id == org).options(
+        load_only(obj.id, obj.digest, obj.data_class, obj.created_at, obj.policy_version,
+                  obj.region, obj.key_version, obj.disposed_at)
     ).order_by(obj.created_at.desc(), obj.id.desc()).offset(offset).limit(26)))
-    return {"items": [receipt(row) for row in rows[:25]], "has_more": len(rows) > 25}
+    items = []
+    ready = (policy and policy.profile["mode"] == "restricted" and actor == policy.profile["legal_owner_id"]
+             and not blockers(policy.profile, policy.retention))
+    at = now()
+    for row, on_hold in rows[:25]:
+        state = "disposed" if row.disposed_at else status(row.region, row.key_version)
+        expired = bool(policy and _expired(policy, row, at))
+        target = None
+        if policy and ready and current and state == "previous" and not on_hold and not expired:
+            target = _target(policy, row, current)
+        items.append({**receipt(row), "key_status": state, "held": on_hold, "expired": expired,
+                      "rotation_target": target})
+    return {"items": items, "has_more": len(rows) > 25, "key_counts": counts}

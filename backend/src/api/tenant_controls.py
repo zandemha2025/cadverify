@@ -45,6 +45,11 @@ class Command(_Input):
     expected_version: Annotated[int, Field(strict=True, ge=0)]
 
 
+class Encryption(_Input):
+    expected_version: Positive
+    target: Digest
+
+
 class Evidence(_Input):
     kind: Key
     processor: Name
@@ -155,7 +160,7 @@ async def list_objects(
     ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
-    return await vault.receipts(session, await controls.admin(session, ctx), offset)
+    return await vault.receipts(session, await controls.admin(session, ctx), offset, ctx.user_id)
 
 
 @router.put("/profile", dependencies=_WRITE)
@@ -250,6 +255,17 @@ async def protected_download(
     payload, digest = await vault.download(session, await controls.admin(session, ctx), ctx.user_id, object_id)
     return Response(content=payload, media_type="application/octet-stream",
                     headers={"Cache-Control": "private, no-store", "X-Content-SHA256": digest})
+
+
+@router.put("/objects/{object_id}/encryption", dependencies=_WRITE)
+@limiter.limit("60/hour")
+async def renew_encryption(
+    request: Request, response: Response, object_id: Key, body: Encryption,
+    ctx: Annotated[OrgAuthContext, Depends(_ADMIN)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+):
+    return await vault.reencrypt(session, ctx, request.cookies.get(COOKIE_NAME, ""), object_id,
+                                 body.expected_version, body.target)
 
 
 @router.get("/objects/{object_id}/disposal")
