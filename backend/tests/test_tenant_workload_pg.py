@@ -85,7 +85,9 @@ asyncio.run(work())
             with pytest.raises(HTTPException) as exc:
                 await cb.size_to_mesh(100000, 10000000, "synthetic.stl")
             assert exc.value.status_code == 413
+        assert not await used()
         assert await external() == "accepted"
+        assert not await used()
 
 
 async def test_duplicate_kept_task_and_exhausted_requeues_are_uncharged(world, monkeypatch):
@@ -115,6 +117,7 @@ async def test_duplicate_kept_task_and_exhausted_requeues_are_uncharged(world, m
                         assert result == {"ok": False, "code": "CHECK_BUSY"}
             finally:
                 permit.release()
+                await permit.drain()
         status = (await buyer.get("/api/v1/checks/" + too_many)).json()
         assert status["status"] == "failed" and not status["error"]["charged"]
     assert reads["n"] == 1 and await _count("SELECT count(*) FROM trial_checks WHERE user_id=:u", u=uid) == 0

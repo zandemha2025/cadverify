@@ -950,6 +950,7 @@ async def _reserve(need: int, *, wait: Optional[float], label: str) -> Hold:
     except BaseException:
         if permit:
             permit.release()
+            await permit.drain()
         raise
 
 
@@ -985,6 +986,8 @@ async def hold(need_bytes: int, *, wait=DEFAULT, label: str = "cad", provisional
         except ValueError:  # finalized in another context
             _CURRENT.set(None)
         res.leave()
+        if res.released and res.permit:
+            await res.permit.drain()
 
 
 def hold_for_data(data: bytes, filename: str, *, wait=DEFAULT, label: str = "cad", provisional: bool = False):
@@ -1077,6 +1080,8 @@ async def deferred_hold(*, wait=DEFAULT, label: str = "cad") -> AsyncIterator[De
                 _CURRENT.set(None)
         if room.reservation is not None:
             room.reservation.leave()
+            if room.reservation.released and room.reservation.permit:
+                await room.reservation.permit.drain()
 
 
 class _Thread:
@@ -1154,7 +1159,7 @@ async def run_within_budget(
     res = current()
     if res is None or not res.join():
         res = await _reserve(default_need() if need_bytes is None else need_bytes,
-                                     wait=_resolve_wait(wait), label=label)
+                             wait=_resolve_wait(wait), label=label)
     call = _Thread(res, label)
     ctx = contextvars.copy_context()
     try:
@@ -1177,3 +1182,6 @@ async def run_within_budget(
                       timeout_s=None if timeout is None else round(timeout, 1),
                       held_mb=round(res.reservation.need_bytes / MB))
         raise
+    finally:
+        if res.released and res.permit:
+            await res.permit.drain()

@@ -82,9 +82,9 @@ class Permit:
         self.key, self.uid = key, uid
         self.loop = asyncio.get_running_loop()
         self.stopped = asyncio.Event()
-        task = self.loop.create_task(self._maintain())
-        _TASKS.add(task)
-        task.add_done_callback(_TASKS.discard)
+        self.task = self.loop.create_task(self._maintain())
+        _TASKS.add(self.task)
+        self.task.add_done_callback(_TASKS.discard)
 
     async def resize(self, need: int) -> None:
         await _change(self.key, self.uid, need, resize=True)
@@ -95,6 +95,12 @@ class Permit:
             self.loop.call_soon_threadsafe(self.stopped.set)
         except RuntimeError:
             pass  # A stopped loop cannot renew its permit.
+
+    async def drain(self) -> None:
+        # Await durable release on normal completion. Abandoned executor threads
+        # still own the permit and signal the maintenance task when they stop.
+        if self.loop is asyncio.get_running_loop():
+            await asyncio.shield(self.task)
 
     async def _maintain(self) -> None:
         try:
