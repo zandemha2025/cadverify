@@ -1,0 +1,53 @@
+{
+  "archive_sha256": "8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911",
+  "step_members": 33,
+  "files": [
+    {
+      "member": "AP203 geometry only/nist_ftc_06_asme1_rd.stp",
+      "sha256": "5e30f0903f9470c14a98e70395ca005fe90bcd3fb704c381a80a69958838f169",
+      "reference": {
+        "xyz_mm": [
+          304.79999999999995,
+          97.79000010000003,
+          247.65000019999997
+        ],
+        "solids": 1,
+        "status": "ok"
+      },
+      "production": {
+        "xyz_mm": [
+          304.79999999999995,
+          97.78999999999999,
+          247.64999999999998
+        ],
+        "triangles": 200330,
+        "watertight": true,
+        "status": "ok"
+      },
+      "mesh_vs_solid_mm": 1.9999998812636477e-07
+    },
+    {
+      "member": "nist_ftc_06_asme1_ap242-e2.stp",
+      "sha256": "b87afb7f25adc0d44d12e182209d50f0b085b533c0742fb8ffd58f4c87403447",
+      "reference": {
+        "xyz_mm": [
+          304.80000000122,
+          97.7900001003913,
+          247.650000100991
+        ],
+        "solids": 1,
+        "status": "ok"
+      },
+      "production": {
+        "status": "error",
+        "type": "ParseBusy",
+        "message": "ScaleCAD is busy; this part didn't get started. Try again."
+      }
+    }
+  ],
+  "reference_max_delta_mm": 9.900895747705363e-08,
+  "outcome": "hold",
+  "issues": [
+    "production comparison unavailable"
+  ]
+}
