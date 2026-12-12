@@ -50,10 +50,16 @@ async def example(
     response: Response,
     name: str,
     ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    calculate: bool = False,
 ):
     if name not in examples.EXAMPLES:
         raise HTTPException(404, "Unknown planning example")
-    return examples.preview_body(name)
+    body = examples.preview_body(name)
+    if calculate:
+        run = await service.preview(session, ctx, Preview.model_validate(body))
+        return {"title": examples.EXAMPLES[name], **run}
+    return body
 
 
 @router.post("/preview")

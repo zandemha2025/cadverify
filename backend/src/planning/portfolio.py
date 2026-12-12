@@ -5,7 +5,8 @@ from decimal import Decimal
 from graphlib import CycleError, TopologicalSorter
 
 from .common import allocate, unique
-from .schedule import schedule
+from .finance import finance, spend_currency
+from .schedule import simulate
 
 
 def _capital(cash, schedule_result, require_booking):
@@ -34,7 +35,11 @@ def _capital(cash, schedule_result, require_booking):
     initial = [cash.get("capital_cents"), *cash.get("initial_extras", {}).values()]
     annual = [orders.get(key) for key in ownership]
     unknown = [key for key in ownership if orders.get(key) is None]
-    net = None if None in annual + costs or conflicts or schedule_result["conflicts"] else sum(annual) - sum(costs)
+    net = (
+        None
+        if None in annual + costs or conflicts or schedule_result["conflicts"]
+        else sum(annual) - sum(costs)
+    )
     investment = None if None in initial else sum(initial)
     payback = investment / net if investment is not None and net is not None and net > 0 else None
     if payback is not None and payback.is_integer():
@@ -125,9 +130,19 @@ def _sourcing(case):
                 allocated[row["id"]] = take
                 left -= take
         uncovered[op] = left
+    money = any("currency" in r for r in rows) or case.get("finance_currency")
+    suppress = money and (disputes or not spend_currency(rows, case.get("finance_currency")))
     exposure = {
         field: {
-            m: _concentration(eligible if m == "capacity" else rows, field, m)
+            m: {
+                "denominator": None,
+                "unknown_rows": len(rows),
+                "shares": {},
+                "top": None,
+                "hhi": None,
+            }
+            if m == "spend" and suppress
+            else _concentration(eligible if m == "capacity" else rows, field, m)
             for m in ("capacity", "spend", "demand")
         }
         for field in ("parent", "site", "region", "operation", "subcontractor")
@@ -217,6 +232,11 @@ def _ledger(data):
         "period": data.get("period"),
         "allocated_cents": {},
     }
+    if any(c.get("currency", data.get("currency")) != data.get("currency") for c in charges.values()):
+        return {
+            **out,
+            "ledger_hold": "Convert each charge to the ledger currency first.",
+        }
     baseline = data.get("baseline_day")
     action = data.get("action_day")
     if ("baseline_day" in data or "action_day" in data) and (
@@ -258,13 +278,20 @@ def _ledger(data):
 
 
 def portfolio(case, *, require_booking=True):
-    plan = schedule(case)
+    plan = simulate(case)
     risk = _sourcing(case)
+    capital = _capital(case.get("cash") or {}, plan, require_booking)
+    facts = (
+        finance(case, plan, capital)
+        if case.get("finance_currency") or any("currency" in row for row in case.get("suppliers", []))
+        else None
+    )
     family = _family(case.get("parts", []), case.get("occurrences", []), case.get("family_cost", {}))
     exception = case.get("exception")
     return {
         **plan,
-        **_capital(case.get("cash") or {}, plan, require_booking),
+        **capital,
+        **({"finance": facts} if facts else {}),
         **risk,
         **family,
         **_ledger(case.get("ledger") or {}),

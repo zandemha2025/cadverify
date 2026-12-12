@@ -91,6 +91,18 @@ async def _basis(session, ctx, usage_id, expected_version=None, *, action="read"
     return {"usage": usage, "receipts": receipts, "sources": sources}
 
 
+def _evidence(basis: dict) -> dict:
+    return {key: basis.get(key, []) for key in ("sources", "receipts")}
+
+
+def _check_preview(expected, sector, inputs, basis):
+    if expected and expected != _fingerprint(sector, inputs, basis):
+        raise HTTPException(
+            409,
+            "The schedule, inputs or linked evidence changed. Run the scenario again.",
+        )
+
+
 async def _calculate(sector, inputs, basis):
     if sector not in inputs:
         raise HTTPException(422, "Inputs do not match the sector")
@@ -109,6 +121,7 @@ async def _calculate(sector, inputs, basis):
         "usage_version": basis.get("usage", {}).get("version"),
         "input_sha256": _fingerprint(sector, inputs, basis),
         "result_sha256": digest(report),
+        "evidence": _evidence(basis),
     }
 
 
@@ -217,6 +230,7 @@ async def _detail(session, ctx, head, rev, basis):
         "reviews": reviews,
         "pending_reviews": sorted(pending) if head.usage_id else [],
         "reference": rev.basis.get("usage"),
+        "evidence": _evidence({} if item["stale"] else rev.basis),
     }
 
 
@@ -280,7 +294,9 @@ async def scenarios(session, ctx, offset, limit, *, exceptions=False):
             opened, last, count = events[(item["id"], record["id"])]
             item["opened_at"] = opened
             item["observed_revisions"] = count
-            item["resolution_seconds"] = None if record["state"] == "open" else (last - opened).total_seconds()
+            item["resolution_seconds"] = (
+                None if record["state"] == "open" else (last - opened).total_seconds()
+            )
     return items
 
 
@@ -345,7 +361,14 @@ async def create(session, ctx, body: Create):
     await _member(session, ctx, write=True)
     inputs = body.inputs.model_dump(exclude_unset=True)
     basis = await _basis(session, ctx, body.usage_id, body.usage_version, action="write", lock=True)
-    key = digest([ctx.user_id, ctx.api_key_id, body.command_id or body.model_dump(exclude_unset=True)])
+    _check_preview(body.preview_sha256, body.sector, inputs, basis)
+    key = digest(
+        [
+            ctx.user_id,
+            ctx.api_key_id,
+            body.command_id or body.model_dump(exclude_unset=True),
+        ]
+    )
     await lock_key(session, "planning", ctx.org_id, key)
     head = await session.scalar(select(Scenario).filter_by(org_id=ctx.org_id, creation_key=key))
     if head:
@@ -381,6 +404,7 @@ async def revise(session, ctx, sid, body: Revision):
         raise HTTPException(422, "This scenario has no usage link")
     basis = await _basis(session, ctx, head.usage_id, expected, action="write", lock=True)
     inputs = body.inputs.model_dump(exclude_unset=True)
+    _check_preview(body.preview_sha256, head.sector, inputs, basis)
     title = body.title or last.title
     if head.version != body.expected_version:
         if not (

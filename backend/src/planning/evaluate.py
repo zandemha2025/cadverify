@@ -1,6 +1,7 @@
 """Map deterministic calculations to the buyer's decision and its evidence."""
 
 from .common import blocker, metric
+from .finance import stock_exposure
 from .portfolio import portfolio
 from .spares import spares
 from .tooling import tooling
@@ -170,7 +171,9 @@ def _portfolio_metrics(case, data):
             "HHI (0–1)",
             "Sum of squared parent spend shares",
             scope,
-            f"{data['exposure']['parent']['spend']['denominator']} spend units",
+            f"{data['exposure']['parent']['spend']['denominator']} spend units"
+            if data["exposure"]["parent"]["spend"]["denominator"] is not None
+            else "No shared currency",
             "Missing parent identity or spend.",
         ),
         metric(
@@ -226,6 +229,8 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
         summary = "Check tooling before the run." if issues else "A tooling option fits the modeled limits."
     else:
         result = spares(case, require_match=True, bound=bound)
+        if result["scope_eligible"] and plan.get("finance_currency"):
+            result["finance"] = stock_exposure(case, result)
         issues = list(result["blockers"])
         metrics = _spare_metrics(case, result) if result["scope_eligible"] else []
         summary = "Review supply and inventory." if result["scope_eligible"] else "Use outside this trial."
@@ -247,7 +252,23 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
             blocker("capacity", "Demand has no confirmed source.", "Buyer", "Review qualified capacity.")
         )
     if totals["bom_conflicts"]:
-        issues.append(blocker("bom", "Conflicting or cyclic occurrences.", "Design owner", "Reconcile the BOM."))
+        issues.append(
+            blocker(
+                "bom",
+                "Conflicting or cyclic occurrences.",
+                "Design owner",
+                "Reconcile the BOM.",
+            )
+        )
+    if totals.get("finance") and plan.get("suppliers") and not totals["finance"]["currency"]:
+        issues.append(
+            blocker(
+                "currency",
+                "Supplier spend currencies differ or are unknown.",
+                "Finance",
+                "Reconcile currencies before comparing spend.",
+            )
+        )
     if totals.get("ledger_hold"):
         issues.append(blocker("ledger", totals["ledger_hold"], "Finance", "Reconcile against the source ledger."))
     exception = plan.get("exception")

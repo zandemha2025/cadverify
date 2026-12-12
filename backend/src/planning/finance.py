@@ -1,0 +1,124 @@
+"""Trace each planning subtotal to comparable synthetic inputs. Never add the sector and portfolio."""
+
+from .common import unique
+
+
+def spend_currency(rows, expected):
+    currencies = {row.get("currency") for row in rows}
+    if expected:
+        currencies.add(expected)
+    return next(iter(currencies)) if len(currencies) == 1 else None
+
+
+def finance(case, schedule, capital):
+    suppliers, conflicts = unique(case.get("suppliers", []))
+    currency = spend_currency(suppliers.values(), case.get("finance_currency"))
+    spend = []
+    for key, row in suppliers.items():
+        reason = None
+        if key in conflicts:
+            reason = "Conflicting supplier rows."
+        elif not currency:
+            reason = "Convert all rows to the same currency first."
+        elif row.get("spend") is None:
+            reason = "Missing spend."
+        elif not row.get("reference"):
+            reason = "Missing spend reference."
+        spend.append(
+            {
+                "id": key,
+                "site": row["site"],
+                "reference": row.get("reference"),
+                "amount_cents": row.get("spend"),
+                "currency": row.get("currency"),
+                "reason": reason,
+            }
+        )
+
+    cash = case.get("cash") or {}
+    amounts = cash.get("annual_benefit_cents", {})
+    choices, _ = unique(cash.get("candidates", []))
+    ownership = {order: row["id"] for row in capital["allocations"] for order in row["orders"]}
+    placed = set(schedule["sequence"])
+    offers = []
+    for name, option in choices.items():
+        for key in sorted(set(option["orders"])):
+            job = option.get("requires", {}).get(key, key)
+            reason = None
+            if not option.get("qualified") or option.get("ready_day", 0) > cash.get("start_day", 0):
+                reason = "Qualification missing or late."
+            elif job not in placed:
+                reason = "Job was not scheduled."
+            elif ownership.get(key) != name:
+                reason = "Order or required job is already assigned to another route."
+            elif amounts.get(key) is None:
+                reason = "Missing annual estimate."
+            elif not case.get("finance_currency"):
+                reason = "Missing cash currency."
+            elif schedule["conflicts"] or capital["conflicting_candidates"]:
+                reason = "Resolve schedule or candidate conflicts."
+            offers.append(
+                {
+                    "id": key,
+                    "candidate": name,
+                    "job": job,
+                    "amount_cents": amounts.get(key),
+                    "reason": reason,
+                }
+            )
+    proposed = {row["id"] for row in offers}
+    for key in sorted(amounts.keys() - proposed):
+        offers.append(
+            {
+                "id": key,
+                "candidate": None,
+                "job": None,
+                "amount_cents": amounts[key],
+                "reason": "No route proposed for this order.",
+            }
+        )
+    return {
+        "currency": currency,
+        "cash_currency": case.get("finance_currency"),
+        "addressable_cents": (
+            sum(row["amount_cents"] for row in spend)
+            if spend and all(not row["reason"] for row in spend)
+            else None
+        ),
+        "opportunity_cents": (
+            sum(row["amount_cents"] for row in offers if not row["reason"])
+            if any(not row["reason"] for row in offers)
+            else None
+        ),
+        "suppliers": spend,
+        "orders": offers,
+        "order_count": len(proposed | amounts.keys()),
+    }
+
+
+def stock_exposure(case, inventory):
+    stock = case["stock"]
+    unit = stock.get("unit_value_cents")
+    peak = max((row["gap"] for row in inventory["timeline"]), default=0)
+    content = case.get("content") or {}
+    total = content.get("total_cents")
+    supported = 0
+    rows = []
+    for row in content.get("rows", []):
+        reason = None
+        if row.get("origin") != "local":
+            reason = "Imported." if row.get("origin") == "imported" else "Origin unknown."
+        elif not row.get("reference"):
+            reason = "Missing origin record."
+        else:
+            supported += row["amount"]
+        rows.append({**row, "reason": reason})
+    return {
+        "currency": case["cost"]["currency"],
+        "peak_gap": peak,
+        "inventory_exposure_cents": peak * unit if unit is not None else None,
+        "documented_local_cents": supported if total is not None else None,
+        "excluded_origin_cents": total - supported if total is not None else None,
+        "total_cents": total,
+        "origins": rows,
+    }

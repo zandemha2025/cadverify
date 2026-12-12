@@ -36,7 +36,26 @@ class Commitment(Input):
     end: Positive
 
 
+class Alternate(Input):
+    id: Name
+    original: Name
+    replacement: Name
+    site: Name
+    status: Literal["active", "suspended", "unknown"]
+    qualification: Name | None = None
+    valid_from: Count
+    valid_until: Count
+
+
+class ScheduleTrial(Input):
+    job_id: Name
+    ready: Count | None = None
+    route: Name | None = None
+    outage: Commitment | None = None
+
+
 class Job(Input):
+    alternates: list[Alternate] = Field(default_factory=list, max_length=4)
     id: Name
     resources: Resources
     minutes: Positive
@@ -102,6 +121,8 @@ class Cash(Input):
 
 
 class Supplier(Input):
+    currency: Currency | None = None
+    reference: Name | None = None
     id: Name
     site: Name
     operation: Name
@@ -142,6 +163,7 @@ class Occurrence(Input):
 
 
 class Charge(Input):
+    currency: Currency | None = None
     id: Name
     amount: Cents
     included: bool = False
@@ -183,6 +205,8 @@ class PlanningException(Input):
 
 
 class Portfolio(Calendar):
+    trial: ScheduleTrial | None = None
+    finance_currency: Currency | None = None
     jobs: list[Job] = Field(max_length=1000)
     skills: dict[Name, list[Name]] = Field(default_factory=dict)
     cash: Cash | None = None
@@ -293,6 +317,7 @@ class SpareCost(Input):
 
 
 class Origin(Input):
+    reference: Name | None = None
     amount: Cents
     origin: Literal["local", "imported", "unknown"] = "unknown"
     reseller: Name | None = None
@@ -717,11 +742,13 @@ class Preview(Input):
 
 
 class Create(Preview):
+    preview_sha256: Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")] | None = None
     title: Name
     command_id: Name | None = None
 
 
 class Revision(Input):
+    preview_sha256: Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")] | None = None
     expected_version: Positive
     inputs: ToolPlan | SparePlan
     title: Name | None = None

@@ -238,8 +238,13 @@ async def test_controlled_scope_is_revocable_and_cannot_upgrade_assumptions(plan
 async def test_accepted_scope_is_rechecked_without_promoting_sample_prices(evidence_plant):
     data = evidence_plant
     data["app"].include_router(router, prefix=BASE)
-    async with supplier.client(data, "buyer") as buyer, supplier.client(data, "purchasing") as reviewer:
-        staged = supplier.success(await buyer.post("/imports/preview", json={"rows": [supplier.receipt(data)]}))
+    async with (
+        supplier.client(data, "buyer") as buyer,
+        supplier.client(data, "purchasing") as reviewer,
+    ):
+        staged = supplier.success(
+            await buyer.post("/imports/preview", json={"rows": [supplier.receipt(data)]})
+        )
         supplier.success(await buyer.post(f"/imports/{staged['id']}/commit"))
         (row,) = supplier.success(await buyer.get("/register"))["records"]
         url = f"/register/{row['id']}/review"
@@ -250,7 +255,19 @@ async def test_accepted_scope_is_rechecked_without_promoting_sample_prices(evide
         assert metric["value"] == "1" and saved["report"]["sector"]["simulated_delta_cents"] is None
         supplier.success(await reviewer.post(url, json={"decision": "withdrawn", "reason": "Test change"}))
         path = SCENARIOS + "/" + saved["id"]
-        assert (await buyer.get(path)).json()["stale"]
+        (item,) = saved["evidence"]["receipts"]
+        assert item["id"] == row["id"] and "price" not in item
+        current = (await buyer.get(path)).json()
+        assert current["stale"] and current["evidence"]["receipts"] == []
+        changed = await buyer.post(
+            path + "/revisions",
+            json={
+                "inputs": saved["inputs"],
+                "expected_version": 1,
+                "preview_sha256": saved["input_sha256"],
+            },
+        )
+        assert changed.status_code == 409
         assert (await buyer.get(path + "/packet")).status_code == 409
         replay = (await buyer.post(path + "/replay")).json()
         assert replay["matches"] and replay["stale"]
@@ -281,6 +298,9 @@ async def test_every_example_previews_through_the_signed_in_boundary(planning):
         assert body["sector"] == record["sector"]
         result = await post(owner, BASE + "/preview", body, 200)
         assert result["synthetic"] and "release" in result["report"]["denied_actions"]
+        calculated = (await owner.get(endpoint + "/" + name + "?calculate=true")).json()
+        assert calculated["result_sha256"] == result["result_sha256"]
+        assert calculated["inputs"] == body["inputs"] and calculated["title"] == record["title"]
         previews[name] = result["report"]
     assert before == await count(Scenario)
     assert len(previews["tooling-family-100"]["sector"]["affected_uses"]) == 100
@@ -291,3 +311,28 @@ async def test_every_example_previews_through_the_signed_in_boundary(planning):
     assert previews["spares-outage"]["sector"]["supplier_lead_days"] is None
     assert previews["portfolio-100"]["portfolio"]["booked_count"] == 100
     assert previews["portfolio-exception"]["portfolio"]["overdue_exception"]
+
+
+async def test_changed_reservation_invalidates_preview_and_stale_save(planning):
+    owner = planning["owner"]
+    base = new()
+    initial = await post(owner, SCENARIOS, base)
+    endpoint = SCENARIOS + "/" + initial["id"] + "/revisions"
+    plan = base["inputs"]["portfolio"]
+    plan["commitments"][0]["end"] = 360
+    changed = {"inputs": base["inputs"], "expected_version": 1}
+    first = await owner.post(endpoint, json={**changed, "preview_sha256": initial["input_sha256"]})
+    assert first.status_code == 409
+    current = await post(owner, BASE + "/preview", {"inputs": base["inputs"], "sector": "tooling"}, 200)
+    accepted = await post(owner, endpoint, {**changed, "preview_sha256": current["input_sha256"]})
+    assert accepted["version"] == 2 and accepted["report"]["portfolio"]["booked_count"] == 0
+    stale = await owner.post(
+        endpoint,
+        json={
+            "expected_version": 1,
+            "inputs": initial["inputs"],
+            "preview_sha256": initial["input_sha256"],
+        },
+    )
+    assert stale.status_code == 409
+    assert (await owner.get(SCENARIOS + "/" + initial["id"])).json()["version"] == 2

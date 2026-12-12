@@ -6,14 +6,33 @@ TITLES = {"spares": "Store-room label holder", "tooling": "Paired inspection fix
 
 
 def _portfolio() -> dict:
+    alternatives = [
+        {
+            "id": key,
+            "original": "workstation",
+            "replacement": "alternate station",
+            "site": "Y",
+            "status": "active",
+            "qualification": "DEMO-MILL-2",
+            "valid_from": 0,
+            "valid_until": end,
+        }
+        for key, end in (("alternate", 1920), ("expired", 60))
+    ]
     return {
+        "finance_currency": "USD",
         "zone": "UTC",
-        "calendars": {name: [[0, 480], [1440, 1920]] for name in ("workstation", "operator", "tool")},
+        "calendars": {
+            name: [[0, 480], [1440, 1920]]
+            for name in ("workstation", "operator", "tool", "alternate station")
+        },
         "commitments": [{"resource": "workstation", "start": 0, "end": 90}],
         "jobs": [
             {
                 "id": key,
                 "minutes": 180,
+                "alternates": alternatives,
+                "material_ready": 0,
                 "priority": priority,
                 "ready": 0,
                 "due": 480,
@@ -23,7 +42,8 @@ def _portfolio() -> dict:
         ],
         "cash": {
             "candidates": [
-                {"id": name, "orders": ["order-1", "order-2"]} for name in ("overtime", "second station")
+                {"id": name, "orders": ["order-1", "order-2"], "qualified": True}
+                for name in ("overtime", "second station")
             ],
             "annual_benefit_cents": {"order-1": 18000, "order-2": 12000},
             "annual_costs_cents": 10000,
@@ -37,6 +57,8 @@ def _portfolio() -> dict:
                 "region": "North",
                 "operation": "mill",
                 "spend": spend,
+                "currency": "USD",
+                "reference": "DEMO-" + vendor,
                 "capacity": capacity,
                 "demand": 5,
                 "recovery_days": 3,
@@ -56,6 +78,9 @@ def _portfolio() -> dict:
             "credit_cents": 1000,
             "currency": "USD",
             "period": "2026-Q4",
+            "baseline_ref": "DEMO-BASE-1",
+            "baseline_day": 1,
+            "action_day": 6,
         },
     }
 
@@ -112,7 +137,7 @@ def _spares() -> dict:
         "content": {
             "total_cents": 10000,
             "rows": [
-                {"amount": 3000, "origin": "local"},
+                {"amount": 3000, "origin": "local", "reference": "DEMO-ORIGIN-A"},
                 {"amount": 3500, "origin": "imported"},
                 {"amount": 3500, "reseller": "local"},
             ],

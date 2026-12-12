@@ -187,3 +187,82 @@ def schedule(case):
         "zone": case.get("zone", "UTC"),
         "first_conflict": next(iter(failed.values()), None),
     }
+
+
+def _alternate(job, route):
+    original, replacement = route["original"], route["replacement"]
+    if original not in job["resources"] or replacement in job["resources"]:
+        raise ValueError("Choose a distinct alternate for a resource in this job.")
+    if route["status"] != "active" or not route.get("qualification") or not job.get("qualified", True):
+        return {**job, "qualified": False}
+    if route["valid_until"] <= max(job["ready"], route["valid_from"]):
+        return {**job, "qualified": False}
+    skills = job.get("skills", {})
+    return {
+        **job,
+        "resources": [replacement if name == original else name for name in job["resources"]],
+        "station": replacement if job.get("station") == original else job.get("station"),
+        "skills": {replacement if name == original else name: skill for name, skill in skills.items()},
+        "qualified_at": max(job.get("qualified_at", 0), route["valid_from"]),
+        "due": min(job["due"], route["valid_until"]),
+    }
+
+
+def simulate(case):
+    trial = case.get("trial")
+    if not trial:
+        return schedule(case)
+    jobs, disputes = unique(case["jobs"])
+    key = trial["job_id"]
+    if key not in jobs or key in disputes:
+        raise ValueError("Select one unambiguous job to move.")
+    job = dict(jobs[key])
+    if trial.get("ready") is not None:
+        job["ready"] = trial["ready"]
+    changes = list(case.get("commitments", []))
+    outage = trial.get("outage")
+    if outage:
+        if outage["resource"] not in case["calendars"]:
+            raise ValueError("Select an outage resource from this calendar.")
+        changes.append(outage)
+    alternates = job.get("alternates", [])
+    selected = trial.get("route")
+    route_ids = {r["id"] for r in alternates}
+    if len(route_ids) != len(alternates) or (selected and selected not in route_ids):
+        raise ValueError("Select one alternate from this job.")
+    original = schedule(case)
+    choices = [(None, job), *((row["id"], _alternate(job, row)) for row in alternates)]
+    comparisons = []
+    result = None
+    before = {item["id"]: item["available"] for item in original["assignments"]}
+    for route, proposed in choices:
+        options = [proposed if row["id"] == key else row for row in case["jobs"]]
+        run = schedule({**case, "jobs": options, "commitments": changes})
+        after = {item["id"]: item["available"] for item in run["assignments"]}
+        conflicts = [row["reason"] for row in run["unbooked"] if row["id"] == key]
+        changed = [
+            {"id": name, "was": before.get(name), "now": after.get(name)}
+            for name in sorted(before.keys() | after.keys())
+            if before.get(name) != after.get(name)
+        ]
+        comparisons.append(
+            {
+                "id": route,
+                "count": run["booked_count"],
+                "available": after.get(key),
+                "reason": conflicts[0] if conflicts else None,
+                "displaced": [entry["id"] for entry in changed if entry["now"] is None],
+                "conflicts": run["conflicts"],
+            }
+        )
+        if route == selected:
+            run["comparison"] = {
+                "job_id": key,
+                "selected": selected,
+                "changed": changed,
+                "routes": comparisons,
+            }
+            result = run
+    if result is None:
+        raise ValueError("The selected alternate cannot be compared.")
+    return result
