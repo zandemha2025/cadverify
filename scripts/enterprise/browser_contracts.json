@@ -321,5 +321,15 @@
       "A stale ordinary preview cannot mix with a committed exercise",
       "Exactly one active source survives the two publication attempts"
     ]
+  },
+  "plant": {
+    "minimum": 59,
+    "required": [
+      "Stale reservation cannot overwrite the saved crew calendar",
+      "The proposed slot actually fits and moves the job to minute 81",
+      "Both holders of a duplicate reference are excluded",
+      "The packet ties corrections to the immutable posting versions"
+    ],
+    "artifact": "trace.png"
   }
 }
