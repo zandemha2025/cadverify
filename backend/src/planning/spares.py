@@ -69,7 +69,7 @@ def _inventory(case):
     for key, movement in sorted(movements.items(), key=sequence):
         if key in conflicts:
             continue
-        if stock.get("location") and movement.get("location") != stock["location"]:
+        if movement.get("location") != stock.get("location"):
             locations.add(key)
             continue
         kind = movement.get("kind")

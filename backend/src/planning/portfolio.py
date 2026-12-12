@@ -194,33 +194,41 @@ def _sourcing(case):
     uncovered = {}
     allocated = {}
     held = set()
+    occupied_sites = set()
+    site_totals = set()
     dates = []
     eligible = []
     idle = []
+
+    def claim(row):
+        resources = _dependencies(row)
+        site = row["site"]
+        # An unnamed machine may represent the entire facility, including identified machines.
+        if resources & held or site in site_totals or (not row.get("resource") and site in occupied_sites):
+            holds[row["id"]] = "shared capacity"
+            return False
+        occupied_sites.add(site)
+        if not row.get("resource"):
+            site_totals.add(site)
+        held.update(resources)
+        eligible.append(row)
+        return True
+
     for op in sorted(demand.keys() | capacities.keys()):
         left = demand[op]
         for row in sorted(capacities[op], key=lambda r: (r.get("recovery_days", 10**9), r["id"])):
             if not left:
                 idle.append(row)
                 continue
-            resources = _dependencies(row)
-            if resources & held:
-                holds[row["id"]] = "shared capacity"
+            if not claim(row):
                 continue
-            held.update(resources)
-            eligible.append(row)
             take = min(left, row["capacity"])
             dates.append(row.get("recovery_days"))
             allocated[row["id"]] = take
             left -= take
         uncovered[op] = left
     for row in idle:
-        resources = _dependencies(row)
-        if resources & held:
-            holds[row["id"]] = "shared capacity"
-        else:
-            held.update(resources)
-            eligible.append(row)
+        claim(row)
     money = any("currency" in r for r in rows) or case.get("finance_currency")
     suppress = money and (disputes or not spend_currency(rows, case.get("finance_currency")))
     exposure = {
@@ -265,6 +273,11 @@ def needs_recalculation(inputs, report):
     if "spares" not in inputs:
         return False
     inventory = report["sector"]
+    if inventory["reconciled"] and any(
+        movement.get("location") != inputs["spares"]["stock"].get("location")
+        for movement in inputs["spares"].get("movements", [])
+    ):
+        return True
     if not inventory["reconciled"] and any(
         value is not None
         for value in (

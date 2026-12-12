@@ -604,3 +604,37 @@ def test_impossible_hours_and_unreconciled_events_withhold_monetary_claims():
     result = report(data)["sector"]
     assert not result["reconciled"] and result["downtime_cents"] is None
     assert result["carrying_cents"] is None and result["finance"]["inventory_exposure_cents"] is None
+
+
+def test_an_unidentified_machine_cannot_duplicate_a_site_total():
+    data = independent_routes()
+    board = data["portfolio"]
+    a, b = board["suppliers"]
+    b.update(site="X", resource=None, subcontractor=None)
+    result = run(data)
+    assert result["allocation"] == {"One": 6} and result["uncovered"]["mill"] == 4
+    assert result["supplier_holds"]["Two"] == "shared capacity"
+    b["recovery_days"] = 0
+    result = run(data)
+    assert result["allocation"] == {"Two": 5} and result["uncovered"]["mill"] == 5
+    b["resource"] = "separate"
+    result = run(data)
+    assert result["uncovered"]["mill"] == 0 and result["exposure"]["site"]["capacity"]["denominator"] == 11
+    a["resource"] = None
+    assert run(data)["uncovered"]["mill"] == 5
+
+
+def test_unknown_stock_location_cannot_lend_foreign_receipts_to_a_shortage():
+    data = preview_body("spares-replay")["inputs"]
+    spare = data["spares"]
+    spare["stock"]["location"] = None
+    spare["movements"][1]["location"] = "B"
+    result = report(data)["sector"]
+    assert result["location_conflicts"] == ["issue", "receipt"]
+    assert not result["reconciled"] and not result["replenishment_scenarios"]
+    spare["stock"]["location"] = "A"
+    result = report(data)["sector"]
+    assert result["location_conflicts"] == ["receipt"] and result["end_balance"] == -1
+    assert result["finance"]["inventory_exposure_cents"] is None
+    spare["movements"][1]["location"] = "A"
+    assert report(data)["sector"]["reconciled"]
