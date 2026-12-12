@@ -40,13 +40,19 @@ node scripts/enterprise/operations-browser.mjs \
 
 ## Decide which copy to keep offline
 
-In the recovery section compare both copies with the same transaction marker. The [reconciliation](../../scripts/enterprise/incident_review.py) compares tenant and record identifiers plus selected business fields in nine tables. It counts new activity separately. A new transfer cannot offset a lost review. The older copy deliberately lacks the accepted quote and its review even after restrictions replay. Keep it offline.
+Open **Inspect recovery evidence** and match the saved transaction marker. The [reconciliation](../../scripts/enterprise/incident_review.py) compares tenant and record IDs and selected fields across 13 tables. It separates new exercise activity from missing or changed records. A new transfer cannot offset a lost review.
+
+1. **Keep the older copy offline.** Its accepted quote and review are missing. Replaying restrictions removes stale access and reinstates holds. It cannot recreate the missing approvals. If a hold or disposal conflicts, replay rolls back its own changes. Reconcile the original register before considering another attempt.
+2. **Verify the complete copy before use.** The [read-only check](../../backend/src/services/tenant_recovery.py) compares the saved restrictions and fingerprints of policy history, holds, encrypted files, disposal markers, audit events, deliveries and their receipts. A separate throwaway copy exercises seven single-field changes. Every change must stop verification. Never repair a discrepancy by editing the original checkpoint or resealing the bundle.
+3. **Resume the pending export.** The simulation retries the original command and compares the ordered events and digest against the checkpoint. The exercise leaves the delivery unacknowledged. In an authorized recovery, reconcile the receipt with the destination before acknowledging or retrying a delivery there. If any event or receipt differs, keep the copy isolated and preserve both records.
+
+The checkpoint uses the tenant's database-held audit key. It can detect local inconsistencies when the checkpoint is retained separately. It cannot establish independent custody or protect against someone replacing both the database and the checkpoint. Earlier exercises that lack these comparisons cannot pass the current check. Retain the old files and collect new evidence in a fresh directory.
 
 The marker age measures the local recovery point against a 24-hour loss budget. Time through service verification has an eight-hour exercise budget. Neither measure covers transactions after the checkpoint, a provider outage or regional recovery. Before admitting customer data verify the actual backup plan and run two approved staging recoveries with file storage, configuration and keys.
 
 ## Review the wrong-drawing incident
 
-Use the UTC timeline, recipient count and manifest digest in the report. The exercise records one recipient who received revision B, revokes that access and verifies a separate review and release of C. The original download may still exist offline. Keep the hold on the original evidence. A draft due within one exercise hour remains internal.
+Open **Read internal draft and UTC timeline**. The exercise uses two distinct CAD files. The synthetic part changes from 15 to 18 mm in thickness. Compare the recorded SHA-256 for each drawing with the file inside its own release package. One exercise recipient downloaded B. The team revoked B, held the original CAD and manifest, and reviewed C separately. After recovery, the test records one successful download of C. Attempts to open B still fail. A prior offline copy of B may exist. Keep the evidence on hold. The draft due within one exercise hour remains internal.
 
 Record each review in a restricted incident log.
 

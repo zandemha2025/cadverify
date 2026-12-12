@@ -22,8 +22,22 @@ FACTS = {
     "supplier_cost_evidence": "usage_id,usage_version,fingerprint,status",
     "supplier_evidence_reviews": "evidence_id,actor_id,decision,fingerprint",
     "jobs": "user_id,job_type,status",
+    "tenant_data_holds": "owner_id,resource,reason,created_at,released_at,released_by,release_reason",
+    "tenant_controlled_objects": (
+        "owner_id,data_class,policy_version,region,key_version,digest,nonce,"
+        "sha256(ciphertext) AS encrypted_digest,created_at,disposed_at"
+    ),
+    "tenant_control_events": "payload,digest,created_at",
+    "tenant_audit_deliveries": "event_ids,digest,requested_by,created_at,acknowledged_at",
 }
 SEATS = ("engineering", "purchasing", "quality")
+RESTORED_ACTIONS = {
+    "controls.profile": 2,
+    "usage.decision": 1,
+    "usage.release_authorized": 2,
+    "usage.source_access": 4,
+    "vault.download_authorized": 1,
+}
 
 
 def encode(data):
@@ -53,6 +67,24 @@ def _ledger(fetch, db):
     return tables
 
 
+def _audit_export(fetch):
+    """Recompute the pending export from an independent restore of the source transaction."""
+    delivery, = fetch("snapshot", "SELECT * FROM tenant_audit_deliveries")
+    events = fetch("snapshot", "SELECT * FROM tenant_control_events ORDER BY created_at,id")
+    payloads = [{**e["payload"], "digest": e["digest"]} for e in events]
+    return {
+        "digest": digest(encode({"events": payloads})),
+        "count": len(events),
+        "acknowledged": delivery["acknowledged_at"] is not None,
+        "ordered": [e["id"] for e in events] == delivery["event_ids"],
+        "verified": all(
+            e["org_id"] == delivery["org_id"] and e["id"] == e["payload"]["id"]
+            and digest(encode(e["payload"])) == e["digest"] for e in events
+        ),
+        "recorded": delivery["digest"],
+    }
+
+
 def _scope(fetch, recovery):
     issues = fetch(
         "snapshot",
@@ -62,6 +94,13 @@ def _scope(fetch, recovery):
     transfers = fetch("snapshot", "SELECT * FROM supplier_transfers ORDER BY created_at")
     reviews = fetch("snapshot", "SELECT * FROM usage_reviews ORDER BY sequence")
     holds = fetch("snapshot", "SELECT org_id,resource FROM tenant_data_holds WHERE released_at IS NULL")
+    resumed = fetch(
+        "consistent",
+        "SELECT t.*,c.recipient_id FROM supplier_transfers t "
+        "JOIN supplier_invitations i ON i.id=t.invitation_id AND i.org_id=t.org_id "
+        "JOIN supplier_contacts c ON c.id=i.contact_id AND c.org_id=i.org_id "
+        "WHERE t.outcome='released' AND t.created_at > (SELECT marker FROM restore_point)",
+    )
     rows = []
     for item in issues:
         manifest = item["manifest"]
@@ -81,6 +120,7 @@ def _scope(fetch, recovery):
         rows.append(
             {
                 "revision": manifest["revision"],
+                "cad_sha256": manifest["cad_sha256"],
                 "manifest": item["manifest_sha256"],
                 "hash_matches": digest(encode(manifest)) == item["manifest_sha256"],
                 "released": [
@@ -108,6 +148,23 @@ def _scope(fetch, recovery):
         "recipients": len({i["recipient_id"] for i in issues}),
         "issuing_organizations": len({i["org_id"] for i in issues}),
         "invitations": rows,
+        "audit_export": _audit_export(fetch),
+        "restored_activity": fetch(
+            "consistent",
+            "SELECT payload->>'action' AS action, payload->>'result' AS result, count(*) AS total "
+            "FROM tenant_control_events WHERE created_at > (SELECT marker FROM restore_point) "
+            "GROUP BY 1,2 ORDER BY 1,2",
+        ),
+        "restored_releases": [
+            {
+                "kind": t["action"],
+                "sha256": t["artifact_sha256"],
+                "authorized": t["invitation_id"] == issues[1]["id"]
+                and t["org_id"] == issues[1]["org_id"]
+                and t["recipient_id"] == t["actor_id"] == issues[1]["recipient_id"],
+            }
+            for t in resumed
+        ],
         "all_releases": sum(t["outcome"] == "released" for t in transfers),
         "drafted_at": draft_at.isoformat(),
         "next_update": (draft_at + timedelta(hours=1)).isoformat(),
@@ -271,6 +328,28 @@ def recovery_checks(report, side, journal):
         or utc(replacement["released"][0]["at"]) > replaced
     ):
         issues.append("replacement_timing_or_scope")
+    if (
+        original["cad_sha256"] == replacement["cad_sha256"]
+        or report["drawings"] != {"B": original["cad_sha256"], "C": replacement["cad_sha256"]}
+        or not replacement["released"]
+        or replacement["released"][0]["sha256"] != report["replacement_download_sha256"]
+        or journal["restored_releases"] != [
+            {"kind": "zip", "sha256": report["restored_download_sha256"], "authorized": True}
+        ]
+    ):
+        issues.append("drawing_or_restored_release")
+    audit = journal["audit_export"]
+    if (
+        audit["count"] != report["counts"]["tenant_control_events"]
+        or audit["acknowledged"] is not False
+        or audit["verified"] is not True
+        or audit["ordered"] is not True
+        or audit["recorded"] != audit["digest"]
+        or report["audit_replay"] != {"count": audit["count"], "digest": audit["digest"], "acknowledged": False}
+    ):
+        issues.append("interrupted_audit_export")
+    if report["refused_changes"] != ["delivery", "event", "file", "hold", "policy", "receipt", "tombstone"]:
+        issues.append("incomplete_preflight")
     replay = report["earlier_restrictions_replayed"]
     if replay != {
         "holds": 2,
@@ -285,16 +364,25 @@ def recovery_checks(report, side, journal):
         issues.append("restriction_replay")
     current = journal["comparison"]["consistent"]
     earlier = journal["comparison"]["earlier"]
+    if journal["restored_activity"] != [
+        {"action": name, "result": "allowed", "total": total} for name, total in RESTORED_ACTIONS.items()
+    ]:
+        issues.append("unexpected_restore_activity")
+    additions = {
+        "decision_usages": 1,
+        "supplier_transfers": 9,
+        "tenant_control_events": sum(RESTORED_ACTIONS.values()),
+    }
     if set(current) != set(FACTS) or set(earlier) != set(FACTS):
         issues.append("ledger_coverage")
     for table in FACTS:
         row = current[table]
         if (
-            row["expected"] != report["counts"].get(table, 1)
+            row["expected"] != report["counts"][table]
             or row["expected"] < 1
             or row["missing"]
             or row["changed"]
-            or row["additional"] != {"decision_usages": 1, "supplier_transfers": 9}.get(table, 0)
+            or row["additional"] != additions.get(table, 0)
         ):
             issues.append("restored_rows:" + table)
         if earlier[table]["expected"] != row["expected"]:

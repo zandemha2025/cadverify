@@ -16,15 +16,16 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import trimesh
 from fastapi import FastAPI, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
-
 from src.api import supplier_evidence
 from src.auth.dashboard_session import COOKIE_NAME, sign
 from src.db.engine import dispose_engine, get_session_factory
-from src.db.models import Job, User
-from src.services.tenant_recovery import checkpoint, replay_offline
+from src.db.models import CostDecision, Job, User
+from src.services.source_artifact_service import save_source_artifact
+from src.services.tenant_recovery import checkpoint, replay_offline, verify_offline
 from src.services.usage_access import SEATS, now
 from tests.test_supplier_evidence_pg import receipt, success
 from tests.test_tenant_controls_pg import ROOT, evidence, lab, put
@@ -47,7 +48,8 @@ sys.addaudithook(local_only)
 
 OBJECTS = ROOT + "/objects"
 TABLES = ("usage_designs", "part_usages", "decision_usages", "usage_reviews", "usage_grants", "tenant_data_holds",
-          "tenant_controlled_objects", "tenant_control_events", "supplier_invitations", "supplier_transfers",
+          "tenant_controlled_objects", "tenant_control_events", "tenant_audit_deliveries", "supplier_replies",
+          "supplier_invitations", "supplier_transfers",
           "supplier_cost_evidence", "supplier_evidence_reviews", "jobs")
 
 
@@ -59,10 +61,10 @@ def backup(name):
     pg("pg_dump", "-Fc", "--no-owner", "--file", str(LAB / name), "pilot")
 
 
-async def restore(name, monkeypatch):
+async def restore(name, monkeypatch, *, dump=None):
     await dispose_engine()
     pg("createdb", name)
-    pg("pg_restore", "--exit-on-error", "--no-owner", "-d", name, str(LAB / name))
+    pg("pg_restore", "--exit-on-error", "--no-owner", "-d", name, str(LAB / (dump or name)))
     monkeypatch.setenv("DATABASE_URL", SOURCE.replace("/pilot?", f"/{name}?"))
 
 
@@ -194,7 +196,16 @@ async def incident(lab, buyers, report, email):
     assert (await post(owner, OBJECTS + "/disposed/dispose", cmd(7), 200))["state"] == "disposed"
     assert not success(await owner.get(path))["decision"]["release_ready"]
     assert (await buyer.post("/invitations", json=original)).status_code == 409
-    changed = await revision(clients, users, mesh, "C")
+    replacement_data = trimesh.creation.box(extents=[80, 60, 18]).export(file_type="stl")
+    replacement_mesh = hashlib.sha256(replacement_data).hexdigest()
+    assert replacement_mesh != mesh
+    await save_source_artifact(tenant["org"], replacement_mesh, "replacement.stl", replacement_data)
+    async with get_session_factory()() as db, db.begin():
+        db.add(CostDecision(user_id=users["owner"], org_id=tenant["org"], mesh_hash=replacement_mesh,
+                            params_hash="fixture", engine_version="legacy", filename="replacement.stl",
+                            file_type="stl", result_json={"estimates": []}))
+    report["drawings"] = {"B": mesh, "C": replacement_mesh}
+    changed = await revision(clients, users, replacement_mesh, "C")
     changed["previous_id"] = first["id"]
     assert (await buyer.post("/invitations", json=changed)).status_code == 409
     for seat in SEATS:
@@ -202,9 +213,9 @@ async def incident(lab, buyers, report, email):
     replacement = success(await buyer.post("/invitations", json=changed))
     assert replacement["previous_id"] == first["id"] and replacement["revision"] == "C"
     await deny(supplier, first)
-    await download(supplier, replacement, mesh, "C")
+    report["replacement_download_sha256"] = await download(supplier, replacement, replacement_mesh, "C")
     timeline["verified_replacement"] = now()
-    row = receipt({**changed, "cad": mesh}, revision="C", inspection="fai_as9102")
+    row = receipt({**changed, "cad": replacement_mesh}, revision="C", inspection="fai_as9102")
     staged = success(await buyer.post("/imports/preview", json={"rows": [row]}))
     assert staged["rows"][0]["status"] == "ready"
     success(await buyer.post("/imports/" + staged["id"] + "/commit"))
@@ -212,7 +223,11 @@ async def incident(lab, buyers, report, email):
     accepted = await buyers["purchasing"].post("/register/" + item["id"] + "/review",
                     json={"decision": "accepted", "reason": "Synthetic evidence for restored project"})
     assert success(accepted)["eligible"]
-    return first, replacement
+    # Interrupt delivery after the server has recorded it but before acknowledgment.
+    request = cmd(success(await owner.get(ROOT))["version"])
+    exported = await post(owner, ROOT + "/audit/export", request, 200)
+    assert exported["events"] and exported["acknowledged_at"] is None
+    return first, replacement, replacement_data, (request, exported)
 
 
 async def restore_earlier(lab, supplier, old, journal, monkeypatch):
@@ -227,6 +242,18 @@ async def restore_earlier(lab, supplier, old, journal, monkeypatch):
             await replay_offline(db, org, {**journal, "records": {**journal["records"], "disposed": []}})
         with pytest.raises(ValueError, match="Invalid"):
             await replay_offline(db, "unrelated", journal)
+        with pytest.raises(ValueError, match="differ"):
+            await verify_offline(db, org, journal)
+        # A conflict after membership, key and hold processing must roll them all back.
+        updated = await db.execute(text("UPDATE tenant_controlled_objects SET digest=repeat('0',64) "
+                                        "WHERE org_id=:org AND id='disposed'"), {"org": org})
+        assert updated.rowcount == 1
+        before = await checkpoint(db, org)
+        with pytest.raises(ValueError, match="Conflicting object"):
+            await replay_offline(db, org, journal)
+        await db.flush()
+        assert await checkpoint(db, org) == before
+        await db.rollback()
         changes = await replay_offline(db, org, journal)
         assert changes == {"holds": 2, "grants": 1, "invitations": 1, "disposed": 1, "withdrawn_decisions": 1,
                            "memberships": 1, "keys": 1, "public_links": 1}
@@ -250,11 +277,48 @@ async def restore_earlier(lab, supplier, old, journal, monkeypatch):
     return changes
 
 
-async def restore_current(lab, buyers, old, approved, expected, monkeypatch, report):
-    tenant, _, clients, mesh, data = lab
+async def challenge_copy(org, journal, monkeypatch):
+    # These changes only touch a disposable third copy. Discard every attempt.
+    await restore("challenge", monkeypatch, dump="consistent")
+    probes = {
+        "hold": "UPDATE tenant_data_holds SET resource=repeat('0',64) WHERE org_id=:org "
+                "AND id=(SELECT min(id) FROM tenant_data_holds WHERE org_id=:org)",
+        "tombstone": "UPDATE tenant_controlled_objects SET disposed_at=NULL WHERE org_id=:org AND id='disposed'",
+        "file": "UPDATE tenant_controlled_objects SET ciphertext=NULL WHERE org_id=:org AND id='held'",
+        "event": "UPDATE tenant_control_events SET payload=payload || jsonb_build_object('action','wrong.fixture') "
+                 "WHERE org_id=:org AND id=(SELECT min(id) FROM tenant_control_events WHERE org_id=:org)",
+        "delivery": "UPDATE tenant_audit_deliveries SET acknowledged_at=now() WHERE org_id=:org",
+        "receipt": "UPDATE audit_log SET action='monitor.acknowledged' WHERE org_id=:org "
+                   "AND resource_type='audit_delivery'",
+        "policy": "UPDATE tenant_policies SET retention='{}' WHERE org_id=:org",
+    }
+    for sql in probes.values():
+        async with get_session_factory()() as db:
+            changed = await db.execute(text(sql), {"org": org})
+            assert changed.rowcount == 1
+            with pytest.raises(ValueError, match="differ"):
+                await verify_offline(db, org, journal)
+            await db.rollback()
+    return sorted(probes)
+
+
+async def restore_current(lab, buyers, old, approved, replacement_data, audit, journal, monkeypatch, report):
+    tenant, _, clients, _, data = lab
+    monkeypatch.setenv("TENANT_RECOVERY_OFFLINE", "1")
+    report["refused_changes"] = await challenge_copy(tenant["org"], journal, monkeypatch)
     await restore("consistent", monkeypatch)
+    async with get_session_factory()() as db:
+        await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        await verify_offline(db, tenant["org"], journal)
+    monkeypatch.delenv("TENANT_RECOVERY_OFFLINE")
     owner, buyer, supplier = clients["owner"], buyers["owner"], buyers["other"]
-    assert await counts() == expected
+    assert await counts() == report["counts"]
+    request, exported = audit
+    replay = await post(owner, ROOT + "/audit/export", request, 200)
+    assert replay == exported
+    assert len(replay["events"]) == report["counts"]["tenant_control_events"] <= 500
+    report["audit_replay"] = {"count": len(replay["events"]), "digest": replay["digest"],
+                              "acknowledged": replay["acknowledged_at"] is not None}
     current = success(await owner.get(ROOT))
     assert current["profile"]["mode"] == "standard"
     assert (await owner.get(OBJECTS + "/held")).status_code == 409
@@ -282,9 +346,10 @@ async def restore_current(lab, buyers, old, approved, expected, monkeypatch, rep
     assert (await clients["other"].get(API + "/" + approved["usage_id"])).status_code == 404
     await deny(supplier, old)
     assert not success(await owner.get(API + "/" + old["usage_id"]))["decision"]["release_ready"]
-    report["restored_download_sha256"] = await download(supplier, approved, mesh, "C")
+    assert (await owner.get(API + "/" + old["usage_id"] + "/source?expected_version=1")).content == data
+    report["restored_download_sha256"] = await download(supplier, approved, report["drawings"]["C"], "C")
     path = API + "/" + approved["usage_id"]
-    assert (await owner.get(path + "/source?expected_version=1")).content == data
+    assert (await owner.get(path + "/source?expected_version=1")).content == replacement_data
     check = await post(owner, path + "/decisions", cmd(rerun=True, expected_decision_id=approved["decision_id"]))
     assert check["snapshot"]["result"]["estimates"] and not check["release_ready"]
     await deny(supplier, approved)
@@ -307,7 +372,7 @@ async def test_recovery_and_containment(lab, monkeypatch):
             for role in ("owner", "other", "purchasing")}
         try:
             email = await setup(tenant, users, clients, data, monkeypatch)
-            old, approved = await incident(lab, buyers, report, email)
+            old, approved, replacement_data, audit = await incident(lab, buyers, report, email)
             async with get_session_factory()() as db:
                 await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
                 journal = await checkpoint(db, tenant["org"])
@@ -325,9 +390,12 @@ async def test_recovery_and_containment(lab, monkeypatch):
             started = time.monotonic()
             report["recovery_point_age_seconds"] = (now() - report["restore_point_utc"]).total_seconds()
             subprocess.run(["bash", str(Path(__file__).parents[1] / "ops/postgres-restore-drill.sh")], check=True)
+            recovered_journal = json.loads((LAB / "restrictions.json").read_text())
             report["earlier_restrictions_replayed"] = await restore_earlier(
-                lab, buyers["other"], old, json.loads((LAB / "restrictions.json").read_text()), monkeypatch)
-            await restore_current(lab, buyers, old, approved, report["counts"], monkeypatch, report)
+                lab, buyers["other"], old, recovered_journal, monkeypatch)
+            await restore_current(lab, buyers, old, approved, replacement_data, audit, recovered_journal,
+                                  monkeypatch, report)
+            assert recovered_journal == journal == json.loads((LAB / "restrictions.json").read_text())
             report["verified_seconds"] = time.monotonic() - started
             assert report["recovery_point_age_seconds"] < 24 * 3600 and report["verified_seconds"] < 8 * 3600
         finally:

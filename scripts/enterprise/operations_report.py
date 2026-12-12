@@ -58,7 +58,8 @@ def _findings(recovery, incident, release):
     missing = sum(t["missing"] for t in old.values())
     differences = sum(t["missing"] + t["changed"] for t in current.values())
     additions = sum(t["additional"] for t in current.values())
-    first = incident["invitations"][0]
+    first, replacement = incident["invitations"]
+    audit = incident["audit_export"]
     timing = recovery["timeline"]
     window = release["illustrative_window"]
     phases = release["observations"]
@@ -87,17 +88,22 @@ def _findings(recovery, incident, release):
 <p class="hold">Keep the older copy offline. Replaying restrictions did not recover the accepted quote or its review.</p>
 <p>The current copy contains {
         additions
-    } extra events from local verification. The comparison covers nine sets of business records through {
+    } new records from local verification. The comparison covers {len(current)} tables through {
         moment(incident["checkpoint"])
     }. Work after this point is outside the comparison.</p>
+<p>We retried the interrupted audit export. The same {audit["count"]} events returned in order.
+The receipt is still pending. Confirm delivery before acknowledging it.</p>
 <details><summary>Inspect recovery evidence</summary>
+<p>Seven changed records stopped verification on a separate test copy. The restored copy passed
+a read-only check of policy history, holds, file contents, disposal records, audit events and receipts.</p>
+<p>Pending export SHA-256<br><code>{text(audit["digest"])}</code></p>
 <p>The marker was {recovery["recovery_point_age_seconds"]:.3f} seconds old. Local verification took {
         recovery[
             "verified_seconds"
         ]:.3f} seconds. The exercise allows 24 hours of loss and eight hours for restoration. These limits carry no service commitment.</p>
 {records}</details></section>
 <section><small>S10 · Incident</small><h2>Wrong drawing sent to one exercise recipient</h2>
-<p>Revision B was revoked. Its manifest is on hold. Offline copies remain possible. Engineering, purchasing and quality independently reviewed C in the exercise.</p>
+<p>We revoked revision B and kept its drawing and manifest on hold. Offline copies remain possible. Engineering, purchasing and quality each reviewed the changed geometry in C. Only C could be downloaded after recovery.</p>
 {
         facts(
             [
@@ -115,6 +121,11 @@ def _findings(recovery, incident, release):
         text(recovery["roles"]["communications"])
     }.</p>
 {rows(k.replace("_", " ") + " · " + moment(v) for k, v in sorted(timing.items(), key=lambda x: utc(x[1])))}
+<h3>Drawing and transfer checks</h3>
+<p>The source CAD files and the files inside each ZIP matched their separate manifests.
+Only the intended exercise recipient received the replacement.</p>
+<p>Revision B · original CAD<br><code>{text(first["cad_sha256"])}</code></p>
+<p>Revision C · replacement CAD<br><code>{text(replacement["cad_sha256"])}</code></p>
 <p>Original manifest<br><code>{text(first["manifest"])}</code></p>
 <h3>Exercise roles</h3>{rows(k.replace("_", " ") + " · " + v for k, v in recovery["roles"].items())}
 <h3>Open work</h3>{rows(k.replace("_", " ") + " · " + v for k, v in recovery["follow_up"].items())}

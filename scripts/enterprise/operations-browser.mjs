@@ -53,6 +53,10 @@ try {
       "No unsupported result on an incomplete report",
       (await page.getByText("Measured availability").count()) === Number(ok),
     );
+    rec(
+      "Only a complete rehearsal claims the interrupted delivery was recovered",
+      (await page.getByText(/retried the interrupted audit export/).count()) === Number(ok),
+    );
     if (ok) {
       rec(
         "Missing probes never become uptime",
@@ -88,6 +92,34 @@ try {
     }
     if (ok) {
       rec("Draft expressly remains unsent", await page.getByText(/Unsent exercise draft/).isVisible());
+      rec(
+        "Resumed export remains pending until delivery is confirmed",
+        await page.getByText(/same [1-9]\d* events returned in order.*receipt is still pending/s).isVisible(),
+      );
+      rec(
+        "Operator sees a separate copy refused changed evidence",
+        await page.getByText(/Seven changed records stopped verification/).isVisible(),
+      );
+      for (const name of [
+        "tenant data holds",
+        "tenant controlled objects",
+        "tenant control events",
+        "tenant audit deliveries",
+      ]) {
+        rec(
+          "Reconciled " + name,
+          await page.getByText(new RegExp(name + ".*current differences 0")).isVisible(),
+        );
+      }
+      const hashes = await page
+        .locator("p")
+        .filter({ hasText: /Revision [BC] · .* CAD/ })
+        .locator("code")
+        .allTextContents();
+      rec(
+        "Original and replacement show distinct CAD digests",
+        hashes.length === 2 && new Set(hashes).size === 2 && hashes.every((v) => /^[0-9a-f]{64}$/.test(v)),
+      );
       rec(
         "An old copy missed an accepted cost record",
         await page.getByText(/supplier cost evidence.*older copy missing 1/).isVisible(),

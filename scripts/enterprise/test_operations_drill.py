@@ -91,6 +91,21 @@ def challenge(folder, pin):
             "restored_rows:supplier_cost_evidence",
         ),
         (2, ("comparison", "consistent", "usage_reviews", "changed"), 1, "restored_rows:usage_reviews"),
+        *[
+            (2, ("comparison", "consistent", table, "changed"), 1, "restored_rows:" + table)
+            for table in ("tenant_data_holds", "tenant_control_events", "tenant_audit_deliveries",
+                          "tenant_controlled_objects")
+        ],
+        (0, ("refused_changes",), [], "incomplete_preflight"),
+        (0, ("audit_replay", "acknowledged"), True, "interrupted_audit_export"),
+        (0, ("audit_replay", "digest"), "0" * 64, "interrupted_audit_export"),
+        (2, ("audit_export", "ordered"), False, "interrupted_audit_export"),
+        (2, ("audit_export", "verified"), False, "interrupted_audit_export"),
+        (2, ("restored_activity", 0, "action"), "wrong.fixture", "unexpected_restore_activity"),
+        (2, ("invitations", 1, "cad_sha256"), receipts[0]["drawings"]["B"], "drawing_or_restored_release"),
+        (0, ("replacement_download_sha256",), "0" * 64, "drawing_or_restored_release"),
+        (2, ("restored_releases", 0, "authorized"), False, "drawing_or_restored_release"),
+        (0, ("restored_download_sha256",), "0" * 64, "drawing_or_restored_release"),
         (2, ("invitations", 1, "independent"), False, "recipient_manifest_or_review"),
         (2, ("invitations", 1, "approved_history"), False, "recipient_manifest_or_review"),
         (2, ("invitations", 0, "protected"), False, "wrong_drawing_containment"),
