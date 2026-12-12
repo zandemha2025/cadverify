@@ -411,6 +411,18 @@ async def latest_offer(session, invitation_id):
         .order_by(desc(SupplierReply.version)).limit(1))
 
 
+async def current_invitation(session, offer: SupplierReply) -> SupplierInvitation:
+    entry = (await session.execute(_joined().where(
+        SupplierInvitation.id == offer.invitation_id, SupplierInvitation.org_id == offer.org_id
+    ))).one_or_none()
+    current = await latest_offer(session, offer.invitation_id)
+    if (not entry or not current or current.id != offer.id or entry[0].state != "quoted"
+            or offer.actor_id != entry[1].recipient_id):
+        raise unavailable()
+    await _verify(session, entry[0], entry[1], entry[2], "reply")
+    return entry[0]
+
+
 async def respond(session, uid, row, data: Offer | Action, *, buyer=False):
     body = data.model_dump(exclude={"idempotency_key"})
     previous = await session.scalar(select(SupplierReply).where(

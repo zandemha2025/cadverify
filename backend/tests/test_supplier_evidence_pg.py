@@ -419,3 +419,36 @@ async def test_impact_is_read_only_until_confirmation_and_keeps_original_numbers
         async with get_session_factory()() as s:
             record = await s.scalar(query)
             assert record.stale_at <= now() and record.result_json == adjusted
+
+
+async def test_named_receipt_requires_live_contact_and_matching_commercial_terms(plant):
+    w = plant
+    invitation = await invite(w, "alfa")
+    async with client(w, "alfa") as supplier, client(w, "buyer") as buyer, client(w, "purchasing") as reviewer:
+        offer = success(await supplier.post(f"/inbox/{invitation}/offers", json={**OFFER, "terms": "EXW",
+                                                                             "lead_basis": "business days"}))
+        row = receipt(w, supplier_group="alfa", amount=OFFER["amount"], offer_id=offer["id"], lead_days=10,
+                      lead_basis="business days")
+        dry = success(await buyer.post("/imports/preview", json={"rows": [
+            row, {**row, "reference": "changed-lead", "lead_basis": "calendar days"},
+            {**row, "reference": "changed-term", "terms": "DDP"}]}))
+        assert [item["status"] for item in dry["rows"]] == ["ready", "rejected", "rejected"]
+        success(await buyer.post(f"/imports/{dry['id']}/commit"))
+        evidence, = success(await buyer.get("/register"))["records"]
+        accepted = success(await reviewer.post(f"/register/{evidence['id']}/review",
+                           json={"decision": "accepted", "reason": "Synthetic independent review"}))
+        assert accepted["eligible"]
+        repeated = success(await buyer.post("/imports/preview", json={"rows": [{**row, "reference": "alias"}]}))
+        assert repeated["rows"][0]["status"] == "conflict"
+        success(await buyer.delete("/contacts/" + w["alfa_contact"]))
+        assert not success(await buyer.get("/register"))["records"][0]["eligible"]
+        assert success(await buyer.get("/report"))["metrics"]["quote"]["count"] == 0
+
+
+async def test_unknown_columns_are_rejected_without_persisting_source_names(plant):
+    async with client(plant, "buyer") as buyer:
+        row = receipt(plant)
+        row["private_column\0name"] = "private_value"
+        result = success(await buyer.post("/imports/preview", json={"rows": [row]}))
+        assert "private_" not in str(result)
+        assert result["rows"][0]["status"] == "rejected"

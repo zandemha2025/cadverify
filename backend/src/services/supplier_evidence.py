@@ -10,9 +10,9 @@ from sqlalchemy import select
 
 from src.auth.rbac import OrgAuthContext
 from src.costing.route_scope import complete
-from src.db.supplier_evidence import CostEvidence, EvidenceImport, EvidenceReview, SupplierInvitation, SupplierReply
+from src.db.supplier_evidence import CostEvidence, EvidenceImport, EvidenceReview, SupplierReply
 from src.services import usage_access as access
-from src.services.supplier_inbox import digest, latest_offer
+from src.services.supplier_inbox import current_invitation, digest
 from src.services.supplier_receipts import Breakdown, Receipt, Review
 from src.services.usage_access import now
 from src.services.usage_reviews import decision_detail
@@ -55,15 +55,13 @@ async def _scope(session, ctx, r: Receipt, *, lock=False):
         offer = await session.scalar(select(SupplierReply).filter_by(id=r.offer_id, org_id=ctx.org_id))
         if not offer or offer.version is None:
             raise ValueError("No current matching offer.")
-        invitation = await session.get(SupplierInvitation, offer.invitation_id)
-        current = await latest_offer(session, offer.invitation_id)
-        if (not invitation or invitation.org_id != ctx.org_id or invitation.state != "quoted"
-                or invitation.revoked_at or not current or current.id != offer.id
+        invitation = await current_invitation(session, offer)
+        if (invitation.usage_id != r.usage_id or invitation.manifest.get("decision_id") != r.decision_id
                 or invitation.manifest.get("supplier_group") != r.supplier_group
                 or invitation.manifest.get("snapshot_hash") != r.snapshot_hash
                 or Decimal(offer.body["amount"]) != Decimal(r.amount) or offer.body["currency"] != r.currency
                 or offer.body["lead_days"] != r.lead_days or r.quoted_at != offer.created_at.date()
-                or (offer.body.get("terms") and offer.body["terms"] != r.terms)):
+                or offer.body.get("terms") != r.terms or offer.body.get("lead_basis") != r.lead_basis):
             raise ValueError("The amount, terms or latest offer no longer matches.")
     if r.corrects:
         original = await session.scalar(select(CostEvidence).filter_by(
@@ -197,6 +195,11 @@ async def _existing(session, ctx, payload):
     existing = await session.scalar(select(CostEvidence).filter_by(org_id=ctx.org_id, reference=r["reference"]))
     if existing:
         return "duplicate" if existing.payload["receipt"] == r else "conflict"
+    if r.get("offer_id") and await session.scalar(select(CostEvidence.id).where(
+        CostEvidence.org_id == ctx.org_id, CostEvidence.payload["receipt"]["offer_id"].astext == r["offer_id"],
+        CostEvidence.status.not_in(("withdrawn", "rejected", "disputed", "needs_evidence")),
+    ).limit(1)):
+        return "conflict"
     return "ready"
 
 
@@ -236,7 +239,8 @@ async def preview(session, ctx, rows, *, raw=None):
                 item["errors"] = ["The reference was already used. Create a corrected line."]
             item["status"] = status
         except ValidationError as exc:
-            item["errors"] = [f"{'.'.join(map(str, e['loc'])) or 'row'}: {e['msg']}"
+            item["errors"] = ["Unexpected column." if e["type"] == "extra_forbidden"
+                              else f"{'.'.join(map(str, e['loc'])) or 'row'}: {e['msg']}"
                               for e in exc.errors(include_input=False, include_context=False)[:10]]
         except HTTPException:
             item["errors"] = ["Check the usage version, authority and approved decision."]
