@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE } from "@/lib/api-base";
+import { useAuth } from "@/components/ui/auth-provider";
 import { explain } from "./domain";
 import { useShell } from "../shell";
 
@@ -27,17 +28,20 @@ async function readJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
   return result as T;
 }
 
-/** A draft in an old tab must never move to another organization with the session. */
+/** Keep an old tab's work tied to the user and organization that opened it. */
 export function useRequests() {
   const org = useShell().organization?.org_id;
+  const actor = useAuth().user?.id;
   const resource = useCallback(
     (path: string) => {
       if (!org) throw new RequestProblem(409, "Select an organization and reload the page.");
+      if (!actor) throw new RequestProblem(401, "Sign in and reload the page.");
       if (!/^\/[a-z]/.test(path) || path.includes("..") || path.includes("#"))
         throw new Error("Invalid request path");
-      return API_BASE + path + (path.includes("?") ? "&" : "?") + "expected_organization=" + encodeURIComponent(org);
+      const scope = new URLSearchParams({ expected_organization: org, expected_actor_id: String(actor) });
+      return API_BASE + path + (path.includes("?") ? "&" : "?") + scope;
     },
-    [org],
+    [org, actor],
   );
   function call<T>(path: string, opts: RequestInit = {}) {
     return readJson<T>(resource(path), opts);
@@ -63,10 +67,12 @@ type ReadResult<T> = { key: string; value: T | null; error: RequestProblem | nul
 /** Never render a late result from a different organization, record, page or filter. */
 export function useRead<T>(path: string | null, revision = 0) {
   const { organization } = useShell();
+  const actor = useAuth().user?.id;
   const { resource } = useRequests();
   const [attempt, setAttempt] = useState(0);
   const [revalidation, refresh] = useState(0);
-  const key = path && organization ? JSON.stringify([organization.org_id, path, revision, attempt]) : null;
+  const key =
+    path && organization && actor ? JSON.stringify([actor, organization.org_id, path, revision, attempt]) : null;
   const [response, set] = useState<ReadResult<T> | null>(null);
   useEffect(() => {
     if (!key || !path) return;

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, ChevronRight, CircleAlert, Download, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { useAuth } from "@/components/ui/auth-provider";
 import { R, TABS } from "../routes";
 import { useShell } from "../shell";
 import { titleCase, type State } from "./domain";
@@ -13,13 +14,14 @@ import "./workspace.css";
 export function Workspace({ children }: { children: ReactNode }) {
   const here = usePathname();
   const { organization } = useShell();
+  const actor = useAuth().user?.id;
   const [delayed, setDelayed] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setDelayed(true), 9000);
     return () => clearTimeout(timer);
   }, []);
   return (
-    <main className="desk" aria-label="Decisions" key={organization?.org_id}>
+    <main className="desk" aria-label="Decisions" key={actor + "/" + organization?.org_id}>
       <header className="desk-bar">
         <span className="desk-org">
           <span className="desk-label">Organization</span> <b dir="auto">{organization?.name ?? "Loading…"}</b>

@@ -129,6 +129,14 @@ async def test_stale_admin_tab_cannot_stage_an_export_in_the_new_organization(re
         fresh = {"expected_organization": org_b}
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as ac:
             assert (await ac.get(url, params=expected)).status_code == 200
+            same = {**expected, "expected_actor_id": str(u)}
+            assert (await ac.get(url, params=same)).status_code == 200
+            for other in ([str(u + 1)], [str(u), str(u)], [""]):
+                old = {**expected, "expected_actor_id": other}
+                assert (await ac.get(url, params=old)).status_code == 409
+                response = await ac.post(url + "/preview", params=old, json=sample("sap"))
+                assert response.status_code == 409 and "account" in response.json()["detail"]
+            assert (await ac.get(url, params=same)).json()["imports"] == []
             assert (await ac.post("/api/v1/orgs/switch", json={"org_id": org_b})).status_code == 200
             assert (await ac.get(url, params=expected)).status_code == 409
             response = await ac.post(url + "/preview", params=expected, json=sample("sap"))
