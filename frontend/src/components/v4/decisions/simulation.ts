@@ -1,0 +1,216 @@
+import { exactMoney, titleCase } from "./domain.ts";
+
+export type Sector = "spares" | "tooling";
+export const sectors: Record<Sector, string> = { spares: "Spare parts", tooling: "Footwear tooling" };
+export type Metric = {
+  label: string;
+  value: string | null;
+  unit: string;
+  source: string;
+  scope: string;
+  denominator: string | null;
+  reason: string | null;
+};
+type Scheduled = { id: string; start: number; end: number; resources: string[]; setup_min?: number };
+type Unscheduled = { id: string; reason: string; alternative_minute?: number | null };
+export type CalendarResult = { assignments: Scheduled[]; unbooked: Unscheduled[]; zone?: string };
+type Exposure = {
+  denominator: number;
+  unknown_rows: number;
+  shares: Record<string, number>;
+  top: number | null;
+  hhi: number | null;
+};
+export type Exception = {
+  id: string;
+  owner: string;
+  version: number;
+  state: string;
+  apply_to: number;
+  due_day: number;
+  reason: string;
+  action: string;
+  escalation: string;
+  evidence?: string | null;
+};
+type PortfolioResult = CalendarResult & {
+  exposure: Record<string, Record<string, Exposure>>;
+  uncovered?: unknown;
+  allocations?: { id: string; orders: string[] }[];
+  annual_net_cents?: number | null;
+  initial_cents?: number | null;
+  payback_years?: number | null;
+  payback_status?: string;
+  npv_cents?: number | null;
+  missing_orders?: string[];
+  conflicting_candidates?: string[];
+  recovery_days?: number | null;
+  unknown_demand?: number;
+  differences?: unknown;
+  missing_fields?: string[];
+  affected_occurrences?: unknown;
+  net_cents?: number | null;
+  currency?: string;
+  period?: string;
+  accepted?: number;
+  actual_cents?: number | null;
+  residual_cents?: number | null;
+  simulated_benefit_cents?: number | null;
+  realized_cents?: number | null;
+  identified_cents?: number | null;
+  approved_cents?: number | null;
+  committed_cents?: number | null;
+  charge_conflicts?: unknown;
+  stale_exception?: boolean;
+};
+export type SectorResult = {
+  plan?: string;
+  scope_eligible?: boolean;
+  process_review?: boolean;
+  reference_matches?: boolean;
+  capacity?: CalendarResult;
+  timeline?: { day: number; balance: number; change: number; gap: number }[];
+  plant_holds?: Record<string, string>;
+  eligible_plants?: string[];
+  uses?: unknown;
+  pairs?: number;
+  cycles?: number;
+  starts?: Record<string, number>;
+  free_min?: number;
+  options?: {
+    action: string;
+    required_min: number;
+    short_min: number;
+    total_cents: number | null;
+    over_target_cents: number | null;
+    plan: string;
+    cycles_short: number;
+    fee_by_size_cents: Record<string, number> | null;
+  }[];
+};
+export type PlanReport = {
+  status: "hold" | "review";
+  summary: string;
+  metrics: Metric[];
+  blockers: { code: string; message: string; owner: string; action: string }[];
+  sector: SectorResult;
+  portfolio: PortfolioResult;
+  assumptions: string[];
+  denied_actions: string[];
+};
+export type Inputs = Record<string, unknown>;
+export type Simulation = {
+  sector: Sector;
+  inputs: Inputs;
+  report: PlanReport;
+  synthetic: true;
+  usage_id: string | null;
+  usage_version: number | null;
+  input_sha256: string;
+  result_sha256: string;
+};
+export type Saved = Simulation & {
+  title: string;
+  id: string;
+  version: number;
+  latest_version: number;
+  created_at: string;
+  updated_at: string;
+  stale: boolean;
+  status: PlanReport["status"];
+  summary: string;
+  reviews: {
+    role: string;
+    reviewer: number;
+    decision: string;
+    current: boolean;
+    reason: string;
+    expires_at: string;
+    recorded_at: string;
+  }[];
+  pending_reviews: string[];
+};
+export type Summary = Omit<Saved, "inputs" | "report" | "reviews" | "pending_reviews"> & {
+  exception?: Exception;
+  opened_at?: string;
+  resolution_seconds?: number | null;
+  observed_revisions?: number;
+};
+export type Path = (string | number)[];
+export type Change = [Path, string | number | boolean | null];
+
+export function readPath(root: unknown, path: Path): unknown {
+  let node: unknown = root;
+  for (const key of path) {
+    if (!node || typeof node !== "object" || !Object.hasOwn(node, key)) return undefined;
+    node = (node as Record<string, unknown>)[key];
+  }
+  return node;
+}
+export function rowsAt(root: unknown, path: Path): Inputs[] {
+  const list = readPath(root, path);
+  return Array.isArray(list) ? list.filter((x) => !!x && typeof x === "object") : [];
+}
+
+/** Only update declared fields of this scenario. Preserve every advanced input. */
+export function applyEdits<T extends Inputs>(root: T, edits: Change[]): T {
+  const result = structuredClone(root);
+  for (const [path, value] of edits) {
+    const parent = readPath(result, path.slice(0, -1));
+    const key = path.at(-1);
+    if (!parent || typeof parent !== "object" || key == null || !Object.hasOwn(parent, key)) {
+      throw new Error("The example changed. Reload it before editing this field.");
+    }
+    (parent as Record<string, unknown>)[key] = value;
+  }
+  return result;
+}
+export function minor(text: string) {
+  if (text === "") return null;
+  if (!/^\d{1,11}(\.\d{1,2})?$/.test(text))
+    throw new Error("Use a nonnegative amount with up to two decimal places.");
+  const [whole, part = ""] = text.split(".");
+  return Number(whole + part.padEnd(2, "0"));
+}
+export function fromMinor(value: unknown) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) return "";
+  const digits = Math.abs(value).toString().padStart(3, "0");
+  return (value < 0 ? "-" : "") + digits.slice(0, -2) + "." + digits.slice(-2);
+}
+export function moneyOutput(value: unknown, currency = "USD") {
+  return exactMoney(fromMinor(value), currency);
+}
+export function metricText(metric: Metric) {
+  if (metric.value == null) return "—";
+  if (metric.unit === "day") return "Day " + metric.value;
+  if (metric.value === "1" && metric.unit === "pieces") return "1 piece";
+  const money = metric.unit.match(/^([A-Z]{3})( per .+)?$/);
+  if (money && money[1] !== "HHI") return exactMoney(metric.value, money[1]) + (money[2] ?? "");
+  return metric.value + " " + metric.unit;
+}
+export function shiftCalendar(value: number) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return (
+    "Day " + (Math.floor(value / 1440) + 1) + " · " + pad(Math.floor((value % 1440) / 60)) + ":" + pad(value % 60)
+  );
+}
+export function describeImpact(before: CalendarResult, after: CalendarResult) {
+  const changes: string[] = [];
+  for (const row of before.assignments) {
+    const next = after.assignments.find((t) => t.id === row.id);
+    if (next && row.end !== next.end)
+      changes.push(
+        row.id + " finishes " + Math.abs(next.end - row.end) + " min " + (next.end > row.end ? "later." : "earlier."),
+      );
+    if (!next) {
+      const issue = after.unbooked.find((t) => t.id === row.id);
+      changes.push(
+        issue ? row.id + " no longer fits. " + titleCase(issue.reason) + "." : row.id + " is outside the new plan.",
+      );
+    }
+  }
+  for (const row of before.unbooked) {
+    if (after.assignments.some((t) => t.id === row.id)) changes.push(row.id + " now fits.");
+  }
+  return changes;
+}

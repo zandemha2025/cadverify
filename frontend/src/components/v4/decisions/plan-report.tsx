@@ -1,0 +1,493 @@
+"use client";
+
+import { useState } from "react";
+import { Badge, Field } from "./components";
+import { displayValue, Facts, SourceData } from "./facts";
+import { titleCase } from "./domain";
+import {
+  describeImpact,
+  metricText,
+  moneyOutput,
+  readPath,
+  rowsAt,
+  shiftCalendar,
+  type CalendarResult,
+  type Metric,
+  type PlanReport,
+  type Simulation,
+} from "./simulation";
+
+function MetricList({ rows, prior }: { rows: Metric[]; prior?: Metric[] }) {
+  return (
+    <dl className="plan-metrics">
+      {rows.map((m) => {
+        const old = prior?.find((r) => r.label === m.label && r.unit === m.unit);
+        return (
+          <div key={m.label} data-metric={m.label}>
+            <dt>{m.label}</dt>
+            <dd>
+              <strong>{metricText(m)}</strong>
+              {old && old.value !== m.value && <small>Previously {metricText(old)}</small>}
+              {m.reason && <p>{m.reason}</p>}
+              <small>
+                {m.source} · {m.scope}
+                {m.denominator && " · " + m.denominator}
+              </small>
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+function Stock({ plan }: { plan: Simulation }) {
+  const { sector: r } = plan.report;
+  const rows = r.timeline ?? [];
+  const max = Math.max(1, ...rows.map((m) => Math.abs(m.balance)));
+  return (
+    <>
+      <h3>Stock movements</h3>
+      <p>Day numbers follow the exercise. A negative balance marks uncovered demand.</p>
+      <ol className="desk-list plan-stock">
+        {rows.map((x, i) => (
+          <li key={x.day + "-" + i}>
+            <span>Day {x.day}</span>
+            <span className="plan-scale" aria-hidden="true">
+              <i data-low={x.balance < 0} style={{ width: (Math.abs(x.balance) * 50) / max + "%" }} />
+            </span>
+            <b>{x.balance} left</b>
+            <span>
+              {x.gap > 0 ? x.gap + " short" : i === 0 ? "Opening" : (x.change > 0 ? "+" : "") + x.change + " change"}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <h3>Which facilities qualify in this exercise?</h3>
+      <p>
+        Commodity {displayValue(readPath(plan.inputs, ["spares", "commodity"]))} · Review day{" "}
+        {displayValue(readPath(plan.inputs, ["spares", "review_day"]))}
+      </p>
+      <ul className="desk-list">
+        {Object.entries(r.plant_holds ?? {}).map(([site, reason]) => (
+          <li key={site} className="desk-spread">
+            <b>Site {site}</b>
+            <span>{titleCase(reason)}</span>
+            <Badge status="hold" />
+          </li>
+        ))}
+        {r.eligible_plants?.map((site) => (
+          <li className="desk-spread" key={site}>
+            <b>Site {site}</b>
+            <span>In scope for the trial</span>
+          </li>
+        ))}
+      </ul>
+      {r.capacity && (
+        <>
+          <h3>Spare part operations</h3>
+          <Schedule result={r.capacity} />
+        </>
+      )}
+      <details className="desk-fold">
+        <summary>Drawing, lot and local spend assumptions</summary>
+        <Facts
+          values={{
+            ...(readPath(plan.inputs, ["spares", "baseline"]) as object),
+            source: readPath(plan.inputs, ["spares", "source"]),
+          }}
+        />
+        <Facts
+          values={{
+            local: moneyOutput(readPath(r, ["local_cents"])),
+            imported: moneyOutput(readPath(r, ["imported_cents"])),
+            unattributed: moneyOutput(readPath(r, ["unallocated_cents"])),
+          }}
+        />
+        <p>
+          A reseller address alone cannot establish local origin. This exercise produces no official local content
+          score.
+        </p>
+      </details>
+    </>
+  );
+}
+
+function Tools({ plan }: { plan: Simulation }) {
+  const result = plan.report.sector;
+  return (
+    <>
+      <h3>Pairs and tool life</h3>
+      <Facts
+        values={{
+          good_pairs: result.pairs,
+          starts_by_size: result.starts,
+          required_cycles: result.cycles,
+          available_cycles: readPath(result, ["available_cycles"]),
+          distinct_uses: readPath(result, ["use_count"]),
+          affected_uses: readPath(result, ["affected_uses"]),
+        }}
+      />
+      <p>
+        Each size rounds up separately. A shared shape can still have different duties, sides, markets and release
+        conditions.
+      </p>
+      <h3>Alternatives for this order</h3>
+      <div className="desk-grid">
+        {result.options?.map((row) => (
+          <article className="plan-choice" key={row.action}>
+            <div className="desk-spread">
+              <b>{titleCase(row.action)}</b>
+              <Badge status={row.plan} />
+            </div>
+            <strong>{moneyOutput(row.total_cents)}</strong>
+            <p>
+              {row.required_min} min required · {row.short_min} min short
+            </p>
+            <p>{row.cycles_short} cycles short</p>
+            <p>
+              {row.over_target_cents == null
+                ? "Target comparison unavailable"
+                : moneyOutput(row.over_target_cents) + " over target"}
+            </p>
+            {row.fee_by_size_cents && (
+              <details className="desk-fold">
+                <summary>Fee by size</summary>
+                <Facts
+                  values={Object.fromEntries(
+                    Object.entries(row.fee_by_size_cents).map(([k, v]) => [k, moneyOutput(v)]),
+                  )}
+                />
+              </details>
+            )}
+          </article>
+        ))}
+      </div>
+      <h3>Facility and chemistry review</h3>
+      <Facts values={readPath(plan.inputs, ["tooling", "facility"]) as object} />
+      <ol className="desk-list">
+        {rowsAt(plan.inputs, ["tooling", "evidence"]).map((e, i) => (
+          <li key={i}>
+            <b>
+              {displayValue(e.list)} · Edition {displayValue(e.edition)}
+            </b>
+            <p>
+              Site {displayValue(e.site)} · Lot {displayValue(e.lot)} · Reference {displayValue(e.reference)}
+            </p>
+            <p>
+              Reported result · {displayValue(e.result)} · Expires day {displayValue(e.expires)}
+            </p>
+          </li>
+        ))}
+      </ol>
+      <details className="desk-fold">
+        <summary>Styles, sizes and market uses</summary>
+        <ul className="desk-list">
+          {rowsAt(plan.inputs, ["tooling", "uses"]).map((use, i) => (
+            <li key={i}>
+              <b>
+                {displayValue(use.style)} · {displayValue(use.size)} · {displayValue(use.side)}
+              </b>
+              <p>
+                Use {displayValue(use.id)} · {displayValue(use.market)} · {displayValue(use.season)} ·{" "}
+                {displayValue(use.fixture)} · Rev {displayValue(use.revision)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </>
+  );
+}
+
+function Schedule({ result, prior }: { result: CalendarResult; prior?: CalendarResult }) {
+  const [week, select] = useState(0);
+  const weeks = [
+    ...new Set(result.assignments.flatMap((a) => [Math.floor(a.start / 10080), Math.floor((a.end - 1) / 10080)])),
+  ].sort((a, b) => a - b);
+  const current = weeks.includes(week) ? week : (weeks[0] ?? 0);
+  const start = current * 10080;
+  const rows = result.assignments.filter((a) => a.start < start + 10080 && a.end > start);
+  const limit = Math.max(480, ...rows.map((a) => Math.min(a.end - start, 10080)));
+  const changes = prior ? describeImpact(prior, result) : [];
+  return (
+    <>
+      <div className="desk-spread">
+        <p>
+          Elapsed minutes · {result.zone} · {result.assignments.length} scheduled in the model
+        </p>
+        {weeks.length > 0 && (
+          <Field label="Week">
+            <select value={current} onChange={(e) => select(Number(e.target.value))}>
+              {weeks.map((n) => (
+                <option key={n} value={n}>
+                  Week {n + 1}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </div>
+      {changes.length > 0 && (
+        <ul className="desk-warning">
+          {changes.map((s, i) => (
+            <li key={i}>{s}</li>
+          ))}
+        </ul>
+      )}
+      {result.unbooked.length > 0 && (
+        <div className="desk-warning">
+          <b>{result.unbooked.length} operations could not be scheduled</b>
+          {result.unbooked.map((u, i) => (
+            <p key={i}>
+              {u.id} · {u.reason}
+              {u.alternative_minute != null && " · Earliest alternative " + shiftCalendar(u.alternative_minute)}
+            </p>
+          ))}
+        </div>
+      )}
+      <ul className="desk-list">
+        {rows.map((row) => {
+          const pos = Math.max(0, row.start - start);
+          return (
+            <li key={row.id}>
+              <div className="desk-spread">
+                <b>{row.id}</b>
+                <span>
+                  {shiftCalendar(row.start)} to {shiftCalendar(row.end)}
+                </span>
+              </div>
+              <div className="plan-span" aria-hidden="true">
+                <i
+                  style={{
+                    marginInlineStart: (pos * 100) / limit + "%",
+                    width: ((Math.min(limit, row.end - start) - pos) * 100) / limit + "%",
+                  }}
+                />
+              </div>
+              <small>
+                {row.resources.join(" · ")} · {row.end - row.start} min
+                {row.setup_min ? " including " + row.setup_min + " min setup" : ""}
+              </small>
+            </li>
+          );
+        })}
+      </ul>
+      <p>Times show elapsed intervals from the start of the exercise. A slot here never reserves equipment.</p>
+    </>
+  );
+}
+
+function Risk({ report }: { report: PlanReport }) {
+  const [dimension, pick] = useState("parent");
+  const [basis, choose] = useState("spend");
+  const data = report.portfolio;
+  const exposure = data.exposure ?? {};
+  const shares = exposure[dimension]?.[basis];
+  return (
+    <>
+      <h3>Common suppliers and dependencies</h3>
+      <div className="desk-grid">
+        <Field label="Group by">
+          <select value={dimension} onChange={(e) => pick(e.target.value)}>
+            {Object.keys(exposure).map((k) => (
+              <option key={k} value={k}>
+                {k === "parent" ? "Legal parent" : titleCase(k)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Measure">
+          <select value={basis} onChange={(e) => choose(e.target.value)}>
+            {["spend", "demand", "capacity"].map((k) => (
+              <option key={k} value={k}>
+                {titleCase(k)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      {shares ? (
+        <>
+          <Facts
+            values={{
+              denominator: shares.denominator,
+              unknown_rows: shares.unknown_rows,
+              largest_share: shares.top == null ? null : (shares.top * 100).toFixed(2) + "%",
+              concentration: shares.hhi,
+            }}
+          />
+          <p>
+            Concentration adds the squared shares of the known {basis}. One means one source accounts for the full
+            denominator.
+          </p>
+          <ol className="desk-list">
+            {Object.entries(shares.shares).map(([label, value]) => (
+              <li key={label} className="desk-spread">
+                <b>{label}</b>
+                <span>{(100 * value).toFixed(2)}%</span>
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : (
+        <p>No comparable rows.</p>
+      )}
+      <Facts
+        values={{
+          uncovered_units: data.uncovered,
+          unknown_demand: data.unknown_demand,
+          recovery_days: data.recovery_days,
+        }}
+      />
+      <h3>Standard part candidates</h3>
+      <Facts
+        values={{
+          differences: data.differences,
+          missing_fields: data.missing_fields,
+          affected_occurrences: data.affected_occurrences,
+          modeled_net: moneyOutput(data.net_cents),
+        }}
+      />
+      <p>Geometry is a search aid. Only the design owner can release a substitution.</p>
+    </>
+  );
+}
+
+function Ledger({ plan }: { plan: Simulation }) {
+  const r = plan.report.portfolio;
+  const amount = (value?: number | null) => (r.currency ? moneyOutput(value, r.currency) : "—");
+  return (
+    <>
+      <h3>
+        Finance reconciliation · {r.period ?? "Period unknown"} · {r.currency ?? "Currency unknown"}
+      </h3>
+      <p>A dash means the ledger lacks comparable evidence. Assumptions cannot establish realized savings.</p>
+      <Facts
+        values={{
+          identified: amount(r.identified_cents),
+          approved: amount(r.approved_cents),
+          committed: amount(r.committed_cents),
+          modeled_difference: amount(r.simulated_benefit_cents),
+          realized: amount(r.realized_cents),
+          accepted_units: r.accepted,
+          allocated_cost: amount(r.actual_cents),
+          unallocated_residual: amount(r.residual_cents),
+        }}
+      />
+      <details className="desk-fold">
+        <summary>Inspect baseline, charges, returns and exclusions</summary>
+        <Facts
+          values={(readPath(plan.inputs, ["portfolio", "ledger"]) as object) ?? { status: "No ledger supplied" }}
+        />
+        <p>Source amounts use minor units. Check exchange terms before comparing currencies.</p>
+        <Facts values={{ charge_conflicts: r.charge_conflicts }} />
+      </details>
+      <h3>Capital alternatives</h3>
+      <Facts
+        values={{
+          capital: moneyOutput(r.initial_cents),
+          annual_net: moneyOutput(r.annual_net_cents),
+          payback_status: r.payback_status,
+          years_to_payback: r.payback_years,
+          net_present_value: moneyOutput(r.npv_cents),
+          unassigned: r.missing_orders,
+          conflicts: r.conflicting_candidates,
+        }}
+      />
+      {r.allocations?.map((a, i) => (
+        <p key={i}>
+          <b>{a.id}</b> · {a.orders.length ? a.orders.join(", ") : "No incremental orders"}
+        </p>
+      ))}
+      <Risk report={plan.report} />
+    </>
+  );
+}
+
+export function PlanReportView({ plan, prior, dirty }: { plan: Simulation; prior?: Simulation; dirty: boolean }) {
+  const [tab, select] = useState("Result");
+  const r = plan.report;
+  const priority =
+    plan.sector === "spares"
+      ? ["First shortage", "Mill shortfall", "Break-even price", "Estimated difference"]
+      : ["Starts needed", "Free time", "Refurbish shortfall", "Refurbish over target"];
+  const main = priority.flatMap((label) => r.metrics.filter((m) => m.label === label));
+  return (
+    <section className="desk-panel plan-report" aria-label="Scenario results">
+      <div className="desk-spread">
+        <h2>{dirty ? "Previous result" : r.summary}</h2>
+        <Badge status={r.status} />
+      </div>
+      {dirty && (
+        <p className="desk-warning" role="status">
+          Assumptions changed. Run the scenario to update these results before saving.
+        </p>
+      )}
+      <MetricList rows={main} prior={prior?.report.metrics} />
+      <nav className="desk-selector" aria-label="Planning results">
+        {["Result", "Schedule", "Finance", "Sources"].map((k) => (
+          <button key={k} type="button" aria-pressed={tab === k} onClick={() => select(k)}>
+            {k}
+          </button>
+        ))}
+      </nav>
+      {tab === "Result" && (
+        <>
+          {!!r.blockers.length && (
+            <section className="desk-warning">
+              <b>Needs attention · {r.blockers.length}</b>
+              {r.blockers.map((b, i) => (
+                <p key={i}>
+                  <b>{b.message}</b> {b.owner} · {b.action}
+                </p>
+              ))}
+            </section>
+          )}
+          {plan.sector === "spares" ? <Stock plan={plan} /> : <Tools plan={plan} />}
+          <details className="desk-fold">
+            <summary>All measurements and denominators</summary>
+            <MetricList rows={r.metrics} prior={prior?.report.metrics} />
+          </details>
+        </>
+      )}
+      {tab === "Schedule" && (
+        <>
+          <h3>Shared resources · portfolio</h3>
+          <p>
+            These jobs use the separate shared schedule in Assumptions. Move the earliest start or change a
+            reservation to test a delay.
+          </p>
+          <Schedule result={r.portfolio} prior={prior?.report.portfolio} />
+          <h3>Capacity windows and commitments</h3>
+          <Facts values={readPath(plan.inputs, ["portfolio", "calendars"]) as object} />
+          <ul className="desk-list">
+            {rowsAt(plan.inputs, ["portfolio", "commitments"]).map((c, i) => (
+              <li key={i}>
+                <b>{displayValue(c.resource)}</b> · {displayValue(c.start)} to {displayValue(c.end)} min reserved
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {tab === "Finance" && <Ledger plan={plan} />}
+      {tab === "Sources" && (
+        <>
+          <h3>Assumptions and limits</h3>
+          {r.assumptions.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+          <p>Disabled actions · {r.denied_actions.map(titleCase).join(" · ")}</p>
+          <div className="desk-source">
+            Input SHA-256 <code>{plan.input_sha256}</code>
+          </div>
+          <div className="desk-source">
+            Result SHA-256 <code>{plan.result_sha256}</code>
+          </div>
+          <SourceData value={plan.inputs} />
+          <SourceData label="Full calculation" value={r} />
+        </>
+      )}
+    </section>
+  );
+}
