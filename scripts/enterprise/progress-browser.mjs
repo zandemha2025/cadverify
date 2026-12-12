@@ -250,7 +250,7 @@ async function mobileResult(width) {
   await page.setViewportSize({width, height: width === 320 ? 673 : 844});
   await page.getByRole("navigation", {name: "Questions about this part"}).getByRole("button", {name: /^Specs/}).click();
   const panel = page.getByRole("region", {name: "Pressure wall screen"});
-  if (await panel.locator("details").getAttribute("open") === null) {
+  if (await panel.locator(":scope > details").getAttribute("open") === null) {
     await panel.getByText("Enter a rated pressure and grade").click();
   }
   const run = panel.getByRole("button", {name: "Screen stored CAD"});
@@ -273,9 +273,15 @@ async function mobileResult(width) {
     run.click(),
   ]);
   assert.equal(response.status(), 200);
-  assert.equal((await response.json()).review_status, "unreviewed");
+  const trial = await response.json();
+  assert.equal(trial.review_status, "unreviewed");
+  check(width + " referral cannot approve", trial.referral_required === true && trial.issue.code === "PRESSURE_SCREEN_UNAVAILABLE"
+    && trial.issue.required_value == null && trial.review_gaps.includes("independent_review"));
+  check(width + " geometry survived referral", trial.issue.measurement_unit === "mm" && trial.issue.measured_value > 0);
   const status = panel.getByRole("status");
-  await status.getByText("Measured below estimate").waitFor();
+  await status.getByText("Specialist review required").waitFor();
+  check(width + " unreviewed geometry with no verdict", /unreviewed/.test(await status.innerText())
+    && !/Measured (above|below)|PASS|FAIL/.test(await status.innerText()));
   const visible = await status.evaluate(async el => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const box = el.getBoundingClientRect();
@@ -284,6 +290,15 @@ async function mobileResult(width) {
   });
   check(width + " unreviewed result clear of setup and navigation", visible);
   await screenshot("pressure-" + width);
+  const gaps = status.locator("summary");
+  await gaps.focus();
+  await page.keyboard.press("Enter");
+  const items = status.getByRole("listitem");
+  check(width + " exposes the same missing evidence by keyboard",
+    JSON.stringify(await items.allTextContents()) === JSON.stringify(trial.review_gaps.map(k => k.replaceAll("_", " "))));
+  await page.keyboard.press("Enter");
+  await rated.fill("301");
+  check(width + " changing input clears prior geometry", !(await status.innerText()).trim());
 }
 
 try {

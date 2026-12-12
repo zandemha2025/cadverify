@@ -49,8 +49,8 @@ export function PressureScreen({ partKey, stl, blocked }: { partKey: string | nu
     <section aria-label="Pressure wall screen" style={{ margin: "14px 12px", fontSize: 12.5, lineHeight: 1.5, overflowWrap: "anywhere" }}>
       <b>Pressure wall screen · Unreviewed</b>
       <p style={{ margin: "4px 0 8px", color: "var(--ink2)" }}>
-        Saving operating conditions does not check the wall. This separate trial uses the stored CAD of a straight, concentric tube.
-        It assumes room temperature and joint efficiency of 0.70. The result stays here and cannot certify a design or approve service.
+        Review the geometry of a straight, concentric tube. The declared pressure and grade are unverified.
+        A qualified specialist must assess the duty and design evidence before any service decision.
       </p>
       {blocked || !partKey ? <span>{blocked || "A stored CAD file is required."}</span> : (
         <details>
@@ -83,7 +83,11 @@ export function PressureScreen({ partKey, stl, blocked }: { partKey: string | nu
               {busy ? "Measuring wall…" : "Screen stored CAD"}
             </button>
             <div ref={outcome} className="pressure-result" role="status" aria-live="polite">
-              {result && <><b>{result.heading}</b><div>{result.message}</div></>}
+              {result && <><b>{result.heading}</b><div>{result.message}</div>
+                {result.gaps && <details><summary style={{cursor:"pointer"}}>Missing evidence ({result.gaps.length})</summary>
+                  <ul>{result.gaps.map(key=><li key={key}>{key}</li>)}</ul>
+                </details>}
+              </>}
             </div>
           </div>
         </details>

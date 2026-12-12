@@ -19,6 +19,7 @@ export function pressureInput(rated: string, grade: string, stl: boolean, units:
 export interface PressureResult {
   heading: string;
   message: string;
+  gaps?: string[];
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -31,12 +32,17 @@ export function readPressureScreen(body: unknown, key: string, expected: Pressur
   if (!record(inputs) || inputs.material_grade !== expected.material_grade ||
       inputs.rated_pressure_bar !== expected.rated_pressure_bar || inputs.units !== expected.units) return null;
   if (!record(issue) || typeof issue.message !== "string" || !issue.message.trim()) return null;
-  const { message, code, measured_value: wall, required_value: required } = issue;
-  if (code === "PRESSURE_SCREEN_UNAVAILABLE") return { heading: "Screen unavailable", message };
-  if (code === "PRESSURE_SCREEN_MARGIN_UNRESOLVED") return { heading: "Margin unresolved", message };
-  if (typeof wall !== "number" || !Number.isFinite(wall) || wall <= 0 ||
-      typeof required !== "number" || !Number.isFinite(required) || required <= 0) return null;
-  if (code === "PRESSURE_SCREEN_FAIL" && wall < required) return { heading: "Measured below estimate", message };
-  if (code === "PRESSURE_SCREEN_PASS" && wall > required) return { heading: "Measured above estimate", message };
-  return null;
+  if (issue.code !== "PRESSURE_SCREEN_UNAVAILABLE" || issue.required_value != null || body.referral_required !== true) return null;
+  if (!Array.isArray(body.review_gaps) || !body.review_gaps.length ||
+      !body.review_gaps.every(key => typeof key === "string" && /^[a-z_]{1,60}$/.test(key))) return null;
+  const wall = issue.measured_value;
+  if (wall != null && (typeof wall !== "number" || !Number.isFinite(wall) || wall <= 0 || issue.measurement_unit !== "mm")) return null;
+  // Historical responses may still contain a threshold in their text. Keep only geometry and review gaps.
+  const geometry = wall == null ? "No reliable measurement." : "Estimated minimum wall from the mesh · " +
+    wall.toLocaleString("en-US", { maximumSignificantDigits: 5 }) + " mm.";
+  return {
+    heading: "Specialist review required",
+    message: geometry + " This trial is unreviewed. It provides no service limit or approval.",
+    gaps: body.review_gaps.map(k => k.replaceAll("_", " ")),
+  };
 }
