@@ -208,7 +208,7 @@ type Disposal = Receipt & {
   backup_disposal: string;
 };
 
-function FileReceipt({ ctx, record }: { ctx: Context; record: Receipt }) {
+function FileReceipt({ ctx, record, allowDownload }: { ctx: Context; record: Receipt; allowDownload: boolean }) {
   const [preview, review] = useState<Disposal | null>(null);
   const op = useOperation();
   const [notice, notify] = useState("");
@@ -240,9 +240,12 @@ function FileReceipt({ ctx, record }: { ctx: Context; record: Receipt }) {
       </small>
       <p>SHA-256</p>
       <code>{record.sha256}</code>
+      {!record.disposed_at && record.region !== ctx.policy.profile.region && (
+        <p className="desk-warning">This file belongs to a different region. Review the deployment record.</p>
+      )}
       <div className="desk-actions">
-        {!record.disposed_at && (
-          <button className="btn sm" disabled={op.busy || ctx.policy.blockers.length > 0} onClick={retrieve}>
+        {allowDownload && !record.disposed_at && (
+          <button className="btn sm" disabled={op.busy} onClick={retrieve}>
             Verify and download
           </button>
         )}
@@ -308,7 +311,7 @@ export function EncryptedFiles(ctx: Context) {
     ctx.policy.blockers.length > 0
       ? "Upload and download are paused. Review the file readiness checks."
       : ctx.policy.profile.mode !== "restricted"
-        ? "Encrypted uploads require a restricted upload policy."
+        ? "Choose a restricted upload policy to store or download encrypted files."
         : !ctx.admin.key_available
           ? "No encryption key is available for this region. Contact the deployment owner."
           : null;
@@ -368,7 +371,14 @@ export function EncryptedFiles(ctx: Context) {
         <Problem error={files.error} retry={files.retry} />
         {files.loading && <Waiting />}
         {files.data && !files.data.items.length && <p>No receipts on this page.</p>}
-        {files.data?.items.map((row) => <FileReceipt ctx={ctx} key={row.id} record={row} />)}
+        {files.data?.items.map((row) => (
+          <FileReceipt
+            ctx={ctx}
+            key={row.id}
+            record={row}
+            allowDownload={!blocked && row.region === ctx.policy.profile.region}
+          />
+        ))}
         <Pager offset={offset} more={!!files.data?.has_more} page={page} />
       </section>
     </>

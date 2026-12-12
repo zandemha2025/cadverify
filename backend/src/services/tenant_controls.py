@@ -12,7 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ulid import ULID
 
 from src.auth.rbac import OrgAuthContext
-from src.db.tenant_controls import ControlEvent, ControlledObject, DataHold, PolicyChange, TenantPolicy
+from src.db.tenant_controls import (
+    ControlEvent,
+    ControlledObject,
+    DataHold,
+    PolicyChange,
+    TenantPolicy,
+)
 from src.services.usage_access import lock_key, now, principal
 from src.services.usage_service import digest
 
@@ -50,13 +56,25 @@ DEFAULT_REVIEW = {"admin_seats": [], "max_delegation_days": 365, "max_approval_d
                   "separate_grantor": False, "separate_releaser": False}
 
 
-async def admin(session: AsyncSession, ctx: OrgAuthContext) -> str:
+async def admin(session: AsyncSession, ctx: OrgAuthContext, *, lock: bool = False) -> str:
     if not ctx.org_id or ctx.api_key_id or ctx.is_superadmin:
         raise HTTPException(403, "Identity settings require a customer administrator session")
-    member, role, writable = await principal(session, ctx.org_id, ctx.user_id)
+    member, role, writable = await principal(session, ctx.org_id, ctx.user_id, lock=lock)
     if member.org_role != "admin" or role == "superadmin" or not writable:
         raise HTTPException(403, "Customer administrator required")
     return ctx.org_id
+
+
+async def confirm_admin_session(session: AsyncSession, ctx: OrgAuthContext, cookie: str) -> None:
+    """Hold the current account and membership through the short write transaction."""
+    from src.auth.dashboard_session import unsign_payload
+    from src.db.models import User
+
+    await admin(session, ctx, lock=True)
+    login = unsign_payload(cookie)
+    version = await session.scalar(select(User.session_version).where(User.id == ctx.user_id))
+    if not login or login.user_id != ctx.user_id or login.session_version != version:
+        raise HTTPException(401, "Sign in again to confirm this action")
 
 
 async def policy_for(session: AsyncSession, org_id: str, *, lock: bool = False) -> TenantPolicy | None:
@@ -230,12 +248,16 @@ async def change(session: AsyncSession, ctx: OrgAuthContext, operation: str, bod
         body["profile"].setdefault("named_only_programs", policy.profile["named_only_programs"])
     if not policy.version and operation == "profile" and body["profile"]["legal_owner_id"] != ctx.user_id:
         raise HTTPException(403, "The initial legal owner must configure the policy")
-    if policy.version and policy.profile.get("legal_owner_id") != ctx.user_id and operation == "profile":
-        # A recovery operator may turn off strict SSO but cannot alter custody or access policy.
-        recovered = {**policy.profile, "identity": "local"}
-        if policy.profile.get("recovery_admin_id") != ctx.user_id or body["profile"] != recovered:
+    if operation == "recover_identity":
+        # A designated operator may restore sign-in after the owner leaves.
+        # Copy every other field directly from the locked policy, including holds and custody.
+        if (not mfa_session or policy.profile.get("identity") != "oidc_mfa"
+                or policy.profile.get("recovery_admin_id") != ctx.user_id):
+            raise HTTPException(403, "Designated recovery administrator required")
+        policy.profile = {**policy.profile, "identity": "local"}
+    elif operation == "profile":
+        if policy.version and policy.profile.get("legal_owner_id") != ctx.user_id:
             raise HTTPException(403, "Policy change requires the legal owner")
-    if operation == "profile":
         if body["profile"]["identity"] == "oidc_mfa":
             from src.auth import two_step
             from src.auth.sso_org import sso_org_id

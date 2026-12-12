@@ -255,6 +255,10 @@ async def restore_current(lab, buyers, old, approved, expected, monkeypatch, rep
     await restore("consistent", monkeypatch)
     owner, buyer, supplier = clients["owner"], buyers["owner"], buyers["other"]
     assert await counts() == expected
+    current = success(await owner.get(ROOT))
+    assert current["profile"]["mode"] == "standard"
+    assert (await owner.get(OBJECTS + "/held")).status_code == 409
+    restricted = await put(owner, current["version"], {**current["profile"], "mode": "restricted"})
     assert (await owner.get(OBJECTS + "/held")).status_code == 503
     monkeypatch.setenv("TENANT_KEYRING_JSON", (LAB / "keyring").read_text())
     shutil.copytree(LAB / "copy", LAB / "recovered")
@@ -264,6 +268,9 @@ async def restore_current(lab, buyers, old, approved, expected, monkeypatch, rep
     assert (await owner.get(OBJECTS + "/disposed")).status_code == 410
     assert success(await owner.get(OBJECTS + "/held/disposal"))["held"]
     assert len(success(await owner.get(ROOT))["holds"]) == 2
+    restored = await put(owner, restricted["version"], current["profile"])
+    assert restored["holds"] == current["holds"] and restored["profile"] == current["profile"]
+    assert (await owner.get(OBJECTS + "/held")).status_code == 409
     async with get_session_factory()() as db:
         assert await db.scalar(select(Job.status).filter_by(org_id=tenant["org"])) == "queued"
         assert await db.scalar(text("SELECT ciphertext IS NULL AND disposed_at IS NOT NULL "

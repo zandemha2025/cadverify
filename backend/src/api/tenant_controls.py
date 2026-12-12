@@ -17,7 +17,6 @@ from src.services import tenant_audit as audit
 from src.services import tenant_controls as controls
 from src.services import tenant_vault as vault
 
-
 _ADMIN = require_org_role(OrgRole.admin)
 
 
@@ -232,8 +231,7 @@ async def protected_upload(
     ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
-    return await vault.upload(session, await controls.admin(session, ctx), ctx.user_id,
-                              command_id, expected_version, request)
+    return await vault.upload(session, ctx, command_id, expected_version, request)
 
 
 @router.get("/objects/{object_id}")
@@ -275,17 +273,23 @@ async def _recovery_ticket(session: AsyncSession, request: Request, ctx: OrgAuth
     import time
 
     from src.auth import two_step
+    from src.services.usage_access import lock_key
 
     org = await controls.admin(session, ctx)
     login = unsign_payload(request.cookies.get(COOKIE_NAME, ""))
     if (not login or login.proof != "local_mfa" or login.user_id != ctx.user_id or organization != org
             or not 0 <= time.time() - login.issued_at <= 900):
         raise HTTPException(403, "Sign in with a fresh local authenticator code for recovery")
+    writing = request.method == "POST"
+    if writing:
+        # Match the policy writer's order before locking the administrator and MFA record.
+        await lock_key(session, "controls", org)
+        await controls.confirm_admin_session(session, ctx, request.cookies.get(COOKIE_NAME, ""))
     policy = await controls.policy_for(session, org)
     if (not policy or policy.profile.get("identity") != "oidc_mfa"
             or policy.profile.get("recovery_admin_id") != ctx.user_id):
         raise HTTPException(403, "Designated recovery administrator required")
-    challenge = await two_step.load(session, ctx.user_id)
+    challenge = await two_step.load(session, ctx.user_id, for_update=writing)
     if (not challenge or not challenge.enabled
             or await two_step.signs_in_with_single_sign_on(session, ctx.user_id)):
         raise HTTPException(403, "Local multi-factor sign-in required")
@@ -345,9 +349,8 @@ async def recover_identity(
     policy, expected = await _recovery_ticket(session, request, ctx, organization)
     if confirm != "restore" or not hmac.compare_digest(ticket, expected):
         raise HTTPException(403, "Reopen the recovery form and confirm the organization")
-    await controls.change(session, ctx, "profile", {
-        "profile": {**policy.profile, "identity": "local"},
-        "expected_version": policy.version, "command_id": "recover-" + ticket[:32]})
+    await controls.change(session, ctx, "recover_identity", {
+        "expected_version": policy.version, "command_id": "recover-" + ticket[:32]}, mfa_session=True)
     await controls.control_event(session, policy, ctx.user_id, "identity.recovered", organization)
     return _recovery_page(response, "Standard sign-in restored",
                           "<p>The organization can use standard sign-in again. Other settings stayed the same.</p>")

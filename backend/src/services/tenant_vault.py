@@ -16,8 +16,18 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth.dashboard_session import COOKIE_NAME
+from src.auth.rbac import OrgAuthContext
+from src.db.engine import get_session_factory
 from src.db.tenant_controls import ControlledObject, TenantPolicy
-from src.services.tenant_controls import blockers, control_event, held, policy_for
+from src.services.tenant_controls import (
+    admin,
+    blockers,
+    confirm_admin_session,
+    control_event,
+    held,
+    policy_for,
+)
 from src.services.usage_access import lock_key, now
 
 MAX_BYTES = 4 * 1024 * 1024
@@ -74,12 +84,22 @@ def receipt(obj: ControlledObject) -> dict:
             "policy_version": obj.policy_version, "region": obj.region, "disposed_at": obj.disposed_at}
 
 
-async def upload(session: AsyncSession, org: str, actor: int, command_id: str, version: int, request: Request) -> dict:
-    policy = await _tenant(session, org, version=version)
+def _require_restricted(policy: TenantPolicy) -> None:
     if policy.profile["mode"] != "restricted" or blockers(policy.profile, policy.retention):
         raise HTTPException(409, "Unresolved deployment or retention evidence")
-    region = policy.profile["region"]
-    key_version, key = _key(org, region)
+
+
+async def upload(session: AsyncSession, ctx: OrgAuthContext, command_id: str, version: int, request: Request) -> dict:
+    # Reject unapproved transfers before accepting any bytes. Release the connection
+    # so a slow sender cannot hold up an incident order, offboarding or key rotation.
+    async with get_session_factory()() as admission:
+        org = await admin(admission, ctx)
+        initial = await policy_for(admission, org)
+        if not initial or initial.version != version:
+            raise HTTPException(409, "Confirm the current tenant policy")
+        _require_restricted(initial)
+        _key(org, initial.profile["region"])
+
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > MAX_BYTES:
@@ -88,6 +108,11 @@ async def upload(session: AsyncSession, org: str, actor: int, command_id: str, v
     if not data:
         raise HTTPException(422, "Empty upload")
     digest = hashlib.sha256(data).hexdigest()
+    policy = await _tenant(session, org, version=version)
+    await confirm_admin_session(session, ctx, request.cookies.get(COOKIE_NAME, ""))
+    _require_restricted(policy)
+    actor, region = ctx.user_id, policy.profile["region"]
+    key_version, key = _key(org, region)
     prior = await session.get(ControlledObject, (org, command_id))
     if prior:
         if prior.digest != digest or prior.owner_id != actor or prior.disposed_at:
@@ -108,7 +133,8 @@ async def download(session: AsyncSession, org: str, actor: int, object_id: str) 
     obj = await _object(session, org, object_id)
     if obj.disposed_at or obj.ciphertext is None:
         raise HTTPException(410, "Controlled object disposed")
-    if policy.profile.get("region") != obj.region or blockers(policy.profile, policy.retention):
+    _require_restricted(policy)
+    if policy.profile.get("region") != obj.region:
         raise HTTPException(409, "Confirm the approved region and data boundary")
     if _expired(policy, obj, now()):
         raise HTTPException(410, "Controlled object expired")

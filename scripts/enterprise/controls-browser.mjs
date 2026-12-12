@@ -215,7 +215,7 @@ await checkWorkspace(async ({ p, team, open, rec, view, button, noClip, req }) =
     );
     await go();
     await nav("Encrypted files");
-    await notice("Encrypted uploads require a restricted upload policy.");
+    await notice("Choose a restricted upload policy to store or download encrypted files.");
     rec("The standard policy never offers an encrypted upload", (await field("Original file").count()) === 0);
     await nav("Profile");
     await field("Upload policy").selectOption("restricted");
