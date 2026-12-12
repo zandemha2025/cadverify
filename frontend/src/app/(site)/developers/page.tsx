@@ -36,7 +36,7 @@ Content-Type: multipart/form-data`
     "id": "fusion",
     "title": "Fusion 360 experiment",
     "body": "The local experiment previews a saved STEP revision before upload. It requires a configured test site, a temporary read-write key and a synthetic sample. Public distribution is on hold pending signing and tests inside Fusion.",
-    "href": "https://github.com/zandemha2025/cadverify/tree/main/integrations/fusion360#readme",
+    "href": "/developers/fusion",
     "link": "Read the experiment guide"
   },
   {
