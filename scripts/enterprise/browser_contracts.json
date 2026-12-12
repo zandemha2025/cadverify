@@ -463,5 +463,17 @@
       "An empty partial scan makes no clearance claim",
       "The earlier workspace also opens a measured neighbor"
     ]
+  },
+  "key": {
+    "minimum": 28,
+    "artifact": "seven-days.png",
+    "required": [
+      "First key lasts seven days",
+      "Stale request created nothing",
+      "Replacement respects the shorter limit",
+      "Viewer keyboard selection stays read only",
+      "Readback survives a policy outage",
+      "Blank name creates a bounded default key"
+    ]
   }
 }
