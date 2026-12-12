@@ -32,10 +32,12 @@
     "artifact": "wrong-org-blocked.png"
   },
   "controls": {
-    "minimum": 34,
+    "minimum": 36,
     "required": [
       "Open hold prevents ownership transfer",
-      "Downloaded original matches synthetic bytes"
+      "Downloaded original matches synthetic bytes",
+      "Standard policy keeps the receipt and withholds the original",
+      "Restoring the restricted policy returns the same original"
     ],
     "artifact": "audit.png"
   },
@@ -251,5 +253,13 @@
       "creator revoked the saved link"
     ],
     "artifact": "v4-held.png"
+  },
+  "coverage": {
+    "minimum": 14,
+    "required": [
+      "Setup and inspection survive a quantity change",
+      "Incomplete routes stay outside finished prices"
+    ],
+    "artifact": "coverage-320.png"
   }
 }
