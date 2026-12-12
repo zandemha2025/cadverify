@@ -13,7 +13,10 @@ from src.services import accuracy_service, cost_decision_service, outbound, rfq_
 from tests.test_process_cost_new import _drivers
 
 
-@pytest.mark.parametrize("process", sorted(COSTED_PROCESSES, key=lambda p: p.value))
+COSTED_ROUTES = sorted(COSTED_PROCESSES, key=lambda p: p.value)
+
+
+@pytest.mark.parametrize("process", COSTED_ROUTES)
 def test_each_process_has_verifiable_operations_and_rejects_one_missing_line(process):
     from src.costing.route_scope import missing_operations
 
@@ -44,6 +47,7 @@ def test_incomplete_route_never_wins_or_supplies_a_finished_export_price():
             "variable_cost_usd": 7, "missing_operations": [], "route_complete": True}
     lookup = {(e["process"], 250): SimpleNamespace(**e) for e in (partial, good)}
     decision = make_vs_buy(lookup, [250], {})
+    assert decision is not None
     assert decision.recommendation[250]["process"] == "cnc_5axis"
     result = {"estimates": [partial, good], "decision": {"recommendation": {
         "250": {"process": "cnc_3axis", "unit_cost_usd": 1.25, "quantity": 250}}}}
@@ -158,6 +162,7 @@ def test_turning_the_part_over_does_not_create_a_second_outside_finishing_order(
             process, _drivers(), material, "aluminum", 25, rates, "US", n_setups_override=setups,
         )
         assert estimate.line_items["finishing"] == 150 / 25 + 4
+        assert estimate.qty_model is not None
         assert model_at(estimate.qty_model, 25) == pytest.approx(estimate.unit_cost_usd, abs=0.0005)
 
 
