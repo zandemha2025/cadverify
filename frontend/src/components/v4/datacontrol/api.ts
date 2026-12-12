@@ -82,8 +82,8 @@ export function deleteAccount(confirmEmail: string): Promise<Receipt> {
   return call<Receipt>("/account/delete", jsonBody("POST", { confirm_email: confirmEmail }));
 }
 
-export function deletionStatus(id: string): Promise<Receipt> {
-  return call<Receipt>(`/data-deletions/${enc(id)}`);
+export function deletionStatus(id: string, signal?: AbortSignal): Promise<Receipt> {
+  return call<Receipt>(`/data-deletions/${enc(id)}`, { signal });
 }
 
 /* ── share links ─────────────────────────────────────────────────────────── */

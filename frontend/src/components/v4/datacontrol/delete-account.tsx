@@ -16,8 +16,8 @@ import { forget } from "../home/data";
 import { forgetLoaded } from "../records/api";
 import { clearCachedMeshes } from "../part/mesh-cache";
 import { accountDeletionPreview, deleteAccount } from "./api";
-import { useDialogFocus } from "./delete-part";
-import { accountRemovalLines, emailMatches, receiptLine, type AccountPreview, type Receipt } from "./words";
+import { accountRemovalLines, emailMatches, type AccountPreview, type Receipt } from "./words";
+import { DeletionDialog, DeletionReceipt } from "./deletion-receipt";
 import "./data.css";
 
 export function DeleteAccountPanel({ email }: { email: string | null }) {
@@ -45,6 +45,7 @@ export function DeleteAccountPanel({ email }: { email: string | null }) {
   const address = preview?.email ?? email ?? "";
   const close = () => {
     setOpen(false);
+    setPreview(null);
     setTyped("");
     setErr(null);
     setLoadErr(null);
@@ -77,7 +78,7 @@ export function DeleteAccountPanel({ email }: { email: string | null }) {
           {!open ? (
             <>
               <p className="dc-p">
-                Deletes your sign-in account for good. Organizations only you are in are deleted with it; you leave the others, and what you made there stays with them. It can&apos;t be undone.
+                This closes your sign-in account and any organization where you are the only member. Work you did in shared organizations stays there. This can&apos;t be undone.
               </p>
               <div className="dc-acts">
                 <button className="btn sm" type="button" onClick={() => setOpen(true)}>
@@ -102,7 +103,7 @@ export function DeleteAccountPanel({ email }: { email: string | null }) {
             </p>
           ) : !preview.can_delete ? (
             <>
-              <p className="dc-p">Your account can&apos;t be deleted yet:</p>
+              <p className="dc-p">Your account can&apos;t be deleted yet.</p>
               {preview.blockers.map((b) => (
                 <p key={b.org_id} className="dc-warn" role="alert">
                   {b.message}
@@ -119,7 +120,7 @@ export function DeleteAccountPanel({ email }: { email: string | null }) {
             </>
           ) : (
             <>
-              <p className="dc-p">Deletes now:</p>
+              <p className="dc-p">How closing your account affects your data</p>
               <ul className="dc-list">
                 {accountRemovalLines(preview).map((l) => (
                   <li key={l}>{l}</li>
@@ -170,33 +171,16 @@ export function DeleteAccountPanel({ email }: { email: string | null }) {
 
 /** Over the page (signed out now): the receipt, and Continue to the public site. */
 function AccountDeleted({ receipt }: { receipt: Receipt }) {
-  const id = React.useId();
   const go = () => window.location.replace(new URL("/", window.location.origin).toString());
-  const { ref, onKeyDown } = useDialogFocus(go);
   return (
-    <div className="dc-back">
-      <div ref={ref} className="dc-dlg" role="dialog" aria-modal="true" aria-labelledby={id} onKeyDown={onKeyDown}>
-        <h2 id={id}>Account deleted</h2>
-        <p className={receipt.status === "done" ? "dc-ok" : "dc-p"} role="status">
-          {receiptLine(receipt)}
-        </p>
-        <p className="dc-p">
-          You&apos;re signed out on every browser. Deletion ID <span className="mono">{receipt.id}</span>.
-        </p>
-        <details className="dc-kept">
-          <summary>What stays</summary>
-          <ul>
-            {receipt.kept.map((k) => (
-              <li key={k}>{k}</li>
-            ))}
-          </ul>
-        </details>
-        <div className="dc-acts">
-          <button className="btn sm ink" type="button" onClick={go}>
-            Continue
-          </button>
-        </div>
+    <DeletionDialog title="Account deletion receipt" onClose={go} showingReceipt>
+      <DeletionReceipt initial={receipt} />
+      <p className="dc-p">You&apos;re signed out on every browser.</p>
+      <div className="dc-acts">
+        <button className="btn sm ink" type="button" onClick={go}>
+          Continue
+        </button>
       </div>
-    </div>
+    </DeletionDialog>
   );
 }

@@ -55,15 +55,46 @@ test("a part's delete lists what goes, plainly, from the counts", () => {
   assert.ok(!partRemovalLines({ ...PREVIEW, source_kept: false }, false).includes("The stored file you uploaded"));
 });
 
-test("receipts say what is done and what is still going", () => {
-  const base: Receipt = { id: "01DEL", scope: "part", target: "a", status: "done", removed: {}, files: { steps_total: 4, steps_done: 4, removed: 6, retrying: false }, created_at: null, completed_at: null, kept: [] };
-  assert.match(receiptLine(base), /^Deleted\./);
-  assert.equal(
-    receiptLine({ ...base, status: "removing_files", files: { steps_total: 4, steps_done: 1, removed: 2, retrying: true } }),
-    "The records are deleted. Removing the stored files: 1 of 4 storage areas done, retrying.",
-  );
-  assert.match(receiptLine({ ...base, status: "failed" }), /deletion ID: 01DEL/);
-  assert.match(receiptLine({ ...base, scope: "organization" }), /organization's files/);
+const receipt: Receipt = {
+  id: "01DEL", scope: "part", target: "a", status: "done", removed: {},
+  files: { steps_total: 4, steps_done: 4, removed: 6, retrying: false },
+  created_at: null, completed_at: null, kept: [],
+};
+
+test("legacy receipts stop short of confirming file disposal", () => {
+  for (const scope of ["part", "organization", "account"] as const) {
+    const line = receiptLine({ ...receipt, scope });
+    assert.match(line, /does not confirm final file cleanup/);
+    assert.doesNotMatch(line, /are gone|complete|finished/i);
+  }
+  assert.match(receiptLine({ ...receipt, status: "removing_files" }), /cleanup is still pending/);
+  assert.match(receiptLine({ ...receipt, status: "failed" }), /support.*01DEL/);
+});
+
+test("a pending check or a failed step always overrides an early completion", () => {
+  const pending = { ...receipt, files: { ...receipt.files, state: "pending_sweep" as const } };
+  assert.match(receiptLine(pending), /final check.*pending/i);
+  assert.doesNotMatch(receiptLine(pending), /gone|complete|finished/);
+  const done = { ...receipt, files: { ...receipt.files, state: "complete" as const } };
+  assert.match(receiptLine(done), /File cleanup is complete.*Backups/);
+  for (const r of [
+    { ...done, files: { ...done.files, final_sweep_due_at: nov20 } },
+    { ...done, files: { ...done.files, steps_done: 2 } },
+    { ...done, status: "failed" as const },
+    { ...done, status: "removing_files" as const },
+  ]) assert.doesNotMatch(receiptLine(r), /complete|finished|gone/);
+});
+
+test("hold, policy, error and retry states describe different actions", () => {
+  const pending = (state: Receipt["files"]["state"]) => receiptLine({
+    ...receipt, status: "removing_files", files: { ...receipt.files, steps_done: 1, state },
+  });
+  assert.match(pending("paused_hold"), /legal hold.*paused/i);
+  assert.match(pending("paused_policy"), /policy.*paused/i);
+  assert.match(pending("retrying"), /retry.*1 of 4/i);
+  assert.match(pending("removing"), /1 of 4/);
+  assert.match(pending("failed"), /support.*01DEL/);
+  assert.doesNotMatch(pending("paused_hold"), /retry|gone|complete/);
 });
 
 test("link ends read as dates or plain states", () => {
@@ -113,7 +144,7 @@ test("deleting the organization: typed name must match exactly; the list counts 
   assert.match(after, /their own workspace, named "<first name>'s workspace" \(new and empty if they don't have one\)\. Nothing from Kestrel Aero is in it\./);
   assert.match(after, /Other members' own plans aren't changed\.$/);
   assert.doesNotMatch(orgMembersAfterLine({ ...paying, will_remove: { ...paying.will_remove, members: 1 } }), /other member/);
-  assert.match(receiptLine({ id: "01DEL", scope: "organization", target: "o", status: "done", removed: { pro_plan_cancelled: true }, files: { steps_total: 1, steps_done: 1, removed: 0, retrying: false }, created_at: null, completed_at: null, kept: [] } as Receipt), /your Pro plan is cancelled\.$/);
+  assert.match(receiptLine({ id: "01DEL", scope: "organization", target: "o", status: "done", removed: { pro_plan_cancelled: true }, files: { steps_total: 1, steps_done: 1, removed: 0, retrying: false }, created_at: null, completed_at: null, kept: [] } as Receipt), /Your Pro plan is cancelled\./);
 });
 
 const ACCOUNT: AccountPreview = {
@@ -146,10 +177,14 @@ test("deleting your account: the typed email must be the account's, ignoring cas
   assert.equal(emailMatches("   ", "mia@acme-aero.com"), false);
 });
 
-test("an account receipt says what is gone, or what ScaleCAD is still removing", () => {
-  const base: Receipt = { id: "01ACCOUNT", scope: "account", target: "7", status: "done", removed: { organizations_deleted: 1 }, files: { steps_total: 6, steps_done: 6, removed: 9, retrying: false }, created_at: null, completed_at: null, kept: [] };
-  assert.equal(accountReceiptLine(base), "Deleted. Your account and the organization only you were in are gone.");
-  assert.equal(receiptLine({ ...base, removed: { organizations_deleted: 0 } }), "Deleted. Your account is gone.");
-  assert.equal(receiptLine({ ...base, status: "removing_files", files: { steps_total: 6, steps_done: 2, removed: 3, retrying: true } }), "Your account is deleted. Stored files: 2 of 6 storage areas removed, retrying. ScaleCAD finishes the rest; nothing more is needed from you.");
-  assert.match(receiptLine({ ...base, status: "failed" }), /01ACCOUNT/);
+test("account closure distinguishes personal organizations from pending storage checks", () => {
+  const account: Receipt = {
+    ...receipt, scope: "account", removed: { organizations_deleted: 1 },
+    files: { ...receipt.files, state: "pending_sweep" },
+  };
+  assert.match(accountReceiptLine(account), /1 organization.*final check/i);
+  assert.match(receiptLine({ ...account, removed: { organizations_deleted: 2 } }), /2 organizations/);
+  assert.match(receiptLine({ ...account, removed: { organizations_deleted: 0 } }), /Your account is closed/);
+  assert.match(receiptLine({ ...account, status: "failed" }), /support.*01DEL/);
+  assert.doesNotMatch(receiptLine(account), /gone|complete|nothing more/);
 });
