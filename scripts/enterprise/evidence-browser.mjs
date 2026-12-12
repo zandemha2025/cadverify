@@ -129,6 +129,15 @@ await checkWorkspace(async (workspace) => {
   await view(reviewer, "reviewed-actual", true);
   await p.goto(ledger + "?tab=report");
   await head(p, "Actual · 1 matched").waitFor();
+  const selected = (await req(p, api + "/report")).data;
+  rec(
+    "A price without job measurements records all missing fields",
+    selected.actual_count === 1 &&
+      selected.missing_observations.delivered_unit_usd === 1 &&
+      selected.missing_observations.run_minutes_good_unit === 1 &&
+      selected.missing_observations.yield_fraction === 1,
+  );
+  await head(p, "Missing job observations").waitFor();
   await view(p, "private-report", true);
   const stranger = await open(team.outside);
   await stranger.goto(url);
@@ -157,6 +166,11 @@ await checkWorkspace(async (workspace) => {
   );
   await p.reload();
   await p.locator(".desk-badge").filter({ hasText: "Approved" }).waitFor();
+  const history = (page) => page.getByText("Study review history", { exact: true });
+  await history(p).press("Enter");
+  await txt(p, "Private calculation approved").waitFor();
+  rec("Approval has a saved reviewer and time", accepted.history.length === 1 &&
+    accepted.history[0].actor === accepted.reviewed_by && !!accepted.history[0].at);
   await view(p, "reviewed-study");
   await p.goto(url);
   await read(p, "Accepted");
@@ -164,6 +178,10 @@ await checkWorkspace(async (workspace) => {
   rec("Withdrawn receipt excluded", !withdrawal.eligible && withdrawal.exclusions.includes("withdrawn"));
   await reviewer.goto(study);
   await txt(reviewer, "Quarantined").first().waitFor();
+  await reviewer.getByText("A source is no longer eligible.", { exact: false }).waitFor();
+  await noClip(reviewer, 390);
+  await reviewer.getByText("A source is no longer eligible.", { exact: false }).scrollIntoViewIfNeeded();
+  await view(reviewer, "withdrawn-study-390");
   await view(reviewer, "quarantined", true);
   rec("Factor withheld from browser", !(await reviewer.locator(".desk").innerText()).includes(String(fit.factor)));
   const held = (await req(reviewer, api + "/fits/" + fit.id)).data;
@@ -181,10 +199,41 @@ await checkWorkspace(async (workspace) => {
       rolled.factor === null &&
       !rolled.inputs.length,
   );
+  await reviewer.reload();
+  await history(reviewer).press("Enter");
+  await txt(reviewer, "Private calculation rolled back").waitFor();
+  rec(
+    "History retains approval and rollback without the former prices",
+    rolled.history.length === 2 &&
+      rolled.history[1].decision === "rollback" &&
+      (await txt(reviewer, "Private calculation approved").isVisible()) &&
+      !(await reviewer.locator(".desk").innerText()).includes(String(fit.factor)),
+  );
+  await noClip(reviewer, 320, "rtl");
+  await noClip(reviewer, 390);
+  await txt(reviewer, "Private calculation rolled back").scrollIntoViewIfNeeded();
+  await view(reviewer, "rolled-back-390");
   await p.goto(ledger + "?tab=report");
   await p.getByText("No comparable observations. Accuracy is unknown.", { exact: true }).waitFor();
   rec("Comparison no longer visible", (await req(p, api + "/report")).data.metrics.actual.count === 0);
+  await txt(p, "Inspect 1 excluded line").press("Enter");
+  const trace = link(p, id);
+  await trace.waitFor();
+  const excluded = (await req(p, api + "/report")).data;
+  rec(
+    "Exclusions link to the withdrawn receipt without returning its price",
+    excluded.exclusion_rows[0].id === id &&
+      excluded.exclusion_rows[0].reasons.includes("withdrawn") &&
+      !JSON.stringify(excluded).includes("95.55") &&
+      (await trace.getAttribute("href")).includes(id),
+  );
   await view(p, "comparison-withdrawn", true);
+  await noClip(p, 390);
+  await trace.scrollIntoViewIfNeeded();
+  await view(p, "excluded-line-390");
+  await trace.press("Enter");
+  await read(p, "Withdrawn");
+  await noClip(p, 1280);
   await p.goto(ledger + "?tab=file");
   const download = async (name) => {
     const [item] = await Promise.all([p.waitForEvent("download"), button(p, name).click()]);

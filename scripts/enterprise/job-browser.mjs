@@ -82,8 +82,27 @@ await checkWorkspace(async (workspace) => {
   );
   await p.goto(ledger + "?tab=report");
   await p.getByRole("heading", { name: /Run minutes.*1 matched/ }).waitFor();
-  await p.getByText("Inspect matched and missing values", { exact: true }).click();
+  rec(
+    "Missing delivered cost stays separate from a measured zero",
+    report.actual_count === 1 &&
+      report.missing_observations.delivered_unit_usd === 1 &&
+      !Object.hasOwn(report.missing_observations, "unattended_minutes") &&
+      report.missing_predictions.unattended_minutes === 1,
+  );
+  await p.getByRole("heading", { name: "Missing job observations" }).waitFor();
+  await p.getByText("Inspect matched and missing values", { exact: true }).press("Enter");
+  await p.getByText("Missing from the job record · Delivered cost per piece (USD)", { exact: true }).waitFor();
+  rec(
+    "Job detail identifies both the original source and the estimate",
+    lot.decision_id === accepted.decision_id &&
+      lot.snapshot_hash === accepted.snapshot_hash &&
+      lot.source_doc_sha256 === values.source_doc_sha256 &&
+      (await p.getByText(lot.source_doc_sha256, { exact: true }).count()) > 0,
+  );
   await p.getByText("Source before estimate", { exact: true }).first().waitFor();
   for (const width of [320, 390, 1360]) await noClip(p, width, width === 320 ? "rtl" : "ltr");
   await view(p, "job-comparison", true);
+  await noClip(p, 390);
+  await p.getByText("Missing from the job record", { exact: false }).scrollIntoViewIfNeeded();
+  await view(p, "job-identity-390");
 });

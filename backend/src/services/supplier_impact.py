@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import or_, select
 
-from src.db.models import CostDecision, GroundTruthRecordRow
+from src.db.models import AuditLog, CostDecision, GroundTruthRecordRow
 from src.db.supplier_evidence import CostEvidence, EvidenceFit
 from src.services import usage_access as access
 from src.services.audit_service import append_audit_entry
@@ -136,30 +136,61 @@ async def _recompute(session, rows):
             "independent_cad_count": len(groups), "factor": str(median(median(g) for g in groups.values()))}
 
 
-async def _fit_view(session, ctx, row):
+def _approval_stamp(row, grants):
+    return digest([row.org_id, row.id, row.fingerprint, row.reviewed_by, row.reviewed_at.isoformat(), grants])
+
+
+async def _hold_reason(session, row, events):
+    if row.status == "rolled_back":
+        return None
+    if row.body.get("actor") != row.actor_id or digest(row.body) != row.fingerprint:
+        return "calculation_changed"
     ids = row.body["evidence_ids"]
-    await _inputs(session, ctx, ids)
+    try:
+        owner = await actor(session, row.org_id, row.actor_id)
+        inputs, grants = await _inputs(session, owner, ids, action="write")
+        if grants != row.body["grants"]:
+            return "author_permission_changed"
+        if row.body["calculation"] != await _recompute(session, inputs):
+            return "calculation_changed"
+    except HTTPException:
+        return "input_unavailable"
+    if row.status == "pending" and not events and not row.reviewed_by and not row.reviewed_at:
+        return None
+    if (row.status != "approved" or not row.reviewed_at or not row.reviewed_by
+            or row.reviewed_by == row.actor_id or any(r.actor_id == row.reviewed_by for r in inputs)
+            or len(events) != 1 or events[0].action != "evidence.approve" or events[0].user_id != row.reviewed_by):
+        return "unverified_approval"
+    receipt = events[0].detail_json or {}
+    if receipt.get("fingerprint") != row.fingerprint or not receipt.get("approval_stamp"):
+        return "unverified_approval"
+    try:
+        reviewer = await actor(session, row.org_id, row.reviewed_by)
+        _, authority = await _inputs(session, reviewer, ids, action="purchasing")
+    except HTTPException:
+        return "review_authority_changed"
+    if receipt["approval_stamp"] != _approval_stamp(row, authority):
+        return "review_authority_changed"
+    return None
+
+
+async def _fit_view(session, ctx, row):
+    await _inputs(session, ctx, row.body["evidence_ids"])
+    events = list(await session.scalars(select(AuditLog).filter_by(
+        org_id=row.org_id, resource_type="fit", resource_id=row.id,
+    ).where(AuditLog.action.in_(("evidence.approve", "evidence.rollback"))).order_by(AuditLog.id)))
+    history = [{"decision": e.action.removeprefix("evidence."), "actor": e.user_id, "at": e.timestamp}
+               for e in events]
+    hold = await _hold_reason(session, row, events)
+    status = "quarantined" if hold else row.status
     calculation = row.body["calculation"]
-    status = row.status
-    if status != "rolled_back":
-        try:
-            owner = await actor(session, row.org_id, row.actor_id)
-            inputs, grants = await _inputs(session, owner, ids, action="write")
-            if (grants != row.body["grants"] or digest(row.body) != row.fingerprint
-                    or calculation != await _recompute(session, inputs)):
-                status = "quarantined"
-            if row.reviewed_by:
-                reviewer = await actor(session, row.org_id, row.reviewed_by)
-                await _inputs(session, reviewer, ids, action="purchasing")
-        except HTTPException:
-            status = "quarantined"
     return {"id": row.id, "fingerprint": row.fingerprint, "status": status, "process": calculation["process"],
             "validated": False, "production_active": False, "reason": row.body["reason"],
             "factor": calculation["factor"] if status in ("pending", "approved") else None,
             "inputs": calculation["inputs"] if status in ("pending", "approved") else [],
             "model_version": calculation["model_version"],
             "independent_cad_count": calculation["independent_cad_count"], "reviewed_at": row.reviewed_at,
-            "reviewed_by": row.reviewed_by}
+            "reviewed_by": row.reviewed_by, "history": history, "hold_reason": hold}
 
 
 async def scoped_fits(session, ctx):
@@ -236,20 +267,23 @@ async def fit(session, ctx, fit_id, body: FitReview | None = None):
         return await _fit_view(session, ctx, row)
     if row.actor_id == ctx.user_id:
         raise HTTPException(403, "Choose an independent reviewer.")
-    inputs, _ = await _inputs(session, ctx, row.body["evidence_ids"], action="purchasing", lock=True)
+    inputs, grants = await _inputs(session, ctx, row.body["evidence_ids"], action="purchasing", lock=True)
     if row.fingerprint != body.fingerprint or row.fingerprint != digest(row.body):
         raise HTTPException(409, "The submitted fit differs.")
+    if any(source.actor_id == ctx.user_id for source in inputs):
+        raise HTTPException(403, "Choose a reviewer who did not submit the study inputs.")
+    detail = {"fingerprint": row.fingerprint, "reason": body.reason}
     if body.decision == "approve":
-        if (row.status != "pending" or any(source.actor_id == ctx.user_id for source in inputs)
-                or await _recompute(session, inputs) != row.body["calculation"]
-                or (await _fit_view(session, ctx, row))["status"] != "pending"):
+        if (row.status != "pending" or (await _fit_view(session, ctx, row))["status"] != "pending"):
             raise HTTPException(409, "Recheck the reviewed inputs and independent calculation.")
         row.status = "approved"
         row.reviewed_by = ctx.user_id
         row.reviewed_at = access.now()
+        detail["approval_stamp"] = _approval_stamp(row, grants)
+    elif row.status == "rolled_back":
+        return await _fit_view(session, ctx, row)
     else:
         row.status = "rolled_back"
-    await append_audit_entry(session, ctx.user_id, "evidence." + body.decision, "fit", row.id,
-                             {"fingerprint": row.fingerprint, "reason": body.reason}, org_id=ctx.org_id)
+    await append_audit_entry(session, ctx.user_id, "evidence." + body.decision, "fit", row.id, detail, org_id=ctx.org_id)
     await session.flush()
     return await _fit_view(session, ctx, row)

@@ -19,6 +19,19 @@ import {
 import { Facts, SourceData } from "./facts";
 import { supplier, textField } from "./sourcing-model";
 
+const holdReason: Record<string, string> = {
+  calculation_changed: "The calculation differs from the saved inputs.",
+  author_permission_changed: "The author’s original permission has changed.",
+  input_unavailable: "A source is no longer eligible. Check permissions, approvals and the evaluation set.",
+  review_authority_changed: "The original reviewer’s purchasing permission has changed.",
+  unverified_approval: "The original approval could not be verified.",
+};
+
+function measureName(key: string) {
+  if (key === "delivered_unit_usd") return "Delivered cost per piece (USD)";
+  return jobFields[key] ?? titleCase(key);
+}
+
 const pct = (n: number | null) =>
   n == null ? "Unknown" : (n * 100).toLocaleString("en-US", { maximumFractionDigits: 2 }) + "%";
 function Statistics({ value }: { value: Metric }) {
@@ -71,15 +84,50 @@ export function PrivateReport() {
         )}
         <h3>Excluded records by reason</h3>
         {Object.keys(report.exclusions).length ? (
-          <Facts values={report.exclusions} />
+          <>
+            <Facts values={report.exclusions} />
+            {!!report.exclusion_rows?.length && (
+              <details className="desk-fold">
+                <summary>
+                  Inspect {report.exclusion_rows.length} excluded {report.exclusion_rows.length === 1 ? "line" : "lines"}
+                </summary>
+                <p>A single line can have several reasons. Excluded lines contribute no prices.</p>
+                <ul className="desk-list">
+                  {report.exclusion_rows.map((line) => (
+                    <li key={line.id}>
+                      <Link href={receiptUrl(line.id)}>{line.id}</Link>
+                      <p>{line.reasons.map(titleCase).join(" · ")}</p>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </>
         ) : (
           <p>No exclusions recorded.</p>
+        )}
+        {report.actual_count != null && report.missing_observations && (
+          <>
+            <h3>Missing job observations</h3>
+            {report.actual_count === 0 ? (
+              <p>No eligible actual costs to check.</p>
+            ) : Object.keys(report.missing_observations).length ? (
+              <>
+                <p>Counts cover {report.actual_count} eligible {report.actual_count === 1 ? "actual cost" : "actual costs"}. A measured zero counts as recorded.</p>
+                <Facts values={Object.fromEntries(
+                  Object.entries(report.missing_observations).map(([key, count]) => [measureName(key), count]),
+                )} />
+              </>
+            ) : (
+              <p>Every eligible job has measurements and a delivered cost.</p>
+            )}
+          </>
         )}
         <h3>Missing predictions</h3>
         {Object.keys(report.missing_predictions).length ? (
           <Facts values={report.missing_predictions} />
         ) : (
-          <p>None recorded.</p>
+          <p>{report.lots.length ? "Every recorded observation has an estimate." : "No eligible observations to check."}</p>
         )}
         {report.breakdown.length > 0 && (
           <details className="desk-fold">
@@ -129,9 +177,19 @@ export function PrivateReport() {
                     Prices are USD per piece, adjusted for accepted pieces when available. Tooling above is a
                     single charge in the original currency.
                   </p>
+                  {!!lot.missing_observations?.length && (
+                    <p className="desk-note">Missing from the job record · {lot.missing_observations.map(measureName).join(" · ")}</p>
+                  )}
+                  {lot.decision_id && (
+                    <Facts values={{
+                      decision: lot.decision_id,
+                      snapshot_SHA256: lot.snapshot_hash,
+                      source_document_SHA256: lot.source_doc_sha256,
+                    }} />
+                  )}
                   {lot.observations.map((row) => (
                     <div className="desk-event" key={row.metric}>
-                      <b>{jobFields[row.metric] ?? titleCase(row.metric)}</b>
+                      <b>{measureName(row.metric)}</b>
                       <Facts values={{ observed: row.observed, estimate: row.estimated ?? "Unavailable" }} />
                     </div>
                   ))}
@@ -203,8 +261,21 @@ function FitRow({ fit, changed }: { fit: Fit; changed: () => void }) {
       )}
       {fit.status === "quarantined" && (
         <p className="desk-warning">
-          Check permissions, approvals and the evaluation set. The factor and input prices are withheld.
+          {holdReason[fit.hold_reason ?? ""] ?? "Check permissions, approvals and the evaluation set."} The factor and input prices are withheld.
         </p>
+      )}
+      {!!fit.history?.length && (
+        <details className="desk-fold">
+          <summary>Study review history</summary>
+          <ol className="desk-list">
+            {fit.history.map((event) => (
+              <li key={event.decision + event.at}>
+                <b>{event.decision === "approve" ? "Private calculation approved" : "Private calculation rolled back"}</b>
+                <p>{stamp(event.at)} · {event.actor == null ? "Former reviewer" : "Reviewer " + event.actor}</p>
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
       {fit.may_review && fit.status !== "rolled_back" && (
         <form className="desk-stack" onSubmit={submitReview}>

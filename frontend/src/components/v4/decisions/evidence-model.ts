@@ -74,6 +74,8 @@ export type Fit = {
   reason: string;
   reviewed_at: string | null;
   reviewed_by: number | null;
+  history?: Array<{ decision: "approve" | "rollback"; actor: number | null; at: string }>;
+  hold_reason?: string | null;
 };
 export type Impact = {
   promotion_blockers: string[];
@@ -120,6 +122,9 @@ export type Metric = {
   interval_coverage: number | null;
 };
 export type Report = {
+  actual_count?: number;
+  missing_observations?: Record<string, number>;
+  exclusion_rows?: Array<{ id: string; reasons: string[] }>;
   metrics: Record<string, Metric>;
   breakdown: Array<Metric & { group: string; value: string; metric: string }>;
   lots: Array<{
@@ -127,6 +132,10 @@ export type Report = {
     basis: string;
     timing: string;
     snapshot_date: string | null;
+    decision_id?: string;
+    snapshot_hash?: string;
+    source_doc_sha256?: string;
+    missing_observations?: string[];
     source_date: string;
     model_version: string;
     observations: Array<{ metric: string; observed: string; estimated: string | null }>;

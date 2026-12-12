@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from math import ceil, isfinite
 from statistics import median
 
@@ -15,10 +15,20 @@ from src.services.supplier_evidence import exclusions, scoped_rows
 from src.services.supplier_receipts import Breakdown, Job, Receipt
 
 
+def _forecast(value) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() and number >= 0 else None
+
+
 def summarize(pairs):
     errors = sorted((p - a) / a for p, a, _, _ in pairs if a > 0)
     absolute = sorted(abs(e) for e in errors)
-    coverage = [lo <= actual <= hi for _, actual, lo, hi in pairs if lo is not None and hi is not None]
+    coverage = [lo <= actual <= hi for _, actual, lo, hi in pairs if lo is not None and hi is not None and 0 <= lo <= hi]
     return {"count": len(pairs), "relative_count": len(errors), "interval_count": len(coverage),
             "signed_bias": float(sum(errors) / len(errors)) if errors else None,
             "median_signed": float(median(errors)) if errors else None,
@@ -61,6 +71,9 @@ def _metrics(receipt, route):
 async def report(session, ctx):
     series = defaultdict(list)
     missing = Counter()
+    unobserved = Counter()
+    actual_count = 0
+    omitted = []
     denied = Counter()
     lots = []
     rows = await scoped_rows(session, ctx)
@@ -71,6 +84,7 @@ async def report(session, ctx):
     for row in rows:
         reasons = await exclusions(session, row, purpose="comparison")
         if reasons:
+            omitted.append({"id": row.id, "reasons": reasons})
             denied.update(reasons)
             continue
         receipt = Receipt.model_validate(row.payload["receipt"])
@@ -90,7 +104,17 @@ async def report(session, ctx):
                 timing = "source_after_estimate" if receipt.quoted_at > on else "source_before_estimate"
         basis = route.get("basis") or "cost_estimate"
         observations = []
+        absent = []
+        if receipt.kind == "actual":
+            actual_count += 1
+            absent = [key for key in Job.model_fields
+                      if not receipt.measurements or getattr(receipt.measurements, key) is None]
+            if receipt.all_in() is None:
+                absent.append("delivered_unit_usd")
+            unobserved.update(absent)
         lots.append({"id": row.id, "quantities": quantities, "difference": len(counts) > 1,
+                     "decision_id": receipt.decision_id, "snapshot_hash": receipt.snapshot_hash,
+                     "source_doc_sha256": receipt.source_doc_sha256, "missing_observations": absent,
                      "basis": basis, "timing": timing, "snapshot_date": on, "source_date": receipt.quoted_at,
                      "observations": observations, "model_version": row.payload["binding"]["engine"],
                      "fully_reconciled": None not in quantities.values() and len(counts) == 1,
@@ -99,15 +123,17 @@ async def report(session, ctx):
         slices = [("all", "all"), ("family", process_family(receipt.process) or receipt.process), ("shop", receipt.supplier_group),
                   ("period", receipt.quoted_at.strftime("%Y-%m")), ("split", receipt.split), ("timing", timing), ("basis", basis)]
         for name, estimate, observed, interval in _metrics(receipt, route):
+            forecast = _forecast(estimate)
+            if name == "yield_fraction" and forecast is not None and forecast > 1:
+                forecast = None
             observations.append({"metric": name, "observed": str(observed),
-                                 "estimated": str(estimate) if estimate is not None else None})
-            if estimate is None:
+                                 "estimated": str(forecast) if forecast is not None else None})
+            if forecast is None:
                 missing[name] += 1
                 continue
-            low, high = interval.get("low_usd"), interval.get("high_usd")
+            low, high = _forecast(interval.get("low_usd")), _forecast(interval.get("high_usd"))
             for group, value in slices:
-                series[group, value, name].append((Decimal(str(estimate)), Decimal(str(observed)),
-                    Decimal(str(low)) if low is not None else None, Decimal(str(high)) if high is not None else None))
+                series[group, value, name].append((forecast, Decimal(str(observed)), low, high))
     metrics = {key: summarize([]) for key in (
         "quote", "order", "receipt", "invoice", "actual", "delivered_unit_usd", "quoted_days", *Job.model_fields)}
     breakdown = []
@@ -117,4 +143,5 @@ async def report(session, ctx):
         else:
             breakdown.append({"group": group, "value": value, "metric": metric, **summarize(pairs)})
     return {"validated": False, "scope": "private_comparison", "metrics": metrics, "breakdown": breakdown,
+            "actual_count": actual_count, "missing_observations": dict(unobserved), "exclusion_rows": omitted,
             "missing_predictions": dict(missing), "exclusions": dict(denied), "lots": lots}
