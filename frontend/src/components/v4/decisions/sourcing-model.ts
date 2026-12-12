@@ -1,4 +1,5 @@
 import { R } from "../routes";
+import type { Worksheet } from "./domain";
 
 export const supplier = "/supplier-evidence";
 export const contactsPath = supplier + "/contacts";
@@ -64,7 +65,13 @@ export type Line = {
   specs: Record<string, unknown>;
   tolerance_class?: string;
   units?: string;
-  fabrication?: object;
+  fabrication?: {
+    members: number;
+    joints: number;
+    shop_process: string;
+    inspection: string;
+    grade?: string;
+  };
   cad: boolean;
   estimate?: { unit_cost_usd: string | number; quantity: number; process: string };
 };
@@ -82,6 +89,7 @@ type Scope = {
   revision: string;
   valid_until: string;
   charges: Record<keyof typeof charges, string> | null;
+  fabrication?: { manifest_sha256: string; breakdown: Worksheet };
 };
 export type Offer = {
   id: string;

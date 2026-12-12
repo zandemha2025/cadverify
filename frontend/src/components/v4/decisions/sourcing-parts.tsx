@@ -76,6 +76,12 @@ export function Package({ invitation: item, parts }: Pick<Preview, "invitation" 
         <>
           <h3>Assembly scope</h3>
           <Facts values={line.fabrication} />
+          {!line.fabrication.grade && (
+            <p className="desk-warning">
+              This earlier request omits the grade. The buyer must issue a replacement before the supplier can
+              quote the assembly. Older bids remain in the history and cannot enter comparisons or evidence.
+            </p>
+          )}
         </>
       )}
       {line.estimate && (
@@ -110,7 +116,7 @@ export function Price({ offer }: { offer: Offer }) {
     <>
       <div className="desk-spread">
         <strong dir="ltr">
-          {offer.currency} {offer.amount} per piece
+          {offer.currency} {offer.amount} per {scope?.fabrication ? "assembly" : "piece"}
         </strong>
         <small>
           Bid {offer.version} · {stamp(offer.submitted_at)}
@@ -127,6 +133,12 @@ export function Price({ offer }: { offer: Offer }) {
           revision: scope?.revision,
         }}
       />
+      {scope?.fabrication && (
+        <>
+          <b>Supplier costs per assembly · {offer.currency}</b>
+          <Facts values={scope.fabrication.breakdown} />
+        </>
+      )}
       {scope?.charges ? (
         <>
           <b>Extra charges for this lot · {offer.currency}</b>

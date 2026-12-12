@@ -65,7 +65,7 @@ test("provide a recovery path, never echo raw or private request bodies", () => 
 });
 
 test("UTC expiry never moves across time zones and exact decimals retain their final cent", async () => {
-  const { utcInput, worksheet } = await import("./domain.ts");
+  const { utcInput, worksheet, worksheetTotal } = await import("./domain.ts");
   assert.equal(utcInput("2026-11-01T01:30"), "2026-11-01T01:30:00.000Z");
   assert.equal(utcInput("2026-11-31T01:30"), null);
   assert.equal(exactMoney("9007199254740993.11", "USD"), "$9,007,199,254,740,993.11");
@@ -88,6 +88,10 @@ test("UTC expiry never moves across time zones and exact decimals retain their f
   assert.equal(await worksheet({ ...costs, material: "1e7" }), null);
   assert.equal(await worksheet({ ...costs, finishing: "0.0000005" }), null);
   assert.equal((await worksheet({ ...costs, consumables: "1.000001" }))?.total, "20.000001");
+  assert.equal(worksheetTotal({ ...costs, material: "11.123456" }), "21.123456");
+  assert.equal(worksheetTotal({ ...costs, material: "9999999989.999999" }), "9999999999.999999");
+  assert.equal(worksheetTotal({ ...costs, finishing: "" }), null);
+  assert.equal(worksheetTotal({ ...costs, joining: "0", cutting: "5" }), null);
 });
 
 test("lot review requires the same current evidence as the frozen decision", () => {

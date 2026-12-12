@@ -336,8 +336,7 @@ export const components = [
 ] as const;
 export type Worksheet = Record<string, string>;
 
-/** Same eight exact USD strings and sorted-ASCII digest as supplier_inbox.digest. */
-export async function worksheet(costs: Worksheet) {
+export function worksheetTotal(costs: Worksheet) {
   let total = BigInt(0);
   for (const label of components) {
     const amount = costs[label];
@@ -347,11 +346,18 @@ export async function worksheet(costs: Worksheet) {
     if (!units && label !== "finishing" && label !== "overhead") return null;
     total += units;
   }
+  const digits = String(total).padStart(7, "0");
+  return digits.slice(0, -6) + "." + digits.slice(-6);
+}
+
+/** Same eight exact USD strings and sorted-ASCII digest as supplier_inbox.digest. */
+export async function worksheet(costs: Worksheet) {
+  const total = worksheetTotal(costs);
+  if (!total) return null;
   const data = JSON.stringify(costs, [...components].sort());
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data)));
-  const digits = String(total).padStart(7, "0");
   return {
-    total: digits.slice(0, -6) + "." + digits.slice(-6),
+    total,
     hash: Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join(""),
   };
 }

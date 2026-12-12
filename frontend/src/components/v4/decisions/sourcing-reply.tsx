@@ -13,18 +13,20 @@ import {
   type Offer,
   type Invitation,
 } from "./sourcing-model";
-import { titleCase } from "./domain";
+import { components, titleCase, worksheetTotal, type Worksheet } from "./domain";
 
 function Amount({
   name,
   label,
   value,
   required,
+  onChange,
 }: {
   name: string;
   label: string;
   value?: string;
   required: boolean;
+  onChange?: (value: string) => void;
 }) {
   return (
     <Field label={label}>
@@ -36,6 +38,7 @@ function Amount({
         pattern="[0-9]{1,10}(\.[0-9]{1,6})?"
         title="Use a positive number or zero, up to six decimal places."
         defaultValue={value}
+        onChange={onChange && ((e) => onChange(e.target.value))}
       />
     </Field>
   );
@@ -80,12 +83,26 @@ export function BidForm({
   const [basis] = useState(last?.id);
   const [warning, warn] = useState("");
   const scope = last?.scope;
+  const assembly = line.fabrication;
+  const [costs, setCosts] = useState<Worksheet>(scope?.fabrication?.breakdown ?? {});
+  const assemblyPrice = assembly && worksheetTotal(costs);
   function send(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (op.retryReply) return op.retryReply();
     const data = new FormData(e.currentTarget);
-    const amount = textField(data, "amount");
-    if (!(Number(amount) > 0)) {
+    const breakdown = assembly
+      ? Object.fromEntries(components.map((key) => [key, textField(data, "assembly_" + key)]))
+      : null;
+    const amount = breakdown ? worksheetTotal(breakdown) : textField(data, "amount");
+    if (breakdown && (!amount || amount !== assemblyPrice)) {
+      warn("Check the eight assembly costs. Only finishing and overhead may be zero.");
+      return;
+    }
+    if (breakdown && amount && !/^[0-9]{1,10}\.[0-9]{6}$/.test(amount)) {
+      warn("The price per assembly must be below 10 billion. Check the currency and costs.");
+      return;
+    }
+    if (!amount || !(Number(amount) > 0)) {
       warn("Enter a unit price above zero.");
       return;
     }
@@ -106,6 +123,7 @@ export function BidForm({
         ...fields(data, ["revision", "process", "valid_until"]),
         quantity: Number(data.get("quantity")),
         charges: complete ? fields(data, Object.keys(charges)) : null,
+        ...(breakdown ? { fabrication: { manifest_sha256: request.manifest_sha256, breakdown } } : {}),
       },
     };
     op.submitReply(
@@ -121,12 +139,19 @@ export function BidForm({
   }
   return (
     <form onSubmit={send} className="desk-stack" autoComplete="off">
-      <p>
-        Quote per good piece. Check the route, revision and quantity. Changes to these fields keep the bid outside
-        the buyer’s price ranking.
-      </p>
+      {assembly ? (
+        <p dir="auto">
+          Quote {line.quantity} completed assemblies in {assembly.grade} · {assembly.shop_process} ·{" "}
+          {assembly.inspection}. Ask the buyer for a replacement request if the scope differs.
+        </p>
+      ) : (
+        <p>
+          Quote per good piece. Check the route, revision and quantity. Changes to these fields keep the bid outside
+          the buyer’s price ranking.
+        </p>
+      )}
       <fieldset disabled={op.locked} className="desk-grid">
-        <Amount name="amount" label="Price per piece" value={last?.amount} required />
+        {!assembly && <Amount name="amount" label="Price per piece" value={last?.amount} required />}
         <Field label="Currency">
           <input
             dir="ltr"
@@ -148,6 +173,7 @@ export function BidForm({
             max={2147483647}
             required
             defaultValue={scope?.quantity ?? line.quantity}
+            readOnly={!!assembly}
           />
         </Field>
         <Field label="Process">
@@ -157,6 +183,7 @@ export function BidForm({
             maxLength={160}
             required
             defaultValue={scope?.process ?? line.process}
+            readOnly={!!assembly}
           />
         </Field>
         <Field label="Drawing revision">
@@ -166,6 +193,7 @@ export function BidForm({
             maxLength={160}
             required
             defaultValue={scope?.revision ?? request.revision}
+            readOnly={!!assembly}
           />
         </Field>
         <Field label="Terms">
@@ -202,6 +230,28 @@ export function BidForm({
           />
         </Field>
       </fieldset>
+      {assembly && (
+        <fieldset className="desk-options" disabled={op.locked}>
+          <legend>Costs for one completed assembly</legend>
+          <p>Enter the eight amounts in the bid currency. Only finishing and overhead may be zero.</p>
+          <div className="desk-grid">
+            {components.map((key) => (
+              <Amount
+                key={key}
+                name={"assembly_" + key}
+                label={titleCase(key)}
+                value={scope?.fabrication?.breakdown[key]}
+                required
+                onChange={(value) => setCosts((current) => ({ ...current, [key]: value }))}
+              />
+            ))}
+          </div>
+          <output className="desk-cost" aria-live="polite">
+            Price per assembly <strong dir="ltr">{assemblyPrice ?? "Check the costs"}</strong>
+          </output>
+          <p>Include routine inspection here. Add only separate lot charges below.</p>
+        </fieldset>
+      )}
       <fieldset className="desk-options" disabled={op.locked}>
         <legend>Extra charges for the whole lot</legend>
         <label className="desk-check">

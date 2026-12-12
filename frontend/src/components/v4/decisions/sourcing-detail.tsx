@@ -135,6 +135,8 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
   }
   const last = item.offers.at(-1);
   const reply = !onDevice && canRespond(current);
+  const assembly = item.parts[0].fabrication;
+  const needsGrade = assembly && !assembly.grade;
   const superseded = current.status === "superseded";
   const rights = current.permissions;
   const download = rights.includes("zip") || rights.includes("cad");
@@ -171,7 +173,7 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
           <Link className="btn" href={sourceUsage(current.usage_id)}>
             Compare bids
           </Link>
-          {!onDevice && current.status === "quoted" && (
+          {!onDevice && current.status === "quoted" && !needsGrade && (
             <Link className="btn" href={entryUrl(current.usage_id, current.id)}>
               Record this bid
             </Link>
@@ -190,7 +192,7 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
         <button type="button" aria-pressed={mode === "line"} onClick={() => select("line")}>
           Shared line
         </button>
-        {!buyer && reply && (
+        {!buyer && reply && !needsGrade && (
           <button type="button" aria-pressed={mode === "respond"} onClick={() => select("respond")}>
             {last ? "Correct bid" : "Make a bid"}
           </button>
@@ -222,7 +224,7 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
         </small>
         {buyer && <SourceData label="Approved request and permissions" value={current} />}
       </div>
-      {!buyer && reply && (
+      {!buyer && reply && !needsGrade && (
         <section hidden={mode !== "respond"} className="desk-panel desk-stack">
           <h2>{last ? "Correct bid " + last.version : "New bid"}</h2>
           <BidForm request={current} line={item.parts[0]} last={last} done={done} />

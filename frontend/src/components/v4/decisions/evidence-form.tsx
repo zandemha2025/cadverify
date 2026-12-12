@@ -131,7 +131,12 @@ function Text({
     </Field>
   );
 }
-function Amount({ name, label, value }: { name: string; label: string; value?: string }) {
+function Amount({ name, label, value, readOnly }: {
+  name: string;
+  label: string;
+  value?: string;
+  readOnly?: boolean;
+}) {
   return (
     <Field label={label}>
       <input
@@ -142,6 +147,7 @@ function Amount({ name, label, value }: { name: string; label: string; value?: s
         pattern="[0-9]{1,10}(\.[0-9]{1,6})?"
         title="Enter an amount with up to six decimal places."
         defaultValue={value}
+        readOnly={readOnly}
       />
     </Field>
   );
@@ -163,6 +169,7 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
   const [withLead, lead] = useState(!!offer);
   const duty = row.requirements;
   const fab = duty.fabrication;
+  const supplied = offer?.scope?.fabrication;
   const decision = row.decision;
   const specs = duty.part_specs;
   const sourceDate = offer ? new Date(offer.submitted_at).toISOString().slice(0, 10) : undefined;
@@ -185,6 +192,12 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
     return (
       <Empty title="Bid unavailable">
         <p>Check that the current bid still matches this decision and the sender’s access is active.</p>
+      </Empty>
+    );
+  if (fab && request && (!supplied || supplied.manifest_sha256 !== request.invitation.manifest_sha256))
+    return (
+      <Empty title="Assembly price unavailable">
+        <p>Request a replacement with the material grade and a supplier price for every assembly operation.</p>
       </Empty>
     );
   function preview(e: FormEvent<HTMLFormElement>) {
@@ -359,7 +372,7 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
         </fieldset>
         <h3>Commercial basis</h3>
         <fieldset className="desk-grid" disabled={op.busy}>
-          <Amount name="amount" label="Recurring amount" value={offer?.amount} />
+          <Amount name="amount" label="Recurring amount" value={offer?.amount} readOnly={!!supplied} />
           <Field label="Price basis">
             <select name="unit" required defaultValue={offer || fab ? "each" : ""}>
               <option value="">Choose a unit</option>
@@ -475,12 +488,21 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
           <>
             <h3>Fabrication costs for one completed assembly</h3>
             <p>
-              Enter the supplier breakdown. Components must reconcile to the recurring amount. Lot {fab.lot} ·{" "}
+              {supplied
+                ? "These amounts come from the named bid. Ask the supplier for any correction."
+                : "Enter the supplier breakdown. Components must reconcile to the recurring amount."}{" "}
+              Lot {fab.lot} ·{" "}
               {fab.shop_process} · {fab.inspection}
             </p>
             <div className="desk-grid">
               {Object.keys(fab.breakdown ?? {}).map((k) => (
-                <Amount name={"job_" + k} key={k} label={k.replaceAll("_", " ")} />
+                <Amount
+                  name={"job_" + k}
+                  key={k}
+                  label={k.replaceAll("_", " ")}
+                  value={supplied?.breakdown[k]}
+                  readOnly={!!supplied}
+                />
               ))}
             </div>
           </>
