@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/ui/auth-provider";
 import { useShell } from "../shell";
 import { R } from "../routes";
@@ -13,7 +13,15 @@ import { PlanGuide } from "./plan-guide";
 import { Pilot } from "./plan-pilot";
 import { PlanFields } from "./plan-fields";
 import { PlanReportView } from "./plan-report";
-import { sectors, type Inputs, type Saved, type Sector, type Simulation, type Summary } from "./simulation";
+import {
+  sectors,
+  type EditField,
+  type Inputs,
+  type Saved,
+  type Sector,
+  type Simulation,
+  type Summary,
+} from "./simulation";
 import "./planning.css";
 
 const samplePath = (sector: Sector, usage?: string | null) =>
@@ -411,6 +419,7 @@ function Model({
   const [dirty, mark] = useState(false);
   const [pilotEdit, pendingPilot] = useState(false);
   const [generation, bump] = useState(0);
+  const fieldRef = useRef<EditField>(null);
   const [panel, select] = useState("assumptions");
   const [title, name] = useState(start.title);
   const [reset, confirm] = useState(false);
@@ -513,7 +522,13 @@ function Model({
           version before using that amount.
         </p>
       )}
-      {saved?.stale && !saved.reprice && !saved.held_sources?.length && (
+      {saved?.recheck_portfolio && (
+        <p className="desk-warning">
+          This older result missed a reservation or posting conflict. Run the saved inputs again before using
+          the figures or requesting reviews.
+        </p>
+      )}
+      {saved?.stale && !saved.recheck_portfolio && !saved.reprice && !saved.held_sources?.length && (
         <p className="desk-warning">
           The saved reference is out of date. Its earlier reviews cannot be used. Inspect the current
           requirements and run a new simulation.
@@ -594,6 +609,7 @@ function Model({
         <div className="desk-stack plan-controls" tabIndex={-1} role="region" aria-label="Edit assumptions">
           <div className="desk-panel" inert={pilotEdit}>
             <PlanFields
+              fieldRef={fieldRef}
               key={generation}
               savedVersion={saved?.version}
               plan={result}
@@ -644,7 +660,19 @@ function Model({
               </a>
             </div>
           )}
-          <PlanReportView plan={result} prior={prior} dirty={dirty} />
+          <PlanReportView
+            plan={result}
+            prior={prior}
+            dirty={dirty}
+            edit={
+              request.busy || pilotEdit || historical
+                ? undefined
+                : (path) => {
+                    openPanel("assumptions");
+                    fieldRef.current?.(path);
+                  }
+            }
+          />
         </div>
       </div>
     </>

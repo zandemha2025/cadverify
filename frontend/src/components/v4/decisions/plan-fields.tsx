@@ -1,12 +1,15 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, useRef, useImperativeHandle, type Ref, type FormEvent } from "react";
 import { exercises, formValue, moneyFields, type Control, type Group, type Kind } from "./plan-exercises";
+import { ShiftChange } from "./plan-shift";
 import { Trial, applyTrial } from "./plan-trial";
 import { Field, Save } from "./components";
 import { titleCase } from "./domain";
 import {
   applyEdits,
+  applyWindow,
+  type EditField,
   nextException,
   fromMinor,
   readPath,
@@ -19,6 +22,7 @@ import {
 } from "./simulation";
 
 type Props = {
+  fieldRef: Ref<EditField>;
   plan: Simulation;
   savedVersion?: number;
   preview: (values: Inputs) => void;
@@ -334,26 +338,43 @@ function IssueFields({ issue, mark }: { issue?: Exception; mark: () => void }) {
   );
 }
 
-function PagedFields({ group, index, inputs }: { group: Group; index: number; inputs: Inputs }) {
+function PagedFields({
+  group,
+  index,
+  inputs,
+  show,
+}: {
+  group: Group;
+  index: number;
+  inputs: Inputs;
+  show: Ref<(field: number) => void>;
+}) {
   const count = group.fields.length;
   const per = group.pageSize ?? 24;
   const [page, go] = useState(0);
   const [visited, keep] = useState([0]);
   const pages = Math.ceil(count / per);
+  const details = useRef<HTMLDetailsElement>(null);
+  function visit(next: number) {
+    if (!visited.includes(next)) keep([...visited, next]);
+    go(next);
+  }
+  useImperativeHandle(show, () => (field: number) => {
+    visit(Math.floor(field / per));
+    if (details.current) details.current.open = true;
+    requestAnimationFrame(() => {
+      const target = details.current?.querySelector<HTMLElement>('[name="plan_' + index + "_" + field + '"]');
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "center" });
+    });
+  });
   return (
-    <details className="desk-fold" open={index === 0}>
+    <details className="desk-fold" ref={details} open={index === 0}>
       <summary>{group.label}</summary>
       {group.hint && <p>{group.hint}</p>}
       {pages > 1 && (
         <Field label={group.label + " · fields"}>
-          <select
-            value={page}
-            onChange={(event) => {
-              const next = Number(event.target.value);
-              if (!visited.includes(next)) keep([...visited, next]);
-              go(next);
-            }}
-          >
+          <select value={page} onChange={(event) => visit(Number(event.target.value))}>
             {Array.from({ length: pages }, (_, number) => (
               <option key={number} value={number}>
                 {number * per + 1}–{Math.min(count, number * per + per)} · {group.fields[number * per].label}
@@ -375,10 +396,26 @@ function PagedFields({ group, index, inputs }: { group: Group; index: number; in
   );
 }
 
-export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion }: Props) {
+export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fieldRef }: Props) {
   const groups = controls(plan);
   const [message, report] = useState("");
   const [raw, toggle] = useState(false);
+  const pages = useRef<Array<((field: number) => void) | null>>([]);
+  useImperativeHandle(fieldRef, () => (path: Path) => {
+    if (raw && dirty) {
+      report("Finish or reset your JSON changes before opening a field.");
+      return;
+    }
+    const key = JSON.stringify(path);
+    for (const [i, group] of groups.entries()) {
+      const field = group.fields.findIndex((control) => JSON.stringify(control.path) === key);
+      if (field < 0) continue;
+      if (raw) toggle(false);
+      requestAnimationFrame(() => pages.current[i]?.(field));
+      return;
+    }
+    report("This value is only available in the full scenario inputs.");
+  });
   const issue = readPath(plan.inputs, ["portfolio", "exception"]) as Exception | undefined;
   function readDraft(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -403,6 +440,7 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion }: P
         }),
       );
       const draft = applyEdits(plan.inputs, edits);
+      applyWindow(draft, data);
       applyTrial(draft, data);
       if (data.has("exception") || issue) {
         (draft.portfolio as Inputs).exception = {
@@ -473,8 +511,17 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion }: P
           </Field>
         ) : (
           <>
+            <ShiftChange inputs={plan.inputs} />
             {groups.map((group, index) => (
-              <PagedFields key={group.label} group={group} index={index} inputs={plan.inputs} />
+              <PagedFields
+                show={(fn) => {
+                  pages.current[index] = fn;
+                }}
+                key={group.label}
+                group={group}
+                index={index}
+                inputs={plan.inputs}
+              />
             ))}
             <Trial inputs={plan.inputs} />
             <IssueFields mark={mark} issue={issue} />

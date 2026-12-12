@@ -107,3 +107,71 @@ test("inspection values follow the check identifier and keep the observed unit",
   points.splice(1);
   assert.equal(result("missing measurement").observed, null);
 });
+
+test("resource calendar changes preserve unrelated shifts and reject invalid slots", async () => {
+  const { applyWindow } = await import("./simulation.ts");
+  const draft = {
+    portfolio: {
+      calendars: { crew: [[0, 90]], machine: [[0, 120]] },
+      commitments: [{ resource: "machine", start: 0, end: 10 }],
+    },
+  };
+  const fields = new FormData();
+  fields.set("window_resource", "crew");
+  fields.set("window_mode", "reserve");
+  fields.set("window_start", "90");
+  fields.set("window_end", "90");
+  assert.throws(() => applyWindow(draft, fields), /end after/);
+  fields.set("window_end", "120");
+  applyWindow(draft, fields);
+  fields.set("window_mode", "shift");
+  applyWindow(draft, fields);
+  assert.deepEqual(draft.portfolio.calendars.crew, [
+    [0, 90],
+    [90, 120],
+  ]);
+  assert.deepEqual(draft.portfolio.commitments[1], { resource: "crew", start: 90, end: 120 });
+  fields.set("window_mode", "release");
+  fields.set("window_index", "0");
+  assert.throws(() => applyWindow(draft, fields), /reservation/);
+  fields.set("window_index", "1");
+  applyWindow(draft, fields);
+  fields.set("window_mode", "close");
+  applyWindow(draft, fields);
+  assert.deepEqual(draft.portfolio.commitments, [{ resource: "machine", start: 0, end: 10 }]);
+  assert.deepEqual(draft.portfolio.calendars, { crew: [[0, 90]], machine: [[0, 120]] });
+  fields.set("window_resource", "__proto__");
+  assert.throws(() => applyWindow(draft, fields), /resource/);
+});
+
+test("posting history formats each side in the original currency, including unknown corrections", async () => {
+  const { postingHistory } = await import("./simulation.ts");
+  const trace = {
+    from_version: 2,
+    to_version: 3,
+    actor_id: 1,
+    changes: [
+      { order: "one", field: "posted_cents", before: 166136, after: 166134 },
+      { order: "one", field: "currency", before: "EUR", after: "USD" },
+      { order: "two", field: "posted_cents", before: 0, after: null },
+    ],
+  };
+  const inputs = {
+    portfolio: {
+      ledger: {
+        lines: [
+          { order: "one", currency: "USD" },
+          { order: "two", currency: "USD" },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(
+    postingHistory(inputs, trace.changes).map((row) => [row.before, row.after]),
+    [
+      ["€1,661.36", "$1,661.34"],
+      ["EUR", "USD"],
+      ["$0.00", "—"],
+    ],
+  );
+});

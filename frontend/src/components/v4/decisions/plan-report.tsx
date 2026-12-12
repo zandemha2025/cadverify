@@ -12,6 +12,7 @@ import {
   inspectionComparisons,
   calendarWeeks,
   type Inputs,
+  type EditField,
   metricText,
   moneyOutput,
   readPath,
@@ -394,7 +395,9 @@ function Schedule({
   result,
   prior,
   portfolio,
+  edit,
 }: {
+  edit?: EditField;
   result: CalendarResult;
   prior?: CalendarResult;
   portfolio?: Inputs;
@@ -433,7 +436,7 @@ function Schedule({
           </Field>
         )}
       </div>
-      {portfolio && <Capacity portfolio={portfolio} start={start} result={result} />}
+      {portfolio && <Capacity edit={edit} portfolio={portfolio} start={start} result={result} />}
       {changes.length > 0 && (
         <ul className="desk-warning">
           {changes.map((s, i) => (
@@ -583,13 +586,13 @@ function Risk({ report }: { report: PlanReport }) {
   );
 }
 
-function Ledger({ plan }: { plan: Simulation }) {
+function Ledger({ plan, edit }: { plan: Simulation; edit?: EditField }) {
   const r = plan.report.portfolio;
   const amount = (value?: number | null) => (r.currency ? moneyOutput(value, r.currency) : "—");
   return (
     <>
       <Finance plan={plan} />
-      <OrderReconciliation plan={plan} />
+      <OrderReconciliation plan={plan} edit={edit} />
       <h3>
         Finance reconciliation · {r.period ?? "Period unknown"} · {r.currency ?? "Currency unknown"}
       </h3>
@@ -645,13 +648,21 @@ export function PlanReportView({
   plan,
   prior,
   dirty,
+  edit,
 }: {
+  edit?: EditField;
   plan: Simulation;
   prior?: Simulation;
   dirty: boolean;
 }) {
   const [tab, select] = useState("Result");
   const r = plan.report;
+  const heading =
+    tab === "Schedule"
+      ? "Shift and reservation review"
+      : tab === "Finance"
+        ? "Portfolio costs and postings"
+        : r.summary;
   const priority =
     plan.sector === "spares"
       ? ["First shortage", "Mill shortfall", "Break-even price", "Estimated difference"]
@@ -660,8 +671,14 @@ export function PlanReportView({
   return (
     <section className="desk-panel plan-report" aria-label="Scenario results">
       <div className="desk-spread">
-        <h2>{dirty ? "Previous result" : r.summary}</h2>
-        <Badge status={r.status} />
+        <h2>{dirty ? "Previous result" : heading}</h2>
+        {heading === r.summary ? (
+          <Badge status={r.status} />
+        ) : (
+          <span>
+            Whole scenario · <Badge status={r.status} />
+          </span>
+        )}
       </div>
       {dirty && (
         <p className="desk-warning" role="status">
@@ -703,6 +720,7 @@ export function PlanReportView({
             reservation to test a delay.
           </p>
           <Schedule
+            edit={edit}
             result={r.portfolio}
             prior={prior?.report.portfolio}
             portfolio={plan.inputs.portfolio as Inputs}
@@ -715,7 +733,7 @@ export function PlanReportView({
             Portfolio figures use separate example orders. A change to one part or tool does not update those
             orders.
           </p>
-          <Ledger plan={plan} />
+          <Ledger plan={plan} edit={edit} />
         </>
       )}
       {tab === "Sources" && (

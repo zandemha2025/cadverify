@@ -2,11 +2,59 @@ import { useState } from "react";
 import { Field } from "./components";
 import { titleCase } from "./domain";
 import { Facts } from "./facts";
-import { moneyOutput, readPath, rowsAt, type Simulation } from "./simulation";
+import {
+  moneyOutput,
+  postingHistory,
+  readPath,
+  rowsAt,
+  type EditField,
+  type Simulation,
+  type Inputs,
+} from "./simulation";
 
-export function OrderReconciliation({ plan }: { plan: Simulation }) {
+function PostingHistory({ plan }: { plan: Simulation }) {
+  const trace = plan.posting_trace;
+  if (!trace) return null;
+  return (
+    <details className="desk-fold">
+      <summary>
+        Posting changes · v{trace.from_version} to v{trace.to_version}
+      </summary>
+      <p>
+        Saved by member {trace.actor_id}. Open the previous version to compare period totals and common
+        charges.
+      </p>
+      <ul className="desk-list">
+        {postingHistory(plan.inputs, trace.changes).map((row) => (
+          <li key={row.order + "/" + row.field}>
+            <b>
+              {row.order} · {titleCase(row.field)}
+            </b>
+            {row.field === "ambiguous" ? (
+              <p>Conflicting lines. Compare both versions before attributing a correction.</p>
+            ) : (
+              <p dir="auto">
+                {row.before ?? "Absent"} → {row.after ?? "Absent"}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+export function OrderReconciliation({ plan, edit }: { plan: Simulation; edit?: EditField }) {
   const report = plan.report.portfolio;
   const rows = report.order_ledger ?? [];
+  const ledger = readPath(plan.inputs, ["portfolio", "ledger"]) as Inputs | undefined;
+  const weights = ledger?.allocation as Record<string, number> | undefined;
+  const totalWeight = Object.values(weights ?? {}).reduce((a, b) => a + b, 0);
+  const totalShared = Object.values(report.allocated_cents ?? {}).reduce((a, b) => a + b, 0);
+  const indices = new Map<string, number>();
+  rowsAt(ledger, ["lines"]).forEach((row, i) => {
+    if (typeof row.order === "string" && !indices.has(row.order)) indices.set(row.order, i);
+  });
   const [query, search] = useState("");
   const [flagged, filter] = useState(false);
   const matches = rows.filter(
@@ -18,6 +66,7 @@ export function OrderReconciliation({ plan }: { plan: Simulation }) {
   return (
     <>
       <h3>Order reconciliation</h3>
+      <PostingHistory plan={plan} />
       {report.ledger_hold && <p className="desk-warning">{report.ledger_hold}</p>}
       {!rows.length ? (
         <p>No order-level postings matched. The aggregate is an unverified scenario.</p>
@@ -41,6 +90,18 @@ export function OrderReconciliation({ plan }: { plan: Simulation }) {
               <p aria-live="polite">
                 {matches.length} of {rows.length} postings
               </p>
+              {!matches.length && (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    filter(false);
+                    search("");
+                  }}
+                >
+                  Show all postings
+                </button>
+              )}
             </>
           )}
           <ul className="desk-list">
@@ -57,8 +118,35 @@ export function OrderReconciliation({ plan }: { plan: Simulation }) {
                   · Variance {row.currency === report.currency ? amount(row.variance_cents) : "—"}
                 </p>
                 {row.reason && <p className="desk-warning">{row.reason}</p>}
+                {edit && indices.has(row.order) && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() =>
+                      edit(["portfolio", "ledger", "lines", indices.get(row.order)!, "reference"])
+                    }
+                  >
+                    Edit {row.order}
+                  </button>
+                )}
                 <details className="desk-fold">
                   <summary>How {row.order} was calculated</summary>
+                  <p>
+                    Baseline {String(ledger?.baseline_ref)} · day {String(ledger?.baseline_day)} before action
+                    on day {String(ledger?.action_day)} · {String(ledger?.terms)}
+                  </p>
+                  <p>
+                    Shared charges {amount(totalShared)} · weight {weights?.[row.order]} of {totalWeight}.
+                    Leftover cents go to the largest fractional shares, then by order ID.
+                  </p>
+                  {report.matched_postings && typeof ledger?.baseline_each === "number" && (
+                    <p className="desk-note">
+                      {row.accepted} × {amount(ledger.baseline_each)} ={" "}
+                      {amount(row.accepted * ledger.baseline_each)} baseline. Less {amount(row.actual_cents)}{" "}
+                      calculated cost gives {amount(row.difference_cents)} modeled difference. Realized
+                      savings remain unverified.
+                    </p>
+                  )}
                   <Facts
                     values={{
                       period: row.period,

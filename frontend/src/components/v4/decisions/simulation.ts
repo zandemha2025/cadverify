@@ -37,6 +37,16 @@ type Comparison = {
 export type CalendarResult = {
   comparison?: Comparison;
   conflict_keys?: string[];
+  reservation_conflicts?: {
+    reservation: number;
+    resource: string;
+    start: number;
+    end: number;
+    reason: string;
+    blocked_start: number;
+    blocked_end: number;
+    alternative_start: number | null;
+  }[];
   assignments: Scheduled[];
   unbooked: Unscheduled[];
   zone?: string;
@@ -202,7 +212,19 @@ export type PlanReport = {
   denied_actions: string[];
 };
 export type Inputs = Record<string, unknown>;
+export type EditField = (path: Path) => void;
 export type Simulation = {
+  posting_trace?: {
+    from_version: number;
+    to_version: number;
+    actor_id: number;
+    changes: {
+      order: string;
+      field: string;
+      before: number | string | null;
+      after: number | string | null;
+    }[];
+  } | null;
   evidence?: {
     sources: {
       source: string;
@@ -254,6 +276,7 @@ export type Saved = Simulation & {
   stale: boolean;
   held_sources: string[];
   reprice: boolean;
+  recheck_portfolio?: boolean;
   integrity: boolean;
   review_sha256: string;
   review_state: "unassigned" | "pending" | "reviewed" | "rejected" | "lapsed" | "stale";
@@ -423,4 +446,54 @@ export function calendarWeeks(result: CalendarResult, portfolio?: Inputs) {
 
 export function nextException(savedVersion = 0) {
   return { version: savedVersion + 1, apply_to: savedVersion + 1 };
+}
+
+export function applyWindow(draft: Inputs, fields: FormData) {
+  const mode = fields.get("window_mode");
+  if (!mode) return;
+  const resource = String(fields.get("window_resource"));
+  const shifts = readPath(draft, ["portfolio", "calendars", resource]);
+  if (!Array.isArray(shifts)) throw new Error("Choose a resource from the schedule.");
+  const plan = draft.portfolio as Inputs;
+  const reservations = rowsAt(plan, ["commitments"]);
+  if (mode === "release" || mode === "close") {
+    const field = fields.get("window_index");
+    const index = field ? Number(field) : -1;
+    if (mode === "release") {
+      if (reservations[index]?.resource !== resource)
+        throw new Error("Choose a reservation for this resource.");
+      reservations.splice(index, 1);
+      plan.commitments = reservations;
+    } else {
+      if (!shifts[index]) throw new Error("Choose a shift for this resource.");
+      shifts.splice(index, 1);
+    }
+    return;
+  }
+  const start = Number(fields.get("window_start") || NaN);
+  const end = Number(fields.get("window_end") || NaN);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > 100000000)
+    throw new Error("Use whole minutes. The interval must end after it starts.");
+  if (mode === "reserve") plan.commitments = [...reservations, { resource, start, end }];
+  else if (mode === "shift") shifts.push([start, end]);
+  else throw new Error("Choose a calendar change.");
+}
+
+export function postingHistory(inputs: Inputs, changes: NonNullable<Simulation["posting_trace"]>["changes"]) {
+  const current = new Map(
+    rowsAt(inputs, ["portfolio", "ledger", "lines"]).map((row) => [String(row.order), String(row.currency)]),
+  );
+  const prior = new Map(
+    changes.filter((row) => row.field === "currency").map((row) => [row.order, String(row.before)]),
+  );
+  return changes.map((row) => {
+    if (!row.field.endsWith("_cents")) return row;
+    const currency = current.get(row.order) ?? "";
+    return {
+      ...row,
+      field: row.field.slice(0, -6),
+      before: moneyOutput(row.before, prior.get(row.order) ?? currency),
+      after: moneyOutput(row.after, currency),
+    };
+  });
 }
