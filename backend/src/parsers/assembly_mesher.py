@@ -53,17 +53,14 @@ import trimesh
 
 from src.parsers.sigpipe import ignore_sigpipe
 from src.parsers.step_mesher import (
-    _CURVATURE_PTS,
     _GMSH_LOCK,
     _MAX_SIZE_MM,
     _MESH_RUNGS,
     _MIN_SIZE_MM,
-    _OCC_HEAL_OPTS,
     _TARGET_DIAG_SEGMENTS,
-    _EmptyMeshError,
-    _StepReadError,
-    _configure_cad_import,
+    _configure_surface_mesh,
     _import_cad_shapes,
+    _StepReadError,
     is_step_supported,
 )
 
@@ -454,17 +451,6 @@ def _build_tree(root_name: str, parsed: list[tuple[list[tuple[str, int, str]], s
 
 
 # ── Extraction ──────────────────────────────────────────────────────────────
-def _configure_mesh(curvature_pts: float, heal: bool) -> None:
-    """Apply the SAME pre-import option policy as step_mesher._tessellate_once, so
-    the assembly mesh shares the single-part fidelity/robustness story. (MeshSizeMax
-    + Mesh.Algorithm are set post-import in _extract_once, once the bbox is known.)"""
-    gmsh.option.setNumber("General.Terminal", 0)
-    if heal:
-        for opt in _OCC_HEAL_OPTS:
-            gmsh.option.setNumber(opt, 1)
-    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curvature_pts)
-
-
 def _solid_metadata(dim: int, tag: int) -> tuple[WorldPose, int, str]:
     """Per-solid world position (bbox + centroid + mass) and boundary-face count,
     computed BEFORE meshing (occ mass/COM are B-rep queries). Returns
@@ -535,8 +521,7 @@ def _extract_once(path: str, algorithm, curvature_pts: float, heal: bool,
     gmsh.initialize(interruptible=False)
     ignore_sigpipe()  # gmsh just reset it to terminate the process
     try:
-        _configure_cad_import(path)
-        _configure_mesh(curvature_pts, heal)
+        _configure_surface_mesh(path, curvature_pts, heal)
         gmsh.model.add("assembly")
         try:
             _import_cad_shapes(path)
