@@ -37,25 +37,10 @@ import {
   type PartCotsIdentity,
   type PartEstimate,
   type PartShouldCost,
-  type InterferencePair,
 } from "@/lib/verify/assembly";
 
-/** The make-now should-cost estimate for a part — the row matching the engine's
- *  make_now_process, else the first estimate (a single quantity is costed). */
-function makeNowEstimate(sc: PartShouldCost | undefined): PartEstimate | null {
-  const ests = sc?.estimates ?? [];
-  if (ests.length === 0) return null;
-  const byProc = ests.find((e) => e.process === sc?.make_now_process);
-  return byProc ?? ests[0];
-}
-
-/** The headline unit cost for a part, or null when the engine produced none
- *  (an error part or an honest GEOMETRY_INVALID refusal). Never invented. */
-function unitCostOf(pa: PartAnalysis | undefined): number | null {
-  if (!pa || pa.error) return null;
-  const e = makeNowEstimate(pa.should_cost);
-  return e?.unit_cost_usd ?? null;
-}
+import { selectedEstimate, unitPrice } from "@/lib/verify/assembly-review";
+import { AssemblyCoverage, AssemblyNeighbors } from "./assembly-neighbors";
 
 /** verdict → light status tone. Falls back to slate for "unknown". */
 function verdictColor(v: string | undefined): string {
@@ -120,15 +105,7 @@ export function AssemblyPanel({
     return m;
   }, [analysis]);
 
-  // The selected part's real geometric contact/interference pairs.
-  const selectedPairs = useMemo(() => {
-    if (!selectedId) return [] as InterferencePair[];
-    return (analysis?.interference.pairs ?? []).filter(
-      (pr) => pr.part_a.id === selectedId || pr.part_b.id === selectedId
-    );
-  }, [analysis, selectedId]);
-
-  const uniqueDesigns = Object.keys(model.unique_designs ?? {}).length;
+  const uniqueDesigns = analysis ? new Set([...analysis.per_part, ...analysis.not_analyzed].map((r) => r.design_id ?? r.name)).size : Object.keys(model.unique_designs ?? {}).length;
   const selectedAnalysis = selectedId ? byId.get(selectedId) ?? null : null;
   const selectedNotAnalyzed = selectedId ? notById.get(selectedId) ?? null : null;
 
@@ -226,15 +203,16 @@ export function AssemblyPanel({
         </div>
       </Card>
 
-      {/* The selected part's REAL geometry + (when analysed) verdict/cost/contact. */}
       {selected && (
-        <SelectedPartCard
-          part={selected}
-          analysis={selectedAnalysis}
-          notAnalyzed={selectedNotAnalyzed}
-          loading={analyzing && !analysis}
-          pairs={selectedPairs}
-        />
+        <>
+          <SelectedPartCard
+            part={selected}
+            analysis={selectedAnalysis}
+            notAnalyzed={selectedNotAnalyzed}
+            loading={analyzing && !analysis}
+          />
+          {analysis && <AssemblyNeighbors analysis={analysis} selected={selected.id} onSelect={onSelect} />}
+        </>
       )}
 
       {/* The honesty boundaries — FACT vs assumption vs suggestion vs gated tier. */}
@@ -258,7 +236,7 @@ function RowReadout({
   fastener: boolean;
 }) {
   const qty = pa?.quantity;
-  const cost = unitCostOf(pa);
+  const cost = unitPrice(pa ?? null);
   const verdict = pa?.dfm_summary?.verdict;
   const errored = !!pa?.error || pa?.should_cost?.status === "GEOMETRY_INVALID";
   const cots = pa?.cots?.is_cots ? pa.cots : null;
@@ -267,7 +245,7 @@ function RowReadout({
     <span style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, fontFamily: MONO }}>
       {qty != null && (
         <span
-          title="Real instance count of this design in the assembly (a tree-counted FACT)"
+          title="Matching occurrences in this file. Confirm revisions before ordering."
           style={{ fontSize: 10.5, color: C.ink50 }}
         >
           ×{qty}
@@ -282,7 +260,7 @@ function RowReadout({
         </span>
       )}
       {/* COTS part: the row shows the BUY price, not the misleading machined figure. */}
-      {pa && !errored && cots && (
+      {pa && !errored && cots && cost != null && (
         <span
           data-testid="row-cots-buy"
           title={`Standard off-the-shelf ${cots.nominal_size ? `${cots.nominal_size} ` : ""}${cots.kind} — BUY, not make. Catalog estimate (DEFAULT), not a live quote.`}
@@ -309,7 +287,7 @@ function RowReadout({
       {pa && !errored && !cots && cost != null && (
         <span style={{ fontSize: 11.5, color: C.ink, minWidth: 42, textAlign: "right" }}>{USD(cost)}</span>
       )}
-      {pa && errored && (
+      {pa && cost == null && (
         <span title={pa.error?.message ?? "engine could not cost this part"} style={{ fontSize: 9.5, color: C.fail }}>
           no cost
         </span>
@@ -370,18 +348,18 @@ function AnalysisStatus({ analysis, analyzing, error, onRetry }: { analysis: Ass
     >
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
         <p style={{ margin: 0, fontFamily: MONO, fontSize: 10.5, letterSpacing: "0.1em", color: C.pass }}>
-          PER-PART ANALYSIS — REAL
+          PER-PART ANALYSIS
         </p>
         <span style={{ fontFamily: MONO, fontSize: 10.5, color: C.ink50 }}>
-          {s.parts_ok}/{s.parts_total} costed · {s.interference_pairs} contact pairs · {s.elapsed_sec}s
+          {analysis.per_part.filter((p) => unitPrice(p) != null).length}/{s.parts_total} priced · {s.interference_pairs} flagged pairs · {s.elapsed_sec}s
         </span>
       </div>
       <p style={{ margin: "6px 0 0", fontSize: 12.5, lineHeight: 1.5, color: C.ink60 }}>
-        Each part run through the SAME DFM + should-cost engine, costed at its real
-        per-assembly quantity ({cc.quantity_basis}); {cc.material_class} · {cc.region}, a
-        DEFAULT assumption. {s.parts_errored > 0 && `${s.parts_errored} part(s) returned an honest per-part error. `}
-        {s.parts_not_analyzed > 0 && `${s.parts_not_analyzed} not analysed (bound reached). `}
+        Quantities use {cc.quantity_basis}. The estimates assume {cc.material_class} in {cc.region}.
+        {s.parts_errored > 0 && ` ${s.parts_errored} part(s) returned an error.`}
+        {s.parts_not_analyzed > 0 && ` ${s.parts_not_analyzed} unanalysed after a limit was reached.`}
       </p>
+      <AssemblyCoverage analysis={analysis} />
     </div>
   );
 }
@@ -391,13 +369,11 @@ function SelectedPartCard({
   analysis,
   notAnalyzed,
   loading,
-  pairs,
 }: {
   part: PartInstance;
   analysis: PartAnalysis | null;
   notAnalyzed: string | null;
   loading: boolean;
-  pairs: InterferencePair[];
 }) {
   const gs = part.geometry_summary;
   const w = part.world;
@@ -431,7 +407,7 @@ function SelectedPartCard({
               DFM {verdict}
             </span>
           )}
-          {analysis?.cots?.is_cots && (
+          {analysis?.cots?.is_cots && unitPrice(analysis) != null && (
             <span
               data-testid="cots-header-chip"
               title={analysis.cots.note}
@@ -450,7 +426,7 @@ function SelectedPartCard({
             </span>
           )}
           {analysis?.quantity != null && (
-            <span style={{ fontFamily: MONO, fontSize: 10.5, color: C.ink50 }} title="Real instance count in the assembly — a FACT from the product tree">
+            <span style={{ fontFamily: MONO, fontSize: 10.5, color: C.ink50 }} title="Matching occurrences in this file. Confirm revisions before ordering.">
               ×{analysis.quantity} in assembly
             </span>
           )}
@@ -480,8 +456,6 @@ function SelectedPartCard({
         ) : null}
       </Card>
 
-      {/* Interference / geometric contact for the selected part — a SIGNAL. */}
-      {analysis && <InterferenceCard pairs={pairs} selectedId={part.id} />}
     </div>
   );
 }
@@ -507,14 +481,14 @@ function PartAnalysisDetail({ analysis }: { analysis: PartAnalysis }) {
       />
     );
   }
-  const est = makeNowEstimate(sc);
+  const est = unitPrice(analysis) != null ? selectedEstimate(analysis) : null;
   const dfm = analysis.dfm_summary;
   const cots = analysis.cots?.is_cots ? analysis.cots : null;
   return (
     <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 14 }}>
       {/* should-cost headline. For a COTS fastener the BUY story (with an
           approximate size) leads; the wrong machined figure is dropped entirely. */}
-      {cots ? (
+      {cots && unitPrice(analysis) != null ? (
         <CotsShouldCost cots={cots} sc={sc} />
       ) : (
       <div style={{ border: `1px solid ${C.hair}`, borderRadius: 12, padding: "13px 14px", background: C.sunken }}>
@@ -532,7 +506,7 @@ function PartAnalysisDetail({ analysis }: { analysis: PartAnalysis }) {
               )}
             </div>
             <div style={{ marginTop: 12, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <Stat label="quantity (fact)" value={sc?.cost_quantity != null ? `${sc.cost_quantity} @ per-assembly` : String(est.quantity ?? "—")} />
+              <Stat label="cost quantity" value={sc?.cost_quantity != null ? `${sc.cost_quantity} @ per-assembly` : String(est.quantity ?? "—")} />
               <Stat label="material" value={est.material ?? sc?.make_now_material ?? "—"} />
               <Stat label="fixed / variable" value={`${USD(est.fixed_cost_usd)} / ${USD(est.variable_cost_usd)}`} />
               <Stat label="lead time" value={leadTimeStr(est.lead_time)} />
@@ -780,84 +754,13 @@ function CotsShouldCost({
   );
 }
 
-/** The name of the OTHER part in a pair (the neighbour the selected part touches). */
-function otherPart(pair: InterferencePair, selectedId: string) {
-  return pair.part_a.id === selectedId ? pair.part_b : pair.part_a;
-}
-
-/** The selected part's geometric contact/interference — HONESTLY a signal. */
-function InterferenceCard({ pairs, selectedId }: { pairs: InterferencePair[]; selectedId: string }) {
-  const neighbours = useMemo(() => {
-    const names = new Set<string>();
-    for (const pr of pairs) names.add(otherPart(pr, selectedId).name);
-    return [...names];
-  }, [pairs, selectedId]);
-  return (
-    <div style={{ marginTop: 16 }}>
-      <Card>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10 }}>
-          <Kicker>GEOMETRIC CONTACT · INTERFERENCE</Kicker>
-          <ProvChip p="MEASURED" />
-        </div>
-        {pairs.length === 0 ? (
-          <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: C.ink55 }}>
-            No geometric contact or interpenetration detected between this part and its
-            neighbours (bbox-overlap prefilter → real mesh check cleared).
-          </p>
-        ) : (
-          <>
-            <p style={{ margin: "0 0 10px", fontSize: 12, lineHeight: 1.5, color: C.ink60 }}>
-              Geometric contact with{" "}
-              <b style={{ fontWeight: 500, color: C.ink }}>{neighbours.join(", ")}</b>. For
-              fasteners (a bolt through a hole, a nut on a thread) this overlap is EXPECTED —
-              it is a signal an engineer reads, NOT a fault verdict.
-            </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {pairs.map((pr, k) => (
-                <InterferenceRow key={k} pair={pr} other={otherPart(pr, selectedId)} />
-              ))}
-            </div>
-          </>
-        )}
-      </Card>
-    </div>
-  );
-}
-
-function InterferenceRow({ pair, other }: { pair: InterferencePair; other: { name: string } }) {
-  const tone = pair.type === "interpenetration" ? C.cond : C.measured;
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 10,
-        border: `1px solid ${C.hair}`,
-        borderRadius: 8,
-        padding: "8px 11px",
-        background: C.sunken,
-      }}
-    >
-      <span aria-hidden style={{ width: 7, height: 7, borderRadius: "50%", background: tone, flexShrink: 0 }} />
-      <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.ink }}>
-        contact with {other.name}
-      </span>
-      <span style={{ fontFamily: MONO, fontSize: 10.5, color: C.ink50, whiteSpace: "nowrap" }}>
-        {pair.type}
-        {pair.type === "contact" && pair.min_gap_mm != null ? ` · ${pair.min_gap_mm.toFixed(2)}mm` : ""}
-        {pair.type === "interpenetration" ? ` · ${pair.penetration_vertices} v` : ""}
-      </span>
-    </div>
-  );
-}
-
 /** The honesty boundaries — surfaced succinctly, verbatim from the engine. */
 function BoundariesCard({ analysis }: { analysis: AssemblyAnalysis }) {
   const LABELS: Record<string, string> = {
-    quantity: "Quantity — FACT",
+    quantity: "Quantity by group",
     annual_volume: "Annual volume — USER-DECLARED",
     material_class: "Material — DEFAULT assumption",
-    interference: "Interference — REAL geometry, not a verdict",
+    interference: "Measured contacts and overlaps",
     service_world: "Service environment — future SUGGESTION",
     interface_dfm_and_gdt: "Interface-DFM / GD&T — GATED tier",
   };

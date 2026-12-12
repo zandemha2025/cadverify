@@ -1,0 +1,123 @@
+.ob .assembly-view .session-only {
+  font-size: 12.5px;
+  color: var(--ink2);
+  align-self: center;
+  padding: 4px;
+}
+.ob .assembly-view .position-picker {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin: 16px 12px 6px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ob .assembly-view .position-picker select {
+  width: 100%;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--rule2);
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 6px 10px;
+  font: inherit;
+}
+.ob .assembly-view .position-picker select:focus-visible {
+  outline: 2px solid var(--file);
+  outline-offset: 1px;
+}
+.ob .assembly-view .sheet :is(.mr > span, .kv b, .gh span, .ln > span, .note, .mono) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .ob .assembly-view .position-picker {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .ob .assembly-view .position-picker select {
+    font-size: 16px;
+  }
+  .ob .assembly-view .sheet .mr {
+    gap: 5px;
+  }
+  .ob .assembly-view .sheet .mr .c {
+    min-width: 0;
+  }
+  .ob .assembly-view .sheet .gh {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+}
+
+.ob .pv.assembly-view .obj {
+  --span: min(560px, calc(100vw - 510px), calc(100dvh - 330px));
+  width: var(--span);
+  height: var(--span);
+  left: calc((100% - 472px - var(--span)) / 2);
+  top: max(136px, calc((100% - var(--span)) / 2));
+}
+.ob .assembly-view .position-label {
+  position: absolute;
+  left: 12px;
+  right: 484px;
+  bottom: 30px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.ob .assembly-view .position-label .tag {
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ob .assembly-view .position-label .tag b {
+  max-width: 164px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+@media (max-width: 900px) {
+  .ob .pv.assembly-view .stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: auto;
+    min-height: 0;
+    gap: 14px;
+    padding: 16px;
+  }
+  .ob .pv.assembly-view .stage :is(.hud, .ptools, .obj, .no3d, .position-label) {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    max-width: none;
+  }
+  .ob .pv.assembly-view .obj {
+    --span: min(315px, 78vw);
+    max-width: var(--span);
+    height: var(--span);
+  }
+  .ob .pv.assembly-view .stage .obj {
+    width: var(--span);
+  }
+  .ob .pv.assembly-view .stage .ptools {
+    order: 1;
+  }
+  .ob .pv.assembly-view .stage .no3d {
+    min-height: 155px;
+    height: auto;
+  }
+}
+@media (min-width: 901px) and (max-height: 570px) {
+  .ob .pv.assembly-view .obj {
+    --span: min(40vw, 45dvh);
+  }
+  .ob .pv.assembly-view .position-label {
+    display: none;
+  }
+}

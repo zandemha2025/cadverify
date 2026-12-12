@@ -227,10 +227,12 @@ export interface PartShouldCost {
   cost_basis_note?: string;
 }
 
-/** One analyzed part: quantity is a FACT (tree count); dfm/should-cost from the
+/** One analyzed part: quantity counts likely repeat designs, dfm/should-cost from the
  *  single-part engine; `error` is an HONEST per-part failure (never a fake number). */
 export interface PartAnalysis {
   id: string;
+  /** File-local grouping for proposed costing. An occurrence id still owns its result. */
+  design_id?: string;
   name: string;
   tree_path: string;
   quantity: number;
@@ -249,6 +251,7 @@ export interface InterferencePair {
   part_b: { id: string; name: string; tree_path: string };
   type: "interpenetration" | "contact";
   penetration_vertices: number;
+  overlap_volume_mm3?: number;
   min_gap_mm: number | null;
   note: string;
 }
@@ -259,6 +262,7 @@ export interface InterferenceBlock {
   meshed_parts: number;
   candidate_pairs: number;
   pairs_checked: number;
+  pairs_unresolved?: number;
   pairs_capped: boolean;
   pairs_cap: number;
   deadline_reached: boolean;
@@ -267,7 +271,7 @@ export interface InterferenceBlock {
 
 export interface AssemblyAnalysis {
   per_part: PartAnalysis[];
-  not_analyzed: Array<{ id: string; name: string; tree_path: string; reason: string }>;
+  not_analyzed: Array<{ id: string; design_id?: string; name: string; tree_path: string; reason: string }>;
   quantities_by_design: Record<string, number>;
   interference: InterferenceBlock;
   cost_context: {

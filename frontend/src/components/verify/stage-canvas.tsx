@@ -107,14 +107,11 @@ function GlbPart({ url, xray, hostile }: { url: string; xray: boolean; hostile: 
 
 /** The part-in-context render: the WHOLE assembly, every part in its baked world
  *  position, streamed as ONE combined GLB (named node per part). The part-of-
- *  interest is rendered with the SAME studio material as the single-part shell
- *  (identical metalness/roughness/x-ray) so it reads as the same instrument; the
- *  rest are ghosted to a neutral context — like a part highlighted inside its
- *  housing, but real geometry. Honest: a MESH-LEVEL shell, no B-rep/PMI.
+ *  interest gets a contrasting finish. Distinct material keys prevent the
+ *  previous selection's opaque shader from masking the new one.
  *
  *  Node matching: trimesh exports each part as a node named by its stable `id`
- *  (== the GLB node_name). We match the selected id against the mesh's own name
- *  and its parent's, so highlight tracks the real product-tree part. */
+ *  (== the GLB node_name). An unnamed mesh inherits its parent's name. */
 function AssemblyParts({
   url,
   selectedId,
@@ -172,25 +169,27 @@ function AssemblyParts({
             <mesh key={m.key} geometry={m.geometry}>
               {highlighted ? (
                 <meshStandardMaterial
-                  color={hostile ? "#d8c6b6" : "#c6ccd4"}
-                  metalness={xray ? 0.1 : 0.85}
+                  key="focus"
+                  color={anySelected ? (hostile ? "#c05c26" : "#3879d9") : hostile ? "#d8c6b6" : "#c6ccd4"}
+                  metalness={xray ? 0.1 : anySelected ? 0.32 : 0.85}
                   roughness={xray ? 0.9 : 0.42}
                   envMapIntensity={1.2}
                   transparent={xray}
-                  opacity={xray ? 0.32 : 1}
+                  opacity={xray ? (anySelected ? 0.72 : 0.32) : 1}
                   wireframe={xray}
-                  emissive={"#2b6da3"}
-                  emissiveIntensity={xray ? 0.05 : 0.14}
+                  emissive={anySelected ? (hostile ? "#632705" : "#064aca") : "#2b6da3"}
+                  emissiveIntensity={anySelected ? 0.25 : xray ? 0.05 : 0.14}
                 />
               ) : (
                 // Context parts: ghosted neutral shell, same family of material so
                 // it reads as the SAME render — just receded behind the part.
                 <meshStandardMaterial
+                  key="context"
                   color="#aeb6c0"
                   metalness={0.15}
                   roughness={0.85}
                   transparent
-                  opacity={xray ? 0.06 : 0.16}
+                  opacity={xray ? 0.045 : 0.115}
                   depthWrite={false}
                 />
               )}
