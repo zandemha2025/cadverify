@@ -106,6 +106,8 @@ Direct shape links were present for 46 of 47 dimensions, 27 of 27 tolerances and
 
 ### E04
 
+For separate reviewers, use the [offline dimensional review](dimensional-review.md). Give reviewers that procedure without this page or the demo results. A local rehearsal at `a616946f` used four separate folders with simulated participants. One disputed drawing held the study. The tool rejected a changed ballot and accepted the original pair. The final score recorded one disagreement and one adjudication. No human review occurred in that rehearsal.
+
 Run `python scripts/enterprise/blind_review.py demo --geometry-report "$work/host.json"` for two synthetic uses of one design evaluated twice. Omit the report for a standalone scoring test. No geometry was checked when the score shows `geometry_sha256` as null. The first run matches both labels. The second introduces one critical false eligible and holds FTC 07. [The tests](../../scripts/enterprise/test_blind_review.py) also cover false blocks, abstention, absent reviews, split votes, expired authority, signer reuse and tampering. These results describe fixture behavior only.
 
 1. The coordinator builds the input using the `Review` schema in [blind_review.py](../../scripts/enterprise/blind_review.py). Record a dated method, held-out case, site, drawing digest, criterion, severity and prediction. For a NIST part the digest must match the pinned PDF. A second export of the same design at the same site for the same criterion is a duplicate. Include distinct public Ed25519 keys, identities, expiry dates and authority references for roles `a`, `b` and `adjudicator`. Verify credentials and independence outside this tool.
