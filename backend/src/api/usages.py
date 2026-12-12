@@ -119,6 +119,7 @@ class Revoke(Command):
 
 
 class Decision(Command):
+    expected_decision_id: Name | None = None
     cost_decision_id: Name | None = None
     rerun: StrictBool = False
 
@@ -126,11 +127,23 @@ class Decision(Command):
 class BatchLine(_Body):
     usage_id: Name
     expected_version: Count
+    expected_decision_id: Name | None = None
 
 
 class DecisionBatch(_Body):
     command_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
     lines: Annotated[list[BatchLine], Field(min_length=1, max_length=20)]
+
+
+class Transition(_Body):
+    command_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
+    expected_version: Annotated[int, Field(strict=True, ge=0)]
+    preview_digest: Digest
+    action: Literal["capture", "review", "enable", "freeze", "replay", "rollback"]
+    acknowledge_difference: StrictBool = False
+    mesh_hash: Digest | None = None
+    usage_id: Name | None = None
+    reason: Reason
 
 
 class Review(Command):
@@ -200,7 +213,31 @@ async def freeze_batch(
     ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member)),
     session: AsyncSession = Depends(get_db_session),
 ):
-    return await reviews.make_batch(session, ctx, body.model_dump())
+    return await reviews.make_batch(session, ctx, body.model_dump(exclude_none=True))
+
+
+@router.get("/transition")
+@limiter.limit("120/hour")
+async def transition_preview(
+    request: Request, response: Response,
+    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    session: AsyncSession = Depends(get_db_session),
+):
+    from src.services.usage_transition import transition
+
+    return await transition(session, ctx)
+
+
+@router.post("/transition", dependencies=_WRITE)
+@limiter.limit("240/hour")
+async def transition_change(
+    request: Request, response: Response, body: Transition,
+    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    session: AsyncSession = Depends(get_db_session),
+):
+    from src.services.usage_transition import transition
+
+    return await transition(session, ctx, body.model_dump())
 
 
 @router.get("/{usage_id}")

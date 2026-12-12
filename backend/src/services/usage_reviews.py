@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from ulid import ULID
 
@@ -46,6 +46,9 @@ async def _snapshot(session: AsyncSession, ctx: OrgAuthContext, item: dict, body
     source = body.get("cost_decision_id")
     legacy = None
     if source:
+        from src.services.usage_transition import require_source_mapping
+
+        await require_source_mapping(session, ctx, item, source)
         # Provenance only. Never copy a legacy sign-off or reassociate its price with new requirements.
         t = CostDecision.__table__.c
         legacy = (await session.execute(select(t.result_json, t.params_hash, t.engine_version).where(
@@ -76,17 +79,27 @@ async def _snapshot(session: AsyncSession, ctx: OrgAuthContext, item: dict, body
             "inputs": inputs, "result": result, "result_hash": digest(result)}
 
 
+async def _opened(session: AsyncSession, item: dict, expected: str | None) -> DecisionUsage | None:
+    current = list(await session.scalars(select(DecisionUsage).filter_by(
+        org_id=item["org_id"], usage_id=item["id"], superseded_at=None)))
+    if [row.id for row in current] != ([expected] if expected else []):
+        raise HTTPException(409, "The active calculation changed. Check the new decision before replacing it.")
+    return current[0] if current else None
+
+
 async def make_decision(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, body: dict) -> dict:
+    # Preserve the request hashes of initial calculations recorded before this field existed.
+    if body.get("expected_decision_id") is None:
+        body = {key: value for key, value in body.items() if key != "expected_decision_id"}
     cmd, replay = await command(session, ctx, "decision", body, usage_id)
     item = await require_usage(session, ctx, usage_id, "write",
                                None if replay else body["expected_version"], lock=True)
     if not replay:
+        previous = await _opened(session, item, body.get("expected_decision_id"))
         snapshot = await _snapshot(session, ctx, item, body)
         await require_usage(session, ctx, usage_id, "write", body["expected_version"])
-        previous = await session.scalars(select(DecisionUsage).filter_by(org_id=cmd.org_id, usage_id=usage_id,
-                                                                        superseded_at=None))
-        for old in previous:
-            old.superseded_at = now()
+        if previous:
+            previous.superseded_at = now()
         decision = DecisionUsage(id=str(ULID()), org_id=cmd.org_id, usage_id=usage_id, author=ctx.user_id,
                                  version=item["version"], snapshot=snapshot, snapshot_hash=digest(snapshot))
         session.add(decision)
@@ -96,17 +109,21 @@ async def make_decision(session: AsyncSession, ctx: OrgAuthContext, usage_id: st
 
 async def make_batch(session: AsyncSession, ctx: OrgAuthContext, body: dict) -> dict:
     lines = {line["usage_id"]: line["expected_version"] for line in body["lines"]}
+    opened = {line["usage_id"]: line.get("expected_decision_id") for line in body["lines"]}
     if len(lines) != len(body["lines"]):
         raise HTTPException(422, "Choose each usage once")
     cmd, replay = await command(session, ctx, "decision_batch", body)
     items = {}
     for uid in sorted(lines):
         items[uid] = await require_usage(session, ctx, uid, "write", None if replay else lines[uid], lock=True)
+        if not replay:
+            await _opened(session, items[uid], opened[uid])
     priced = {}
     for uid in sorted(lines, key=lambda key: items[key]["mesh_hash"]):
         priced[uid] = await make_decision(session, ctx, uid, {
             "command_id": "line-" + digest({"batch": cmd.digest, "usage": uid}),
             "expected_version": lines[uid], "rerun": True, "cost_decision_id": None,
+            "expected_decision_id": opened[uid],
         })
     if not replay:
         first = next(iter(lines))
@@ -361,6 +378,10 @@ async def queue(session: AsyncSession, ctx: OrgAuthContext, *, filters: dict, of
             query = query.where(getattr(PartUsage, field) == filters[field])
     if filters.get("due_before"):
         query = query.where(UsageRequirements.document["due_date"].astext <= filters["due_before"].isoformat())
+    count = None
+    if not filters.get("status") and not filters.get("reason"):
+        count = await session.scalar(select(func.count()).select_from(query.subquery()))
+        query = query.offset(offset).limit(limit)
     rows = await session.execute(query.order_by(UsageRequirements.created_at.desc(), PartUsage.id))
     items = {row[0].id: usage_data(row, rights[row[0].id]) for row in rows}
     results = await _decisions(session, ctx.org_id, items)
@@ -374,6 +395,8 @@ async def queue(session: AsyncSession, ctx: OrgAuthContext, *, filters: dict, of
         if row["decision"]:
             row["decision"] = {k: v for k, v in row["decision"].items() if k not in ("snapshot", "reviews")}
         visible.append(row)
+    if count is not None:
+        return {"items": visible, "count": count}
     return {"items": visible[offset:offset + limit], "count": len(visible)}
 
 

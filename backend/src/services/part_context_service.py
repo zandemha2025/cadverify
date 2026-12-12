@@ -250,6 +250,9 @@ async def upsert_context(
         await lock_key(session, "mesh", org_id, mesh_hash.lower())
         if await is_controlled(session, org_id, mesh_hash):
             raise ValueError("Controlled part requires an explicit usage and version")
+        from src.services.usage_policy import require_change_allowed
+
+        await require_change_allowed(session, org_id, legacy=True)
     if "buy_price" in fields and not (isinstance(fields["buy_price"], dict) and fields["buy_price"].get("source")
                                       in BUY_PRICE_SOURCES and fields["buy_price"].get("updated_at")):
         # A price typed through the API is "you"; the catalog run stores its own, already normalized.

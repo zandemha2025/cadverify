@@ -32,36 +32,47 @@ SELECT mesh_hash, kind, source FROM history ORDER BY mesh_hash, kind, ulid
 """)
 
 
-async def backfill(session: AsyncSession, org_id: str, *, apply_digest: str | None = None) -> dict:
-    if not await session.get(Organization, org_id):
-        raise ValueError("Unknown organization")
-    if apply_digest:
-        await lock_key(session, "backfill", org_id)
+async def sources(session: AsyncSession, org_id: str) -> tuple[dict, dict]:
     records: dict[str, dict] = {}
-    counts = {"context": 0, "analysis": 0, "decision": 0}
-    volume = 0
-    priced = 0
-    total = Decimal("0")
     for mesh, kind, source in await session.execute(_SOURCES, {"org": org_id}):
-        counts[kind] += 1
-        source_rows = records.setdefault(mesh, {"analysis": [], "decision": [], "context": []})
-        source_rows[kind].append(source)
-        if kind == "context" and source.get("annual_volume") is not None:
-            quantity = source["annual_volume"]
+        rows = records.setdefault(mesh, {"analysis": [], "decision": [], "context": []})
+        rows[kind].append(source)
+    prior = {u.mesh_hash: u.legacy for u in await session.scalars(select(PartUsage).where(
+        PartUsage.org_id == org_id, PartUsage.design_id.is_(None)))}
+    return records, prior
+
+
+def reconcile(org_id: str, records: dict) -> dict:
+    counts = {key: sum(len(row[key]) for row in records.values()) for key in ("context", "analysis", "decision")}
+    volume = priced = 0
+    total = Decimal("0")
+    for row in records.values():
+        for source in row["context"]:
+            quantity = source.get("annual_volume")
+            if quantity is None:
+                continue
             volume += quantity
             price = (source.get("buy_price") or {}).get("usd_each")
             if price is not None:
                 total += Decimal(str(price)) * quantity
                 priced += 1
-    prior = {u.mesh_hash: u.legacy for u in await session.scalars(select(PartUsage).where(
-        PartUsage.org_id == org_id, PartUsage.design_id.is_(None)))}
-    fingerprint = digest({"org_id": org_id, "sources": records})
+    return {"digest": digest({"org_id": org_id, "sources": records}), "source_counts": counts,
+            "hashes": len(records), "declared_flat_units": volume, "priced_contexts": priced,
+            "declared_flat_usd": str(total)}
+
+
+async def backfill(session: AsyncSession, org_id: str, *, apply_digest: str | None = None) -> dict:
+    if not await session.get(Organization, org_id):
+        raise ValueError("Unknown organization")
+    if apply_digest:
+        await lock_key(session, "backfill", org_id)
+    records, prior = await sources(session, org_id)
+    totals = reconcile(org_id, records)
+    fingerprint = totals["digest"]
     conflicts = sum(records.get(k) != v for k, v in prior.items())
     new_keys = records.keys() - prior.keys()
-    report = {"digest": fingerprint, "source_counts": counts, "hashes": len(records),
-              "already_journaled": len(prior), "unresolved_to_add": len(new_keys), "conflicts": conflicts,
-              "declared_flat_units": volume, "priced_contexts": priced, "declared_flat_usd": str(total),
-              "created": 0}
+    report = {**totals, "already_journaled": len(prior), "unresolved_to_add": len(new_keys),
+              "conflicts": conflicts, "created": 0}
     if apply_digest is None:
         return report
     if not apply_digest or apply_digest != fingerprint or conflicts:

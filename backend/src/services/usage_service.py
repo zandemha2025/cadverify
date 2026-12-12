@@ -41,6 +41,12 @@ async def command(session: AsyncSession, ctx: OrgAuthContext, operation: str, bo
         raise HTTPException(503, "Usage changes are paused during recovery")
     if not ctx.org_id:
         raise missing()
+    from src.services.usage_policy import mode, require_change_allowed
+
+    if operation == "revoke" or (operation == "review" and body.get("action") == "withdraw"):
+        await mode(session, ctx.org_id, lock=True)
+    else:
+        await require_change_allowed(session, ctx.org_id)
     fingerprint = digest({"operation": operation, "scope": scope, "body": body})
     key = body["command_id"]
     await lock_key(session, "command", ctx.org_id, key)

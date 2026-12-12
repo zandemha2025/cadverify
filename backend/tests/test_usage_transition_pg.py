@@ -100,3 +100,159 @@ async def test_batch_atomic_scoped_prices_replay_and_stale_history(plant, monkey
     assert (await owner.post(endpoint, json={**batch, "command_id": "next"})).status_code == 409
     after = (await owner.get(API + "/" + a["id"] + "/history")).json()
     assert after["decisions"][0]["snapshot"] == left["snapshot"]
+
+
+ADMIN = API + "/transition"
+
+
+async def inspect(owner):
+    response = await owner.get(ADMIN)
+    assert response.status_code == 200, response.text[:300]
+    return response.json()
+
+
+def act(report, action, **values):
+    return cmd(report["version"], action=action, preview_digest=report["digest"],
+               reason="Reviewed source and annual ledger for this test", **values)
+
+
+async def test_transition_reconciles_old_references_requires_adjudication_and_retains_control(plant):
+    tenant, _, clients, mesh, _ = plant
+    owner = clients["owner"]
+    context = "/api/v1/part-context/" + mesh
+    report = await inspect(owner)
+    assert report["mode"] == "individual" and report["version"] == 0
+    assert report["legacy"]["source_counts"] == {"context": 1, "analysis": 0, "decision": 4}
+    assert report["journal"]["hashes"] == 0 and report["legacy"]["hashes"] == 3
+    assert (await clients["viewer"].get(ADMIN)).status_code == 403
+    assert (await clients["staff"].get(ADMIN)).status_code == 403
+    assert (await owner.put(context, json={"annual_volume": 10, "buy_price": {"usd_each": 12.5}})).status_code == 200
+    await post(owner, ADMIN, act(report, "capture"), 409)
+    a = await post(owner, API, scoped(mesh, "A", annual_volume=10, buy_price={"usd_each": 12.5}))
+    b = await post(owner, API, scoped(mesh, "B"))
+    report = await inspect(owner)
+    assert report["legacy"]["declared_flat_usd"] == "125.0"
+    request = act(report, "capture")
+    reports = await asyncio.gather(*(post(owner, ADMIN, request, 200) for _ in range(2)))
+    report = reports[0]
+    assert report == reports[1] and report["mode"] == "shadow"
+    assert report["legacy"] == report["journal"] and report["pending"] == 3
+    assert (await clients["other"].post(ADMIN, json=request)).status_code == 409
+    line = next(r for r in report["rows"] if r["mesh_hash"] == mesh)
+    assert tenant["source"] in line["legacy_ids"]["decision"] and len(line["choices"]) == 2
+    assert not line["reviewed"] and not line["usage_id"]
+    await post(owner, ADMIN, act(report, "enable"), 409)
+    await post(owner, ADMIN, act(report, "review", mesh_hash=mesh), 409)
+    await post(owner, ADMIN, act(report, "review", mesh_hash=mesh, usage_id="no"), 409)
+    await post(owner, API + "/" + b["id"] + "/decisions", cmd(cost_decision_id=tenant["source"]), 409)
+    for row in report["rows"]:
+        selected = a["id"] if row["mesh_hash"] == mesh else None
+        report = await post(owner, ADMIN, act(report, "review", mesh_hash=row["mesh_hash"], usage_id=selected), 200)
+    assert report["pending"] == 0
+    enabled = await post(owner, ADMIN, act(report, "enable"), 200)
+    assert enabled["mode"] == "enabled"
+    assert enabled["mapped"]["units"] == 10 and enabled["mapped"]["usd"] == "125.00"
+    assert enabled["unresolved"]["units"] == 1200 and enabled["unresolved"]["hashes"] == 2
+    unmapped = next(r["mesh_hash"] for r in report["rows"] if not r["choices"])
+    assert (await owner.put("/api/v1/part-context/" + unmapped, json={"annual_volume": 55})).status_code == 409
+    path = API + "/" + a["id"]
+    first = await post(owner, path + "/decisions", cmd(cost_decision_id=tenant["source"]))
+    assert first["snapshot"]["reference_only"] and not first["release_ready"]
+    await post(owner, API + "/" + b["id"] + "/decisions", cmd(cost_decision_id=tenant["source"]), 409)
+    assert (await owner.patch(path, json=cmd(requirements={"annual_volume": 15}))).status_code == 200
+    await post(owner, ADMIN, act(enabled, "freeze"), 409)
+    frozen = await post(owner, ADMIN, act(await inspect(owner), "freeze"), 200)
+    assert frozen["mode"] == "frozen" and frozen["pending"] == 1 and not frozen["rollback_safe"]
+    assert (await owner.patch(path, json=cmd(2, requirements={"annual_volume": 5}))).status_code == 503
+    await post(owner, ADMIN, act(frozen, "rollback"), 409)
+    replay = await post(owner, ADMIN, act(frozen, "replay"), 200)
+    assert replay["mode"] == "shadow" and replay["journal_valid"]
+    still = (await owner.get(path + "/history")).json()
+    assert still["decisions"][0]["snapshot"] == first["snapshot"]
+    assert (await owner.get(path)).json()["requirements"]["annual_volume"] == 15
+    assert (await owner.get(context)).status_code == 204
+
+
+async def test_clean_rollback_reopens_unmapped_legacy_rows_without_granting_access(plant):
+    _, _, clients, _, _ = plant
+    owner = clients["owner"]
+    report = await post(owner, ADMIN, act(await inspect(owner), "capture"), 200)
+    for row in report["rows"]:
+        report = await post(owner, ADMIN, act(report, "review", mesh_hash=row["mesh_hash"]), 200)
+    enabled = await post(owner, ADMIN, act(report, "enable"), 200)
+    assert enabled["unresolved"]["hashes"] == 3
+    frozen = await post(owner, ADMIN, act(enabled, "freeze"), 200)
+    assert frozen["rollback_safe"]
+    rolled = await post(owner, ADMIN, act(frozen, "rollback"), 200)
+    assert rolled["mode"] == "individual" and rolled["journal_valid"]
+    assert (await owner.get(API)).json()["count"] == 0
+    context = "/api/v1/part-context/" + report["rows"][0]["mesh_hash"]
+    assert (await owner.put(context, json={"annual_volume": 6})).status_code == 200
+    changed = await inspect(owner)
+    assert changed["journal"] != changed["legacy"]
+    await post(owner, ADMIN, act(changed, "enable"), 409)
+
+
+async def test_transition_rejects_an_unpriced_transfer_and_lost_command(plant):
+    from sqlalchemy import delete
+
+    from src.db.usages import UsageCommand
+
+    tenant, _, clients, mesh, _ = plant
+    owner = clients["owner"]
+    assert (await owner.put("/api/v1/part-context/" + mesh,
+                            json={"annual_volume": 10, "buy_price": {"usd_each": 4}})).status_code == 200
+    a = await post(owner, API, scoped(mesh, "A", annual_volume=10, buy_price=None))
+    report = await post(owner, ADMIN, act(await inspect(owner), "capture"), 200)
+    for row in report["rows"]:
+        selected = a["id"] if row["mesh_hash"] == mesh else None
+        report = await post(owner, ADMIN, act(report, "review", mesh_hash=row["mesh_hash"], usage_id=selected), 200)
+    assert report["blocked"] == 1 and report["pending"] == 0
+    await post(owner, ADMIN, act(report, "enable"), 409)
+    async with get_session_factory()() as db:
+        await db.execute(delete(UsageCommand).where(UsageCommand.org_id == tenant["org"]))
+        await db.commit()
+    damaged = await inspect(owner)
+    assert not damaged["journal_valid"]
+    await post(owner, ADMIN, act(damaged, "enable"), 409)
+
+
+async def test_replacing_decisions_requires_the_opened_snapshot_and_queue_slices_before_hydration(plant, monkeypatch):
+    from src.services import usage_reviews
+
+    tenant, _, clients, mesh, _ = plant
+    owner = clients["owner"]
+    a, b = [await post(owner, API, body(mesh, site)) for site in ("A", "B")]
+    endpoint = API + "/" + a["id"] + "/decisions"
+    initial = cmd(cost_decision_id=tenant["source"])
+    await post(owner, endpoint, initial, 409)
+    first = await post(owner, endpoint, cmd(rerun=True))
+    await post(owner, endpoint, cmd(rerun=True), 409)
+    run = cmd(rerun=True, expected_decision_id=first["id"])
+    second = await post(owner, endpoint, run)
+    await post(owner, endpoint, cmd(rerun=True, expected_decision_id=first["id"]), 409)
+    batch = {"command_id": "stale-batch", "lines": [
+        {"usage_id": b["id"], "expected_version": 1},
+        {"usage_id": a["id"], "expected_version": 1, "expected_decision_id": first["id"]}]}
+    await post(owner, API + "/decision-batch", batch, 409)
+    assert not (await owner.get(API + "/" + b["id"])).json()["decision"]
+    batch["lines"][1]["expected_decision_id"] = second["id"]
+    third = await post(owner, API + "/decision-batch", batch)
+    assert third["decisions"][1]["id"] != second["id"]
+    replay = await post(owner, endpoint, run)
+    assert replay["id"] == second["id"] and replay["status"] == "superseded"
+    current = (await owner.get(API + "/" + a["id"])).json()["decision"]
+    assert current["id"] == third["decisions"][1]["id"]
+    original = usage_reviews._decisions
+    sizes = []
+
+    async def meter(session, org, items, **kw):
+        sizes.append(len(items))
+        return await original(session, org, items, **kw)
+
+    monkeypatch.setattr(usage_reviews, "_decisions", meter)
+    first_page = (await owner.get(API + "?limit=1")).json()
+    second_page = (await owner.get(API + "?limit=1&offset=1")).json()
+    assert first_page["count"] == second_page["count"] == 2 and sizes == [1, 1]
+    assert first_page["items"][0]["id"] != second_page["items"][0]["id"]
+    assert (await owner.get(API + "?limit=1&status=blocked")).json()["count"] == 2

@@ -164,6 +164,10 @@ async def require_usage(session: AsyncSession, ctx: OrgAuthContext, usage_id: st
         raise missing()
     if action not in grants:
         raise HTTPException(403, "No active permission for this action")
+    if action in ("write", "release") and ctx.org_id:
+        from src.services.usage_policy import require_change_allowed
+
+        await require_change_allowed(session, ctx.org_id)
     row = (await session.execute(query.execution_options(populate_existing=True))).one_or_none()
     if not row:
         raise missing()

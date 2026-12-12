@@ -201,7 +201,7 @@ async def test_real_cost_and_independent_concurrent_reviews(plant):
     for seat in seats:
         await grant(owner, path, users[seat], "read")
         await grant(owner, path, users[seat], seat)
-    req = cmd(rerun=True)
+    req = cmd(rerun=True, expected_decision_id=legacy["id"])
     priced = await post(owner, decisions, req)
     assert (await post(owner, decisions, req))["id"] == priced["id"]
     assert priced["reason_code"] == "approval", priced["blockers"]

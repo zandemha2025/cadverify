@@ -178,3 +178,31 @@ class UsageCommand(_Record, Base):
     digest: Mapped[str]
     result_id: Mapped[str]
     version: Mapped[int]
+
+
+class UsageTransition(Base):
+    __tablename__ = "usage_transition_events"
+    __table_args__ = (
+        UniqueConstraint("org_id", "command_id"),
+        CheckConstraint("sequence > 0"),
+        CheckConstraint("(usage_id IS NULL) = (usage_version IS NULL)"),
+        CheckConstraint("action IN ('capture','review','enable','freeze','replay','rollback')"),
+        CheckConstraint("mode IN ('individual','shadow','enabled','frozen')"),
+        ForeignKeyConstraint(["org_id", "usage_id", "usage_version"],
+            ["usage_requirements.org_id", "usage_requirements.usage_id", "usage_requirements.version"],
+            ondelete="CASCADE"),
+    )
+    org_id: Mapped[str] = mapped_column(Text, ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True)
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor: Mapped[int] = mapped_column(BigInteger)
+    command_id: Mapped[str] = mapped_column(Text)
+    request_hash: Mapped[str] = mapped_column(Text)
+    action: Mapped[str] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    mesh_hash: Mapped[str | None] = mapped_column(Text)
+    usage_id: Mapped[str | None] = mapped_column(Text)
+    usage_version: Mapped[int | None]
+    proof: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    chain_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
