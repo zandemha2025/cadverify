@@ -1,0 +1,29 @@
+.ob .desk .desk-geometry .v4-anchor {
+  display: block;
+  width: 0;
+  height: 0;
+  position: relative;
+}
+.ob .desk .desk-geometry .v4-pin {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  left: -14px;
+  top: -14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #fff;
+  color: #6e2c06;
+  border: 2px solid currentColor;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
+  font: 700 13px/1 var(--v4-sans);
+}
+.ob .desk .desk-geometry .v4-pin.hid {
+  visibility: hidden;
+}
+@media (max-width: 900px) {
+  .ob .desk .desk-geometry {
+    scroll-margin-top: 23dvh;
+  }
+}

@@ -24,6 +24,7 @@ import {
 } from "./domain";
 import { Difference, Facts, SourceData } from "./facts";
 import { Geometry } from "./geometry";
+import { EngineeringReview, type Inspection } from "./engineering-review";
 import { EditRequirements, Register } from "./requirements";
 
 function Run({ row, done }: { row: Usage; done: (s: string) => void }) {
@@ -165,6 +166,11 @@ function Overview({ row, done }: { row: Usage; done: (s: string) => void }) {
             Review supplier access
           </Link>
         )}
+        {decision?.release_ready && row.permissions.includes("write") && (
+          <Link className="btn" href={R.ledger + "?entry=" + row.id}>
+            Record price evidence
+          </Link>
+        )}
         <Link href={R.plan + "?usage=" + row.id} className="btn sm">
           Plan a scenario
         </Link>
@@ -189,7 +195,7 @@ function Overview({ row, done }: { row: Usage; done: (s: string) => void }) {
   );
 }
 
-type Tab = "decision" | "requirements" | "history" | "access";
+type Tab = "decision" | "engineering" | "requirements" | "history" | "access";
 type Props = { id: string; back: string; changed: () => void; created: (row: Usage) => void };
 
 export function RecordView({ id, back, changed, created }: Props) {
@@ -203,13 +209,16 @@ export function RecordView({ id, back, changed, created }: Props) {
   const [mode, setMode] = useState<"view" | "edit" | "copy">("view");
   const [message, report] = useState("");
   const [geometry, showGeometry] = useState(false);
+  const [inspection, inspect] = useState<Inspection | null>(null);
   const admin = row?.permissions.includes("admin") ?? false;
   const members = useRead<{ items: Member[] }>(
     admin && (tab === "access" || mode === "edit") ? base + "/members" : null,
     revision,
   );
   const history = useRead<History>(
-    row && (tab === "access" || tab === "history" || (tab === "decision" && row.decision)) ? base + "/history" : null,
+    row && (tab === "access" || tab === "history" || (tab === "decision" && row.decision))
+      ? base + "/history"
+      : null,
     revision,
   );
   const title = useRef<HTMLHeadingElement>(null);
@@ -217,6 +226,8 @@ export function RecordView({ id, back, changed, created }: Props) {
     if (row) title.current?.focus({ preventScroll: true });
   }, [row]);
   function done(status: string) {
+    inspect(null);
+    showGeometry(false);
     report(status);
     setMode("view");
     changed();
@@ -243,6 +254,7 @@ export function RecordView({ id, back, changed, created }: Props) {
   const limited = row.permissions.includes("write") && row.active;
   const tabs: [Tab, string][] = [
     ["decision", "Decision"],
+    ["engineering", "Engineering"],
     ["requirements", "Requirements"],
     ["history", "History"],
   ];
@@ -288,7 +300,7 @@ export function RecordView({ id, back, changed, created }: Props) {
         </p>
       )}
       <div className="desk-split" data-drawing={geometry}>
-        <Geometry row={row} />
+        <Geometry row={row} inspection={inspection} reset={() => inspect(null)} />
         <div className="desk-stack">
           {mode === "view" && (
             <nav className="desk-selector" aria-label="Use details">
@@ -297,6 +309,7 @@ export function RecordView({ id, back, changed, created }: Props) {
                   type="button"
                   key={id}
                   onClick={() => {
+                    inspect(null);
                     pickTab(id);
                     report("");
                   }}
@@ -309,6 +322,17 @@ export function RecordView({ id, back, changed, created }: Props) {
           )}
           <Problem error={history.error} retry={history.retry} />
           <Problem error={members.error} retry={members.retry} />
+          {tab === "engineering" && (
+            <EngineeringReview
+              row={row}
+              key={row.id + "-" + row.version + "-" + revision}
+              done={done}
+              inspect={(finding) => {
+                inspect(finding);
+                showGeometry(window.matchMedia("(max-width: 900px)").matches);
+              }}
+            />
+          )}
           {tab === "decision" && (
             <>
               <Overview row={row} done={done} />
