@@ -228,10 +228,16 @@ def test_frontend_observability_scrubs_auth_and_disables_replay():
     assert "replaysOnErrorSampleRate: 0" in client
     assert "sendDefaultPii: false" in client
     assert "sendDefaultPii: false" in server
-    assert "beforeSend: scrubSentryEvent" in client
-    assert "beforeSend: scrubSentryEvent" in server
-    for key in ("password", "dash_session", "mint_once", "cf_turnstile_response"):
-        assert f'"{key}"' in scrubber
+    # Browser callbacks also evaluate policy at delivery time, after any navigation.
+    for callback in ("beforeSend", "beforeSendTransaction"):
+        assert f"{callback}: (event) => permitted() ? filterSentryEvent(event) : null" in client
+        assert f"{callback}: filterSentryEvent" in server
+    assert "inEnabledDocument() && !trackingFreePath(location.pathname)" in client
+    assert "scrubSentryEvent(event)" in scrubber
+    assert "beforeBreadcrumb: () => null" in client
+    assert "beforeBreadcrumb: () => null" in server
+    # Functional checks for password redaction and SDK payloads run in the frontend suite.
+    assert 'value: "Application error"' in scrubber
 
 
 def test_regulated_frontend_hides_password_setup_form():
@@ -316,16 +322,10 @@ def test_public_docs_use_live_urls_and_route_shims_exist():
     assert "backendOrigin()" in developers
     assert "{apiOrigin}/api/v1/validate" in developers
     assert "cadvrfy-api.fly.dev" not in developers
-    # The repo URL policy: no hardcoded repo links EXCEPT the Fusion add-in's
-    # release download (deliberate: the add-in's direct-distribution channel
-    # IS the repository's releases page; every other use of the repo URL stays
-    # forbidden).
-    import re as _re
-
-    _repo_uses = _re.findall(r"https://github\.com/zandemha2025/cadverify[^\s\"']*",
-                             developers)
-    assert all(u.startswith("https://github.com/zandemha2025/cadverify/releases")
-               for u in _repo_uses), _repo_uses
+    # The local Fusion experiment has no verified public distribution.
+    assert '"/developers/fusion"' in developers
+    assert 'https://github.com/zandemha2025/cadverify' not in developers
+    assert "no public installer" in read("frontend/src/app/(site)/developers/fusion/page.tsx")
     assert "https://api.cadverify.com" not in developers
     assert "https://github.com/cadverify/cadverify" not in developers
     # /scalar sends people to the API's own interactive docs at the deployment's
