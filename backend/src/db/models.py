@@ -2728,3 +2728,4 @@ from src.db import supplier_evidence as _supplier_evidence  # noqa: E402,F401
 from src.db import imports as _imports  # noqa: E402,F401
 from src.services import usage_legacy as _usage_legacy  # noqa: E402,F401
 from src.db import tenant_controls as _tenant_controls  # noqa: E402,F401
+from src.db import fusion_exports as _fusion_exports  # noqa: E402,F401

@@ -1,0 +1,167 @@
+"""Loopback API-key rehearsals, synthetic STEP and a disposable enterprise workspace."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import os
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from src.auth.hashing import hmac_index, mint_token
+from src.db.engine import get_session_factory
+from src.db.models import ApiKey, CostDecision
+from src.services.usage_access import now
+from tests.test_rfq_supplier_copy_pg import _cleanup, _seed
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(
+    not os.environ.get("DATABASE_URL", "").startswith("postgresql"), reason="Requires migrated PostgreSQL")]
+SAMPLE = (Path(__file__).parent / "assets/cube.step").read_bytes()
+API = "http://127.0.0.1:17771"
+WEB = "http://127.0.0.1:17772"
+BASE = "/api/v1/fusion"
+
+
+@pytest_asyncio.fixture
+async def lab(monkeypatch, tmp_path):
+    from src.api.fusion import router
+
+    for key in ("API_KEY_PEPPER", "DASHBOARD_SESSION_SECRET"):
+        monkeypatch.setenv(key, base64.b64encode(os.urandom(32)).decode())
+    monkeypatch.setenv("OBJECT_STORE_LOCAL_ROOT", str(tmp_path / "objects"))
+    monkeypatch.setenv("SOURCE_ARTIFACT_BLOB_DIR", str(tmp_path / "source"))
+    monkeypatch.setenv("COST_PERSIST_ENABLED", "1")
+    monkeypatch.setenv("ADMISSION_DISABLED", "1")
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    w = await _seed()
+    try:
+        w.update(app=app, api=API, web=WEB)
+        async with get_session_factory()() as session:
+            for scope in ("read", "read_write"):
+                token, prefix, secret = mint_token()
+                session.add(ApiKey(user_id=w["user"], org_id=w["org"], name="Disposable", prefix=prefix,
+                                   hmac_index=hmac_index(token), secret_hash=secret, scope=scope,
+                                   expires_at=now() + timedelta(hours=2)))
+                w[scope] = token
+            await session.commit()
+        def configure(**changes):
+            policy = dict(site_id="sample-site", api_origin=w["api"], web_origin=w["web"],
+                          host_versions=["test.1"], expires_at=(now() + timedelta(days=1)).isoformat())
+            policy.update(changes)
+            monkeypatch.setenv("FUSION_TEST_SITES", json.dumps({w["org"]: policy}))
+        w["configure"] = configure
+        configure()
+        yield w
+    finally:
+        await _cleanup(w)
+
+
+def request(w, scope="read_write"):
+    return AsyncClient(transport=ASGITransport(app=w["app"]), base_url=w["api"],
+                       headers={"Authorization": "Bearer " + w[scope]} if scope else {})
+
+
+def manifest(policy, **changes):
+    return {**dict(policy_sha256=policy["policy_sha256"], document_id="urn:fixture:1",
+                   revision=2, version_id="urn:fixture:1?v=2", latest_revision=2, host_version="test.1",
+                   label="試作 bracket", exported_units="mm", artifact_sha256=hashlib.sha256(SAMPLE).hexdigest(),
+                   quantities=[50, 500], material_class="aluminum"), **changes}
+
+
+async def send(client, data, sample=SAMPLE):
+    return await client.post(BASE + "/exports", data={"manifest": json.dumps(data)},
+                             files={"file": ("export.step", sample, "application/step")})
+
+
+async def test_fusion_approval_required(lab, monkeypatch):
+    async with request(lab, None) as guest, request(lab, "read") as readonly, request(lab) as client:
+        assert (await guest.get(BASE + "/policy")).status_code == 401
+        assert (await readonly.get(BASE + "/policy")).status_code == 403
+        for headers in ({"Host": "outside.example"}, {"X-Forwarded-For": "127.0.0.1"},
+                        {"Forwarded": "host=127.0.0.1"}):
+            assert (await client.get(BASE + "/policy", headers=headers)).status_code == 403
+        async with AsyncClient(transport=ASGITransport(app=lab["app"]), base_url="http://127.0.0.1:32101",
+                               headers={"Host": "127.0.0.1:17771",
+                                        "Authorization": "Bearer " + lab["read_write"]}) as other:
+            assert (await other.get(BASE + "/policy")).status_code == 403
+        monkeypatch.delenv("FUSION_TEST_SITES")
+        assert (await client.get(BASE + "/policy")).status_code == 403
+        for changes in ({"web_origin": "https://outside.example"}, {"api_origin": "http://127.0.0.1:1"},
+                        {"expires_at": now().isoformat()}, {"host_versions": []}):
+            lab["configure"](**changes)
+            assert (await client.get(BASE + "/policy")).status_code == 403
+
+
+async def test_fusion_missing_conflicting_and_mismatched_values(lab):
+    async with request(lab) as client:
+        policy = (await client.get(BASE + "/policy")).json()
+        for change in ({"revision": True}, {"document_id": ""}, {"latest_revision": 3}, {"host_version": "other"},
+                       {"label": "../private"}, {"artifact_sha256": "f" * 64}, {"exported_units": "inch"},
+                       {"policy_sha256": "f" * 64}, {"quantities": [True]}, {"material_class": "unknown"}):
+            response = await send(client, manifest(policy, **change))
+            assert response.status_code in (409, 422), response.text
+        for content in (b"unrecognized", SAMPLE.replace(b".MILLI.", b".CENTI."),
+                        SAMPLE.replace(b"ENDSEC;", b"#4000 = LENGTH_UNIT();\nENDSEC;")):
+            data = manifest(policy, artifact_sha256=hashlib.sha256(content).hexdigest())
+            assert (await send(client, data, content)).status_code == 422
+
+
+async def test_two_exports_keep_one_receipt_and_an_exact_browser_record(lab):
+    from src.db.fusion_exports import FusionExport
+
+    async with request(lab) as client:
+        policy = (await client.get(BASE + "/policy")).json()
+        data = manifest(policy)
+        replies = await asyncio.gather(send(client, data), send(client, data))
+        assert [r.status_code for r in replies] == [200, 200], [r.text[:250] for r in replies]
+        first, repeat = [r.json() for r in replies]
+        assert first["receipt"] == repeat["receipt"] and first["cost"] == repeat["cost"]
+        receipt = first["receipt"]
+        assert receipt["label"] == data["label"] and receipt["demand_created"] is False
+        assert receipt["browser_url"] == WEB + "/app/parts/records/" + first["cost"]["saved"]["id"]
+        assert first["validation"]["process_scores"] and first["cost"]["estimates"]
+        async with get_session_factory()() as session:
+            exports = list(await session.scalars(select(FusionExport).where(FusionExport.org_id == lab["org"])))
+            assert len(exports) == 1
+            decision = await session.scalar(select(CostDecision).filter_by(org_id=lab["org"], ulid=first["cost"]["saved"]["id"]))
+            assert decision and decision.mesh_hash == data["artifact_sha256"]
+        url = BASE + "/exports/" + receipt["id"]
+        assert (await client.get(url)).json() == receipt
+        for changed in ({"label": "other"}, {"material_class": "steel"}, {"quantities": [100]}):
+            assert (await send(client, {**data, **changed})).status_code == 409
+        newer = manifest(policy, version_id="urn:fixture:1?v=3", revision=3, latest_revision=3)
+        assert (await send(client, newer)).status_code == 200
+        assert (await send(client, data)).status_code == 409
+        assert (await client.get(url)).status_code == 409
+
+
+async def test_capacity_denial_issues_no_receipt_then_retry_is_idempotent(lab, monkeypatch):
+    from src.db.fusion_exports import FusionExport
+    from src.services import compute_budget
+
+    with monkeypatch.context() as env:
+        env.setenv("COMPUTE_MEMORY_BUDGET_MB", "200")
+        env.setenv("COMPUTE_WAIT_SECONDS", "0.1")
+        compute_budget.reset_for_tests()
+        async with request(lab) as client:
+            data = manifest((await client.get(BASE + "/policy")).json())
+            hold = await compute_budget.budget().reserve(compute_budget.memory_capacity_bytes(), wait=None)
+            try:
+                response = await send(client, data)
+                assert response.status_code == 429 and response.headers.get("retry-after")
+                async with get_session_factory()() as session:
+                    assert not await session.scalar(select(FusionExport).filter_by(org_id=lab["org"]))
+            finally:
+                hold.leave()
+            ok = await send(client, data)
+            assert ok.status_code == 200, ok.text[:150]
+            assert (await send(client, data)).json()["receipt"] == ok.json()["receipt"]
+    compute_budget.reset_for_tests()
