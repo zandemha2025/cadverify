@@ -57,6 +57,7 @@ from src.api.integrations import router as integrations_router
 from src.api.scim import mount_scim
 from src.api.part_context import router as part_context_router
 from src.api.usages import router as usages_router
+from src.api.planning import router as planning_router
 from src.api.part_preview import router as part_preview_router
 from src.api.part_fixes import router as part_fixes_router
 from src.api.part_revisions import router as part_revisions_router
@@ -553,6 +554,7 @@ app.include_router(
     part_context_router, prefix="/api/v1/part-context", tags=["part-context"]
 )
 app.include_router(usages_router, prefix="/api/v1/usages", tags=["usages"])
+app.include_router(planning_router, prefix="/api/v1/planning", tags=["planning"])
 # Stored-source 3D view: the org's own kept CAD, tessellated for the browser in
 # the analysis face space. Org-scoped, never the raw bytes, never a check.
 app.include_router(part_preview_router, prefix="/api/v1/parts", tags=["parts"])
