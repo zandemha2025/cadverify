@@ -76,11 +76,14 @@ def _book(job, free, prior, earliest, skills):
             setup += job.get("changeover_min", 0)
     units = job.get("units", 1)
     batch = job.get("batch_size", units)
+    if units <= 0 or batch <= 0:
+        return None, "a positive batch size and order quantity are required", None
     if batch < units and not job.get("minutes_per_unit"):
         return None, "transfer batches need minutes per unit", None
     if (units + batch - 1) // batch > 256:
         return None, "more than 256 batches in one operation", None
     slots = []
+    binding = None
     for done in range(0, units, batch):
         size = min(batch, units - done)
         runtime = size * job["minutes_per_unit"] if job.get("minutes_per_unit") else job["minutes"]
@@ -91,6 +94,7 @@ def _book(job, free, prior, earliest, skills):
         end = start + duration
         slots.append({"start": start, "end": end, "units": size})
         earliest = end + job.get("transfer_min", 0)
+    end = slots[-1]["end"]
     if earliest > job["due"]:
         return None, binding or "deadline", earliest
     for window in slots:

@@ -304,7 +304,7 @@ def _check_exception(inputs, version, previous):
         raise HTTPException(409, "Resolve or withdraw the existing exception first")
     if not record:
         return
-    if prior == record:
+    if prior is not None and prior == record:
         if prior["state"] != "open" and previous.inputs != inputs:
             raise HTTPException(409, "Recheck the exception against the changed inputs")
         return

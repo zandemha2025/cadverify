@@ -203,7 +203,8 @@ def _reference_matches(sector, case, ref):
 
 def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
     case = inputs[sector]
-    reference = (basis or {}).get("usage")
+    basis = basis or {}
+    reference = basis.get("usage")
     bound = reference is None or _reference_matches(sector, case, reference)
     plan = inputs["portfolio"]
     totals = portfolio(plan)

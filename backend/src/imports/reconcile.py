@@ -192,9 +192,9 @@ def _links(entries, issues):
 
 
 def _purchasing(active, issues):
-    received = Counter()
-    reversed_units = Counter()
-    cancelled = Counter()
+    received = defaultdict(Decimal)
+    reversed_units = defaultdict(Decimal)
+    cancelled = defaultdict(Decimal)
     for row in active.values():
         qty = Decimal(row.get("quantity", "0"))
         if row["kind"] == "receipt":
@@ -336,8 +336,8 @@ def _summary(source, active, as_of, ordering, issues):
 
 
 def _totals(records, body, issues):
-    quantities = Counter()
-    money = Counter()
+    quantities = defaultdict(Decimal)
+    money = defaultdict(Decimal)
     amounts = defaultdict(lambda: [Decimal(0), Decimal(0)])
     for item in records:
         row = item["normalized"]

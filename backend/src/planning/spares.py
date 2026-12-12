@@ -330,7 +330,7 @@ def _load(case):
     return overload, schedule({"calendars": windows, **timing, "jobs": operations})
 
 
-def spares(case, *, require_match=False, bound=True):
+def spares(case: dict, *, require_match=False, bound=True) -> dict:
     inventory = _inventory(case)
     uses, allowed = _scope(case)
     if require_match:

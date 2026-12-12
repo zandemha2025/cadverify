@@ -272,7 +272,7 @@ def _option_schedule(case, starts, option):
     return schedule({**calendar, "jobs": tasks, "commitments": [*calendar.get("commitments", ()), *reservations]})
 
 
-def tooling(case):
+def tooling(case: dict) -> dict:
     review = case.get("process", "inspection_fixture") != "inspection_fixture"
     rate = case["paired_yield_percent"]
     if rate is None:
