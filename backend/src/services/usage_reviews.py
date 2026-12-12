@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from ulid import ULID
 
@@ -15,10 +15,11 @@ from src.auth.rbac import OrgAuthContext
 from src.auth.require_api_key import AuthedUser
 from src.costing.route_scope import complete
 from src.db.models import CostDecision, Membership, User
-from src.db.usages import DecisionUsage, UsageGrant, UsageRequirements, UsageReview
+from src.db.usages import DecisionUsage, PartUsage, UsageGrant, UsageRequirements, UsageReview
 from src.services.quality import release_assessment, release_assessments
 from src.services.usage_access import (
-    POLICY_VERSION, SEATS, live_grants, missing, now, permitted, read_usage_artifact, require_usage, usage_data, usage_rows,
+    POLICY_VERSION, SEATS, current_requirements, effective_usage, live_grants, missing, now, permitted, queue_permissions,
+    read_usage_artifact, require_usage, usage_data, usage_rows,
 )
 from src.services.usage_service import alert_owner, command, digest, grant_data, record
 from src.services.tenant_controls import authorized_event, governance
@@ -403,40 +404,68 @@ async def detail(session: AsyncSession, ctx: OrgAuthContext, usage_id: str) -> d
     return _queue_item(item, results.get(usage_id, [None])[0])
 
 
-async def queue(session: AsyncSession, ctx: OrgAuthContext, *, filters: dict, offset: int, limit: int) -> dict:
-    rights = await permitted(session, ctx)
-    role = filters.get("role")
-    ids = [uid for uid in rights if not role or role in rights[uid]]
-    if not ids or not ctx.org_id:
-        return {"items": [], "count": 0}
-    from src.db.usages import PartUsage
+def _summary(item: dict, decision: dict | None):
+    row = _queue_item(item, decision)
+    if decision:
+        row["decision"] = {k: v for k, v in decision.items() if k not in ("snapshot", "reviews")}
+    return row
 
-    query = usage_rows(ctx.org_id).where(PartUsage.id.in_(ids))
+
+async def queue(session: AsyncSession, ctx: OrgAuthContext, *, filters: dict, offset: int, limit: int) -> dict:
+    if not ctx.org_id:
+        return {"items": [], "count": 0}
+    permissions = await queue_permissions(session, ctx, filters.get("role"))
+    revision = current_requirements()
+    query = (usage_rows(ctx.org_id, revision).join(permissions, true())
+             .add_columns(permissions.c.permissions))
     for field in ("mesh_hash", "program", "site", "owner"):
         if filters.get(field) is not None:
             query = query.where(getattr(PartUsage, field) == filters[field])
     if filters.get("due_before"):
-        query = query.where(UsageRequirements.document["due_date"].astext <= filters["due_before"].isoformat())
-    count = None
-    if not filters.get("status") and not filters.get("reason"):
-        count = await session.scalar(select(func.count()).select_from(query.subquery()))
-        query = query.offset(offset).limit(limit)
-    rows = await session.execute(query.order_by(UsageRequirements.created_at.desc(), PartUsage.id))
-    items = {row[0].id: usage_data(row, rights[row[0].id]) for row in rows}
-    results = await _decisions(session, ctx.org_id, items)
+        query = query.where(revision.document["due_date"].astext <= filters["due_before"].isoformat())
+    order = (revision.created_at.desc(), PartUsage.id)
+    status, reason = filters.get("status"), filters.get("reason")
+    requested = {s for s in (status, reason) if s}
+    calculated = (select(DecisionUsage.id).where(
+        DecisionUsage.org_id == ctx.org_id, DecisionUsage.usage_id == PartUsage.id,
+        DecisionUsage.superseded_at.is_(None),
+    ).correlate(PartUsage).exists())
+    if "draft" in requested:
+        if requested != {"draft"}:
+            return {"items": [], "count": 0}
+        query = query.where(effective_usage(revision), ~calculated)
+    if not requested or requested == {"draft"}:
+        page = query.add_columns(func.count().over().label("total")).order_by(*order).offset(offset).limit(limit)
+        rows = (await session.execute(page)).all()
+        if not rows:
+            count = await session.scalar(select(func.count()).select_from(query.subquery())) if offset else 0
+            return {"items": [], "count": count}
+        items = {r[0].id: usage_data(r, r.permissions) for r in rows}
+        latest = {} if requested else await _decisions(session, ctx.org_id, items)
+        return {"items": [_summary(row, latest.get(uid, [None])[0]) for uid, row in items.items()],
+                "count": rows[0].total}
+
+    # A decision may lose authority or quality evidence after it was signed.
+    # Evaluate current outcomes in bounded batches before counting matches.
+    if requested != {"expired"}:
+        query = query.where(calculated)
     visible = []
-    for uid, item in items.items():
-        row = _queue_item(item, results.get(uid, [None])[0])
-        if filters.get("status") and row["status"] != filters["status"]:
-            continue
-        if filters.get("reason") and row["reason_code"] != filters["reason"]:
-            continue
-        if row["decision"]:
-            row["decision"] = {k: v for k, v in row["decision"].items() if k not in ("snapshot", "reviews")}
-        visible.append(row)
-    if count is not None:
-        return {"items": visible, "count": count}
-    return {"items": visible[offset:offset + limit], "count": len(visible)}
+    count = 0
+    rows = await session.stream(query.order_by(*order).execution_options(yield_per=200))
+    try:
+        async for chunk in rows.partitions():
+            items = {r[0].id: usage_data(r, r.permissions) for r in chunk}
+            results = await _decisions(session, ctx.org_id, items)
+            for uid, item in items.items():
+                row = _summary(item, results.get(uid, [None])[0])
+                if (status and row["status"] != status) or (reason and row["reason_code"] != reason):
+                    continue
+                if offset <= count < offset + limit:
+                    visible.append(row)
+                count += 1
+    finally:
+        await rows.close()
+    return {"items": visible, "count": count}
 
 
 async def history(session: AsyncSession, ctx: OrgAuthContext, usage_id: str) -> dict:

@@ -211,9 +211,9 @@ function Overview({ row, done }: { row: Usage; done: (s: string) => void }) {
 }
 
 type Tab = "decision" | "engineering" | "requirements" | "history" | "access";
-type Props = { id: string; back: string; changed: () => void; created: (row: Usage) => void };
+type Props = { id: string; back: string; created: (row: Usage) => void };
 
-export function RecordView({ id, back, changed, created }: Props) {
+export function RecordView({ id, back, created }: Props) {
   const params = useSearchParams();
   const { organization } = useShell();
   const base = "/usages/" + id;
@@ -243,7 +243,6 @@ export function RecordView({ id, back, changed, created }: Props) {
     showGeometry(false);
     report(status);
     setMode("view");
-    changed();
     bump((n) => n + 1);
   }
   if (!row)

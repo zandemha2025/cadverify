@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import BigInteger, and_, or_, select, text
+from sqlalchemy import BigInteger, DateTime, and_, func, or_, select, text, true
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,15 +80,12 @@ def live_grants(instant: datetime):
             UsageGrant.policy_version == POLICY_VERSION)
 
 
-async def permitted(session: AsyncSession, ctx: OrgAuthContext, *, usage_id: str | None = None,
-                    lock: bool = False) -> dict[str, dict[str, UsageGrant]]:
+async def _accessible_grants(session: AsyncSession, ctx: OrgAuthContext, *, lock: bool = False):
     member, role, writable = await principal(session, ctx.org_id, ctx.user_id, ctx.api_key_id, lock=lock)
     query = select(UsageGrant).where(
         UsageGrant.org_id == ctx.org_id, UsageGrant.user_id == ctx.user_id,
         UsageGrant.membership_id == member.id, UsageGrant.api_key_id == ctx.api_key_id,
         *live_grants(now()))
-    if usage_id is not None:
-        query = query.where(UsageGrant.usage_id == usage_id)
     if role == "superadmin":
         query = query.where(UsageGrant.expires_at.is_not(None))
     if ctx.api_key_id:
@@ -97,6 +94,14 @@ async def permitted(session: AsyncSession, ctx: OrgAuthContext, *, usage_id: str
         query = query.where(UsageGrant.action == "read")
     if member.org_role != "admin" or role == "superadmin":
         query = query.where(UsageGrant.action != "admin")
+    return query
+
+
+async def permitted(session: AsyncSession, ctx: OrgAuthContext, *, usage_id: str | None = None,
+                    lock: bool = False) -> dict[str, dict[str, UsageGrant]]:
+    query = await _accessible_grants(session, ctx, lock=lock)
+    if usage_id is not None:
+        query = query.where(UsageGrant.usage_id == usage_id)
     grants: dict[str, dict[str, UsageGrant]] = {}
     ambiguous: set[tuple[str, str]] = set()
     for grant in await session.scalars(query):
@@ -109,28 +114,61 @@ async def permitted(session: AsyncSession, ctx: OrgAuthContext, *, usage_id: str
     return {scope: actions for scope, actions in grants.items() if "read" in actions}
 
 
-def usage_rows(org_id: str | None):
+async def queue_permissions(session: AsyncSession, ctx: OrgAuthContext, role: str | None):
+    """As in permitted(), ambiguous actions confer no rights. Page in SQL before loading any rows."""
+    allowed = await _accessible_grants(session, ctx)
+    # Correlate with the indexed use. A newly imported tenant can have thousands
+    # of grants before PostgreSQL's statistics include even one of them.
+    scopes = (allowed.with_only_columns(UsageGrant.action)
+              .where(UsageGrant.usage_id == PartUsage.id).correlate(PartUsage)
+              .group_by(UsageGrant.action).having(func.count() == 1).subquery())
+    actions = (select(func.array_agg(scopes.c.action).label("permissions"))
+               .having(func.bool_or(scopes.c.action == "read")))
+    if role:
+        actions = actions.having(func.bool_or(scopes.c.action == role))
+    return actions.lateral()
+
+
+def current_requirements():
+    # The composite key identifies a single version. Correlate all three columns
+    # even when this tenant is too recent to appear in the planner's estimates.
+    head = (select(UsageRequirements).where(
+        UsageRequirements.org_id == PartUsage.org_id,
+        UsageRequirements.usage_id == PartUsage.id,
+        UsageRequirements.version == PartUsage.version,
+    ).correlate(PartUsage).limit(1).lateral())
+    return aliased(UsageRequirements, head)
+
+
+def effective_usage(revision):
+    """Test both date ranges at a single instant, also when counting uncalculated uses."""
+    instant = func.statement_timestamp()
+    start = revision.document["valid_from"].astext.cast(DateTime(timezone=True))
+    end = revision.document["valid_to"].astext.cast(DateTime(timezone=True))
+    return and_(PartUsage.active, UsageDesign.valid_from <= instant,
+                or_(UsageDesign.valid_to.is_(None), UsageDesign.valid_to > instant),
+                or_(start.is_(None), start <= instant), or_(end.is_(None), end > instant))
+
+
+def usage_rows(org_id: str | None, revision=None):
+    if revision is None:
+        revision = current_requirements()
     assignee = aliased(User)
-    return (select(PartUsage, UsageDesign, RevisionArtifact, UsageRequirements, User.full_name, assignee.full_name)
+    return (select(PartUsage, UsageDesign, RevisionArtifact, revision, User.full_name, assignee.full_name,
+                   effective_usage(revision).label("effective"))
             .join(UsageDesign, and_(UsageDesign.org_id == PartUsage.org_id, UsageDesign.id == PartUsage.design_id))
             .join(RevisionArtifact, and_(RevisionArtifact.org_id == PartUsage.org_id,
                   RevisionArtifact.design_id == PartUsage.design_id, RevisionArtifact.mesh_hash == PartUsage.mesh_hash,
                   RevisionArtifact.representation == PartUsage.representation))
-            .join(UsageRequirements, and_(UsageRequirements.org_id == PartUsage.org_id,
-                  UsageRequirements.usage_id == PartUsage.id, UsageRequirements.version == PartUsage.version))
+            .join(revision, true())
             .outerjoin(User, User.id == PartUsage.owner)
-            .outerjoin(assignee, assignee.id == UsageRequirements.document["assignee"].astext.cast(BigInteger))
+            .outerjoin(assignee, assignee.id == revision.document["assignee"].astext.cast(BigInteger))
             .where(PartUsage.org_id == org_id))
 
 
-def usage_data(row: Any, actions: dict[str, UsageGrant]) -> dict:
-    usage, design, artifact, req, label, assignee_label = row
-    instant = now()
+def usage_data(row: Any, actions: Iterable[str]) -> dict:
+    usage, design, artifact, req, label, assignee_label = row[:6]
     document = req.document
-    active = (usage.active and design.valid_from <= instant and
-              (design.valid_to is None or design.valid_to > instant) and
-              (not document.get("valid_from") or datetime.fromisoformat(document["valid_from"]) <= instant) and
-              (not document.get("valid_to") or datetime.fromisoformat(document["valid_to"]) > instant))
     return {
         "id": usage.id, "org_id": usage.org_id, "mesh_hash": usage.mesh_hash,
         "design_id": design.id, "design": {
@@ -143,7 +181,7 @@ def usage_data(row: Any, actions: dict[str, UsageGrant]) -> dict:
         "program": usage.program, "site": usage.site, "duty": usage.duty,
         "variant": usage.variant, "occurrence": usage.occurrence, "version": usage.version,
         "requirements": document, "requirements_hash": req.digest, "author": req.author,
-        "source_time": req.created_at.isoformat(), "source": design.source, "active": active,
+        "source_time": req.created_at.isoformat(), "source": design.source, "active": row.effective,
         "owner": usage.owner, "owner_label": label or f"Member {usage.owner}",
         "assignee": document.get("assignee") or usage.owner, "due_date": document.get("due_date"),
         "assignee_label": (assignee_label or f"Member {document['assignee']}") if document.get("assignee")

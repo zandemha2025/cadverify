@@ -1,0 +1,132 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkWorkspace } from "./workspace-browser.mjs";
+import { approvedUse } from "./approved-use.mjs";
+
+await checkWorkspace(async (workspace) => {
+  const { p, team, rec, view, link, button, txt, dir, req, open } = workspace;
+  const { approved } = await approvedUse(workspace);
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  execFileSync(
+    process.env.PYTHON || path.join(root, "backend/.venv/bin/python"),
+    ["../scripts/enterprise/queue_fixture.py", String(team.owner.id), approved.id],
+    {
+      cwd: path.join(root, "backend"),
+      env: { ...process.env, PYTHONPATH: [".", process.env.PYTHONPATH].filter(Boolean).join(path.delimiter) },
+    },
+  );
+  const queue = "/app/decisions";
+  const docs = p.locator("[data-entry]");
+  const settled = () =>
+    p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  const anchor = await req(p, "usages?limit=50&offset=500&status=draft&site=Plant%20North");
+  rec(
+    "A thousand uses include 999 drafts of one drawing",
+    anchor.status === 200 && anchor.data.count === 999 && anchor.data.items.length === 50,
+  );
+  const record = anchor.data.items[37];
+  const chosen = p.locator('[data-entry="' + record.id + '"]');
+  const route = queue + "?site=Plant%20North&status=draft&offset=500";
+  const inspect = async () =>
+    chosen.evaluate((e) => ({
+      y: scrollY,
+      top: e.getBoundingClientRect().top,
+      bottom: e.getBoundingClientRect().bottom,
+      focused: document.activeElement === e,
+      onscreen: e.getBoundingClientRect().bottom > 0 && e.getBoundingClientRect().top < innerHeight,
+    }));
+  const results = [];
+  const save = () => fs.writeFileSync(dir + "/queue-1000.json", JSON.stringify(results, null, 2));
+  const run = async (width, reload, mode) => {
+    await p.setViewportSize({ width, height: 805 });
+    const start = performance.now();
+    await p.goto(route);
+    await chosen.waitFor();
+    await settled();
+    const ready = performance.now() - start;
+    await chosen.evaluate((row) => row.scrollIntoView({ block: "center" }));
+    await chosen.focus();
+    await settled();
+    const before = await inspect();
+    const enter = performance.now();
+    await p.keyboard.press("Enter");
+    await button(p, "History").waitFor();
+    await p.locator(".desk-context").filter({ hasText: record.occurrence }).first().waitFor();
+    await settled();
+    const selected = performance.now() - enter;
+    if (reload) {
+      await p.reload();
+      await button(p, "History").waitFor();
+      await settled();
+    }
+    const back = performance.now();
+    if (mode === "link") await link(p, "Work queue").last().click();
+    else await p.goBack();
+    await chosen.waitFor();
+    await settled();
+    const after = await inspect();
+    const restore = performance.now() - back;
+    const params = new URL(p.url()).searchParams;
+    rec(
+      width + "px retains the exact selection and filters after " + mode + (reload ? " and reload" : ""),
+      after.focused &&
+        after.onscreen &&
+        params.get("status") === "draft" &&
+        params.get("site") === "Plant North" &&
+        params.get("offset") === "500" &&
+        !params.has("usage"),
+    );
+    results.push({ ready, selected, restore, width, reload, mode, before, after });
+    save();
+  };
+  for (const width of [1280, 320]) {
+    // Discard the first trial before comparing five warm medians.
+    for (let i = 0; i < 6; i++) await run(width, false, "link");
+    await run(width, true, "history");
+    await view(p, "return-" + width);
+  }
+  await p.goto(queue + "?offset=950&status=reviewed");
+  await txt(p, "No more uses on this page").waitFor();
+  rec(
+    "A stale offset cannot display a reversed item range",
+    (await p.getByRole("navigation", { name: "Queue pages" }).count()) === 0,
+  );
+  await link(p, "Open the last matching page").focus();
+  await view(p, "stale-page");
+  await link(p, "Open the last matching page").click();
+  await p.locator('[data-entry="' + approved.id + '"]').waitFor();
+  rec(
+    "Returning to the last page keeps the reviewed filter",
+    new URL(p.url()).searchParams.get("status") === "reviewed" && (await docs.count()) === 1,
+  );
+  await docs.first().focus();
+  await view(p, "recovered-page");
+  const observer = await open(team.viewer, 390, 790);
+  await observer.goto(queue);
+  const theirs = observer.locator('[data-entry="' + approved.id + '"]');
+  await theirs.waitFor();
+  rec("Viewer starts with one use", (await observer.locator("[data-entry]").count()) === 1);
+  await theirs.click();
+  await button(observer, "History").waitFor();
+  const usePath = "usages/" + approved.id;
+  const history = await req(p, usePath + "/history");
+  const read = history.data.grants.find((g) => g.user_id === team.viewer.id && g.action === "read");
+  const revocation = await req(p, usePath + "/grants/" + read.id + "/revoke", "POST", {
+    command_id: crypto.randomUUID(),
+    expected_version: 1,
+    reason: "Site review has ended",
+  });
+  rec("Owner revokes the viewer's only grant", revocation.status === 200);
+  rec("Server immediately denies the old record", (await req(observer, usePath)).status === 404);
+  await link(observer, "Work queue").last().click();
+  await txt(observer, "Decision queue").waitFor();
+  await observer.locator(".desk-wait").first().waitFor({ state: "hidden" });
+  await settled();
+
+  await view(observer, "queue-revoked");
+  rec("An inaccessible record cannot reappear on return to the queue", !(await theirs.isVisible()));
+  await txt(observer, "No decisions waiting").waitFor();
+  await observer.context().close();
+});

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Bookmark, ChevronRight, Filter, MapPin, Plus, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/ui/auth-provider";
 import { R } from "../routes";
 import { useShell } from "../shell";
@@ -226,34 +226,25 @@ export function DecisionQueue() {
   const canCreate = organization?.org_role === "admin" && user?.role !== "superadmin" && user?.role !== "viewer";
   const base = listUrl(query, offset);
   const selected = (key: string) => base + (base.includes("?") ? "&" : "?") + key;
-  const [version, refresh] = useState(0);
-  const list = useRead<Queue>("/usages?limit=" + PAGE + "&offset=" + offset + (query ? "&" + query : ""), version);
-  const previous = useRef<string | null>(null);
-  const listNode = useRef<HTMLElement>(null);
-  const position = useRef(0);
+  const returnTo = useRef({ id: "", y: 0 });
   useEffect(() => {
-    if (usageId) {
-      previous.current = usageId;
-    } else if (!creating && previous.current && list.data) {
-      const id = previous.current;
-      const row = listNode.current?.querySelector<HTMLElement>('[data-entry="' + id + '"]');
-      if (row) {
-        row.focus({ preventScroll: true });
-        window.scrollTo(0, position.current);
-        if (row.getBoundingClientRect().bottom > innerHeight || row.getBoundingClientRect().top < 0)
-          row.scrollIntoView({ block: "center" });
-      }
-      previous.current = null;
+    if (usageId) returnTo.current.id = usageId;
+  }, [usageId]);
+  const restore = useCallback((node: HTMLElement | null) => {
+    const { id, y } = returnTo.current;
+    if (!node || !id) return;
+    const row = node.querySelector<HTMLElement>('[data-entry="' + id + '"]');
+    if (row) {
+      row.focus({ preventScroll: true });
+      window.scrollTo(0, y);
+      if (row.getBoundingClientRect().bottom > innerHeight || row.getBoundingClientRect().top < 0)
+        row.scrollIntoView({ block: "center" });
     }
-  }, [usageId, creating, list.data]);
-
-  const goToRecord = (row: Usage) => {
-    refresh((v) => v + 1);
+    returnTo.current = { id: "", y: 0 };
+  }, []);
+  function goToRecord(row: Usage) {
     router.replace(selected("usage=" + encodeURIComponent(row.id)));
-  };
-  const rows = list.data;
-  const total = rows?.count ?? 0;
-  const canBatch = rows?.items.some((r) => r.permissions.includes("write") && r.active);
+  }
   const invalid = params.has("part") && (!validHash(part) || params.getAll("part").length !== 1);
   if (invalid || (params.has("usage") && !usageId))
     return (
@@ -261,7 +252,39 @@ export function DecisionQueue() {
         <Link href={R.queue}>Open the queue</Link>
       </Empty>
     );
-  if (batch && !usageId && !creating) {
+  if (creating && canCreate) return <Register key={part ?? "new"} hash={part} back={base} created={goToRecord} />;
+  if (usageId) return <RecordView key={usageId} id={usageId} back={base} created={goToRecord} />;
+  // Keep the return position across screens, never the list of authorized rows.
+  return (
+    <QueuePage
+      key={batch ? "batch" : "queue"}
+      {...{ query, offset, base, part, canCreate, batch, restore }}
+      remember={() => {
+        returnTo.current.y = window.scrollY;
+      }}
+      select={selected}
+    />
+  );
+}
+
+type PageProps = {
+  query: string;
+  offset: number;
+  base: string;
+  part: string | null;
+  canCreate: boolean;
+  batch: boolean;
+  restore: (node: HTMLElement | null) => void;
+  remember: () => void;
+  select: (key: string) => string;
+};
+
+function QueuePage({ query, offset, base, part, canCreate, batch, remember, restore, select }: PageProps) {
+  const list = useRead<Queue>("/usages?limit=" + PAGE + "&offset=" + offset + (query ? "&" + query : ""));
+  const rows = list.data;
+  const total = rows?.count ?? 0;
+  const canBatch = rows?.items.some((r) => r.permissions.includes("write") && r.active);
+  if (batch) {
     if (list.loading) return <Waiting />;
     if (list.error) return <Problem error={list.error} retry={list.retry} />;
     if (!rows || !canBatch)
@@ -273,110 +296,101 @@ export function DecisionQueue() {
     return <BatchPrices key={base} items={rows.items} back={base} changed={list.revalidate} />;
   }
   const create = canCreate ? (
-    <Link className="btn ink" href={selected("new=1")}>
+    <Link className="btn ink" href={select("new=1")}>
       <Plus size={16} aria-hidden />
       Register a use
     </Link>
   ) : null;
   return (
-    <>
-      {creating && canCreate ? (
-        <Register key={part ?? "new"} hash={part} back={base} created={goToRecord} />
-      ) : usageId ? (
-        <RecordView
-          key={usageId}
-          id={usageId}
-          back={base}
-          changed={() => refresh((v) => v + 1)}
-          created={goToRecord}
-        />
-      ) : null}
-      <section
-        hidden={Boolean(usageId || (creating && canCreate))}
-        ref={listNode}
-        onClickCapture={() => {
-          position.current = window.scrollY;
-        }}
-      >
-        <ScreenTitle
-          title="Decision queue"
-          subtitle={
-            rows
-              ? total + (total === 1 ? " use" : " uses") + " within your access"
-              : "Work by program, site and revision"
-          }
-          actions={
-            <>
-              <button type="button" className="btn" onClick={list.retry} disabled={list.loading}>
-                <RefreshCw size={15} aria-hidden />
-                Refresh
-              </button>
-              {create}
-              {canBatch && (
-                <Link className="btn" href={selected("batch=1")}>
-                  Calculate selected uses
-                </Link>
-              )}
-            </>
-          }
-        />
-        {part && (
-          <div className="desk-note">
-            <MapPin size={16} aria-hidden />
-            One file <code>{part.slice(0, 12)}</code>
-            <Link href={R.queue}>All files</Link>
-          </div>
-        )}
-        <Filters key={query} criteria={query} />
-        <Problem error={list.error} retry={list.retry} />
-        {list.loading && <Waiting />}
-        {rows && rows.items.length === 0 && (
-          <Empty title={query || offset ? "No matching uses" : "No decisions waiting"}>
-            {query || offset ? (
-              <p>
-                Check the filters or <Link href={R.queue}>show all permitted uses</Link>.
-              </p>
-            ) : (
-              <p>
-                Start with a saved part. Each program, site and duty has its own requirements, costing and review
-                history.
-              </p>
+    <section onClickCapture={remember}>
+      <ScreenTitle
+        title="Decision queue"
+        subtitle={
+          rows
+            ? total + (total === 1 ? " use" : " uses") + " within your access"
+            : "Work by program, site and revision"
+        }
+        actions={
+          <>
+            <button type="button" className="btn" onClick={list.retry} disabled={list.loading}>
+              <RefreshCw size={15} aria-hidden />
+              Refresh
+            </button>
+            {create}
+            {canBatch && (
+              <Link className="btn" href={select("batch=1")}>
+                Calculate selected uses
+              </Link>
             )}
-            <div className="desk-actions">
-              <Link className="btn" href={R.records}>
-                Browse cost records
-              </Link>
-              <Link className="btn" href={R.plan}>
-                Try a planning example <ArrowRight size={15} aria-hidden />
-              </Link>
-            </div>
-            {!canCreate && <p>Ask your administrator to grant access to the use you need.</p>}
-          </Empty>
-        )}
-        {!!rows?.items.length && (
-          <div className="desk-panel desk-table">
-            <div className="desk-row desk-table-head" aria-hidden="true">
-              <span>Part and use</span>
-              <span>Review</span>
-              <span>Assignee and due date</span>
-              <span>Unit estimate</span>
-              <span>Next action</span>
-            </div>
-            {rows.items.map((row) => (
-              <Row key={row.id} row={row} url={selected("usage=" + encodeURIComponent(row.id))} />
-            ))}
+          </>
+        }
+      />
+      {part && (
+        <div className="desk-note">
+          <MapPin size={16} aria-hidden />
+          One file <code>{part.slice(0, 12)}</code>
+          <Link href={R.queue}>All files</Link>
+        </div>
+      )}
+      <Filters key={query} criteria={query} />
+      <Problem error={list.error} retry={list.retry} />
+      {list.loading && <Waiting />}
+      {rows && total > 0 && offset >= total && (
+        <Empty title="No more uses on this page">
+          <p>
+            Your filters still match {total} {total === 1 ? "use" : "uses"}.
+          </p>
+          <Link className="btn" href={listUrl(query, Math.floor((total - 1) / PAGE) * PAGE)}>
+            Open the last matching page
+          </Link>
+        </Empty>
+      )}
+      {rows && total === 0 && (
+        <Empty title={query || offset ? "No matching uses" : "No decisions waiting"}>
+          {query || offset ? (
+            <p>
+              Check the filters or <Link href={R.queue}>show all permitted uses</Link>.
+            </p>
+          ) : (
+            <p>
+              Start with a saved part. Each program, site and duty has its own requirements, costing and review
+              history.
+            </p>
+          )}
+          <div className="desk-actions">
+            <Link className="btn" href={R.records}>
+              Browse cost records
+            </Link>
+            <Link className="btn" href={R.plan}>
+              Try a planning example <ArrowRight size={15} aria-hidden />
+            </Link>
           </div>
-        )}
-        {(offset > 0 || total > PAGE) && (
-          <nav className="desk-actions" aria-label="Queue pages">
-            {offset > 0 && <Link href={listUrl(query, Math.max(0, offset - PAGE))}>Previous</Link>}
-            <small>
-              {offset + 1}–{Math.min(total, offset + PAGE)} of {total}
-            </small>
-            {offset + PAGE < total && <Link href={listUrl(query, offset + PAGE)}>Next</Link>}
-          </nav>
-        )}
-      </section>
-    </>
+          {!canCreate && <p>Ask your administrator to grant access to the use you need.</p>}
+        </Empty>
+      )}
+      {!!rows?.items.length && (
+        <div className="desk-panel desk-table" ref={restore}>
+          <div className="desk-row desk-table-head" aria-hidden="true">
+            <span>Part and use</span>
+            <span>Review</span>
+            <span>Assignee and due date</span>
+            <span>Unit estimate</span>
+            <span>Next action</span>
+          </div>
+          {rows.items.map((row) => (
+            <Row key={row.id} row={row} url={select("usage=" + encodeURIComponent(row.id))} />
+          ))}
+        </div>
+      )}
+      {!!rows?.items.length && (offset > 0 || total > PAGE) && (
+        <nav className="desk-actions" aria-label="Queue pages">
+          {offset > 0 && <Link href={listUrl(query, Math.max(0, offset - PAGE))}>Previous</Link>}
+          <small>
+            {offset + 1}–{Math.min(total, offset + PAGE)} of {total}
+          </small>
+          {offset + PAGE < total && <Link href={listUrl(query, offset + PAGE)}>Next</Link>}
+        </nav>
+      )}
+    </section>
   );
 }
