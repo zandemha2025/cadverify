@@ -216,7 +216,9 @@ class Lab:
         self.common = {
             "PATH": os.environ["PATH"],
             "HOME": str(self.home),
-            "LANG": "en_US.UTF-8",
+            # Minimal Linux test images may only ship C.UTF-8. Redis exits
+            # before binding when LANG names an unavailable locale.
+            "LANG": "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
             "PYTHONPATH": os.pathsep.join(paths),
             "PYTHON": sys.executable,
             "PYTHONNOUSERSITE": "1",
