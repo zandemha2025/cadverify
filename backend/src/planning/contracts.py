@@ -1,0 +1,588 @@
+"""Strict, bounded inputs for planning. No release, review or savings claims in this API."""
+
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+Name = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160, pattern=r"^[^\x00-\x1f]+$")
+]
+Count = Annotated[int, Field(ge=0, le=100_000_000)]
+Positive = Annotated[int, Field(ge=1, le=100_000_000)]
+Cents = Annotated[int, Field(ge=0, le=1_000_000_000_000)]
+Currency = Annotated[str, StringConstraints(pattern="^[A-Z]{3}$")]
+Span = Annotated[list[Count], Field(min_length=2, max_length=2)]
+Windows = Annotated[list[Span], Field(max_length=128)]
+Calendars = Annotated[dict[Name, Windows], Field(max_length=100)]
+Resources = Annotated[list[Name], Field(min_length=1, max_length=16)]
+
+
+class Commitment(Input):
+    resource: Name
+    start: Count
+    end: Positive
+
+
+class Job(Input):
+    id: Name
+    resources: Resources
+    minutes: Positive
+    ready: Count
+    due: Positive
+    priority: Count = 1
+    after: list[Name] = Field(default_factory=list, max_length=64)
+    units: Positive = 1
+    batch_size: Positive = 1
+    minutes_per_unit: Positive = 1
+    setup_min: Count = 0
+    changeover_min: Count = 0
+    transfer_min: Count = 0
+    station: Name | None = None
+    family: Name | None = None
+    material_ready: Count | None = None
+    skills: dict[Name, Name] = {}
+    qualified: bool = True
+    qualified_at: Count = 0
+    external: bool = False
+    lead_min: Count | None = None
+
+
+class Calendar(Input):
+    zone: Name = "UTC"
+    calendars: Calendars
+    commitments: list[Commitment] = Field(default_factory=list, max_length=1000)
+
+    @field_validator("zone")
+    @classmethod
+    def check_zone(cls, value):
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("Choose an IANA time zone.") from exc
+        return value
+
+
+class Candidate(Input):
+    id: Name
+    orders: list[Name]
+    priority: Count = 0
+    requires: dict[Name, Name] = {}
+    ready_day: Count = 0
+    qualified: bool = True
+
+
+class CashFlow(Input):
+    day: Count
+    cents: int = Field(ge=-1_000_000_000_000, le=1_000_000_000_000)
+
+
+class Cash(Input):
+    candidates: list[Candidate]
+    annual_benefit_cents: dict[Name, Cents | None]
+    annual_costs_cents: Cents | None
+    capital_cents: Cents | None
+    annual_extras: dict[Name, Cents | None] = {}
+    initial_extras: dict[Name, Cents | None] = {}
+    start_day: Count = 0
+    discount_bps: Count | None = None
+    flows: list[CashFlow] = []
+
+
+class Supplier(Input):
+    id: Name
+    site: Name
+    operation: Name
+    parent: Name | None = None
+    region: Name | None = None
+    subcontractor: Name | None = None
+    resource: Name | None = None
+    spend: Cents | None = None
+    demand: Count | None = None
+    capacity: Count | None = None
+    recovery_days: Count = 0
+    status: Name = "unknown"
+    expires: Count = 0
+
+
+class Part(Input):
+    id: Name
+    geometry: Name
+    material: Name
+    hand: Name
+    revision: Name
+    dimensions: Name | None = None
+    interface: Name | None = None
+    fit: Name | None = None
+    function: Name | None = None
+    finish: Name | None = None
+    tolerance: Name | None = None
+    duty: Name | None = None
+    certification: Name | None = None
+    maintenance: Name | None = None
+    interchangeability: Name | None = None
+
+
+class Occurrence(Input):
+    id: Name
+    parent: Name
+    child: Name
+
+
+class Charge(Input):
+    id: Name
+    amount: Cents
+    included: bool = False
+
+
+class Ledger(Input):
+    units: Count | None
+    returned: Count | None
+    baseline_each: Cents | None
+    invoice_cents: Cents | None
+    setup_cents: Cents | None
+    credit_cents: Cents | None
+    currency: Currency
+    period: Name
+    identified_cents: Cents | None = None
+    committed_cents: Cents | None = None
+    charges: list[Charge] = []
+    allocation: dict[Name, Count] = {}
+    disputed: bool = False
+    comparable: bool = True
+    cancelled: bool = False
+
+
+class PlanningException(Input):
+    id: Name
+    owner: Name
+    version: Positive
+    state: Literal["open", "resolved", "rejected", "withdrawn", "superseded"]
+    apply_to: Positive
+    due_day: Count
+    reason: Name
+    action: Name
+    escalation: Name
+    evidence: Name | None = None
+
+
+class Portfolio(Calendar):
+    jobs: list[Job] = Field(max_length=1000)
+    skills: dict[Name, list[Name]] = {}
+    cash: Cash | None = None
+    suppliers: list[Supplier] = []
+    outage_site: Name | None = None
+    review_day: Count = 0
+    parts: list[Part] = []
+    occurrences: list[Occurrence] = []
+    family_cost: dict[Name, Cents | None] = {}
+    ledger: Ledger | None = None
+    exception: PlanningException | None = None
+
+
+class Scope(Input):
+    duty: Name | None
+    criticality: Name | None
+    allowed: list[Name]
+    hazards: list[Name] = []
+
+
+class Use(Input):
+    org: Literal["demo"]
+    part: Name
+    site: Name
+    duty: Name
+    revision: Name
+    geometry: Name
+    criticality: Name | None
+    match: Literal["id", "filename", "missing"] = "id"
+
+
+class Baseline(Input):
+    drawing: Name
+    tolerance_um: Positive
+    inspection: Name
+    lot: Name
+    prepared_by: Name
+    grade: Name
+    form: Name
+    instructions: Name
+    specification: Name
+    bom: Name
+    heat_treatment: Name | None = None
+    tests: list[Name] = []
+
+
+class Movement(Input):
+    id: Name
+    day: Count
+    quantity: int = Field(ge=-100_000_000, le=100_000_000)
+    confirmed: bool = True
+    ordered_day: Count = 0
+    reverses: Name | None = None
+
+
+class Inventory(Input):
+    on_hand: Count
+    reserved: Count
+    events: list[list[int]] = Field(max_length=0)
+    quarantined: Count = 0
+    minimum: Count = 0
+    expiry_day: Count | None = None
+    expired_units: Count = 0
+    horizon_day: Count = 0
+    carrying_bps: Count | None = None
+    unit_value_cents: Cents | None = None
+    stops_work: bool = False
+    redundant: bool | None = None
+    loss_per_hour_cents: Cents | None = None
+    lost_hours: Count | None = None
+    expedite_cents: Cents | None = None
+    reorder_point: Count | None = None
+    minimum_lot: Positive = 1
+    lead_days: list[Count] = []
+
+
+class Plant(Input):
+    name: Name
+    site: Name
+    approved_for: Name | None
+    valid_through: Count | None
+    status: Name
+    valid_from: Count = 0
+    qualified_site: Name | None = None
+    min_mm: Count = 0
+    max_mm: Positive = 1
+    operation: Name | None = None
+    material: Name | None = None
+    item: Name | None = None
+
+
+class SpareCost(Input):
+    quantity: Positive
+    currency: Currency
+    baseline_cents: Cents | None
+    freight_cents: Cents | None
+    qualification_cents: Cents | None
+    price_cents: Cents | None
+    comparable: bool = True
+    other_cents: dict[Name, Cents | None] = {}
+
+
+class Origin(Input):
+    amount: Cents
+    origin: Literal["local", "imported", "unknown"] = "unknown"
+    reseller: Name | None = None
+
+
+class Content(Input):
+    total_cents: Cents
+    rows: list[Origin]
+
+
+class Source(Input):
+    id: Name
+    kind: Literal["synthetic"]
+    revision: Name
+    unit: Name
+    quantity: Count
+    closing_units: int = Field(default=0, ge=-100_000_000, le=100_000_000)
+    total_cents: Cents = 0
+
+
+class Lot(Input):
+    lot: Name
+    inspection: Name
+    accepted: bool
+    expires: Count
+    grade: Name
+    form: Name
+    specification: Name
+    heat_treatment: Name | None = None
+    tests: list[Name] = []
+    certificate: Name
+    reviewer: Name
+
+
+class Spares(Input):
+    scope: Scope
+    usages: list[Use] = Field(min_length=1, max_length=1000)
+    baseline: Baseline
+    evidence: Lot | None = None
+    source: Source
+    stock: Inventory
+    movements: list[Movement] = Field(max_length=2000)
+    review_day: Count
+    commodity: Name
+    plants: list[Plant]
+    jobs: list[Annotated[dict[Name, Count | None], Field(min_length=1, max_length=16)]] = Field(
+        min_length=1, max_length=200
+    )
+    free_minutes: dict[Name, Count | None] = Field(min_length=1, max_length=16)
+    cost: SpareCost
+    content: Content
+    operation: Name | None = None
+    item: Name | None = None
+    material: Name | None = None
+    size_mm: Positive = 1
+
+
+class FamilyUse(Input):
+    id: Name
+    size: Name
+    side: Literal["L", "R"]
+    market: Name
+    mesh: Name
+    revision: Name
+    unit: Literal["pair", "piece"]
+    fixture: Name
+    style: Name
+    season: Name
+    intent: Literal["trial", "prototype", "production"]
+    size_system: Name | None = None
+    width: Name | None = None
+    colorway: Name | None = None
+    component: Name | None = None
+    fixture_revision: Name = "B"
+    pieces_per_pair: Positive = 2
+
+
+class Facility(Input):
+    site: Name
+    qualified_site: Name | None
+    scope: Name
+    status: Name
+    expires: Count | None
+    run_day: Count
+    order_day: Count = 0
+    transfer_day: Count = 0
+    effective_day: Count = 0
+    suspensions: Windows = []
+    market: Name | None = None
+    qualified_market: Name | None = None
+    process: Name | None = None
+    qualified_process: Name | None = None
+    line: Name | None = None
+    qualified_line: Name | None = None
+
+
+class ToolEvent(Input):
+    id: Name
+    day: Count
+    kind: Literal["run", "scrap", "test", "service", "send", "receive", "return", "retire"]
+    cycles: Count
+    record: Name | None = None
+
+
+class Reservation(Input):
+    id: Name
+    start: Count
+    end: Positive
+    cycles: Count
+
+
+class Tool(Input):
+    serial: Name
+    enabled_sides: list[Literal["L", "R"]] = Field(max_length=2)
+    rated: Positive
+    counter: Count
+    reserved: Count
+    site: Name
+    revision: Name
+    events: list[ToolEvent] = []
+    reservations: list[Reservation] = Field(default_factory=list, max_length=1000)
+
+
+class Chemistry(Input):
+    list: Literal["RSL", "MRSL"]
+    edition: Name
+    site: Name
+    lot: Name
+    expires: Count
+    reviewed: bool
+    result: Literal["pass", "fail"] | None
+    reference: Name
+    review_day: Count = 0
+    formulation: Name | None = None
+    market: Name | None = None
+    colorant: Name | None = None
+    operation: Name | None = None
+
+
+class Exemption(Input):
+    reason: Name
+    reviewer: Name
+
+
+class Applicability(Input):
+    required: list[Literal["RSL", "MRSL"]]
+    lot: Name
+    edition: Name
+    exemptions: dict[Literal["RSL", "MRSL"], Exemption] = {}
+    formulation: Name | None = None
+    market: Name | None = None
+    colorant: Name | None = None
+    operation: Name | None = None
+
+
+class Transfer(Input):
+    insert: Name
+    reviewed_insert: Name
+    first_article: Literal["pass", "fail"] | None
+    to: Name
+    received: bool
+    state: Literal["received", "in_transit", "cancelled", "returned", "pending"] = "pending"
+    unresolved: list[Name] = []
+    sample: dict[Name, Name] = {}
+    production: dict[Name, Name] = {}
+    change_reason: Name | None = None
+    change_reviewed: bool = False
+
+
+class ExchangeRate(Input):
+    numerator: Positive
+    denominator: Positive
+    day: Count
+    valid_until: Count
+
+
+class Bid(Input):
+    currency: Currency
+    reporting_currency: Literal["USD"]
+    amount_cents: Cents | None
+    fx: ExchangeRate | None
+    valid_until: Count
+    quantity: Positive
+    unit: Name
+    site: Name
+    revision: Name
+    costs: dict[Name, Cents | None] = {}
+    included: list[Name] = []
+
+
+class Invoice(Input):
+    id: Name
+    revision: Name
+    cents: Cents
+    currency: Currency
+    site: Name
+    order: Name
+    accepted: Count
+    cancelled: bool = False
+    disputed: bool = False
+    shipped: Count = 0
+    due: Count = 0
+    scrap: Count = 0
+
+
+class PairCount(Input):
+    left: Count
+    right: Count
+
+
+class Option(Input):
+    action: Literal["reuse", "refurbish", "replace", "second tool", "outsource"]
+    fee_cents: Cents | None
+    stop_min: Count
+    available_cycles: Count
+    restored_cycles: Count = 0
+    charges: dict[Name, Cents | None] = {}
+    included: list[Name] = []
+
+
+class ProductionCalendar(Calendar):
+    resources: Resources
+    tool: Name
+    ready: Count
+    due: Positive
+    batch_size: Positive = 1
+    transfer_min: Count = 0
+
+
+class Tooling(Input):
+    process: Name
+    uses: list[FamilyUse] = Field(min_length=1, max_length=1000)
+    facility: Facility
+    tool: Tool
+    evidence: list[Chemistry] = Field(max_length=1000)
+    applicability: Applicability
+    transfer: Transfer
+    accepted_pairs: dict[Name, Positive] = Field(min_length=1, max_length=100)
+    paired_yield_percent: Annotated[int, Field(ge=1, le=100)] | None
+    shift_min: Count
+    committed_min: Count
+    minutes_per_start: Positive
+    setup_min_per_size: Count
+    cost_cents_per_start: Cents
+    setup_cents_per_size: Cents
+    target_cents_per_pair: Cents
+    options: list[Option] = Field(min_length=1, max_length=5)
+    bid: Bid | None = None
+    order: Name | None = None
+    invoices: list[Invoice] = Field(default_factory=list, max_length=1000)
+    calendar: ProductionCalendar | None = None
+    pieces: dict[Name, PairCount] = {}
+
+    @model_validator(mode="after")
+    def distinct_options(self):
+        if len({option.action for option in self.options}) != len(self.options):
+            raise ValueError("Repeated tooling option.")
+        return self
+
+
+class SparePlan(Input):
+    spares: Spares
+    portfolio: Portfolio
+
+
+class ToolPlan(Input):
+    tooling: Tooling
+    portfolio: Portfolio
+
+
+class Preview(Input):
+    sector: Literal["spares", "tooling"]
+    inputs: ToolPlan | SparePlan
+    usage_id: Name | None = None
+    usage_version: Positive | None = None
+
+    @model_validator(mode="after")
+    def validate_reference(self):
+        if (self.usage_id is None) != (self.usage_version is None):
+            raise ValueError("Provide both usage ID and version.")
+        if (self.sector == "spares") != isinstance(self.inputs, SparePlan):
+            raise ValueError("Inputs do not match the sector.")
+        return self
+
+
+class Create(Preview):
+    title: Name
+    command_id: Name | None = None
+
+
+class Revision(Input):
+    expected_version: Positive
+    inputs: ToolPlan | SparePlan
+    title: Name | None = None
+    usage_version: Positive | None = None
+
+
+class Review(Input):
+    expected_version: Positive
+    input_sha256: Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")]
+    role: Literal["engineering", "quality", "sourcing"]
+    decision: Literal["reviewed", "rejected"]
+    reason: Name
+    valid_days: Annotated[int, Field(ge=1, le=365)]

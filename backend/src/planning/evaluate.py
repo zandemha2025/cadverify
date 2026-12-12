@@ -1,0 +1,259 @@
+"""Map deterministic calculations to the buyer's decision and its evidence."""
+
+from .common import blocker, metric
+from .portfolio import portfolio
+from .spares import spares
+from .tooling import tooling
+
+
+def _money(cents):
+    if cents is not None:
+        return f"{'-' if cents < 0 else ''}{abs(cents) // 100}.{abs(cents) % 100:02d}"
+
+
+def _spare_metrics(case, data):
+    shortage = data["first_shortage"]
+    count = f"{case['cost']['quantity']} pieces"
+    currency = case["cost"]["currency"]
+    scope = f"Drawing {case['baseline']['drawing']} · day {case['review_day']}"
+    metrics = [
+        metric(
+            "First shortage",
+            shortage and shortage["day"],
+            "day",
+            "Confirmed movements",
+            scope,
+            reason="No shortage during this horizon.",
+        ),
+        metric(
+            "Missing at first shortage",
+            shortage and shortage["units"],
+            "pieces",
+            "Usable stock less service floor",
+            scope,
+            reason="No shortage during this horizon.",
+        ),
+        metric("Closing stock", data["end_balance"], "pieces", "Confirmed movements", scope),
+        metric(
+            "Facilities in scope",
+            len(data["eligible_plants"]),
+            "sites",
+            "Site and commodity records",
+            scope,
+            f"{len(case['plants'])} records",
+        ),
+        metric(
+            "Break-even price",
+            _money(data["break_even_each_cents"]),
+            currency + " per piece",
+            "Baseline less incremental costs",
+            scope,
+            count,
+            "Costs missing or already above baseline.",
+        ),
+        metric(
+            "Estimated difference",
+            _money(data["simulated_delta_cents"]),
+            currency,
+            "Modeled offer",
+            scope,
+            count,
+            "A comparable price and full incremental costs are required.",
+        ),
+        metric("Unattributed spend", _money(data["unallocated_cents"]), currency, "Origin records", scope),
+    ]
+    for key, value in data["overload_min"].items():
+        metrics.append(
+            metric(
+                key.capitalize() + " shortfall",
+                value,
+                "min",
+                "Demand less available minutes",
+                scope,
+                f"{len(case['jobs'])} jobs",
+                "Resource hours missing.",
+            )
+        )
+    return metrics
+
+
+def _tool_metrics(case, data):
+    site = case["facility"]
+    scope = f"Site {site['site']} · day {site['run_day']}"
+    pairs = sum(case["accepted_pairs"].values())
+    denominator = f"{pairs} accepted pairs"
+    metrics = [
+        metric(
+            "Starts needed",
+            data.get("cycles"),
+            "cycles",
+            "Yield rounded up separately per size",
+            scope,
+            denominator,
+            "Enter a paired yield.",
+        ),
+        metric(
+            "Free time",
+            data.get("free_min"),
+            "min",
+            "Shift less commitments",
+            scope,
+            reason="Scenario incomplete.",
+        ),
+        metric(
+            "Fee ceiling",
+            _money(data.get("affordable_fee_cents")),
+            "USD",
+            "Target less setup and run costs",
+            scope,
+            denominator,
+            "Unknown cost, unsupported process or target already exceeded.",
+        ),
+    ]
+    for option in data.get("options", []):
+        name = option["action"].capitalize()
+        metrics.extend(
+            (
+                metric(
+                    name + " time", option["required_min"], "min", "Setup, run and downtime", scope, denominator
+                ),
+                metric(
+                    name + " shortfall", option["short_min"], "min", "Required less free time", scope, denominator
+                ),
+                metric(
+                    name + " cost",
+                    _money(option["total_cents"]),
+                    "USD",
+                    "Run, setup, fee and additional charges",
+                    scope,
+                    denominator,
+                    "Unsupported process or missing charges.",
+                ),
+                metric(
+                    name + " over target",
+                    _money(option["over_target_cents"]),
+                    "USD",
+                    "Total less target",
+                    scope,
+                    denominator,
+                    "Comparable total missing.",
+                ),
+            )
+        )
+    return metrics
+
+
+def _portfolio_metrics(case, data):
+    ledger = case.get("ledger") or {}
+    scope = f"Portfolio · {data['zone']}"
+    return [
+        metric(
+            "Jobs placed",
+            data["booked_count"],
+            "jobs",
+            "Simultaneous resource calendars",
+            scope,
+            f"{len(case['jobs'])} submitted jobs",
+        ),
+        metric(
+            "Simple payback",
+            data["payback_years"],
+            "years",
+            "Capital divided by annual net benefit",
+            scope,
+            "Assigned demand only",
+            "No payback." if data["payback_status"] == "none" else "Missing capital or annual cash flow.",
+        ),
+        metric(
+            "Parent concentration",
+            data["parent_hhi"],
+            "HHI (0–1)",
+            "Sum of squared parent spend shares",
+            scope,
+            f"{data['exposure']['parent']['spend']['denominator']} spend units",
+            "Missing parent identity or spend.",
+        ),
+        metric(
+            "Modeled benefit",
+            _money(data["simulated_benefit_cents"]),
+            ledger.get("currency", ""),
+            "Baseline less charges after returns and credits",
+            ledger.get("period", scope),
+            f"{data['accepted']} accepted units" if "accepted" in data else None,
+            "Matched baseline and actuals required.",
+        ),
+    ]
+
+
+def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
+    case = inputs[sector]
+    plan = inputs["portfolio"]
+    totals = portfolio(plan)
+    if sector == "tooling":
+        result = tooling(case)
+        metrics = _tool_metrics(case, result)
+        issues = list(result.get("blockers", []))
+        if result.get("missing"):
+            issues.append(blocker("yield", "Paired yield unknown.", "Planner", "Enter a yield for this run."))
+        elif result["plan"] == "hold" and not issues:
+            issues.append(
+                blocker(
+                    "limits",
+                    "No option fits the current constraints.",
+                    "Planner",
+                    "Compare time, cycles, calendar and total cost for each option.",
+                )
+            )
+        summary = "Check tooling before the run." if issues else "A tooling option fits the modeled limits."
+    else:
+        result = spares(case)
+        issues = list(result["blockers"])
+        metrics = _spare_metrics(case, result) if result["scope_eligible"] else []
+        summary = "Review supply and inventory." if result["scope_eligible"] else "Use outside this trial."
+    if totals["unbooked"] or totals["conflicts"]:
+        issues.append(
+            blocker(
+                "calendar",
+                "Portfolio commitments conflict or jobs cannot be placed.",
+                "Scheduler",
+                "Inspect the first conflict and affected jobs.",
+            )
+        )
+    if totals["charge_conflicts"] or totals["conflicting_candidates"] or totals["supplier_conflicts"]:
+        issues.append(
+            blocker("duplicate", "Conflicting source records.", "Data owner", "Reconcile duplicate IDs.")
+        )
+    if any(totals["uncovered"].values()) or totals["unknown_demand"]:
+        issues.append(
+            blocker("capacity", "Demand has no confirmed source.", "Buyer", "Review qualified capacity.")
+        )
+    exception = plan.get("exception")
+    if exception and (exception["state"] != "resolved" or totals["stale_exception"]):
+        issues.append(blocker("exception", exception["reason"], exception["owner"], exception["action"]))
+    assumptions = [
+        "Planning exercise only. Entered amounts, capacities, eligibility and evidence are assumptions.",
+        "Times are elapsed minutes from one origin. The scheduler tries the first feasible slot in priority order.",
+        "Sector and portfolio cases are separate comparisons. Their costs and capacity are never added.",
+    ]
+    if basis and basis.get("usage"):
+        assumptions.append("The part reference is controlled. Its review does not qualify these assumptions.")
+        issues.append(
+            blocker(
+                "reference",
+                "Scenario assumptions need independent verification.",
+                "Engineering",
+                "Compare inputs with the referenced usage and source records.",
+            )
+        )
+    if issues and result["plan"] == "review":
+        summary = "Portfolio or source checks remain open."
+    return {
+        "status": "hold" if issues else "review",
+        "summary": summary,
+        "metrics": metrics + _portfolio_metrics(plan, totals),
+        "blockers": issues,
+        "sector": result,
+        "portfolio": totals,
+        "assumptions": assumptions,
+        "denied_actions": ["qualification", "release", "order", "inventory_change", "post_savings"],
+    }

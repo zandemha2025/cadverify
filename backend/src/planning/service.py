@@ -1,0 +1,400 @@
+"""Immutable, tenant-scoped planning scenarios. A controlled reference is checked on every read."""
+
+import json
+from datetime import timedelta
+
+from fastapi import HTTPException
+from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
+from ulid import ULID
+
+from src.auth.rbac import OrgAuthContext
+from src.db.planning import Scenario, ScenarioReview, ScenarioRevision
+from src.services.audit_service import append_audit_entry
+from src.services.usage_access import lock_key, now, permitted, principal, require_usage
+
+from .common import digest
+from .contracts import Create, Preview, Review, Revision
+from .evaluate import evaluate
+from .samples import TITLES, inputs_for
+
+SEATS = {"engineering": "engineering", "quality": "quality", "sourcing": "purchasing"}
+
+
+def _missing():
+    return HTTPException(404, "Scenario not found")
+
+
+def _changed():
+    return HTTPException(409, "This scenario changed. Reload before saving.")
+
+
+def _fingerprint(sector, inputs, basis):
+    return digest({"sector": sector, "inputs": inputs, "basis": basis})
+
+
+async def _member(session, ctx, *, write=False):
+    _, _, writable = await principal(session, ctx.org_id, ctx.user_id, ctx.api_key_id, lock=write)
+    if write and not writable:
+        raise HTTPException(403, "Planning requires a writable membership")
+
+
+async def _basis(session, ctx, usage_id, expected_version=None, *, action="read", lock=False):
+    if not usage_id:
+        return {}
+    item = await require_usage(session, ctx, usage_id, action, expected_version, lock=lock)
+    usage = {
+        k: item[k]
+        for k in (
+            "id",
+            "version",
+            "requirements_hash",
+            "mesh_hash",
+            "site",
+            "program",
+            "duty",
+            "variant",
+            "occurrence",
+            "active",
+        )
+    }
+    usage["revision"] = item["design"]["revision"]
+    usage["part_number"] = item["design"]["part_number"]
+    usage["requirements"] = {k: item["requirements"].get(k) for k in ("material", "grade", "process", "quantity")}
+    return {"usage": usage}
+
+
+async def _calculate(sector, inputs, basis):
+    if sector not in inputs:
+        raise HTTPException(422, "Inputs do not match the sector")
+    if len(json.dumps(inputs, ensure_ascii=False).encode()) > 2_000_000:
+        raise HTTPException(413, "Reduce the scenario to two megabytes")
+    try:
+        report = await run_in_threadpool(evaluate, sector, inputs, basis)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {
+        "sector": sector,
+        "inputs": inputs,
+        "report": report,
+        "synthetic": True,
+        "usage_id": basis.get("usage", {}).get("id"),
+        "usage_version": basis.get("usage", {}).get("version"),
+        "input_sha256": _fingerprint(sector, inputs, basis),
+        "result_sha256": digest(report),
+    }
+
+
+async def sample(sector):
+    return {"title": TITLES[sector], **await _calculate(sector, inputs_for(sector), {})}
+
+
+async def preview(session: AsyncSession, ctx: OrgAuthContext, body: Preview):
+    await _member(session, ctx)
+    basis = await _basis(session, ctx, body.usage_id, body.usage_version)
+    return await _calculate(body.sector, body.inputs.model_dump(exclude_unset=True), basis)
+
+
+async def _head(session, ctx, sid, *, write=False):
+    await _member(session, ctx, write=write)
+    query = select(Scenario).filter_by(org_id=ctx.org_id, id=sid)
+    head = await session.scalar(query.with_for_update() if write else query)
+    if not head or (not head.usage_id and head.owner_id != ctx.user_id):
+        raise _missing()
+    return head
+
+
+async def _snapshot(session, head, version):
+    snapshot = await session.get(ScenarioRevision, (head.org_id, head.id, version or head.version))
+    if not snapshot:
+        raise _missing()
+    return snapshot
+
+
+def _item(head, revision, basis):
+    stale = (
+        revision.version != head.version
+        or revision.basis != basis
+        or not basis.get("usage", {}).get("active", True)
+    )
+    return {
+        "id": head.id,
+        "title": revision.title,
+        "sector": head.sector,
+        "version": revision.version,
+        "latest_version": head.version,
+        "synthetic": True,
+        "usage_id": head.usage_id,
+        "usage_version": revision.basis.get("usage", {}).get("version"),
+        "stale": stale,
+        "input_sha256": revision.input_sha256,
+        "result_sha256": revision.result_sha256,
+        "created_at": head.created_at,
+        "updated_at": revision.recorded_at,
+        "summary": revision.report["summary"],
+        "status": "hold" if stale else revision.report["status"],
+    }
+
+
+async def _receipts(session, ctx, head, revision):
+    if not head.usage_id:
+        return []
+    rows = await session.scalars(
+        select(ScenarioReview)
+        .filter_by(org_id=ctx.org_id, scenario_id=head.id, version=revision.version)
+        .order_by(ScenarioReview.role)
+    )
+    receipts = []
+    for row in rows:
+        reviewer = ctx.model_copy(update={"user_id": row.actor_id, "api_key_id": 0})
+        try:
+            grants = (await permitted(session, reviewer, usage_id=head.usage_id)).get(head.usage_id, {})
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            grants = {}
+        grant = grants.get(SEATS[row.role])
+        current = (
+            row.expires_at > now()
+            and grant is not None
+            and grant.created_at <= row.recorded_at
+            and grants["read"].created_at <= row.recorded_at
+            and revision.version == head.version
+        )
+        receipts.append(
+            {
+                "role": row.role,
+                "decision": row.decision,
+                "reason": row.reason,
+                "reviewer": row.actor_id,
+                "recorded_at": row.recorded_at,
+                "expires_at": row.expires_at,
+                "current": current,
+            }
+        )
+    return receipts
+
+
+async def _detail(session, ctx, head, rev, basis):
+    item = _item(head, rev, basis)
+    reviews = await _receipts(session, ctx, head, rev)
+    if item["stale"]:
+        for receipt in reviews:
+            receipt["current"] = False
+    pending = set(SEATS) - {r["role"] for r in reviews if r["current"] and r["decision"] == "reviewed"}
+    return {
+        **item,
+        "inputs": rev.inputs,
+        "report": rev.report,
+        "reviews": reviews,
+        "pending_reviews": sorted(pending) if head.usage_id else [],
+        "reference": rev.basis.get("usage"),
+    }
+
+
+async def detail(session, ctx, sid, version=None):
+    head = await _head(session, ctx, sid)
+    basis = await _basis(session, ctx, head.usage_id)
+    return await _detail(session, ctx, head, await _snapshot(session, head, version), basis)
+
+
+async def scenarios(session, ctx, offset, limit, *, exceptions=False):
+    grants = await permitted(session, ctx)
+    query = (
+        select(Scenario, ScenarioRevision)
+        .join(
+            ScenarioRevision,
+            and_(
+                ScenarioRevision.org_id == Scenario.org_id,
+                ScenarioRevision.scenario_id == Scenario.id,
+                ScenarioRevision.version == Scenario.version,
+            ),
+        )
+        .where(
+            Scenario.org_id == ctx.org_id,
+            or_(
+                and_(Scenario.usage_id.is_(None), Scenario.owner_id == ctx.user_id),
+                Scenario.usage_id.in_(grants.keys()),
+            ),
+        )
+    )
+    if exceptions:
+        query = query.where(ScenarioRevision.inputs["portfolio"]["exception"]["id"].astext.is_not(None))
+    rows = await session.execute(
+        query.order_by(Scenario.updated_at.desc(), Scenario.id).offset(offset).limit(limit)
+    )
+    items = []
+    refs = {}
+    for head, rev in rows:
+        if head.usage_id not in refs:
+            refs[head.usage_id] = await _basis(session, ctx, head.usage_id)
+        item = _item(head, rev, refs[head.usage_id])
+        if exceptions:
+            item["exception"] = rev.inputs["portfolio"]["exception"]
+        items.append(item)
+    return items
+
+
+async def _audit(session, ctx, head, action, rev):
+    await append_audit_entry(
+        session,
+        ctx.user_id,
+        "planning." + action,
+        "scenario",
+        head.id,
+        {
+            "version": rev.version,
+            "input_sha256": rev.input_sha256,
+            "result_sha256": rev.result_sha256,
+            "key_id": ctx.api_key_id,
+        },
+        org_id=ctx.org_id,
+    )
+
+
+def _check_exception(inputs, version, previous):
+    record = inputs["portfolio"].get("exception")
+    prior = previous.inputs["portfolio"].get("exception") if previous else None
+    if prior and prior["state"] == "open" and (not record or record["id"] != prior["id"]):
+        raise HTTPException(409, "Resolve or withdraw the existing exception first")
+    if not record or prior == record:
+        return
+    if record["version"] != version or record["apply_to"] != version:
+        raise HTTPException(409, "Exception must target the new scenario version")
+    if (not prior or prior["id"] != record["id"]) and record["state"] != "open":
+        raise HTTPException(422, "An exception must begin open")
+    if record["state"] == "resolved" and not record.get("evidence"):
+        raise HTTPException(422, "Attach a resolution reference")
+
+
+async def _save(session, ctx, head, inputs, basis, title, previous=None):
+    _check_exception(inputs, head.version, previous)
+    data = await _calculate(head.sector, inputs, basis)
+    revision = ScenarioRevision(
+        org_id=ctx.org_id,
+        scenario_id=head.id,
+        version=head.version,
+        title=title,
+        actor_id=ctx.user_id,
+        inputs=inputs,
+        basis=basis,
+        report=data["report"],
+        input_sha256=data["input_sha256"],
+        result_sha256=data["result_sha256"],
+    )
+    session.add(revision)
+    await session.flush()
+    await _audit(session, ctx, head, "revised" if previous else "created", revision)
+    return await _detail(session, ctx, head, revision, basis)
+
+
+async def create(session, ctx, body: Create):
+    await _member(session, ctx, write=True)
+    inputs = body.inputs.model_dump(exclude_unset=True)
+    basis = await _basis(session, ctx, body.usage_id, body.usage_version, action="write", lock=True)
+    key = digest([ctx.user_id, ctx.api_key_id, body.command_id or body.model_dump(exclude_unset=True)])
+    await lock_key(session, "planning", ctx.org_id, key)
+    head = await session.scalar(select(Scenario).filter_by(org_id=ctx.org_id, creation_key=key))
+    if head:
+        first = await _snapshot(session, head, 1)
+        if (
+            head.sector,
+            head.usage_id,
+            first.title,
+            first.inputs,
+            first.basis.get("usage", {}).get("version"),
+        ) != (body.sector, body.usage_id, body.title, inputs, body.usage_version):
+            raise HTTPException(409, "Command ID already used for another scenario")
+        return await _detail(session, ctx, head, first, basis)
+    head = Scenario(
+        id=str(ULID()),
+        org_id=ctx.org_id,
+        owner_id=ctx.user_id,
+        sector=body.sector,
+        usage_id=body.usage_id,
+        version=1,
+        creation_key=key,
+    )
+    session.add(head)
+    await session.flush()
+    return await _save(session, ctx, head, inputs, basis, body.title)
+
+
+async def revise(session, ctx, sid, body: Revision):
+    head = await _head(session, ctx, sid, write=True)
+    last = await _snapshot(session, head, None)
+    expected = body.usage_version or last.basis.get("usage", {}).get("version")
+    if not head.usage_id and body.usage_version is not None:
+        raise HTTPException(422, "This scenario has no usage link")
+    basis = await _basis(session, ctx, head.usage_id, expected, action="write", lock=True)
+    inputs = body.inputs.model_dump(exclude_unset=True)
+    title = body.title or last.title
+    if head.version != body.expected_version:
+        if not (
+            head.version == body.expected_version + 1
+            and last.actor_id == ctx.user_id
+            and (inputs, title, basis) == (last.inputs, last.title, last.basis)
+        ):
+            raise _changed()
+        return await _detail(session, ctx, head, last, basis)
+    head.version += 1
+    head.updated_at = now()
+    return await _save(session, ctx, head, inputs, basis, title, last)
+
+
+async def replay(session, ctx, sid, version):
+    head = await _head(session, ctx, sid)
+    current = await _basis(session, ctx, head.usage_id)
+    rev = await _snapshot(session, head, version)
+    data = await _calculate(head.sector, rev.inputs, rev.basis)
+    matches = (
+        data["input_sha256"] == rev.input_sha256
+        and data["result_sha256"] == rev.result_sha256
+        and digest(rev.report) == rev.result_sha256
+    )
+    return {
+        **_item(head, rev, current),
+        "matches": matches,
+        "report": data["report"],
+        "replayed_sha256": data["result_sha256"],
+    }
+
+
+async def review(session, ctx, sid, body: Review):
+    head = await _head(session, ctx, sid, write=True)
+    if not head.usage_id or ctx.api_key_id or ctx.is_superadmin:
+        raise HTTPException(403, "Reviews require a named member with an assigned usage role")
+    basis = await _basis(session, ctx, head.usage_id, action=SEATS[body.role], lock=True)
+    rev = await _snapshot(session, head, None)
+    if head.version != body.expected_version or body.input_sha256 != rev.input_sha256 or rev.basis != basis:
+        raise _changed()
+    if ctx.user_id in (rev.actor_id, head.owner_id):
+        raise HTTPException(403, "Preparers cannot review their own scenario")
+    rows = await session.scalars(
+        select(ScenarioReview).filter_by(org_id=ctx.org_id, scenario_id=head.id, version=head.version)
+    )
+    for row in rows:
+        if row.actor_id == ctx.user_id and (row.role, row.decision, row.reason) == (
+            body.role,
+            body.decision,
+            body.reason,
+        ):
+            return await _detail(session, ctx, head, rev, basis)
+        if row.role == body.role or row.actor_id == ctx.user_id:
+            raise HTTPException(409, "Reviewer or role already recorded. Start a new revision.")
+    session.add(
+        ScenarioReview(
+            org_id=ctx.org_id,
+            scenario_id=head.id,
+            version=head.version,
+            actor_id=ctx.user_id,
+            role=body.role,
+            decision=body.decision,
+            reason=body.reason,
+            expires_at=now() + timedelta(days=body.valid_days),
+        )
+    )
+    await session.flush()
+    await _audit(session, ctx, head, "reviewed", rev)
+    return await _detail(session, ctx, head, rev, basis)
