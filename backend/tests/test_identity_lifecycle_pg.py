@@ -494,6 +494,9 @@ async def test_first_key_can_match_the_active_organization_limit(workplace, plan
         assert config.json()["max_key_days"] == maximum
         assert config.json()["org_id"] == org
         pair = {"name": "Directory", "scope": "read_write", "expires_in_days": maximum}
+        stale = await owner.post(KEYS, json={**pair, "expires_in_days": 2})
+        assert stale.status_code == 422
+        assert stale.json()["detail"]["message"] == "That lifetime is unavailable. Check the expiry and try again."
         wrong = await owner.post(KEYS, json={**pair, "expected_org_id": "previous-workspace"})
         assert wrong.status_code == 409
         assert (await owner.post(KEYS, json={**pair, "expires_in_days": None})).status_code == 403

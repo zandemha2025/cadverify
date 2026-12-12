@@ -345,9 +345,12 @@ async def create_key(
         org_id, org_role = membership
         if body.expected_org_id is not None and body.expected_org_id != org_id:
             raise _error(409, "org_changed", "Your organization changed. Reload before creating a key.")
-        if body.expires_in_days is not None and body.expires_in_days not in EXPIRY_DAYS:
-            if body.expires_in_days != await _max_key_days(s, org_id):
-                raise _error(422, "invalid_key_lifetime", "Reload to choose an available key lifetime.")
+        if (
+            body.expires_in_days is not None
+            and body.expires_in_days not in EXPIRY_DAYS
+            and body.expires_in_days != await _max_key_days(s, org_id)
+        ):
+            raise _error(422, "invalid_key_lifetime", "That lifetime is unavailable. Check the expiry and try again.")
         if body.scope == SCOPE_READ_WRITE and org_role == "viewer":
             raise _error(
                 403,
