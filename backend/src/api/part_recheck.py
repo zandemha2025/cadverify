@@ -28,9 +28,10 @@ from __future__ import annotations
 import io
 import re
 from pathlib import Path
-from typing import Optional, TypedDict
+from typing import Annotated, Literal, Optional, TypedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, UploadFile
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.admission import admit_analysis
@@ -291,6 +292,72 @@ async def _kept_source(ctx: OrgAuthContext, mesh_hash: str) -> tuple[str, str, b
     return org_id, digest, data, suffix
 
 
+class PressureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    rated_pressure_bar: float = Field(gt=0, le=1000, allow_inf_nan=False)
+    material_grade: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    units: Literal["mm", "inch"] | None = None
+
+
+def _screen_wall(mesh, inputs: PressureRequest) -> dict:
+    from src.analysis.base_analyzer import analyze_geometry
+    from src.analysis.context import GeometryContext
+    from src.analysis.features import detect_all
+    from src.analysis.pressure_screen import run_pressure_screen
+    from src.analysis.serialization import serialize_issue
+    from src.costing.units import scale_mesh_to_mm
+    from src.services.analysis_service import _resolve_pressure_material
+
+    mesh = scale_mesh_to_mm(mesh, inputs.units or "mm")
+    ctx = GeometryContext.build(mesh, analyze_geometry(mesh))
+    ctx.features = detect_all(ctx.mesh)
+    pressure = _resolve_pressure_material(inputs.rated_pressure_bar, inputs.material_grade)
+    issue, = run_pressure_screen(ctx, pressure)
+    result = serialize_issue(issue)
+    result.pop("fix_suggestion", None)
+    return result
+
+
+@router.post("/{mesh_hash}/pressure-screen", dependencies=[Depends(require_kill_switch_open)])
+@limiter.limit("60/hour;500/day")
+async def screen_stored_pressure(
+    request: Request,
+    response: Response,
+    mesh_hash: str,
+    inputs: PressureRequest,
+    user: AuthedUser = Depends(require_org_checker),
+    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member)),
+    _free_limit: None = Depends(limit_free_recheck),
+    _admission: None = Depends(admit_analysis),
+):
+    """Run a separate, unreviewed geometry trial. No cost, approval or environment writes."""
+    import asyncio
+
+    from src.api.routes import _analysis_timeout_sec, _parse_mesh_async
+    from src.services import compute_budget
+    from src.services.analysis_service import compute_mesh_hash
+
+    _, digest, data, suffix = await _kept_source(ctx, mesh_hash)
+    if (suffix == ".stl") != (inputs.units is not None):
+        raise HTTPException(status_code=400, detail="Declare source units for STL only. STEP and IGES use embedded units.")
+    name = f"part{suffix}"
+    async with compute_budget.hold_for_data(data, name, label="pressure", provisional=True):
+        if await asyncio.to_thread(compute_mesh_hash, data) != digest:
+            raise HTTPException(status_code=409, detail="The stored source does not match this part.")
+        mesh, _ = await _parse_mesh_async(data, name)
+        await compute_budget.size_to_mesh(mesh, data, name)
+        try:
+            issue = await compute_budget.run_within_budget(
+                _screen_wall, mesh, inputs, timeout=_analysis_timeout_sec(), label="pressure",
+            )
+        except asyncio.TimeoutError:
+            raise HTTPException(status_code=504, detail="Pressure screening timed out. No result is available.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"inputs": inputs.model_dump(), "mesh_hash": digest, "review_status": "unreviewed",
+            "issue": issue, "checks_used": 0}
+
+
 async def _bodies_inputs(data: bytes, name: str, suffix: str, units: Optional[str], budget: float):
     """The kept file's analysis mesh (the same parse a check uses) and, for STEP/IGES,
     its product tree's own per-part solids when it can be read in half the budget."""
@@ -384,15 +451,22 @@ async def check_stored_bodies(
             basis["material_class"] = "saved_cost_check" if saved_basis == "saved_cost_check" else "default"
             material_is_user = material_class != "polymer"
     name = await _kept_name(session, org_id, digest, suffix)
-    # The org's vendor-quote count for weldments (quote-back flywheel): the
-    # weldment block's calibration state reports it honestly.
-    from sqlalchemy import text as _sql_text
+    from sqlalchemy import func, select
+
+    from src.db.models import GroundTruthRecordRow
+    from src.services.groundtruth_service import PUBLIC_QUOTE_SOURCE
 
     try:
-        weldment_quotes = int((await session.execute(_sql_text(
-            "SELECT count(*) FROM ground_truth_records "
-            "WHERE org_id = :org AND process = 'weldment_fab' AND source_type = 'quote'"
-        ), {"org": org_id})).scalar() or 0)
+        weldment_quotes = int((await session.execute(
+            select(func.count()).select_from(GroundTruthRecordRow).where(
+                GroundTruthRecordRow.org_id == org_id,
+                GroundTruthRecordRow.process == "weldment_fab",
+                GroundTruthRecordRow.source_type == "quote",
+                GroundTruthRecordRow.stand_in.is_(False),
+                GroundTruthRecordRow.source != PUBLIC_QUOTE_SOURCE,
+                GroundTruthRecordRow.actual_unit_cost_usd > 0,
+            )
+        )).scalar() or 0)
     except Exception:
         weldment_quotes = None
     from src.services import compute_budget
