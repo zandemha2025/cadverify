@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = ROOT / "scripts" / "e2e"
@@ -123,10 +124,25 @@ async def run_fixture(out, env):
             "oldKeyRevoked": True, "sessionVersion": version}
 
 
+def run_service_tests(temp, out):
+    report = Path(temp, "tests.xml")
+    with (out / "services.log").open("w") as log:
+        subprocess.run(
+            [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "-s", "--tb=short",
+             "--junitxml", report, "tests/test_identity_lifecycle_pg.py"],
+            cwd=ROOT / "backend", check=True, timeout=180, stdout=log, stderr=subprocess.STDOUT)
+    cases = ElementTree.parse(report).findall(".//testcase")
+    if not cases or any(case.find("skipped") is not None for case in cases):
+        raise RuntimeError("Expected a complete identity service run without skips")
+    return len(cases)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    out = parser.parse_args().output.resolve()
+    parser.add_argument("--service-tests", action="store_true", help="Also run the targeted PostgreSQL tests")
+    args = parser.parse_args()
+    out = args.output.resolve()
     os.umask(0o077)
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
@@ -151,7 +167,10 @@ def main():
                         "-l", Path(temp, "server.log"), "-w", "start"], check=True, env=env)
         try:
             subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT / "backend", check=True)
+            count = run_service_tests(temp, out) if args.service_tests else None
             result = asyncio.run(run_fixture(out, env))
+            if count is not None:
+                result["serviceTests"] = count
         finally:
             subprocess.run(["pg_ctl", "-D", pg, "-m", "fast", "-w", "stop"], env=env, check=True)
     (out / "result.json").write_text(json.dumps({"status": "PASS", **result}, indent=2) + "\n")
