@@ -440,7 +440,7 @@ async def respond(session, uid, row, data: Offer | Action, *, buyer=False):
                           body=body, retry_key=data.idempotency_key)
     session.add(event)
     await session.flush()
-    _transfer(session, row, uid, "offer" if version else data.action, "recorded")
+    _transfer(session, row, uid, "offer" if isinstance(data, Offer) else data.action, "recorded")
     return public_reply(event)
 
 
@@ -459,6 +459,8 @@ def _archive(row, cad):
               f'<h1>Request for quote</h1><h2>{escape(invitation["watermark"])}</h2>'
               f'<p>{escape(notice)}</p><pre>{escape(rendered)}</pre>')
     pdf = HTML(string=markup).write_pdf()
+    if not pdf:
+        raise ValueError("Missing PDF")
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("request.json", rendered.encode())

@@ -220,3 +220,73 @@ async def test_expiry_and_decline(plant, monkeypatch):
         monkeypatch.setattr(supplier_inbox, "now", lambda: now() + timedelta(days=31))
         assert (await second.get(f"/inbox/{two}")).status_code == 404
         assert (await second.post(f"/inbox/{two}/offers", json=OFFER)).status_code == 404
+
+
+def receipt(w, **fields):
+    return {**dict(reference="vault-A1", kind="quote", usage_id=w["usage_id"], usage_version=1,
+                   decision_id=w["decision_id"], snapshot_hash=w["snapshot_hash"], revision="B", cad_sha256=w["cad"],
+                   drawing_sha256="a" * 64, spec_revision="S-1", process="cnc_3axis", material="6061",
+                   material_class="aluminum", finish="none", inspection="FAI", site="Site-01",
+                   supplier_group="Group1", quantity=250, unit="each", currency="USD", amount="180.00",
+                   terms="EXW", quoted_at=now().date().isoformat(), source_doc_sha256="b" * 64,
+                   permission_ref="synthetic fixture for mechanics only",
+                   valid_until=(now() + timedelta(days=30)).date().isoformat(),
+                   purposes=["comparison", "planning"], split="development"), **fields}
+
+
+async def test_staging_permission_replay_and_withdrawal(plant):
+    import csv
+
+    from src.services.supplier_evidence import query_planning_evidence
+
+    w = plant
+    async with client(w, "buyer") as buyer, client(w, "purchasing") as reviewer, client(w, "buyer2") as stranger:
+        headers = (await buyer.get("/imports/template.csv")).text.strip().split(",")
+        stream = io.StringIO()
+        writer = csv.DictWriter(stream, fieldnames=headers)
+        writer.writeheader()
+        writer.writerow(receipt(w, purposes="comparison|planning"))
+        writer.writerow(receipt(w, purposes="comparison", amount="", reference="missing"))
+        csv_body = stream.getvalue().encode()
+        dry = success(await buyer.post("/imports/csv", content=csv_body, headers={"Content-Type": "text/csv"}))
+        assert [line["status"] for line in dry["rows"]] == ["ready", "rejected"]
+        assert success(await buyer.get("/register"))["records"] == []
+        assert (await stranger.post(f"/imports/{dry['id']}/commit")).status_code == 404
+        url = f"/imports/{dry['id']}/commit"
+        committed = [success(r) for r in await asyncio.gather(buyer.post(url), buyer.post(url))]
+        assert committed[0] == committed[1]
+        assert committed[0]["counts"]["imported"] == 1
+        row, = success(await buyer.get("/register"))["records"]
+        assert row["status"] == "pending" and not row["eligible"]
+        assert success(await stranger.get("/register"))["records"] == []
+        assert success(await buyer.post("/imports/preview", json={"rows": [receipt(w)]}))["rows"][0]["status"] == "duplicate"
+        conflict = success(await buyer.post("/imports/preview", json={"rows": [receipt(w, amount="9.99")]}))
+        assert conflict["rows"][0]["status"] == "conflict"
+        review_url = f"/register/{row['id']}/review"
+        approval = {"decision": "accepted", "reason": "Simulated independent inspection"}
+        assert (await buyer.post(review_url, json=approval)).status_code == 403
+        assert success(await reviewer.post(review_url, json=approval))["eligible"]
+        async with get_session_factory()() as s:
+            item, = await query_planning_evidence(s, w["org"], w["usage_id"], 1)
+            assert item["id"] == row["id"] and float(item["price"]) == 180
+        report = success(await reviewer.get("/report"))
+        assert report["validated"] is False and report["metrics"]["quote"]["count"] == 1
+        success(await reviewer.post(review_url, json={**approval, "decision": "withdrawn"}))
+        async with get_session_factory()() as s:
+            assert await query_planning_evidence(s, w["org"], w["usage_id"], 1) == []
+        assert not success(await buyer.get("/register"))["records"][0]["eligible"]
+
+
+async def test_staging_must_exclude_unknowns_and_holdouts(plant):
+    w = plant
+    invalid = [{"material": ""}, {"currency": "EUR"}, {"unit": None}, {"quantity": True}, {"purposes": []},
+               {"process": "injection_molding"}, {"permission_ref": ""}, {"revision": "C"},
+               {"valid_until": (now().date() - timedelta(days=1)).isoformat()}, {"split": "holdout"},
+               {"supplier_group": ""}, {"amount": "0"}, {"amount": "NaN"}, {"usage_version": 2},
+               {"kind": "invoice"}, {"split": "evaluation", "purposes": ["training"]}]
+    rows = [receipt(w, reference=f"invalid-{i}", **bad) for i, bad in enumerate(invalid)]
+    async with client(w, "buyer") as buyer:
+        dry = success(await buyer.post("/imports/preview", json={"rows": rows}))
+        assert all(r["status"] == "rejected" and r["errors"] for r in dry["rows"])
+        assert success(await buyer.post(f"/imports/{dry['id']}/commit"))["counts"]["imported"] == 0
+        assert success(await buyer.get("/register"))["records"] == []

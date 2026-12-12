@@ -3,13 +3,16 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.rbac import OrgAuthContext, OrgRole, require_org_role
 from src.auth.require_api_key import AuthedUser, require_api_key
 from src.db.engine import get_db_session
 from src.services import supplier_inbox as inbox
+from src.services import supplier_evidence as evidence
+from src.services import supplier_receipts as receipts
+from src.services import supplier_reports as reports
 
 DB = Annotated[AsyncSession, Depends(get_db_session)]
 HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
@@ -170,3 +173,56 @@ async def supplier_action(db: DB, invitation_id: str, body: inbox.Action,
     uid = signed_in(user)
     row, _ = await inbox.authorize(db, uid, invitation_id, "reply")
     return await inbox.respond(db, uid, row, body)
+
+
+@router.get("/schema")
+async def schema(ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    buyer(ctx)
+    return receipts.Receipt.model_json_schema()
+
+
+@router.get("/imports/template.csv")
+async def template(ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    buyer(ctx)
+    return Response(receipts.template(), media_type="text/csv",
+                    headers={**HEADERS, "Content-Disposition": 'attachment; filename="supplier-receipts.csv"'})
+
+
+@router.post("/imports/preview")
+async def preview(db: DB, body: receipts.Batch, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    return await evidence.preview(db, buyer(ctx), body.rows)
+
+
+@router.post("/imports/csv")
+async def import_csv(db: DB, request: Request, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    buyer(ctx)
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "text/csv":
+        raise HTTPException(415, "Send UTF-8 text/csv.")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 2_000_000:
+            raise HTTPException(413, "Split the file into smaller batches.")
+        raw.extend(chunk)
+    data = bytes(raw)
+    return await evidence.preview(db, ctx, receipts.parse_csv(data), raw=data)
+
+
+@router.post("/imports/{batch_id}/commit")
+async def commit(db: DB, batch_id: str, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    return await evidence.commit(db, buyer(ctx), batch_id)
+
+
+@router.get("/register")
+async def register(db: DB, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    return await evidence.register(db, buyer(ctx))
+
+
+@router.post("/register/{evidence_id}/review")
+async def review(db: DB, evidence_id: str, body: receipts.Review,
+                 ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    return await evidence.review(db, buyer(ctx), evidence_id, body)
+
+
+@router.get("/report")
+async def report(db: DB, ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member))):
+    return await reports.report(db, buyer(ctx))
