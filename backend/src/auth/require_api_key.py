@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy.exc import TimeoutError as DBPoolTimeout
 
 from src.auth import verified_keys
-from src.auth.dashboard_session import COOKIE_NAME, check_identity_policy, unsign_payload
+from src.auth.dashboard_session import COOKIE_NAME, bind_boundary, check_identity_policy, unsign_payload
 from src.auth.hashing import hmac_index, verify_token
 from src.auth.models import (
     lookup_api_key,
@@ -202,6 +202,12 @@ async def require_api_key(
     request: Request,
     authorization: str | None = Header(None),
 ) -> AuthedUser:
+    # TenantIngress has already checked this GET and bound the organization.
+    # Never reuse this result on a write, whose body could arrive much later.
+    admitted = getattr(getattr(request, "state", None), "admitted_reader", None)
+    if (isinstance(admitted, AuthedUser) and request.method == "GET"
+            and authorization == request.headers.get("authorization")):
+        return admitted
     if not authorization or not authorization.startswith("Bearer cv_live_"):
         # Fallback: dashboard session cookie (forwarded by the Next.js proxy).
         # This lets the gated platform call authed routes with the session
@@ -228,8 +234,6 @@ async def require_api_key(
                 org_id=None,
             )
             request.state.authed_user = user
-            request.state.tenant_boundary = (getattr(row, 'policy_org_id', None),
-                                              getattr(row, 'restricted', False), getattr(row, 'incident_hold', False))
             return user
         raise _401(
             "auth_missing",
@@ -307,7 +311,7 @@ async def require_api_key(
         scope=scope,
     )
     request.state.authed_user = user
-    request.state.tenant_boundary = (key_org_id, getattr(row, 'restricted', False), getattr(row, 'incident_hold', False))
+    bind_boundary(request, row, key_org_id)
     _touch_soon(row.id)
     method = (getattr(request, "method", None) or "GET").upper()
     if scope == SCOPE_READ and method not in READ_METHODS:

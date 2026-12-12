@@ -463,3 +463,19 @@ async def test_voluntary_exit_protects_owner_and_recovery_admin_until_handoff(la
     async with get_session_factory()() as db, db.begin():
         await two_step.disable(db, deputy)
         assert (await org_service.change_member_role(db, org, owner, "member")).org_role == "member"
+
+
+async def test_recheck_restrictions_after_slow_request_body(lab):
+    _, users, clients, mesh, _ = lab
+    owner = clients["owner"]
+    change = body(mesh)
+
+    async def delayed():
+        yield b" "
+        await put(owner, 0, profile(users, incident_hold=True))
+        yield json.dumps(change).encode()
+
+    response = await owner.post(API, headers={"Content-Type": "application/json"}, content=delayed())
+    assert response.status_code == 409
+    await put(owner, 1, profile(users))
+    assert (await owner.get(API)).json()["count"] == 0

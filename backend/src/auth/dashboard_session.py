@@ -167,8 +167,21 @@ def clear_session_cookie(response: Response) -> None:
     )
 
 
+def bind_boundary(request: Request, row: object, org: str | None) -> None:
+    """Compare policy again after a potentially slow upload, before dispatching the write."""
+    state = getattr(request, "state", None)
+    if state is None:
+        return
+    current = (org, getattr(row, "restricted", False), getattr(row, "incident_hold", False))
+    initial = getattr(state, "tenant_boundary", None)
+    if isinstance(initial, tuple) and current != initial:
+        raise HTTPException(409, "The organization or access policy changed. Reload before continuing.")
+    state.tenant_boundary = current
+
+
 def check_identity_policy(request: Request, payload: SessionPayload, row: object) -> None:
     """A binding to an SSO account is not evidence about the current browser session."""
+    bind_boundary(request, row, getattr(row, "policy_org_id", None))
     if getattr(row, "strict_oidc", False) is not True:
         return
     from src.auth.sso_org import sso_org_id

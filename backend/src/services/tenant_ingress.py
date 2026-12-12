@@ -81,6 +81,8 @@ class TenantIngress:
             return
         # Do not let a concurrent workspace switch move a pre-authorized body
         # into a different organization. Downstream role checks still run.
+        if scope["method"] == "GET":
+            request.state.admitted_reader = user
         token = bind_gate_org(user.user_id, org)
         try:
             await self.app(scope, receive, send)
