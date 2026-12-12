@@ -198,7 +198,7 @@ async def list_notifications(
                 NotificationRead.user_id == user_id,
             ),
         )
-        .where(Notification.org_id == org_id, _visible_to(user_id))
+        .where(Notification.org_id == org_id, _visible_to(user_id, api_key_id))
     )
     if status != "all":
         if status not in VALID_STATUSES:

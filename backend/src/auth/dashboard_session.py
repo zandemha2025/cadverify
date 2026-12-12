@@ -46,6 +46,7 @@ class SessionPayload:
     user_id: int
     issued_at: int
     session_version: int = 0
+    proof: str = "local"
 
 
 def _secret() -> bytes:
@@ -71,9 +72,12 @@ def sign(
     issued_at: int | None = None,
     *,
     session_version: int = 0,
+    proof: str = "local",
 ) -> str:
     iat = issued_at if issued_at is not None else int(time.time())
     body = f"{user_id}.{iat}.{int(session_version)}".encode()
+    if proof in ("oidc_mfa", "local_mfa"):
+        body += b"." + proof.encode()
     sig = hmac.new(_secret(), body, hashlib.sha256).digest()[:16]
     # JWT-style: encode body and sig as SEPARATE base64url segments joined by a
     # literal ".". The base64url alphabet excludes ".", so a raw signature byte
@@ -95,6 +99,7 @@ def unsign_payload(cookie: str) -> SessionPayload | None:
         if not hmac.compare_digest(sig, expected):
             return None
         fields = body.decode().split(".")
+        proof = "local"
         if len(fields) == 2:
             # Current pre-0028 tokens: user_id.iat. Treat as version 0 so the
             # migration does not force a global logout; any explicit revocation
@@ -103,6 +108,8 @@ def unsign_payload(cookie: str) -> SessionPayload | None:
             version_s = "0"
         elif len(fields) == 3:
             uid_s, iat_s, version_s = fields
+        elif len(fields) == 4 and fields[3] in ("local_mfa", "oidc_mfa"):
+            uid_s, iat_s, version_s, proof = fields
         else:
             return None
         iat = int(iat_s)
@@ -111,7 +118,7 @@ def unsign_payload(cookie: str) -> SessionPayload | None:
         return SessionPayload(
             user_id=int(uid_s),
             issued_at=iat,
-            session_version=int(version_s),
+            session_version=int(version_s), proof=proof,
         )
     except Exception:
         return None
@@ -138,10 +145,11 @@ def set_session_cookie(
     user_id: int,
     *,
     session_version: int = 0,
+    proof: str = "local",
 ) -> None:
     response.set_cookie(
         COOKIE_NAME,
-        sign(user_id, session_version=session_version),
+        sign(user_id, session_version=session_version, proof=proof),
         max_age=MAX_AGE,
         domain=session_cookie_domain(),
         path="/",
@@ -157,6 +165,18 @@ def clear_session_cookie(response: Response) -> None:
         domain=session_cookie_domain(),
         path="/",
     )
+
+
+def check_identity_policy(request: Request, payload: SessionPayload, row: object) -> None:
+    """A binding to an SSO account is not evidence about the current browser session."""
+    if getattr(row, "strict_oidc", False) is not True or payload.proof == "oidc_mfa":
+        return
+    path = request.scope.get("path", "")
+    if (payload.proof == "local_mfa" and getattr(row, "recovery_admin", False) is True
+            and path in ("/api/v1/tenant-controls", "/api/v1/tenant-controls/profile")
+            and time.time() - payload.issued_at <= 900):
+        return
+    raise HTTPException(403, detail={"code": "oidc_mfa_required", "message": "Use your organization's MFA sign-in."})
 
 
 async def require_dashboard_session(request: Request) -> int:
@@ -225,4 +245,5 @@ async def require_dashboard_session(request: Request) -> int:
                 "doc_url": error_doc_url("session_revoked"),
             },
         )
+    check_identity_policy(request, payload, row)
     return payload.user_id

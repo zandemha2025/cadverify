@@ -188,6 +188,9 @@ async def _insert_key(
     expires_at: Optional[datetime],
 ) -> tuple[int, str, str]:
     """Insert a key and return ``(id, prefix, token)``; the caller commits."""
+    from src.services.tenant_controls import check_key_lifetime
+
+    await check_key_lifetime(s, org_id, expires_at)
     token, prefix, secret_hash = mint_token()
     row = (
         await s.execute(

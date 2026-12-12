@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy.exc import TimeoutError as DBPoolTimeout
 
 from src.auth import verified_keys
-from src.auth.dashboard_session import COOKIE_NAME, unsign_payload
+from src.auth.dashboard_session import COOKIE_NAME, check_identity_policy, unsign_payload
 from src.auth.hashing import hmac_index, verify_token
 from src.auth.models import (
     lookup_api_key,
@@ -218,6 +218,7 @@ async def require_api_key(
                 raise _403_deactivated()
             if row is not None and row.session_version != payload.session_version:
                 raise _401("session_revoked", "Dashboard session revoked. Log in again.")
+            check_identity_policy(request, payload, row)
             role = row.role if row is not None else "analyst"
             user = AuthedUser(
                 user_id=payload.user_id,
@@ -280,6 +281,8 @@ async def require_api_key(
         )
     # 0061: an expired key is refused with the date it stopped working. The
     # comparison ran on the database clock in ``lookup_api_key``.
+    if getattr(row, "outside_key_policy", False) is True:
+        raise HTTPException(403, "Rotate the key within the current tenant lifetime")
     if getattr(row, "expired", False):
         raise _401_expired(getattr(row, "expires_at", None))
     # The org requires two-step sign-in and the key's owner hasn't set it up:

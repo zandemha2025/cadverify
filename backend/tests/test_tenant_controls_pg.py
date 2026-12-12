@@ -1,0 +1,294 @@
+"""Tenant controls against signed sessions, PostgreSQL and an ephemeral key service."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import os
+from datetime import date, timedelta
+
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI, HTTPException, Response
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, text
+
+from src.api import tenant_controls, usages
+from src.auth.dashboard_session import COOKIE_NAME, sign
+from src.auth.keys_api import CreateIn, create_key
+from src.auth.rate_limit import limiter
+from src.db.engine import get_session_factory
+from src.db.tenant_controls import ControlledObject
+from src.services import data_deletion_service as deletion
+from src.services import tenant_audit, tenant_vault
+from src.services.tenant_controls import COPY_PURPOSES
+from src.services.tenant_ingress import TenantIngress
+from tests.test_usages_pg import API, body, cmd, grant, plant, post
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(
+    not os.getenv("DATABASE_URL", "").startswith("postgresql"), reason="requires migrated PostgreSQL")]
+ROOT = "/api/v1/tenant-controls"
+
+
+@pytest_asyncio.fixture
+async def lab(plant, monkeypatch):
+    tenant, users, _, mesh, data = plant
+    monkeypatch.setenv("DEPLOYMENT_DATA_REGION", "fixture-east")
+    app = FastAPI()
+    app.state.limiter = limiter
+    app.include_router(tenant_controls.router, prefix=ROOT)
+    app.include_router(usages.router, prefix=API)
+    app.add_middleware(TenantIngress)
+    clients = {role: AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                                cookies={COOKIE_NAME: sign(uid)}) for role, uid in users.items()}
+    try:
+        yield tenant, users, clients, mesh, data
+    finally:
+        for client in clients.values():
+            await client.aclose()
+
+
+def profile(users, **settings):
+    return {"legal_owner_id": users["owner"], "mode": "standard", **settings}
+
+
+async def put(client, version, payload):
+    response = await client.put(ROOT + "/profile", json=cmd(version, profile=payload))
+    assert response.status_code == 200, response.text[:320]
+    return response.json()
+
+
+def evidence(users):
+    return profile(users, mode="restricted", region="fixture-east",
+                   versions={name: "demo-1" for name in ("web", "api", "worker", "schema")},
+                   inventory=[{"kind": kind, "processor": "lab", "classification": "synthetic",
+                               "region": "fixture-east", "key_owner": "lab", "access": "operator",
+                               "disposal": "delete", "contract_ref": "demo", "evidence_date": str(date.today()),
+                               "decision": "allowed"} for kind in COPY_PURPOSES])
+
+
+async def test_inventory_drift_ingress_stops_before_receiving_a_body(lab):
+    _, users, clients, _, _ = lab
+    owner = clients["owner"]
+    assert (await clients["viewer"].get(ROOT)).status_code == 403
+    assert (await clients["staff"].get(ROOT)).status_code == 403
+    assert (await owner.get(ROOT)).json()["version"] == 0
+    bad = evidence(users)
+    bad["versions"]["worker"] = "stale"
+    assert (await owner.put(ROOT + "/profile", json=cmd(0, profile=bad))).status_code == 409
+    policy = await put(owner, 0, evidence(users))
+    assert len(policy["inventory"]) == len(COPY_PURPOSES)
+    assert "retention:backups" in policy["blockers"]
+    assert (await clients["other"].get(ROOT)).json()["version"] == 0
+
+    async def never_read():
+        raise AssertionError("read unauthorized bytes")
+        yield b""
+
+    assert (await owner.post("/api/v1/validate/cost", content=never_read(),
+                             headers={"content-type": "multipart/form-data"})).status_code == 409
+    upload = ROOT + "/objects?command_id=one&expected_version=1"
+    assert (await owner.post(upload, content=never_read())).status_code == 409
+    other_region = evidence(users)
+    other_region["inventory"][0]["region"] = "fixture-west"
+    assert "region:upload" in (await put(owner, 1, other_region))["blockers"]
+
+
+async def test_key_rotation_disposal_and_a_late_hold(lab, monkeypatch):
+    tenant, users, clients, _, data = lab
+    owner = clients["owner"]
+    await put(owner, 0, evidence(users))
+    rules = [{"data_class": "originals", "days": 1}, {"data_class": "backups", "days": 90,
+                                                        "method": "provider_disposal"}]
+    policy = (await owner.put(ROOT + "/retention", json=cmd(1, rules=rules))).json()
+    assert policy["blockers"] == []
+    ring = {"region": "fixture-east", "current": "one",
+            "keys": {k: base64.b64encode(os.urandom(32)).decode() for k in ("one", "two")}}
+
+    def rotate(version):
+        ring["current"] = version
+        monkeypatch.setenv("TENANT_KEYRING_JSON", json.dumps({tenant["org"]: ring}))
+
+    path = ROOT + "/objects"
+    rotate("one")
+    single = await owner.post(path + "?command_id=one&expected_version=2", content=data)
+    assert single.status_code == 201
+    assert single.json()["sha256"] == hashlib.sha256(data).hexdigest()
+    rotate("two")
+    assert (await owner.post(path + "?command_id=two&expected_version=2", content=data + b"other")).status_code == 201
+    assert (await owner.get(path + "/one")).content == data
+    assert (await clients["other"].get(path + "/one")).status_code == 404
+    async with get_session_factory()() as db:
+        rows = list(await db.scalars(select(ControlledObject).filter_by(org_id=tenant["org"])))
+        assert {r.key_version for r in rows} == {"one", "two"}
+        assert all(data not in row.ciphertext for row in rows)
+    monkeypatch.delenv("TENANT_KEYRING_JSON")
+    assert (await owner.get(path + "/one")).status_code == 503
+    rotate("two")
+    at = tenant_vault.now() + timedelta(days=2)
+    monkeypatch.setattr(tenant_vault, "now", lambda: at)
+    assert (await owner.get(path + "/one/disposal")).json()["eligible"]
+    held = await post(owner, ROOT + "/holds", cmd(2, reason="Preserve source", resource=single.json()["sha256"]), 200)
+    assert (await owner.post(path + "/one/dispose", json=cmd(3))).status_code == 409
+    receipt = await post(owner, path + "/two/dispose", cmd(3), 200)
+    assert receipt["state"] == "disposed" and receipt["backup_disposal"] == "unverified"
+    assert await post(owner, path + "/two/dispose", cmd(3), 200) == receipt
+    assert (await owner.get(path + "/one/disposal")).json()["state"] == "held"
+    await post(owner, ROOT + "/holds/" + held["holds"][0]["id"] + "/release", cmd(3, reason="Resolved"), 200)
+    assert (await post(owner, path + "/one/dispose", cmd(4), 200))["state"] == "disposed"
+    async with get_session_factory()() as db:
+        assert not list(await db.scalars(select(ControlledObject).where(
+            ControlledObject.org_id == tenant["org"], ControlledObject.ciphertext.is_not(None))))
+
+
+async def test_replayable_pseudonymous_exports_and_failure_rolls_back(lab, monkeypatch):
+    tenant, users, clients, mesh, _ = lab
+    owner = clients["owner"]
+    for version in range(10):
+        await put(owner, version, profile(users, region="=CANARY-DONT-EXPORT"))
+    request = cmd(10)
+    url = ROOT + "/audit/export"
+    first, replay = await asyncio.gather(*(post(owner, url, request, 200) for _ in range(2)))
+    assert first == replay == await post(owner, url, request, 200)
+    assert len({r["id"] for r in first["events"]}) == 10
+    serialized = json.dumps(first)
+    assert "CANARY" not in serialized and tenant["org"] not in serialized and mesh not in serialized
+    readable = await owner.post(url, json={**request, "format": "csv"})
+    assert len(readable.text.splitlines()) == 11 and "CANARY" not in readable.text
+    assert b"'=formula" in tenant_audit.csv_bytes([{"action": "=formula"}])
+    assert (await owner.post(url, json={**request, "acknowledge": "0" * 64})).status_code == 409
+    assert (await post(owner, url, {**request, "acknowledge": first["digest"]}, 200))["acknowledged_at"]
+    assert (await post(owner, url, cmd(10), 200))["events"] == []
+
+    async def offline(*args, **kwargs):
+        raise HTTPException(503, "Audit unavailable")
+
+    monkeypatch.setattr("src.services.tenant_controls.control_event", offline)
+    assert (await owner.post(API, json=body(mesh))).status_code == 503
+    assert (await owner.get(API)).json()["count"] == 0
+
+
+async def test_customer_grant_policy_and_key_limits(lab):
+    tenant, users, clients, mesh, _ = lab
+    owner = clients["owner"]
+    existing = await create_key(CreateIn(name="fixture-old"), Response(), user_id=users["owner"])
+    await put(owner, 0, profile(users, max_key_days=30, review={"admin_seats": ["quality"], "max_delegation_days": 8}))
+    headers = {"Authorization": "Bearer " + existing["secret"]}
+    assert (await owner.get(API, headers=headers)).status_code == 403
+    with pytest.raises(HTTPException, match="403"):
+        await create_key(CreateIn(name="fixture-long", expires_in_days=365), Response(), user_id=users["owner"])
+    await create_key(CreateIn(name="fixture-limited", expires_in_days=30), Response(), user_id=users["owner"])
+    part = await post(owner, API, body(mesh))
+    path = API + "/" + part["id"]
+    await grant(owner, path, users["quality"], "read")
+    assert (await owner.post(path + "/grants", json=cmd(user_id=users["quality"], action="quality",
+            reason="No admin role", expires_at=(tenant_vault.now() + timedelta(days=7)).isoformat()))).status_code == 403
+    await put(owner, 1, profile(users, incident_hold=True))
+    assert (await owner.post(path + "/decisions", json=cmd(cost_decision_id=tenant["source"]))).status_code == 409
+
+
+async def test_late_hold_blocks_queued_file_deletion_then_releases_it(lab):
+    tenant, users, clients, mesh, data = lab
+    owner = clients["owner"]
+    await put(owner, 0, profile(users))
+    async with get_session_factory()() as db:
+        receipt = await deletion.delete_part(db, org_id=tenant["org"], user_id=users["owner"],
+                                             org_role="admin", mesh_hash=mesh)
+        deletion_id = receipt.ulid
+    hold = await post(owner, ROOT + "/holds", cmd(1, reason="Late hold", resource=mesh), 200)
+    row = await deletion.process(deletion_id, force=True)
+    assert row.status == "removing_files" and row.steps_done == 0
+    from src.services.source_artifact_service import read_source_artifact
+
+    assert (await read_source_artifact(tenant["org"], mesh))[0] == data
+    await post(owner, ROOT + "/holds/" + hold["holds"][0]["id"] + "/release", cmd(2, reason="Closed"), 200)
+    assert (await deletion.process(deletion_id, force=True)).status == "done"
+
+
+async def test_mfa_required_and_scoped_recovery(lab):
+    tenant, users, clients, _, _ = lab
+    owner = clients["owner"]
+    backup = users["engineering"]
+    async with get_session_factory()() as db:
+        await db.execute(text("UPDATE memberships SET org_role='admin' WHERE user_id=:id"), {"id": backup})
+        await db.execute(text("INSERT INTO user_two_step (user_id,secret_sealed,enabled_at) "
+                              "VALUES (:id,'fernet:v1:fixture',now())"), {"id": backup})
+        await db.commit()
+    strict = profile(users, identity="oidc_mfa", recovery_admin_id=backup)
+    assert (await owner.put(ROOT + "/profile", json=cmd(0, profile=strict))).status_code == 409
+    owner.cookies.set(COOKIE_NAME, sign(users["owner"], proof="oidc_mfa"))
+    await put(owner, 0, strict)
+    owner.cookies.set(COOKIE_NAME, sign(users["owner"]))
+    assert (await owner.get(ROOT)).status_code == 403
+    assert (await clients["other"].get(ROOT)).status_code == 200
+    recovery = clients["engineering"]
+    assert (await recovery.get(ROOT)).status_code == 403
+    recovery.cookies.set(COOKIE_NAME, sign(backup, proof="local_mfa"))
+    assert (await recovery.get(API)).status_code == 403
+    assert (await recovery.get(ROOT)).status_code == 200
+    await put(recovery, 1, {**strict, "identity": "local"})
+    assert (await owner.get(ROOT)).status_code == 200
+
+
+async def test_suspend_both_sessions_key_and_queued_source_then_reactivate_without_access(lab):
+    import time
+    from uuid import uuid4
+
+    from src.auth.rbac import OrgAuthContext
+    from src.services import scim_service as scim
+    from src.services.usage_access import read_usage_artifact
+
+    tenant, _, clients, mesh, data = lab
+    owner = clients["owner"]
+    org = tenant["org"]
+    part = await post(owner, API, body(mesh))
+    path = API + "/" + part["id"]
+    async with get_session_factory()() as db:
+        row = await scim.create_or_update_user(db, org_id=org, payload={
+            "userName": uuid4().hex + "@example.com", "roles": [{"value": "member"}], "active": True})
+        uid = int(row["id"])
+        await db.commit()
+
+    async def patch(attr, value):
+        async with get_session_factory()() as db:
+            await scim.patch_user(db, org_id=org, user_id=str(uid), payload={
+                "Operations": [{"op": "replace", "path": attr, "value": value}]})
+            await db.commit()
+
+    try:
+        await grant(owner, path, uid, "read")
+        key = await create_key(CreateIn(name="service", scope="read", expires_in_days=30), Response(), user_id=uid)
+        await grant(owner, path, uid, "read", api_key_id=key["id"])
+        task = OrgAuthContext(org_id=org, user_id=uid, api_key_id=key["id"], key_prefix="fixture",
+                              role="analyst", org_role="member", is_superadmin=False)
+        auth = {"Authorization": "Bearer " + key["secret"]}
+        async with get_session_factory()() as db:
+            assert (await read_usage_artifact(db, task, part["id"], 1))[0] == data
+        app = FastAPI()
+        app.state.limiter = limiter
+        app.include_router(usages.router, prefix=API)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                               cookies={COOKIE_NAME: sign(uid)}) as one, AsyncClient(
+                               transport=ASGITransport(app=app), base_url="http://test",
+                               cookies={COOKIE_NAME: sign(uid, int(time.time()) - 1)}) as two:
+            assert (await one.get(path)).status_code == (await two.get(path)).status_code == 200
+            assert (await owner.get(path, headers=auth)).status_code == 200
+            await patch("orgRole", "viewer")
+            await patch("active", False)
+            start = time.monotonic()
+            for response in await asyncio.gather(one.get(path), two.get(path), owner.get(path, headers=auth)):
+                assert response.status_code in (401, 403, 404)
+            print(f"post-commit parallel denial {round(1000 * (time.monotonic() - start))} ms")
+            await patch("active", False)
+            async with get_session_factory()() as db:
+                with pytest.raises(HTTPException, match="404"):
+                    await read_usage_artifact(db, task, part["id"], 1)
+            await patch("active", True)
+            assert (await owner.get(path, headers=auth)).status_code == 401
+            assert (await two.get(path)).status_code in (401, 403, 404)
+            assert (await clients["other"].get(API)).json()["count"] == 0
+    finally:
+        async with get_session_factory()() as db:
+            await db.execute(text("DELETE FROM users WHERE id=:id"), {"id": uid})
+            await db.commit()

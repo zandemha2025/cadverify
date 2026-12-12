@@ -89,6 +89,13 @@ async def append_audit_entry(
         )
     )
 
+    if org_id and action.partition(".")[0] in (
+        "usage", "share", "supplier", "api_key", "part", "scim", "source", "rfq", "audit", "planning"
+    ):
+        from src.services.tenant_controls import authorized_event
+
+        await authorized_event(session, org_id, user_id, action, resource_id or resource_type)
+
 
 async def log_action(
     user_id: int | None,

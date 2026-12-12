@@ -672,6 +672,9 @@ async def _lock_org_upload_admission(
     org_id: str,
 ) -> None:
     """Serialize idempotency and quota admission for one organization."""
+    from src.services.tenant_ingress import check_ingress
+
+    await check_ingress(session, org_id)
     locked_org = (
         await session.execute(
             select(Organization.id)

@@ -373,7 +373,13 @@ async def delete_account(
         )
     # Refuse a blocked deletion before Stripe is asked to cancel anything; the
     # same check runs again under the locks below.
-    early = [_blocker(p) for p in await _plan(session, user_id) if p.action == BLOCKED]
+    from src.services.tenant_controls import held
+
+    early_plans = await _plan(session, user_id)
+    for plan in early_plans:
+        if await held(session, plan.org_id):
+            raise HTTPException(409, "Account deletion is paused by an active hold")
+    early = [_blocker(p) for p in early_plans if p.action == BLOCKED]
     if early:
         raise HTTPException(
             status_code=409,
@@ -395,6 +401,9 @@ async def delete_account(
         await session.execute(
             select(Organization.id).where(Organization.id.in_(org_ids)).order_by(Organization.id).with_for_update()
         )
+    for org in org_ids:
+        if await held(session, org):
+            raise HTTPException(409, "Account deletion is paused by an active hold")
     plans = await _plan(session, user_id)
     blockers = [_blocker(p) for p in plans if p.action == BLOCKED]
     if blockers:

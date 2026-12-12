@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException
@@ -62,6 +62,13 @@ async def principal(session: AsyncSession, org_id: str | None, user_id: int, key
             ApiKey.revoked_at.is_(None), or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
         key = await session.scalar(key_query.with_for_update(read=True) if lock else key_query)
         if not key:
+            raise missing()
+        from src.services.tenant_controls import policy_for
+
+        policy = await policy_for(session, key.org_id)
+        days = policy.profile.get("max_key_days") if policy else None
+        if days and (not key.scope or not key.expires_at or
+                     key.expires_at > key.created_at + timedelta(days=days, seconds=1)):
             raise missing()
         writable = writable and key.scope == "read_write"
     return member, role, writable
@@ -183,4 +190,8 @@ async def read_usage_artifact(session: AsyncSession, ctx: OrgAuthContext, usage_
     if hashlib.sha256(data).hexdigest() != usage["mesh_hash"]:
         raise HTTPException(409, "Kept source differs from the approved identity")
     await require_usage(session, ctx, usage_id, expected_version=expected_version)
+    from src.services.tenant_controls import authorized_event
+
+    await authorized_event(session, usage["org_id"], ctx.user_id, "usage.source_access", usage_id,
+                           revision=expected_version, actor_type="key" if ctx.api_key_id else "user")
     return data, suffix

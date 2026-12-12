@@ -166,7 +166,7 @@ async def challenge_verify(body: ChallengeProveIn, request: Request, response: R
     await session.commit()
     return {
         "user": {"id": ch.user_id, "email": email, "role": role},
-        "session": sign(ch.user_id, session_version=ch.session_version),
+        "session": sign(ch.user_id, session_version=ch.session_version, proof="local_mfa" if used != "recovery" else "local"),
         "used": used,
         "recovery_codes_left": left,
     }

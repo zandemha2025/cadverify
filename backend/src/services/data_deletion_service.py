@@ -295,7 +295,10 @@ def _package_refs(package: RfqPackage, hashes: set[str], decision_ulids: set[str
 
 
 async def _gather(session: AsyncSession, org_id: str, hashes: list[str], *, lock: bool) -> PartRows:
+    from src.services.tenant_controls import ensure_disposal_allowed
     from src.services.usage_access import is_controlled_many, lock_key
+
+    await ensure_disposal_allowed(session, org_id, hashes)
 
     if lock:
         for mesh in sorted(hashes):
@@ -815,6 +818,9 @@ async def remove_org_rows(
     an organization (``delete_organization``) and deleting an account
     (``account_deletion_service``) each do that their own way.
     """
+    from src.services.tenant_controls import ensure_disposal_allowed
+
+    await ensure_disposal_allowed(session, org_id)
     counts = await _org_counts(session, org_id)
     batches = (await session.execute(select(Batch.ulid).where(Batch.org_id == org_id))).scalars().all()
     recon_jobs = (
@@ -1157,6 +1163,21 @@ async def process(deletion_ulid: str, *, force: bool = False, session_factory=No
         steps = list(row.steps_json or [])
         try:
             for index in range(row.steps_done, len(steps)):
+                from src.services.tenant_controls import held
+                from src.services.usage_access import lock_key
+
+                await lock_key(session, "controls", row.org_id)
+                resources = None
+                if row.scope == PART:
+                    resources = [row.target] + [
+                        step["value"].rsplit("/", 1)[-1] for step in steps
+                        if step.get("store") == "source-artifacts" and step.get("kind") == "prefix"
+                    ]
+                if await held(session, row.org_id, resources):
+                    row.last_error = "Disposal paused by a legal hold"
+                    row.attempts = max(0, row.attempts - 1)
+                    await session.commit()
+                    return row
                 removed = await _run_step(row.org_id, steps[index])
                 row.steps_done = index + 1
                 row.files_removed = (row.files_removed or 0) + removed

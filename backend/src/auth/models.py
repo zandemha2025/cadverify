@@ -56,6 +56,7 @@ class ApiKeyRow:
     # doesn't sign in through single sign-on): the key is refused until they
     # set it up, then works again (``require_api_key``).
     two_step_owed: bool = False
+    outside_key_policy: bool = False
 
 
 @dataclass
@@ -64,6 +65,8 @@ class SessionUserRow:
     role: str
     is_active: bool
     session_version: int
+    strict_oidc: bool = False
+    recovery_admin: bool = False
 
 
 async def upsert_user(
@@ -248,8 +251,13 @@ async def lookup_session_user(user_id: int) -> SessionUserRow | None:
         r = (
             await s.execute(
                 text(
-                    "SELECT id, role, is_active, session_version "
-                    "FROM users WHERE id = :u"
+                    "SELECT u.id, u.role, u.is_active, u.session_version, "
+                    "p.profile->>'identity' = 'oidc_mfa', "
+                    "(p.profile->>'recovery_admin_id')::bigint = u.id AND m.org_role = 'admin' "
+                    "FROM users u LEFT JOIN LATERAL ("
+                    " SELECT org_id, org_role FROM memberships WHERE user_id = u.id "
+                    " ORDER BY (org_id IS NOT DISTINCT FROM u.current_org_id) DESC, created_at, id LIMIT 1"
+                    ") m ON TRUE LEFT JOIN tenant_policies p ON p.org_id=m.org_id WHERE u.id=:u"
                 ),
                 {"u": user_id},
             )
@@ -261,6 +269,7 @@ async def lookup_session_user(user_id: int) -> SessionUserRow | None:
         role=r[1] or "analyst",
         is_active=bool(r[2]),
         session_version=int(r[3] or 0),
+        strict_oidc=bool(r[4]), recovery_admin=bool(r[5]),
     )
 
 
@@ -512,8 +521,12 @@ async def lookup_api_key(hmac_idx: str) -> ApiKeyRow | None:
                     "key_m.org_role AS key_org_role, "
                     "(COALESCE(key_o.require_two_step, false) "
                     " AND NOT COALESCE(t.enabled_at IS NOT NULL AND t.secret_sealed IS NOT NULL, false) "
-                    f" AND NOT {SINGLE_SIGN_ON_ACCOUNT_SQL}) AS two_step_owed "
+                    f" AND NOT {SINGLE_SIGN_ON_ACCOUNT_SQL}) AS two_step_owed, "
+                    "(p.profile->>'max_key_days' IS NOT NULL AND (k.scope IS NULL OR k.expires_at IS NULL OR "
+                    " k.expires_at > k.created_at + make_interval(days => (p.profile->>'max_key_days')::int) "
+                    " + interval '1 second')) AS outside_key_policy "
                     "FROM api_keys k JOIN users u ON u.id = k.user_id "
+                    "LEFT JOIN tenant_policies p ON p.org_id = k.org_id "
                     "JOIN memberships key_m ON key_m.user_id = k.user_id "
                     "AND key_m.org_id = k.org_id "
                     "LEFT JOIN organizations key_o ON key_o.id = k.org_id "

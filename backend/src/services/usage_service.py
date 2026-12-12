@@ -261,6 +261,16 @@ async def grant_action(session: AsyncSession, ctx: OrgAuthContext, usage_id: str
             raise HTTPException(422, "Invalid grant period")
         if role == "superadmin" and (not end or end > now() + timedelta(hours=24) or action != "read"):
             raise HTTPException(403, "Staff access is read-only and limited to 24 hours")
+        if action in SEATS:
+            from src.services.tenant_controls import governance
+
+            policy = await governance(session, cmd.org_id)
+            if action in policy["admin_seats"] and member.org_role != "admin":
+                raise HTTPException(403, "This seat requires an administrator")
+            if end and end > start + timedelta(days=policy["max_delegation_days"]):
+                raise HTTPException(422, "Delegation exceeds the configured period")
+            if policy["separate_grantor"] and cmd.actor in (user_id, item["owner"], item["author"]):
+                raise HTTPException(403, "Grantor must be independent")
         if action in SEATS and (not end or user_id in (item["author"], item["owner"])):
             raise HTTPException(403, "Choose an independent reviewer and a delegation end date")
         overlap = select(UsageGrant).filter_by(
