@@ -37,6 +37,7 @@ JOURNEYS = (
     "engineering",
     "access",
     "imports",
+    "imports-linked",
     "quality",
     "planning",
     "planning-portfolio",
