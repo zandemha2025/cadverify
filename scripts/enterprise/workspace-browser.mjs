@@ -16,11 +16,11 @@ assert(dir, "Set E2E_ARTIFACT_DIR to a new private directory.");
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 assert.equal(fs.readdirSync(dir).length, 0, "Choose an empty proof directory");
 
-export async function checkWorkspace(run) {
+export async function checkWorkspace(run, { secondOrganization = false } = {}) {
   const fx = JSON.parse(
     execFileSync(
       process.env.PYTHON || path.join(root, "backend/.venv/bin/python"),
-      ["../scripts/enterprise/decision_fixture.py"],
+      ["../scripts/enterprise/decision_fixture.py", ...(secondOrganization ? ["--second-organization"] : [])],
       {
         cwd: path.join(root, "backend"),
         encoding: "utf8",
@@ -43,7 +43,8 @@ export async function checkWorkspace(run) {
 
   const browser = await chromium.launch({ headless: true });
   const open = async (a = acc, width = 1340, height = 890) => {
-    const page = await browser.newPage({ baseURL: base, viewport: { width, height }, reducedMotion: "reduce" });
+    const profile = await browser.newContext({ baseURL: base, viewport: { width, height }, reducedMotion: "reduce" });
+    const page = await profile.newPage();
     page.setDefaultTimeout(30000);
     page.on("pageerror", (err) => errors.push(err.name));
     await page.goto("/login");

@@ -11,7 +11,7 @@ from sqlalchemy import text
 from ulid import ULID
 
 
-async def seed():
+async def seed(second_organization=False):
     if not all(urlsplit(os.getenv(key, "")).hostname in ("127.0.0.1", "localhost", "::1")
                for key in ("APP_URL", "API_URL", "DATABASE_URL")) or not os.getenv("E2E_ARTIFACT_DIR"):
         raise SystemExit("Use a disposable loopback stack and set E2E_ARTIFACT_DIR.")
@@ -48,6 +48,18 @@ async def seed():
                                       "VALUES (:id,:org,:user,:role,now())"),
                                  dict(id=str(ULID()),org=org,user=uid,role=role))
                 users[name] = dict(email=email,password=password,id=uid)
+            if second_organization:
+                alternate = str(ULID())
+                await db.execute(
+                    text("INSERT INTO organizations (id,name,slug,created_at) "
+                         "VALUES (:org,'Other workshop',:slug,now())"),
+                    dict(org=alternate, slug="sc-" + alternate.lower()),
+                )
+                await db.execute(
+                    text("INSERT INTO memberships (id,org_id,user_id,org_role,created_at) "
+                         "VALUES (:id,:org,:user,'admin',now())"),
+                    dict(id=str(ULID()), org=alternate, user=users["owner"]["id"]),
+                )
         tube = _tube_mesh(100, 80, 40).export(file_type="stl")
         return {"users": users, "tube": base64.b64encode(tube).decode(),
                 "frame": base64.b64encode(welded_frame()).decode()}
@@ -58,4 +70,4 @@ async def seed():
 if __name__ == "__main__":
     if sys.stdout.isatty():
         raise SystemExit("Run decision-browser.mjs to consume the disposable credentials in memory.")
-    print(json.dumps(asyncio.run(seed())))
+    print(json.dumps(asyncio.run(seed(second_organization="--second-organization" in sys.argv))))
