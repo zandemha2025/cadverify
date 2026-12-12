@@ -903,21 +903,16 @@ async def validate_file(
         gt=0.0,
         le=1000.0,
         description=(
-            "Opt-in: run the ASME VIII-1 UG-27 pressure wall screen at this "
-            "rated pressure (bar). Requires material_grade. The answer is a "
-            "geometry SCREEN (E=0.70 assumed per UW-12, Section II-D basis "
-            "allowables) — never a certification."
+            "Opt into a separate, unreviewed pressure_trial with geometry measurements and a "
+            "specialist referral. Requires material_grade. No threshold or service decision."
         ),
     ),
     material_grade: Optional[str] = Query(
         None,
         max_length=64,
         description=(
-            "Declared material grade for the pressure screen (e.g. '316L', "
-            "'4140', 'super duplex 2507') — resolved against the same parts-"
-            "list vocabulary as the cost engine. Required with "
-            "rated_pressure_bar; a grade with no declared strength on file "
-            "makes the screen decline honestly."
+            "Declared grade for the pressure trial. A profile match cannot verify the grade. "
+            "Required with rated_pressure_bar."
         ),
     ),
     user: AuthedUser = Depends(require_org_checker),

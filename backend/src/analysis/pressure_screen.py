@@ -1,28 +1,8 @@
-"""The pressure-retaining wall screen — ASME BPVC VIII-1 UG-27, clause-anchored.
+"""Collect geometry for a specialist. Every case remains unreviewed.
 
-WHAT THIS IS: a geometry screen that joins three already-measured quantities
-(the verified revolution axis + outer diameter, the largest coaxial bore, and
-the ray-cast minimum wall thickness) with a caller-declared rated pressure and
-material grade, then computes the UG-27 required thickness and compares.
-
-WHAT THIS IS NOT (and says so in every message): an ASME certification. The
-joint is unknown, so E = 0.70 (UW-12, Type 1 butt joint, no radiography) is
-ASSUMED, conservatively. The allowable is computed on the Section II-D basis
-(lesser of 2/3·Sy and 1/3.5·Su) from the material file's declared
-room-temperature properties — it is NOT a Section II-D table lookup and
-carries NO temperature derating. Outside UG-27's validity domain the screen
-declines (Appendix 1-1 thick-wall formulas are not implemented here).
-
-Every constant below is either the clause itself or a stated assumption;
-none is a tuned number. Sources:
-  - ASME BPVC Section VIII Division 1, UG-27(c)(1)/(c)(2) thickness formulas
-    and their validity limits (t <= 0.5R or P <= 0.385·S·E).
-  - ASME BPVC Section VIII Division 1, UW-12 joint efficiencies (Type 1 butt
-    joints: full RT 1.00, spot 0.85, none 0.70 — the screen assumes none).
-  - ASME Section II Part D allowable-stress basis (lesser of 2/3 yield and
-    1/3.5 ultimate) as the stated computation basis.
+The arithmetic helpers reproduce archived research fixtures only. Neither
+upload nor stored-file trials have independently reviewed design evidence.
 """
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -31,12 +11,10 @@ from typing import Optional
 import numpy as np
 
 from src.analysis.features.base import FeatureKind
-from src.analysis.models import Citation, Issue, Severity
-from src.analysis.serialization import format_measurement
+from src.analysis.models import Issue, Severity
+from src.analysis.serialization import serialize_issue
 
-# UW-12, Type 1 (full-penetration butt) joint, no radiography: E = 0.70.
-# Nothing about a random uploaded part's joints is known, so the lowest
-# ordinary butt-joint value is assumed and stated — never silently upgraded.
+# Historical arithmetic fixture only. The trial assumes no joining method.
 JOINT_EFFICIENCY_ASSUMED = 0.70
 
 # Axis-alignment tolerance for calling a bore coaxial with the verified
@@ -50,7 +28,7 @@ _BASIS_UTS_OVER = 3.5
 
 @dataclass(frozen=True)
 class PressureScreenInput:
-    """Everything the screen needs that geometry cannot provide."""
+    """Caller declarations and optional profile values, never verified material evidence."""
 
     rated_pressure_bar: float          # caller-declared design pressure
     material_grade: str                # caller-declared grade, e.g. "316L"
@@ -149,7 +127,8 @@ def _straight_tube(ctx, od: float, bore_r: float) -> bool:
     """
     mesh = ctx.mesh
     axis = _verified_axis(ctx)
-    if axis is None or ctx.metadata.get("decimation") or mesh.body_count != 1:
+    if (axis is None or ctx.metadata.get("decimation") or mesh.body_count != 1
+            or not mesh.is_volume or not np.isfinite(mesh.vertices).all()):
         return False
     offset = np.asarray(mesh.vertices) - mesh.center_mass
     axial = offset @ axis
@@ -189,157 +168,62 @@ def _measured_min_wall_mm(ctx) -> tuple[Optional[float], Optional[float]]:
     return float(np.min(wt[finite])), upper_min
 
 
-def run_pressure_screen(ctx, screen_in: PressureScreenInput) -> list[Issue]:
-    """The whole screen. Returns [] when it cannot run, plus one issue that
-    says WHY it cannot — never a silent skip when the caller asked for it.
+_REVIEW_GAPS = (
+    "duty", "verified_material_grade", "applicable_edition", "design_limits",
+    "temperature", "corrosion", "joining", "inspection", "independent_review",
+)
 
-    Emits exactly one issue: PASS (INFO), FAIL (ERROR), or a decline
-    (WARNING) with the reason. All carry the clause citations and the
-    not-a-certification boundary in the message.
-    """
-    boundary = (
-        "Unreviewed geometry screen per ASME VIII-1 UG-27 — not a certification. "
-        f"E = {JOINT_EFFICIENCY_ASSUMED:.2f} assumed (UW-12, un-radiographed butt joint). "
-        "Allowable computed on the Section II-D basis from declared room-temperature "
-        "properties; no temperature derating."
-    )
-    p_mpa = screen_in.rated_pressure_bar / 10.0
 
-    def decline(reason: str) -> list[Issue]:
-        return [Issue(
-            code="PRESSURE_SCREEN_UNAVAILABLE",
-            severity=Severity.WARNING,
-            message=f"Pressure screen could not run: {reason}. {boundary}",
-            process=None,
-            citation=Citation(
-                standard="ASME BPVC Section VIII Division 1",
-                clause="UG-27",
-                text="Required-thickness formulas for cylindrical shells under internal pressure.",
-            ),
-        )]
-
-    od = _outer_diameter_mm(ctx)
-    if od is None:
-        return decline("no verified revolution axis — the part does not read as a cylinder of revolution")
-    bore_r, _bore_feature = _bore_radius_mm(ctx)
-    if bore_r is None:
-        return decline("no coaxial bore found — R (inside radius) is unknown, so UG-27 cannot be evaluated")
-    s_mpa, s_basis = allowable_stress_mpa(screen_in.yield_mpa, screen_in.tensile_mpa)
-    if s_mpa is None:
-        return decline(f"material '{screen_in.material_grade}' has {s_basis}")
-    if not all(x is not None and np.isfinite(x) and x > 0
-               for x in (screen_in.yield_mpa, screen_in.tensile_mpa, p_mpa, bore_r, od)):
-        return decline("positive pressure, dimensions and both material strengths are required")
-    if not _straight_tube(ctx, od, bore_r):
-        return decline("the mesh does not establish one straight, concentric cylindrical tube")
-
-    nominal_wall = (od - 2.0 * bore_r) / 2.0
-    if nominal_wall <= 0:
-        return decline("bore is as large as the outer diameter — no pressure wall exists")
-
-    # UG-27(c)(1) validity: t <= 0.5R or P <= 0.385·S·E. Outside it the
-    # screen declines rather than applying the thin-shell formula where the
-    # code does not (Appendix 1-1 is not implemented here).
-    if nominal_wall > 0.5 * bore_r and p_mpa > 0.385 * s_mpa * JOINT_EFFICIENCY_ASSUMED:
-        return decline(
-            f"outside UG-27(c) validity domain (nominal wall {nominal_wall:.2f}mm > 0.5R "
-            f"= {0.5 * bore_r:.2f}mm and P {p_mpa:.2f}MPa > 0.385·S·E) — thick-wall "
-            "Appendix 1-1 formulas are not implemented"
-        )
-
-    if s_mpa * JOINT_EFFICIENCY_ASSUMED <= 0.6 * p_mpa:
-        return decline("the pressure is outside the formula's valid numerical range")
-    t_circ, t_long = ug27_required_thickness_mm(p_mpa, bore_r, s_mpa, JOINT_EFFICIENCY_ASSUMED)
-    t_required = max(t_circ, t_long)  # circumferential governs unless degenerate
-    if not np.isfinite(t_required) or t_required <= 0:
-        return decline("required wall thickness cannot be resolved")
-
-    measured_min, upper_min = _measured_min_wall_mm(ctx)
-    try:
-        from src.analysis.context import wall_thickness_tolerance
-
-        tol = max(wall_thickness_tolerance(ctx.mesh, ctx.scale_eps),
-                  2 * float(ctx.mesh.metadata.get("coordinate_error") or 0), od * 1e-6)
-    except Exception:
-        return decline("wall measurement precision is unknown")
-    if not np.isfinite(tol) or (upper_min is not None and not np.isfinite(upper_min)):
-        return decline("wall measurement precision is unknown")
-
-    breakdown = [
-        {"label": "bore_radius_R_mm", "value": round(bore_r, 3), "clause": "UG-27"},
-        {"label": "outer_diameter_mm", "value": round(od, 3)},
-        {"label": "nominal_wall_mm", "value": round(nominal_wall, 3)},
-        {"label": "required_t_circumferential_mm",
-         "value": round(t_circ, 3), "clause": "UG-27(c)(1)"},
-        {"label": "required_t_longitudinal_mm",
-         "value": round(t_long, 3), "clause": "UG-27(c)(2)"},
-        {"label": "allowable_S_mpa", "value": round(s_mpa, 1),
-         "basis": s_basis, "clause": "Section II Part D basis"},
-        {"label": "joint_efficiency_E", "value": JOINT_EFFICIENCY_ASSUMED,
-         "basis": "UW-12 Type 1 butt joint, no radiography (assumed)", "clause": "UW-12"},
-    ]
-    if measured_min is not None:
-        breakdown.append({"label": "measured_min_wall_mm", "value": round(measured_min, 3)})
-        if upper_min is not None:
-            breakdown.append({"label": "measured_min_wall_upper_bound_mm",
-                              "value": round(upper_min, 3)})
-
-    cite_ug27 = Citation(
-        standard="ASME BPVC Section VIII Division 1",
-        clause="UG-27(c)(1)",
-        text="t = P·R/(S·E − 0.6·P) for circumferential stress; UG-27(c)(2) "
-             "t = P·R/(2·S·E + 0.4·P) for longitudinal stress.",
-    )
-
-    if measured_min is None:
-        return decline("wall thickness could not be measured on this mesh")
-
-    wall = format_measurement(measured_min, t_required)
-    required = format_measurement(t_required, measured_min)
-    rating = str(screen_in.rated_pressure_bar).removesuffix(".0")
-    if measured_min < t_required - tol:
-        return [Issue(
-            code="PRESSURE_SCREEN_FAIL",
-            severity=Severity.ERROR,
-            message=(
-                f"Measured minimum wall {wall}mm is below the UG-27 required "
-                f"{required}mm at {rating} bar for "
-                f"{screen_in.material_grade}. {boundary}"
-            ),
-            process=None,
-            measured_value=measured_min,
-            required_value=t_required,
-            measurement_unit="mm",
-            breakdown=breakdown,
-            citation=cite_ug27,
-            fix_suggestion=(
-                "Increase wall thickness, reduce rated pressure, declare a stronger "
-                "grade, or have the joint radiographed (E rises per UW-12) — then "
-                "confirm with a certified vessel calculation."
-            ),
-        )]
-
-    unresolved = (measured_min - t_required) <= tol
-    severity = Severity.WARNING if unresolved else Severity.INFO
-    code = "PRESSURE_SCREEN_MARGIN_UNRESOLVED" if unresolved else "PRESSURE_SCREEN_PASS"
-    lead = (
-        f"Measured minimum wall {wall}mm vs UG-27 required {required}mm "
-        f"at {rating} bar for {screen_in.material_grade}."
-    )
-    if unresolved:
-        lead = (
-            f"Measured minimum wall {wall}mm is within measuring precision "
-            f"({format_measurement(tol)}mm) of the UG-27 required {required}mm — the screen cannot "
-            f"resolve the margin at {rating} bar."
-        )
-    return [Issue(
-        code=code,
-        severity=severity,
-        message=f"{lead} {boundary}",
-        process=None,
-        measured_value=measured_min,
-        required_value=t_required,
-        measurement_unit="mm",
+def _refer(reason: str, *, measured=None, breakdown=None) -> Issue:
+    return Issue(
+        code="PRESSURE_SCREEN_UNAVAILABLE", severity=Severity.WARNING, process=None,
+        message=(f"{reason}. This trial is unreviewed. A qualified pressure specialist must review "
+                 "the duty, material evidence, applicable edition, design limits, temperature, corrosion, "
+                 "joining and inspection. No service limit or approval is available."),
+        measured_value=measured, measurement_unit="mm" if measured is not None else None,
         breakdown=breakdown,
-        citation=cite_ug27,
-    )]
+    )
+
+
+def run_pressure_screen(ctx, screen_in: PressureScreenInput) -> list[Issue]:
+    """Return only observed dimensions on a supported, intact geometry."""
+    od = _outer_diameter_mm(ctx)
+    if od is None or not np.isfinite(od):
+        return [_refer("No verified revolution axis")]
+    bore_r, _ = _bore_radius_mm(ctx)
+    if not bore_r or not np.isfinite(bore_r) or not 0 < 2 * bore_r < od:
+        return [_refer("No verified coaxial bore")]
+    if not _straight_tube(ctx, od, bore_r):
+        return [_refer("The mesh does not establish one straight, concentric cylindrical tube")]
+    wall, upper = _measured_min_wall_mm(ctx)
+    if (wall is None or not np.isfinite(wall) or wall <= 0 or upper is None
+            or not np.isfinite(upper) or upper < wall):
+        return [_refer("Wall measurement or precision is unavailable")]
+    data = screen_in
+    if not np.isfinite(data.rated_pressure_bar) or not 0 < data.rated_pressure_bar <= 1000:
+        return [_refer("The pressure declaration is outside this trial")]
+    if not data.material_grade.strip() or any(x is None or not np.isfinite(x) or x <= 0
+                                             for x in (data.yield_mpa, data.tensile_mpa)):
+        reason = "The declared grade has no unambiguous material profile with both strengths"
+    else:
+        reason = "The measured geometry and declared grade do not establish the service conditions"
+    return [_refer(reason, measured=wall, breakdown=[
+        {"label": "bore_radius_mm", "value": bore_r},
+        {"label": "outer_diameter_mm", "value": od},
+        {"label": "measured_min_wall_mm", "value": wall},
+        {"label": "measured_min_wall_upper_bound_mm", "value": upper},
+    ])]
+
+
+def pressure_trial(ctx, inputs: PressureScreenInput) -> dict:
+    try:
+        issue, = run_pressure_screen(ctx, inputs)
+    except Exception:
+        issue = _refer("Geometry measurement is unavailable")
+    record = serialize_issue(issue)
+    record.pop("fix_suggestion", None)
+    gaps: list[str] = list(_REVIEW_GAPS)
+    if issue.measured_value is None:
+        gaps.insert(0, "geometry")
+    return {"review_status": "unreviewed", "referral_required": True,
+            "review_gaps": gaps, "issue": record}

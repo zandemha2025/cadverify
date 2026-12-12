@@ -328,7 +328,7 @@ def _pick(src: Any, keys: Iterable[str]) -> dict:
 
 # ── findings (shared by checks and should-costs) ──────────────────────────────
 def issue(node: Any, terms: _Terms) -> Optional[dict]:
-    if not isinstance(node, dict):
+    if not isinstance(node, dict) or str(node.get("code")).startswith("PRESSURE_SCREEN_"):
         return None
     out = _pick(node, _ISSUE_KEYS)
     for k in _ISSUE_TEXT:
@@ -373,7 +373,7 @@ def check_record(result_json: Any, *, terms: Iterable[str] = ()) -> dict:
         scores.append(row)
     fixes = []
     for fx in r.get("priority_fixes") or []:
-        if isinstance(fx, dict):
+        if isinstance(fx, dict) and not str(fx.get("code")).startswith("PRESSURE_SCREEN_"):
             row = _pick(fx, _FIX_KEYS)
             for k in ("message", "fix"):
                 if k in row:

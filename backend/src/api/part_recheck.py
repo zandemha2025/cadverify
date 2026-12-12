@@ -304,8 +304,7 @@ def _screen_wall(mesh, inputs: PressureRequest) -> dict:
     from src.analysis.base_analyzer import analyze_geometry
     from src.analysis.context import GeometryContext
     from src.analysis.features import detect_all
-    from src.analysis.pressure_screen import run_pressure_screen
-    from src.analysis.serialization import serialize_issue
+    from src.analysis.pressure_screen import pressure_trial
     from src.costing.units import scale_mesh_to_mm
     from src.services.analysis_service import _resolve_pressure_material
 
@@ -313,10 +312,7 @@ def _screen_wall(mesh, inputs: PressureRequest) -> dict:
     ctx = GeometryContext.build(mesh, analyze_geometry(mesh))
     ctx.features = detect_all(ctx.mesh)
     pressure = _resolve_pressure_material(inputs.rated_pressure_bar, inputs.material_grade)
-    issue, = run_pressure_screen(ctx, pressure)
-    result = serialize_issue(issue)
-    result.pop("fix_suggestion", None)
-    return result
+    return pressure_trial(ctx, pressure)
 
 
 @router.post("/{mesh_hash}/pressure-screen", dependencies=[Depends(require_kill_switch_open)])
@@ -348,14 +344,13 @@ async def screen_stored_pressure(
         mesh, _ = await _parse_mesh_async(data, name)
         await compute_budget.size_to_mesh(mesh, data, name)
         try:
-            issue = await compute_budget.run_within_budget(
+            trial = await compute_budget.run_within_budget(
                 _screen_wall, mesh, inputs, timeout=_analysis_timeout_sec(), label="pressure",
             )
         except asyncio.TimeoutError:
             raise HTTPException(status_code=504, detail="Pressure screening timed out. No result is available.")
     response.headers["Cache-Control"] = "no-store"
-    return {"inputs": inputs.model_dump(), "mesh_hash": digest, "review_status": "unreviewed",
-            "issue": issue, "checks_used": 0}
+    return {"inputs": inputs.model_dump(), "mesh_hash": digest, "checks_used": 0, **trial}
 
 
 async def _bodies_inputs(data: bytes, name: str, suffix: str, units: Optional[str], budget: float):
