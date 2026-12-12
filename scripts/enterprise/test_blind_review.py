@@ -202,10 +202,13 @@ class BlindReviewTests(unittest.TestCase):
                 self.assertEqual((folder / role / "private.key").stat().st_mode & 0o077, 0)
             run("enroll", "a", "replacement", "2099-01-01", status=1)
             (folder / "geometry.json").write_text(json.dumps(self.limits_report()))
-            anchor = run(
-                "prepare-limits", "geometry.json", "batch", "--a", "a/public.json",
-                "--b", "b/public.json", "--adjudicator", "adjudicator/public.json",
+            roster = (
+                "--a", "a/public.json", "--b", "b/public.json", "--adjudicator", "adjudicator/public.json",
             )
+            (folder / "archive.json").write_text(json.dumps(self.limits_report() | {"archive_sha256": "0" * 64}))
+            run("prepare-limits", "archive.json", "batch", *roster, status=2)
+            self.assertFalse((folder / "batch").exists())
+            anchor = run("prepare-limits", "geometry.json", "batch", *roster)
             packet = "batch/packet.json"
             public = (folder / packet).read_text()
             for private in ("participant-", "prediction", "geometry", "eligible", "blocked"):

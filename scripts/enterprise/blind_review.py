@@ -410,13 +410,17 @@ def limits_cases(geometry, false_fit=None):
     return cases
 
 
+class LimitsReportError(ValueError):
+    """A different corpus cannot be used in this exercise."""
+
+
 def prepare_limits(geometry, roster):
     if (
         geometry is None
         or geometry.get("archive_sha256")
         or {case["id"] for case in geometry["cases"]} != set(limits_members())
     ):
-        raise ValueError("Use a report generated with reference_corpus.py --family limits")
+        raise LimitsReportError("Use a report generated with reference_corpus.py --family limits")
     return prepare({
         "method": LIMITS_METHOD,
         "as_of": date.today().isoformat(),
@@ -617,7 +621,10 @@ def main():
     elif args.action in ("prepare", "prepare-limits"):
         if args.action == "prepare-limits":
             roster = {role: json.loads(getattr(args, role).read_bytes()) for role in ROLES}
-            frozen = prepare_limits(geometry, roster)
+            try:
+                frozen = prepare_limits(geometry, roster)
+            except LimitsReportError as exc:
+                parser.error(str(exc))
         else:
             frozen = prepare(json.loads(args.input.read_bytes()), geometry)
         args.directory.mkdir(mode=0o700)
