@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.auth.rate_limit import limiter
 from src.auth.rbac import OrgAuthContext, OrgRole, require_org_role, require_org_writer
 from src.db.engine import get_db_session
-from src.planning import service
+from src.planning import examples, service
 from src.planning.contracts import Create, Preview, Review, Revision
 
 
@@ -31,6 +31,29 @@ async def sample(
     ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
 ):
     return await service.sample(sector)
+
+
+@router.get("/examples")
+@limiter.limit("600/hour")
+async def examples_list(
+    request: Request,
+    response: Response,
+    ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
+):
+    return examples.catalog()
+
+
+@router.get("/examples/{name}")
+@limiter.limit("600/hour")
+async def example(
+    request: Request,
+    response: Response,
+    name: str,
+    ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
+):
+    if name not in examples.EXAMPLES:
+        raise HTTPException(404, "Unknown planning example")
+    return examples.preview_body(name)
 
 
 @router.post("/preview")

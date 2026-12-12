@@ -119,3 +119,102 @@ def test_missing_or_duplicate_charges_and_committed_ledger_inputs():
     ledger["baseline_day"] = 8
     result = exercise(data)
     assert result["portfolio"]["residual_cents"] == 2000 and result["status"] == "hold"
+
+
+def example(name):
+    from src.planning.examples import preview_body
+
+    return preview_body(name)["inputs"]
+
+
+def test_synchronized_spare_records_and_single_source_removal():
+    data = example("spares-replay")
+    sector = exercise(data)["sector"]
+    assert sector["reconciled"] and sector["lot_reviewed"] and not sector["packet_current"]
+    assert len(sector["alternatives"]) == 4 and all(o["total_cents"] is not None for o in sector["alternatives"])
+    assert sector["late_deliveries"] == [{"id": "receipt", "late_days": 2}]
+    assert sector["single_source"] and sector["supplier_lead_days"] == 1
+    assert sector["first_shortage"] == {"day": 10, "units": 1}
+    assert not sector["stock_change_authorized"] and sector["official_score"] is None
+    previous = sector["baseline_sha256"]
+    data["spares"]["baseline"]["heat_treatment"] = "changed"
+    changed = exercise(data)["sector"]
+    assert changed["baseline_sha256"] != previous and not changed["lot_reviewed"]
+    outage = exercise(example("spares-outage"))["sector"]
+    assert [a["route"] for a in outage["alternatives"] if a["total_cents"] is not None] == ["stock"]
+    assert outage["arrival_min"] is None
+
+
+def test_family_demand_receipts_ramp_and_refusal():
+    data = example("tooling-ramp")
+    report = exercise(data)
+    assert report["status"] == "review"
+    sector = report["sector"]
+    assert sector["ramp"]["accepted_pairs"] == 180 and sector["ramp"]["planned_starts"] == 201
+    assert sector["demand_by_size"] == {"S": 60, "M": 120}
+    assert sector["transfer_status"] == "review"
+    assert sector["options"][0]["calendar"]["arrival_min"] == 582
+    assert sector["converted_bid_cents"] == 27000
+    case = data["tooling"]
+    case["ramp"][1]["available_minutes"] -= 1
+    assert exercise(data)["status"] == "hold"
+    case = example("tooling-ramp")
+    case["tooling"]["demand"][0]["quantity"] += 1
+    assert exercise(case)["status"] == "hold"
+    case = example("tooling-ramp")
+    case["tooling"]["transfer"]["receipts"].append({"id": "second", "day": 6, "site": "Y"})
+    assert exercise(case)["status"] == "hold"
+    case = example("tooling-ramp")
+    case["tooling"]["applicability"]["colorant"] = "new"
+    assert exercise(case)["sector"]["missing_evidence"] == ["MRSL", "RSL"]
+    trial = exercise(example("tooling-review"))
+    assert trial["status"] == "hold" and trial["sector"]["process_review"]
+    assert trial["sector"]["process_gaps"] and all(o["total_cents"] is None for o in trial["sector"]["options"])
+
+
+def test_invoice_includes_matched_quality_and_production_only():
+    data = example("tooling-actuals")
+    result = exercise(data)["sector"]
+    assert result["matched_count"] == 1 and result["excluded_count"] == 1
+    assert result["accepted_actual"] == 180 and result["rejected_pieces"] == {"L": 2, "R": 3}
+    assert result["rework_minutes"] == 11 and result["downtime_minutes"] == 13
+    assert result["late_shipments"] == 1 and result["error_each_cents"] == 1
+    assert result["validation_samples"] == 0 and result["realized_cents"] is None
+    data["tooling"]["invoices"].reverse()
+    assert exercise(data)["sector"] == result
+
+
+def test_csv_round_trip_preserves_identifiers_and_replays_without_double_counting(tmp_path):
+    import csv
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[2] / "scripts/enterprise/planning_examples.py"
+
+    def execute(*args):
+        return subprocess.run(
+            [sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=True
+        ).stdout
+
+    name = "tooling-actuals"
+    replacements = []
+    for table in ("uses", "demand", "invoices", "evidence"):
+        path = tmp_path / (table + ".csv")
+        path.write_text(execute(name, "--table", table))
+        replacements.extend(["--replace", table, str(path)])
+    body = json.loads(execute(name, *replacements))
+    assert body["inputs"] == example(name)
+    report = json.loads(execute(name, *replacements, "--evaluate"))
+    assert report["sector"]["use_count"] == 8 and report["sector"]["matched_count"] == 1
+    path = tmp_path / "uses.csv"
+    with path.open() as file:
+        rows = list(csv.DictReader(file))
+    with path.open("a", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writerow(rows[0])
+        writer.writerow({**rows[0], "unit": "piece"})
+    report = json.loads(execute(name, *replacements, "--evaluate"))
+    assert report["status"] == "hold" and report["sector"]["use_count"] == 8
+    assert report["sector"]["conflict_ids"] == [rows[0]["id"]]

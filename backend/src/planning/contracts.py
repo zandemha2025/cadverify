@@ -53,7 +53,7 @@ class Job(Input):
     station: Name | None = None
     family: Name | None = None
     material_ready: Count | None = None
-    skills: dict[Name, Name] = {}
+    skills: dict[Name, Name] = Field(default_factory=dict)
     qualified: bool = True
     qualified_at: Count = 0
     external: bool = False
@@ -79,7 +79,7 @@ class Candidate(Input):
     id: Name
     orders: list[Name]
     priority: Count = 0
-    requires: dict[Name, Name] = {}
+    requires: dict[Name, Name] = Field(default_factory=dict)
     ready_day: Count = 0
     qualified: bool = True
 
@@ -94,11 +94,11 @@ class Cash(Input):
     annual_benefit_cents: dict[Name, Cents | None]
     annual_costs_cents: Cents | None
     capital_cents: Cents | None
-    annual_extras: dict[Name, Cents | None] = {}
-    initial_extras: dict[Name, Cents | None] = {}
+    annual_extras: dict[Name, Cents | None] = Field(default_factory=dict)
+    initial_extras: dict[Name, Cents | None] = Field(default_factory=dict)
     start_day: Count = 0
     discount_bps: Count | None = None
-    flows: list[CashFlow] = []
+    flows: list[CashFlow] = Field(default_factory=list)
 
 
 class Supplier(Input):
@@ -162,8 +162,8 @@ class Ledger(Input):
     period: Name
     identified_cents: Cents | None = None
     committed_cents: Cents | None = None
-    charges: list[Charge] = []
-    allocation: dict[Name, Count] = {}
+    charges: list[Charge] = Field(default_factory=list)
+    allocation: dict[Name, Count] = Field(default_factory=dict)
     disputed: bool = False
     comparable: bool = True
     cancelled: bool = False
@@ -184,14 +184,14 @@ class PlanningException(Input):
 
 class Portfolio(Calendar):
     jobs: list[Job] = Field(max_length=1000)
-    skills: dict[Name, list[Name]] = {}
+    skills: dict[Name, list[Name]] = Field(default_factory=dict)
     cash: Cash | None = None
-    suppliers: list[Supplier] = []
+    suppliers: list[Supplier] = Field(default_factory=list)
     outage_site: Name | None = None
     review_day: Count = 0
-    parts: list[Part] = []
-    occurrences: list[Occurrence] = []
-    family_cost: dict[Name, Cents | None] = {}
+    parts: list[Part] = Field(default_factory=list)
+    occurrences: list[Occurrence] = Field(default_factory=list)
+    family_cost: dict[Name, Cents | None] = Field(default_factory=dict)
     ledger: Ledger | None = None
     exception: PlanningException | None = None
 
@@ -200,7 +200,7 @@ class Scope(Input):
     duty: Name | None
     criticality: Name | None
     allowed: list[Name]
-    hazards: list[Name] = []
+    hazards: list[Name] = Field(default_factory=list)
 
 
 class Use(Input):
@@ -226,7 +226,7 @@ class Baseline(Input):
     specification: Name
     bom: Name
     heat_treatment: Name | None = None
-    tests: list[Name] = []
+    tests: list[Name] = Field(default_factory=list)
 
 
 class Movement(Input):
@@ -243,7 +243,7 @@ class Movement(Input):
 
 class Inventory(Input):
     location: Name | None = None
-    missing_periods: list[Name] = []
+    missing_periods: list[Name] = Field(default_factory=list)
     service_test: Literal["pass", "fail"] | None = None
     owner_review: Name | None = None
     on_hand: Count
@@ -263,7 +263,7 @@ class Inventory(Input):
     expedite_cents: Cents | None = None
     reorder_point: Count | None = None
     minimum_lot: Positive = 1
-    lead_days: list[Count] = []
+    lead_days: list[Count] = Field(default_factory=list)
 
 
 class Plant(Input):
@@ -289,7 +289,7 @@ class SpareCost(Input):
     qualification_cents: Cents | None
     price_cents: Cents | None
     comparable: bool = True
-    other_cents: dict[Name, Cents | None] = {}
+    other_cents: dict[Name, Cents | None] = Field(default_factory=dict)
 
 
 class Origin(Input):
@@ -325,7 +325,7 @@ class Lot(Input):
     form: Name
     specification: Name
     heat_treatment: Name | None = None
-    tests: list[Name] = []
+    tests: list[Name] = Field(default_factory=list)
     certificate: Name
     reviewer: Name
 
@@ -336,8 +336,8 @@ class SpareSchedule(Calendar):
     material_ready: Count | None
     setup_min: Count
     transport_min: Count
-    skills: dict[Name, list[Name]] = {}
-    required_skills: dict[Name, Name] = {}
+    skills: dict[Name, list[Name]] = Field(default_factory=dict)
+    required_skills: dict[Name, Name] = Field(default_factory=dict)
     external: bool = False
     lead_min: Count | None = None
 
@@ -384,6 +384,11 @@ class Spares(Input):
 
 
 class FamilyUse(Input):
+    drawing: Name | None = None
+    tolerance_um: Positive | None = None
+    cavity: Name | None = None
+    approved_fixtures: list[Name] = Field(default_factory=list)
+    match: Literal["id", "filename", "missing"] = "id"
     id: Name
     size: Name
     side: Literal["L", "R"]
@@ -404,7 +409,7 @@ class FamilyUse(Input):
 
 
 class Facility(Input):
-    permissions: list[Literal["trial", "prototype", "production"]] = []
+    permissions: list[Literal["trial", "prototype", "production"]] = Field(default_factory=list)
     external_id: Name | None = None
     entity: Name | None = None
     reviewer: Name | None = None
@@ -418,7 +423,7 @@ class Facility(Input):
     order_day: Count = 0
     transfer_day: Count = 0
     effective_day: Count = 0
-    suspensions: Windows = []
+    suspensions: Windows = Field(default_factory=list)
     market: Name | None = None
     qualified_market: Name | None = None
     process: Name | None = None
@@ -445,7 +450,7 @@ class Reservation(Input):
 class Tool(Input):
     owner: Name | None = None
     custodian: Name | None = None
-    machines: list[Name] = []
+    machines: list[Name] = Field(default_factory=list)
     remaining_book_cents: Cents | None = None
     sunk_cents: Cents | None = None
     serial: Name
@@ -455,11 +460,15 @@ class Tool(Input):
     reserved: Count
     site: Name
     revision: Name
-    events: list[ToolEvent] = []
+    events: list[ToolEvent] = Field(default_factory=list)
     reservations: list[Reservation] = Field(default_factory=list, max_length=1000)
 
 
 class Chemistry(Input):
+    issuer: Name | None = None
+    method: Name | None = None
+    reviewer: Name | None = None
+    applies_to: list[Name] = Field(default_factory=list)
     list: Literal["RSL", "MRSL"]
     edition: Name
     site: Name
@@ -484,14 +493,25 @@ class Applicability(Input):
     required: list[Literal["RSL", "MRSL"]]
     lot: Name
     edition: Name
-    exemptions: dict[Literal["RSL", "MRSL"], Exemption] = {}
+    exemptions: dict[Literal["RSL", "MRSL"], Exemption] = Field(default_factory=dict)
     formulation: Name | None = None
     market: Name | None = None
     colorant: Name | None = None
     operation: Name | None = None
 
 
+class TransferReceipt(Input):
+    id: Name
+    day: Count
+    site: Name
+
+
 class Transfer(Input):
+    receipts: list[TransferReceipt] = Field(default_factory=list)
+    packing_day: Count | None = None
+    inspection_plan: Name | None = None
+    corrective_actions: list[Name] = Field(default_factory=list)
+    from_site: Name | None = None
     inspection: Literal["pass", "fail"] | None = None
     authorized_by: Name | None = None
     departed_day: Count = 0
@@ -503,9 +523,9 @@ class Transfer(Input):
     to: Name
     received: bool
     state: Literal["received", "in_transit", "cancelled", "returned", "pending"] = "pending"
-    unresolved: list[Name] = []
-    sample: dict[Name, Name] = {}
-    production: dict[Name, Name] = {}
+    unresolved: list[Name] = Field(default_factory=list)
+    sample: dict[Name, Name] = Field(default_factory=dict)
+    production: dict[Name, Name] = Field(default_factory=dict)
     change_reason: Name | None = None
     change_reviewed: bool = False
 
@@ -527,11 +547,21 @@ class Bid(Input):
     unit: Name
     site: Name
     revision: Name
-    costs: dict[Name, Cents | None] = {}
-    included: list[Name] = []
+    costs: dict[Name, Cents | None] = Field(default_factory=dict)
+    included: list[Name] = Field(default_factory=list)
 
 
 class Invoice(Input):
+    fixture: Name | None = None
+    use_id: Name | None = None
+    event_day: Count | None = None
+    scheduled_start: Count | None = None
+    actual_start: Count | None = None
+    rejected_left: Count = 0
+    rejected_right: Count = 0
+    rework_min: Count = 0
+    downtime_min: Count = 0
+    received: Count | None = None
     id: Name
     revision: Name
     cents: Cents
@@ -558,14 +588,14 @@ class Option(Input):
     stop_min: Count
     available_cycles: Count
     restored_cycles: Count = 0
-    charges: dict[Name, Cents | None] = {}
-    included: list[Name] = []
+    charges: dict[Name, Cents | None] = Field(default_factory=dict)
+    included: list[Name] = Field(default_factory=list)
 
 
 class ProductionCalendar(Calendar):
     material_ready: Count | None = None
-    skills: dict[Name, list[Name]] = {}
-    required_skills: dict[Name, Name] = {}
+    skills: dict[Name, list[Name]] = Field(default_factory=dict)
+    required_skills: dict[Name, Name] = Field(default_factory=dict)
     packing_min: Count = 0
     freight_min: Count = 0
     receiving_min: Count = 0
@@ -584,7 +614,53 @@ class ProductionCalendar(Calendar):
     transfer_min: Count = 0
 
 
+class Demand(Input):
+    id: Name
+    use_id: Name
+    site: Name
+    week: Positive
+    quantity: Positive
+    unit: Literal["piece", "pair"]
+
+
+class RampWeek(Input):
+    week: Positive
+    available_minutes: Positive
+    starts_per_hour: Positive
+    starts: Positive
+    first_pass_bps: int = Field(ge=0, le=10000)
+    rework: Count
+    recovered: Count
+    scrap: Count
+    left: Count
+    right: Count
+
+
+class ProcessTrial(Input):
+    site: Name
+    compound: Name
+    density_kg_m3: Positive
+    hardness: Name
+    change_bps: int = Field(ge=-10000, le=100000)
+    mold: Name
+    cavities: Positive
+    stages_min: dict[Name, Positive]
+    finishing: Name
+    scrap: Count
+    rework: Count
+    conditioning: Name | None = None
+    bonding: Name | None = None
+    inspection: Literal["pass", "fail"] | None = None
+    before_um: list[Positive] = Field(min_length=3, max_length=3)
+    after_um: list[Positive] = Field(min_length=3, max_length=3)
+    density_range: Span
+    supporting_runs: Count
+
+
 class Tooling(Input):
+    demand: list[Demand] = Field(default_factory=list, max_length=2000)
+    ramp: list[RampWeek] = Field(default_factory=list, max_length=52)
+    process_trial: ProcessTrial | None = None
     process: Name
     uses: list[FamilyUse] = Field(min_length=1, max_length=1000)
     facility: Facility
@@ -606,7 +682,7 @@ class Tooling(Input):
     order: Name | None = None
     invoices: list[Invoice] = Field(default_factory=list, max_length=1000)
     calendar: ProductionCalendar | None = None
-    pieces: dict[Name, PairCount] = {}
+    pieces: dict[Name, PairCount] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def distinct_options(self):

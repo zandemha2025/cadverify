@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from .common import allocate, blocker, unique
+from .family import demand, process_gaps, ramp
 from .schedule import schedule
 
 
@@ -105,6 +106,10 @@ def _uses(case, tool):
                 "fixture",
             )
         )
+        if use.get("match", "id") != "id" or (
+            "approved_fixtures" in use and tool["revision"] not in use["approved_fixtures"]
+        ):
+            conflicts.append(use["id"])
         if use["side"] in groups[ident]:
             conflicts.append(use["id"])
         groups[ident].add(use["side"])
@@ -149,12 +154,24 @@ def _chemistry(case, site):
                 if k in scope
             )
         ]
-        if not candidates or any(
-            r["result"] != "pass"
-            or not r.get("reviewed")
-            or r["expires"] < site["run_day"]
-            or r.get("review_day", 0) > site["run_day"]
-            for r in candidates
+        coverage_gap = False
+        if candidates and all("applies_to" in row for row in candidates):
+            covered = {key for row in candidates for key in row["applies_to"]}
+            coverage_gap = any(
+                row["id"] not in covered
+                for row in case["uses"]
+                if not scope.get("market") or row.get("market") == scope["market"]
+            )
+        if (
+            not candidates
+            or coverage_gap
+            or any(
+                r["result"] != "pass"
+                or not r.get("reviewed")
+                or r["expires"] < site["run_day"]
+                or r.get("review_day", 0) > site["run_day"]
+                for r in candidates
+            )
         ):
             missing.append(name)
     for name in {"RSL", "MRSL"} - required:
@@ -176,9 +193,20 @@ def _transfer(data, site, tool):
         or tool["in_transit"]
     ):
         return False
+    if "receipts" in data:
+        receipts, conflicts = unique(data["receipts"])
+        if conflicts or len(receipts) != 1 or not data.get("authorized_by") or not data.get("inspection_plan"):
+            return False
+        receipt = next(iter(receipts.values()))
+        if receipt["site"] != site["site"] or receipt["day"] != data.get("received_day"):
+            return False
     if "inspection" in data and data["inspection"] != "pass":
         return False
-    dates = [data[key] for key in ("departed_day", "received_day", "installed_day") if key in data]
+    dates = [
+        data[key]
+        for key in ("packing_day", "departed_day", "received_day", "installed_day")
+        if data.get(key) is not None
+    ]
     if dates != sorted(dates) or (dates and dates[-1] > site["run_day"]):
         return False
     sample, production = data.get("sample", {}), data.get("production", {})
@@ -211,6 +239,7 @@ def _bid(bid, site, quantity, revision):
 
 def _actuals(case, revision, site, total, estimate):
     rows, conflicts = unique(case.get("invoices", []))
+    uses = {row["id"] for row in case.get("uses", [])} if rows else set()
     accepted = [
         r
         for key, r in rows.items()
@@ -219,6 +248,9 @@ def _actuals(case, revision, site, total, estimate):
         and not r.get("cancelled")
         and not r.get("disputed")
         and r.get("site", site) == site
+        and r.get("fixture", case["tool"]["serial"]) == case["tool"]["serial"]
+        and (not r.get("use_id") or r["use_id"] in uses)
+        and (r.get("received") is None or r["received"] >= r.get("shipped", 0))
         and r.get("currency", "USD") == "USD"
         and r.get("order", case.get("order")) == case.get("order")
     ]
@@ -233,6 +265,20 @@ def _actuals(case, revision, site, total, estimate):
         "excluded_count": len(rows) - len(accepted),
         "invoice_conflicts": conflicts,
         "invoice_cents": amount,
+        "target_gap_cents": amount - total * case["target_cents_per_pair"]
+        if units == total and amount is not None
+        else None,
+        "rejected_pieces": {
+            side: sum(row.get("rejected_" + key, 0) for row in accepted)
+            for side, key in (("L", "left"), ("R", "right"))
+        },
+        "rework_minutes": sum(row.get("rework_min", 0) for row in accepted),
+        "downtime_minutes": sum(row.get("downtime_min", 0) for row in accepted),
+        "late_starts": sum(
+            row["actual_start"] > row["scheduled_start"]
+            for row in accepted
+            if row.get("actual_start") is not None and row.get("scheduled_start") is not None
+        ),
         "accepted_actual": units,
         "error_each_cents": (amount - estimate) / total if units == total and estimate is not None else None,
         "late_shipments": sum(r["shipped"] > r["due"] for r in accepted if "shipped" in r and "due" in r),
@@ -273,10 +319,17 @@ def _option_schedule(case, starts, option):
 
 
 def tooling(case: dict) -> dict:
-    review = case.get("process", "inspection_fixture") != "inspection_fixture"
+    review = case.get("process", "inspection_fixture") != "inspection_fixture" or bool(case.get("process_trial"))
     rate = case["paired_yield_percent"]
     if rate is None:
-        return {"plan": "hold", "missing": "paired yield", "process_review": review}
+        if review:
+            return {
+                "plan": "hold",
+                "missing": "paired yield",
+                "process_review": True,
+                "process_gaps": process_gaps(case),
+            }
+        return {"plan": "hold", "missing": "paired yield"}
     if type(rate) is not int or not 1 <= rate <= 100:
         raise ValueError("Paired yield must be a whole percentage from 1 to 100.")
     orders = case["accepted_pairs"]
@@ -291,12 +344,33 @@ def tooling(case: dict) -> dict:
     site, tool = case.get("facility", {}), case.get("tool", {})
     extended = bool(tool)
     issues = []
-    details = {"process_review": review}
+    details = {"process_review": review, "process_gaps": process_gaps(case) if review else []}
     if review:
         issues.append(
             blocker("process", "Requires process review.", "Process engineer", "Use a qualified fixture route.")
         )
     if extended:
+        details.update(demand(case))
+        weekly = ramp(case.get("ramp", []), pairs)
+        details["ramp"] = weekly
+        if weekly and (weekly["hold"] or weekly["planned_starts"] != cycles):
+            issues.append(
+                blocker(
+                    "ramp",
+                    "Weekly starts or yield do not meet the plan.",
+                    "Planner",
+                    "Reconcile production weeks with the requested starts.",
+                )
+            )
+        if details["demand_conflicts"]:
+            issues.append(
+                blocker(
+                    "demand",
+                    "Demand does not match the paired order.",
+                    "Product data",
+                    "Check units, sides, weeks and source keys.",
+                )
+            )
         eligibility = _facility(site)
         if "permissions" in site and any(row["intent"] not in site["permissions"] for row in case["uses"]):
             eligibility = "denied"
@@ -366,6 +440,12 @@ def tooling(case: dict) -> dict:
             missing_evidence=missing,
             evidence_status="hold" if missing else "review",
             transfer_status="review" if received and not uses["affected_uses"] else "hold",
+            transfer_differences=sorted(
+                k
+                for k in set(case.get("transfer", {}).get("sample", {}))
+                | set(case.get("transfer", {}).get("production", {}))
+                if case["transfer"].get("sample", {}).get(k) != case["transfer"].get("production", {}).get(k)
+            ),
             bid_comparable=comparable is not None,
             converted_bid_cents=comparable,
         )

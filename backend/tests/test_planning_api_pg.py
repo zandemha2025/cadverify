@@ -254,3 +254,40 @@ async def test_accepted_scope_is_rechecked_without_promoting_sample_prices(evide
         assert (await buyer.get(path + "/packet")).status_code == 409
         replay = (await buyer.post(path + "/replay")).json()
         assert replay["matches"] and replay["stale"]
+
+
+async def test_every_example_previews_through_the_signed_in_boundary(planning):
+    owner = planning["owner"]
+    endpoint = BASE + "/examples"
+    for path in (endpoint, endpoint + "/spares-replay"):
+        assert (await planning["anonymous"].get(path)).status_code == 401
+    catalog = (await owner.get(endpoint)).json()
+    assert (await owner.get(endpoint + "/invented")).status_code == 404
+    assert {entry["id"] for entry in catalog} == {
+        "spares-replay",
+        "spares-outage",
+        "tooling-family-100",
+        "tooling-ramp",
+        "tooling-review",
+        "tooling-actuals",
+        "portfolio-100",
+        "portfolio-exception",
+    }
+    before = await count(Scenario)
+    previews = {}
+    for record in catalog:
+        name = record["id"]
+        body = (await owner.get(endpoint + "/" + name)).json()
+        assert body["sector"] == record["sector"]
+        result = await post(owner, BASE + "/preview", body, 200)
+        assert result["synthetic"] and "release" in result["report"]["denied_actions"]
+        previews[name] = result["report"]
+    assert before == await count(Scenario)
+    assert len(previews["tooling-family-100"]["sector"]["affected_uses"]) == 100
+    assert previews["tooling-actuals"]["sector"]["matched_count"] == 1
+    assert previews["tooling-ramp"]["sector"]["ramp"]["accepted_pairs"] == 180
+    assert previews["tooling-review"]["sector"]["process_review"]
+    assert previews["spares-replay"]["sector"]["reconciled"]
+    assert previews["spares-outage"]["sector"]["supplier_lead_days"] is None
+    assert previews["portfolio-100"]["portfolio"]["booked_count"] == 100
+    assert previews["portfolio-exception"]["portfolio"]["overdue_exception"]

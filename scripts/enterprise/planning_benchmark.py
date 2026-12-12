@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import random
 import resource
 import statistics
 import sys
@@ -15,16 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 from src.planning.common import digest
 from src.planning.contracts import Facility, ToolPlan
 from src.planning.evaluate import evaluate
+from src.planning.examples import portfolio, trial
 from src.planning.samples import inputs_for
 from src.planning.tooling import _facility
-
-
-def trial(uses):
-    case = inputs_for("tooling")
-    tools = case["tooling"]
-    tools["uses"] = [{**tools["uses"][i % 8], "id": f"link-{i}", "style": f"style-{i // 8}"} for i in range(uses)]
-    tools["tool"]["revision"] = "C"
-    return case
 
 
 def large_import():
@@ -44,49 +36,6 @@ def large_import():
         }
         for i in range(1000)
     ]
-    return case
-
-
-def portfolio():
-    case = inputs_for("tooling")
-    rng = random.Random(71401)
-    plan = case["portfolio"]
-    shifts = [[day * 1440, day * 1440 + 480] for day in range(14)]
-    assets = [f"{kind}-{i}" for i in range(10) for kind in ("mill", "tool", "operator")]
-    plan["calendars"] = {name: shifts for name in assets}
-    plan["commitments"] = [{"resource": name, "start": 0, "end": 30} for name in assets]
-    plan["jobs"] = [
-        {
-            "id": f"order-{i:03}",
-            "resources": [f"mill-{i % 10}", f"operator-{i % 10}", f"tool-{i % 10}"],
-            "ready": i // 10 * 1440,
-            "due": (i // 10 + 1) * 1440,
-            "minutes": rng.randint(45, 330),
-            "units": rng.randint(1, 500),
-            "setup_min": rng.randint(1, 30),
-            "priority": rng.randint(0, 4),
-        }
-        for i in range(100)
-    ]
-    orders = [job["id"] for job in plan["jobs"]]
-    plan["ledger"]["allocation"] = {key: i + 1 for i, key in enumerate(orders)}
-    plan["cash"] = {
-        "candidates": [{"id": name, "orders": orders, "qualified": True} for name in ("buy", "lease")],
-        "annual_benefit_cents": {key: 300 for key in orders},
-        "annual_costs_cents": 10000,
-        "capital_cents": 60000,
-    }
-    plan["exception"] = {
-        "id": "check",
-        "owner": "quality",
-        "version": 1,
-        "apply_to": 1,
-        "due_day": 8,
-        "state": "open",
-        "reason": "Check drawing",
-        "action": "Review",
-        "escalation": "lead",
-    }
     return case
 
 
