@@ -68,6 +68,10 @@ def test_score_recomputes_and_verifies_the_signed_result(tmp_path):
     assert frozen["frozen_sha256"] == register["frozen_sha256"]
     opts = [first, second, out, "--release", "a" * 40, "--frozen-sha256", frozen["frozen_sha256"]]
     run("score", *opts)
+    independent = tmp_path / "recomputed"
+    run("score", *[independent if v == out else v for v in opts])
+    assert (out / "report.json").read_bytes() == (independent / "report.json").read_bytes()
+    assert (out / "unsigned.json").read_bytes() == (independent / "unsigned.json").read_bytes()
     signing = Ed25519PrivateKey.generate()
     public, signature = tmp_path / "public", tmp_path / "signature"
     public.write_bytes(signing.public_key().public_bytes_raw())
@@ -100,3 +104,23 @@ def test_invalid_studies_fail_closed(issue):
         register["bids"][0]["scope_sha256"] = "a" * 64
     with pytest.raises(ValueError):
         study.score(gate.canonical(manifest), gate.canonical(register), register["frozen_sha256"], release)
+
+
+def test_coverage_keeps_the_planned_denominator_when_a_supplier_is_omitted():
+    manifest, register = fixture()
+    for bid in register["bids"][1:3]:
+        bid.update(decline="no-capacity", unit_usd=None)
+    for bid in register["bids"][3:6]:
+        bid.update(decline="no-capacity", unit_usd=None)
+    report, _ = study.score(gate.canonical(manifest), gate.canonical(register),
+                            register["frozen_sha256"], manifest["release_sha"])
+    cnc = report["by_family"]["cnc"]
+    assert cnc["coverage"] == 0.9 and cnc["planned"] == 10 and cnc["no_eligible_offer"] == 1
+    assert cnc["declined_offers"] == 5 and cnc["declined_predictions"] == 0
+    assert cnc["mape_bootstrap_95"][0] <= cnc["mape"] <= cnc["mape_bootstrap_95"][1]
+    molding = report["by_family"]["injection_molding"]
+    assert molding["declined_predictions"] == 1 and molding["coverage"] == 5 / 6
+    assert report["omit_supplier"]["alias-0"]["lost_parts"] == 1
+    assert report["omit_supplier"]["alias-0"]["coverage"] == 18 / 21
+    assert report["omit_supplier"]["alias-1"]["lost_parts"] == 0
+    assert report["omit_supplier"]["alias-1"]["coverage"] == 19 / 21

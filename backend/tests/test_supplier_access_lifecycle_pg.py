@@ -1,0 +1,102 @@
+"""Signed-in supplier permissions after changes and while a ZIP is already rendering."""
+import asyncio
+import os
+from datetime import timedelta
+from threading import Event
+
+import pytest
+from sqlalchemy import select
+
+from src.db.engine import get_session_factory
+from src.db.supplier_evidence import SupplierContact, SupplierTransfer
+from src.db.usages import UsageGrant
+from src.services import supplier_inbox, usage_service
+from src.services.usage_access import now
+from tests.test_supplier_evidence_pg import OFFER, client, command, ctx, invite, plant, success  # noqa: F401
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(
+    not os.environ.get("DATABASE_URL", "").startswith("postgresql"), reason="Requires migrated PostgreSQL")]
+
+RIGHTS = ["preview", "zip", "cad", "reply", "price"]
+
+
+async def denied(account, key):
+    url = f"/inbox/{key}"
+    assert success(await account.get("/inbox"))["invitations"] == []
+    for suffix in ("", "/cad/1", "/download.zip"):
+        assert (await account.get(url + suffix)).status_code == 404
+    assert (await account.post(url + "/offers", json=OFFER)).status_code == 404
+    body = {"action": "question", "message": "Simulated timing", "idempotency_key": "denial"}
+    assert (await account.post(url + "/actions", json=body)).status_code == 404
+
+
+@pytest.mark.parametrize("change", ["facility", "quality", "issuer"])
+async def test_expired_facility_or_reassigned_authority_closes_every_recipient_action(plant, change, monkeypatch):  # noqa: F811
+    w = plant
+    key = await invite(w, "alfa", rights=RIGHTS)
+    async with client(w, "alfa") as recipient, client(w, "bravo") as other:
+        assert (await recipient.get(f"/inbox/{key}")).status_code == 200
+        await denied(other, key)
+        async with get_session_factory()() as db, db.begin():
+            if change == "facility":
+                approval = await db.scalar(select(SupplierContact).filter_by(id=w["alfa_contact"]))
+                deadline = approval.expires_at
+                async with client(w, "buyer") as buyer:
+                    invalid = {**w["alfa_spec"], "expires_at": (deadline + timedelta(seconds=1)).isoformat()}
+                    assert (await buyer.post("/invitations/preview", json=invalid)).status_code == 404
+                    monkeypatch.setattr(supplier_inbox, "now", lambda: deadline)
+                    assert success(await buyer.get("/contacts"))["contacts"] == []
+                    assert (await buyer.post("/invitations/preview", json=invalid)).status_code == 404
+            else:
+                action = "quality" if change == "quality" else "release"
+                grant = await db.scalar(select(UsageGrant).filter_by(
+                    org_id=w["org"], usage_id=w["usage_id"], action=action))
+                buyer = ctx(w, "buyer")
+                await usage_service.grant_action(db, buyer, w["usage_id"], command(), revoke_id=grant.id)
+                for right in ("read", action):
+                    await usage_service.grant_action(db, buyer, w["usage_id"], command(
+                        action=right, user_id=w["buyer2"], expires_at=(now() + timedelta(days=7)).isoformat()))
+        await denied(recipient, key)
+        async with get_session_factory()() as db:
+            outcomes = list(await db.scalars(select(SupplierTransfer.outcome).filter_by(invitation_id=key)))
+            assert "released" not in outcomes
+
+
+async def test_inflight_export_finishes_before_revocation_and_no_new_release_follows(plant, monkeypatch):  # noqa: F811
+    w = plant
+    key = await invite(w, "alfa", rights=RIGHTS)
+    render = supplier_inbox._archive
+    preparing = Event()
+    proceed = Event()
+    revoke_started = asyncio.Event()
+    revoke = supplier_inbox.revoke
+
+    def pause(*args):
+        preparing.set()
+        assert proceed.wait(15)
+        return render(*args)
+
+    async def track(*args, **kwargs):
+        revoke_started.set()
+        return await revoke(*args, **kwargs)
+
+    monkeypatch.setattr(supplier_inbox, "_archive", pause)
+    monkeypatch.setattr(supplier_inbox, "revoke", track)
+    async with client(w, "alfa") as recipient, client(w, "buyer") as buyer:
+        export = asyncio.create_task(recipient.get(f"/inbox/{key}/download.zip"))
+        assert await asyncio.to_thread(preparing.wait, 10)
+        try:
+            stop = asyncio.create_task(buyer.delete(f"/invitations/{key}"))
+            await asyncio.wait_for(revoke_started.wait(), 10)
+            assert not stop.done()
+        finally:
+            proceed.set()
+        archive, confirmation = await asyncio.wait_for(asyncio.gather(export, stop), 20)
+        assert archive.status_code == confirmation.status_code == 200
+        assert archive.content.startswith(b"PK")
+        await denied(recipient, key)
+        async with get_session_factory()() as db:
+            history = list(await db.scalars(select(SupplierTransfer).filter_by(invitation_id=key)
+                                            .order_by(SupplierTransfer.created_at, SupplierTransfer.id)))
+            assert [e.outcome for e in history if e.outcome in ("released", "revoked")] == ["released", "revoked"]
+            assert sum(e.outcome == "denied" for e in history) >= 5

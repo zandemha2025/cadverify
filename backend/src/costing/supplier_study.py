@@ -5,7 +5,7 @@ import hashlib
 import json
 import math
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
 from statistics import median
@@ -165,6 +165,7 @@ def score(manifest: bytes, bids: bytes, frozen_sha256: str, release: str, now: d
             or len({study.author, register.custodian, register.reviewer_id}) != 3):
         raise ValueError("Study requires distinct actors and affirmative evidence of rights and isolation.")
     grouped: dict[str, dict[str, Decimal]] = {scope_digest(row.scope): {} for row in study.predictions}
+    declined_offers = Counter()
     seen = set()
     lines = set()
     for bid in register.bids:
@@ -176,6 +177,7 @@ def score(manifest: bytes, bids: bytes, frozen_sha256: str, release: str, now: d
         seen.add(key)
         lines.add(line)
         if bid.decline:
+            declined_offers[bid.scope_sha256] += 1
             if bid.unit_usd is not None:
                 raise ValueError("A decline cannot include a price.")
         elif not bid.unit_usd or Decimal(bid.unit_usd) <= 0:
@@ -187,9 +189,17 @@ def score(manifest: bytes, bids: bytes, frozen_sha256: str, release: str, now: d
     sensitivity: dict[str, list[Decimal]] = defaultdict(list)
     report = []
     used = set()
+    planned, declined, missing, refused = Counter(), Counter(), Counter(), Counter()
     for row in study.predictions:
         f = family(row.scope.process)
-        offers = grouped[scope_digest(row.scope)]
+        scope = scope_digest(row.scope)
+        offers = grouped[scope]
+        planned[f] += 1
+        refused[f] += declined_offers[scope]
+        if row.decline:
+            declined[f] += 1
+        elif not offers:
+            missing[f] += 1
         if not offers or row.decline:
             report.append({"family": f, "part": row.scope.part, "excluded": row.decline or "no_eligible_offer"})
             continue
@@ -215,11 +225,22 @@ def score(manifest: bytes, bids: bytes, frozen_sha256: str, release: str, now: d
                 sensitivity[group].append((Decimal(str(row.unit_usd)) - remaining) / remaining)
     signed = [x for values in errors.values() for x in values]
     stats = _statistics(signed)
-    families = {f: _statistics(errors[f]) for f in sorted(gate.REQUIRED_PROCESS_FAMILIES)}
+    families = {
+        f: {**_statistics(errors[f]), "planned": planned[f],
+            "coverage": len(errors[f]) / planned[f] if planned[f] else None,
+            "declined_predictions": declined[f], "no_eligible_offer": missing[f],
+            "declined_offers": refused[f], "mape_bootstrap_95": _bootstrap(errors[f])}
+        for f in sorted(gate.REQUIRED_PROCESS_FAMILIES)
+    }
+    omissions = {
+        name: {**_statistics(sensitivity[name]), "lost_parts": len(signed) - len(sensitivity[name]),
+               "coverage": len(sensitivity[name]) / len(report)}
+        for name in sorted(used)
+    }
     result = {"overall": stats, "by_family": families, "parts": report, "mape_bootstrap_95": _bootstrap(signed),
               "interval_coverage": (sum(bool(p.get("covered")) for p in report) / len(signed)) if signed else None,
               "coverage": len(signed) / len(report), "declined_offers": sum(bool(b.decline) for b in register.bids),
-              "omit_supplier": {name: _statistics(sensitivity[name]) for name in sorted(used)}}
+              "omit_supplier": omissions}
     payload = {"schema": gate.SCHEMA, "release_sha": release, "generated_at": register.reviewed_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                "expires_at": register.expires_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "approval_id": register.approval_id,
                "reviewer_id": register.reviewer_id, "n_parts": len(signed), "n_suppliers": len(used),
