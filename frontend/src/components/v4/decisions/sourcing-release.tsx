@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { R } from "../routes";
 import { Back, Empty, Field, Problem, Save, ScreenTitle, Waiting } from "./components";
-import { useRead, useOperation, submit } from "./data";
+import { useRead, useOperation } from "./data";
 import { stamp, utcInput, type Usage } from "./domain";
 import { Package, ComparisonView } from "./sourcing-parts";
 import {
@@ -71,7 +71,7 @@ function Issue({ usage, contacts, previous }: { usage: Usage; contacts: Contact[
     };
     warn("");
     void op.run(
-      () => submit<Preview>(sentPath + "/preview", body),
+      () => op.submit<Preview>(sentPath + "/preview", body),
       (copy) => preview({ copy, body }),
     );
   }
@@ -79,7 +79,7 @@ function Issue({ usage, contacts, previous }: { usage: Usage; contacts: Contact[
     e.preventDefault();
     if (!view) return;
     void op.run(
-      () => submit<Invitation>(sentPath, { ...view.body, preview_digest: view.copy.manifest_sha256 }),
+      () => op.submit<Invitation>(sentPath, { ...view.body, preview_digest: view.copy.manifest_sha256 }),
       (result) => router.replace(readRequest(result.id, true)),
     );
   }

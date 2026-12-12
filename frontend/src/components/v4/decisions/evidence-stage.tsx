@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { R } from "../routes";
 import { Badge, DownloadFile, Field, Problem, Save } from "./components";
-import { call, submit, useOperation } from "./data";
+import { useOperation } from "./data";
 import { supplier } from "./sourcing-model";
 import { Facts } from "./facts";
 import { receiptUrl, type Stage } from "./evidence-model";
@@ -15,7 +15,7 @@ export function PreviewBatch({ preview, onBack }: { preview: Stage; onBack: () =
   const ready = report.counts.ready ?? 0;
   const commit = (e: FormEvent) => {
     e.preventDefault();
-    void op.run(() => submit<Stage>(supplier + "/imports/" + preview.id + "/commit", {}), finish);
+    void op.run(() => op.submit<Stage>(supplier + "/imports/" + preview.id + "/commit", {}), finish);
   };
   return (
     <section className="desk-stack desk-panel">
@@ -101,7 +101,7 @@ export function BulkReceipts() {
     warn("");
     void op.run(
       () =>
-        call<Stage>(supplier + "/imports/csv", {
+        op.call<Stage>(supplier + "/imports/csv", {
           method: "POST",
           headers: { "Content-Type": "text/csv" },
           body: file,

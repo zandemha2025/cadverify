@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Badge, Field, Problem, Waiting } from "./components";
-import { submit, useOperation, useRead } from "./data";
+import { useOperation, useRead } from "./data";
 import { stamp, titleCase } from "./domain";
 import { Facts, SourceData } from "./facts";
 import { batchState, labels, pageCount, type Batch, type Line, type Snapshot } from "./import-model";
@@ -233,7 +233,7 @@ function Publication({ data, actor, done }: { data: Snapshot; actor: number; don
             const endpoint = "/imports/" + data.id + (restore ? "/restore" : "/publish");
             void op.run(
               () =>
-                submit<Batch & { applied?: number }>(endpoint, {
+                op.submit<Batch & { applied?: number }>(endpoint, {
                   digest: data.digest,
                   ...(restore ? { reason } : {}),
                 }),

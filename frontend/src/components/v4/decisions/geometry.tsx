@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { RotateCcw, RotateCw } from "lucide-react";
 import type { ViewerApi, ViewerHighlight, ViewerState } from "../part/viewer";
 import { DownloadFile, Waiting } from "./components";
-import { resource } from "./data";
+import { useRequests } from "./data";
 import { formatDay, type Usage } from "./domain";
 import "./engineering-geometry.css";
 import type { Inspection } from "./engineering-review";
@@ -23,6 +23,7 @@ function Stage({
   inspection: Inspection | null;
   reset?: () => void;
 }) {
+  const { resource } = useRequests();
   const [state, showState] = useState<ViewerState>("loading");
   const [xray, toggle] = useState(false);
   const stage = useRef<HTMLDivElement>(null);

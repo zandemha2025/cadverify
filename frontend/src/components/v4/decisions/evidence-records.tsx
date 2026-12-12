@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { R } from "../routes";
 import { Badge, Empty, Field, Problem, Save } from "./components";
-import { submit, useOperation } from "./data";
+import { useOperation } from "./data";
 import { stamp, titleCase } from "./domain";
 import { entryUrl, receiptUrl, registerPath, statuses, type Register, type Evidence } from "./evidence-model";
 import { Facts, SourceData } from "./facts";
@@ -112,7 +112,7 @@ export function ReceiptView({ row: r, refresh }: { row: Evidence; refresh: () =>
     const form = new FormData(e.currentTarget);
     void op.run(
       () =>
-        submit(registerPath + "/" + r.id + "/review", {
+        op.submit(registerPath + "/" + r.id + "/review", {
           decision: textField(form, "decision"),
           reason: textField(form, "reason"),
         }),

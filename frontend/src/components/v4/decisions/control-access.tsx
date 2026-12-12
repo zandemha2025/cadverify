@@ -5,7 +5,7 @@ import Link from "next/link";
 import { R } from "../routes";
 import { stamp, titleCase } from "./domain";
 import { Field, Problem, Save, Waiting } from "./components";
-import { submit, useOperation, useRead } from "./data";
+import { useOperation, useRead } from "./data";
 import { bytes, download, Pager } from "./control-files";
 import type { Context, Page } from "./control-model";
 
@@ -140,7 +140,7 @@ function Export({ ctx }: { ctx: Context }) {
       setBatch(result);
       mark(false);
     };
-    if (due) void op.run(() => submit<Batch>(endpoint, { ...command, command_id: due.id }), complete);
+    if (due) void op.run(() => op.submit<Batch>(endpoint, { ...command, command_id: due.id }), complete);
     else void op.send<Batch>(endpoint, command, complete);
   }
   function json(result: Batch) {
@@ -153,7 +153,7 @@ function Export({ ctx }: { ctx: Context }) {
   function csv(result: Batch) {
     void op.run(
       () =>
-        bytes(endpoint, {
+        bytes(op.resource(endpoint), {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ ...command, command_id: result.id, format: "csv" }),
@@ -204,7 +204,7 @@ function Export({ ctx }: { ctx: Context }) {
                 e.preventDefault();
                 void op.run(
                   () =>
-                    submit<Batch>(endpoint, { ...command, command_id: batch.id, acknowledge: batch.digest }),
+                    op.submit<Batch>(endpoint, { ...command, command_id: batch.id, acknowledge: batch.digest }),
                   () => ctx.done("Audit delivery acknowledged."),
                 );
               }}

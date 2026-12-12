@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRef, useState, type FormEvent } from "react";
 import { R } from "../routes";
 import { Empty, Field, Problem, Save, Waiting } from "./components";
-import { submit, useRead, useOperation } from "./data";
+import { useRead, useOperation } from "./data";
 import { validHash, type Queue, type Usage } from "./domain";
 import { Facts, SourceData } from "./facts";
 import { sentPath, supplier, textField, fields, charges, type RequestDetail } from "./sourcing-model";
@@ -258,7 +258,7 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
     };
     warn("");
     void op.run(
-      () => submit<Stage>(supplier + "/imports/preview", { rows: [line] }),
+      () => op.submit<Stage>(supplier + "/imports/preview", { rows: [line] }),
       (result) => {
         review(line);
         show(result);

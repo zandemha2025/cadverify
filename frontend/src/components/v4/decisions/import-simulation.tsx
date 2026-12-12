@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Badge, Field, Problem, Save, Waiting } from "./components";
-import { submit, useOperation, useRead } from "./data";
+import { useOperation, useRead } from "./data";
 import { Facts, SourceData } from "./facts";
 import type { Change, Exercise, Snapshot } from "./import-model";
 
@@ -182,7 +182,7 @@ function Decision({
                   key={decision}
                   onClick={() =>
                     void op.run(
-                      () => submit<Change>(path + "/review", { signature: item.signature, decision, reason }),
+                      () => op.submit<Change>(path + "/review", { signature: item.signature, decision, reason }),
                       done,
                     )
                   }
@@ -209,7 +209,7 @@ function Decision({
                 onClick={() =>
                   void op.run(
                     () =>
-                      submit<Change>(path + "/simulate", {
+                      op.submit<Change>(path + "/simulate", {
                         signature: item.signature,
                         authorize_local_simulation: true,
                         simulate_timeout: !unresolved && timeout,

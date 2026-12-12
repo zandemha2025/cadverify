@@ -107,6 +107,45 @@ def real_membership_lookup(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_stale_admin_tab_cannot_stage_an_export_in_the_new_organization(real_membership_lookup):
+    """An administrator can switch workspaces between preparing and previewing a file."""
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import text
+
+    import src.db.engine as eng
+    from src.api.imports import router
+    from src.imports.samples import sample
+
+    u, org_a, org_b = await _seed()
+    app = _app()
+    app.include_router(router, prefix="/api/v1/imports")
+    _act_as(app, u)
+    try:
+        async with eng.get_session_factory()() as db:
+            await db.execute(text("UPDATE memberships SET org_role='admin' WHERE user_id=:uid"), {"uid": u})
+            await db.commit()
+        url = "/api/v1/imports"
+        expected = {"expected_organization": org_a}
+        fresh = {"expected_organization": org_b}
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as ac:
+            assert (await ac.get(url, params=expected)).status_code == 200
+            assert (await ac.post("/api/v1/orgs/switch", json={"org_id": org_b})).status_code == 200
+            assert (await ac.get(url, params=expected)).status_code == 409
+            response = await ac.post(url + "/preview", params=expected, json=sample("sap"))
+            assert response.status_code == 409 and "organization" in response.json()["detail"]
+            for value in ([""], [org_b, org_a], [org_a, org_b], [org_b, org_b]):
+                ambiguous = {"expected_organization": value}
+                assert (await ac.get(url, params=ambiguous)).status_code == 409
+            assert (await ac.get(url, params=fresh)).json()["imports"] == []
+            assert (await ac.post(url + "/preview", params=fresh, json=sample("sap"))).status_code == 201
+            assert len((await ac.get(url, params=fresh)).json()["imports"]) == 1
+            assert (await ac.post("/api/v1/orgs/switch", json={"org_id": org_a})).status_code == 200
+            assert (await ac.get(url, params=expected)).json()["imports"] == []
+    finally:
+        await eng.dispose_engine()
+
+
+@pytest.mark.asyncio
 async def test_viewer_is_refused_without_a_switch(real_membership_lookup):
     """With org B active, the viewer's write is a 403 and nothing is saved."""
     from httpx import ASGITransport, AsyncClient

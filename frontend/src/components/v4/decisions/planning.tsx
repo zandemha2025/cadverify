@@ -7,7 +7,7 @@ import { useAuth } from "@/components/ui/auth-provider";
 import { useShell } from "../shell";
 import { R } from "../routes";
 import { Back, Badge, DownloadFile, Empty, Field, Problem, Save, ScreenTitle, Waiting } from "./components";
-import { submit, useOperation, useRead } from "./data";
+import { useOperation, useRead } from "./data";
 import { age, safeId, stamp, titleCase, type Action, type Usage } from "./domain";
 import { PlanFields } from "./plan-fields";
 import { PlanReportView } from "./plan-report";
@@ -194,7 +194,7 @@ function SavedReview({ item, usage, reload }: { item: Saved; usage: Usage | null
   function replay() {
     void action.run(
       () =>
-        submit<{ matches: boolean; stale: boolean }>(
+        action.submit<{ matches: boolean; stale: boolean }>(
           endpoint(item.id) + "/replay?version=" + item.version,
           {},
         ),
@@ -206,7 +206,7 @@ function SavedReview({ item, usage, reload }: { item: Saved; usage: Usage | null
     const data = new FormData(e.currentTarget);
     void action.run(
       () =>
-        submit(endpoint(item.id) + "/reviews", {
+        action.submit(endpoint(item.id) + "/reviews", {
           expected_version: item.version,
           input_sha256: item.input_sha256,
           role: data.get("role"),
@@ -337,7 +337,7 @@ function Model({
   }
   function preview(values: Inputs) {
     void request.run(
-      () => submit<Simulation>("/planning/preview", { sector: start.sector, inputs: values, ...linked }),
+      () => request.submit<Simulation>("/planning/preview", { sector: start.sector, inputs: values, ...linked }),
       (value) => {
         compare(result);
         setResult(value);
@@ -356,7 +356,7 @@ function Model({
     if (saved) {
       void request.run(
         () =>
-          submit<Saved>(endpoint(saved.id) + "/revisions", {
+          request.submit<Saved>(endpoint(saved.id) + "/revisions", {
             ...body,
             expected_version: saved.version,
             usage_version: usage?.version,

@@ -14,13 +14,8 @@ export class RequestProblem extends Error {
   }
 }
 
-export function resource(path: string) {
-  if (!/^\/[a-z]/.test(path) || path.includes("..")) throw new Error("Invalid request path");
-  return API_BASE + path;
-}
-
-export async function call<T>(path: string, opts: RequestInit = {}): Promise<T> {
-  const res = await fetch(resource(path), {
+async function readJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
+  const res = await fetch(url, {
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(120_000),
@@ -32,8 +27,25 @@ export async function call<T>(path: string, opts: RequestInit = {}): Promise<T> 
   return result as T;
 }
 
-export function submit<T>(path: string, body: unknown, method = "POST") {
-  return call<T>(path, { method, body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+/** A draft in an old tab must never move to another organization with the session. */
+export function useRequests() {
+  const org = useShell().organization?.org_id;
+  const resource = useCallback(
+    (path: string) => {
+      if (!org) throw new RequestProblem(409, "Select an organization and reload the page.");
+      if (!/^\/[a-z]/.test(path) || path.includes("..") || path.includes("#"))
+        throw new Error("Invalid request path");
+      return API_BASE + path + (path.includes("?") ? "&" : "?") + "expected_organization=" + encodeURIComponent(org);
+    },
+    [org],
+  );
+  function call<T>(path: string, opts: RequestInit = {}) {
+    return readJson<T>(resource(path), opts);
+  }
+  function submit<T>(path: string, body: unknown, method = "POST") {
+    return call<T>(path, { method, body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+  }
+  return { call, submit, resource };
 }
 
 function describe(error: unknown) {
@@ -51,6 +63,7 @@ type ReadResult<T> = { key: string; value: T | null; error: RequestProblem | nul
 /** Never render a late result from a different organization, record, page or filter. */
 export function useRead<T>(path: string | null, revision = 0) {
   const { organization } = useShell();
+  const { resource } = useRequests();
   const [attempt, setAttempt] = useState(0);
   const [revalidation, refresh] = useState(0);
   const key = path && organization ? JSON.stringify([organization.org_id, path, revision, attempt]) : null;
@@ -60,7 +73,7 @@ export function useRead<T>(path: string | null, revision = 0) {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort("timeout"), 30_000);
     let active = true;
-    call<T>(path, { signal: controller.signal })
+    readJson<T>(resource(path), { signal: controller.signal })
       .then(
         (value) => {
           if (active) set({ key, value, error: null });
@@ -75,7 +88,7 @@ export function useRead<T>(path: string | null, revision = 0) {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [key, path, revalidation]);
+  }, [key, path, revalidation, resource]);
   const current = response?.key === key ? response : null;
   return {
     data: current?.value ?? null,
@@ -88,6 +101,7 @@ export function useRead<T>(path: string | null, revision = 0) {
 
 /** Keep a retry token for an interrupted save, never a copy of the entered values on disk. */
 export function useOperation() {
+  const api = useRequests();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<RequestProblem | null>(null);
   const pending = useRef(false);
@@ -122,7 +136,7 @@ export function useOperation() {
     const signature = JSON.stringify([method, path, body]);
     if (last.current?.body !== signature) last.current = { body: signature, id: crypto.randomUUID() };
     const values = { ...body, [key]: last.current.id };
-    return run(() => submit<T>(path, values, method), complete);
+    return run(() => api.submit<T>(path, values, method), complete);
   }
-  return { busy, error, run, send, clear: () => setError(null) };
+  return { ...api, busy, error, run, send, clear: () => setError(null) };
 }

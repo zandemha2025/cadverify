@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { Problem, Save, Waiting, Field } from "./components";
-import { call, resource, useOperation, useRead, RequestProblem } from "./data";
+import { useOperation, useRead, RequestProblem } from "./data";
 import { stamp, titleCase, explain } from "./domain";
 import { days, type Context, type Page, type Hold } from "./control-model";
 
@@ -167,7 +167,7 @@ export function Retention(ctx: Context) {
 }
 
 export async function bytes(path: string, opts: RequestInit = {}) {
-  const result = await fetch(resource(path), {
+  const result = await fetch(path, {
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(30000),
@@ -216,7 +216,7 @@ function FileReceipt({ ctx, record }: { ctx: Context; record: Receipt }) {
   function retrieve() {
     void op.run(
       async () => {
-        const blob = await bytes(ctx.path(base));
+        const blob = await bytes(op.resource(ctx.path(base)));
         if ((await digest(blob)) !== record.sha256)
           throw new RequestProblem(409, "File verification failed. The download was stopped.");
         return blob;
@@ -249,7 +249,7 @@ function FileReceipt({ ctx, record }: { ctx: Context; record: Receipt }) {
         <button
           className="btn sm"
           disabled={op.busy}
-          onClick={() => void op.run(() => call<Disposal>(ctx.path(base + "/disposal")), review)}
+          onClick={() => void op.run(() => op.call<Disposal>(ctx.path(base + "/disposal")), review)}
         >
           Check disposal
         </button>
@@ -317,7 +317,7 @@ export function EncryptedFiles(ctx: Context) {
     if (!upload || blocked) return;
     void op.run(
       async () => {
-        const receipt = await call<Receipt>(
+        const receipt = await op.call<Receipt>(
           ctx.path("/objects?command_id=" + upload.id + "&expected_version=" + ctx.policy.version),
           {
             method: "POST",

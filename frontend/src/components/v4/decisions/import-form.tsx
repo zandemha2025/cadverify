@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Field, Problem, Save } from "./components";
-import { call, submit, useOperation } from "./data";
+import { useOperation } from "./data";
 import {
   blank,
   labels,
@@ -78,7 +78,7 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
     if (action === "clear") update(blank(d.source));
     else
       void op.run(
-        () => call<Sample>("/imports/samples/" + d.source),
+        () => op.call<Sample>("/imports/samples/" + d.source),
         (sample) => update(practice(sample)),
       );
   }
@@ -92,7 +92,7 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
         if (busy || confirm) return;
         try {
           const body = preview(d);
-          void op.run(() => submit<Batch>("/imports/preview", body), review);
+          void op.run(() => op.submit<Batch>("/imports/preview", body), review);
         } catch (error) {
           warn(error instanceof Error ? error.message : "Review the export settings.");
         }

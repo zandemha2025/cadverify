@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { Empty, Field, Problem, Save, Waiting } from "./components";
-import { useOperation, useRead, submit } from "./data";
+import { useOperation, useRead } from "./data";
 import { stamp, utcInput } from "./domain";
 import { ConfirmRevoke } from "./sourcing-parts";
 import { supplier, contactsPath, fields, afterDays, type Contact } from "./sourcing-model";
@@ -76,7 +76,7 @@ function Approve({ done }: { done: () => void }) {
       "verification_ref",
     ]);
     void op.run(
-      () => submit<Contact>(contactsPath, { ...values, expires_at }),
+      () => op.submit<Contact>(contactsPath, { ...values, expires_at }),
       () => {
         form.reset();
         done();

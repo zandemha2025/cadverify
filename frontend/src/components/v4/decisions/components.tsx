@@ -7,7 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { R, TABS } from "../routes";
 import { useShell } from "../shell";
 import { titleCase, type State } from "./domain";
-import { resource, type RequestProblem } from "./data";
+import { useRequests, type RequestProblem } from "./data";
 import "./workspace.css";
 
 export function Workspace({ children }: { children: ReactNode }) {
@@ -157,6 +157,7 @@ export function Save({ busy, label, disabled = false }: { busy: boolean; label: 
 }
 
 export function DownloadFile({ path, label }: { path: string; label: string }) {
+  const { resource } = useRequests();
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
   async function download() {

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { Badge, Empty, Field, Problem, Save, Waiting } from "./components";
-import { submit, useOperation, useRead } from "./data";
+import { useOperation, useRead } from "./data";
 import { stamp, titleCase } from "./domain";
 import {
   fitsPath,
@@ -122,7 +122,7 @@ function FitRow({ fit, changed }: { fit: Fit; changed: () => void }) {
     const form = new FormData(e.currentTarget);
     void op.run(
       () =>
-        submit(fitsPath + "/" + fit.id + "/review", {
+        op.submit(fitsPath + "/" + fit.id + "/review", {
           decision: textField(form, "action"),
           reason: textField(form, "reason"),
           fingerprint: fit.fingerprint,
@@ -205,7 +205,7 @@ export function Studies({ records }: { records: Evidence[] }) {
     const form = e.currentTarget;
     const reason = textField(new FormData(form), "reason");
     void op.run(
-      () => submit(fitsPath, { evidence_ids: selected, reason }),
+      () => op.submit(fitsPath, { evidence_ids: selected, reason }),
       () => {
         choose([]);
         form.reset();
@@ -281,7 +281,7 @@ export function Lineage() {
     e.preventDefault();
     const reason = textField(new FormData(e.currentTarget), "reason");
     void op.run(
-      () => submit<{ stale: string[] }>(supplier + "/impact/quarantine", { fingerprint: legacy.fingerprint, reason }),
+      () => op.submit<{ stale: string[] }>(supplier + "/impact/quarantine", { fingerprint: legacy.fingerprint, reason }),
       (r) => {
         feedback(String(r.stale.length) + " decisions marked stale.");
         data.retry();

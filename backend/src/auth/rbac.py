@@ -173,6 +173,13 @@ async def _authorize_org_role(
                 },
             )
 
+    # A second tab can have switched organizations between rendering a form
+    # and submitting it. The client's context can only narrow access.
+    if request is not None:
+        expected = request.query_params.getlist("expected_organization")
+        if expected and (not org_id or expected != [org_id]):
+            raise HTTPException(409, "The active organization changed. Reload before continuing.")
+
     return OrgAuthContext(
         user_id=user.user_id,
         api_key_id=user.api_key_id,

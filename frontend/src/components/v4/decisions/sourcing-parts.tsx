@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Badge, Problem, Save } from "./components";
-import { useOperation, call } from "./data";
+import { useOperation } from "./data";
 import { stamp, titleCase } from "./domain";
 import { Facts, SourceData } from "./facts";
 import { charges, readRequest, rights, type Offer, type Preview, type Comparison } from "./sourcing-model";
@@ -22,7 +22,7 @@ export function ConfirmRevoke({ path, kind, done }: { path: string; kind: "reque
       className="desk-warning"
       onSubmit={(e) => {
         e.preventDefault();
-        void op.run(() => call(path, { method: "DELETE" }), done);
+        void op.run(() => op.call(path, { method: "DELETE" }), done);
       }}
     >
       <b>

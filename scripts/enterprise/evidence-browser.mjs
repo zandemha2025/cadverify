@@ -75,7 +75,7 @@ await checkWorkspace(async (workspace) => {
     for (const direction of ["ltr", "rtl"]) await noClip(p, width, direction);
   await noClip(p, 1280);
   await view(p, "actual-form", true);
-  const submitted = p.waitForRequest((r) => r.url().endsWith("/imports/preview"));
+  const submitted = p.waitForRequest((r) => new URL(r.url()).pathname.endsWith("/imports/preview"));
   const draft = await clickFor(p, "Preview source line", "/imports/preview");
   const request = (await submitted).postData();
   const line = JSON.parse(request).rows[0];
