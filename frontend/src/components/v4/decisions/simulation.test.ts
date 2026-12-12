@@ -82,3 +82,28 @@ test("false, unknown and zero retain their meaning in edited assumptions", async
   assert.equal(formValue("amount", "0.00"), 0);
   assert.equal(formValue("text", "false"), "false");
 });
+
+test("inspection values follow the check identifier and keep the observed unit", async () => {
+  const { inspectionComparisons } = await import("./simulation.ts");
+  const points = [
+    { id: "other", value: 9, unit: "um" },
+    { id: "length", value: 0, unit: "inch", method: "gauge" },
+  ];
+  const inputs = {
+    spares: {
+      baseline: { checks: [{ id: "length", low: 29950, high: 30050, unit: "um" }] },
+      evidence: { checks: points },
+    },
+  };
+  const result = (status: string) =>
+    inspectionComparisons(inputs, { inspection_results: [{ id: "length", status }] })[0];
+  const differ = result("measurement scope differs");
+  assert.equal(differ.observed, "0 inch");
+  assert.equal(differ.required, "29950 to 30050 um");
+  points.push({ id: "length", value: 7, unit: "inch" });
+  const ambiguous = result("conflicting records");
+  assert.equal(ambiguous.observed, null);
+  assert.equal(ambiguous.required, null);
+  points.splice(1);
+  assert.equal(result("missing measurement").observed, null);
+});

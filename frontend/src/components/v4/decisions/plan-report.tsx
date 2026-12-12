@@ -9,6 +9,7 @@ import { displayValue, Facts, SourceData } from "./facts";
 import { titleCase } from "./domain";
 import {
   describeImpact,
+  inspectionComparisons,
   calendarWeeks,
   type Inputs,
   metricText,
@@ -49,9 +50,41 @@ function MetricList({ rows, prior }: { rows: Metric[]; prior?: Metric[] }) {
 function Stock({ plan }: { plan: Simulation }) {
   const { sector: r } = plan.report;
   const rows = r.timeline ?? [];
+  const checks = inspectionComparisons(plan.inputs, r);
   const max = Math.max(1, ...rows.map((m) => Math.abs(m.balance)));
   return (
     <>
+      {!!checks.length && (
+        <section aria-label="Lot measurements">
+          <h3>Lot measurements</h3>
+          <p>The exercise compares each reported value with the specified range. Units remain as entered.</p>
+          <ul className="desk-list">
+            {checks.map((check) => (
+              <li key={check.id}>
+                <div className="desk-spread">
+                  <b dir="auto">{titleCase(check.id)}</b>
+                  <span className="desk-badge" data-state={check.status === "matched" ? "ready" : "hold"}>
+                    {titleCase(check.status)}
+                  </span>
+                </div>
+                <Facts
+                  values={{
+                    measured: check.observed,
+                    required_range: check.required,
+                    required_method: check.method,
+                    reported_method: check.observedMethod,
+                    specification: check.specification,
+                    reported_specification: check.observedSpecification,
+                    reference: check.reference,
+                    reviewer: check.reviewer,
+                    review_day: check.day,
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <h3>Stock movements</h3>
       <p>Day numbers follow the exercise. A negative balance marks uncovered demand.</p>
       <ol className="desk-list plan-stock">
@@ -126,7 +159,6 @@ function Stock({ plan }: { plan: Simulation }) {
               source_gaps: readPath(r, ["missing_periods"]),
               conflicting_movements: readPath(r, ["conflict_ids"]),
               mismatched_locations: readPath(r, ["location_conflicts"]),
-              requirement_checks: readPath(r, ["inspection_results"]),
               lot_reviewed: readPath(r, ["lot_reviewed"]),
               supplier_lead_days: readPath(r, ["supplier_lead_days"]),
             }}

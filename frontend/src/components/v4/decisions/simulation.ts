@@ -288,6 +288,32 @@ export function rowsAt(root: unknown, path: Path): Inputs[] {
   return Array.isArray(list) ? list.filter((x) => !!x && typeof x === "object") : [];
 }
 
+/** Match the values shown to the calculation by identifier. Only the server determines status. */
+export function inspectionComparisons(inputs: Inputs, sector: unknown) {
+  const checks = (source: string) =>
+    new Map(rowsAt(inputs, ["spares", source, "checks"]).map((row) => [row.id, row]));
+  const baseline = checks("baseline");
+  const evidence = checks("evidence");
+  return rowsAt(sector, ["inspection_results"]).map((result) => {
+    const ambiguous = result.status === "conflicting records";
+    const requirement = ambiguous ? undefined : baseline.get(result.id);
+    const observation = ambiguous ? undefined : evidence.get(result.id);
+    return {
+      id: String(result.id),
+      status: String(result.status),
+      required: requirement ? requirement.low + " to " + requirement.high + " " + requirement.unit : null,
+      observed: observation?.value != null ? observation.value + " " + observation.unit : null,
+      method: requirement?.method,
+      observedMethod: observation?.method,
+      specification: requirement?.specification,
+      observedSpecification: observation?.specification,
+      reference: observation?.reference,
+      reviewer: observation?.reviewer,
+      day: observation?.review_day,
+    };
+  });
+}
+
 /** Only update declared fields of this scenario. Preserve every advanced input. */
 export function applyEdits<T extends Inputs>(root: T, edits: Change[]): T {
   const result = structuredClone(root);

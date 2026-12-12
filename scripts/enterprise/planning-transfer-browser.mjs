@@ -144,6 +144,30 @@ await checkWorkspace(async (workspace) => {
     (await p.getByText(/No longer current/).count()) === 3 && !(await button(p, "Review packet").count()),
   );
   await view(p, "older-revision");
+  const lot = await req(p, "quality/cases", "POST", {
+    command_id: crypto.randomUUID(),
+    usage_id: use.data.id,
+    usage_version: use.data.version,
+    lot: "NEW-LOT",
+    specification: "Demo tooling v1",
+    quantity: 180,
+    reason: "Missing certificate on this use.",
+  });
+  rec(
+    "Open the quality hold against the linked physical use",
+    lot.status === 201 && lot.data.status === "missing",
+  );
+  await p.goto(base + "?scenario=" + saved.id);
+  await p.getByText(/On hold · Lot inspection/).waitFor();
+  rec("A lot hold removes the simulation packet", !(await button(p, "Review packet").count()));
+  await view(p, "linked-lot-hold");
+  await link(p, "Inspect this lot").click();
+  await txt(p, "Certificate missing").waitFor();
+  rec(
+    "The planning alert links to the corresponding quality case",
+    (await link(p, "Open record").getAttribute("href"))?.endsWith("?case=" + lot.data.id),
+  );
+  await view(p, "linked-lot-record");
 
   const run = async (id, group, field, value) => {
     await p.goto(base + "?exercise=" + id);
@@ -169,7 +193,19 @@ await checkWorkspace(async (workspace) => {
     "One micrometre over tolerance blocks lot",
     !check.lot_reviewed && check.inspection_results[0].status === "outside acceptance criteria",
   );
+  const measurements = p.getByRole("region", { name: "Lot measurements" });
+  await measurements.getByText("30051 um", { exact: true }).waitFor();
+  await measurements.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  rec(
+    "The report displays the actual value, range and hold together",
+    (await measurements.getByText("29950 to 30050 um", { exact: true }).isVisible()) &&
+      (await measurements.getByText(/outside acceptance criteria/i).isVisible()),
+  );
   await view(p, "measurement");
+  await noClip(p, 320, "rtl");
+  await measurements.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await view(p, "measurement-narrow");
+  await noClip(p, 1280, "ltr");
   await p.goto(base + "?exercise=tooling-review");
   const trial = await clickFor(p, "Save scenario", "/planning/scenarios", 201);
   await txt(p, "Saved version 1").waitFor();
