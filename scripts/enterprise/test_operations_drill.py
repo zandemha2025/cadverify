@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import incident_review
 import operations_drill as drill
-from release_policy import load
+from release_policy import _ineligible, load
 
 SHA = "b" * 40
 
@@ -75,6 +75,9 @@ def challenge(folder, pin):
     baseline = drill.verify(folder, pin)
     if not baseline["completed"]:
         raise ValueError("Exercise must pass before testing counterexamples")
+    for file in folder.iterdir():
+        if not _ineligible(file.read_bytes()):
+            raise AssertionError(f"Local file could be relabeled for approval: {file.name}")
     receipts = drill.read_receipts(folder)
     cases = [
         (0, ("earlier_restrictions_replayed", "keys"), 0, "restriction_replay"),

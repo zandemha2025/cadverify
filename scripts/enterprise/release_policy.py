@@ -22,6 +22,7 @@ REQUIRED = tuple(f"S{i:02d}" for i in range(1, 12)) + (
     "software_agreement", "data_processing_terms", "subprocessors", "no_unauthorized_reuse",
     "image_digests", "build_provenance", "dependency_inventory", "assessment_disposition")
 WINDOW = 30 * 24 * 60
+LOCAL_REVIEW_HEADER = "<small>ScaleCAD / Operations rehearsal</small>"
 
 
 def release_ready(levels, sha, schema):
@@ -111,6 +112,8 @@ def load(path):
 
 def _ineligible(content):
     """Prevent the supplied local rehearsal receipts being relabeled for approval."""
+    if LOCAL_REVIEW_HEADER.encode() in content:
+        return True
     try:
         data = json.loads(content, object_pairs_hook=_unique)
     except (UnicodeDecodeError, json.JSONDecodeError):

@@ -2,7 +2,7 @@
 
 from html import escape
 
-from release_policy import utc
+from release_policy import LOCAL_REVIEW_HEADER, utc
 
 STYLE = """
 *{box-sizing:border-box}
@@ -124,7 +124,7 @@ def _findings(recovery, incident, release):
         facts(
             [
                 ("Observed bad minutes", window["observed_bad"]),
-                ("Unknown minutes", f"{window["unknown"]:,}"),
+                ("Unknown minutes", format(window["unknown"], ",")),
                 ("Measured availability", "Unavailable"),
             ]
         )
@@ -168,7 +168,7 @@ and the missing records list. Repeat the outage and rollback checks in the isola
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>{title} · ScaleCAD operations</title><style>{STYLE}</style></head><body><main>
-<header><small>ScaleCAD / Operations rehearsal</small><h1>{title}</h1>
+<header>{LOCAL_REVIEW_HEADER}<h1>{title}</h1>
 <p class="hold"><strong>Customer access on hold</strong> · No release authority</p>
 <p>{lead}</p><small>Candidate <code>{text(index["candidate"])}</code></small></header>
 {failures}{detail}

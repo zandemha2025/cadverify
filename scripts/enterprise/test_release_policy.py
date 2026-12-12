@@ -10,6 +10,7 @@ from pathlib import Path
 
 import release_policy as policy
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from operations_report import render
 
 END = datetime(2030, 1, 31, tzinfo=UTC)
 SHA = "a" * 40
@@ -88,9 +89,23 @@ class ReleaseTests(unittest.TestCase):
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_local_review_cannot_be_signed_as_provider_evidence(self):
+        manifest = {
+            "candidate": SHA,
+            "checks_failed": ["missing_or_invalid_receipt"],
+            "completed": False,
+            "files": {},
+            "pending_reviewers": list(policy.ROLES),
+        }
+        payload = render(manifest).encode()
+        sha = policy.digest(payload)
+        self.records[sha] = payload
+        self.packet["evidence"]["S09"].update(kind="provider", digest=sha)
+        self.assertIn("evidence:S09", self.evaluate()["issues"])
+
     def test_missing_trust_and_signatures_each_have_an_owner(self):
-        result=policy.assess(self.packet,self.scope,{}, {},self.records,END)
-        self.assertEqual(result["decision"],"hold")
+        result = policy.assess(self.packet, self.scope, {}, {}, self.records, END)
+        self.assertEqual(result["decision"], "hold")
         self.assertEqual(
             set(result["issues"]),
             {f"{issue}:{role}" for role in policy.ROLES for issue in ("trust", "approval")},
