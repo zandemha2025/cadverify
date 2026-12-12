@@ -1,8 +1,36 @@
 """Contracts for a writable, production-shaped local launcher."""
+import shutil
+import subprocess
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_mac_launcher_reports_missing_worker_clock_before_local_setup(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    launcher = scripts / "run-local-app.sh"
+    shutil.copyfile(ROOT / "scripts/run-local-app.sh", launcher)
+    tools = tmp_path / "backend" / ".venv" / "bin"
+    tools.mkdir(parents=True)
+    for name, body in {
+        "uname": "echo Darwin",
+        "python": 'case "$*" in *parse_pool*) echo "CPU counter unavailable" >&2; exit 1;; esac',
+        "lsof": "exit 1",
+        "npm": "exit 1",
+    }.items():
+        command = tools / name
+        command.write_text("#!/bin/sh\n" + body + "\n")
+        command.chmod(0o700)
+
+    run = subprocess.run(
+        ["bash", str(launcher)], env={"PATH": f"{tools}:/bin:/usr/bin"}, capture_output=True, text=True, timeout=10
+    )
+    assert run.returncode != 0
+    assert "CPU counter unavailable" in run.stderr
+    assert not (tmp_path / ".env.local-auth").exists()
+    assert not (tmp_path / "data").exists()
 
 
 def test_local_launcher_overrides_container_only_blob_path() -> None:
