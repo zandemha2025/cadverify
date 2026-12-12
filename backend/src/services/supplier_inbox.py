@@ -205,6 +205,11 @@ async def _scope(session, ctx, data: Invitation) -> dict:
             "material": material, "specs": {k: specs[k] for k in ("finishes", "inspection") if k in specs},
             "tolerance_class": inputs.get("tolerance_class"), "units": inputs.get("units"),
             "cad": "cad" in data.permissions}
+    if process == "weldment_fab":
+        details = snapshot["result"].get("fabrication")
+        if not details:
+            raise HTTPException(409, "The approved assembly scope is missing.")
+        part["fabrication"] = {k: details[k] for k in ("members", "joints", "shop_process", "inspection")}
     if "price" in data.permissions:
         candidates = [e for e in snapshot["result"].get("estimates", [])
                       if e.get("process") == process and e.get("quantity") == qty

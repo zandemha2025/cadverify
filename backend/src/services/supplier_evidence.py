@@ -12,7 +12,7 @@ from src.auth.rbac import OrgAuthContext
 from src.db.supplier_evidence import CostEvidence, EvidenceImport, EvidenceReview, SupplierInvitation, SupplierReply
 from src.services import usage_access as access
 from src.services.supplier_inbox import digest, latest_offer
-from src.services.supplier_receipts import Receipt, Review
+from src.services.supplier_receipts import Breakdown, Receipt, Review
 from src.services.usage_access import now
 from src.services.usage_reviews import decision_detail
 
@@ -48,7 +48,7 @@ async def _scope(session, ctx, r: Receipt, *, lock=False):
             raise ValueError("The approved finish or inspection differs from this receipt.")
     if r.weldment:
         approved = req.get("fabrication")
-        if not approved or any(getattr(r.weldment, k, None) != v for k, v in approved.items()):
+        if not approved or any(getattr(r.weldment, k, None) != v for k, v in approved.items() if k != "breakdown"):
             raise ValueError("A matching approved fabrication breakdown is required.")
     if r.offer_id:
         offer = await session.scalar(select(SupplierReply).filter_by(id=r.offer_id, org_id=ctx.org_id))
@@ -285,3 +285,43 @@ async def commit(session, ctx, batch_id):
     batch.receipt = _summary(batch, results)
     await session.flush()
     return batch.receipt
+
+
+async def fabrication_estimate(session, ctx, item, inputs, data, suffix):
+    """Check the assembly geometry and reconcile the buyer's declared USD per frame."""
+    import asyncio
+
+    from src.analysis import part_types
+    from src.api.routes import _parse_mesh_async
+    from src.services.body_check_service import resolve_bodies
+
+    requirements = item["requirements"]
+    scope = requirements.get("fabrication") or {}
+    if (not scope.get("shop_process") or not scope.get("inspection") or not requirements.get("grade")
+            or not scope.get("breakdown") or scope.get("assembly_sha256") != digest(data)
+            or scope.get("lot") != inputs["quantity"] or inputs["material"] != "steel"
+            or inputs["units"] != "mm" or scope.get("breakdown_sha256") != digest(scope["breakdown"])):
+        raise HTTPException(422, "Confirm the metric steel assembly, grade, lot and complete fabrication worksheet.")
+    try:
+        worksheet = Breakdown.model_validate(scope["breakdown"])
+        total = worksheet.total()
+    except ValueError:
+        raise HTTPException(422, "Complete the declared fabrication costs and inspection.") from None
+    mesh, _ = await _parse_mesh_async(data, "source" + suffix)
+
+    def classify():
+        space, bodies, _ = resolve_bodies(mesh)
+        return part_types.describe(space, bodies=bodies, time_budget_sec=10.0)
+
+    geometry = await asyncio.to_thread(classify)
+    joints = (geometry.get("joints") or {}).get("count")
+    if geometry.get("kind") != "weldment" or not joints or geometry.get("body_count", 0) < 2:
+        raise HTTPException(409, "The source does not identify a complete multi-member weldment.")
+    await access.require_usage(session, ctx, item["id"], "write", item["version"])
+    estimate = {"process": "weldment_fab", "quantity": inputs["quantity"], "material": inputs["material"],
+                "unit_cost_usd": float(total), "route_complete": True, "missing_operations": [],
+                "basis": "buyer_declared_usd_per_assembly", "breakdown": worksheet.model_dump(),
+                "confidence": {"method": "declared_worksheet", "validated": False}}
+    return {"estimates": [estimate], "fabrication": {"members": geometry["body_count"], "joints": joints,
+             "shop_process": scope["shop_process"], "inspection": scope["inspection"],
+             "breakdown_sha256": scope["breakdown_sha256"]}}

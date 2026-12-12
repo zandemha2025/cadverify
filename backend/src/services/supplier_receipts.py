@@ -49,12 +49,7 @@ class Job(StrictBody):
         return self
 
 
-class Fabrication(StrictBody):
-    assembly_sha256: Digest
-    lot: Count
-    shop_process: Label
-    inspection: Label
-    breakdown_sha256: Digest
+class Breakdown(StrictBody):
     material: Money
     cutting: Money
     fit_up: Money
@@ -63,6 +58,20 @@ class Fabrication(StrictBody):
     finishing: Money
     inspection_cost: Money
     overhead: Money
+
+    def total(self):
+        costs = [Decimal(getattr(self, field)) for field in Breakdown.model_fields]
+        if any(costs[i] <= 0 for i in (0, 1, 2, 3, 4, 6)):
+            raise ValueError("Provide all material, cutting, fit-up, joining, consumables and inspection costs.")
+        return sum(costs, Decimal(0))
+
+
+class Fabrication(Breakdown):
+    assembly_sha256: Digest
+    lot: Count
+    shop_process: Label
+    inspection: Label
+    breakdown_sha256: Digest
 
 
 class Receipt(StrictBody):
@@ -144,9 +153,7 @@ class Receipt(StrictBody):
             if (fab.lot != self.quantity or fab.assembly_sha256 != self.cad_sha256
                     or fab.inspection != self.inspection or self.unit != "each"):
                 raise ValueError("The assembly, lot, inspection and unit basis must match.")
-            costs = [Decimal(getattr(fab, field)) for field in (
-                "material", "cutting", "fit_up", "joining", "consumables", "finishing", "inspection_cost", "overhead")]
-            if sum(costs) != Decimal(self.amount) or any(costs[i] <= 0 for i in (0, 2, 3, 6)):
+            if fab.total() != Decimal(self.amount):
                 raise ValueError("Reconcile fabrication costs, including fit-up, joining and inspection.")
         return self
 
