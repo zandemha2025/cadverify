@@ -718,7 +718,8 @@ def estimate_decision(result, mesh, features, options: EstimateOptions) -> Decis
         "reasoning": rec.reasoning,
         "alternatives": rec.alternatives,
         "drivers": {
-            **({"sheet_gauge_mm": drivers.sheet_gauge_mm,
+            # Round projected cap spacing only here, below the minimum 1e-10 mm measurement tolerance.
+            **({"sheet_gauge_mm": round(drivers.sheet_gauge_mm, 10),
                 "planar_aspect": drivers.planar_aspect,
                 "outline_perimeter_mm": drivers.outline_perimeter_mm,
                 "bend_count": drivers.bend_count}
