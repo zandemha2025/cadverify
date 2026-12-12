@@ -14,6 +14,7 @@ from src.services import supplier_impact as lineage
 from src.services import supplier_evidence as evidence
 from src.services import supplier_receipts as receipts
 from src.services import supplier_reports as reports
+from src.services import supplier_bids as bids
 
 DB = Annotated[AsyncSession, Depends(get_db_session)]
 HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
@@ -78,8 +79,24 @@ async def invitations(db: DB,
     return await inbox.invitations(db, ctx=ctx)
 
 
+@router.post("/invitations/preview")
+async def preview_invitation(db: DB, body: inbox.Invitation,
+    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member)),
+):
+    buyer(ctx)
+    return await inbox.preview(db, ctx, body)
+
+
+@router.get("/comparison/{usage_id}")
+async def compare_bids(db: DB, usage_id: str,
+    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member)),
+):
+    buyer(ctx)
+    return await bids.comparison(db, ctx, usage_id)
+
+
 @router.post("/invitations")
-async def issue(db: DB, body: inbox.Invitation,
+async def issue(db: DB, body: inbox.Issue,
     ctx: OrgAuthContext = Depends(require_org_role(OrgRole.member)),
 ):
     buyer(ctx)

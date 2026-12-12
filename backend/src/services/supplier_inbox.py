@@ -6,7 +6,7 @@ import hmac
 import io
 import json
 import zipfile
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from html import escape
 from typing import Annotated, Literal
@@ -65,6 +65,34 @@ class Invitation(StrictBody):
         return self
 
 
+class Issue(Invitation):
+    # Bind a previous preview without changing stored manifests or their hashes.
+    preview_digest: Digest | None = Field(default=None, exclude=True)
+
+
+class Charges(StrictBody):
+    """Extra charges for the whole lot. Unknown inspection on older receipts stays unknown."""
+    setup: Money
+    tooling: Money
+    freight: Money
+    tax: Money
+    minimum: Money
+    inspection: Money | None = None
+
+
+class BidScope(StrictBody):
+    process: Label
+    quantity: StrictInt = Field(ge=1, le=2_147_483_647)
+    revision: Label
+    valid_until: Annotated[str, StringConstraints(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    charges: Charges | None = None
+
+    @model_validator(mode="after")
+    def calendar(self):
+        date.fromisoformat(self.valid_until)
+        return self
+
+
 class Offer(StrictBody):
     line: StrictInt = Field(ge=1, le=1)
     amount: Money
@@ -74,6 +102,7 @@ class Offer(StrictBody):
     terms: Label | None = None
     idempotency_key: Label
     previous_id: Label | None = None
+    scope: BidScope | None = None
 
     @model_validator(mode="after")
     def positive(self):
@@ -281,7 +310,7 @@ async def authorize(session, uid, invitation_id, permission):
     return row, buyer
 
 
-async def issue(session, ctx, data: Invitation):
+async def _prepare(session, ctx, data: Invitation):
     if ctx.user_id == data.recipient_id or not now() < data.expires_at <= now() + timedelta(days=90):
         raise HTTPException(422, "Choose another recipient and a future expiry within 90 days.")
     await access.lock_key(session, "invitation", ctx.org_id, str(data.recipient_id), data.facility_id, data.usage_id)
@@ -308,7 +337,22 @@ async def issue(session, ctx, data: Invitation):
             raise HTTPException(409, "The retained file differs from the approved revision.")
     manifest = {**data.model_dump(mode="json"), **scope, "contact_id": contact.id,
                 "watermark": f"{contact.contact_label} · {contact.facility_id} · {contact.verified_name}"}
+    return manifest, prior
+
+
+async def preview(session, ctx, data: Invitation):
+    manifest, _ = await _prepare(session, ctx, data)
+    public = {key: manifest[key] for key in (
+        "title", "revision", "facility_id", "permissions", "watermark", "previous_id")}
+    return {"invitation": {**public, "expires_at": data.expires_at}, "parts": [manifest["part"]],
+            "manifest_sha256": digest(manifest)}
+
+
+async def issue(session, ctx, data: Invitation):
+    manifest, prior = await _prepare(session, ctx, data)
     fingerprint = digest(manifest)
+    if isinstance(data, Issue) and data.preview_digest and data.preview_digest != fingerprint:
+        raise HTTPException(409, "The recipient or contents changed. Preview the request again.")
     existing = await session.scalar(select(SupplierInvitation).where(
         SupplierInvitation.org_id == ctx.org_id, SupplierInvitation.manifest_sha256 == fingerprint))
     if existing:
@@ -322,11 +366,11 @@ async def issue(session, ctx, data: Invitation):
         prior.revoked_at = prior.revoked_at or now()
     else:
         active = await session.scalar(select(SupplierInvitation.id).where(
-            SupplierInvitation.org_id == ctx.org_id, SupplierInvitation.contact_id == contact.id,
+            SupplierInvitation.org_id == ctx.org_id, SupplierInvitation.contact_id == manifest["contact_id"],
             SupplierInvitation.usage_id == data.usage_id, SupplierInvitation.revoked_at.is_(None)))
         if active:
             raise HTTPException(409, "Select the previous invitation for an approved replacement.")
-    row = SupplierInvitation(org_id=ctx.org_id, actor_id=ctx.user_id, contact_id=contact.id,
+    row = SupplierInvitation(org_id=ctx.org_id, actor_id=ctx.user_id, contact_id=manifest["contact_id"],
                              usage_id=data.usage_id, manifest=manifest, manifest_sha256=fingerprint,
                              expires_at=data.expires_at)
     session.add(row)
@@ -425,6 +469,8 @@ async def current_invitation(session, offer: SupplierReply) -> SupplierInvitatio
 
 async def respond(session, uid, row, data: Offer | Action, *, buyer=False):
     body = data.model_dump(exclude={"idempotency_key"})
+    if isinstance(data, Offer) and data.scope is None:
+        body.pop("scope", None)
     previous = await session.scalar(select(SupplierReply).where(
         SupplierReply.invitation_id == row.id, SupplierReply.actor_id == uid,
         SupplierReply.retry_key == data.idempotency_key))

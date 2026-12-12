@@ -38,7 +38,7 @@ def _metrics(receipt, route):
     if receipt.lead_days is not None:
         same_basis = receipt.lead_basis == route.get("lead_basis")
         yield "quoted_days", route.get("lead_days") if same_basis else None, receipt.lead_days, {}
-    if receipt.charges:
+    if receipt.all_in() is not None:
         yield "delivered_unit_usd", route.get("delivered_unit_usd"), receipt.all_in(), {}
     yield receipt.kind, route.get("unit_cost_usd"), receipt.price(), route.get("confidence") or {}
 

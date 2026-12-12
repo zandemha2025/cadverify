@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import Field, StrictInt, field_validator, model_validator
 
-from src.services.supplier_inbox import Currency, Digest, Label, Money, StrictBody
+from src.services.supplier_inbox import Charges, Currency, Digest, Label, Money, StrictBody
 
 Count = Annotated[StrictInt, Field(ge=1, le=2_147_483_647)]
 Purpose = Literal["comparison", "planning", "training"]
@@ -21,14 +21,6 @@ class Exchange(StrictBody):
     usd_rate: Money
     source: Label
     as_of: date
-
-
-class Charges(StrictBody):
-    setup: Money
-    tooling: Money
-    freight: Money
-    tax: Money
-    minimum: Money
 
 
 class Job(StrictBody):
@@ -165,7 +157,7 @@ class Receipt(StrictBody):
         return Decimal(self.fx.usd_rate) if self.fx else Decimal(1)
 
     def all_in(self):
-        if not self.charges:
+        if not self.charges or self.charges.inspection is None:
             return None
         billed = self.quantity_accepted or self.quantity
         return self.price() + sum(map(Decimal, self.charges.model_dump().values())) * self.rate() / billed

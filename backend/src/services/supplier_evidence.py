@@ -12,6 +12,7 @@ from src.auth.rbac import OrgAuthContext
 from src.costing.route_scope import complete
 from src.db.supplier_evidence import CostEvidence, EvidenceImport, EvidenceReview, SupplierReply
 from src.services import usage_access as access
+from src.services.supplier_bids import check_receipt
 from src.services.supplier_inbox import current_invitation, digest
 from src.services.supplier_receipts import Breakdown, Receipt, Review
 from src.services.usage_access import now
@@ -63,6 +64,7 @@ async def _scope(session, ctx, r: Receipt, *, lock=False):
                 or offer.body["lead_days"] != r.lead_days or r.quoted_at != offer.created_at.date()
                 or offer.body.get("terms") != r.terms or offer.body.get("lead_basis") != r.lead_basis):
             raise ValueError("The amount, terms or latest offer no longer matches.")
+        check_receipt(invitation.manifest, offer.body, r)
     if r.corrects:
         original = await session.scalar(select(CostEvidence).filter_by(
             org_id=ctx.org_id, usage_id=r.usage_id, id=r.corrects))
