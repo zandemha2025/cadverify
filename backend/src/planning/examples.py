@@ -345,6 +345,7 @@ def _tooling(name):
     }
     if name == "tooling-actuals":
         case["order"] = "00042"
+        case["invoice_route"] = "refurbish"
         invoice = {
             "id": "00019",
             "order": "00042",

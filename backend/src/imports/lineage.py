@@ -1,9 +1,11 @@
 """Row commitments and the minimal dependency set carried by a planning reference."""
 
-from collections import defaultdict
-from decimal import Decimal
+from collections import Counter, defaultdict
+from decimal import Decimal, localcontext
 
 from src.planning.common import digest
+
+from .contracts import timestamp
 
 
 def staged_digest(records):
@@ -69,6 +71,71 @@ def _order_balances(orders, keys):
     ]
 
 
+def _controls(index, keys, orders):
+    """Compare invoiced units only, without disclosing confidential prices or order identifiers."""
+    direct = [index[k]["normalized"] for k in sorted(keys)]
+    bills = defaultdict(list)
+    for row in direct:
+        if row["kind"] == "invoice":
+            bills[row["parent_key"]].append(row)
+    controls = []
+    for key in sorted(keys.intersection(orders)):
+        summary = orders[key]
+        source = index[key]["normalized"]
+        billed = bills[key]
+        comparison = "No invoice"
+        if billed:
+            with localcontext() as context:
+                context.prec = 48
+                price = Decimal(source["unit_price"])
+                net = Decimal(summary["invoiced_amount"])
+                expected = Decimal(summary["invoiced_units"]) * price
+                # Two errors in opposite directions can leave the balance unchanged.
+                if not expected:
+                    comparison = "No billed units"
+                elif net != expected or any(Decimal(r["unit_price"]) != price for r in billed):
+                    comparison = "Invoice price differs"
+                elif Decimal(summary["pending_receipt_units"]):
+                    comparison = "Awaiting receipt"
+                else:
+                    comparison = "Matches ordered rate"
+        controls.append(
+            {
+                "comparison": comparison,
+                "currency": summary["currency"],
+                "unit": summary["unit"],
+                "ordered": source["quantity"],
+                "pack_size": source.get("pack_size", "1"),
+                "received": summary["received"],
+                "cancelled": summary["cancelled"],
+                "invoiced": summary.get("invoiced_units"),
+                "invoice_rows": len(billed),
+                "tax_separate": "tax_amount" in summary,
+                "line_sha256": digest(
+                    [index[key]["digest"], [index[r["source_key"]]["digest"] for r in billed]]
+                ),
+            }
+        )
+    inventory = [r for r in direct if r["kind"] == "stock"]
+    usable = None
+    if inventory and all(
+        r["unit"] == "EA"
+        and Decimal(r.get("pack_size", "1")) == 1
+        and r.get("stock_status") in ("usable", "reserved", "quarantined")
+        for r in inventory
+    ):
+        usable = str(sum(Decimal(r["quantity"]) for r in inventory if r["stock_status"] == "usable"))
+    return {
+        "kinds": dict(Counter(r["kind"] for r in direct)),
+        "usable_pieces": usable,
+        "last_event": max(timestamp(r["event_time"]) for r in direct).isoformat(),
+        "drawings": sorted({r.get("drawing", "") for r in direct}),
+        "checks": dict(Counter(c["comparison"] for c in controls)),
+        "orders": controls[:100],
+        "additional_lines": max(0, len(controls) - 100),
+    }
+
+
 def lineage(body, records, summary):
     """Resolve identifiers within one complete file. References contain no source values."""
     indexed = {
@@ -119,6 +186,7 @@ def lineage(body, records, summary):
         result[usage] = {
             "linked_rows": len(keys),
             "dependency_rows": len(selected) - len(keys),
+            "controls": _controls(indexed, keys, orders),
             "snapshot_hash": digest([body.source, mapping, [r["digest"] for r in rows]]),
             "valid_from": max((f["valid_from"] for f in fields if f.get("valid_from")), default=None),
             "valid_until": min((f["valid_until"] for f in fields if f.get("valid_until")), default=None),

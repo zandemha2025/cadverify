@@ -2,6 +2,7 @@
 
 from .common import blocker, metric
 from .finance import stock_exposure
+from .pilot import score, source_check
 from .portfolio import portfolio
 from .spares import spares
 from .tooling import tooling
@@ -214,7 +215,7 @@ def _reference_matches(sector, case, ref):
     }
 
 
-def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
+def evaluate(sector: str, inputs: dict, basis: dict | None = None, *, frozen=None) -> dict:
     case = inputs[sector]
     basis = basis or {}
     reference = basis.get("usage")
@@ -290,6 +291,32 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None) -> dict:
         "Sector and portfolio cases are separate comparisons. Their costs and capacity are never added.",
     ]
     result["reference_matches"] = bound if reference else None
+    if inputs.get("returns"):
+        if frozen is None:
+            raise ValueError("Reopen the original estimate before adding a returned file.")
+        trial = score(inputs, frozen, reference)
+        result["returned"] = trial
+        if not trial["reconciled"]:
+            issues.append(
+                blocker(
+                    "returns",
+                    "Returned records need reconciliation.",
+                    "Finance",
+                    "Review excluded invoices, accepted pairs and missing amounts.",
+                )
+            )
+    if sector == "spares" and reference and any(s.get("controls") for s in basis.get("sources", [])):
+        sync = source_check(case, result, basis)
+        result["source_check"] = sync
+        if sync["issues"] or sync["missing"]:
+            issues.append(
+                blocker(
+                    "reconciliation",
+                    "The synchronized files need review.",
+                    "Buyer",
+                    "Check the linked sources, quantities and invoice exceptions.",
+                )
+            )
     if reference:
         if not bound:
             issues.append(

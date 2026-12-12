@@ -782,6 +782,8 @@ class Tooling(Input):
     bid: Bid | None = None
     order: Name | None = None
     invoices: list[Invoice] = Field(default_factory=list, max_length=1000)
+    estimate_route: Name | None = None
+    invoice_route: Name | None = None
     calendar: ProductionCalendar | None = None
     pieces: dict[Name, PairCount] = Field(default_factory=dict)
 
@@ -789,6 +791,14 @@ class Tooling(Input):
     def distinct_options(self):
         if len({option.action for option in self.options}) != len(self.options):
             raise ValueError("Repeated tooling option.")
+        if self.invoice_route and self.invoice_route not in {option.action for option in self.options}:
+            raise ValueError("The illustrative invoice route is missing.")
+        if self.estimate_route is not None and (
+            not self.order
+            or self.estimate_route not in {option.action for option in self.options}
+            or self.invoices
+        ):
+            raise ValueError("Choose an order line and one route before adding any returned records.")
         return self
 
 
@@ -797,9 +807,19 @@ class SparePlan(Input):
     portfolio: Portfolio
 
 
+class ReturnedFile(Input):
+    scenario_id: Name
+    version: Positive
+    input_sha256: Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")]
+    result_sha256: Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")]
+    file_sha256: Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")]
+    csv: Annotated[str, StringConstraints(min_length=1, max_length=500_000)]
+
+
 class ToolPlan(Input):
     tooling: Tooling
     portfolio: Portfolio
+    returns: ReturnedFile | None = None
 
 
 class Preview(Input):

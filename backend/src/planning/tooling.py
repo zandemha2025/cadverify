@@ -563,7 +563,10 @@ def tooling(case: dict) -> dict:
             }
         )
     if extended:
-        details.update(_actuals(case, tool["revision"], site["site"], pairs, options[0]["total_cents"]))
+        # Preserve the original convention for saved exercises that predate named routes.
+        reference = case.get("invoice_route") or options[0]["action"]
+        amount = next((row["total_cents"] for row in options if row["action"] == reference), None)
+        details.update(_actuals(case, tool["revision"], site["site"], pairs, amount))
     ceilings = {option["fee_ceiling_cents"] for option in options}
     return {
         **details,

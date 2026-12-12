@@ -105,13 +105,13 @@ def _check_preview(expected, sector, inputs, basis):
         )
 
 
-async def _calculate(sector, inputs, basis):
+async def _calculate(sector, inputs, basis, frozen=None):
     if sector not in inputs:
         raise HTTPException(422, "Inputs do not match the sector")
     if len(json.dumps(inputs, ensure_ascii=False).encode()) > 2_000_000:
         raise HTTPException(413, "Reduce the scenario to two megabytes")
     try:
-        report = await run_in_threadpool(evaluate, sector, inputs, basis)
+        report = await run_in_threadpool(evaluate, sector, inputs, basis, frozen=frozen)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return {
@@ -134,7 +134,9 @@ async def sample(sector):
 async def preview(session: AsyncSession, ctx: OrgAuthContext, body: Preview):
     await _member(session, ctx)
     basis = await _basis(session, ctx, body.usage_id, body.usage_version)
-    return await _calculate(body.sector, body.inputs.model_dump(exclude_unset=True), basis)
+    inputs = body.inputs.model_dump(exclude_unset=True)
+    frozen = await _forecast(session, ctx, inputs, basis)
+    return await _calculate(body.sector, inputs, basis, frozen)
 
 
 async def _head(session, ctx, sid, *, write=False):
@@ -156,6 +158,37 @@ async def _snapshot(session, head, version):
             "Saved calculation failed its integrity check. Restore the recorded version before continuing.",
         )
     return snapshot
+
+
+async def _forecast(session, ctx, inputs, basis, head=None):
+    """Bind returns to the saved assumptions and actual result, never a client-supplied prediction."""
+    file = inputs.get("returns")
+    if not file:
+        return None
+    if head is None:
+        head = await _head(session, ctx, file["scenario_id"])
+    if head.id != file["scenario_id"] or head.usage_id != basis.get("usage", {}).get("id"):
+        raise _missing()
+    anchor = await _snapshot(session, head, file["version"])
+    recorded = anchor.inputs.get("tooling", {})
+    forecast = anchor.report["sector"]
+    if (
+        not recorded.get("estimate_route")
+        or not forecast.get("pairs")
+        or forecast.get("process_review")
+        or not any(r["action"] == recorded["estimate_route"] for r in forecast.get("options", []))
+        or anchor.inputs.get("returns")
+        or anchor.input_sha256 != file["input_sha256"]
+        or anchor.result_sha256 != file["result_sha256"]
+        or anchor.basis != basis
+        or forecast.get("reference_matches") is False
+        or any(not s["current"] or s["held"] for s in basis.get("sources", []))
+        or {k: v for k, v in inputs.items() if k != "returns"} != anchor.inputs
+    ):
+        raise HTTPException(
+            409, "The frozen estimate, usage or sources differ. Prepare a fresh estimate first."
+        )
+    return forecast
 
 
 def _intact(head, revision):
@@ -185,6 +218,8 @@ def _item(head, revision, basis, *, intact=True):
         or bool(held_sources)
         or not basis.get("usage", {}).get("active", True)
     )
+    previous = {s["source"]: s["snapshot_hash"] for s in revision.basis.get("sources", [])} if intact else {}
+    latest = {s["source"]: s["snapshot_hash"] for s in basis.get("sources", [])} if intact else {}
     return {
         "id": head.id,
         "title": revision.title,
@@ -197,6 +232,11 @@ def _item(head, revision, basis, *, intact=True):
         "integrity": intact,
         "reprice": reprice,
         "held_sources": held_sources,
+        "source_changes": [
+            {"source": key, "previous": previous.get(key), "latest": latest.get(key)}
+            for key in sorted(previous.keys() | latest.keys())
+            if previous.get(key) != latest.get(key)
+        ],
         "stale": stale,
         "input_sha256": revision.input_sha256,
         "result_sha256": revision.result_sha256,
@@ -477,7 +517,8 @@ async def _save(session, ctx, head, inputs, basis, title, previous=None):
     _check_exception(inputs, head.version, previous, basis)
     if previous:
         await _check_baseline(session, head, inputs)
-    data = await _calculate(head.sector, inputs, basis)
+    frozen = await _forecast(session, ctx, inputs, basis, head)
+    data = await _calculate(head.sector, inputs, basis, frozen)
     revision = ScenarioRevision(
         org_id=ctx.org_id,
         scenario_id=head.id,
@@ -499,6 +540,8 @@ async def _save(session, ctx, head, inputs, basis, title, previous=None):
 async def create(session, ctx, body: Create):
     await _member(session, ctx, write=True)
     inputs = body.inputs.model_dump(exclude_unset=True)
+    if inputs.get("returns"):
+        raise HTTPException(409, "Add returns as a new version of the original estimate.")
     basis = await _basis(session, ctx, body.usage_id, body.usage_version, action="write", lock=True)
     _check_preview(body.preview_sha256, body.sector, inputs, basis)
     key = digest(
@@ -562,7 +605,8 @@ async def replay(session, ctx, sid, version):
     head = await _head(session, ctx, sid)
     current = await _basis(session, ctx, head.usage_id)
     rev = await _snapshot(session, head, version)
-    data = await _calculate(head.sector, rev.inputs, rev.basis)
+    frozen = await _forecast(session, ctx, rev.inputs, rev.basis, head)
+    data = await _calculate(head.sector, rev.inputs, rev.basis, frozen)
     matches = (
         data["input_sha256"] == rev.input_sha256
         and data["result_sha256"] == rev.result_sha256
