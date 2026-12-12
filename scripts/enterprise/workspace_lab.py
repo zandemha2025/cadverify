@@ -23,33 +23,12 @@ from pathlib import Path
 
 import httpx
 import redis
+from PIL import Image
 from ulid import ULID
 
 ROOT = Path(__file__).resolve().parents[2]
-JOURNEYS = (
-    "homepage",
-    "organization",
-    "controls",
-    "session",
-    "decision",
-    "transition",
-    "scoped",
-    "engineering",
-    "access",
-    "imports",
-    "imports-linked",
-    "quality",
-    "planning",
-    "planning-portfolio",
-    "planning-transfer",
-    "planning-timing",
-    "supplier",
-    "evidence",
-    "commercial",
-    "job",
-    "fabrication",
-    "progress",
-)
+CONTRACTS = json.loads(Path(__file__).with_name("browser_contracts.json").read_text(encoding="utf-8"))
+JOURNEYS = tuple(CONTRACTS)
 
 
 def git(*args):
@@ -111,11 +90,35 @@ def stop(proc):
             proc.wait()
 
 
-def passed(path):
+def check_artifact(path: Path):
+    if path.suffix == ".png":
+        with Image.open(path, formats=["PNG"]) as screenshot:
+            if screenshot.width < 200 or screenshot.height < 100:
+                raise ValueError(f"Expected a browser frame at {path.name}.")
+            screenshot.verify()
+        return
+    if path.name == "timings.json":
+        data = json.loads(path.read_text())
+        times = data.get("ms") if isinstance(data, dict) else None
+        if (
+            not isinstance(times, list)
+            or len(times) != 5
+            or any(type(t) is not int or t < 1 for t in times)
+            or sorted(times)[2] != data.get("median")
+            or data.get("limit") != 2000
+            or data["median"] > 2000
+        ):
+            raise ValueError("The five timed trials do not support the reported median.")
+        return
+    raise ValueError(f"Unknown browser evidence format at {path.name}.")
+
+
+def passed(path, journey=None):
     data = json.loads(path.read_text())
     assertions = data.get("checks") if isinstance(data, dict) else None
     if not isinstance(assertions, list) or not assertions or data.get("errors") != []:
         raise ValueError(f"Missing checks or uncaught browser error in {path.name}")
+    labels = set()
     for item in assertions:
         if isinstance(item, dict):
             label, ok = item.get("name"), item.get("pass")
@@ -125,6 +128,19 @@ def passed(path):
             raise ValueError("Malformed browser assertion")
         if not isinstance(label, str) or not label.strip() or ok is not True:
             raise ValueError(f"Failed or unlabeled assertion in {path.name}")
+        labels.add(label)
+    if journey:
+        contract = CONTRACTS[journey]
+        if len(assertions) < contract["minimum"]:
+            raise ValueError(f"{journey} stopped before its minimum number of checks.")
+        missing = set(contract["required"]) - labels
+        if missing:
+            raise ValueError(f"{journey} did not demonstrate: {sorted(missing)}")
+        if filename := contract.get("artifact"):
+            asset = path.parent / filename
+            if not asset.is_file() or asset.is_symlink():
+                raise ValueError(f"{journey} is missing {filename}.")
+            check_artifact(asset)
     return len(assertions)
 
 
@@ -157,7 +173,7 @@ def validate_bundle(folder, manifest, expected):
         doc = result_path(folder, name)
         if not doc.is_file():
             raise ValueError(f"Missing result file for {name}")
-        count = passed(doc)
+        count = passed(doc, name)
         if journeys[name].get("passed") is not True or count != journeys[name].get("checks"):
             raise ValueError(f"The totals for {name} do not match the recorded assertions.")
         total += count
@@ -365,7 +381,7 @@ class Lab:
             env.update(CONTROLS_VAULT_FIXTURE="1", CONTROLS_FIXTURE_ORG=self.org)
         self.process(name, ["node", "scripts/enterprise/" + script], self.root, extra=env)
         self.doctor(lambda: True, "service processes")
-        return passed(result_path(self.out, name))
+        return passed(result_path(self.out, name), name)
 
     def diagnostics(self):
         folder = self.out / "diagnostics"

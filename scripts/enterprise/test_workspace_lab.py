@@ -5,7 +5,14 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from workspace_lab import JOURNEYS, passed, validate_bundle
+from workspace_lab import (
+    CONTRACTS,
+    JOURNEYS,
+    check_artifact,
+    passed,
+    signatures,
+    validate_bundle,
+)
 
 
 class Proof(unittest.TestCase):
@@ -44,39 +51,83 @@ class Proof(unittest.TestCase):
                 passed(self.path)
 
     def test_complete_bundle_only(self):
-        from hashlib import sha256
+        self.path = self.root / "session/results.json"
+        self.path.parent.mkdir()
+        count = CONTRACTS["session"]["minimum"]
+        labels = CONTRACTS["session"]["required"]
+        checks = [[name, True] for name in labels]
+        checks.extend([[f"step {i}", True] for i in range(count - len(checks))])
+        self.write({"checks": checks, "errors": []})
 
         manifest = {
             "source": "a" * 40,
             "tree": "b" * 40,
-            "requested": ["access"],
-            "checks": 2,
+            "requested": ["session"],
+            "checks": count,
             "passed": True,
-            "journeys": {"access": {"checks": 2, "passed": True}},
-            "artifacts": {"access/results.json": sha256(self.path.read_bytes()).hexdigest()},
+            "journeys": {"session": {"checks": count, "passed": True}},
+            "artifacts": signatures(self.root),
         }
-        validate_bundle(self.root, manifest, ["access"])
+        validate_bundle(self.root, manifest, ["session"])
         for edits in (
             {"artifacts": {}},
             {"checks": 1},
             {"source": "?"},
             {"journeys": {}},
-            {"requested": ["access", "imports"]},
+            {"requested": ["session", "imports"]},
             {"passed": False},
         ):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
-                validate_bundle(self.root, {**manifest, **edits}, ["access"])
+                validate_bundle(self.root, {**manifest, **edits}, ["session"])
         with self.assertRaises(ValueError):
             validate_bundle(self.root, manifest, JOURNEYS)
         self.write({**self.valid, "checks": [["edited", True], ["extra", True]]})
         with self.assertRaises(ValueError):
-            validate_bundle(self.root, manifest, ["access"])
+            validate_bundle(self.root, manifest, ["session"])
         self.path.unlink()
         with self.assertRaises(ValueError):
-            validate_bundle(self.root, manifest, ["access"])
+            validate_bundle(self.root, manifest, ["session"])
+
+    def test_self_consistent_replacements_do_not_establish_a_real_journey(self):
+        for label, count in (("opened a page", 1), ("no page errors", 250)):
+            with self.subTest(label=label):
+                self.write({"checks": [[label, True]] * count, "errors": []})
+                manifest = {
+                    "source": "a" * 40,
+                    "tree": "b" * 40,
+                    "requested": ["access"],
+                    "checks": count,
+                    "passed": True,
+                    "journeys": {"access": {"checks": count, "passed": True}},
+                    "artifacts": signatures(self.root),
+                }
+                with self.assertRaises(ValueError):
+                    validate_bundle(self.root, manifest, ["access"])
+
+    def test_expected_outcomes_still_need_the_visual_evidence(self):
+        rule = CONTRACTS["access"]
+        checks = [[name, True] for name in rule["required"]]
+        checks.extend([[f"step {i}", True] for i in range(rule["minimum"] - len(checks))])
+        self.write({"checks": checks, "errors": []})
+        with self.assertRaisesRegex(ValueError, "missing"):
+            passed(self.path, "access")
+        (self.path.parent / rule["artifact"]).write_bytes(b"no screenshot")
+        with self.assertRaises(OSError):
+            passed(self.path, "access")
+
+    def test_timing_evidence_must_support_the_reported_result(self):
+        timing = self.root / "timings.json"
+        good = {"ms": [90, 50, 85, 78, 73], "median": 78, "limit": 2000}
+        timing.write_text(json.dumps(good))
+        check_artifact(timing)
+        for edits in ({"median": 50}, {"limit": 3000}, {"ms": []}, {"ms": [2100] * 5, "median": 2100}):
+            timing.write_text(json.dumps({**good, **edits}))
+            with self.assertRaises(ValueError):
+                check_artifact(timing)
 
     def test_tests_exist(self):
         for name in JOURNEYS:
+            self.assertGreaterEqual(len(CONTRACTS[name]["required"]), 2)
             suffix = "" if name == "planning-timing" else "-browser"
             self.assertTrue(Path(__file__).with_name(name + suffix + ".mjs").is_file())
 
