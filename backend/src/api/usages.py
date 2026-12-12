@@ -4,16 +4,18 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.api.admission import admit_analysis
+from src.auth.kill_switch import require_kill_switch_open
 from src.auth.rate_limit import limiter
 from src.auth.rbac import OrgAuthContext, OrgRole, require_org_role, require_org_writer
 from src.db.engine import get_db_session
 from src.services import usage_reviews as reviews
 from src.services import usage_service as service
-from src.services.usage_access import read_usage_artifact
+from src.services.usage_access import read_usage_artifact, require_usage
 
 
 def _private(response: Response) -> None:
@@ -53,6 +55,7 @@ class Fabrication(_Body):
     shop_process: Name
     inspection: Name
     breakdown_sha256: Digest
+    breakdown: dict | None = None
 
 
 class Requirements(_Body):
@@ -255,3 +258,27 @@ async def download_source(
     data, suffix = await read_usage_artifact(session, ctx, usage_id, expected_version)
     return Response(content=data, media_type="application/octet-stream",
                     headers={"Cache-Control": "private, no-store", "Content-Disposition": f'attachment; filename="source{suffix}"'})
+
+
+@router.get("/{usage_id}/preview.glb", dependencies=[Depends(require_kill_switch_open)])
+@limiter.limit("120/hour;1000/day")
+async def preview_usage(
+    request: Request, usage_id: str, expected_version: int = Query(ge=1),
+    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.viewer)),
+    session: AsyncSession = Depends(get_db_session),
+    _admission: None = Depends(admit_analysis),
+):
+    from src.api.part_preview import build_geometry
+    from src.services.tenant_controls import authorized_event
+
+    data, suffix = await read_usage_artifact(session, ctx, usage_id, expected_version)
+    before = await require_usage(session, ctx, usage_id, expected_version=expected_version)
+    # Release the read lock and the connection while the parser runs. A withdrawal in
+    # the meantime must take effect before we send even a derived mesh.
+    await session.commit()
+    glb, headers = await build_geometry(data, suffix, before["design"]["units"], before["org_id"], before["mesh_hash"])
+    after = await require_usage(session, ctx, usage_id, expected_version=expected_version, lock=True)
+    if not after["active"] or before["mesh_hash"] != after["mesh_hash"] or before["design"] != after["design"]:
+        raise HTTPException(409, "The active design has changed. Reload the record.")
+    await authorized_event(session, after["org_id"], ctx.user_id, "usage.preview", usage_id, revision=expected_version)
+    return Response(content=glb, media_type="model/gltf-binary", headers={**headers, "Cache-Control": "private, no-store"})
