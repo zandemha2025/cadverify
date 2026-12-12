@@ -102,9 +102,11 @@ await checkWorkspace(async (workspace) => {
     await fresh;
     const item = palette.getByRole("option").filter({ hasText: "Historical.step" });
     const words = await item.innerText();
-    rec("Search reports " + status + " for the same decision", words.toLowerCase().includes(" · "+status) &&
-        (status==="approved" || !/approved/i.test(words)));
-    await view(p, "search-"+status.replaceAll(" ","-"));
+    rec(
+      "Search reports " + status + " for the same decision",
+      words.toLowerCase().includes(" · " + status) && (status === "approved" || !/approved/i.test(words)),
+    );
+    await view(p, "search-" + status.replaceAll(" ", "-"));
     await p.keyboard.press("Escape");
     await palette.waitFor({ state: "hidden" });
   };
@@ -248,10 +250,10 @@ await checkWorkspace(async (workspace) => {
   await p.getByText("Recheck the part before using its price", { exact: true }).waitFor();
   const history = p.getByRole("complementary", { name: "Decision history" });
   await history.getByText("none approved", { exact: true }).waitFor();
-  const record=history.getByRole("button",{name:/Quarantined/i}).first();
-  rec("Newest held record opens for review",await record.getAttribute("aria-expanded")==="true");
+  const record = history.getByRole("button", { name: /Quarantined/i }).first();
+  rec("Newest held record opens for review", (await record.getAttribute("aria-expanded")) === "true");
   await record.click();
-  rec("Operator can fold the earlier information",await record.getAttribute("aria-expanded")==="false");
+  rec("Operator can fold the earlier information", (await record.getAttribute("aria-expanded")) === "false");
   await record.click();
   await history.getByRole("link", { name: "View earlier record" }).waitFor();
   const contents = await history.innerText();
@@ -264,5 +266,53 @@ await checkWorkspace(async (workspace) => {
     !(await p.getByRole("link", { name: "Compare", exact: true }).count()),
   );
   await view(p, "part-history", true);
-  await noClip(p, 1280);
+  const geometryText = await p.locator("main").innerText();
+  const unavailable = !/\b(NaN|undefined|Infinity)\b|\b0 mesh triangles/.test(geometryText);
+  const sizes = [
+    [320, "rtl"],
+    [390, "ltr"],
+    [768, "ltr"],
+    [900, "rtl"],
+    [901, "ltr"],
+    [1024, "rtl"],
+    [1280, "ltr"],
+  ];
+  const observations = [];
+  for (const [width, dir] of sizes) {
+    await noClip(p, width, dir);
+    await p.evaluate(() => document.fonts.ready);
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    const facts = await p.locator("main").evaluate((root) => {
+      const area = (q) => root.querySelector(q).getBoundingClientRect();
+      const head = area(".pagehead"),
+        pane = area(".content"),
+        list = area(".sheet");
+      return {
+        overlapX: Math.min(pane.right, list.right) - Math.max(pane.left, list.left),
+        overlapY: Math.min(pane.bottom, list.bottom) - Math.max(pane.top, list.top),
+        headGap: pane.top - head.bottom,
+        clipped: [
+          ...root.querySelectorAll(".kv b,.sheet .mr, .content .btn, .pagehead h1, .ph, .content .panel"),
+        ].filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth + 1).length,
+      };
+    });
+    observations.push({ width, ...facts });
+    if ([320, 901, 1280].includes(width)) await view(p, "history-" + width, true);
+  }
+  if (
+    !unavailable ||
+    observations.some((x) => Math.min(x.overlapX, x.overlapY) > 0.5 || x.headGap < -0.5 || x.clipped)
+  )
+    console.log("History geometry and layout", JSON.stringify({ unavailable, observations }));
+  for (const facts of observations) {
+    rec(
+      facts.width + "px history keeps decisions clear of the part details",
+      Math.min(facts.overlapX, facts.overlapY) <= 0.5,
+    );
+    rec(
+      facts.width + "px history clears the heading and keeps numbers in their columns",
+      facts.headGap >= -0.5 && !facts.clipped,
+    );
+  }
+  rec("An older record never invents measurements or prints NaN", unavailable);
 });

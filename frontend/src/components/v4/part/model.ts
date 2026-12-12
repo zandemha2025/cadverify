@@ -37,6 +37,24 @@ export function dimsText(bbox: readonly number[] | null | undefined): string | n
   return `${bbox.map((n) => trimNum(n, 1)).join(" × ")} mm`;
 }
 
+/** Current scans use mm³. Older cost-only records may have cm³ or no geometry. */
+export function savedMeasures(
+  scan?: { volume_mm3?: number; faces?: number; is_watertight?: boolean } | null,
+  saved?: { volume_cm3?: number; face_count?: number; watertight?: boolean } | null,
+) {
+  const cc = scan?.volume_mm3 != null ? scan.volume_mm3 / 1000 : saved?.volume_cm3;
+  const count = scan?.faces ?? saved?.face_count;
+  let volume = "Unavailable";
+  if ((scan?.is_watertight ?? saved?.watertight) === false) volume = "Open mesh";
+  else if (cc != null && Number.isFinite(cc) && cc > 0) {
+    volume = cc < 0.01 ? "<0.01 cm³" : cc.toLocaleString("en-US", { maximumFractionDigits: 2 }) + " cm³";
+  }
+  const faces = count != null && Number.isSafeInteger(count) && count > 0
+    ? `${count.toLocaleString("en-US")} ${count === 1 ? "triangle" : "triangles"}`
+    : "Unavailable";
+  return { volume, faces };
+}
+
 export function days(lo: number | null | undefined, hi: number | null | undefined): string {
   if (lo == null || hi == null || !Number.isFinite(lo) || !Number.isFinite(hi)) return "—";
   return `${Math.round(lo)}–${Math.round(hi)} days`;

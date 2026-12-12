@@ -23,11 +23,11 @@ import { computeMeshHash } from "@/lib/verify/part-context";
 import { CAD_ACCEPT } from "../pending-file";
 import { currentlyApproved, priorStatus } from "../records/standing";
 import { R } from "../routes";
-import { ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
+import { Content, ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
 import { startCheck } from "./store";
 import { loadPartMesh, recheckStored } from "./api";
 import { listMachines, ownedProcessesFrom } from "@/lib/verify/machine-api";
-import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, qtyWord, shortId, trimNum } from "./model";
+import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, qtyWord, savedMeasures, shortId, trimNum } from "./model";
 import type { ViewerController } from "./viewer";
 import "./part.css";
 
@@ -186,6 +186,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
   const g = validation?.geometry;
   const cg = latest?.result.geometry;
   const st = standingOf(latest, row);
+  const measures = savedMeasures(g, cg);
   // The kept file: re-check from it, nothing to pick and no check used (POST /parts/{hash}/recheck).
   const recheckKept = async () => {
     setRecheckErr(null);
@@ -210,7 +211,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
     router.push(R.part(partKey));
   };
   return (
-    <main className="world pv" aria-label="Part history">
+    <main className="world pv part-history" aria-label="Part history">
       <section className="stage" aria-label="Part history">
         <div className="pagehead">
           <Link href={R.parts} style={{ fontSize: 12.5, textDecoration: "none" }}>
@@ -239,14 +240,14 @@ export function HistoryPage({ partKey }: { partKey: string }) {
             </nav>
           ) : null}
         </div>
-        <div className="content" style={{ top: parts.length > 1 ? 164 : 120 }}>
+        <Content top={parts.length > 1 ? 164 : 120}>
           {state === "loading" ? (
             <div className="panel">
               <Loading rows={4} label="Loading this part's history" />
             </div>
           ) : (
             <>
-              <div className="panel" style={{ display: "grid", gridTemplateColumns: "auto minmax(0,1fr)", gap: "4px 16px", padding: "14px 16px" }}>
+              <div className="panel hist-file">
                 <div className="hist-thumb" role="img" aria-label={`${file}${mesh ? (mesh.origin === "stored" ? ", rendered from the kept source file" : ", rendered from this browser's copy") : ", no 3D view here"}`}>
                   {mesh ? <PartViewer url={mesh.url} highlight={null} xray={false} controllerRef={controller} onState={setVs} /> : <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--ink3)", fontSize: 12, textAlign: "center", padding: 8 }}>No 3D view here</span>}
                 </div>
@@ -255,11 +256,11 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                     <span>Size</span>
                     <b className="num">{dimsText(g?.bounding_box_mm ?? cg?.bbox_mm) ?? "—"}</b>
                     <span>Volume</span>
-                    <b className="num">{g ? `${trimNum(g.volume_mm3 / 1000, 2)} cm³` : cg ? `${trimNum(cg.volume_cm3, 2)} cm³` : "—"}</b>
+                    <b className="num">{measures.volume}</b>
                     <span>Closed solid</span>
                     <b>{(g?.is_watertight ?? cg?.watertight) == null ? "—" : g?.is_watertight ?? cg?.watertight ? "✓ watertight" : "✗ not watertight"}</b>
-                    <span>Measured</span>
-                    <b>from the file, {(g?.faces ?? cg?.face_count ?? 0).toLocaleString("en-US")} mesh triangles</b>
+                    <span>Mesh</span>
+                    <b>{measures.faces}</b>
                     <span>File</span>
                     <b>
                       {(latest?.file_type ?? row?.file_type ?? "").toUpperCase()} · {kept ? "kept with the record · " : ""}fingerprint <span className="mono">{partKey.slice(0, 8)}</span>
@@ -348,7 +349,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
               </div>
             </>
           )}
-        </div>
+        </Content>
       </section>
       <HistorySheet partKey={partKey} />
     </main>
