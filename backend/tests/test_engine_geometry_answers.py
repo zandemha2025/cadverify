@@ -157,6 +157,40 @@ def test_a_sliver_facet_leaves_the_wire_answer_alone(part, wire_reaches):
     assert ("WIRE_CANNOT_REACH" in codes) is not wire_reaches
 
 
+@pytest.mark.parametrize("part", ["bushing", "paired_pockets", "tilted_through"])
+def test_portable_wire_rays_keep_the_same_finding_within_the_ray_budget(monkeypatch, part):
+    if part == "bushing":
+        mesh = trimesh.creation.annulus(r_min=9, r_max=10, height=30, sections=64)
+    else:
+        bottom = 5 if part == "paired_pockets" else -1
+        pockets = [_box((10, 10, 12), at=(x, 5, bottom)) for x in (5, 25)]
+        mesh = _with_sliver_facet(_diff(_box((40, 20, 10)), *pockets))
+        if part == "tilted_through":
+            mesh.apply_transform(trimesh.transformations.rotation_matrix(0.67, [1, 2, 3]))
+            mesh.apply_translation([10000, -20000, 30000])
+    ctx = _ctx(mesh)
+    expected = check_wire_reach(ctx, ProcessType.WIRE_EDM)
+    assert [issue.code for issue in expected] == (["WIRE_CANNOT_REACH"] if part == "paired_pockets" else [])
+
+    portable = trimesh.ray.ray_triangle.RayMeshIntersector(ctx.mesh)
+    intersects_any = portable.intersects_any
+    batches = []
+
+    def measured(origins, directions):
+        batches.append(len(origins))
+        return intersects_any(origins, directions)
+
+    monkeypatch.setattr(ctx.mesh, "ray", portable)
+    monkeypatch.setattr(portable, "intersects_any", measured)
+    monkeypatch.setenv("WALL_THICKNESS_RAY_BATCH", "4")
+    monkeypatch.setenv("WALL_THICKNESS_RAY_BUDGET", "1000")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        actual = check_wire_reach(ctx, ProcessType.WIRE_EDM)
+    assert actual == expected
+    assert batches and max(batches) <= min(4, 1000 // len(mesh.faces))
+
+
 # ── W7: sheet metal says can't for plate, bar, block and tube ────────────────
 @pytest.mark.parametrize("part,code", [
     ("cube30", "TOO_THICK_SHEET"),
