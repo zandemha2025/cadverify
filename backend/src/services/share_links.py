@@ -99,12 +99,15 @@ class ShareOptions(BaseModel, extra="forbid"):
 
 async def check_public_scope(session: AsyncSession, row: Analysis | CostDecision, *, creating=False) -> None:
     from src.services.cost_decision_service import is_quarantined
+    from src.services.release_programs import public_programs, rules_for
     from src.services.tenant_controls import external_blocked
     from src.services.usage_access import is_controlled
 
     if isinstance(row, CostDecision) and is_quarantined(row):
         raise HTTPException(409 if creating else 410, "This estimate is no longer available.")
-    if await external_blocked(session, row.org_id) or await is_controlled(session, row.org_id, row.mesh_hash):
+    programs = await rules_for(session, row.org_id)
+    if (await external_blocked(session, row.org_id) or await is_controlled(session, row.org_id, row.mesh_hash)
+            or (programs and not await public_programs(session, row.org_id, {row.mesh_hash}, programs))):
         if creating:
             raise HTTPException(409, "Use a named supplier invitation for controlled parts.")
         raise HTTPException(404, "Shared record not found")

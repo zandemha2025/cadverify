@@ -154,8 +154,11 @@ async def record_cad(session: AsyncSession, short_id: str) -> tuple[str, bytes]:
     """The CAD file of a record's working link, when its sharer included it."""
     from src.services.source_artifact_service import read_source_artifact
 
-    d = (await session.execute(select(CostDecision).where(CostDecision.share_short_id == short_id))
-         ).scalar_one_or_none()
+    async def current():
+        query = select(CostDecision).where(CostDecision.share_short_id == short_id).execution_options(populate_existing=True)
+        return (await session.execute(query)).scalar_one_or_none()
+
+    d = await current()
     d = share_links.public_or_raise(d, "Shared part not found")
     await require_record(session, d)
     if not shows(d)["include_cad"]:
@@ -167,6 +170,10 @@ async def record_cad(session: AsyncSession, short_id: str) -> tuple[str, bytes]:
         data, _suffix = await read_source_artifact(d.org_id, d.mesh_hash, info["suffix"])
     except Exception:  # noqa: BLE001
         raise HTTPException(status_code=404, detail="The CAD file isn't available any more.")
+    refreshed = share_links.public_or_raise(await current(), "Shared part not found")
+    await require_record(session, refreshed)
+    if refreshed.id != d.id or not shows(refreshed)["include_cad"]:
+        raise HTTPException(404, "Shared part not found")
     return info["filename"], data
 
 
@@ -244,8 +251,8 @@ async def revoke_package_link(session: AsyncSession, package_id: str, user_id: i
 
 
 async def _public_package(session: AsyncSession, short_id: str) -> RfqPackage:
-    pkg = (await session.execute(select(RfqPackage).where(RfqPackage.share_short_id == short_id))
-           ).scalar_one_or_none()
+    query = select(RfqPackage).where(RfqPackage.share_short_id == short_id).execution_options(populate_existing=True)
+    pkg = (await session.execute(query)).scalar_one_or_none()
     pkg = share_links.public_or_raise(pkg, "Shared package not found")
     await rfq.require_release(session, pkg, public=True)
     return pkg
@@ -271,7 +278,9 @@ async def package_zip(session: AsyncSession, short_id: str) -> tuple[str, bytes]
     pkg = await _public_package(session, short_id)
     from src.api.rfq_packages import _safe_zip_name
 
-    return _safe_zip_name(pkg.title, short_id), await rfq.build_zip(session, pkg)
+    data = await rfq.build_zip(session, pkg)
+    await _public_package(session, short_id)
+    return _safe_zip_name(pkg.title, short_id), data
 
 
 async def package_cad(session: AsyncSession, short_id: str, line: int) -> tuple[str, bytes]:
@@ -282,4 +291,5 @@ async def package_cad(session: AsyncSession, short_id: str, line: int) -> tuple[
     cad = await rfq.part_cad(session, pkg, outbound.rfq_item(items[line - 1]))
     if cad is None:
         raise HTTPException(status_code=404, detail="This part's CAD file isn't in the package.")
+    await _public_package(session, short_id)
     return cad

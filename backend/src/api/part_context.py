@@ -198,6 +198,7 @@ async def declare_part_context(
             mesh_hash,
             fields,
             created_by=user.user_id,
+            owner_session=user.api_key_id == 0,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

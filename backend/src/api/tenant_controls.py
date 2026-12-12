@@ -76,6 +76,7 @@ class ReviewPolicy(_Input):
 
 class Profile(_Input):
     legal_owner_id: Positive
+    named_only_programs: list[Name] | None = Field(default=None, max_length=100)
     mode: Literal["standard", "restricted"] = "standard"
     region: Name | None = None
     incident_hold: StrictBool = False

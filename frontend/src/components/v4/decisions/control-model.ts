@@ -23,6 +23,7 @@ export type Evidence = {
 };
 export type Profile = {
   legal_owner_id: number;
+  named_only_programs?: string[];
   mode: "standard" | "restricted";
   region: string | null;
   incident_hold: boolean;

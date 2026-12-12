@@ -229,6 +229,8 @@ async def upsert_context(
     mesh_hash: str,
     fields: dict,
     created_by: Optional[int] = None,
+    *,
+    owner_session: bool = False,
 ) -> PartContext:
     """Insert or update THE single ``(org_id, mesh_hash)`` context row.
 
@@ -262,6 +264,11 @@ async def upsert_context(
 
         fields = {**fields, "part_specs": normalize_part_specs(fields.get("part_specs"))}
     row = await get_context(session, org_id, mesh_hash)
+    programs = set()
+    if "program" in fields and fields["program"] != (row.program if row else None):
+        from src.services.release_programs import authorize_reclassification
+
+        programs = await authorize_reclassification(session, org_id, created_by if owner_session else None)
     if row is None:
         row = PartContext(
             org_id=org_id,
@@ -283,6 +290,12 @@ async def upsert_context(
                 continue
             setattr(row, key, fields.get(key))
     await session.flush()
+    if programs:
+        from src.services.release_programs import retire_links
+        from src.services.tenant_controls import authorized_event
+
+        await retire_links(session, org_id, programs)
+        await authorized_event(session, org_id, created_by, "controls.program_reclassified", mesh_hash)
     return row
 
 

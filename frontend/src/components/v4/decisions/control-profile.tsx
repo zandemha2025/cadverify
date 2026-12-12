@@ -29,6 +29,12 @@ export function ProfileSettings(ctx: Context) {
   const [transfer, setTransfer] = useState(false);
   const [newOwner, chooseOwner] = useState("");
   const [mode, setMode] = useState(p.mode ?? "standard");
+  const [programs, setPrograms] = useState(p.named_only_programs?.join("\n") ?? "");
+  const names = programs
+    .split("\n")
+    .map((program) => program.trim())
+    .filter(Boolean);
+  const changed = names.join("\n") !== (p.named_only_programs ?? []).join("\n");
   const [pause, setPause] = useState(!!p.incident_hold);
   const recovery = (
     <p>
@@ -51,6 +57,7 @@ export function ProfileSettings(ctx: Context) {
         legal_owner_id: p.legal_owner_id ?? admin.actor,
         mode,
         incident_hold: pause,
+        named_only_programs: names,
         identity,
         recovery_admin_id: identity === "oidc_mfa" ? number(data, "recovery") : null,
         max_key_days: number(data, "key-days"),
@@ -78,6 +85,10 @@ export function ProfileSettings(ctx: Context) {
           <div>
             <dt>Recovery administrator</dt>
             <dd>{member(admin, p.recovery_admin_id)}</dd>
+          </div>
+          <div>
+            <dt>Named suppliers only</dt>
+            <dd>{p.named_only_programs?.join(" · ") || "Controlled uses only"}</dd>
           </div>
           <div>
             <dt>API key limit</dt>
@@ -189,6 +200,30 @@ export function ProfileSettings(ctx: Context) {
                   ))}
               </select>
             </Field>
+          )}
+        </fieldset>
+        <fieldset>
+          <legend>Named suppliers only</legend>
+          <p>
+            Controlled uses always require a verified recipient and facility. Add legacy programs to block
+            anonymous links to their checks, prices and request packages.
+          </p>
+          <Field
+            label="Protected programs"
+            hint="One name per line. Enter up to 100 programs, each up to 240 characters. Matching ignores case and extra spaces."
+            wide
+          >
+            <textarea rows={4} value={programs} onChange={(event) => setPrograms(event.target.value)} dir="auto" />
+          </Field>
+          <p>
+            While this list has entries, parts without a clear program stay on hold. Only the policy owner can
+            change their program. Clearing this list allows new links for eligible legacy parts.
+          </p>
+          {changed && (
+            <label className="desk-check" key={names.join("\n")}>
+              <input type="checkbox" required />I understand that affected links close permanently. Previously
+              downloaded copies remain outside our control.
+            </label>
           )}
         </fieldset>
         <fieldset>

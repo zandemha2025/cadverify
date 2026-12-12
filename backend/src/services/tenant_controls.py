@@ -211,6 +211,8 @@ async def change(session: AsyncSession, ctx: OrgAuthContext, operation: str, bod
     org = await admin(session, ctx)
     await lock_key(session, "controls", org)
     previous = await session.get(PolicyChange, (org, body["command_id"]))
+    if operation == "profile" and body["profile"].get("named_only_programs") is None:
+        body = {**body, "profile": {k: v for k, v in body["profile"].items() if k != "named_only_programs"}}
     fingerprint = digest({"operation": operation, "body": body, "hold_id": hold_id})
     if previous:
         if previous.actor != ctx.user_id or previous.request_digest != fingerprint:
@@ -223,6 +225,9 @@ async def change(session: AsyncSession, ctx: OrgAuthContext, operation: str, bod
         if operation != "profile":
             raise HTTPException(409, "Set a legal owner and profile first")
         policy = TenantPolicy(org_id=org, version=0, audit_salt=os.urandom(32), profile={}, retention={})
+    retired = None
+    if operation == "profile" and "named_only_programs" in policy.profile:
+        body["profile"].setdefault("named_only_programs", policy.profile["named_only_programs"])
     if not policy.version and operation == "profile" and body["profile"]["legal_owner_id"] != ctx.user_id:
         raise HTTPException(403, "The initial legal owner must configure the policy")
     if policy.version and policy.profile.get("legal_owner_id") != ctx.user_id and operation == "profile":
@@ -247,7 +252,13 @@ async def change(session: AsyncSession, ctx: OrgAuthContext, operation: str, bod
             if (not writable or member.org_role != "admin" or role == "superadmin" or not challenge
                     or not challenge.enabled or await two_step.signs_in_with_single_sign_on(session, recovery)):
                 raise HTTPException(409, "Recovery administrator must have local MFA enabled")
-        policy.profile = await _profile(session, org, body["profile"], policy.profile)
+        from src.services.release_programs import programs, retire_links
+
+        profile = await _profile(session, org, body["profile"], policy.profile)
+        labels = programs(profile.get("named_only_programs", []))
+        if labels and labels != programs(policy.profile.get("named_only_programs", [])):
+            retired = await retire_links(session, org, labels)
+        policy.profile = profile
     else:
         if policy.profile.get("legal_owner_id") != ctx.user_id:
             raise HTTPException(403, "Only the named legal owner can change retention and holds")
@@ -271,7 +282,8 @@ async def change(session: AsyncSession, ctx: OrgAuthContext, operation: str, bod
     session.add(policy)
     session.add(PolicyChange(org_id=org, id=body["command_id"], version=policy.version, actor=ctx.user_id,
                              action=operation, request_digest=fingerprint,
-                             state={"profile": policy.profile, "retention": policy.retention, "hold_id": hold_id}))
+                             state={"profile": policy.profile, "retention": policy.retention, "hold_id": hold_id,
+                                    "retired_links": retired}))
     await control_event(session, policy, ctx.user_id, "controls." + operation, hold_id or org,
                         correlation=body["command_id"])
     return await describe(session, org)

@@ -1074,9 +1074,11 @@ async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[s
     """One review query for either a single export or the whole caller-scoped page."""
     if not packages:
         return set()
+    from src.services.release_programs import matches_frozen_programs, public_programs, rules_for
     from src.services.tenant_controls import external_blocked
 
     org = packages[0].org_id
+    programs = await rules_for(session, org)
     if await external_blocked(session, org):
         return set()
     lines = {p.ulid: _reviewed_lines(p) for p in packages if p.org_id == org}
@@ -1096,11 +1098,17 @@ async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[s
     from src.services.usage_access import is_controlled_many
 
     entries = rows.all()
-    protected = await is_controlled_many(session, org, {h for _, _, h, _ in entries})
+    hashes = {h for _, _, h, _ in entries}
+    protected = await is_controlled_many(session, org, hashes)
+    labels = {}
+    if programs:
+        allowed = await public_programs(session, org, hashes, programs)
+        labels = {did: allowed[h] for did, _, h, _ in entries if h in allowed}
     live = {did: (approved_at, outbound.part_specs(specs))
             for did, approved_at, mesh_hash, specs in entries if mesh_hash not in protected}
     return {
-        p.ulid for p in packages if p.org_id == org and lines[p.ulid] and p.created_at and all(
+        p.ulid for p in packages if p.org_id == org and lines[p.ulid] and p.created_at
+        and (not programs or matches_frozen_programs(p.items_json, labels)) and all(
             did in live and live[did][0] <= p.created_at and live[did][1] == specs
             for did, specs in lines[p.ulid].items()
         )

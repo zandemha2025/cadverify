@@ -100,6 +100,7 @@ async def confirm_identity(
         declared_part_id=body.declared_part_id,
         declared_name=body.declared_name,
         program=body.program,
+        session_user=user.user_id if user.api_key_id == 0 else None,
     )
     if row is None:
         # No corpus row for this (org, mesh) — you can only confirm a part your org
