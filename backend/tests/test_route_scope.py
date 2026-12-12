@@ -120,3 +120,41 @@ def test_priced_process_still_requires_operations_when_stored_register_is_incomp
                 line_items=dict.fromkeys(fields[:-1], 4.5))
     assert not complete(lost)
     assert not complete(dict(result, operation_scope=dict(scope, output="near_net_blank")))
+
+
+@pytest.mark.parametrize("tolerance,expected_once", [("standard", 157.50), ("tight", 201.25)])
+def test_slot_preview_keeps_both_setups_and_inspections_at_every_quantity(tolerance, expected_once):
+    from src.costing import EstimateOptions, estimate_decision
+    from src.costing.quantity_model import unit_cost_at
+    from tests.test_mechanical_disconnects import _analyze, _undercut_block
+
+    result, mesh, _, features = _analyze(_undercut_block())
+    options = EstimateOptions(
+        quantities=[1, 25, 100, 1000], material_class="aluminum", tolerance_class=tolerance,
+    )
+    report = estimate_decision(result, mesh, features, options)
+    rows = [e for e in report.estimates if e["process"] == "cnc_3axis"]
+    assert len(rows) == 4
+    for row in rows:
+        q = row["quantity"]
+        assert unit_cost_at(rows[0], q) == pytest.approx(row["unit_cost_usd"], abs=0.0051)
+        # Two setups of 45 min, two first-article checks of 30 min and one 2 h program.
+        # Tight tolerance adds 50% to setup and inspection. Programming stays the same.
+        assert row["fixed_cost_usd"] == row["qty_model"]["once_usd"] == expected_once
+        assert row["line_items"]["amortized_fixed"] == pytest.approx(52.50 / q, abs=0.00005)
+        assert row["line_items"]["nre"] == pytest.approx(70 / q, abs=0.00005)
+
+
+def test_turning_the_part_over_does_not_create_a_second_outside_finishing_order():
+    from src.analysis.models import ProcessType
+    from src.costing.quantity_model import model_at
+
+    process = ProcessType.CNC_3AXIS
+    rates = build_rate_card({"finish_lot_charge.CNC_3AXIS": 150, "finish_per_part.CNC_3AXIS": 4})
+    material = select_material(process, "aluminum", rates)
+    for setups in (1, 2):
+        estimate = cost_breakdown(
+            process, _drivers(), material, "aluminum", 25, rates, "US", n_setups_override=setups,
+        )
+        assert estimate.line_items["finishing"] == 150 / 25 + 4
+        assert model_at(estimate.qty_model, 25) == pytest.approx(estimate.unit_cost_usd, abs=0.0005)
