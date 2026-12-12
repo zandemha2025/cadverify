@@ -477,14 +477,18 @@ def read_limits_packet(path):
     return packet
 
 
-def disputes(packet, ballots):
+def disputes(packet, ballots, *, adjudicating=False):
     votes = _verified(packet, packet["review_keys"], ballots)
+    if not adjudicating and len(votes) != len(packet["cases"]):
+        raise ValueError("Missing initial reviews for a drawing")
     pairs = {}
     for token, cast in votes.items():
         if set(cast) != set(REVIEWERS):
             raise ValueError("Two initial reviews are required per drawing")
         if cast["a"]["label"]["decision"] != cast["b"]["label"]["decision"]:
             pairs[token] = [cast["a"], cast["b"]]
+        elif adjudicating:
+            raise ValueError("Send only disputed drawings for adjudication")
     return pairs
 
 
@@ -505,7 +509,7 @@ def vote(packet, directory, conflicts):
     role = next((r for r, value in packet["review_keys"].items() if value == public), None)
     if not role or (role == "adjudicator") != (conflicts is not None):
         raise ValueError("The signing key or dispute file does not match the role")
-    pairs = disputes(packet, read_ballots([conflicts])) if conflicts is not None else {}
+    pairs = disputes(packet, read_ballots([conflicts]), adjudicating=True) if conflicts is not None else {}
     signed = []
     for index, item in enumerate(packet["cases"]):
         pair = pairs.get(item["token"])
