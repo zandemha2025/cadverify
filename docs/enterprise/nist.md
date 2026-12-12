@@ -4,7 +4,9 @@
 
 ## Reproduce the check
 
-Use a Mac or Linux host with the backend's pinned dependencies and Python 3.12. On macOS install the [developer requirements](../../backend/requirements-test.txt) including psutil 7.2.2 in the backend environment. Without this dependency a warning is logged and only the outer deadline remains. Run from the repository root. The first command downloads the public [NIST STEP archive](https://www.nist.gov/document/nist-pmi-step-files) into a new temporary directory. No file leaves the machine.
+Use a Mac or Linux host with the backend dependencies and Python 3.12. The [local installation](../../backend/requirements.txt) includes psutil 7.2.2 on macOS. If psutil cannot read the worker clock, the parser tries the [macOS task counter](../../backend/src/parsers/macos_cpu.py). If both counters fail, the local launcher stops before it creates files or opens services. Check the backend environment and process permissions before retrying.
+
+Run from the repository root. The first command downloads the public [NIST STEP archive](https://www.nist.gov/document/nist-pmi-step-files) into a new temporary directory. No file leaves the machine.
 
 ```sh
 work=$(mktemp -d /tmp/scalecad-nist.XXXXXX)
@@ -41,6 +43,8 @@ A full pass requires both reads of each member to succeed, nonempty watertight m
 The native call completed the import and synchronization stages. A diagnostic process exited during surface mesh generation. Disabling label import produced the same exit. A uniform mesh completed, so suppressing annotations was unnecessary. ScaleCAD already tries alternate strategies when one uses its CPU allowance.
 
 The [worker timer](../../backend/src/parsers/parse_pool.py) tried to read Linux `/proc` counters on macOS. It could not tell that a worker had spent its CPU allowance. The existing [worker timing test](../../backend/tests/test_parse_pool_retire.py) reproduced the problem separately from CAD. A one-second CPU task exceeded its half-second allowance without raising the required timeout. The macOS branch now uses the worker's user and system times from [psutil](https://pypi.org/project/psutil/7.2.2/). Linux continues to use its existing counter. No mesh settings or deadlines changed.
+
+An older Mac installation without psutil reproduced the missed timeout. Revision `4e4de648` reads the same two counters through `proc_pidinfo` when needed. It converts ticks to seconds with the host's Mach timebase. The test then stopped the CPU task at its budget and let a sleeping task reach its separate wall deadline. A synthetic STEP and the recovery file both returned a watertight 20 × 15 × 10 mm body without psutil. That follow-up did not rerun the NIST pair.
 
 The [initial result](nist-before.json) records the failure. The [recovered result](nist-after.json) reports a maximum difference between mesh extents of less than 0.000001 mm for this pair. Five separate runs, each with new worker processes, produced exactly the same report (SHA-256 `824519af71cf552093aa1459785fe4aeda8475b7895cd4578d15792e75fc0a3f`). This measures three bounding dimensions only. It does not measure local surface error or establish the accuracy of manufacturing decisions.
 
