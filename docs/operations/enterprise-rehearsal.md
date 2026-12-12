@@ -2,14 +2,67 @@
 
 Keep the [production acceptance contract](../PRODUCTION_ACCEPTANCE_CONTRACT.md) in force. Run this exercise on a trusted local checkout with synthetic files. Keep customer data and private signing keys out of the checkout.
 
-## Rehearse the upgrade and rollback
+## Run and verify the complete local exercise
 
 Use the backend Python environment with test dependencies, PostgreSQL tools, Redis, Git and tar. The checkout must include commit `d332c034` and the proposed release at `HEAD`. Run as a user who can start a private PostgreSQL cluster.
 
 ```sh
+umask 077
 python=backend/.venv/bin/python
 out=$(mktemp -d /tmp/enterprise-review.XXXXXX)
-"$python" -m unittest discover -s scripts/enterprise -p 'test_*.py'
+"$python" scripts/enterprise/operations_drill.py run --output "$out"
+```
+
+Save the printed bundle path and SHA-256 separately. Keep the digest in an independently controlled log. The [runner](../../scripts/enterprise/operations_drill.py) exercises recovery against the checkout, then uses Git archives for the upgrade and rollback. Keep that checkout fixed during collection. Each run creates a private directory, including when a service fails. Keep earlier failures.
+
+Use the saved values below. The verifier reads the bundle offline, checks the exact file inventory and original HTML, then recalculates the decision from the receipts. An independently retained digest detects subsequent changes. Anyone who can replace both the bundle and the digest can defeat this check.
+
+```sh
+bundle='/replace/with/the/printed/bundle/path'
+pin='replace-with-the-separately-retained-digest'
+"$python" scripts/enterprise/operations_drill.py verify "$bundle" --sha256 "$pin"
+```
+
+| Exit | Operator action |
+| --- | --- |
+| 0 | Read `review.html` offline. Local checks passed. Keep customer access on hold. |
+| 1 | Read the failed checks in the verified report. Resolve them and repeat in a fresh directory. A side database alone cannot prove service recovery. |
+| 2 | Stop. Obtain the original bundle and independent digest before trusting any report. |
+
+To exercise the verifier, use a completed bundle. The [negative controls](../../scripts/enterprise/test_operations_drill.py) check that the admission policy rejects every local file as evidence, change one fact at a time in memory, then create a separate incomplete example containing only the side database receipt. The optional [browser check](../../scripts/enterprise/operations-browser.mjs) needs the frontend dependencies and local Playwright Chromium. It opens the two reports, expands the evidence by keyboard and saves screenshots outside the bundle.
+
+```sh
+"$python" scripts/enterprise/test_operations_drill.py "$bundle" --sha256 "$pin" \
+    --withhold-service "$out/incomplete" > "$out/checks.json"
+node scripts/enterprise/operations-browser.mjs \
+    "$bundle/review.html" "$out/incomplete/review.html" "$out/screens"
+```
+
+## Decide which copy to keep offline
+
+In the recovery section compare both copies with the same transaction marker. The [reconciliation](../../scripts/enterprise/incident_review.py) compares tenant and record identifiers plus selected business fields in nine tables. It counts new activity separately. A new transfer cannot offset a lost review. The older copy deliberately lacks the accepted quote and its review even after restrictions replay. Keep it offline.
+
+The marker age measures the local recovery point against a 24-hour loss budget. Time through service verification has an eight-hour exercise budget. Neither measure covers transactions after the checkpoint, a provider outage or regional recovery. Before admitting customer data verify the actual backup plan and run two approved staging recoveries with file storage, configuration and keys.
+
+## Review the wrong-drawing incident
+
+Use the UTC timeline, recipient count and manifest digest in the report. The exercise records one recipient who received revision B, revokes that access and verifies a separate review and release of C. The original download may still exist offline. Keep the hold on the original evidence. A draft due within one exercise hour remains internal.
+
+Record each review in a restricted incident log.
+
+| Record | What the incident lead records |
+| --- | --- |
+| Ownership | Technical lead, alternate, privacy lead, buyer contact and communication approver. Replace exercise roles with confirmed people before a pilot. |
+| Scope | Report, detection and containment times in UTC. List each affected tenant, revision, recipient, transfer and digest. Identify unknown copies. |
+| Decision | Keep releases paused until revocations, holds, replacement approvals and restored access have been checked. Record the owner, rationale and evidence digest. |
+| Update | Confirmed facts, open questions, actions, next update and owner. Confirm deadlines with counsel and record approval before any external notice. |
+| Follow-up | For each open action record an owner, deadline and regression result. Reproduce the original failure before closing it. |
+
+## Investigate recovery, upgrade and rollback separately
+
+Use these individual runners for diagnosis. They leave independent receipts without a combined decision.
+
+```sh
 "$python" scripts/enterprise/tenant_recovery.py --output "$out"
 "$python" scripts/enterprise/release_drill.py --output "$out"
 ```
@@ -30,7 +83,7 @@ The drill starts a socket-only database, loopback Redis, signed HTTP requests an
 Agree on a deadline and file classes before collection. Schedule one synthetic upload, analysis and result retrieval per UTC minute. Log each probe as an object in a JSON array. Use the scheduled minute, total elapsed milliseconds and time to start processing. For timeouts, record the time spent waiting up to the deadline. Use `completed`, `failed` or `timeout` as the outcome.
 
 ```json
-[{"minute":"2026-12-01T00:00:00Z","file_class":"STL","outcome":"completed","queue_ms":120,"duration_ms":815}]
+[{"minute":"2026-12-01T00:00:00Z","file_class":"STL","admitted":true,"outcome":"completed","queue_ms":120,"duration_ms":815}]
 ```
 
 ```sh
@@ -38,7 +91,9 @@ Agree on a deadline and file classes before collection. Schedule one synthetic u
 	--end 2026-12-01T00:01:00Z --deadline-ms 60000
 ```
 
-The example leaves 43,199 minutes unknown and exits with code 1. Replace its dates and deadline with the agreed values. The scorer excludes the end minute. It counts a minute as good only when one valid probe finishes on time. It charges missing and duplicate minutes to the 216-minute budget for 99.5% over 30 days.
+The example leaves 43,199 minutes unknown and exits with code 1. Replace its dates and deadline with the agreed values. The scorer excludes the end minute. It counts a minute as good only when one valid, admitted probe finishes on time. It charges missing, invalid and duplicate minutes to the 216-minute budget for 99.5% over 30 days.
+
+Set `admitted` to false for a diagnostic that bypassed the closed gate. Older files without that field assume an ordinary admitted request. Inspect `bad_by_reason` for closed, late, failed and timed-out probes separately from unknown minutes. The stopped-worker exercise records a completed analysis and one closed minute. It contributes zero good minutes.
 
 Keep the availability figure unpublished until the window is complete. Review completion fraction, maximum queue time and 95th percentile latency for each file class. The local restart probe uses a 60-second example deadline. Its receipt cannot establish a service commitment.
 
@@ -80,5 +135,7 @@ Key both approval files by `founder`, `buyer_security` and `counsel`. In the tru
 ```
 
 Treat any nonzero exit as a hold. An eligible packet can proceed to the owner's deployment review. The tool grants no access. Rerun it before admitting data, at the earliest renewal and whenever scope, region, provider, release or policy changes. Suspend the affected activity on expiry.
+
+For `trust:<role>` obtain an independently pinned identity. For `approval:<role>` obtain the reviewer's signature for this exact packet. The checker rejects known local exercise receipts and explicit failures even if the packet describes them as measured. It cannot authenticate claims embedded in arbitrary documents. Review origin and applicability independently.
 
 With no funding, keep connections off and deliver only the offline exercise and open exceptions. Record unknown costs as unpriced. Defer any required certification, hosting, insurance or staffed response until the buyer funds it or an owner secures coverage.
