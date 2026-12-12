@@ -49,6 +49,26 @@ For a no-data sanity check, the published campus example adds to $8.55. A manufa
 
 ## Geometry and blind review checks
 
+### Run a dimensional study without supplier files
+
+From the repository root, use the backend Python 3.12 environment. The following study needs no archive, signing key or network connection.
+
+```sh
+work=$(mktemp -d /tmp/scalecad-dimensions.XXXXXX)
+python_bin=${PYTHON:-backend/.venv/bin/python}
+PYTHONPATH=backend PARSE_POOL_WORKERS=1 "$python_bin" scripts/enterprise/reference_corpus.py \
+	--family limits > "$work/limits.json"
+"$python_bin" scripts/enterprise/blind_review.py demo \
+	--family limits --geometry-report "$work/limits.json" > "$work/review.json"
+cat "$work/review.json"
+```
+
+Both held-out STLs must pass the geometry check. The study asks whether each part fits inside a 100 mm cube without rotation. The prediction uses the measured mesh dimensions. The blind packet contains four vertices from the frozen source coordinates and their units. The scorer checks the coordinate sheet digest and computes each axis span from those vertices. Both synthetic reviewers use that same calculation.
+
+Expect `fixture_pass` with one correct fit and one correct rejection. The second run deliberately accepts the oversized part. Expect `hold`, one `false_eligible` and `limits` in `critical_holds`. Both runs set `qualified` and `independent_human_review_verified` to false. The mesh and the coordinate sheet share a source for each design. They test the importer and scoring logic only.
+
+Five paired runs after warm-up compared the original probe at `0d47ddc7` with `dca1b35f` on the same parser at `0d47ddc7`. All 20 measurements agreed across runs for bounds, dimensions, centre, volume and topology. The small part measured about 0.12 × 0.10 × 0.20 mm and 0.0004 mm³. The large part measured 12,000 × 8,000 × 5,000 mm and 80,000,000,000 mm³.
+
 ### E01 and E02
 
 Start from the repository root with Python 3.12 and the backend dependencies. Follow [the archive instructions](nist.md#reproduce-the-check) to set `work` and obtain the pinned NIST ZIP. For an offline smoke check, run the first command alone with `--family triangles` and omit the ZIP. Run the worker check with a trusted local image that has the backend dependencies and a Python entry point. Set `WORKER_IMAGE` to its tag or digest. The script never pulls an image.
@@ -63,7 +83,7 @@ python -m unittest discover -s scripts/enterprise -p 'test_*.py'
 
 The [manifest](../../backend/tests/reference-corpus/manifest.json) pins 12 cases. The [runner](../../scripts/enterprise/reference_corpus.py) checks the manifest, archive, source and companion drawing hashes. A family, file or drawing cannot cross the split. The analytic STL cases cover inch conversion, metric scale, orientation and extreme sizes. The NIST FTC 06 control and FTC 07 holdout each have two representations. The archive stays outside the repository.
 
-The probe compares position, size, centre of mass, signed volume and topology. It checks each reference solid with OpenCascade and pins the AP242 annotation and direct link counts. It also checks the recovered STEP fixture after every STEP input. Our first volume reference for that fixture failed because it missed the centred 6 mm through-hole. The corrected analytic volume is (20 × 15 − 9π) × 10 mm³. Internal relative volume thresholds are 0.1% for tessellated STEP and 0.001% for analytic STL. They flag importer changes. They confer no engineering tolerance.
+The probe compares both bounding corners, size, centre of mass, signed volume and topology. It checks each reference solid with OpenCascade and pins the AP242 annotation and direct link counts. It also checks the recovered STEP fixture after every STEP input. A failed reference read, a native exit or an unsuccessful final attempt holds the family. Our first volume reference for the recovery fixture failed because it missed the centred 6 mm through-hole. The corrected analytic volume is (20 × 15 − 9π) × 10 mm³. Internal relative volume thresholds are 0.1% for tessellated STEP and 0.001% for analytic STL. They flag importer changes. They confer no engineering tolerance.
 
 The [HTTP check](../../scripts/enterprise/reference_http.py) needs Git, PostgreSQL tools, Redis and the backend dependencies. It runs committed backend code from HEAD or a trusted `--revision`, a signed local session and a new private database. At `dfbb23c1` and `8cf835f4`, an invalid STL and an unsupported extension each returned 400 with a reason, zero estimates, zero trial checks and zero persisted results. The valid STEP and inch STL then returned 200 and created one decision each. Their dimensions were 20 × 15 × 10 and 25.4 × 50.8 × 76.2 mm respectively.
 
@@ -81,6 +101,8 @@ The host columns compare the earlier probe at `dfbb23c1` with the new probe on t
 | FTC 07 AP242 | 15.445 | 15.494 | 48.142 | 959471616 | Mesher exception |
 
 Direct shape links were present for 46 of 47 dimensions, 27 of 27 tolerances and 4 of 59 datums on FTC 06 AP242. FTC 07 AP242 had 17 of 27, 25 of 25 and 59 of 59 respectively. Indirect references need human interpretation. Global dimensions, mass properties and link counts cannot validate local surfaces, tolerance semantics, a drawing or a production deployment. Any failed assertion holds the family in the report. The [forced-exit test](../../backend/tests/test_parse_diagnostics.py) separately kills disposable workers and checks recovery on the same pool. Preserve failed reports when rerunning.
+
+**Follow-up at parser revision `0d47ddc7`.** Without the [macOS CPU counter](nist.md#what-failed-and-why-the-fix-works), FTC 06 AP242 exited during tessellation with code −11. The retry reported busy. The family stayed on hold even though the recovery part parsed. With psutil 7.2.2 on macOS, the revised probe at `dca1b35f` passed all 12 cases. One run on the cached Linux image above also passed all 12. Both runs retried FTC 06 AP242 after the CPU cap and FTC 07 AP242 after an exception. Neither observed a native exit. The failure without the CPU counter remains unresolved.
 
 ### E04
 

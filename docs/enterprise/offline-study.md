@@ -1,5 +1,7 @@
 # Run a private supplier study
 
+If you have no authorized bids, start with the [synthetic dimensional study](evidence.md#run-a-dimensional-study-without-supplier-files). It tests geometry and blind scoring. It provides no evidence about supplier prices.
+
 Keep the CAD, drawings, original bids and signed permissions in the buyer's approved location. Use a study directory outside the checkout.
 Only the [signed aggregate and public key](../SUPPLIER_HOLDOUT_EVIDENCE.md) belong in the protected deployment environment.
 
