@@ -96,3 +96,9 @@ test("access and expiry wording", () => {
   assert.equal(keyAccessLabel({ revoked_at: null, scope: "read_write", effective_scope: "read" }), "Read only (viewer)");
   assert.equal(keyAccessLabel({ revoked_at: null, scope: "read_write", effective_scope: "read_write" }), "Read and write");
 });
+
+test("a seven-day policy reaches the key service with the selected organization", async () => {
+  const { b, calls } = backend([json(200, { id: 7, prefix: "AbCd1234", scope: "read_write", secret: SECRET })]);
+  await mintWith(b, "sess", { kind: "create", name: "Directory", scope: "read_write", expiresInDays: 7, orgId: "workshop" });
+  assert.deepEqual(calls[0].body, { name: "Directory", scope: "read_write", expires_in_days: 7, expected_org_id: "workshop" });
+});

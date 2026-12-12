@@ -25,7 +25,7 @@ import {
   keyAccessLabel,
   keyExpiryLabel,
   keyStatus,
-  KEY_EXPIRY_CHOICES,
+  duration,
   KEY_EXPIRY_DEFAULT,
   roleName,
   scopeChoices,
@@ -42,8 +42,8 @@ type Outcome = { changed: boolean; error: string | null };
 
 export function ApiScreen({ apiOrigin, docsEnabled }: { apiOrigin: string | null; docsEnabled: boolean }) {
   const { user } = useAuth();
-  const [org, setOrg] = React.useState<{ name: string; role: api.OrgSummary["org_role"] } | null>(null);
-  const [orgLoaded, setOrgLoaded] = React.useState(false);
+  const [org, setOrg] = React.useState<api.KeyPolicy | null>(null);
+  const [policyErr, setPolicyErr] = React.useState<string | null>(null);
   const [keys, setKeys] = React.useState<Row[] | null>(null);
   const [loadErr, setLoadErr] = React.useState<string | null>(null);
   const [name, setName] = React.useState("");
@@ -57,7 +57,7 @@ export function ApiScreen({ apiOrigin, docsEnabled }: { apiOrigin: string | null
   const [renaming, setRenaming] = React.useState<{ id: number; value: string; err: string | null; busy: boolean } | null>(null);
   const [reveal, setReveal] = React.useState<Reveal | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
-  const isAdmin = org?.role === "admin";
+  const isAdmin = org?.org_role === "admin";
   const keysRef = React.useRef<Row[] | null>(null);
   keysRef.current = keys;
 
@@ -73,25 +73,29 @@ export function ApiScreen({ apiOrigin, docsEnabled }: { apiOrigin: string | null
     }
   }, []);
 
-  React.useEffect(() => {
-    api.getOrgs().then(
-      (o) => {
-        const a = o.organizations.find((x) => x.org_id === o.active_org_id);
-        setOrg(a ? { name: a.name, role: a.org_role } : null);
-        setOrgLoaded(true);
-        void load(a?.org_role === "admin");
-      },
-      () => {
-        setOrgLoaded(true);
-        void load(false);
-      },
-    );
+  const loadPolicy = React.useCallback(async () => {
+    setPolicyErr(null);
+    try {
+      const policy = await api.getKeyPolicy();
+      setOrg(policy);
+      setExpiry((previous) => policy.expiry_days.includes(previous)
+        ? previous : Math.min(KEY_EXPIRY_DEFAULT, policy.max_key_days ?? KEY_EXPIRY_DEFAULT));
+      void load(policy.org_role === "admin");
+    } catch (e) {
+      setOrg(null);
+      setPolicyErr(api.errText(e, "Key limits didn’t load."));
+      void load(false);
+    }
   }, [load]);
 
   React.useEffect(() => {
+    void loadPolicy();
+  }, [loadPolicy]);
+
+  React.useEffect(() => {
     // A viewer's keys are read only: never leave "Read and write" picked.
-    if (org?.role === "viewer") setScope("read");
-  }, [org?.role]);
+    if (org?.org_role === "viewer") setScope("read");
+  }, [org?.org_role]);
 
   React.useEffect(() => {
     if (!notice) return;
@@ -152,22 +156,25 @@ export function ApiScreen({ apiOrigin, docsEnabled }: { apiOrigin: string | null
     }
     await reload();
     const k = r.key;
-    const facts = [k.effectiveScope === "read" ? "Read only" : "Read and write", k.expiresAt ? `expires ${dateLabel(k.expiresAt)}` : "never expires"].join(", ");
+    const facts = [k.effectiveScope === "read" ? "Read only" : "Read and write",
+      k.expiresAt ? `expires ${dateLabel(k.expiresAt)}` : "never expires"].join(", ");
     setReveal({ secret: k.secret, lead, facts, back });
     return { changed: true, error: null };
   }
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
-    if (creating) return;
+    if (creating || !org) return;
     setCreating(true);
     setPageErr(null);
     const back = (e.nativeEvent as SubmitEvent).submitter as HTMLElement | null;
     const keyName = name.trim().slice(0, 80) || "Default";
-    const out = await mint({ kind: "create", name: keyName, scope, expiresInDays: expiry }, keyName, "Copy it now.", back);
+    const out = await mint({ kind: "create", name: keyName, scope, expiresInDays: expiry, orgId: org.org_id }, keyName, "Copy it now.", back);
     setCreating(false);
-    if (out.error) setPageErr(out.error);
-    else setName("");
+    if (out.error) {
+      setPageErr(out.error);
+      void loadPolicy();
+    } else setName("");
   }
 
   async function confirmAsk() {
@@ -216,10 +223,10 @@ export function ApiScreen({ apiOrigin, docsEnabled }: { apiOrigin: string | null
   }
 
   const active = (keys ?? []).filter((k) => keyStatus(k).label === "Active");
-  const choices = scopeChoices(org?.role);
-  const viewer = org?.role === "viewer";
+  const choices = scopeChoices(org?.org_role);
+  const viewer = org?.org_role === "viewer";
   const cols = "minmax(0,1fr) 148px 108px 108px 88px 84px 150px";
-  const orgName = org?.name ?? "this organization";
+  const orgName = org?.org_name ?? "this organization";
   return (
     <AccountFrame label="API and keys">
       <AccountHead
@@ -250,18 +257,23 @@ export function ApiScreen({ apiOrigin, docsEnabled }: { apiOrigin: string | null
             </label>
             <label className="field">
               Expires
-              <select value={expiry === null ? "never" : String(expiry)} onChange={(e) => setExpiry(e.target.value === "never" ? null : (Number(e.target.value) as KeyExpiryDays))}>
-                {KEY_EXPIRY_CHOICES.map((c) => (
-                  <option key={c.label} value={c.value === null ? "never" : String(c.value)}>
-                    {c.label}
+              <select disabled={!org} aria-describedby="a-exp-h" value={expiry === null ? "never" : String(expiry)} onChange={(e) => setExpiry(e.target.value === "never" ? null : (Number(e.target.value) as KeyExpiryDays))}>
+                {(org?.expiry_days ?? []).map((days) => (
+                  <option key={days ?? "never"} value={days ?? "never"}>
+                    {days === null ? "Never" : `In ${duration(days)}`}
                   </option>
                 ))}
               </select>
             </label>
-            <button className="btn ink" type="submit" disabled={creating || !orgLoaded} aria-busy={creating}>
+            <button className="btn ink" type="submit" disabled={creating || !org} aria-busy={creating}>
               {creating ? "Creating…" : "Create key"}
             </button>
           </form>
+          {policyErr ? <Failed title={policyErr} onRetry={() => void loadPolicy()} /> : null}
+          <p className="a-fh" id="a-exp-h" style={{ margin: "-6px 16px 10px" }}>
+            {org?.max_key_days ? `Organization limit of ${duration(org.max_key_days)}. ` : ""}
+            Directory sync requires an expiry date.
+          </p>
           <p className="a-fh" id="a-kn-h" style={{ margin: "-6px 16px 4px" }}>
             Name it after the tool that uses it. Blank names save as Default.
           </p>
@@ -446,14 +458,14 @@ export function ApiScreen({ apiOrigin, docsEnabled }: { apiOrigin: string | null
       <Sheet label="How keys work" style={{ bottom: 20 }}>
         <div className="top">
           <h2 className="stitle">Key behavior</h2>
-          <p className="smeta a-wrap">{org ? (isAdmin ? `Every key in ${org.name}` : `Your keys in ${org.name}`) : "Your keys"}</p>
+          <p className="smeta a-wrap">{org ? (isAdmin ? `Every key in ${org.org_name}` : `Your keys in ${org.org_name}`) : "Your keys"}</p>
         </div>
         <div className="scroll">
           <KV
             rows={[
-              ["Acts as", <span key="a" className="a-wrap">{[user?.email, org ? roleName(org.role) : null].filter(Boolean).join(", ")}</span>],
+              ["Acts as", <span key="a" className="a-wrap">{[user?.email, org ? roleName(org.org_role) : null].filter(Boolean).join(", ")}</span>],
               ["Access", viewer ? scopeName("read") : "Read only or read and write, per key"],
-              ["Expires", "In 30, 90 or 365 days, or never"],
+              ["Expires", org?.expiry_days.map((days) => days === null ? "Never" : duration(days)).join(" · ") ?? "Unavailable"],
               ["Shown", "Once, after create or rotate"],
               ["Stored", "Fingerprint only"],
             ]}

@@ -479,3 +479,32 @@ async def test_signed_oidc_mfa_and_separate_local_recovery(workplace, plant, oid
         assert (await recovery.post(path, data=form)).status_code == 403
     async with client(app, cookies={COOKIE_NAME: single}) as restored:
         assert (await restored.get(CONTROLS)).status_code == 200
+
+
+@pytest.mark.parametrize(("maximum", "available"), [(1, [1]), (7, [7]), (45, [30, 45]), (365, [30, 90, 365])])
+async def test_first_key_can_match_the_active_organization_limit(workplace, plant, maximum, available):
+    app, _, org, _, _ = workplace
+    _, users, _, _, _ = plant
+    async with client(app, cookies={COOKIE_NAME: sign(users["owner"])}) as owner:
+        profile = cmd(0, profile={"legal_owner_id": users["owner"], "mode": "standard", "max_key_days": maximum})
+        assert (await owner.put(CONTROLS + "/profile", json=profile)).status_code == 200
+        config = await owner.get(KEYS + "/policy")
+        assert config.status_code == 200
+        assert config.json()["expiry_days"] == available
+        assert config.json()["max_key_days"] == maximum
+        assert config.json()["org_id"] == org
+        pair = {"name": "Directory", "scope": "read_write", "expires_in_days": maximum}
+        wrong = await owner.post(KEYS, json={**pair, "expected_org_id": "previous-workspace"})
+        assert wrong.status_code == 409
+        assert (await owner.post(KEYS, json={**pair, "expires_in_days": None})).status_code == 403
+        issue = await owner.post(KEYS, json={**pair, "expected_org_id": org})
+        assert issue.status_code == 200
+        remaining = datetime.fromisoformat(issue.json()["expires_at"]) - datetime.now(UTC)
+        assert timedelta(days=maximum) - timedelta(minutes=1) < remaining <= timedelta(days=maximum)
+        async with client(app, headers=auth(issue.json())) as directory:
+            assert (await directory.get(USERS)).status_code == 200
+    async with client(app, cookies={COOKIE_NAME: sign(users["viewer"])}) as viewer:
+        assert (await viewer.get(KEYS + "/policy")).json()["expiry_days"] == available
+        assert (await viewer.post(KEYS, json=pair)).status_code == 403
+    async with client(app, cookies={COOKIE_NAME: sign(users["other"])}) as other:
+        assert (await other.get(KEYS + "/policy")).json()["expiry_days"] == [30, 90, 365, None]

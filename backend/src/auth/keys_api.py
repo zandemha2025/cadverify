@@ -3,7 +3,7 @@
 All routes require a dashboard session cookie (Depends(require_dashboard_session)).
 
 - Each key has a scope, ``read`` (GET, HEAD and OPTIONS only) or ``read_write``,
-  and an optional expiry (30, 90 or 365 days). New keys are read only unless
+  and an expiry the organization permits. New keys are read only unless
   the person asks for read and write; a viewer can only make read-only keys,
   and a viewer's key is read only whatever it says (``require_api_key``).
 - The person who made a key lists, renames, rotates and revokes it. An org
@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from src.auth.dashboard_session import require_dashboard_session
@@ -95,10 +95,19 @@ class OrgKeysOut(BaseModel):
     keys: list[OrgKeyOut]
 
 
+class KeyPolicyOut(BaseModel):
+    org_id: str
+    org_name: str
+    org_role: str
+    max_key_days: int | None
+    expiry_days: list[int | None]
+
+
 class CreateIn(BaseModel):
     name: str = "Default"
     scope: Literal["read", "read_write"] = SCOPE_READ
-    expires_in_days: Optional[Literal[30, 90, 365]] = None
+    expires_in_days: int | None = Field(default=None, strict=True, ge=1, le=365)
+    expected_org_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PatchIn(BaseModel):
@@ -253,6 +262,28 @@ async def list_keys(user_id: int = Depends(require_dashboard_session)):
     return [KeyOut(**_key_out(r)) for r in rows]
 
 
+async def _max_key_days(s, org_id: str) -> int | None:
+    from src.services.tenant_controls import policy_for
+
+    policy = await policy_for(s, org_id)
+    return policy.profile.get("max_key_days") if policy else None
+
+
+@router.get("/policy", response_model=KeyPolicyOut)
+async def key_policy(user_id: int = Depends(require_dashboard_session)):
+    """Show the exact limit even when no standard duration fits."""
+    async with _session()() as s:
+        membership = await _active_membership(s, user_id)
+        if membership is None:
+            raise _error(409, "org_required", "Select an organization before creating a key.")
+        org, role = membership
+        name = await s.scalar(text("SELECT name FROM organizations WHERE id = :org"), {"org": org})
+        maximum = await _max_key_days(s, org)
+        options: list[int | None] = [days for days in EXPIRY_DAYS if maximum is None or days < maximum]
+        options.append(maximum)
+        return KeyPolicyOut(org_id=org, org_name=name, org_role=role, max_key_days=maximum, expiry_days=options)
+
+
 @router.get("/org", response_model=OrgKeysOut)
 async def list_org_keys(user_id: int = Depends(require_dashboard_session)):
     """Every key in the caller's active organization: org admins only."""
@@ -312,6 +343,11 @@ async def create_key(
                 "Your account isn't in an organization yet, so it can't hold a key.",
             )
         org_id, org_role = membership
+        if body.expected_org_id is not None and body.expected_org_id != org_id:
+            raise _error(409, "org_changed", "Your organization changed. Reload before creating a key.")
+        if body.expires_in_days is not None and body.expires_in_days not in EXPIRY_DAYS:
+            if body.expires_in_days != await _max_key_days(s, org_id):
+                raise _error(422, "invalid_key_lifetime", "Reload to choose an available key lifetime.")
         if body.scope == SCOPE_READ_WRITE and org_role == "viewer":
             raise _error(
                 403,
@@ -370,8 +406,6 @@ async def rotate_key(
     The replacement keeps the name, the scope (read only if the owner is now a
     viewer) and the same lifetime, capped by the organization's current policy.
     """
-    from src.services.tenant_controls import policy_for
-
     async with _session()() as s:
         membership = await _active_membership(s, user_id, issuing=True)
         if membership is None:
@@ -397,8 +431,7 @@ async def rotate_key(
             if org_role == "viewer"
             else (old_scope or SCOPE_READ_WRITE)
         )
-        policy = await policy_for(s, org_id)
-        max_days = policy.profile.get("max_key_days") if policy else None
+        max_days = await _max_key_days(s, org_id)
         if max_days:
             maximum = timedelta(days=max_days)
             lifetime = maximum if lifetime is None else min(lifetime, maximum)

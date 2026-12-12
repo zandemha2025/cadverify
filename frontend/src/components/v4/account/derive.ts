@@ -197,15 +197,12 @@ export function proPrice(price: ProPrice | null | undefined): { amount: string; 
 
 // ── API keys ───────────────────────────────────────────────────────────────
 export type KeyScopeName = "read" | "read_write";
-export type KeyExpiryDays = 30 | 90 | 365 | null;
-export const KEY_EXPIRY_CHOICES: { value: KeyExpiryDays; label: string }[] = [
-  { value: 30, label: "In 30 days" },
-  { value: 90, label: "In 90 days" },
-  { value: 365, label: "In 365 days" },
-  { value: null, label: "Never" },
-];
-/** New keys expire in 90 days unless the person picks otherwise. */
-export const KEY_EXPIRY_DEFAULT: KeyExpiryDays = 90;
+export type KeyExpiryDays = number | null;
+export const KEY_EXPIRY_DEFAULT = 90;
+
+export function duration(days: number) {
+  return days === 1 ? "1 day" : `${days} days`;
+}
 
 export function scopeName(scope: string | null | undefined): string {
   return scope === "read" ? "Read only" : "Read and write";
