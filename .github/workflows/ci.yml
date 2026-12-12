@@ -103,6 +103,10 @@ jobs:
       REDIS_URL: redis://localhost:6379
       RATE_LIMIT_DISABLED: "1"
       SIGNUP_RATE_LIMIT_DISABLED: "1"
+      # Geometry work already runs in separate processes, including on large hosts.
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
       CADVERIFY_ENFORCE_SKIP_POLICY: "1"
       # CI keeps Redis live for worker/async coverage, but disables route/signup
       # throttles so unrelated integration tests do not share one job-wide
@@ -357,6 +361,9 @@ jobs:
       REDIS_URL: redis://localhost:6379
       RATE_LIMIT_DISABLED: "1"
       SIGNUP_RATE_LIMIT_DISABLED: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
       RATE_LIBRARY_ENABLED: "1"
       SHOP_LIBRARY_ENABLED: "1"
       MATERIAL_LIBRARY_ENABLED: "1"

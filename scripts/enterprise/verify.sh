@@ -23,6 +23,7 @@ pg_ctl -D "$scratch/db" -o "-k $scratch -h ''" -l "$scratch/pg.log" -w start
 export DATABASE_URL="postgresql+asyncpg://proof@/postgres?host=$scratch"
 run() {
     env -i PATH="$PATH" HOME="$HOME" PYTHONPATH=. DB_POOL=null DATABASE_URL="$DATABASE_URL" \
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
         SOURCE_ARTIFACT_BLOB_DIR="$scratch/blobs" RATE_LIMIT_DISABLED=1 NEXT_TELEMETRY_DISABLED=1 \
         LANG=en_US.UTF-8 "$python" "$@"
 }
