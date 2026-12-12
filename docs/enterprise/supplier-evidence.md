@@ -15,13 +15,13 @@ Legacy links remain separate. An anonymous offer has no verified supplier identi
 
 ## Q02 and Q04 · Preview, reconcile and commit
 
-Read `GET /schema` for the JSON receipt schema or download `GET /imports/template.csv`. Each batch has 1–250 rows. For JSON post `{"rows":[...]}` to `/imports/preview`. For CSV post raw UTF-8 bytes as `text/csv` to `/imports/csv`, up to 2,000,000 bytes. Use unique header names. Leave optional cells empty. Use a pipe between purposes, such as `comparison|planning`. Write `fx`, `charges`, `measurements` and `weldment` as JSON objects inside properly quoted CSV cells.
+Read `GET /schema` for the JSON receipt schema or download `GET /imports/template.csv`. Each batch has 1–250 rows. For JSON post `{"rows":[...]}` to `/imports/preview`. For CSV post raw UTF-8 bytes as `text/csv` to `/imports/csv`, up to 2,000,000 bytes. Use unique header names. Leave optional cells empty. Use a pipe between purposes, such as `comparison|planning`. Write `fx`, `charges`, `measurements` and `weldment` as JSON objects inside properly quoted CSV cells. Repeated JSON field names in those cells invalidate the batch.
 
 | Evidence | Required meaning |
 | --- | --- |
-| Source | One unique reference per source line. Record its kind, document digest, permission reference, dates in YYYY-MM-DD and authorized purposes. Keep the licensed original in the buyer's approved location. |
+| Source | One unique reference per source line. Record its kind, document digest, permission reference, dates in YYYY-MM-DD and authorized purposes. Keep the licensed original in the buyer's approved location. If the supplier group, grade, terms, specification revision or authority is unknown, keep the line out of the study. Use `test` only for exercises. |
 | Scope | Match the usage and decision, approved revision, CAD hash, material class, process, grade, quantity and site. Record drawing hash, specification revision, finish, inspection, terms and independent supplier group. The reviewer checks original records and permissions outside the app. |
-| Price | Supply a positive decimal string with up to six decimal places. Choose `each` or `per_100`. Non-USD records need `fx` with positive `usd_rate`, `source` and `as_of` on or before the quote date. |
+| Price | Supply a positive decimal string with up to six decimal places. Choose `each` or `per_100`. Non-USD records need `fx` with positive `usd_rate`, `source` and `as_of` on the source date. A period rate must include `valid_through` and cover the source date. |
 | Timing | Provide lead days and basis together. A named quote references the current `offer_id` and must match the actual source, terms, price, currency, date and lead basis. |
 | Use | Choose explicit `comparison`, `planning` or `training` permissions. Evaluation permits comparison only. Keep blind holdouts outside both imports. Test records stay excluded. |
 
@@ -33,7 +33,7 @@ Open `GET /register`. A separate authorized reviewer posts a decision and reason
 
 An approved `weldment_fab` request binds a retained assembly hash, lot, declared shop process, inspection and complete breakdown digest. Record each cost per assembly as a decimal string. Material, cutting, fit-up, joining, consumables and inspection cost must be positive. Declare finishing and overhead even when zero. The eight values must reconcile to the amount. Geometry alone cannot verify fabrication costs.
 
-`GET /report` is a private check. It distinguishes quote, order, receipt, invoice and actual amounts and shows quoted, ordered, received, invoiced and accepted quantities. Receipt, invoice and actual rows require accepted units. The recurring figure scales the original unit price by the lot and divides by accepted units when available. The all-in figure adds setup, tooling, freight, tax and minimum once per lot only when all five values exist. Keep separate charges out of the recurring amount.
+`GET /report` is a private check. It distinguishes quote, order, receipt, invoice and actual amounts and shows quoted, ordered, received, invoiced and accepted quantities. Receipt, invoice and actual rows require accepted units within the approved lot. A recorded receipt count must match the receipt line's lot. Review a partial or extra shipment separately. The recurring figure scales the original unit price by the lot and divides by accepted units when available. The all-in figure adds setup, tooling, freight, tax, inspection and the order minimum once per lot only when all six values exist. Keep separate charges out of the recurring amount.
 
 Inspect signed bias, median and tail errors, interval coverage and counts by process family, supplier group, month and split. Missing predictions stay missing. An observed quantity of zero contributes no relative error. A difference between counts needs reconciliation. These records cannot establish independent supplier accuracy or savings. Q05 requires the [offline study](offline-study.md). See [cost and calibration limits](calculation-coverage.md).
 

@@ -124,3 +124,20 @@ def test_coverage_keeps_the_planned_denominator_when_a_supplier_is_omitted():
     assert report["omit_supplier"]["alias-0"]["coverage"] == 18 / 21
     assert report["omit_supplier"]["alias-1"]["lost_parts"] == 0
     assert report["omit_supplier"]["alias-1"]["coverage"] == 19 / 21
+
+
+@pytest.mark.parametrize("field", ["rights_ref", "supplier_group", "source_line"])
+def test_placeholders_cannot_prove_permission_or_independence(field):
+    manifest, register = fixture()
+    register["bids"][0][field] = "unknown"
+    with pytest.raises(ValueError):
+        study.score(gate.canonical(manifest), gate.canonical(register), register["frozen_sha256"], "a" * 40)
+
+
+def test_no_global_supplier_count_larger_than_the_sum_of_covered_families():
+    manifest, register = fixture()
+    _, summary = study.score(gate.canonical(manifest), gate.canonical(register), register["frozen_sha256"], "a" * 40)
+    summary["n_suppliers"] = sum(summary["process_supplier_counts"].values()) + 1
+    summary["approval_sha256"] = gate.approval_digest(summary)
+    with pytest.raises(gate.SupplierHoldoutError):
+        gate.validate_evidence(summary, expected_release_sha="a" * 40)

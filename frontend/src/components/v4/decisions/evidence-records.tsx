@@ -145,6 +145,12 @@ export function ReceiptView({ row: r, refresh }: { row: Evidence; refresh: () =>
             lot: r.quantity,
             ...Object.fromEntries(stageFields.filter((name) => r[name] != null).map((name) => [name, r[name]])),
             accepted_quantity: r.quantity_accepted,
+            ...(r.fx && {
+              usd_per_source_unit: r.fx.usd_rate,
+              rate_source: r.fx.source,
+              rate_date: r.fx.as_of,
+              rate_valid_through: r.fx.valid_through ?? r.fx.as_of,
+            }),
             unit_usd: r.price,
             delivered_unit_usd: r.all_in_usd,
             source_date: r.quoted_at,

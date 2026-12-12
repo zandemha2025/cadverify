@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from src.costing import calibration_store
 from src.db.models import CostDecision, GroundTruthRecordRow
@@ -112,17 +112,31 @@ async def _recompute(session, rows):
     groups = defaultdict(list)
     basis = set()
     inputs = []
+    identities = set()
     for row in rows:
         receipt = Receipt.model_validate(row.payload["receipt"])
         if (receipt.kind != "actual" or receipt.split != "development"
                 or await exclusions(session, row, purpose="training")):
             raise HTTPException(409, "Every training input requires current independent approval and permission.")
         bound = row.payload["binding"]
+        if bound["route"].get("basis") == "buyer_declared_usd_per_assembly":
+            raise HTTPException(409, "Use an engine estimate for training. A buyer worksheet supports comparisons only.")
         baseline = Decimal(str(bound["route"]["unit_cost_usd"]))
+        identities.update((receipt.cad_sha256, receipt.drawing_sha256, receipt.source_doc_sha256))
         basis.add((receipt.process, receipt.material_class, receipt.site, bound["engine"]))
         groups[receipt.cad_sha256].append(receipt.price() / baseline)
         inputs.append({"id": row.id, "fingerprint": row.fingerprint, "decision": receipt.decision_id,
                        "usage": row.usage_id, "actual": str(receipt.price()), "baseline": str(baseline)})
+    # Retain the split even after withdrawal. Loss of permission cannot undo
+    # a prior disclosure to the author of a candidate model.
+    source = CostEvidence.payload["receipt"]
+    overlap = await session.scalar(select(CostEvidence.id).where(
+        CostEvidence.org_id == rows[0].org_id,
+        source["split"].astext == "evaluation", source["kind"].astext != "test",
+        or_(*(source[k].astext.in_(identities) for k in ("cad_sha256", "drawing_sha256", "source_doc_sha256"))),
+    ).limit(1))
+    if overlap:
+        raise HTTPException(409, "The selected inputs overlap a reserved evaluation set.")
     if len(basis) != 1:
         raise HTTPException(422, "Choose one site, process, material class and model version.")
     process, material, site, version = basis.pop()
@@ -150,7 +164,8 @@ async def _fit_view(session, ctx, row):
     return {"id": row.id, "fingerprint": row.fingerprint, "status": status, "process": calculation["process"],
             "validated": False, "production_active": False, "reason": row.body["reason"],
             "factor": calculation["factor"] if status in ("pending", "approved") else None,
-            "inputs": calculation["inputs"], "model_version": calculation["model_version"],
+            "inputs": calculation["inputs"] if status in ("pending", "approved") else [],
+            "model_version": calculation["model_version"],
             "independent_cad_count": calculation["independent_cad_count"], "reviewed_at": row.reviewed_at,
             "reviewed_by": row.reviewed_by}
 

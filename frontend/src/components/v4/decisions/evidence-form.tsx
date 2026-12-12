@@ -200,6 +200,12 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
       warn("Choose a supported three-letter currency code.");
       return;
     }
+    const through = text("rate_through");
+    const date = text("quoted_at");
+    if (basis !== "USD" && (text("rate_date") > date || (through || text("rate_date")) < date)) {
+      warn("Use a rate that covers the source date. Enter its end date if it covers a period.");
+      return;
+    }
     if (!decision || !validHash(text("drawing_sha256")) || !validHash(text("source_doc_sha256"))) {
       warn("Confirm the document digests.");
       return;
@@ -243,7 +249,14 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
       split,
       ...(paid ? { quantity_accepted: Number(data.get("quantity_accepted")) } : {}),
       ...(basis !== "USD"
-        ? { fx: { usd_rate: text("usd_rate"), source: text("rate_source"), as_of: text("rate_date") } }
+        ? {
+            fx: {
+              usd_rate: text("usd_rate"),
+              source: text("rate_source"),
+              as_of: text("rate_date"),
+              valid_through: through || undefined,
+            },
+          }
         : {}),
       ...(withLead ? { lead_days: Number(data.get("lead_days")), lead_basis: text("lead_basis") } : {}),
       ...(allCosts ? { charges: fields(data, Object.keys(charges)) } : {}),
@@ -379,6 +392,9 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
               <Field label="Rate date">
                 <input name="rate_date" type="date" required max={today} />
               </Field>
+              <Field label="Rate valid through" hint="Leave blank for a single day.">
+                <input name="rate_through" type="date" />
+              </Field>
             </>
           )}
         </fieldset>
@@ -499,7 +515,7 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
                 <input type="checkbox" name="purpose" value="planning" />
                 Planning
               </label>
-              {kind === "actual" && (
+              {kind === "actual" && !fab && (
                 <label className="desk-check">
                   <input type="checkbox" name="purpose" value="training" />
                   Private calibration study

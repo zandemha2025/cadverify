@@ -9,8 +9,9 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import Field, StrictInt, field_validator, model_validator
+from pydantic import Field, StrictInt, field_validator, model_serializer, model_validator
 
+from src.costing.supplier_holdout import require_specific
 from src.services.supplier_inbox import Charges, Currency, Digest, Label, Money, StrictBody
 
 Count = Annotated[StrictInt, Field(ge=1, le=2_147_483_647)]
@@ -21,6 +22,15 @@ class Exchange(StrictBody):
     usd_rate: Money
     source: Label
     as_of: date
+    valid_through: date | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        # Preserve existing single-day receipt hashes and replay equality.
+        fields = handler(self)
+        if self.valid_through is None:
+            fields.pop("valid_through", None)
+        return fields
 
 
 class Job(StrictBody):
@@ -151,15 +161,24 @@ class Receipt(StrictBody):
 
     def check_observation(self) -> None:
         """Reject ambiguous bases when admitting or rechecking an observation. Keep old rows readable."""
+        if self.kind != "test":
+            for key in ("reference", "supplier_group", "material", "spec_revision", "terms", "permission_ref"):
+                require_specific(getattr(self, key), key)
+            if self.fx:
+                require_specific(self.fx.source, "exchange source")
+        if self.fx and (self.fx.valid_through or self.fx.as_of) < self.quoted_at:
+            raise ValueError("Use the source day's exchange rate or document a period covering that date.")
+        if self.quantity_accepted and self.quantity_accepted > self.quantity:
+            raise ValueError("The accepted count exceeds the approved lot. Reconcile the extra units separately.")
         if self.measurements:
             if self.kind not in ("actual", "test"):
                 raise ValueError("Record measured job results on a separate actual line.")
             if self.measurements.scrap_units and Decimal(self.measurements.scrap_units) % 1:
                 raise ValueError("Scrapped pieces must be whole numbers.")
-        origin = {"quote": self.quantity_quoted, "order": self.quantity_ordered,
+        origin = {"quote": self.quantity_quoted, "order": self.quantity_ordered, "receipt": self.quantity_received,
                   "invoice": self.quantity_invoiced, "actual": self.quantity_invoiced}
         if origin.get(self.kind) not in (None, self.quantity):
-            raise ValueError("The billed or quoted lot differs from the approved price basis. Review it separately.")
+            raise ValueError("The source lot differs from the approved price basis. Review it separately.")
 
     def lot(self) -> Decimal:
         return Decimal(self.amount) * self.quantity / (100 if self.unit == "per_100" else 1)
@@ -190,6 +209,13 @@ def template():
     return ",".join(Receipt.model_fields) + "\r\n"
 
 
+def _distinct_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate evidence field")
+    return fields
+
+
 def parse_csv(raw: bytes):
     if len(raw) > 2_000_000:
         raise HTTPException(413, "Split the file into smaller batches.")
@@ -213,7 +239,7 @@ def parse_csv(raw: bytes):
                         value = int(value)
                 elif key in {"charges", "fx", "measurements", "weldment"}:
                     try:
-                        value = json.loads(value)
+                        value = json.loads(value, object_pairs_hook=_distinct_fields)
                     except json.JSONDecodeError:
                         pass
                 data[key] = value

@@ -107,3 +107,16 @@ def test_stale_complete_flag_cannot_reinstate_missing_lines_or_fall_back_to_anot
         assert catalog_service.route_at_quantity(result, 25) is None
     last = list(csv.DictReader(io.StringIO(cost_decision_service.build_estimates_csv(source))))[-1]
     assert last["unit_cost_usd"] == "" and last["route_complete"] == "False" and last["missing_operations"] == "setup"
+
+
+def test_priced_process_still_requires_operations_when_stored_register_is_incomplete():
+    from src.costing.route_scope import complete
+
+    fields = ["machine", "material", "labor", "amortized_fixed", "tooling"]
+    scope = dict(output="finished_part", required=fields, included=fields, rate_sha256="f" * 64)
+    result = dict(process="injection_molding", operation_scope=scope, line_items=dict.fromkeys(fields, 4.5))
+    assert complete(result)
+    lost = dict(result, operation_scope=dict(scope, required=fields[:-1], included=fields[:-1]),
+                line_items=dict.fromkeys(fields[:-1], 4.5))
+    assert not complete(lost)
+    assert not complete(dict(result, operation_scope=dict(scope, output="near_net_blank")))

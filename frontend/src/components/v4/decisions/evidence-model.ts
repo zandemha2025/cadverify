@@ -33,6 +33,7 @@ export type Evidence = {
   unit: string;
   quantity: number;
   price: string;
+  fx?: { as_of: string; source: string; usd_rate: string; valid_through?: string | null } | null;
   all_in_usd: string | null;
   weldment?: Record<string, string | number> | null;
   quantity_accepted?: number;
@@ -150,6 +151,7 @@ export function trainingCandidate(item: Evidence) {
     item.eligible &&
     item.may_write &&
     item.kind === "actual" &&
+    item.process !== "weldment_fab" &&
     item.split === "development" &&
     item.purposes.includes("training")
   );

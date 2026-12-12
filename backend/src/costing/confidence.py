@@ -5,9 +5,8 @@ confidence interval.* This module produces that interval for one estimate, in
 one of two clearly-distinguished ways:
 
   1. ``measured-residual`` — an EMPIRICAL predictive interval built from the
-     engine's MEASURED residuals against real ground-truth quotes for similar
-     parts/processes (see ``src.costing.groundtruth``). This narrows as real
-     ground truth accrues. It is the only interval that may carry
+     engine's measured errors on held-out jobs for similar parts/processes
+     (see ``src.costing.groundtruth``). It is the only interval that may carry
      ``validated=True`` — and ONLY when every residual behind it came from REAL
      (non-stand-in) ground truth.
 
@@ -30,6 +29,7 @@ The ground-truth ``ResidualModel`` is passed in duck-typed as ``residual_provide
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Callable, Optional, Sequence, Tuple
 
 # A measured-residual interval needs at least this many residuals for the chosen
@@ -127,6 +127,13 @@ def _percentile(sorted_vals: Sequence[float], q: float) -> float:
     return float(sorted_vals[lo]) + frac * float(sorted_vals[lo + 1] - sorted_vals[lo])
 
 
+def usable_residuals(errors: Sequence[float]) -> bool:
+    """All observations must admit the inverse predicted / actual transform."""
+    return len(errors) >= MIN_RESIDUALS and all(
+        type(e) in (int, float) and isfinite(e) and 1 + e > 1e-9 for e in errors
+    )
+
+
 def confidence_interval(
     point_usd: float,
     *,
@@ -146,10 +153,12 @@ def confidence_interval(
     if residual_provider is not None:
         try:
             residuals, from_real, n = residual_provider(process)
+            if (residuals is not None and type(from_real) is bool and type(n) is int
+                    and n == len(residuals) and usable_residuals(residuals)):
+                return _empirical_interval(point_usd, residuals, from_real, n, process, level)
         except Exception:
-            residuals, from_real, n = None, False, 0
-        if residuals is not None and len(residuals) >= MIN_RESIDUALS:
-            return _empirical_interval(point_usd, residuals, from_real, n, process, level)
+            # A failed residual source cannot change the stated uncertainty.
+            pass
     return _assumption_interval(point_usd, assumption_band_pct, level, band_basis)
 
 
@@ -161,10 +170,7 @@ def _empirical_interval(point_usd, residuals, from_real, n, process, level) -> C
     set (e is monotone-decreasing in t, so the upper-e tail gives the lower cost).
     Honest non-parametric band; no Gaussian assumption.
     """
-    s = sorted(float(e) for e in residuals if (1.0 + float(e)) > 1e-9)
-    if len(s) < MIN_RESIDUALS:
-        # everything was degenerate — fall back rather than fabricate
-        return _assumption_interval(point_usd, 100.0 * (max(s) - min(s)) / 2.0 if s else 40.0, level)
+    s = sorted(residuals)
     a = (1.0 - level) / 2.0
     e_lo = _percentile(s, a)
     e_hi = _percentile(s, 1.0 - a)
@@ -173,7 +179,7 @@ def _empirical_interval(point_usd, residuals, from_real, n, process, level) -> C
     high = point_usd / (1.0 + e_lo)
     centre = point_usd / (1.0 + e_med)
     scope = f"process '{process}'" if process else "pooled processes"
-    origin = "REAL ground-truth quotes" if from_real else "STAND-IN (synthetic) records"
+    origin = "REAL held-out job costs" if from_real else "STAND-IN (synthetic) records"
     return ConfidenceInterval(
         low_usd=low,
         high_usd=high,
@@ -182,8 +188,8 @@ def _empirical_interval(point_usd, residuals, from_real, n, process, level) -> C
         method="measured-residual",
         validated=bool(from_real),
         n_samples=int(n),
-        basis=(f"empirical {int(level * 100)}% interval from {n} measured residual(s) "
-               f"for {scope}, sourced from {origin}; centre is the median-bias-corrected cost"),
+        basis=(f"nominal {int(level * 100)}% interval from {n} measured residual(s) "
+               f"for {scope}, sourced from {origin}. The centre is the median-bias-corrected cost."),
         label=("" if from_real
                else "STAND-IN-derived spread — NOT a validated accuracy claim"),
     )

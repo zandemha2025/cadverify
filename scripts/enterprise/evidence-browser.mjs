@@ -46,12 +46,13 @@ await checkWorkspace(async (workspace) => {
     quoted_at: date(-1),
     valid_until: date(5),
     amount: "95.550000",
-    currency: "USD",
+    currency: "CAD",
     quantity_accepted: "249",
     terms: "Factory actual",
     permission_ref: "Synthetic proof only",
   };
   await put(p, terms);
+  await put(p, { usd_rate: "0.75", rate_source: "Invented · 日次 رسوم", rate_date: date(-90) });
   await choose(p, "unit", "each");
   const hashes = {};
   for (const [name, control] of [
@@ -71,6 +72,10 @@ await checkWorkspace(async (workspace) => {
   }
   for (const key of [/Private comparison/, /^Planning$/, /Private calibration study/, /I matched this line/])
     await check(p, key);
+  await button(p, "Preview source line").click();
+  await txt(p, /Use a rate that covers/).waitFor();
+  rec("An expired daily rate cannot preview", !(await head(p, "Check staged rows").count()));
+  await field(p, "rate_through").fill(date(-1));
   for (const width of [320, 390, 768, 1280, 1440])
     for (const direction of ["ltr", "rtl"]) await noClip(p, width, direction);
   await noClip(p, 1280);
@@ -79,6 +84,7 @@ await checkWorkspace(async (workspace) => {
   const draft = await clickFor(p, "Preview source line", "/imports/preview");
   const request = (await submitted).postData();
   const line = JSON.parse(request).rows[0];
+  rec("Explicit exchange period preserved", line.fx.as_of === date(-90) && line.fx.valid_through === date(-1));
   rec(
     "Only the two local hashes were submitted",
     !request.includes("PRIVATE SOURCE") &&
@@ -112,9 +118,12 @@ await checkWorkspace(async (workspace) => {
   const result = await approve(reviewer, id, "accepted", "Reviewed demonstration inputs, no external claim.");
   rec(
     "No fabricated delivered total",
-    result.eligible && result.all_in_usd === null && Math.abs(Number(result.price) - (95.55 * 250) / 249) < 0.000001,
+    result.eligible &&
+      result.all_in_usd === null &&
+      Math.abs(Number(result.price) - (95.55 * 250 * 0.75) / 249) < 0.000001,
   );
   await read(reviewer, "Accepted");
+  await txt(reviewer, "Invented · 日次 رسوم").waitFor();
   await noClip(reviewer, 320, "rtl");
   await noClip(reviewer, 390);
   await view(reviewer, "reviewed-actual", true);
@@ -157,12 +166,20 @@ await checkWorkspace(async (workspace) => {
   await txt(reviewer, "Quarantined").first().waitFor();
   await view(reviewer, "quarantined", true);
   rec("Factor withheld from browser", !(await reviewer.locator(".desk").innerText()).includes(String(fit.factor)));
+  const held = (await req(reviewer, api + "/fits/" + fit.id)).data;
+  rec(
+    "Withdrawn observations stay out of recalculation",
+    held.inputs.length === 0 && !(await reviewer.locator("summary").filter({ hasText: "Recompute from" }).count()),
+  );
   await reviewer.getByRole("combobox", { name: "Study decision" }).selectOption("rollback");
   await field(reviewer, "reason").fill("Remove study after withdrawal.");
   const rolled = await clickFor(reviewer, "Record study review", "/fits/" + fit.id + "/review");
   rec(
     "Withdrawal survives rollback",
-    rolled.status === "rolled_back" && !rolled.production_active && rolled.factor === null,
+    rolled.status === "rolled_back" &&
+      !rolled.production_active &&
+      rolled.factor === null &&
+      !rolled.inputs.length,
   );
   await p.goto(ledger + "?tab=report");
   await p.getByText("No comparable observations. Accuracy is unknown.", { exact: true }).waitFor();
@@ -181,7 +198,7 @@ await checkWorkspace(async (workspace) => {
   const stringify = (obj) =>
     template
       .map((k) => {
-        const v = Array.isArray(obj[k]) ? obj[k].join("|") : obj[k];
+        const v = Array.isArray(obj[k]) ? obj[k].join("|") : k === "fx" ? JSON.stringify(obj[k]) : obj[k];
         return v == null ? "" : '"' + String(v).replaceAll('"', '""') + '"';
       })
       .join(",");

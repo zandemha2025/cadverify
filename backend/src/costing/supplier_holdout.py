@@ -144,11 +144,15 @@ def _positive_int(value: Any, field: str) -> int:
     return value
 
 
+def require_specific(value: str, field: str) -> None:
+    if value.casefold() in _PLACEHOLDER_IDENTIFIERS:
+        _fail(f"{field} must not be a placeholder")
+
+
 def _identifier(value: Any, field: str) -> str:
     if type(value) is not str or not _IDENTIFIER.fullmatch(value):
         _fail(f"{field} must be a non-placeholder retained-evidence identifier")
-    if value.casefold() in _PLACEHOLDER_IDENTIFIERS:
-        _fail(f"{field} must not be a placeholder")
+    require_specific(value, field)
     return value
 
 
@@ -217,7 +221,7 @@ def validate_evidence(
     expected_release_sha: str,
     now: datetime | None = None,
 ) -> SupplierQuoteEvidence:
-    """Validate the exact v1 contract and all commercial accuracy thresholds."""
+    """Validate the exact v2 contract and all commercial accuracy thresholds."""
     if type(payload) is not dict:
         _fail("supplier holdout evidence must be a JSON object")
     fields = frozenset(payload)
@@ -317,6 +321,8 @@ def validate_evidence(
     )
     if sum(process_part_counts.values()) != n_parts:
         _fail("process_part_counts do not account for the full quoted holdout")
+    if sum(process_supplier_counts.values()) < n_suppliers:
+        _fail("process_supplier_counts cannot account for all reported suppliers")
 
     for field in (
         "provenance_locked",

@@ -430,7 +430,7 @@ async def import_records(
 
 
 # ── serialization ──────────────────────────────────────────────────────────
-def calibration_exclusion(r: GroundTruthRecordRow) -> str | None:
+def calibration_exclusion(r: GroundTruthRecordRow | GroundTruthRecord) -> str | None:
     """Use the same eligibility test for the dashboard and the cost calibration feed."""
     if r.source == PUBLIC_QUOTE_SOURCE:
         return "anonymous_reply"
@@ -908,10 +908,9 @@ def recalibrate_from_records(
     HONESTY GATE (item 3): refuses with ``InsufficientGroundTruth`` — BEFORE the
     engine ever runs — when fewer than ``MIN_REAL_RECORDS`` real (non-stand-in)
     records are present. A calibration is emitted ONLY from sufficient REAL data;
-    stand-in records never count toward the floor and can never earn a served,
-    validated calibration.
+    the same floor applies again after removing jobs without costable parts.
     """
-    real = [r for r in records if not getattr(r, "stand_in", True)]
+    real = [r for r in records if calibration_exclusion(r) is None]
     if len(real) < MIN_REAL_RECORDS:
         raise InsufficientGroundTruth(
             n_real=len(real), n_records=len(records), min_real=MIN_REAL_RECORDS
@@ -920,12 +919,15 @@ def recalibrate_from_records(
         # Fresh env read (deployed-config honouring), same as ingest extraction.
         parts_dir = os.environ.get("CADVERIFY_PARTS_DIR")
     loop = run_loop(
-        records,
+        real,
         parts_dir=parts_dir,
         test_fraction=test_fraction,
         seed=seed,
         cache=cache,
     )
+    costable = loop.n_records - len(loop.skipped)
+    if costable < MIN_REAL_RECORDS:
+        raise InsufficientGroundTruth(n_real=costable, n_records=len(records))
     he = loop.heldout_eval
     # A real row is not enough by itself: the served empirical interval needs
     # MIN_RESIDUALS costable REAL rows for the SAME held-out process. Bind this
@@ -938,7 +940,7 @@ def recalibrate_from_records(
         and bool(loop.residual_model.validated_processes)
     )
     inputs = []
-    for record in records:
+    for record in real:
         content = record.to_dict()
         content.pop("part_path", None)
         encoded = json.dumps(content, sort_keys=True, default=str, allow_nan=False, separators=(",", ":"))

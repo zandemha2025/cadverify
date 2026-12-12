@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from src.costing import supplier_holdout as gate
+from src.costing.route_scope import process_family
 
 Id = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.@-]{2,127}$")]
 Sha = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -98,12 +99,9 @@ def _parse(blob: bytes):
 
 
 def family(process: str) -> str:
-    if process in ("cnc_3axis", "cnc_5axis", "cnc_turning"):
-        return "cnc"
-    if process in {"sls", "fdm", "sla", "dlp", "mjf", "dmls", "slm", "ebm", "binder_jetting", "ded", "waam"}:
-        return "additive"
-    if process == "injection_molding":
-        return process
+    name = process_family(process)
+    if name is not None:
+        return name
     raise ValueError("No launch family for the specified process.")
 
 
@@ -113,6 +111,7 @@ def scope_digest(scope: Scope):
 
 def freeze(manifest: bytes) -> Frozen:
     study = Frozen.model_validate(_parse(manifest))
+    gate._identifier(study.author, "author")
     seen: set[str] = set()
 
     def identifiers(row):
@@ -122,6 +121,8 @@ def freeze(manifest: bytes) -> Frozen:
         seen.update(identifiers(source))
     for row in study.predictions:
         family(row.scope.process)
+        for field in ("part", "group", "revision", "site", "material_grade", "terms"):
+            gate._identifier(getattr(row.scope, field), field)
         keys = identifiers(row.scope)
         if keys & seen:
             raise ValueError("Repeated study part or overlap with development.")
@@ -161,6 +162,8 @@ def score(manifest: bytes, bids: bytes, frozen_sha256: str, release: str, now: d
         raise ValueError("The frozen prediction or release does not match.")
     if not (study.frozen_at < register.unblinded_at <= register.reviewed_at <= current < register.expires_at):
         raise ValueError("Check freeze, unblinding, review and approval dates.")
+    for field in ("custodian", "reviewer_id", "approval_id"):
+        gate._identifier(getattr(register, field), field)
     if (not all((register.license_reviewed, register.holdout_excluded_from_tuning, register.provenance_locked))
             or len({study.author, register.custodian, register.reviewer_id}) != 3):
         raise ValueError("Study requires distinct actors and affirmative evidence of rights and isolation.")
@@ -169,6 +172,8 @@ def score(manifest: bytes, bids: bytes, frozen_sha256: str, release: str, now: d
     seen = set()
     lines = set()
     for bid in register.bids:
+        for field in ("rights_ref", "supplier_group", "source_line"):
+            gate._identifier(getattr(bid, field), field)
         key = (bid.scope_sha256, bid.supplier_group)
         line = (bid.source_doc_sha256, bid.source_line)
         if (bid.scope_sha256 not in grouped or key in seen or line in lines

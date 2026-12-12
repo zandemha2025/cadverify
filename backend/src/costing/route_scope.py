@@ -20,6 +20,14 @@ EXTRA = {
 }
 
 
+def process_family(process: str) -> str | None:
+    if process in ("cnc_3axis", "cnc_5axis", "cnc_turning"):
+        return "cnc"
+    if process in {"sls", "fdm", "sla", "dlp", "mjf", "dmls", "slm", "ebm", "binder_jetting", "ded", "waam"}:
+        return "additive"
+    return process if process == "injection_molding" else None
+
+
 def missing_operations(scope: dict, lines: dict) -> list[str]:
     return [name for name in scope["required"] if (
         type(lines.get(name)) not in (int, float) or not math.isfinite(lines[name]) or lines[name] < 0)]
@@ -71,7 +79,17 @@ def omissions(row: dict) -> list[str]:
                 or not isinstance(row.get("line_items"), dict)):
             missing.append("operation_scope")
         else:
-            missing.extend(missing_operations(scope, row.get("line_items") or {}))
+            # Modern records must still cover the process if both a line and
+            # the corresponding entry in the stored operation list disappeared.
+            process = row.get("process")
+            if "output" in scope or "rate_sha256" in scope:
+                if not isinstance(process, str) or process not in EXTRA:
+                    missing.append("operation_scope")
+                else:
+                    required = [*required, *_BASE, *EXTRA[process]]
+                if scope.get("output") != "finished_part":
+                    missing.append("finish_machining" if scope.get("output") == "near_net_blank" else "operation_scope")
+            missing.extend(missing_operations({"required": required}, row["line_items"]))
     if row.get("finish_machining_excluded"):
         missing.append("finish_machining")
     if not missing and row.get("route_complete", True) is not True:

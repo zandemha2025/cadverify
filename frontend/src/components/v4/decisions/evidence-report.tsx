@@ -178,28 +178,32 @@ function FitRow({ fit, changed }: { fit: Fit; changed: () => void }) {
       <small>
         Fingerprint <code>{fit.fingerprint}</code>
       </small>
-      <details className="desk-fold">
-        <summary>Recompute from {fit.inputs.length} inputs</summary>
-        <p>
-          For each drawing take the median ratio of observed to estimated cost. Then take the median across
-          drawings.
-        </p>
-        <ul className="desk-list">
-          {fit.inputs.map((input) => (
-            <li key={input.id}>
-              <Link href={receiptUrl(input.id)}>{input.id}</Link>
-              <p>
-                Observed USD {input.actual} · Estimated USD {input.baseline}
-              </p>
-              <small>
-                SHA-256 <code>{input.fingerprint}</code>
-              </small>
-            </li>
-          ))}
-        </ul>
-      </details>
+      {fit.inputs.length > 0 && (
+        <details className="desk-fold">
+          <summary>Recompute from {fit.inputs.length} inputs</summary>
+          <p>
+            For each CAD file take the median ratio of observed to estimated cost. Then take the median across
+            files.
+          </p>
+          <ul className="desk-list">
+            {fit.inputs.map((input) => (
+              <li key={input.id}>
+                <Link href={receiptUrl(input.id)}>{input.id}</Link>
+                <p>
+                  Observed USD {input.actual} · Estimated USD {input.baseline}
+                </p>
+                <small>
+                  SHA-256 <code>{input.fingerprint}</code>
+                </small>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {fit.status === "quarantined" && (
-        <p className="desk-warning">The permissions, approvals or calculation changed. The factor is withheld.</p>
+        <p className="desk-warning">
+          Check permissions, approvals and the evaluation set. The factor and input prices are withheld.
+        </p>
       )}
       {fit.may_review && fit.status !== "rolled_back" && (
         <form className="desk-stack" onSubmit={submitReview}>
@@ -291,9 +295,7 @@ export function Studies({ records }: { records: Evidence[] }) {
       )}
       {fits.loading && <Waiting />}
       <Problem error={fits.error} retry={fits.retry} />
-      {fits.data?.fits.map((f) => (
-        <FitRow key={f.id} fit={f} changed={renew} />
-      ))}
+      {fits.data?.fits.map((f) => <FitRow key={f.id} fit={f} changed={renew} />)}
     </div>
   );
 }

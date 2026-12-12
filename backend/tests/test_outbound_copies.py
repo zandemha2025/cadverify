@@ -175,6 +175,8 @@ def _app(session) -> FastAPI:
 
 def _session_returning(row):
     session = AsyncMock()
+    session.scalar.return_value = None  # No tenant restriction in the public-link copy fixture.
+    session.scalars.return_value = []  # This source has no controlled usages.
     session.add = MagicMock()
     result = MagicMock()
     result.scalar_one_or_none.return_value = row

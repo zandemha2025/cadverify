@@ -8,6 +8,7 @@ from statistics import median
 
 from sqlalchemy import select
 
+from src.costing.route_scope import process_family
 from src.db.usages import DecisionUsage
 from src.services.accuracy_service import stated_hours
 from src.services.supplier_evidence import exclusions, scoped_rows
@@ -57,14 +58,6 @@ def _metrics(receipt, route):
     yield receipt.kind, route.get("unit_cost_usd"), receipt.price(), route.get("confidence") or {}
 
 
-def _family(process):
-    if process.startswith("cnc"):
-        return "cnc"
-    if process in {"sls", "fdm", "mjf", "sla", "dmls", "slm"}:
-        return "additive"
-    return process
-
-
 async def report(session, ctx):
     series = defaultdict(list)
     missing = Counter()
@@ -103,7 +96,7 @@ async def report(session, ctx):
                      "fully_reconciled": None not in quantities.values() and len(counts) == 1,
                      "tooling_once": receipt.charges.tooling if receipt.charges else None,
                      "currency": receipt.currency, "lead_basis": receipt.lead_basis})
-        slices = [("all", "all"), ("family", _family(receipt.process)), ("shop", receipt.supplier_group),
+        slices = [("all", "all"), ("family", process_family(receipt.process) or receipt.process), ("shop", receipt.supplier_group),
                   ("period", receipt.quoted_at.strftime("%Y-%m")), ("split", receipt.split), ("timing", timing), ("basis", basis)]
         for name, estimate, observed, interval in _metrics(receipt, route):
             observations.append({"metric": name, "observed": str(observed),

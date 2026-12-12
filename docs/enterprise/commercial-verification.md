@@ -9,6 +9,8 @@ Follow the [local setup](../../.cursor/skills/verify-scalecad/SKILL.md). From th
 ```sh
 (cd backend && PYTHONPATH=. "$PYTHON" -m pytest -q \
   tests/test_supplier_evidence_pg.py tests/test_buyer_comparison_pg.py \
+  tests/test_supplier_integrity_pg.py tests/test_confidence_sources.py \
+  tests/test_outbound_copies.py tests/test_outbound_copies_pg.py \
   tests/test_supplier_access_lifecycle_pg.py tests/test_supplier_links_pg.py \
   tests/test_rfq_release_pg.py tests/test_rfq_supplier_copy_pg.py \
   tests/test_commercial_report_pg.py tests/test_commercial_legacy_pg.py \
@@ -27,6 +29,8 @@ for journey in supplier evidence job fabrication commercial progress; do
   E2E_ARTIFACT_DIR="$out/$journey" node "scripts/enterprise/$journey-browser.mjs" || exit 1
 done
 ```
+
+In `evidence`, try a dated CAD-to-USD conversion outside its period. The preview must stay closed. Supply an end date covering the source, then check the reviewer's conversion source and price per accepted unit. Withdraw permission after review. The study must hide its factor and input prices through reload and rollback. [Receipt checks](../../backend/tests/test_supplier_integrity_pg.py) also reserve evaluation files across renamed references. [Job checks](../../backend/tests/test_confidence_sources.py) exercise missing geometry, excluded operations and an unusable residual that previously collapsed a stated ±35% range to zero.
 
 ## Acceptance and remaining decisions
 
