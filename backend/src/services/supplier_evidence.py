@@ -32,6 +32,7 @@ async def actor(session, org, uid):
 
 
 async def _scope(session, ctx, r: Receipt, *, lock=False):
+    r.check_observation()
     if not r.quoted_at <= now().date() <= r.valid_until:
         raise ValueError("The source date or permission is outside its effective period.")
     item = await access.require_usage(session, ctx, r.usage_id, "write", r.usage_version, lock=lock)

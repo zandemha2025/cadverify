@@ -6,6 +6,7 @@ import { useOperation, useRead } from "./data";
 import { stamp, titleCase } from "./domain";
 import {
   fitsPath,
+  jobFields,
   receiptUrl,
   trainingCandidate,
   type Evidence,
@@ -43,10 +44,17 @@ export function PrivateReport() {
       <section className="desk-panel">
         <h2>Private comparisons</h2>
         <p>
-          Each comparison needs a matching prediction, source and permission. Relative error uses the observed value
-          as the denominator. Quotes, orders and actuals are separate. These observations cannot validate the pricing
-          model.
+          Each comparison needs a matching prediction, source and permission. Relative error uses the observed
+          value as the denominator. Quotes, orders and actuals are separate. These observations cannot validate the
+          pricing model. A later source date only establishes calendar order. It cannot establish that the price
+          was hidden when the prediction was recorded.
         </p>
+        {report.lots.some((lot) => lot.basis === "buyer_declared_usd_per_assembly") && (
+          <p className="desk-note">
+            Fabrication comparisons use buyer-declared worksheets. Inspect the breakdown by basis to separate them
+            from engine estimates.
+          </p>
+        )}
         {Object.entries(report.metrics)
           .filter(([, v]) => v.count > 0)
           .map(([key, value]) => (
@@ -74,7 +82,7 @@ export function PrivateReport() {
         )}
         {report.breakdown.length > 0 && (
           <details className="desk-fold">
-            <summary>Breakdown by process, supplier, period and dataset</summary>
+            <summary>Breakdown by process, supplier, period, timing, basis and dataset</summary>
             {report.breakdown.map((r) => (
               <div className="desk-event" key={JSON.stringify([r.group, r.value, r.metric])}>
                 <b dir="auto">
@@ -106,8 +114,28 @@ export function PrivateReport() {
                   currency: lot.currency,
                   tooling_once: lot.tooling_once,
                   day_basis: lot.lead_basis,
+                  model: lot.model_version,
+                  basis: lot.basis ? titleCase(lot.basis) : "Unknown",
+                  estimate_date: lot.snapshot_date,
+                  source_date: lot.source_date,
+                  timing: lot.timing ? titleCase(lot.timing) : "Unknown",
                 }}
               />
+              {lot.observations?.length > 0 && (
+                <details className="desk-fold">
+                  <summary>Inspect matched and missing values</summary>
+                  <p>
+                    Prices are USD per piece, adjusted for accepted pieces when available. Tooling above is a
+                    single charge in the original currency.
+                  </p>
+                  {lot.observations.map((row) => (
+                    <div className="desk-event" key={row.metric}>
+                      <b>{jobFields[row.metric] ?? titleCase(row.metric)}</b>
+                      <Facts values={{ observed: row.observed, estimate: row.estimated ?? "Unavailable" }} />
+                    </div>
+                  ))}
+                </details>
+              )}
             </li>
           ))}
         </ol>
@@ -153,7 +181,8 @@ function FitRow({ fit, changed }: { fit: Fit; changed: () => void }) {
       <details className="desk-fold">
         <summary>Recompute from {fit.inputs.length} inputs</summary>
         <p>
-          For each drawing take the median ratio of observed to estimated cost. Then take the median across drawings.
+          For each drawing take the median ratio of observed to estimated cost. Then take the median across
+          drawings.
         </p>
         <ul className="desk-list">
           {fit.inputs.map((input) => (
@@ -216,8 +245,8 @@ export function Studies({ records }: { records: Evidence[] }) {
   return (
     <div className="desk-stack">
       <p className="desk-note">
-        Private calculations only. Neither approval nor rollback changes production prices. Withdrawing a source puts
-        its dependent calculations on hold.
+        Private calculations only. Neither approval nor rollback changes production prices. Withdrawing a source
+        puts its dependent calculations on hold.
       </p>
       {!!options.length ? (
         <form onSubmit={calculate} className="desk-panel desk-stack">
@@ -255,8 +284,8 @@ export function Studies({ records }: { records: Evidence[] }) {
       ) : (
         <Empty title="No eligible inputs to fit">
           <p>
-            Study inputs require independently accepted actual costs, permission for training and write access. Trials
-            and held-out results stay separate.
+            Study inputs require independently accepted actual costs, permission for training and write access.
+            Trials and held-out results stay separate.
           </p>
         </Empty>
       )}
@@ -281,7 +310,11 @@ export function Lineage() {
     e.preventDefault();
     const reason = textField(new FormData(e.currentTarget), "reason");
     void op.run(
-      () => op.submit<{ stale: string[] }>(supplier + "/impact/quarantine", { fingerprint: legacy.fingerprint, reason }),
+      () =>
+        op.submit<{ stale: string[] }>(supplier + "/impact/quarantine", {
+          fingerprint: legacy.fingerprint,
+          reason,
+        }),
       (r) => {
         feedback(String(r.stale.length) + " decisions marked stale.");
         data.retry();
@@ -318,9 +351,9 @@ export function Lineage() {
         <form className="desk-panel desk-stack" onSubmit={quarantine}>
           <h2>Quarantine historical results</h2>
           <p className="desk-warning">
-            This holds {unknown.length} unresolved decisions, including older prices already marked stale.
-            Existing public links close. You can still inspect the originals. Recheck the part before sharing,
-            exporting or approving a price.
+            This holds {unknown.length} unresolved decisions, including older prices already marked stale. Existing
+            public links close. You can still inspect the originals. Recheck the part before sharing, exporting or
+            approving a price.
           </p>
           <Field label="Reason for quarantine">
             <input name="reason" required maxLength={160} dir="auto" />

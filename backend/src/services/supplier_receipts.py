@@ -149,9 +149,23 @@ class Receipt(StrictBody):
                 raise ValueError("Reconcile fabrication costs, including fit-up, joining and inspection.")
         return self
 
+    def check_observation(self) -> None:
+        """Reject ambiguous bases when admitting or rechecking an observation. Keep old rows readable."""
+        if self.measurements:
+            if self.kind not in ("actual", "test"):
+                raise ValueError("Record measured job results on a separate actual line.")
+            if self.measurements.scrap_units and Decimal(self.measurements.scrap_units) % 1:
+                raise ValueError("Scrapped pieces must be whole numbers.")
+        origin = {"quote": self.quantity_quoted, "order": self.quantity_ordered,
+                  "invoice": self.quantity_invoiced, "actual": self.quantity_invoiced}
+        if origin.get(self.kind) not in (None, self.quantity):
+            raise ValueError("The billed or quoted lot differs from the approved price basis. Review it separately.")
+
+    def lot(self) -> Decimal:
+        return Decimal(self.amount) * self.quantity / (100 if self.unit == "per_100" else 1)
+
     def price(self) -> Decimal:
-        recurring = Decimal(self.amount) / (100 if self.unit == "per_100" else 1)
-        return recurring * self.rate() * self.quantity / (self.quantity_accepted or self.quantity)
+        return self.lot() * self.rate() / (self.quantity_accepted or self.quantity)
 
     def rate(self) -> Decimal:
         return Decimal(self.fx.usd_rate) if self.fx else Decimal(1)
@@ -159,8 +173,8 @@ class Receipt(StrictBody):
     def all_in(self):
         if not self.charges or self.charges.inspection is None:
             return None
-        billed = self.quantity_accepted or self.quantity
-        return self.price() + sum(map(Decimal, self.charges.model_dump().values())) * self.rate() / billed
+        charges = sum(map(Decimal, self.charges.model_dump().values()))
+        return (self.lot() + charges) * self.rate() / (self.quantity_accepted or self.quantity)
 
 
 class Batch(StrictBody):

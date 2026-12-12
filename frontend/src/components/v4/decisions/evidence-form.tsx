@@ -8,7 +8,7 @@ import { validHash, type Queue, type Usage } from "./domain";
 import { Facts, SourceData } from "./facts";
 import { sentPath, supplier, textField, fields, charges, type RequestDetail } from "./sourcing-model";
 import { Price } from "./sourcing-parts";
-import { entryUrl, type Stage } from "./evidence-model";
+import { entryUrl, jobFields, stageFields, type Stage } from "./evidence-model";
 import { PreviewBatch } from "./evidence-stage";
 
 function Hash({ name, label }: { name: string; label: string }) {
@@ -204,7 +204,11 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
       warn("Confirm the document digests.");
       return;
     }
+    const observations = Object.entries(fields(data, Object.keys(jobFields))).filter(([, v]) => !!v);
+    const counts = stageFields.filter((k) => text(k)).map((k) => [k, Number(text(k))]);
     const line = {
+      ...Object.fromEntries(counts),
+      ...(observations.length ? { measurements: Object.fromEntries(observations) } : {}),
       ...fields(data, [
         "reference",
         "spec_revision",
@@ -302,8 +306,8 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
       <form className="desk-panel desk-stack" onSubmit={preview} hidden={!!stage} autoComplete="off">
         <h2>Source line</h2>
         <p>
-          Use only records you have permission to share. If the supplier or price is unknown, leave the use without a
-          receipt. For practice, use a test record.
+          Use only records you have permission to share. If the supplier or price is unknown, leave the use without
+          a receipt. For practice, use a test record.
         </p>
         <fieldset className="desk-grid" disabled={op.busy}>
           <Field label="Record type">
@@ -378,6 +382,44 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
             </>
           )}
         </fieldset>
+        {paid && (
+          <>
+            <h3>Trace this lot</h3>
+            <p>
+              Enter known counts from the same lot. Leave missing stages blank. A different billed lot needs a
+              separate review.
+            </p>
+            <fieldset className="desk-grid" disabled={op.busy}>
+              {stageFields.map((name) => (
+                <Field key={name} label={"Pieces " + name.slice(9)}>
+                  <input name={name} type="number" min={1} max={2147483647} />
+                </Field>
+              ))}
+            </fieldset>
+          </>
+        )}
+        {kind === "actual" && (
+          <>
+            <h3>Job observations</h3>
+            <p>
+              Use measured totals for this lot, except for the run time per good unit. Enter zero only when
+              observed. Leave unknown fields empty.
+            </p>
+            <fieldset className="desk-grid" disabled={op.busy}>
+              {Object.entries(jobFields).map(([name, label]) => (
+                <Field key={name} label={label}>
+                  <input
+                    name={name}
+                    type="number"
+                    min={0}
+                    max={name === "yield_fraction" ? 1 : 9999999999}
+                    step={name === "scrap_units" ? 1 : 0.000001}
+                  />
+                </Field>
+              ))}
+            </fieldset>
+          </>
+        )}
         <label className="desk-check">
           <input type="checkbox" checked={withLead} disabled={!!offer} onChange={(e) => lead(e.target.checked)} />
           The record includes a lead time.
@@ -391,7 +433,12 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
           </div>
         )}
         <label className="desk-check">
-          <input type="checkbox" checked={allCosts} disabled={!!offer} onChange={(e) => setCosts(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={allCosts}
+            disabled={!!offer}
+            onChange={(e) => setCosts(e.target.checked)}
+          />
           All extra charges for the lot are known.
         </label>
         {allCosts ? (
@@ -465,8 +512,8 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
           <p className="desk-warning">Test records stay excluded from comparisons, planning and calibration.</p>
         )}
         <label className="desk-check">
-          <input type="checkbox" required />I matched this line to the approved revision and confirmed permission to
-          stage these fields.
+          <input type="checkbox" required />I matched this line to the approved revision and confirmed permission
+          to stage these fields.
         </label>
         {problem && <p role="alert">{problem}</p>}
         <Problem error={op.error} />

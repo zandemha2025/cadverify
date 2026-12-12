@@ -4,8 +4,17 @@ import { useState, type FormEvent } from "react";
 import { R } from "../routes";
 import { Badge, Empty, Field, Problem, Save } from "./components";
 import { useOperation } from "./data";
-import { stamp, titleCase } from "./domain";
-import { entryUrl, receiptUrl, registerPath, statuses, type Register, type Evidence } from "./evidence-model";
+import { components, stamp, titleCase } from "./domain";
+import {
+  entryUrl,
+  receiptUrl,
+  registerPath,
+  statuses,
+  jobFields,
+  stageFields,
+  type Register,
+  type Evidence,
+} from "./evidence-model";
 import { Facts, SourceData } from "./facts";
 import { textField } from "./sourcing-model";
 
@@ -17,8 +26,8 @@ export function Records({ list }: { list: Register }) {
     return (
       <Empty title="No source lines in your scope">
         <p>
-          Start with a verified order or an approved drawing. If no commercial data is available, use a test line to
-          rehearse the steps. Leave actual costs unknown.
+          Start with a verified order or an approved drawing. If no commercial data is available, use a test line
+          to rehearse the steps. Leave actual costs unknown.
         </p>
         <Link className="btn ink" href={R.ledger + "?tab=add"}>
           Choose a decision
@@ -134,6 +143,7 @@ export function ReceiptView({ row: r, refresh }: { row: Evidence; refresh: () =>
           values={{
             source_amount: r.currency + " " + r.amount + " " + (r.unit === "each" ? "per piece" : "per 100"),
             lot: r.quantity,
+            ...Object.fromEntries(stageFields.filter((name) => r[name] != null).map((name) => [name, r[name]])),
             accepted_quantity: r.quantity_accepted,
             unit_usd: r.price,
             delivered_unit_usd: r.all_in_usd,
@@ -146,6 +156,37 @@ export function ReceiptView({ row: r, refresh }: { row: Evidence; refresh: () =>
             grade: r.material,
           }}
         />
+        {r.weldment && (
+          <>
+            <h3>Fabrication source per assembly</h3>
+            <p>
+              Check each amount in {r.currency} against the original record. The approved worksheet is a separate
+              buyer declaration.
+            </p>
+            <Facts
+              values={{
+                lot: r.weldment.lot,
+                shop_process: r.weldment.shop_process,
+                inspection: r.weldment.inspection,
+                ...Object.fromEntries(components.map((key) => [key, r.weldment?.[key]])),
+                assembly_sha256: r.weldment.assembly_sha256,
+                approved_worksheet_sha256: r.weldment.breakdown_sha256,
+              }}
+            />
+          </>
+        )}
+        {r.measurements && (
+          <>
+            <h3>Job observations</h3>
+            <Facts
+              values={Object.fromEntries(
+                Object.entries(r.measurements)
+                  .filter(([, value]) => value != null)
+                  .map(([key, value]) => [jobFields[key] ?? key, value]),
+              )}
+            />
+          </>
+        )}
         <p>
           <small>
             Receipt <code>{r.id}</code>
@@ -196,8 +237,8 @@ export function ReceiptView({ row: r, refresh }: { row: Evidence; refresh: () =>
           <>
             {r.own_receipt && (
               <p className="desk-note">
-                You submitted this line. A different person with purchasing authority must review it. You can dispute
-                or withdraw permission here.
+                You submitted this line. A different person with purchasing authority must review it. You can
+                dispute or withdraw permission here.
               </p>
             )}
             {r.kind === "test" && <p>Test data cannot be approved.</p>}

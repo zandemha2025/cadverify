@@ -34,7 +34,13 @@ export type Evidence = {
   quantity: number;
   price: string;
   all_in_usd: string | null;
+  weldment?: Record<string, string | number> | null;
   quantity_accepted?: number;
+  quantity_quoted?: number;
+  quantity_ordered?: number;
+  quantity_received?: number;
+  quantity_invoiced?: number;
+  measurements?: Record<string, string | null> | null;
   supplier_group: string;
   source_doc_sha256: string;
   drawing_sha256: string;
@@ -74,9 +80,34 @@ export type Impact = {
     fingerprint: string;
     bundle: { status: string };
     sources: Record<string, number>;
-    decisions: Array<{ id: string; impact: string; stale: boolean; quarantined: boolean; pdf_count: number | null }>;
+    decisions: Array<{
+      id: string;
+      impact: string;
+      stale: boolean;
+      quarantined: boolean;
+      pdf_count: number | null;
+    }>;
   };
 };
+export const jobFields: Record<string, string> = {
+  setup_minutes_batch: "Setup minutes per batch",
+  run_minutes_good_unit: "Run minutes per good unit",
+  unattended_minutes: "Unattended machine minutes",
+  labor_minutes: "Post-processing labor minutes",
+  inspection_minutes: "Inspection minutes",
+  secondary_minutes: "Secondary operation minutes",
+  scrap_units: "Scrapped pieces",
+  yield_fraction: "Yield (0 to 1)",
+  delivered_days: "Days to delivery",
+};
+
+export const stageFields = [
+  "quantity_quoted",
+  "quantity_ordered",
+  "quantity_received",
+  "quantity_invoiced",
+] as const;
+
 export type Metric = {
   count: number;
   relative_count: number;
@@ -91,6 +122,12 @@ export type Report = {
   breakdown: Array<Metric & { group: string; value: string; metric: string }>;
   lots: Array<{
     id: string;
+    basis: string;
+    timing: string;
+    snapshot_date: string | null;
+    source_date: string;
+    model_version: string;
+    observations: Array<{ metric: string; observed: string; estimated: string | null }>;
     fully_reconciled: boolean;
     difference: boolean;
     currency: string;
