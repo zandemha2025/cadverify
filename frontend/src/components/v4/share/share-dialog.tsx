@@ -23,6 +23,7 @@ import {
   endsText,
   linkPayload,
   madeText,
+  parseQuoteQuantity,
   replacesText,
   seesLines,
   type LinkChoice,
@@ -279,7 +280,18 @@ export function ShareDialog({
                 <div className="shd-two">
                   <label className="field">
                     Quantity
-                    <input type="text" inputMode="numeric" placeholder={reading ? "Reading…" : "Not given"} value={shows.quantity} onChange={(e) => ((quantityEdited.current = true), setShows({ ...shows, quantity: e.target.value }))} />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder={reading ? "Reading…" : "Not given"}
+                      value={shows.quantity}
+                      aria-invalid={parseQuoteQuantity(shows.quantity) === undefined}
+                      onChange={(e) => {
+                        quantityEdited.current = true;
+                        setShows({ ...shows, quantity: e.target.value });
+                        setErr(null);
+                      }}
+                    />
                   </label>
                   <label className="field">
                     Note to the supplier

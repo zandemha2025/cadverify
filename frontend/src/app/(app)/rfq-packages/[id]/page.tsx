@@ -99,7 +99,7 @@ export default function RfqPackageDetailPage({
         </Card>
       </div>
 
-      {!pkg.live_supplier_send && (
+      {!pkg.live_supplier_send && pkg.release_ready !== false && (
         <p className="text-sm text-muted-foreground">
           Not sent by ScaleCAD: download the ZIP and send it yourself. Replies aren&apos;t tracked.
         </p>

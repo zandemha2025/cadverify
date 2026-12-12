@@ -21,7 +21,7 @@ import { canMutateWorkspace } from "@/lib/role-capabilities";
 import { R, TABS } from "../routes";
 import { Chip, Content, PageHead, cx } from "../ui";
 import { ShareDialog } from "../share/share-dialog";
-import { COST_WARNING } from "../share/words";
+import { COST_WARNING, parseQuoteQuantity } from "../share/words";
 import { linkEndText, type LinkStatus } from "../datacontrol/words";
 import {
   ApiError,
@@ -48,9 +48,10 @@ import "./packages.css";
 let keptPicks: Set<string> = new Set();
 let keptScope: "latest" | "all" = "latest";
 
-const PACKAGE_NOTE = "ScaleCAD doesn't send packages or track replies. Download the ZIP or share a link, and send it yourself.";
+const PACKAGE_NOTE = "ScaleCAD doesn't send packages or track replies.";
+const READY_NOTE = "Download the ZIP or share a link, and send it yourself.";
 /** What a supplier's copy leaves out (backend src/services/outbound.py and rfq_package_service.py). */
-const PACKAGE_PRIVATE = "Never in it: your machines, rates, in-house routes and choices, approvals and notes.";
+const PACKAGE_PRIVATE = "Your machines, rates, in-house routes, approvals and internal notes stay private.";
 
 /* ── previews: each record as the package would ask for it ──────────────── */
 
@@ -445,16 +446,12 @@ function Builder({
     if (off) return;
     const quantities: Record<string, number | null> = {};
     for (const r of chosen) {
-      const v = qtyOf(r.id).trim();
-      if (!v) {
-        quantities[r.id] = null;
-        continue;
-      }
-      if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 10_000_000) {
+      const quantity = parseQuoteQuantity(qtyOf(r.id));
+      if (quantity === undefined) {
         setErr(`${r.filename}: the quantity is a whole number from 1 to 10,000,000.`);
         return;
       }
-      quantities[r.id] = Number(v);
+      quantities[r.id] = quantity;
     }
     if (replyBy && replyBy < isoToday()) {
       setErr("The reply-by date has passed. Pick today or later.");
@@ -842,7 +839,7 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
           </div>
         ) : null}
         <p className="ro-note" style={{ margin: "0 12px" }}>
-          {PACKAGE_NOTE} {PACKAGE_PRIVATE}
+          {PACKAGE_NOTE} {!draft && READY_NOTE} {PACKAGE_PRIVATE}
         </p>
         <div className="kv ev" style={{ marginTop: 6 }}>
           <span>Requested by</span>

@@ -78,6 +78,14 @@ export function endsText(choice: LinkChoice, now = new Date()): string {
   return `Works for ${choice.days === 1 ? "1 day" : `${choice.days} days`}, until ${dayText(addDays(now, choice.days))}.`;
 }
 
+/** Clearing a quantity sends null. An invalid entry must block the request. */
+export function parseQuoteQuantity(input: string): number | null | undefined {
+  const text = input.trim();
+  if (!text) return null;
+  const quantity = Number(text);
+  return /^\d+$/.test(text) && quantity >= 1 && quantity <= 10_000_000 ? quantity : undefined;
+}
+
 /** The request body, or the plain reason it can't be sent. */
 export function linkPayload(kind: ShareKind, choice: LinkChoice, shows: LinkShows | null, now = new Date()): { ok: true; body: LinkPayload } | { ok: false; error: string } {
   const body: LinkPayload = {};
@@ -93,11 +101,9 @@ export function linkPayload(kind: ShareKind, choice: LinkChoice, shows: LinkShow
     body.include_cost = shows.includeCost;
     body.include_cad = shows.includeCad;
     body.note = shows.note.trim() || null;
-    const q = shows.quantity.trim();
-    if (q) {
-      if (!/^\d+$/.test(q) || Number(q) < 1 || Number(q) > 10_000_000) return { ok: false, error: "Quantity is a whole number from 1 to 10,000,000." };
-      body.quantity = Number(q);
-    } else body.quantity = null;
+    const quantity = parseQuoteQuantity(shows.quantity);
+    if (quantity === undefined) return { ok: false, error: "Quantity is a whole number from 1 to 10,000,000." };
+    body.quantity = quantity;
   }
   return { ok: true, body };
 }
@@ -130,7 +136,8 @@ export function seesLines(x: SeesInput): string[] {
   const lines = [`${x.name}: its size and material`];
   lines.push(x.specs?.length ? x.specs.join(" · ") : "Specs: none declared on the part");
   if (x.process) lines.push(`Requested process: ${wayName(x.process)}`);
-  if (s?.quantity.trim()) lines.push(`Quantity: ${Number(s.quantity).toLocaleString("en-US")}`);
+  const quantity = parseQuoteQuantity(s?.quantity ?? "");
+  if (quantity != null) lines.push(`Quantity: ${quantity.toLocaleString("en-US")}`);
   if (s?.note.trim()) lines.push("Your note");
   if (s?.includeCad) lines.push("The CAD file, to download");
   if (s?.includeCost) lines.push("Your cost estimate: the price per part, its lines and the process it picks");
@@ -138,7 +145,7 @@ export function seesLines(x: SeesInput): string[] {
 }
 
 /** What never leaves, whatever is picked. */
-export const NEVER_SHOWN = "Never shown: your machines, rates, notes, approvals and who checked the part.";
+export const NEVER_SHOWN = "Your machines, rates, internal notes, approvals and reviewer names stay private.";
 export const WHO_OPENS = "Anyone with the link, without signing in.";
 export const COST_WARNING = "The supplier will see your should-cost: price per part, its lines and the process it picks. Quotes tend to come back at that price.";
 

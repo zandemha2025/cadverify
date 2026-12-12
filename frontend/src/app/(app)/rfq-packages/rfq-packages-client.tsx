@@ -112,7 +112,7 @@ export function RfqPackagesClient() {
     <div className="space-y-6">
       <PageHeader
         title="RFQ packages"
-        subtitle="Requests for quote built from saved cost decisions. ScaleCAD doesn't send packages or track replies: download the ZIP and send it yourself."
+        subtitle="Requests for quote built from saved cost decisions. Drafts stay internal. You send ready packages yourself. ScaleCAD doesn’t track replies."
         actions={
           <Button variant="secondary" size="sm" onClick={() => void refresh()} disabled={loading}>
             <RefreshCw /> Refresh

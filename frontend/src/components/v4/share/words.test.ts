@@ -50,3 +50,21 @@ test("preview names the requested process without inventing a quantity", () => {
   assert.ok(lines.includes("Requested process: 5-axis milling"));
   assert.ok(!lines.some(line => line.includes("Quantity")));
 });
+
+test("the supplier preview only shows quantities that can be sent", () => {
+  for (const input of ["رقم", "1.5", "0", "10000001", "-2", "1e3", "9".repeat(400)]) {
+    const shows = { ...SHOWS, quantity: input };
+    const lines = seesLines({ kind: "record", name: "tube.stl", shows });
+    assert.ok(!lines.some(line => line.startsWith("Quantity:")), lines.join(" / "));
+    assert.equal(linkPayload("record", { days: 7, date: null }, shows).ok, false);
+  }
+  for (const [input, quantity] of [[" 001 ", 1], ["10000000", 10000000], ["  ", null]] as const) {
+    const shows = { ...SHOWS, quantity: input };
+    const lines = seesLines({ kind: "record", name: "tube.stl", shows });
+    const preview = lines.find(line => line.startsWith("Quantity:"));
+    assert.equal(preview, quantity === null ? undefined : `Quantity: ${quantity.toLocaleString("en-US")}`);
+    const request = linkPayload("record", { days: 7, date: null }, shows);
+    assert.ok(request.ok);
+    assert.equal(request.body.quantity, quantity);
+  }
+});

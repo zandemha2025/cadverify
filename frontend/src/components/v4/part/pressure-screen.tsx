@@ -13,8 +13,15 @@ export function PressureScreen({ partKey, stl, blocked }: { partKey: string | nu
   const [units, setUnits] = React.useState("");
   const [result, setResult] = React.useState<PressureResult | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const outcome = React.useRef<HTMLDivElement>(null);
   const inputs = pressureInput(rated, grade, stl, units);
   const invalidRating = !!rated && !validPressure(rated);
+
+  React.useEffect(() => {
+    if (result && window.matchMedia("(max-width:900px)").matches) {
+      outcome.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [result]);
 
   async function screen() {
     if (!partKey || !inputs || blocked || busy) return;
@@ -75,7 +82,7 @@ export function PressureScreen({ partKey, stl, blocked }: { partKey: string | nu
             <button className="btn sm ink" type="button" disabled={!inputs || busy} onClick={() => void screen()}>
               {busy ? "Measuring wall…" : "Screen stored CAD"}
             </button>
-            <div role="status" aria-live="polite">
+            <div ref={outcome} className="pressure-result" role="status" aria-live="polite">
               {result && <><b>{result.heading}</b><div>{result.message}</div></>}
             </div>
           </div>

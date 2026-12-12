@@ -63,12 +63,10 @@ function bodySteps(s: CheckSession, steps: Step[]): Step[] {
   if (v.geometry.is_watertight && !s.result?.costGeometryInvalid) {
     return steps.map((x) => (x.t === "Measured" && x.state === "done" ? { ...x, d: `${x.d} · ${plural(pt.body_count, "body", "bodies")}` } : x));
   }
-  const done = s.status !== "running";
   return [
     steps[0],
     measured,
     { t: "Bodies read", d: [pt.summary, contactsNoteToShow(pt)].filter(Boolean).join(" "), state: "done" },
-    { t: "Each body checked", d: done ? "On the part page, body by body · no check used" : "Waiting", state: done ? "done" : "wait" },
   ];
 }
 
@@ -113,8 +111,13 @@ export function progressModel(s: CheckSession) {
   const title = running ? (s.sample ? "Checking the sample" : "Checking") : stopped ? "Stopped at Measured" : unchecked ? "Not checked yet" : "Checked";
   // The expected time comes from how long checks take here (ProgressPanel fills it); never a fixed promise.
   const meta = running ? [s.file.name, s.sample ? "No check used" : null] : stopped ? [s.file.name, "Not watertight"] : unchecked ? [s.file.name, "The file is kept"] : [s.file.name, seconds(elapsed)];
-  const foot = running ? "Hiding this doesn’t stop the check." : stopped ? "Nothing after this step ran." : unchecked ? "Nothing after Received ran." : "Same file, same result, every time.";
-  return { steps, running, stopped, title, meta, foot, busy: bv };
+  const byBody = readsAsBodies(s.validation ?? r?.validation, s.file.name);
+  const foot = running ? "Hiding this doesn’t stop the check."
+    : stopped ? "Nothing after this step ran."
+    : unchecked ? "Nothing after Received ran."
+    : byBody ? "Open Body by body to see materials and available prices."
+    : "Same file, same result, every time.";
+  return { steps, running, stopped, title, meta, foot, byBody, busy: bv };
 }
 
 export function ProgressPanel({
@@ -214,7 +217,7 @@ export function ProgressPanel({
           </li>
         ))}
       </ol>
-      <MaterialAsk session={session} />
+      {!m.byBody && <MaterialAsk session={session} />}
       <div className="ft">
         <span>{m.foot}</span>
         {action}
