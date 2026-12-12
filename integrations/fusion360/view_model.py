@@ -6,16 +6,17 @@ did not carry.
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 _SEVERITY_ORDER = {"ERROR": 0, "WARNING": 1, "INFO": 2}
 
 
 def verdict_line(validation: dict) -> str:
-    v = (validation or {}).get("overall_verdict") or "unknown"
+    v = (validation or {}).get("overall_verdict") or "Review the manufacturing checks"
     best = (validation or {}).get("best_process") or ""
-    words = {"pass": "Manufacturable as drawn", "issues": "Issues to fix",
-             "fail": "Not manufacturable as drawn"}.get(v, v)
+    words = {"pass": "No blocking findings reported", "issues": "Issues to fix",
+             "fail": "Blocking findings reported"}.get(v, v)
     return words + (f" — best route: {_process_words(best)}" if best else "")
 
 
@@ -49,6 +50,9 @@ def cost_rows(cost: dict) -> list[dict]:
     """One row per process×quantity, cheapest first, with the honesty band."""
     rows = []
     for est in (cost or {}).get("estimates") or []:
+        if (est.get("route_complete", True) is not True or est.get("missing_operations")
+                or est.get("finish_machining_excluded") or est.get("spec_excluded") or est.get("environment_excluded")):
+            continue
         confidence = est.get("confidence") or {}
         rows.append({
             "process": _process_words(est.get("process")),
@@ -66,14 +70,15 @@ def cost_rows(cost: dict) -> list[dict]:
 
 def recommendation(cost: dict) -> Optional[str]:
     d = (cost or {}).get("decision") or {}
-    return d.get("recommendation") or d.get("summary") or None
+    summary = d.get("summary")
+    return summary if isinstance(summary, str) else None
 
 
-def deep_link(origin: str, cost: dict) -> str:
-    saved = (cost or {}).get("saved") or {}
-    if saved.get("id"):
-        return origin.rstrip("/") + "/analyses/" + saved["id"]
-    return origin.rstrip("/") + "/history"
+def deep_link(web_origin: str, cost: dict) -> Optional[str]:
+    record = ((cost or {}).get("saved") or {}).get("id")
+    if not isinstance(record, str) or not re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", record):
+        return None
+    return web_origin.rstrip("/") + "/app/parts/records/" + record
 
 
 def geometry_line(validation: dict) -> str:

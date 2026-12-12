@@ -112,6 +112,10 @@ async def test_fusion_missing_conflicting_and_mismatched_values(lab):
                         SAMPLE.replace(b"ENDSEC;", b"#4000 = LENGTH_UNIT();\nENDSEC;")):
             data = manifest(policy, artifact_sha256=hashlib.sha256(content).hexdigest())
             assert (await send(client, data, content)).status_code == 422
+        oversized = b"x" * (5 * 1024 * 1024 + 1)
+        data = manifest(policy, artifact_sha256=hashlib.sha256(oversized).hexdigest())
+        denied = await send(client, data, oversized)
+        assert denied.status_code == 413 and "5 MiB" in denied.json()["detail"]
 
 
 async def test_two_exports_keep_one_receipt_and_an_exact_browser_record(lab):
@@ -137,10 +141,25 @@ async def test_two_exports_keep_one_receipt_and_an_exact_browser_record(lab):
         assert (await client.get(url)).json() == receipt
         for changed in ({"label": "other"}, {"material_class": "steel"}, {"quantities": [100]}):
             assert (await send(client, {**data, **changed})).status_code == 409
+        alias = manifest(policy, document_id="urn:fixture:2", version_id="urn:fixture:2?v=2", label="Other")
+        other = await send(client, alias)
+        assert other.status_code in (200, 409)
+        if other.status_code == 200:
+            async with get_session_factory()() as session:
+                saved_id = other.json()["cost"]["saved"]["id"]
+                saved = await session.scalar(select(CostDecision).filter_by(org_id=lab["org"], ulid=saved_id))
+                assert saved and saved.filename == "Other.step"
         newer = manifest(policy, version_id="urn:fixture:1?v=3", revision=3, latest_revision=3)
-        assert (await send(client, newer)).status_code == 200
+        posted = await send(client, newer)
+        assert posted.status_code == 200
         assert (await send(client, data)).status_code == 409
         assert (await client.get(url)).status_code == 409
+        async with get_session_factory()() as session:
+            key = (await session.scalars(select(ApiKey).filter_by(org_id=lab["org"], scope="read_write"))).one()
+            key.revoked_at = now()
+            await session.commit()
+        assert (await client.get(BASE + "/exports/" + posted.json()["receipt"]["id"])).status_code == 401
+        assert (await send(client, newer)).status_code == 401
 
 
 async def test_capacity_denial_issues_no_receipt_then_retry_is_idempotent(lab, monkeypatch):
@@ -165,3 +184,60 @@ async def test_capacity_denial_issues_no_receipt_then_retry_is_idempotent(lab, m
             assert ok.status_code == 200, ok.text[:150]
             assert (await send(client, data)).json()["receipt"] == ok.json()["receipt"]
     compute_budget.reset_for_tests()
+
+
+async def test_packaged_transport_reopens_real_http_receipt(lab, monkeypatch, tmp_path):
+    import socket
+    import subprocess
+    import sys
+
+    import uvicorn
+    from src.api.cost_decisions import router as decisions
+    from src.auth.dashboard_session import COOKIE_NAME, sign
+
+    directory = Path(__file__).resolve().parents[2] / "integrations" / "fusion360"
+    archive = tmp_path / "local-test.zip"
+    subprocess.run([str(directory / "package.sh"), str(archive)], check=True)
+    monkeypatch.syspath_prepend(str(archive / "ScaleCADCheck"))
+    monkeypatch.delitem(sys.modules, "scalecad_client", raising=False)
+    import scalecad_client
+
+    assert str(archive) in scalecad_client.__file__
+    lab["app"].include_router(decisions, prefix="/api/v1/cost-decisions")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        lab["api"] = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        lab["configure"]()
+        server = uvicorn.Server(uvicorn.Config(
+            lab["app"], host="127.0.0.1", log_level="error", access_log=False, proxy_headers=False))
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            async with asyncio.timeout(10):
+                while not server.started:
+                    if task.done():
+                        await task
+                    await asyncio.sleep(0.05)
+            key = lab["read_write"]
+            site = await asyncio.to_thread(scalecad_client.site_policy, lab["api"], WEB, key, "test.1")
+            payload = manifest(site)
+            async def submit():
+                return await asyncio.to_thread(scalecad_client.send_export, site, key, payload, SAMPLE)
+            first, same = await submit(), await submit()
+            assert first["receipt"] == same["receipt"]
+            link = await asyncio.to_thread(scalecad_client.confirm_link, site, key, first["receipt"])
+            assert link == WEB + "/app/parts/records/" + first["cost"]["saved"]["id"]
+            async with AsyncClient(base_url=lab["api"], trust_env=False,
+                                   cookies={COOKIE_NAME: sign(lab["user"])}) as browser:
+                result = await browser.get("/api/v1/cost-decisions/" + link.rsplit("/", 1)[1])
+                assert result.status_code == 200, result.text[:200]
+                saved = result.json()
+                assert saved["mesh_hash"] == payload["artifact_sha256"]
+                assert saved["filename"] == payload["label"] + ".step" and saved["quantities"] == payload["quantities"]
+            lab["configure"](host_versions=["other.2"])
+            with pytest.raises(scalecad_client.ScaleCadError):
+                await submit()
+            with pytest.raises(scalecad_client.ScaleCadError):
+                await asyncio.to_thread(scalecad_client.confirm_link, site, key, first["receipt"])
+        finally:
+            server.should_exit = True
+            await task

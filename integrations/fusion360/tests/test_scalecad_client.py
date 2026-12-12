@@ -217,16 +217,17 @@ class TestViewModel:
         assert rows[0]["validated"] is False
         assert rows[1]["validated"] is True
 
-    def test_deep_link_uses_saved_id_else_history(self):
-        assert vm.deep_link("https://api.example", {"saved": {"id": "01J"}}) == \
-            "https://api.example/analyses/01J"
-        assert vm.deep_link("https://api.example", {}) == "https://api.example/history"
+    def test_deep_link_requires_a_saved_record_at_the_browser_origin(self):
+        record = "01J123456789ABCDEF12345678"
+        assert vm.deep_link("http://127.0.0.1:3000", {"saved": {"id": record}}) == (
+            "http://127.0.0.1:3000/app/parts/records/" + record)
+        assert vm.deep_link("http://127.0.0.1:3000", {}) is None
 
     def test_build_never_loses_the_band(self):
         model = vm.build("https://api.example", _VALIDATION,
                          {"estimates": _COST["estimates"]})
         assert model["costs"][0]["band_low"] is not None
-        assert model["deep_link"].startswith("https://")
+        assert model["deep_link"] is None
 
 
 _COST = {"estimates": [

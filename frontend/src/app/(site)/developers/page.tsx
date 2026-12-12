@@ -34,10 +34,10 @@ Content-Type: multipart/form-data`
   },
   {
     "id": "fusion",
-    "title": "Check parts inside Fusion 360.",
-    "body": "The ScaleCAD add-in adds one command to Fusion: it exports your active design as STEP, runs the same check as the web app (DFM verdict, should-cost with honest bands, deep link to the full report) and shows it in a task pane. Direct download, your API key, your origin; nothing else leaves your machine.",
-    "href": "https://github.com/zandemha2025/cadverify/releases",
-    "link": "Download the add-in"
+    "title": "Fusion 360 experiment",
+    "body": "The local experiment previews a saved STEP revision before upload. It requires a configured test site, a temporary read-write key and a synthetic sample. Public distribution is on hold pending signing and tests inside Fusion.",
+    "href": "https://github.com/zandemha2025/cadverify/tree/main/integrations/fusion360#readme",
+    "link": "Read the experiment guide"
   },
   {
     "id": "integrate",

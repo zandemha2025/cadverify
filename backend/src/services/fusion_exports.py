@@ -22,6 +22,7 @@ Name = Annotated[str, StringConstraints(min_length=1, max_length=384, pattern=r"
 Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 Revision = Annotated[StrictInt, Field(gt=0, le=2_147_483_647)]
 Label = Annotated[str, StringConstraints(min_length=1, max_length=112, pattern=r'^[^<>:"|?*/\\\x00-\x1f]+$')]
+SAMPLE_LIMIT = 5 * 1024 * 1024
 
 
 class Site(BaseModel):
@@ -130,7 +131,7 @@ async def read(session, user, site, row):
     ids = dict(user_id=user.user_id, org_id=user.org_id, mesh_hash=source.artifact_sha256)
     decision = await session.scalar(select(CostDecision).filter_by(id=row.decision_id, **ids))
     analysis = await session.scalar(select(Analysis).filter_by(id=row.analysis_id, **ids))
-    if not decision or decision.stale_at or not analysis:
+    if not decision or decision.stale_at or decision.filename != source.label + ".step" or not analysis:
         raise HTTPException(409, "The saved analysis or decision is stale or unavailable.")
     receipt = {**row.manifest, "id": row.id, "site_id": row.site_id, "demand_created": False,
                "browser_url": f"{site['web_origin']}/app/parts/records/{decision.ulid}"}
@@ -143,7 +144,11 @@ async def export(session, request, user, file, manifest):
     from src.services.analysis_service import AnalysisRun, run_analysis
 
     site = await policy(session, user, request)
+    if file.size is None or file.size > SAMPLE_LIMIT:
+        raise HTTPException(413, "Use a saved Fusion sample no larger than 5 MiB.")
     data = await _read_capped(file)
+    if len(data) != file.size:
+        raise HTTPException(422, "The received sample size differs from its upload.")
     source = parse(manifest, data, site)
     row = await current(session, user, site, source)
     if row:
@@ -171,7 +176,7 @@ async def export(session, request, user, file, manifest):
     decision = await session.scalar(select(CostDecision).filter_by(
         user_id=user.user_id, org_id=user.org_id, mesh_hash=source.artifact_sha256,
         ulid=(cost.get("saved") or {}).get("id")))
-    if not decision:
+    if not decision or decision.filename != name:
         raise HTTPException(409, "Check could not retain its browser record. No receipt was issued.")
     row = FusionExport(org_id=user.org_id, actor_id=user.user_id, site_id=site["site_id"],
                        document_id=source.document_id, revision=source.revision, version_id=source.version_id,
