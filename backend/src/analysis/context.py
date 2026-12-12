@@ -1172,7 +1172,15 @@ def detect_ribs(mesh: trimesh.Trimesh, facet_groups: list[np.ndarray], face_area
         # A plate is wider than it is thick in every direction; two opposite
         # facet strips of a tessellated cylinder face each other across its
         # diameter but are slivers, not a plate.
-        box = np.asarray(shapely.minimum_rotated_rectangle(shared).exterior.coords)[:4]
+        # GEOS on arm64 can leave divide/invalid flags on a valid rectangular
+        # envelope. Scope the NumPy policy to that call and check the result.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            envelope = shapely.minimum_rotated_rectangle(shared)
+        if envelope.is_empty or envelope.geom_type != "Polygon" or not envelope.is_valid:
+            continue
+        box = np.asarray(envelope.exterior.coords)[:4]
+        if box.shape != (4, 2) or not np.isfinite(box).all():
+            continue
         sides = np.linalg.norm(np.diff(np.vstack([box, box[:1]]), axis=0), axis=1)
         if len(sides) < 2 or float(sides.min()) < thickness:
             continue

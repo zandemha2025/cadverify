@@ -252,6 +252,21 @@ def test_a_real_rib_is_measured_and_judged():
     assert "20mm tall" in molding.message
 
 
+@pytest.mark.parametrize("degrees", [0, 30, 90])
+def test_rib_dimensions_survive_a_change_of_axes_with_strict_array_arithmetic(degrees):
+    plate = _box((100, 60, 4), at=(-50, -30, 0))
+    stiffener = _box((60, 2, 20), at=(-30, -1, 4))
+    part = _union(plate, stiffener)
+    part.apply_transform(trimesh.transformations.rotation_matrix(np.deg2rad(degrees), [0, 0, 1]))
+    ctx = _ctx(_stl(part))
+    with np.errstate(divide="raise", invalid="raise"):
+        (rib,) = ctx.ribs
+        assert np.geterr()["divide"] == "raise"
+    assert rib["thickness_mm"] == pytest.approx(2, abs=1e-3)
+    assert rib["height_mm"] == pytest.approx(20, abs=1e-3)
+    assert rib["base_thickness_mm"] == pytest.approx(4, abs=1e-3)
+
+
 def test_a_faceted_shaft_has_no_ribs():
     """Opposite facet strips of a tessellated cylinder face each other across it: slivers, not plates."""
     parts = [trimesh.creation.cylinder(radius=r, height=h, sections=256) for r, h in ((15, 30), (10, 40), (5, 20))]
