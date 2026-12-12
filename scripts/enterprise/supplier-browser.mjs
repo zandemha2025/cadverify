@@ -66,7 +66,7 @@ await checkWorkspace(async (workspace) => {
     await page.locator(".desk-problem:visible").first().waitFor();
     rec("Lost response after a committed " + suffix, !!committed?.id);
     await button(page, retry).waitFor({ timeout: 3500 });
-    await view(page, "lost-" + suffix, true);
+    await view(page, "lost-" + suffix + "-" + submit.split(" ").at(-1), true);
     await page.route(
       target,
       async (r) => {
@@ -83,6 +83,8 @@ await checkWorkspace(async (workspace) => {
     return replay;
   }
   const grant = async (contact, perms, { renew = "", sensitive = false } = {}) => {
+    const account = contact === one ? supplier : other;
+    const before = (await req(account, services + "/inbox")).data.invitations.map((row) => row.id);
     await p.goto(source + (renew ? "&renew=" + renew : ""));
     await button(p, "Preview recipient copy").waitFor();
     if (!renew) await field(p, "contact").selectOption(contact.id);
@@ -102,8 +104,8 @@ await checkWorkspace(async (workspace) => {
     );
     rec(
       "Preview grants no new access",
-      (await req(contact === one ? supplier : other, services + "/inbox")).data.invitations.length ===
-        (renew ? 1 : 0),
+      JSON.stringify((await req(account, services + "/inbox")).data.invitations.map((row) => row.id)) ===
+        JSON.stringify(before),
     );
     if (!renew && contact === one) {
       for (const width of [320, 390, 768, 1280, 1440])
@@ -357,15 +359,18 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
   await clickFor(p, "Confirm request revocation", "/invitations/" + renewal.id, 200, "DELETE");
   await note(p, "Request revoked.").waitFor();
   await clickFor(supplier, "Submit bid", "/offers", 404);
-  await supplier.locator(".desk-problem").waitFor();
+  await note(supplier, "Access to this request changed").waitFor();
   rec(
     "Open form cannot bypass revocation",
     (await req(supplier, services + "/inbox/" + renewal.id + "/cad/1")).status === 404,
   );
-  await button(supplier, "Refresh request").click();
-  await supplier.locator(".desk-problem").waitFor();
-  await view(supplier, "closed-on-refresh");
-  rec("No bid form after refresh", !(await button(supplier, "Submit bid").count()));
+  await view(supplier, "closed-on-denial");
+  rec(
+    "Denied bid clears the form and request content immediately",
+    !(await button(supplier, "Submit bid").count()) &&
+      !(await button(supplier, "Refresh request").count()) &&
+      !(await button(supplier, "Download original CAD").count()),
+  );
   for (const [account, kind] of [
     [team.owner, "sent"],
     [team.another, "received"],
@@ -395,6 +400,19 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
     "Withdrawn request removed from inbox",
     (await req(other, services + "/inbox")).data.invitations.length === 0,
   );
+  const fresh = await grant(two, ["reply"], { renew: b1.id });
+  await read(other, fresh);
+  await message(other, fresh.id, "decline", "We cannot take a new order.");
+  const closed = (await req(p, services + "/invitations/" + fresh.id)).data;
+  rec(
+    "Decline closes supplier access and survives one interrupted response",
+    closed.invitation.status === "declined" &&
+      closed.actions.length === 1 &&
+      (await req(other, services + "/inbox/" + fresh.id)).status === 404,
+  );
+  await p.goto(desk + "?sent=" + b1.id);
+  await note(p, "A newer request replaced this one").waitFor();
+  rec("Old request offers no duplicate replacement", !(await link(p, "Review replacement").count()));
   await p.goto(desk + "?tab=contacts");
   await heading(p, "Current approvals · 2").waitFor();
   const person = p.locator(".desk-list li").filter({ hasText: "Workshop A" });

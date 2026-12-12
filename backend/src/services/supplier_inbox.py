@@ -376,10 +376,20 @@ async def _prepare(session, ctx, data: Invitation):
     return manifest, prior
 
 
-async def preview(session, ctx, data: Invitation):
-    manifest, prior = await _prepare(session, ctx, data)
+async def _require_current_slot(session, ctx, data, manifest, prior):
     if prior and prior.state == "superseded":
         raise HTTPException(409, "This invitation already has a replacement. Open the current request.")
+    active = await session.scalar(select(SupplierInvitation.id).where(
+        SupplierInvitation.org_id == ctx.org_id, SupplierInvitation.contact_id == manifest["contact_id"],
+        SupplierInvitation.usage_id == data.usage_id, SupplierInvitation.revoked_at.is_(None),
+        SupplierInvitation.id != data.previous_id))
+    if active:
+        raise HTTPException(409, "Open the current invitation in Sent requests to review a replacement.")
+
+
+async def preview(session, ctx, data: Invitation):
+    manifest, prior = await _prepare(session, ctx, data)
+    await _require_current_slot(session, ctx, data, manifest, prior)
     public = {key: manifest[key] for key in (
         "title", "revision", "facility_id", "permissions", "watermark", "previous_id")}
     return {"invitation": {**public, "expires_at": data.expires_at}, "parts": [manifest["part"]],
@@ -397,17 +407,10 @@ async def issue(session, ctx, data: Invitation):
         if existing.revoked_at or existing.state in ("superseded", "declined", "withdrawn"):
             raise HTTPException(409, "Explicit renewal is required.")
         return summary(existing, buyer=True)
+    await _require_current_slot(session, ctx, data, manifest, prior)
     if prior:
-        if prior.state == "superseded":
-            raise HTTPException(409, "This invitation has already been replaced.")
         prior.state = "superseded"
         prior.revoked_at = prior.revoked_at or now()
-    else:
-        active = await session.scalar(select(SupplierInvitation.id).where(
-            SupplierInvitation.org_id == ctx.org_id, SupplierInvitation.contact_id == manifest["contact_id"],
-            SupplierInvitation.usage_id == data.usage_id, SupplierInvitation.revoked_at.is_(None)))
-        if active:
-            raise HTTPException(409, "Select the previous invitation for an approved replacement.")
     row = SupplierInvitation(org_id=ctx.org_id, actor_id=ctx.user_id, contact_id=manifest["contact_id"],
                              usage_id=data.usage_id, manifest=manifest, manifest_sha256=fingerprint,
                              expires_at=data.expires_at)

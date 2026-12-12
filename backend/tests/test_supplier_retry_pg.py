@@ -72,3 +72,31 @@ async def test_already_replaced_request_cannot_duplicate_the_active_recipient_or
         assert (await buyer.post("/invitations/preview", json=changed)).status_code == 409
         assert (await buyer.post("/invitations", json=changed)).status_code == 409
         assert len(success(await buyer.get("/invitations"))["invitations"]) == 2
+
+
+async def test_renewal_of_older_revoked_request_cannot_fork_an_active_invitation(plant):
+    w = plant
+    first = await invite(w, "alfa")
+    async with client(w, "buyer") as buyer, client(w, "alfa") as supplier:
+        success(await buyer.delete(f"/invitations/{first}"))
+        active = success(await buyer.post("/invitations", json={**w["alfa_spec"], "permissions": ["preview"]}))
+        renewal = {**w["alfa_spec"], "previous_id": first, "permissions": ["preview", "reply"]}
+        assert (await buyer.post("/invitations/preview", json=renewal)).status_code == 409
+        assert (await buyer.post("/invitations", json=renewal)).status_code == 409
+        visible = success(await supplier.get("/inbox"))["invitations"]
+        assert [r["id"] for r in visible] == [active["id"]]
+        next_request = success(await buyer.post("/invitations", json={**renewal, "previous_id": active["id"]}))
+        visible = success(await supplier.get("/inbox"))["invitations"]
+        assert [r["id"] for r in visible] == [next_request["id"]]
+
+
+async def test_concurrent_renewal_and_new_issue_cannot_fork_an_active_invitation(plant):
+    w = plant
+    first = await invite(w, "alfa")
+    async with client(w, "buyer") as buyer, client(w, "alfa") as supplier:
+        success(await buyer.delete(f"/invitations/{first}"))
+        fresh = {**w["alfa_spec"], "permissions": ["preview"]}
+        renewal = {**w["alfa_spec"], "previous_id": first, "permissions": ["preview", "reply"]}
+        attempts = await asyncio.gather(*(buyer.post("/invitations", json=data) for data in (fresh, renewal)))
+        assert sorted(r.status_code for r in attempts) == [200, 409]
+        assert len(success(await supplier.get("/inbox"))["invitations"]) == 1

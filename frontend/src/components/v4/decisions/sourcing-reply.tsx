@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Field, Problem, Save } from "./components";
 import { useOperation } from "./data";
 import {
@@ -41,8 +41,12 @@ function Amount({
   );
 }
 type Done = (message: string, closed?: boolean) => void;
-function useReply() {
+function useReply(done: Done) {
   const op = useOperation();
+  const denied = [401, 403, 404].includes(op.error?.status ?? 0);
+  useEffect(() => {
+    if (denied) done("Access to this request changed. Return to the list for current requests.", true);
+  }, [denied, done]);
   const [saved, save] = useState<(() => void) | null>(null);
   function submit(send: () => void) {
     save(() => send);
@@ -71,7 +75,7 @@ export function BidForm({
   last?: Offer;
   done: Done;
 }) {
-  const op = useReply();
+  const op = useReply(done);
   const [complete, change] = useState(false);
   const [basis] = useState(last?.id);
   const [warning, warn] = useState("");
@@ -262,7 +266,7 @@ export function Message({
   const quoted = !!last;
   const targetsBid = action === "dispute" || action === "withdraw";
   const stale = targetsBid && (!selected || selected.id !== last?.id);
-  const op = useReply();
+  const op = useReply(done);
   const options = buyer
     ? quoted
       ? ["question", "answer", "dispute"]
