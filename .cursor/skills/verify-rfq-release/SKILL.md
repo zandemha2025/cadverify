@@ -31,12 +31,12 @@ done
 
 ## Source map and bounds
 
-Last reviewed source commit for both models is `bde19a4d7678c9d5575b041520e54b35bf41fa18`.
+Last reviewed source commit for both models is `9f511567221ec3689328f24bb5afc4a6b74ca6b1`.
 Run the following command from a Bash or Zsh shell. Review changed callers, identity checks and data lookups too.
 Use maintain-formal-verification-skill to update the model before moving the sync commit.
 
 ```sh
-git diff bde19a4d7678c9d5575b041520e54b35bf41fa18 -- backend/src/api/{rfq_packages,supplier_evidence}.py \
+git diff 9f511567221ec3689328f24bb5afc4a6b74ca6b1 -- backend/src/api/{rfq_packages,supplier_evidence}.py \
 	backend/src/services/{supplier_inbox,supplier_links,rfq_package_service,cost_decision_service,usage_access,usage_reviews}.py
 ```
 
@@ -64,13 +64,13 @@ A file requires an additional check after preparation.
 | Init | `supplier_inbox.issue` freezes one approved usage, one contact and one set of rights. Preview is required. |
 | Immediate | `supplier_inbox.authorize` checks the recipient. `_verify` evaluates the contact, manifest, permission and current authority. `_scope` projects the permitted estimate. |
 | Start | `supplier_inbox.download` calls `authorize` before opening a file. |
-| Lapse | `_verify`, `usage_access.require_usage` and `usage_reviews.require_release` check expiry, revocation, contact, revision, issuer grants and approval history. |
+| Lapse | `_verify`, `usage_access.require_usage` and `usage_reviews.require_release` check expiry, revocation, contact, revision, issuer grants, approval history, current policy and incident holds. |
 | Finish, Refuse | `download` repeats authorization after file preparation. An expired request gets no file. |
 
 The model covers all 16 combinations of ZIP, CAD, price and reply rights on one invitation.
 It models one request at a time. The invitation row stays locked through preparation. Only time advances during that step.
 Replacement closes the old invitation. The new invitation starts a separate run.
-The models omit SQL correctness, identity-provider behavior, concurrent changes outside locked rows, byte-level redaction, redistribution, single-record links and bytes already released.
+Policy, review, revision, account and operation changes are abstracted as eligibility loss. The models omit pricing, receipt import, SQL correctness, identity-provider behavior, concurrent changes outside locked rows, byte-level redaction, redistribution, single-record links and bytes already released.
 
 ## Prove the tests detect broken guards
 

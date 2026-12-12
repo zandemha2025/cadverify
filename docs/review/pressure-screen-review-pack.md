@@ -1,10 +1,12 @@
 # For review by a practicing pressure-mechanical engineer
 
-**Status: UNREVIEWED BY A PRACTITIONER.** Everything below ships with that
-marker until this review lands and objections are incorporated. Review time:
-~20 minutes.
+**Archived proposal. No practitioner has reviewed this calculation.**
+The examples below describe the previous trial. The current
+[measurement and referral workflow](../enterprise/calculation-coverage.md)
+withholds thresholds and judgments. These examples cannot establish service
+limits, release authority or fitness for service.
 
-## What we built
+## Previous trial
 
 An opt-in wall screen on uploaded geometry (`POST /api/v1/validate?rated_pressure_bar=…&material_grade=…`):
 it joins three measured quantities (a roundness-verified revolution axis

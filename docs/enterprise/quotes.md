@@ -2,7 +2,9 @@
 
 Start with a disposable local organization and one invented fixture. You can prove that a quote reaches the correct part and stays out of calibration. **Until a buyer or supplier supplies authorized evidence, show price estimates as unvalidated and leave measured savings blank.** The founder needs no supplier contacts for the first test. The plan assumes $0 in new spending. Partner time and access remain uncertain.
 
-## Run the first test today
+Use [named requests and the evidence register](supplier-evidence.md) for controlled work. Follow the [offline scoring procedure](offline-study.md) for a blinded study.
+
+## Exercise a legacy link with test data
 
 1. Check a test part named `fixture.stp` locally. Select aluminum and price 420 units. Save the decision.
 2. In the local app, select **Make outside** with a route the decision priced. Share the record for 420 units. Keep CAD and cost sharing off. Use a second local browser profile as the supplier.
@@ -42,7 +44,7 @@ If nobody participates, keep the workflow demo available. Use public benchmarks 
 
 ## Prepare a private evidence register
 
-The partner stores the originals and the code-to-name mapping in its own approved location. Use one line per offer, revision, and lot. This proposed register is separate from the product import. Keep it outside Git and external AI tools. Record who may see it, the allowed purposes, expiry, deletion contact, and whether a hold applies.
+The partner stores the originals and the code-to-name mapping in its own approved location. Use one line per offer, revision, and lot. This optional custodian worksheet stays outside the product. The controlled importer publishes its own CSV header. Keep it outside Git and external AI tools. Record who may see it, the allowed purposes, expiry, deletion contact, and whether a hold applies.
 
 ```csv
 evidence_id,kind,part_code,revision,cad_sha256,drawing_sha256,spec_revision,process,material_grade,finish,inspection,site_code,supplier_group_code,lot_qty,unit,currency,unit_price,tooling_once,setup_once,freight,tax,terms,valid_until,quoted_at,lead_days,lead_basis,source_doc_sha256,permission_ref,split,reviewer,reviewed_at
@@ -54,7 +56,7 @@ evidence_id,kind,part_code,revision,cad_sha256,drawing_sha256,spec_revision,proc
 4. Compare recurring USD per accepted unit on both sides. For an all-in order comparison, add each separately stated one-time charge once and divide the order total by accepted units. Skip that comparison if tooling is shared and allocation is unknown. Report quoted lead days separately from observed delivery dates.
 5. The reviewer records **accepted**, **needs evidence**, or **rejected**, with a reason. Keep the rejection count and unmatched rows. Store holdout prices outside the application and all tuning data.
 
-## Import only reviewed, non-holdout records
+## Keep older actuals separate from the controlled register
 
 Use this header in a separate export for **Shop**, **Actual costs**, **Import actuals**. The [importer](../../backend/src/services/actuals_service.py) accepts CSV or the first sheet of an Excel file.
 
@@ -77,14 +79,14 @@ The following sequence proposes an evaluation method. The [release contract](../
 3. The buyer verifies independent supplier counts and checks source permissions. A practical target is 10 CNC, five additive, and five injection-molded parts, with at least three independent suppliers represented **within each family**. The gate requires at least 20 independent parts overall. It does not require three bids per part. More bids on one fixture cannot replace additional independent parts.
 4. Prespecify one comparable lot and process per part. Use the median eligible offer per part as the target so a part with many bids has the same weight as another. Retain every offer and also show the supplier spread. Record coverage, exclusions, and every declined prediction by family. Do not replace hard cases after seeing results.
 5. Compute signed error as `(prediction - target) / target` for a positive target. Use the mean absolute error fraction across parts for MAPE. For P90, sort absolute fractions and use rank `ceil(0.90 × n)`, counting from one. Show per-family medians of signed errors. Report sample counts and uncertainty by resampling independent part groups. If a single supplier dominates, repeat with that supplier omitted and report the loss of coverage.
-6. Require overall MAPE at most 30%, overall P90 at most 50%, and median signed bias within ±25% per family. Show family-level MAPE and P90 too. The validator checks aggregate MAPE and P90. It cannot inspect the hidden corpus, authenticate independent suppliers, or recalculate the metrics. An accountable reviewer checks the underlying data, licenses, split, calculations, and exclusions.
+6. Require overall MAPE at most 30%, overall P90 at most 50%, and median signed bias within ±25% per family. Show family-level MAPE and P90 too. The offline verifier recalculates the metrics from the private files. The deployment gate checks the signed aggregate, family bounds, freshness and exact release. It cannot authenticate the underlying suppliers. An accountable reviewer checks the underlying data, licenses, split, calculations, and exclusions.
 7. A failing, underpowered, or inaccessible study stays unvalidated. Investigate using development data. If a holdout informed tuning, retire it and recruit a fresh one. Keep signed approval and hashes of corpus, quotes, results, and approval separately. Use the exact summary schema for the 40-character release commit. Regenerate per release. Evidence must be current, at most 30 days old, unexpired, and valid for at most 90 days.
 
-The [AWS commercial workflow](../../.github/workflows/aws-commercial-promote.yml) checks the protected summary at staging and production. Verify the actual deployment route separately. An ordinary Render deployment does not establish that the commercial study ran. The eight-record [recalibration floor](../../backend/src/services/groundtruth_service.py) and three held-out residuals for a method do not satisfy the supplier study. The [in-house calibration proposal](../../backend/src/services/accuracy_service.py) excludes bought costs. The general ground-truth loop can consume reviewed prices. Keep holdouts out of both.
+The [AWS commercial workflow](../../.github/workflows/aws-commercial-promote.yml) checks the protected v2 summary and detached reviewer signature at staging and production. Verify the actual deployment route separately. An ordinary Render deployment does not establish that the commercial study ran. The eight-record [recalibration floor](../../backend/src/services/groundtruth_service.py) and three held-out residuals for a method do not satisfy the supplier study. The [in-house calibration proposal](../../backend/src/services/accuracy_service.py) excludes bought costs. Keep anonymous responses, private comparison records and blind holdouts out of live fits.
 
-## Close the remaining gaps
+## Check implementation against the original plan
 
-These are planning estimates in engineering days. They exclude customer wait time, assurance fees, and external approvals.
+The estimates below describe the original plan. The linked workflows run locally with invented fixtures. They still require authorized source records and independent review for real use.
 
 | Work and owner | Dependency | Estimate | Evidence of completion |
 | --- | --- | --- | --- |
