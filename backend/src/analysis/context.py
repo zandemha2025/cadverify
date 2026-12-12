@@ -2204,7 +2204,7 @@ def _compute_wall_thickness(
     directions = -normals
     source_face_idx = np.arange(n, dtype=np.int64)
     out = _cast_inward_rays_batched(mesh, origins, directions, eps, source_face_idx, upper_bounds=upper_bounds)
-    if mesh.metadata.get("coordinate_error") and _fast_rays(mesh):
+    if mesh.metadata.get("coordinate_error"):
         # The off-centre sample point follows the order of the triangle's
         # vertices, and mirroring a part reverses that order: one point gave a
         # mirrored 46-degree trap a 1.98 mm wall where the original read 2.95 mm.
