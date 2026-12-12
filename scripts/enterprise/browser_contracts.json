@@ -365,5 +365,17 @@
       "Unnamed site capacity cannot duplicate a named mill",
       "An unnamed stock pool cannot combine A and B"
     ]
+  },
+  "audit": {
+    "minimum": 36,
+    "required": [
+      "Losing the response preserves the committed delivery",
+      "Retry two by a different administrator returns identical bytes",
+      "Changing one byte clears prior consent",
+      "One acknowledged batch records both customer administrators",
+      "A second organization has no event or delivery match",
+      "The denial lookup resolves one exact event and its delivery"
+    ],
+    "artifact": "receipt.png"
   }
 }
