@@ -45,6 +45,7 @@ export interface PartFacts {
   quantity: number | null;
   specs: string[];
   cadKept: boolean;
+  currentLink?: { expiresAt: string | null } | null;
   process?: string | null;
 }
 
@@ -68,7 +69,6 @@ export function ShareDialog({
   pkg,
   create,
   onClose,
-  onMade,
 }: {
   target: ShareTarget;
   /** The link that is on now, if any. */
@@ -79,7 +79,6 @@ export function ShareDialog({
   pkg?: PackageFacts | null;
   create: (body: LinkPayload) => Promise<MadeLink>;
   onClose: () => void;
-  onMade?: (made: MadeLink) => void;
 }) {
   const [choice, setChoice] = React.useState<LinkChoice>({ days: DEFAULT_LINK_DAYS, date: null });
   const [shows, setShows] = React.useState<LinkShows>({ includeCost: false, includeCad: false, note: "", quantity: "" });
@@ -114,6 +113,8 @@ export function ShareDialog({
     };
   }, [givenPart]);
   const part = givenPart ?? loaded;
+  const existing = part?.currentLink === undefined ? current : part.currentLink;
+  const unavailable = target.kind === "record" && !!loadPart && !reading && !part;
 
   // Only quantity can be prefilled. Retaining a file never authorizes sharing it.
   const prefilled = React.useRef(false);
@@ -143,6 +144,7 @@ export function ShareDialog({
     }
   };
   const submit = async () => {
+    if (unavailable || reading) return;
     const p = linkPayload(target.kind, choice, target.kind === "record" ? shows : null);
     if (!p.ok) {
       setErr(p.error);
@@ -153,7 +155,6 @@ export function ShareDialog({
     try {
       const m = await create(p.body);
       setMade(m);
-      onMade?.(m);
       if (m.share_url) await copy(m.share_url.startsWith("/") ? window.location.origin + m.share_url : m.share_url);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "The link wasn't made. Nothing was shared.");
@@ -223,7 +224,8 @@ export function ShareDialog({
               <input type="text" readOnly value={full ?? ""} onFocus={(e) => e.currentTarget.select()} data-first />
             </label>
             <p className="shd-line" role="status">
-              {copied === false ? "Copy didn't work. Select the link and copy it." : madeText(made.share_expires_at)}
+              {copied === false ? "Copy didn't work. Select the link and copy it."
+                : copied ? madeText(made.share_expires_at) : "Link created."}
             </p>
             <div className="shd-acts">
               <button type="button" className="btn sm ink" onClick={() => full && void copy(full)}>
@@ -330,14 +332,15 @@ export function ShareDialog({
               <small>{NEVER_SHOWN}</small>
             </div>
 
-            {current ? <p className="shd-line">{replacesText(current.expiresAt)}</p> : null}
+            {existing ? <p className="shd-line">{replacesText(existing.expiresAt)}</p> : null}
+            {unavailable ? <p className="shd-err" role="alert">Couldn’t check this record and its link. Close and try again.</p> : null}
             {err ? (
               <p className="shd-err" role="alert">
                 {err}
               </p>
             ) : null}
             <div className="shd-acts">
-              <button type="button" className="btn sm ink" onClick={() => void submit()} disabled={busy || reading}>
+              <button type="button" className="btn sm ink" onClick={() => void submit()} disabled={busy || reading || unavailable}>
                 {busy ? "Making the link…" : reading ? "Reading the part…" : "Create and copy"}
               </button>
               <button type="button" className="btn sm" onClick={onClose}>

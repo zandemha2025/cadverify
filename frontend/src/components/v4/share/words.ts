@@ -149,7 +149,7 @@ export const NEVER_SHOWN = "Your machines, rates, internal notes, approvals and 
 export const WHO_OPENS = "Anyone with the link, without signing in.";
 export const COST_WARNING = "The supplier will see your should-cost: price per part, its lines and the process it picks. Quotes tend to come back at that price.";
 
-/** The line under a made link (and the toast after it). */
+/** Show only after the clipboard confirms the write. */
 export function madeText(expiresAt: string | null): string {
   if (!expiresAt) return "Link copied. Anyone with it can open it without signing in. It has no end date.";
   return `Link copied. Anyone with it can open it without signing in, until ${dayText(new Date(expiresAt))}.`;

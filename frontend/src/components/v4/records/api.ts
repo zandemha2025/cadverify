@@ -666,9 +666,19 @@ export async function previewPackage(ids: string[], cad = true): Promise<{ items
 }
 
 /** A record's facts for the Share dialog: the quantity it would ask for, its specs, whether its CAD is kept. */
-export async function partFacts(id: string): Promise<{ quantity: number | null; specs: string[]; cadKept: boolean; process?: string | null } | null> {
-  const [x] = (await previewPackage([id])).items;
-  return x ? { quantity: x.quantity, process: x.process, specs: x.specs, cadKept: x.cad_kept === true } : null;
+export async function partFacts(id: string) {
+  const [preview, link] = await Promise.all([
+    previewPackage([id]),
+    json<ShareLinkFields>(`/cost-decisions/${encodeURIComponent(id)}`),
+  ]);
+  const [x] = preview.items;
+  return x ? {
+    quantity: x.quantity,
+    process: x.process,
+    specs: x.specs,
+    cadKept: x.cad_kept === true,
+    currentLink: link.share_status === "active" ? { expiresAt: link.share_expires_at } : null,
+  } : null;
 }
 
 /** One package shared as a link (how long it lasts; it shows the package as built). */
