@@ -283,10 +283,11 @@ async def list_links(
             )
         ).scalars().all()
         ready: set[str] = set()
-        if model is RfqPackage:
+        packages = [row for row in rows if isinstance(row, RfqPackage)]
+        if packages:
             from src.services.rfq_package_service import releasable
 
-            ready = await releasable(session, list(rows))
+            ready = await releasable(session, packages)
         for row in rows:
             name = row.title if isinstance(row, RfqPackage) else row.filename
             if isinstance(row, CostDecision) and row.label:

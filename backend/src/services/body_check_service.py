@@ -371,15 +371,18 @@ def check_bodies_sync(
                 priced_cut_copies += copies
         weld_len = joints.get("weld_length_mm_estimate")
         breakdown = None
-        why = (
-            "the reference model only covers steel" if mclass != "steel"
-            else "incomplete member check or missing stock price" if not complete or material is None
-            else "no weld length estimate" if not weld_len
-            else "no member thickness" if max_member_mm <= 0
-            else "missing plate blank price at a requested quantity" if cut_n and None in cut_usd.values()
-            else None
-        )
-        if why is None:
+        if mclass != "steel":
+            why = "the reference model only covers steel"
+        elif not complete or material is None:
+            why = "incomplete member check or missing stock price"
+        elif not weld_len:
+            why = "no weld length estimate"
+        elif max_member_mm <= 0:
+            why = "no member thickness"
+        elif cut_n and None in cut_usd.values():
+            why = "missing plate blank price at a requested quantity"
+        else:
+            why = None
             try:
                 breakdown = weld_cost.weldment_breakdown(
                     weld_length_mm=float(weld_len),
