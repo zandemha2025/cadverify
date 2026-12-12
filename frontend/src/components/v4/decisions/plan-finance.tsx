@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { titleCase } from "./domain";
 import { displayValue, Facts } from "./facts";
+import { labels, type Source } from "./import-model";
 import { moneyOutput, readPath, type Inputs, type Saved, type Simulation } from "./simulation";
 
 function Breakdown({
@@ -25,7 +26,7 @@ function Breakdown({
   );
 }
 
-function ReviewTrail({ plan }: { plan: Simulation }) {
+export function ReviewTrail({ plan }: { plan: Simulation }) {
   const reviews = "reviews" in plan ? (plan as Saved).reviews : [];
   const evidence = plan.evidence;
   return (
@@ -38,7 +39,35 @@ function ReviewTrail({ plan }: { plan: Simulation }) {
       <ul className="desk-list">
         {evidence?.sources.map((row) => (
           <li key={row.snapshot_hash}>
-            <b>{titleCase(row.source)}</b> · {row.held ? "On hold" : row.current ? "Current" : "Out of date"}
+            <b>
+              {labels[row.source as Source] ?? titleCase(row.source)} ·{" "}
+              {row.held ? "On hold" : row.current ? "Current" : "Out of date"}
+            </b>
+            {row.mapping_version && (
+              <p>
+                Mapping {row.mapping_version} · Linked rows {row.linked_rows} · Dependencies{" "}
+                {row.dependency_rows}
+                {!!row.deviations && <> · Deviations {row.deviations}</>}
+              </p>
+            )}
+            {!!row.purchasing?.length && (
+              <p>
+                These quantities come from the linked order lines. The scenario uses its own assumptions until
+                a buyer reconciles them.
+              </p>
+            )}
+            {row.purchasing?.map((order) => (
+              <p key={order.unit}>
+                {order.received} {order.unit} received after reversals · {order.outstanding} outstanding ·{" "}
+                {order.cancelled} cancelled · Order lines {order.order_lines}
+                {order.invoiced_units && (
+                  <>
+                    {" "}
+                    · {order.invoiced_units} invoiced · {order.pending_receipt_units} awaiting receipt
+                  </>
+                )}
+              </p>
+            ))}
             <div className="desk-source">
               Snapshot <code>{row.snapshot_hash}</code>
             </div>

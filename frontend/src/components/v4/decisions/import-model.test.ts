@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blank, pageCount, practice, preview, readContents, type Sample } from "./import-model.ts";
+import { blank, pageCount, practice, preview, readContents, resultUnknown, type Sample } from "./import-model.ts";
 
 const sample: Sample = {
   source: "sap",
@@ -60,4 +60,9 @@ test("row counts separate within-file duplicates from replays without double cou
     ["", "accepted", "unchanged", "rejected", "duplicate"].map((s) => pageCount(stats, s)),
     [30, 2, 12, 6, 10],
   );
+});
+
+test("a missing outcome requires read-back while a denied action stays denied", () => {
+  for (const status of [0, 408, 502, 503, 504]) assert.equal(resultUnknown(status), true);
+  for (const status of [undefined, 200, 401, 403, 409, 422, 429]) assert.equal(resultUnknown(status), false);
 });

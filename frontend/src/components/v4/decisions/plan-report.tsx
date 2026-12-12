@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { OrderReconciliation, InvestmentCases, Replenishment } from "./plan-portfolio";
-import { Finance } from "./plan-finance";
+import { Finance, ReviewTrail } from "./plan-finance";
 import { Capacity } from "./plan-resources";
 import { Badge, Field } from "./components";
 import { displayValue, Facts, SourceData } from "./facts";
@@ -677,6 +677,7 @@ export function PlanReportView({
       {tab === "Finance" && <Ledger plan={plan} />}
       {tab === "Sources" && (
         <>
+          <ReviewTrail plan={plan} />
           <h3>Assumptions and limits</h3>
           {r.assumptions.map((note) => (
             <p key={note}>{note}</p>

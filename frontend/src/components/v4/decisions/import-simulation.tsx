@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Badge, Field, Problem, Save, Waiting } from "./components";
 import { useOperation, useRead } from "./data";
 import { Facts, SourceData } from "./facts";
-import type { Change, Exercise, Snapshot } from "./import-model";
+import { resultUnknown, type Change, type Exercise, type Snapshot } from "./import-model";
 
 type Props = { snapshot: Snapshot; simulation: Exercise; actor: number; refresh: () => void };
 type Reversal = Pick<Change["statement"], "key" | "old">;
@@ -133,6 +133,25 @@ function Decision({
   const item = detail.data;
   if (detail.loading) return <Waiting label="Checking the signed proposal…" />;
   if (!item) return <Problem error={detail.error} retry={detail.retry} />;
+  if (resultUnknown(op.error?.status))
+    return (
+      <div className="desk-warning" role="alert">
+        <p>
+          The reply was lost. Check the ticket before starting another operation. This check only reads the stored
+          decision.
+        </p>
+        <button
+          className="btn sm"
+          onClick={() => {
+            op.clear();
+            detail.retry();
+            refresh();
+          }}
+        >
+          Check ticket status
+        </button>
+      </div>
+    );
   const signed = item.statement,
     author = signed.actor === actor,
     unresolved = item.status === "uncertain";
@@ -162,6 +181,7 @@ function Decision({
         values={{
           material: signed.key,
           revision: signed.revision,
+          material_record_sha256: signed.source_sha256,
           prior_description: signed.old,
           proposed_description: signed.new,
           prepared_by: signed.actor,

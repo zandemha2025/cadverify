@@ -91,6 +91,7 @@ export type Change = {
     revision: string;
     reason?: string;
     prior_change: string | null;
+    source_sha256?: string;
     snapshot_hash: string;
     command_id: string;
   };
@@ -99,6 +100,18 @@ export type Snapshot = Batch & {
   actor: number;
   settings: Settings;
   independent_quality_review: boolean;
+  staged_sha256?: string;
+  linked_usages?: number;
+  lineage?: Record<
+    string,
+    {
+      linked_rows: number;
+      dependency_rows: number;
+      snapshot_hash: string;
+      valid_from: string | null;
+      valid_until: string | null;
+    }
+  >;
   can_restore: boolean;
   simulation: Exercise | null;
   summary: Record<string, unknown>;
@@ -111,6 +124,7 @@ export type Line = {
   status: "rejected" | "accepted" | "unchanged" | "duplicate";
   reason: string | null;
   normalized: Record<string, string>;
+  original_unit?: string | null;
   digest: string | null;
   received_at: string;
 };
@@ -219,4 +233,8 @@ export function pageCount(counts: Batch["counts"], status: string) {
     default:
       return counts.received;
   }
+}
+
+export function resultUnknown(status?: number) {
+  return status === 0 || status === 408 || (status !== undefined && status >= 500);
 }

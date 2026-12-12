@@ -5,7 +5,7 @@ import { Badge, Field, Problem, Waiting } from "./components";
 import { useOperation, useRead } from "./data";
 import { stamp, titleCase } from "./domain";
 import { Facts, SourceData } from "./facts";
-import { batchState, labels, pageCount, type Batch, type Line, type Snapshot } from "./import-model";
+import { batchState, labels, pageCount, resultUnknown, type Batch, type Line, type Snapshot } from "./import-model";
 import { Simulation } from "./import-simulation";
 
 const pageSize = 12;
@@ -77,6 +77,7 @@ export function RowReview({ data }: { data: Snapshot }) {
               <Facts
                 values={{
                   ...row.normalized,
+                  ...(row.original_unit ? { original_unit: row.original_unit } : {}),
                   received: stamp(row.received_at),
                   row_sha256: row.digest || "Unavailable",
                 }}
@@ -86,6 +87,66 @@ export function RowReview({ data }: { data: Snapshot }) {
         </>
       )}
     </section>
+  );
+}
+
+function SourceFindings({ data }: { data: Snapshot }) {
+  const [count, expand] = useState(8);
+  const { summary } = data;
+  if (!Object.keys(summary).length) return <p>No result for these records.</p>;
+  const entries = summary.held_inspections ?? summary.orders ?? summary.offers ?? summary.resources;
+  if (!Array.isArray(entries)) return <Facts values={summary} />;
+  return (
+    <>
+      {data.source === "sourcing" && (
+        <p>
+          {summary.comparable_terms
+            ? "The active quotes share a comparable basis."
+            : "Check recipient sites, active dates, quantities, finish and delivery terms before comparing prices."}{" "}
+          This import cannot award an order.
+        </p>
+      )}
+      {data.source === "quality" && (
+        <p>
+          These results show the inspection record at export. A temporary deviation needs independent review and
+          expires on the date in the source.
+        </p>
+      )}
+      {!entries.length && (
+        <p>{data.source === "quality" ? "No inspection holds in this export." : "No matching records."}</p>
+      )}
+      <ul className="desk-list">
+        {entries.slice(0, count).map((entry, index) => {
+          const { lot, reason, site_id, source_key, usage_id, usage_version, free_epoch_min, ...details } = entry;
+          return (
+            <li key={index}>
+              {data.source === "quality" && (
+                <>
+                  <strong>
+                    Lot <bdi>{lot}</bdi> · <bdi>{site_id}</bdi>
+                  </strong>
+                  <p className="desk-warning">
+                    {reason} · <bdi>{source_key}</bdi>
+                  </p>
+                  {usage_id && (
+                    <p>
+                      Use <bdi>{usage_id}</bdi> · v{usage_version}
+                    </p>
+                  )}
+                </>
+              )}
+              <Facts values={Object.fromEntries(Object.entries(details).filter(([, v]) => v != null))} />
+              {free_epoch_min && <SourceData label="Available windows in UTC minutes" value={free_epoch_min} />}
+            </li>
+          );
+        })}
+      </ul>
+      {count < entries.length && (
+        <button className="btn sm" onClick={() => expand(count + 8)}>
+          Show more results ({entries.length - count} remaining)
+        </button>
+      )}
+    </>
   );
 }
 
@@ -111,6 +172,7 @@ function Reconciliation({ data: d }: { data: Snapshot }) {
           rejected: counts.rejected,
           last_complete_import: d.last_complete ? stamp(d.last_complete) : "None",
           uploaded_by: d.actor,
+          linked_uses: d.linked_usages,
         }}
       />
       {(!d.fresh || d.issues.length > 0 || counts.rejected > 0 || (d.status === "ready" && !d.publishable)) && (
@@ -140,7 +202,8 @@ function Reconciliation({ data: d }: { data: Snapshot }) {
                 <span>{titleCase(kind)}</span>
                 <strong dir="ltr">
                   {quantity} {unit}
-                  {currency && amount !== null ? " · " + amount + " " + currency : ""}
+                  {currency &&
+                    (amount !== null ? " · " + amount + " " + currency : " · Missing price in " + currency)}
                 </strong>
               </li>
             ))}
@@ -152,8 +215,28 @@ function Reconciliation({ data: d }: { data: Snapshot }) {
         </>
       )}
       <h3>{outcomes[d.source]}</h3>
-      {Object.keys(summary).length ? <Facts values={summary} /> : <p>No result for these records.</p>}
+      <SourceFindings data={d} />
       {d.source === "quality" && <p>This report cannot release a lot. Use the quality record for disposition.</p>}
+      {d.lineage && Object.keys(d.lineage).length > 0 && (
+        <details className="desk-fold">
+          <summary>Linked planning records</summary>
+          <p>A change to a linked row or one of its dependencies can reopen review for that use.</p>
+          {Object.entries(d.lineage).map(([usage, scope]) => (
+            <Facts
+              key={usage}
+              values={{
+                use: usage,
+                linked_rows: scope.linked_rows,
+                dependencies: scope.dependency_rows,
+                mapping_version: settings.mapping_version,
+                valid_from: scope.valid_from ? stamp(scope.valid_from) : "No start specified",
+                valid_until: scope.valid_until ? stamp(scope.valid_until) : "No end specified",
+                source_scope_sha256: scope.snapshot_hash,
+              }}
+            />
+          ))}
+        </details>
+      )}
       <details className="desk-fold">
         <summary>File identity and settings</summary>
         <Facts
@@ -165,6 +248,7 @@ function Reconciliation({ data: d }: { data: Snapshot }) {
             schema_version: 1,
             ...settings,
             file_sha256: d.file_sha256,
+            staged_rows_sha256: d.staged_sha256,
             preview_digest: d.digest,
             snapshot_digest: d.snapshot_hash ?? "Pending",
           }}
@@ -189,6 +273,13 @@ function Publication({ data, actor, done }: { data: Snapshot; actor: number; don
       </p>
     );
   const name = restore ? "Restore previous snapshot" : "Publish snapshot";
+  if (resultUnknown(op.error?.status))
+    return (
+      <p className="desk-warning" role="alert">
+        The server did not confirm this change. Select Refresh snapshot to check the active version before trying
+        again.
+      </p>
+    );
   return (
     <section className="desk-panel desk-stack">
       <h2>{restore ? "Rollback" : "Publication"}</h2>

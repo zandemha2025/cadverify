@@ -195,7 +195,25 @@ export type PlanReport = {
 export type Inputs = Record<string, unknown>;
 export type Simulation = {
   evidence?: {
-    sources: { source: string; current: boolean; held: boolean; snapshot_hash: string }[];
+    sources: {
+      source: string;
+      current: boolean;
+      held: boolean;
+      snapshot_hash: string;
+      mapping_version?: string;
+      linked_rows?: number;
+      dependency_rows?: number;
+      deviations?: number;
+      purchasing?: {
+        unit: string;
+        order_lines: number;
+        received: string;
+        outstanding: string;
+        cancelled: string;
+        invoiced_units?: string;
+        pending_receipt_units?: string;
+      }[];
+    }[];
     receipts: {
       id: string;
       source: string;

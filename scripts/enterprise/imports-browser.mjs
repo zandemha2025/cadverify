@@ -112,6 +112,13 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
   await edit();
   await check(p, /This export includes/).check();
   const pending = await preview();
+  const staleActor = await req(p, "imports/" + pending.id + "/publish?expected_actor_id=0", "POST", {
+    digest: pending.digest,
+  });
+  rec(
+    "Changed sign-in cannot publish a prepared file",
+    staleActor.status === 409 && !(await req(p, "imports/" + pending.id)).data.active,
+  );
   rec(
     "SAP partial receipt and reversal leave six outstanding",
     pending.summary.orders[0].outstanding === "6" && pending.summary.orders[0].received === "4",
@@ -123,6 +130,13 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
   await view(p, "material-mobile", true);
   await noClip(p, 1280);
   const first = await publish(pending);
+  await section(p, "File identity and settings").click();
+  rec(
+    "The commitment to the original staged rows is visible",
+    first.staged_sha256?.length === 64 &&
+      (await p.getByText(first.staged_sha256, { exact: true }).first().isVisible()),
+  );
+  await section(p, "File identity and settings").click();
   await has(p, "Local simulation");
   rec("A first snapshot has no rollback target", !(await button(p, "Restore previous snapshot").count()));
   const { data: rows } = await req(p, "imports/" + pending.id + "/rows");
@@ -182,6 +196,11 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
     await button(p, ticket + " · " + approved.status).click();
   };
   const ticket = await propose("TEST-01", "Training fixture label");
+  rec(
+    "Review binds the exact material record",
+    ticket.statement.source_sha256 === rows.rows[0].digest &&
+      (await p.getByText(ticket.statement.source_sha256, { exact: true }).first().isVisible()),
+  );
   await approve("TEST-01", ticket);
   await check(p, /Simulate a lost reply/).check();
   const timed = await clickFor(p, "Run local simulation", "/" + ticket.id + "/simulate");
@@ -248,6 +267,14 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
   rec("New revision changes one row only", next.counts.unchanged === 4 && next.counts.accepted === 1);
   const later = await publish(next);
   rec("Revised snapshot has a different digest", later.snapshot_hash !== first.snapshot_hash && later.can_restore);
+  const rebased = await propose("TEST-REBASE", "New revision rehearsal");
+  rec(
+    "Earlier training copy never replaces a revised source description",
+    rebased.statement.old === "Updated training label" &&
+      rebased.statement.revision === "0002" &&
+      rebased.statement.source_sha256 !== ticket.statement.source_sha256,
+  );
+  await view(p, "new-revision", true);
   await check(p, /I checked the prior/).check();
   rec("Reason required even after rollback confirmation", await button(p, "Restore previous snapshot").isDisabled());
   await by(p, "Reason for rollback").fill("Independent control total to review");
@@ -288,6 +315,18 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
       await has(p, "This example uses fictional records");
     }
     const batch = await preview();
+    if (code === "quality") {
+      await has(p, "Inspection did not pass");
+      const held = batch.summary.held_inspections[0];
+      rec(
+        "The failed inspection identifies its drawing, lot and plant",
+        held.source_key === "report-02" &&
+          held.site_id === "SITE-A" &&
+          held.lot === "H-02" &&
+          held.drawing === "B" &&
+          held.characteristic === "length",
+      );
+    }
     if (!evaluate(batch.summary)) console.log(batch.summary);
     rec(code + " reconciliation matches known source facts", evaluate(batch.summary) && batch.publishable);
     await noClip(p, code === "teamcenter" ? 320 : code === "sourcing" ? 768 : 1440);
@@ -308,7 +347,25 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
   const delayed = await propose("TEST-04", "Training change awaiting read-back");
   await approve("TEST-04", delayed);
   await check(p, /Simulate a lost reply/).check();
-  await clickFor(p, "Run local simulation", "/" + delayed.id + "/simulate");
+  // Let the isolated server process the request, then drop the response at the browser.
+  let stored;
+  await p.route(
+    "**/" + delayed.id + "/simulate**",
+    async (route) => {
+      const response = await route.fetch();
+      stored = await response.json();
+      await route.abort("connectionreset");
+    },
+    { times: 1 },
+  );
+  await button(p, "Run local simulation").click();
+  await button(p, "Check ticket status").waitFor();
+  rec(
+    "A dropped response requires read-back before another attempt",
+    stored?.status === "uncertain" && !(await button(p, "Run local simulation").count()),
+  );
+  await view(p, "lost-response", true);
+  await button(p, "Check ticket status").click();
   await button(p, "Check stored result").waitFor();
   await button(p, "New proposal").click();
   await by(p, "Material key").fill("000017");
