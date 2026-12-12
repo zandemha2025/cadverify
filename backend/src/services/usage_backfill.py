@@ -28,6 +28,16 @@ WITH history AS (
         'id', id, 'ulid', ulid, 'engine_version', engine_version, 'params_hash', params_hash,
         'filename', filename, 'quantities', quantities, 'estimates', result_json->'estimates')
       FROM cost_decisions WHERE org_id = :org
+    UNION ALL
+    SELECT mesh_hash, 'signature', id::text, jsonb_build_object(
+        'id', id, 'part_number', declared_part_id, 'declared_name', declared_name, 'program', program, 'source', source)
+      FROM part_signatures WHERE org_id = :org
+    UNION ALL
+    SELECT evidence_sha256, 'actual', ulid, jsonb_build_object(
+        'id', id, 'ulid', ulid, 'part_id', part_id, 'part_number', part_number,
+        'match_basis', match_basis, 'source_type', source_type, 'currency', currency)
+      FROM ground_truth_records
+     WHERE org_id = :org AND match_basis IS NOT NULL AND evidence_sha256 IS NOT NULL
 )
 SELECT mesh_hash, kind, source FROM history ORDER BY mesh_hash, kind, ulid
 """)
@@ -37,14 +47,16 @@ async def sources(session: AsyncSession, org_id: str) -> tuple[dict, dict]:
     records: dict[str, dict] = {}
     for mesh, kind, source in await session.execute(_SOURCES, {"org": org_id}):
         rows = records.setdefault(mesh, {"analysis": [], "decision": [], "context": []})
-        rows[kind].append(source)
+        rows.setdefault(kind, []).append(source)
     prior = {u.mesh_hash: u.legacy for u in await session.scalars(select(PartUsage).where(
         PartUsage.org_id == org_id, PartUsage.design_id.is_(None)))}
     return records, prior
 
 
 def reconcile(org_id: str, records: dict) -> dict:
-    counts = {key: sum(len(row[key]) for row in records.values()) for key in ("context", "analysis", "decision")}
+    counts = {key: sum(len(row.get(key, [])) for row in records.values())
+              for key in ("context", "analysis", "decision", "signature", "actual")}
+    counts = {key: count for key, count in counts.items() if count or key in ("context", "analysis", "decision")}
     volume = priced = 0
     total = Decimal("0")
     for row in records.values():

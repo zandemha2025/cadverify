@@ -89,7 +89,7 @@ def _row(mesh, records, choices, event, demand):
     return {
         "mesh_hash": mesh, "identity": identity, "reviewed": current,
         "usage_id": event.usage_id if current else None, "reason": event.reason if current else None,
-        "legacy_ids": {kind: [r["ulid"] for r in rows] for kind, rows in records.items()},
+        "legacy_ids": {kind: [r.get("ulid") or str(r["id"]) for r in rows] for kind, rows in records.items()},
         "filenames": sorted({r["filename"] for rows in records.values() for r in rows if r.get("filename")}),
         "units": quantity, "usd": old_cost,
         "choices": [{**c, "demand": demand.get(c["usage_id"])} for c in choices],

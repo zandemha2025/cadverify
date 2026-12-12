@@ -267,6 +267,8 @@ function Review({ report, refresh }: { report: Report; refresh: () => void }) {
                 {count(line.hashes, "file")} · {count(line.source_counts.context, "context")} ·{" "}
                 {count(line.source_counts.analysis, "analysis", "analyses")} ·{" "}
                 {count(line.source_counts.decision, "decision")}
+                {!!line.source_counts.signature && " · " + count(line.source_counts.signature, "shape signature")}
+                {!!line.source_counts.actual && " · " + count(line.source_counts.actual, "matched actual")}
               </p>
               <p>
                 {line.declared_flat_units} declared units · {money(line.declared_flat_usd)} across{" "}

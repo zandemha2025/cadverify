@@ -100,3 +100,65 @@ async def test_inflight_export_finishes_before_revocation_and_no_new_release_fol
                                             .order_by(SupplierTransfer.created_at, SupplierTransfer.id)))
             assert [e.outcome for e in history if e.outcome in ("released", "revoked")] == ["released", "revoked"]
             assert sum(e.outcome == "denied" for e in history) >= 5
+
+
+async def test_one_geometry_two_sites_distinct_packets_and_scoped_withdrawal(plant, monkeypatch):
+    import io
+    import json
+    from zipfile import ZipFile
+
+    from src.services import usage_reviews
+    from src.services.usage_access import SEATS
+    from tests.test_supplier_evidence_pg import review
+
+    w = plant
+    rights = ["preview", "reply", "zip", "price"]
+    first = await invite(w, "alfa", rights=rights)
+    west = dict(w)
+    buyer = ctx(w, "buyer")
+
+    async def scoped_price(session, actor, item, inputs):
+        assert inputs["quantity"] == 100 and item["site"] == "Site-02"
+        return {"estimates": [{"process": inputs["process"], "quantity": 100, "unit_cost_usd": 88.7,
+                               "dfm_ready": True}]}
+
+    monkeypatch.setattr(usage_reviews, "_price", scoped_price)
+    async with get_session_factory()() as db:
+        uid = await usage_service.create_usage(db, buyer, command(
+            mesh_hash=w["cad"], site="Site-02", duty="fixture", variant="small", program="pilot", occurrence="1",
+            design=dict(source="fixture", part_number="ASSEMBLY-1", revision="B", iteration="1", units="mm",
+                        configuration="default", representation="stl", lifecycle="released", evidence="fixture"),
+            requirements=dict(quantity=100, process="cnc_3axis", material="aluminum", tolerance_class="precision",
+                              valid_to=(now() + timedelta(days=15)).isoformat(),
+                              part_specs={"inspection": ["fai_as9102"]})))
+        west["usage_id"] = uid
+        for name, actions in [("buyer", ["release"]), *[(seat, ["read", seat]) for seat in SEATS]]:
+            for action in actions:
+                await usage_service.grant_action(db, buyer, uid, command(
+                    action=action, user_id=w[name], expires_at=(now() + timedelta(days=18)).isoformat()))
+        saved = await usage_reviews.make_decision(db, buyer, uid, command(rerun=True))
+        west.update(decision_id=saved["id"], snapshot_hash=saved["snapshot_hash"])
+        for seat in SEATS:
+            saved = await review(db, west, seat, "approve")
+        assert saved["release_ready"]
+        await db.commit()
+    second = await invite(west, "bravo", rights=rights)
+    async with client(w, "alfa") as alfa, client(w, "bravo") as bravo:
+        async def packet(person, identifier):
+            reply = await person.get(f"/inbox/{identifier}/download.zip")
+            assert reply.status_code == 200
+            with ZipFile(io.BytesIO(reply.content)) as z:
+                return json.loads(z.read("request.json"))["part"]
+
+        east, changed = await packet(alfa, first), await packet(bravo, second)
+        assert east["quantity"] == 250 and east["estimate"]["unit_cost_usd"] == 193.18
+        assert changed["quantity"] == 100 and changed["estimate"]["unit_cost_usd"] == 88.7
+        assert changed["specs"]["inspection"] == ["fai_as9102"] and not east["specs"]
+        assert (await bravo.get(f"/inbox/{first}/download.zip")).status_code == 404
+        async with get_session_factory()() as db:
+            await usage_service.edit_usage(db, buyer, uid, command(requirements={"quantity": 90}))
+            await db.commit()
+        assert (await bravo.get(f"/inbox/{second}/download.zip")).status_code == 404
+        assert (await bravo.post(f"/inbox/{second}/offers", json=OFFER)).status_code == 404
+        assert await packet(alfa, first) == east
+        assert (await alfa.post(f"/inbox/{first}/offers", json=OFFER)).status_code == 200

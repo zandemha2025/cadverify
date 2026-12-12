@@ -292,3 +292,31 @@ async def test_largest_assembly_occurrence_roundtrips_exact_units_and_cents(plan
     preview = await inspect(owner)
     chosen = next(row for row in preview["rows"] if row["mesh_hash"] == mesh)
     assert chosen["choices"][0]["demand"]["units"] == str(limit * limit)
+
+
+async def test_historical_signature_and_matched_actuals_remain_unresolved_without_demand(plant):
+    from src.db.models import GroundTruthRecordRow, PartSignature
+
+    tenant, _, clients, _, _ = plant
+    owner = clients["owner"]
+    before = await inspect(owner)
+    async with get_session_factory()() as db:
+        signature = PartSignature(org_id=tenant["org"], mesh_hash="e" * 64, signature=[1] * 18,
+                                  declared_part_id="00012", declared_name="ring.stl", source="manifest")
+        linked = GroundTruthRecordRow(org_id=tenant["org"], part_id="ring.stl", process="cnc_3axis", quantity=40,
+                                      evidence_sha256="f" * 64, match_basis="file_name", actual_unit_cost_usd=25)
+        attachment = GroundTruthRecordRow(org_id=tenant["org"], part_id="ring.stl", process="cnc_3axis", quantity=20,
+                                          evidence_sha256="a" * 64, actual_unit_cost_usd=25)
+        db.add_all([signature, linked, attachment])
+        await db.commit()
+    after = await inspect(owner)
+    assert after["legacy"]["hashes"] == before["legacy"]["hashes"] + 2
+    assert after["legacy"]["declared_flat_units"] == before["legacy"]["declared_flat_units"]
+    assert after["legacy"]["declared_flat_usd"] == before["legacy"]["declared_flat_usd"]
+    captured = await post(owner, ADMIN, act(after, "capture"), 200)
+    original = {row["mesh_hash"]: row for row in captured["rows"]}
+    assert "a" * 64 not in original
+    assert original["e" * 64]["legacy_ids"]["signature"] == [str(signature.id)]
+    assert original["f" * 64]["legacy_ids"]["actual"] == [linked.ulid]
+    assert not original["f" * 64]["choices"]
+    assert captured["journal"] == captured["legacy"]
