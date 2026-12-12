@@ -316,6 +316,9 @@ def compare(actual: dict, record: Optional[dict], rates: Optional[dict] = None) 
     if record is None:
         base["note"] = "The part this actual matched is no longer in ScaleCAD"
         return base
+    if actual.get("currency", "USD") != "USD":
+        base["note"] = "The source currency needs a documented conversion to USD."
+        return base
     if base["kind"] == "bought":
         return _compare_bought(actual, record, rates, base)
     est = estimate_at(record.get("result_json") or {}, actual.get("process"), int(actual.get("quantity") or 1))
@@ -373,14 +376,16 @@ def buy_price_at(result_json: dict, quantity: int) -> Optional[dict]:
     options = decision.get("options") or {}
     opt = options.get(str(q)) if isinstance(options, dict) else None
     side = (opt or {}).get("outside") if isinstance(opt, dict) else None
-    if isinstance(side, dict) and _num(side.get("unit_cost_usd")):
+    if (isinstance(side, dict) and _num(side.get("unit_cost_usd"))
+            and side.get("route_complete") is not False and not side.get("missing_operations")):
         return {"cost": _num(side["unit_cost_usd"]), "low": _num(side.get("low_usd")), "high": _num(side.get("high_usd")),
                 "process": side.get("process"), "job_shop": bool(side.get("same_process")), "quantity": q}
     if options:
         return None  # a part one of your machines makes: only its outside side is a buy price
     best = None
     for e in (result_json or {}).get("estimates") or []:
-        if not isinstance(e, dict) or e.get("quantity") != q or e.get("dfm_ready") is False or e.get("spec_excluded"):
+        if (not isinstance(e, dict) or e.get("quantity") != q or e.get("dfm_ready") is False
+                or e.get("spec_excluded") or e.get("route_complete") is False or e.get("missing_operations")):
             continue
         if _driver(e, "owned_in_house") is not None:
             continue

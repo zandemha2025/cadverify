@@ -28,7 +28,9 @@ data tree.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import tempfile
 import os
 import re
 from dataclasses import asdict, dataclass, field, replace
@@ -37,7 +39,7 @@ from typing import Optional
 
 from src.costing.groundtruth import Calibration, Residual, ResidualModel
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _STATIC_DEFAULT_DIR = os.path.normpath(
@@ -78,6 +80,21 @@ class CalibrationBundle:
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
     schema_version: int = SCHEMA_VERSION
+    input_digests: list[str] = field(default_factory=list)
+    artifact_sha256: str = ""
+
+    def fingerprint(self) -> str:
+        content = self.to_dict()
+        content.pop("artifact_sha256")
+        return hashlib.sha256(json.dumps(
+            content, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+    def traceable(self, org_id: str) -> bool:
+        return (self.org_id == org_id and self.schema_version == SCHEMA_VERSION
+                and bool(self.input_digests) and len(self.input_digests) == self.n_records
+                and all(isinstance(x, str) and re.fullmatch(r"[a-f0-9]{64}", x) for x in self.input_digests)
+                and self.fingerprint() == self.artifact_sha256)
+
 
     def residual_model(self) -> ResidualModel:
         """Rebuild residuals around the correction the current code will serve."""
@@ -94,6 +111,8 @@ class CalibrationBundle:
     def to_dict(self) -> dict:
         return {
             "schema_version": self.schema_version,
+            "input_digests": self.input_digests,
+            "artifact_sha256": self.artifact_sha256,
             "org_id": self.org_id,
             "calibration": self.calibration.to_dict(),
             "residuals": [asdict(r) for r in self.residuals],
@@ -131,7 +150,9 @@ class CalibrationBundle:
             claim=d.get("claim", ""),
             fitted_on=d.get("fitted_on", ""),
             created=d.get("created", ""),
-            schema_version=int(d.get("schema_version", SCHEMA_VERSION)),
+            schema_version=int(d.get("schema_version", 1)),
+            input_digests=d.get("input_digests", []),
+            artifact_sha256=d.get("artifact_sha256", ""),
         )
 
 
@@ -140,10 +161,16 @@ def save_bundle(bundle: CalibrationBundle, store_dir: Optional[str] = None) -> s
     store_dir = store_dir or default_store_dir()
     os.makedirs(store_dir, exist_ok=True)
     path = bundle_path(bundle.org_id, store_dir)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(bundle.to_dict(), f, indent=2, sort_keys=False)
-    os.replace(tmp, path)
+    bundle.artifact_sha256 = bundle.fingerprint()
+    with tempfile.NamedTemporaryFile(dir=store_dir, mode="w", delete=False) as f:
+        try:
+            json.dump(bundle.to_dict(), f, indent=2, allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        except Exception:
+            os.unlink(f.name)
+            raise
+    os.replace(f.name, path)
     return path
 
 

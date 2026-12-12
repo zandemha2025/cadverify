@@ -1080,7 +1080,7 @@ def to_payload(r: RowResult) -> dict:
         "machine": v.get("machine"),
         "match_basis": r.match.basis,
         "notes": (v.get("notes") or "")[:2000],
-        "stand_in": bool(v.get("test")),
+        "stand_in": bool(v.get("test")) or p.material_class not in KNOWN_MATERIAL_CLASSES,
     }
 
 

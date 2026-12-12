@@ -234,7 +234,23 @@ def split_records(records: list, test_fraction: float = 0.30,
     # parts whenever the corpus is large enough, while always retaining at
     # least one tuning part.  The split remains deterministic, order-independent
     # and strictly by part identity.
-    part_ids = sorted({r.part_id for r in records})
+    # Group all aliases of the same drawing, including transitive overlaps.
+    parents = {r.part_id: r.part_id for r in records}
+
+    def group(part):
+        while part != parents[part]:
+            parents[part] = parents[parents[part]]
+            part = parents[part]
+        return part
+
+    aliases = {}
+    for row in records:
+        sha = getattr(row, "evidence_sha256", None)
+        if sha:
+            first = aliases.setdefault(sha.lower(), row.part_id)
+            left, right = group(first), group(row.part_id)
+            parents[max(left, right)] = min(left, right)
+    part_ids = sorted({group(r.part_id) for r in records})
     if not part_ids:
         return SplitResult(tuning=[], test=[], test_fraction=test_fraction, seed=seed)
 
@@ -249,7 +265,7 @@ def split_records(records: list, test_fraction: float = 0.30,
 
     tuning, test = [], []
     for r in records:
-        (test if r.part_id in test_ids else tuning).append(r)
+        (test if group(r.part_id) in test_ids else tuning).append(r)
     return SplitResult(tuning=tuning, test=test,
                        test_fraction=test_fraction, seed=seed)
 

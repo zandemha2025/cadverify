@@ -240,6 +240,7 @@ def test_calibration_and_residuals_never_borrow_another_process(engine_part, tmp
     evaluation = evaluate(predictions, calibration, "held-out")
     calibration_store.save_bundle(calibration_store.CalibrationBundle(
         org_id="ORG_PROCESS_ISOLATION", calibration=calibration,
+        n_records=len(predictions), input_digests=[f"{i:064x}" for i in range(len(predictions))],
         residuals=evaluation.residuals,
         from_real=True,
     ), store_dir=str(tmp_path))

@@ -57,6 +57,7 @@ def _real_bundle(org_id: str, process: str = "sls") -> cstore.CalibrationBundle:
     ]
     return cstore.CalibrationBundle(
         org_id=org_id, calibration=cal, residuals=residuals, from_real=True,
+        input_digests=[f"{i:064x}" for i in range(5)],
         n_records=5, n_real=5, n_standin=0, claim="VALIDATED within +/-12%",
     )
 
@@ -163,6 +164,7 @@ def test_recalibrate_sparse_processes_never_validate_globally(tmp_path):
 # ── 3. ingest stores real (stand_in=False) without fabrication ──────────────
 def _mock_session() -> MagicMock:
     s = MagicMock()
+    s.scalar = AsyncMock(return_value=None)
     s.execute = AsyncMock()
     s.flush = AsyncMock()
     return s
@@ -295,3 +297,17 @@ def test_cross_tenant_calibration_is_never_served_to_another_org(tmp_path):
 
     c_model, c_cal = svc.load_served_calibration("ORG_C", store_dir=store)
     assert c_model is None and c_cal is None              # a third org: nothing
+
+def test_missing_or_mutated_legacy_lineage_cannot_move_the_served_price(tmp_path):
+    import json
+    from pathlib import Path
+
+    bundle = _real_bundle("ORG_E07")
+    bundle.input_digests = []
+    cstore.save_bundle(bundle, str(tmp_path))
+    assert svc.load_served_calibration("ORG_E07", str(tmp_path)) == (None, None)
+    path = Path(cstore.save_bundle(_real_bundle("ORG_E07"), str(tmp_path)))
+    raw = json.loads(path.read_bytes())
+    raw["calibration"]["process_factors"]["sls"] = 2.9
+    path.write_text(json.dumps(raw))
+    assert svc.load_served_calibration("ORG_E07", str(tmp_path)) == (None, None)

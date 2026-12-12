@@ -101,10 +101,10 @@ async def test_source_artifacts_are_exact_idempotent_and_tenant_scoped(tmp_path,
 
 
 @pytest.mark.asyncio
-async def test_eight_source_bound_test_actuals_complete_measured_calibration(
+async def test_eight_aliases_of_one_source_cannot_validate_calibration(
     tmp_path, monkeypatch
 ):
-    """Mechanics success oracle; these isolated test facts are not accuracy claims."""
+    """Aliases must stay together even when a caller marks them all as real."""
     monkeypatch.setenv("OBJECT_STORE_LOCAL_ROOT", str(tmp_path / "objects"))
     payloads, errors = groundtruth_service.parse_ground_truth_csv(
         ACTUALS_CSV.read_text()
@@ -146,7 +146,7 @@ async def test_eight_source_bound_test_actuals_complete_measured_calibration(
     assert result["n_records"] == 8
     assert result["n_skipped"] == 0
     assert result["skipped"] == []
-    assert result["from_real"] is True
-    assert result["validated"] is True
-    assert result["heldout_metrics_real"]["n_records"] >= 3
-    assert "VALIDATED" in result["claim"]
+    assert result["from_real"] is False
+    assert result["validated"] is False
+    assert result["heldout_metrics_real"] is None
+    assert not result["validated_processes"]
