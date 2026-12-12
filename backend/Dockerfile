@@ -70,6 +70,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libglu1-mesa \
+    libseccomp2 \
     libxcursor1 \
     libxfixes3 \
     libxft2 \

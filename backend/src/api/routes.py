@@ -52,6 +52,7 @@ from src.costing.units import mesh_source_units
 from src.db.engine import get_db_session
 from src.fixes.fix_suggester import get_priority_fixes
 from src.parsers import mesh_cache, parse_pool
+from src.services.tenant_processors import restricted
 from src.parsers.step_mesher import is_step_supported, step_to_trimesh_from_bytes
 from src.parsers.stl_parser import parse_stl_from_bytes
 from src.profiles.database import MACHINES, MATERIALS, get_all_processes
@@ -229,6 +230,8 @@ def _raw_tessellate_in_thread(data: bytes, suffix: str, filename: str) -> trimes
     try:
         if suffix == ".stl":
             enforce_stl_triangle_count_cap(data)
+            if restricted():
+                return parse_pool.submit_sync(data, suffix)
             return parse_stl_from_bytes(data, filename)
         if not is_step_supported():
             raise HTTPException(
@@ -236,6 +239,8 @@ def _raw_tessellate_in_thread(data: bytes, suffix: str, filename: str) -> trimes
                 detail="STEP parsing is unavailable on this server (gmsh not installed).",
             )
         # gmsh -> triangulated shell (DFM + cost path).
+        if restricted():
+            return parse_pool.submit_sync(data, suffix)
         return step_to_trimesh_from_bytes(data, filename)
     except HTTPException:
         raise

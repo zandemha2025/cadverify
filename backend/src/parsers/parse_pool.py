@@ -23,8 +23,8 @@ Safety invariants:
     adversarial gmsh input) we hard-recycle the shared pool and retry only in a
     fresh, single-use, killable subprocess. Untrusted CAD bytes are never parsed
     in the API process after a worker crash.
-  * Only STEP/IGES is dispatched. STL is sub-second; the pickle round-trip would
-    cost more than the parse, so the route keeps STL in-thread.
+  * Standard deployments keep STL in-thread. Restricted deployments use a
+    dedicated, short-lived parser for each STL or STEP/IGES rung.
 
 Scope caveat: the pool is PER-PROCESS (per uvicorn worker / replica), exactly
 like the mesh cache. Worker startup pays a one-time ``spawn`` import cost on
@@ -43,13 +43,14 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from concurrent.futures import ProcessPoolExecutor, TimeoutError as FuturesTimeout
 from concurrent.futures.process import BrokenProcessPool
 
 import trimesh
 
 from src.parsers import parse_trace
+from src.services.tenant_processors import restricted
 
 logger = logging.getLogger("cadverify.parse_pool")
 
@@ -293,7 +294,7 @@ def _rung_caps(budget: float, n_rungs: int) -> list[float]:
 def is_disabled() -> bool:
     """Kill switch. Default DISABLED=0 (pool ENABLED). When set, the route uses
     today's in-thread executor path with byte-identical behavior."""
-    return os.getenv("PARSE_PROCESS_POOL_DISABLED", "0").strip().lower() in (
+    return not restricted() and os.getenv("PARSE_PROCESS_POOL_DISABLED", "0").strip().lower() in (
         "1",
         "true",
         "yes",
@@ -428,7 +429,7 @@ def prewarm(block: bool = False, timeout: float | None = 45.0) -> int:
     complete in the background pool). ``block=True`` waits up to ``timeout`` for
     each worker to finish warming (used by the startup thread so warmup outcomes
     are logged, and by tests)."""
-    if is_disabled():
+    if is_disabled() or restricted():
         logger.info("parse pool pre-warm skipped (pool disabled)")
         return 0
     try:
@@ -641,7 +642,7 @@ def _warm_futures(pool: ProcessPoolExecutor) -> list:
 
 async def _warm_shared_pool() -> None:
     """Wait (bounded) until the shared pool's workers are warm; best effort."""
-    if is_disabled():
+    if is_disabled() or restricted():
         return
     try:
         pool = _get_pool()
@@ -702,6 +703,25 @@ async def _observed_rung(pool, cfut, report, idx, cap):
         parse_trace.record(report, idx, started, outcome, processes)
 
 
+@contextmanager
+def _one_shot():
+    from src.parsers.worker_limits import isolate
+
+    ctx = multiprocessing.get_context("spawn")
+    with tempfile.TemporaryDirectory(prefix="cad-reader-") if restricted() else nullcontext() as folder:
+        if folder:
+            memory = int(os.getenv("CAD_TENANT_MEMORY_MB", "2048")) * 1024 * 1024
+            if memory <= 0:
+                raise ValueError("CAD reader memory limit must be positive")
+            ex = ProcessPoolExecutor(max_workers=1, mp_context=ctx, initializer=isolate, initargs=(folder, memory))
+        else:
+            ex = ProcessPoolExecutor(max_workers=1, mp_context=ctx)
+        try:
+            yield ex
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+
+
 async def _run_rung_killable(data: bytes, suffix: str, idx: int, cap: float, *, worker=None, extra=()):
     """Run ONE ladder rung in a dedicated single-worker spawn subprocess, bounded
     by ``cap`` seconds of its CPU (and the ladder's deadline). On either, HARD-KILL
@@ -712,10 +732,8 @@ async def _run_rung_killable(data: bytes, suffix: str, idx: int, cap: float, *, 
     ``worker(data, suffix, idx, report, *extra)`` runs the rung (default: one rung
     of a single part's ladder, ``_rung_worker``).
     """
-    ctx = multiprocessing.get_context("spawn")
-    ex = ProcessPoolExecutor(max_workers=1, mp_context=ctx)
-    report = _new_report()
-    try:
+    with _one_shot() as ex:
+        report = _new_report()
         cfut = ex.submit(worker or _rung_worker, data, suffix, idx, report, *extra)
         try:
             return await _observed_rung(ex, cfut, report, idx, cap)
@@ -728,10 +746,8 @@ async def _run_rung_killable(data: bytes, suffix: str, idx: int, cap: float, *, 
             # sibling request and prevents an orphan parser from surviving.
             _hard_kill(ex)
             raise
-    finally:
-        # wait=False: never block the request on a worker we may have just killed.
-        ex.shutdown(wait=False, cancel_futures=True)
-        _drop_report(report)
+        finally:
+            _drop_report(report)
 
 
 def _run_tessellate_killable_sync(
@@ -743,9 +759,7 @@ def _run_tessellate_killable_sync(
     worker and wall-clock cap, so a second crash or grind cannot poison the API
     process or leave an unbounded parser behind.
     """
-    ctx = multiprocessing.get_context("spawn")
-    ex = ProcessPoolExecutor(max_workers=1, mp_context=ctx)
-    try:
+    with _one_shot() as ex:
         future = ex.submit(tessellate, data, suffix)
         try:
             return future.result(timeout=cap)
@@ -754,8 +768,6 @@ def _run_tessellate_killable_sync(
             raise TimeoutError(
                 f"isolated tessellation retry exceeded {cap:.0f}s cap"
             )
-    finally:
-        ex.shutdown(wait=False, cancel_futures=True)
 
 
 async def submit_async(data: bytes, suffix: str) -> trimesh.Trimesh:
@@ -890,6 +902,8 @@ async def _rung0_via_pool(data: bytes, suffix: str, cap: float, loop, *, worker=
     pool is retired (its stuck worker killed once the other requests' parses on
     it have finished; see retire_pool). ``BrokenProcessPool`` propagates for the
     caller's fallback. ``worker``/``extra`` as for ``_run_rung_killable``."""
+    if restricted():
+        return await _run_rung_killable(data, suffix, 0, cap, worker=worker, extra=extra)
     pool = _get_pool()
     report = _new_report()
     cfut = _submit_tracked(pool, worker or _rung_worker, data, suffix, 0, report, *extra)
@@ -916,6 +930,8 @@ def submit_sync(data: bytes, suffix: str) -> trimesh.Trimesh:
     correctness tests that assert the pickled mesh is byte-identical to an
     in-thread parse. A broken shared pool retries in one fresh, bounded worker;
     it never parses attacker-controlled bytes in this process."""
+    if restricted():
+        return _run_tessellate_killable_sync(data, suffix, _budget_sec())
     pool = _get_pool()
     try:
         return pool.submit(tessellate, data, suffix).result()
