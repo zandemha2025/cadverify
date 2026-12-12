@@ -37,6 +37,16 @@ def _key(org: str, region: str, version: str | None = None) -> tuple[str, AESGCM
         raise HTTPException(503, "Tenant encryption key unavailable") from None
 
 
+def configured(org: str, region: str | None) -> bool:
+    if not region:
+        return False
+    try:
+        _key(org, region)
+    except HTTPException:
+        return False
+    return True
+
+
 def _authenticated_fields(row: ControlledObject) -> bytes:
     return json.dumps([row.org_id, row.id, row.data_class, row.region, row.policy_version,
                        row.key_version, row.digest], separators=(",", ":")).encode()
@@ -137,3 +147,14 @@ async def disposal(session: AsyncSession, org: str, actor: int, object_id: str,
     return {**receipt(obj), "held": protected, "expired": expired, "eligible": bool(allowed and not obj.disposed_at),
             "state": "disposed" if obj.disposed_at else "held" if protected else "expired" if expired else "retained",
             "backup_disposal": "unverified"}
+
+
+async def receipts(session: AsyncSession, org: str, offset: int) -> dict:
+    from sqlalchemy import select
+    from sqlalchemy.orm import load_only
+
+    obj = ControlledObject
+    rows = list(await session.scalars(select(obj).where(obj.org_id == org).options(
+        load_only(obj.id, obj.digest, obj.data_class, obj.created_at, obj.policy_version, obj.region, obj.disposed_at)
+    ).order_by(obj.created_at.desc(), obj.id.desc()).offset(offset).limit(26)))
+    return {"items": [receipt(row) for row in rows[:25]], "has_more": len(rows) > 25}

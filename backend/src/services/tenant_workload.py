@@ -43,9 +43,7 @@ def tenant_scope(org: str):
         _SCOPE.reset(token)
 
 
-async def _change(key: str, uid: str, need: int, *, resize: bool = False) -> None:
-    from src.services.compute_budget import ComputeBusy
-
+def limits() -> tuple[int, int]:
     try:
         slots = int(os.getenv("CAD_TENANT_SLOTS", "2"))
         capacity = int(os.getenv("CAD_TENANT_MEMORY_MB", "2048")) * 1024 * 1024
@@ -53,6 +51,23 @@ async def _change(key: str, uid: str, need: int, *, resize: bool = False) -> Non
             raise ValueError
     except ValueError:
         raise HTTPException(503, "Tenant workload limits are misconfigured") from None
+    return slots, capacity
+
+
+def capacity_status() -> dict:
+    if not enabled():
+        return {"state": "off"}
+    try:
+        slots, capacity = limits()
+    except HTTPException:
+        return {"state": "invalid"}
+    return {"state": "enabled", "slots": slots, "memory_mib": capacity // (1024 * 1024)}
+
+
+async def _change(key: str, uid: str, need: int, *, resize: bool = False) -> None:
+    from src.services.compute_budget import ComputeBusy
+
+    slots, capacity = limits()
     if need > capacity:
         raise HTTPException(413, {"code": "CHECK_TOO_LARGE",
                                   "message": "This check exceeds the tenant memory limit. Nothing was charged."})

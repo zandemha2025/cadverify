@@ -248,3 +248,64 @@ async def check_key_lifetime(session: AsyncSession, org: str, expires_at: dateti
     maximum = policy.profile.get("max_key_days") if policy else None
     if maximum and (not expires_at or expires_at > now() + timedelta(days=maximum)):
         raise HTTPException(403, "Choose a key lifetime within the tenant limit")
+
+
+async def administration(session: AsyncSession, ctx: OrgAuthContext, mfa_session: bool) -> dict:
+    """Recovery information for the active workspace, without keys or delivery bodies."""
+    from src.db.models import Membership, User
+    from src.db.tenant_controls import AuditDelivery
+    from src.services import tenant_processors, tenant_vault, tenant_workload
+
+    org = await admin(session, ctx)
+    members = (await session.execute(select(User.id, User.full_name).join(
+        Membership, Membership.user_id == User.id).where(
+        Membership.org_id == org, Membership.org_role == "admin",
+        User.is_active.is_(True), User.role.in_(("admin", "analyst"))).order_by(User.id).limit(501))).all()
+    pending = await session.scalar(select(AuditDelivery).filter_by(org_id=org, acknowledged_at=None))
+    policy = await policy_for(session, org)
+    return {
+        "key_available": tenant_vault.configured(org, policy.profile.get("region") if policy else None),
+        "capacity": tenant_workload.capacity_status(),
+        "organization": org, "actor": ctx.user_id, "oidc_mfa": mfa_session,
+        "administrators": [{"id": uid, "label": label} for uid, label in members[:500]],
+        "truncated": len(members) > 500,
+        "region": os.getenv("DEPLOYMENT_DATA_REGION") or None,
+        "dedicated_restrictions": tenant_processors.restricted(),
+        "processors_enabled": [k for k in ("analytics", "sms", "crm", "crash", "tracing")
+                               if tenant_processors.destination_allowed(k)],
+        "pending": {"id": pending.id, "digest": pending.digest, "count": len(pending.event_ids),
+                    "created_at": pending.created_at} if pending else None,
+    }
+
+
+async def staff_grants(session: AsyncSession, ctx: OrgAuthContext, offset: int) -> dict:
+    from sqlalchemy import and_
+
+    from src.db.models import Membership, User
+    from src.db.usages import PartUsage, UsageGrant
+    from src.services.usage_access import POLICY_VERSION, permitted
+
+    org = await admin(session, ctx)
+    grants = await permitted(session, ctx)
+    authorized = [uid for uid, actions in grants.items() if "admin" in actions]
+    rows = (await session.execute(select(UsageGrant, PartUsage, User.full_name, User.is_active, Membership.id)
+             .join(PartUsage, and_(UsageGrant.usage_id == PartUsage.id, UsageGrant.org_id == PartUsage.org_id))
+             .join(User, User.id == UsageGrant.user_id)
+             .outerjoin(Membership, and_(Membership.org_id == org, Membership.user_id == User.id,
+                                         Membership.id == UsageGrant.membership_id))
+             .where(UsageGrant.org_id == org, UsageGrant.usage_id.in_(authorized),
+                    UsageGrant.action == "read", User.role == "superadmin")
+             .order_by(UsageGrant.created_at.desc(), UsageGrant.id.desc()).offset(offset).limit(26))).all()
+    current = now()
+    items = []
+    for grant, usage, label, active, membership in rows[:25]:
+        state = ("revoked" if grant.revoked_at else "expired" if not grant.expires_at or grant.expires_at <= current
+                 else "inactive" if not active or not membership or grant.policy_version != POLICY_VERSION
+                 else "scheduled" if grant.valid_from > current else "active")
+        items.append({
+            "id": grant.id, "usage_id": usage.id, "version": usage.version, "program": usage.program,
+            "site": usage.site, "occurrence": usage.occurrence, "user_id": grant.user_id, "label": label,
+            "grantor": grant.grantor, "reason": grant.reason, "from": grant.valid_from, "until": grant.expires_at,
+            "state": state, "revoked_at": grant.revoked_at,
+        })
+    return {"items": items, "has_more": len(rows) > 25}

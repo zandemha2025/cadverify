@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,7 +17,12 @@ from src.services import tenant_controls as controls
 from src.services import tenant_vault as vault
 
 
-def _private(response: Response) -> None:
+_ADMIN = require_org_role(OrgRole.admin)
+
+
+def _private(response: Response, organization: str | None = None, ctx: OrgAuthContext = Depends(_ADMIN)) -> None:
+    if organization is not None and organization != ctx.org_id:
+        raise HTTPException(409, "The active organization changed. Reload before continuing.")
     response.headers["Cache-Control"] = "private, no-store"
 
 
@@ -112,17 +117,49 @@ class Export(Command):
 @limiter.limit("120/hour")
 async def overview(
     request: Request, response: Response,
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     return await controls.describe(session, await controls.admin(session, ctx))
+
+
+@router.get("/administration")
+@limiter.limit("120/hour")
+async def administration(
+    request: Request, response: Response,
+    ctx: OrgAuthContext = Depends(_ADMIN),
+    session: AsyncSession = Depends(get_db_session),
+):
+    login = unsign_payload(request.cookies.get(COOKIE_NAME, ""))
+    return await controls.administration(session, ctx, bool(
+        login and login.user_id == ctx.user_id and login.proof == "oidc_mfa"))
+
+
+@router.get("/access")
+@limiter.limit("120/hour")
+async def staff_access(
+    request: Request, response: Response, offset: int = Query(0, ge=0),
+    ctx: OrgAuthContext = Depends(_ADMIN),
+    session: AsyncSession = Depends(get_db_session),
+):
+    return await controls.staff_grants(session, ctx, offset)
+
+
+@router.get("/objects")
+@limiter.limit("120/hour")
+async def list_objects(
+    request: Request, response: Response, offset: int = Query(0, ge=0),
+    ctx: OrgAuthContext = Depends(_ADMIN),
+    session: AsyncSession = Depends(get_db_session),
+):
+    return await vault.receipts(session, await controls.admin(session, ctx), offset)
 
 
 @router.put("/profile", dependencies=_WRITE)
 @limiter.limit("60/hour")
 async def profile(
     request: Request, response: Response, body: PutProfile,
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     login = unsign_payload(request.cookies.get(COOKIE_NAME, ""))
@@ -134,7 +171,7 @@ async def profile(
 @limiter.limit("60/hour")
 async def retention(
     request: Request, response: Response, body: Retention,
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     return await controls.change(session, ctx, "retention", body.model_dump(mode="json"))
@@ -144,7 +181,7 @@ async def retention(
 @limiter.limit("60/hour")
 async def hold(
     request: Request, response: Response, body: Hold,
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     return await controls.change(session, ctx, "hold", body.model_dump(mode="json"))
@@ -154,7 +191,7 @@ async def hold(
 @limiter.limit("60/hour")
 async def release_hold(
     request: Request, response: Response, hold_id: str, body: Release,
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     return await controls.change(session, ctx, "release_hold", body.model_dump(mode="json"), hold_id=hold_id)
@@ -164,7 +201,7 @@ async def release_hold(
 @limiter.limit("120/hour")
 async def audit_events(
     request: Request, response: Response, limit: int = Query(100, ge=1, le=500),
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     return {"items": await audit.events(session, await controls.admin(session, ctx), limit=limit)}
@@ -174,7 +211,7 @@ async def audit_events(
 @limiter.limit("120/hour")
 async def export_audit(
     request: Request, response: Response, body: Export,
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     batch = await audit.export(session, await controls.admin(session, ctx), ctx.user_id, body.command_id,
@@ -189,7 +226,7 @@ async def export_audit(
 @limiter.limit("60/hour")
 async def protected_upload(
     request: Request, response: Response, command_id: Key, expected_version: int = Query(ge=1),
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     return await vault.upload(session, await controls.admin(session, ctx), ctx.user_id,
@@ -200,7 +237,7 @@ async def protected_upload(
 @limiter.limit("120/hour")
 async def protected_download(
     request: Request, response: Response, object_id: Key,
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     payload, digest = await vault.download(session, await controls.admin(session, ctx), ctx.user_id, object_id)
@@ -212,7 +249,7 @@ async def protected_download(
 @limiter.limit("120/hour")
 async def preview_disposal(
     request: Request, response: Response, object_id: Key,
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     return await vault.disposal(session, await controls.admin(session, ctx), ctx.user_id, object_id)
@@ -222,7 +259,7 @@ async def preview_disposal(
 @limiter.limit("60/hour")
 async def dispose(
     request: Request, response: Response, object_id: Key, body: Command,
-    ctx: OrgAuthContext = Depends(require_org_role(OrgRole.admin)),
+    ctx: OrgAuthContext = Depends(_ADMIN),
     session: AsyncSession = Depends(get_db_session),
 ):
     return await vault.disposal(session, await controls.admin(session, ctx), ctx.user_id,

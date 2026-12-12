@@ -6,7 +6,7 @@ import base64
 import hashlib
 import json
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
@@ -112,11 +112,16 @@ async def test_key_rotation_disposal_and_a_late_hold(lab, monkeypatch):
 
     path = ROOT + "/objects"
     rotate("one")
+    assert (await owner.get(ROOT + "/administration")).json()["key_available"]
     single = await owner.post(path + "?command_id=one&expected_version=2", content=data)
     assert single.status_code == 201
     assert single.json()["sha256"] == hashlib.sha256(data).hexdigest()
     rotate("two")
     assert (await owner.post(path + "?command_id=two&expected_version=2", content=data + b"other")).status_code == 201
+    inventory = (await owner.get(path)).json()
+    assert [item["id"] for item in inventory["items"]] == ["two", "one"]
+    assert not any({"nonce", "key_version", "ciphertext"} & item.keys() for item in inventory["items"])
+    assert (await clients["other"].get(path)).json()["items"] == []
     assert (await owner.get(path + "/one")).content == data
     assert (await clients["other"].get(path + "/one")).status_code == 404
     async with get_session_factory()() as db:
@@ -124,6 +129,7 @@ async def test_key_rotation_disposal_and_a_late_hold(lab, monkeypatch):
         assert {r.key_version for r in rows} == {"one", "two"}
         assert all(data not in row.ciphertext for row in rows)
     monkeypatch.delenv("TENANT_KEYRING_JSON")
+    assert not (await owner.get(ROOT + "/administration")).json()["key_available"]
     assert (await owner.get(path + "/one")).status_code == 503
     rotate("two")
     at = tenant_vault.now() + timedelta(days=2)
@@ -292,3 +298,51 @@ async def test_suspend_both_sessions_key_and_queued_source_then_reactivate_witho
         async with get_session_factory()() as db:
             await db.execute(text("DELETE FROM users WHERE id=:id"), {"id": uid})
             await db.commit()
+
+
+async def test_admin_inventory_recovers_pending_delivery_and_scopes_staff_access(lab):
+    tenant, users, clients, mesh, _ = lab
+    owner, other = clients["owner"], clients["other"]
+    url = ROOT + "/administration"
+    response = await owner.get(url)
+    assert response.status_code == 200
+    detail = response.json()
+    assert detail["actor"] == users["owner"] and detail["organization"] == tenant["org"]
+    assert [row["id"] for row in detail["administrators"]] == [users["owner"]]
+    assert detail["pending"] is None and detail["region"] == "fixture-east"
+    for route in (url, ROOT + "/objects", ROOT + "/access"):
+        assert (await clients["staff"].get(route)).status_code == 403
+        assert (await clients["viewer"].get(route)).status_code == 403
+        assert (await other.get(route, params={"organization": tenant["org"]})).status_code == 409
+    assert (await other.put(ROOT + "/profile", params={"organization": tenant["org"]},
+                            json=cmd(0, profile={"legal_owner_id": users["other"]}))).status_code == 409
+    assert (await other.get(ROOT)).json()["version"] == 0
+
+    await put(owner, 0, profile(users))
+    exported = (await owner.post(ROOT + "/audit/export", json=cmd(1))).json()
+    pending = (await owner.get(url)).json()["pending"]
+    assert pending["id"] == exported["id"] and pending["digest"] == exported["digest"]
+    assert (await other.get(url)).json()["pending"] is None
+    ack = cmd(1, acknowledge=pending["digest"])
+    ack["command_id"] = pending["id"]
+    assert (await owner.post(ROOT + "/audit/export", json=ack)).status_code == 200
+    assert (await owner.get(url)).json()["pending"] is None
+
+    usage = await post(owner, API, body(mesh))
+    path = API + "/" + usage["id"] + "/grants"
+    allowed = await post(owner, path, cmd(user_id=users["staff"], action="read", reason="Read for support",
+                                         expires_at=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()))
+    staff = (await owner.get(ROOT + "/access")).json()["items"]
+    assert len(staff) == 1 and staff[0]["id"] == allowed["id"] and staff[0]["state"] == "active"
+    assert (await other.get(ROOT + "/access")).json()["items"] == []
+    async with get_session_factory()() as session:
+        await session.execute(text("UPDATE users SET is_active=false WHERE id=:id"), {"id": users["staff"]})
+        await session.commit()
+    assert (await owner.get(ROOT + "/access")).json()["items"][0]["state"] == "inactive"
+    await post(owner, path + "/" + allowed["id"] + "/revoke", cmd(reason="Done"), 200)
+    assert (await owner.get(ROOT + "/access")).json()["items"][0]["state"] == "revoked"
+    async with get_session_factory()() as session:
+        await session.execute(text("UPDATE memberships SET org_role='admin' WHERE user_id=:id"),
+                              {"id": users["quality"]})
+        await session.commit()
+    assert (await clients["quality"].get(ROOT + "/access")).json()["items"] == []
