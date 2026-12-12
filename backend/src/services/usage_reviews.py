@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import os
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import and_, func, select, true
@@ -145,7 +146,15 @@ async def make_batch(session: AsyncSession, ctx: OrgAuthContext, body: dict) -> 
             "files": len({item["mesh_hash"] for item in items.values()})}
 
 
-async def _live_reviewers(session: AsyncSession, org: str, ids: list[str], rules: dict, *, lock: bool = False) -> dict[str, tuple[str, int, str]]:
+class _Reviewer(NamedTuple):
+    usage_id: str
+    actor: int
+    seat: str
+    until: datetime
+
+
+async def _live_reviewers(session: AsyncSession, org: str, ids: list[str], rules: dict,
+                          *, lock: bool = False) -> dict[str, _Reviewer]:
     query = (select(UsageGrant, Membership.org_role).join(Membership, and_(
              Membership.id == UsageGrant.membership_id, Membership.user_id == UsageGrant.user_id,
              Membership.org_id == UsageGrant.org_id)).join(User, User.id == Membership.user_id).where(
@@ -154,16 +163,24 @@ async def _live_reviewers(session: AsyncSession, org: str, ids: list[str], rules
              User.is_active.is_(True), *live_grants(now())))
     if lock:
         query = query.with_for_update(read=True)
-    live: dict[tuple[str, int, str], list[str]] = {}
+    live: dict[tuple[str, int, str], list[UsageGrant]] = {}
     for grant, role in await session.execute(query):
         if grant.action in rules["admin_seats"] and role != "admin":
             continue
         if grant.action in SEATS and (not grant.expires_at or
                 grant.expires_at - grant.valid_from > timedelta(days=rules["max_delegation_days"])):
             continue
-        live.setdefault((grant.usage_id, grant.user_id, grant.action), []).append(grant.id)
-    return {values[0]: (uid, actor, seat) for (uid, actor, seat), values in live.items() if seat in SEATS and len(values) == 1
-            and len(live.get((uid, actor, "read"), [])) == 1}
+        live.setdefault((grant.usage_id, grant.user_id, grant.action), []).append(grant)
+    reviewers = {}
+    for (uid, actor, seat), grants in live.items():
+        reads = live.get((uid, actor, "read"), [])
+        if seat not in SEATS or len(grants) != 1 or len(reads) != 1:
+            continue
+        # An approval stops counting when either its delegation or its read scope ends.
+        grant = grants[0]
+        until = min(g.expires_at for g in (grant, reads[0]) if g.expires_at)
+        reviewers[grant.id] = _Reviewer(uid, actor, seat, until)
+    return reviewers
 
 
 def _review_data(row: UsageReview) -> dict:
@@ -183,7 +200,7 @@ def _quality_hold(snapshot: dict, current: dict) -> str | None:
 
 
 def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview],
-              live: dict[str, tuple[str, int, str]], rules: dict, incident: bool, quality: dict) -> dict:
+              live: dict[str, _Reviewer], rules: dict, incident: bool, quality: dict) -> dict:
     snapshot = decision.snapshot
     issues: dict[str, str] = {}
     stale = (decision.version != item["version"] or decision.superseded_at is not None or
@@ -222,19 +239,23 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview],
                         "calculated_at": decision.created_at, "exclusions": routes[0].get("exclusions") or []}
     latest = {e.seat: e for e in events}
     accepted: set[int] = set()
+    review_deadlines = []
     missing_seats = []
     for seat in SEATS:
         event = latest.get(seat)
         if event and event.action == "approve":
+            reviewer = live.get(event.grant_id)
             if event.valid_until and event.valid_until <= now():
                 expired = True
                 issues["expired"] = f"{seat} approval expired"
-            elif live.get(event.grant_id) != (item["id"], event.actor, seat):
+            elif (not reviewer or reviewer.usage_id != item["id"] or reviewer.actor != event.actor
+                  or reviewer.seat != seat or reviewer.until <= now()):
                 issues["authority"] = f"{seat} authority ended"
             elif event.actor in accepted or event.actor in (item["owner"], item["author"], decision.author):
                 issues["authority"] = f"{seat} needs an independent reviewer"
             else:
                 accepted.add(event.actor)
+                review_deadlines.append(min(reviewer.until, event.valid_until or reviewer.until))
                 continue
         elif event:
             issues["withdrawn" if event.action == "withdraw" else "rejected"] = f"{seat} review {'withdrawn' if event.action == 'withdraw' else 'rejected'}"
@@ -244,6 +265,7 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview],
     reasons = list(issues.values())
     status = "superseded" if stale else "expired" if expired else "blocked" if reasons else "reviewed"
     return {"id": decision.id, "snapshot_hash": decision.snapshot_hash, "snapshot": snapshot,
+            "review_change_at": min(review_deadlines, default=None),
             "author": decision.author, "created_at": decision.created_at, "version": decision.version,
             "reason_code": next(iter(issues), "reviewed"), "status": status, "missing_seats": missing_seats, "blockers": reasons, "release_ready": not reasons,
             "quality": quality, "estimate": estimate, "reviews": [_review_data(e) for e in events]}
@@ -434,7 +456,7 @@ async def queue(session: AsyncSession, ctx: OrgAuthContext, *, filters: dict, of
     permissions = await queue_permissions(session, ctx, filters.get("role"))
     revision = current_requirements()
     query = (usage_rows(ctx.org_id, revision).join(permissions, true())
-             .add_columns(permissions.c.permissions))
+             .add_columns(permissions.c.permissions, permissions.c.permissions_change_at))
     for field in ("mesh_hash", "program", "site", "owner"):
         if filters.get(field) is not None:
             query = query.where(getattr(PartUsage, field) == filters[field])

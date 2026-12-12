@@ -108,6 +108,11 @@ await checkWorkspace(async (workspace) => {
   const theirs = observer.locator('[data-entry="' + approved.id + '"]');
   await theirs.waitFor();
   rec("Viewer starts with one use", (await observer.locator("[data-entry]").count()) === 1);
+  const idle = await open(team.viewer, 390, 790);
+  await idle.goto(queue);
+  const waiting = idle.locator('[data-entry="' + approved.id + '"]');
+  await waiting.waitFor();
+  await idle.context().setOffline(true);
   await theirs.click();
   await button(observer, "History").waitFor();
   const usePath = "usages/" + approved.id;
@@ -128,5 +133,46 @@ await checkWorkspace(async (workspace) => {
   await view(observer, "queue-revoked");
   rec("An inaccessible record cannot reappear on return to the queue", !(await theirs.isVisible()));
   await txt(observer, "No decisions waiting").waitFor();
-  await observer.context().close();
+  await idle.context().setOffline(false);
+  await txt(idle, "No decisions waiting")
+    .waitFor({ timeout: 3000 })
+    .catch(() => {});
+  await view(idle, "queue-reconnected");
+  rec(
+    "Reconnecting a second open queue drops the withdrawn use",
+    !(await waiting.isVisible()) && (await txt(idle, "No decisions waiting").isVisible()),
+  );
+
+  const grant = await req(p, usePath + "/grants", "POST", {
+    command_id: crypto.randomUUID(),
+    expected_version: 1,
+    user_id: team.viewer.id,
+    action: "read",
+    reason: "Time-limited inspection",
+    expires_at: new Date(Date.now() + 4500).toISOString(),
+  });
+  rec("One short inspection window is granted", grant.status === 201);
+  await Promise.all([observer, idle].map((page) => button(page, "Refresh").click()));
+  await Promise.all([theirs.waitFor(), waiting.waitFor()]);
+  await theirs.click();
+  await button(observer, "History").waitFor();
+  await Promise.all([
+    txt(idle, "No decisions waiting")
+      .waitFor({ timeout: 8000 })
+      .catch(() => {}),
+    button(observer, "History")
+      .waitFor({ state: "hidden", timeout: 8000 })
+      .catch(() => {}),
+  ]);
+  await view(idle, "expired-queue");
+  await view(observer, "expired-detail");
+  rec(
+    "An open queue retires a timed grant without navigation",
+    !(await waiting.isVisible()) && (await txt(idle, "No decisions waiting").isVisible()),
+  );
+  rec(
+    "An open detail closes when its read grant expires",
+    !(await button(observer, "History").isVisible()) && (await req(observer, usePath)).status === 404,
+  );
+  await Promise.all([idle.context().close(), observer.context().close()]);
 });

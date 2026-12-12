@@ -1,6 +1,7 @@
 """The queue, detail, and effective grants must agree across page boundaries."""
 
 import os
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -23,6 +24,41 @@ async def page(client, **params):
     response = await client.get(API, params=params)
     assert response.status_code == 200, response.text[:200]
     return response.json()
+
+
+async def test_open_queue_and_detail_report_the_next_actor_and_approval_deadlines(plant):
+    _, users, clients, mesh, _ = plant
+    owner, engineer = clients["owner"], clients["engineering"]
+    use = await post(owner, API, body(mesh, "Short-term inspection"))
+    path = API + "/" + use["id"]
+    read_until = (datetime.now(UTC) + timedelta(minutes=12)).replace(microsecond=0)
+    for action, until in (("engineering", read_until + timedelta(hours=1)), ("read", read_until)):
+        await post(
+            owner,
+            path + "/grants",
+            cmd(
+                user_id=users["engineering"], action=action, reason="Fixture duty", expires_at=until.isoformat()
+            ),
+        )
+    for row in ((await page(engineer))["items"][0], (await engineer.get(path)).json()):
+        assert datetime.fromisoformat(row["permissions_change_at"]) == read_until
+    assert not (await page(owner))["items"][0].get("permissions_change_at")
+
+    decision = await post(owner, path + "/decisions", cmd(rerun=True))
+    await post(
+        engineer,
+        path + "/decisions/" + decision["id"] + "/reviews",
+        cmd(
+            seat="engineering",
+            action="approve",
+            snapshot_hash=decision["snapshot_hash"],
+            reason="Reviewed the correct part",
+        ),
+        200,
+    )
+    for row in ((await page(owner, status="blocked"))["items"][0], (await owner.get(path)).json()):
+        assert datetime.fromisoformat(row["decision"]["review_change_at"]) == read_until
+    assert "reviews" not in (await page(owner))["items"][0]["decision"]
 
 
 async def test_filter_drafts_before_materializing_the_page(plant, monkeypatch):

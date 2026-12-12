@@ -119,10 +119,11 @@ async def queue_permissions(session: AsyncSession, ctx: OrgAuthContext, role: st
     allowed = await _accessible_grants(session, ctx)
     # Correlate with the indexed use. A newly imported tenant can have thousands
     # of grants before PostgreSQL's statistics include even one of them.
-    scopes = (allowed.with_only_columns(UsageGrant.action)
+    scopes = (allowed.with_only_columns(UsageGrant.action, func.min(UsageGrant.expires_at).label("expires_at"))
               .where(UsageGrant.usage_id == PartUsage.id).correlate(PartUsage)
               .group_by(UsageGrant.action).having(func.count() == 1).subquery())
-    actions = (select(func.array_agg(scopes.c.action).label("permissions"))
+    actions = (select(func.array_agg(scopes.c.action).label("permissions"),
+                      func.min(scopes.c.expires_at).label("permissions_change_at"))
                .having(func.bool_or(scopes.c.action == "read")))
     if role:
         actions = actions.having(func.bool_or(scopes.c.action == role))
@@ -187,6 +188,7 @@ def usage_data(row: Any, actions: Iterable[str]) -> dict:
         "assignee_label": (assignee_label or f"Member {document['assignee']}") if document.get("assignee")
                            else label or f"Member {usage.owner}",
         "permissions": sorted(actions),
+        "permissions_change_at": getattr(row, "permissions_change_at", None),
     }
 
 
@@ -210,6 +212,7 @@ async def require_usage(session: AsyncSession, ctx: OrgAuthContext, usage_id: st
     if not row:
         raise missing()
     data = usage_data(row, grants)
+    data["permissions_change_at"] = min((g.expires_at for g in grants.values() if g.expires_at), default=None)
     if expected_version is not None and data["version"] != expected_version:
         raise HTTPException(409, "Requirements changed. Reload before saving.")
     if not data["active"] and action not in ("read", "admin"):

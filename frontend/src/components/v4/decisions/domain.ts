@@ -148,6 +148,7 @@ export type Decision = {
   blockers: string[];
   release_ready: boolean;
   reviews?: Review[];
+  review_change_at?: string | null;
 };
 export type Usage = {
   id: string;
@@ -172,6 +173,7 @@ export type Usage = {
   due_date: string | null;
   assignee: number;
   permissions: Action[];
+  permissions_change_at?: string | null;
   review_authority?: Partial<Record<Seat, { id: string; expires_at: string | null }>>;
   decision: Decision | null;
   assignee_label?: string;

@@ -9,6 +9,7 @@ import { R } from "../routes";
 import { useShell } from "../shell";
 import { Badge, Empty, Field, Problem, ScreenTitle, Waiting } from "./components";
 import { useRead } from "./data";
+import { useUsageRefresh } from "./use-usage-refresh";
 import {
   actions,
   age,
@@ -282,6 +283,7 @@ type PageProps = {
 function QueuePage({ query, offset, base, part, canCreate, batch, remember, restore, select }: PageProps) {
   const list = useRead<Queue>("/usages?limit=" + PAGE + "&offset=" + offset + (query ? "&" + query : ""));
   const rows = list.data;
+  useUsageRefresh(rows?.items ?? null, list.revalidate, batch);
   const total = rows?.count ?? 0;
   const canBatch = rows?.items.some((r) => r.permissions.includes("write") && r.active);
   if (batch) {

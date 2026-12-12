@@ -57,11 +57,14 @@
     "artifact": "history.png"
   },
   "queue": {
-    "minimum": 38,
+    "minimum": 42,
     "required": [
       "1280px retains the exact selection and filters after link",
       "320px retains the exact selection and filters after link",
-      "An inaccessible record cannot reappear on return to the queue"
+      "An inaccessible record cannot reappear on return to the queue",
+      "Reconnecting a second open queue drops the withdrawn use",
+      "An open queue retires a timed grant without navigation",
+      "An open detail closes when its read grant expires"
     ],
     "artifact": "queue-revoked.png"
   },
@@ -255,7 +258,7 @@
     "artifact": "v4-held.png"
   },
   "coverage": {
-    "minimum": 14,
+    "minimum": 29,
     "required": [
       "Setup and inspection survive a quantity change",
       "Incomplete routes stay outside finished prices"
