@@ -7,7 +7,7 @@ or labeled UNCALIBRATED with its source family. These tests pin:
   * the PROVENANCE gate — a new rate field without a provenance row fails;
   * the uncalibrated band gate — the breakdown can never claim validated;
   * the end shape on the existing welded_frame fixture (cut-list members,
-    weld length estimate in, dollars + not_priced shrunk to finishing).
+    weld length estimate in, dollars + the excluded prep and finishing).
 """
 from __future__ import annotations
 
@@ -122,8 +122,23 @@ class TestBreakdown:
             assert ci["validated"] is False
             assert ci["half_width_pct"] == pytest.approx(60.0, abs=0.1)
             assert "UNCALIBRATED" in ci["basis"]
-        # Qty10 ≥ qty1 (never a volume discount below the floor)
-        assert out["totals"]["10"]["unit_cost_usd"] >= out["totals"]["1"]["unit_cost_usd"]
+        # The order grows. Its setup cost is shared across ten frames.
+        ten = out["totals"]["10"]
+        assert ten["unit_cost_usd"] == pytest.approx(out["one_off_usd"] - 0.9 * 63.75, abs=0.01)
+        assert ten["batch_cost_usd"] == pytest.approx(10 * ten["unit_cost_usd"], abs=0.05)
+        assert ten["confidence"]["point_usd"] == ten["unit_cost_usd"]
+        assert out["totals"]["1"]["batch_cost_usd"] == out["totals"]["1"]["unit_cost_usd"]
+
+    def test_order_minimum_and_learning_are_per_order(self):
+        out = weldment_breakdown(
+            weld_length_mm=10.0, thicker_member_mm=3.0, members=[],
+            material_usd=0.5, quantities=(2, 100),
+        )
+        assert out["totals"]["2"]["unit_cost_usd"] == 37.50
+        assert out["totals"]["2"]["batch_cost_usd"] == 75.0
+        for item in out["totals"].values():
+            assert sum(item["components_usd"].values()) == pytest.approx(item["unit_cost_usd"], abs=0.04)
+        assert out["totals"]["100"]["components_usd"]["Order minimum adjustment"] == 0.0
 
     def test_min_charge_floor_applies(self):
         out = weldment_breakdown(
@@ -157,12 +172,12 @@ class TestBreakdown:
 
 
 class TestCalibrationSummary:
-    def test_uncalibrated_until_three_quotes(self):
-        assert calibration_summary(0)["status"] == "uncalibrated"
-        assert calibration_summary(2)["status"] == "uncalibrated"
-        assert calibration_summary(3)["status"] == "quotes_accruing"
-        assert "ground truth" in calibration_summary(0)["words"]
-
+    @pytest.mark.parametrize("count", [0, 2, 3, 1000])
+    def test_unpaired_counts_do_not_validate_a_rate(self, count):
+        summary = calibration_summary(count)
+        assert summary["status"] == "uncalibrated"
+        assert summary["weldment_quotes_on_file"] == count
+        assert "ground truth" not in summary["words"]
 
 class TestBandCoverageGate:
     """No reality to cover yet (zero weldment quotes anywhere) — so the gate

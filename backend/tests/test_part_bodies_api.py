@@ -98,9 +98,7 @@ def test_a_weldment_kept_file_reads_as_members(store):
     assert body["part_type"]["kind"] == "weldment"
     assert body["material_class"] == "steel" and body["material_basis"] == "weldment_default"
     assert body["weldment"]["joints"] == 4
-    # Welding is priced now (uncalibrated reference rates); only finishing
-    # stays out, and the breakdown carries its honesty rails.
-    assert body["weldment"]["not_priced"] == ["finishing"]
+    assert body["weldment"]["not_priced"] == ["edge prep", "finishing"]
     assert body["weldment"]["breakdown"]["basis"] == "uncalibrated_reference_rates"
     assert body["total"]["per_file_usd"]["1"] > body["weldment"]["material_usd"]
     assert body["source"]["basis"]["material_class"] == "default"

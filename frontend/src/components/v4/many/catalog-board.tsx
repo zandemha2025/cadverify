@@ -518,7 +518,7 @@ export function CatalogBoard({ batchId }: { batchId: string }) {
                   ))}
                 </div>
                 <p className="tfoot" style={{ padding: "0 8px 10px" }}>
-                  <span>Each body shape is a part on the board, at the file’s quantity times its copies. A file counts as one part of the run’s allowance, however many bodies it holds. A weldment’s members are cut stock: welding isn’t priced yet.</span>
+                  <span>Each body shape is a part on the board, at the file’s quantity times its copies. A file counts as one part of the run’s allowance, however many bodies it holds. Member rows exclude frame fabrication. Check the original file in Bodies for a steel fabrication estimate.</span>
                 </p>
               </Panel>
             ) : null}

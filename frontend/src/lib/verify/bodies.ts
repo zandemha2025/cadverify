@@ -14,6 +14,7 @@
  * Pure helpers on top; the proxy base is imported lazily so they run under
  * `node --test`.
  */
+import type { CostConfidence } from "../api.ts";
 import { apiProblemDetail, apiRecoveryMessage } from "../api-recovery.ts";
 
 export type PartKind =
@@ -136,6 +137,13 @@ export interface BodyDesignCheck {
   crossover_qty?: number | null;
 }
 
+export interface FabricationPrice {
+  unit_cost_usd: number;
+  batch_cost_usd: number;
+  components_usd: Record<string, number>;
+  confidence: Pick<CostConfidence, "low_usd" | "high_usd" | "point_usd" | "method" | "validated">;
+}
+
 export interface BodiesCheck {
   filename: string;
   part_type: PartType;
@@ -143,13 +151,14 @@ export interface BodiesCheck {
   material_class?: string;
   material_basis?: "request" | "default" | "weldment_default";
   designs: BodyDesignCheck[];
-  total: { per_file_usd: Record<string, number | null>; basis: string; complete: boolean } | null;
+  total: { per_file_usd: Record<string, number | null>; basis: string; complete?: boolean } | null;
   weldment?: {
     route: string[];
     members: number;
     material_usd: number | null;
     material_kg: number | null;
     material_complete: boolean;
+    breakdown?: { totals: Record<string, FabricationPrice> };
     cut_blanks: number;
     cut_blanks_usd: Record<string, number | null> | null;
     joints: number | null;
