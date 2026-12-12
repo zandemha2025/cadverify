@@ -20,6 +20,23 @@ The [work packages](trust.md) started from `26d4cc64`. The candidate at `e45f410
 | S11 · Release owner | [Release drill](../../scripts/enterprise/release_drill.py) exercised `d332c034` and `e3806bb2` across schemas 0071 and 0074. The new worker ran on the old schema. Stopping the worker produced a 503 and one waiting upload. Restart completed one persisted analysis in 3.640 s including 2.493 s queued. Simulated release disagreement blocked admission. Prior code then read and wrote against the expanded schema. | Collect image digests, signed provenance, dependency review, independently observed web identity and 30 days of probes. One measured minute leaves 43,199 unknown. The internal 99.5% budget allows 216 bad minutes. Confirm support hours, holidays, fallback and escalation before offering support terms. |
 | S12 · Founder, buyer security and counsel | [Acceptance tests](../../scripts/enterprise/test_release_policy.py) passed five checks including changed artifacts, missing signatures, stale evidence, reused reviewer, scope mismatch and missing minutes. The local release receipt still says hold. | Verify the trust file independently. Obtain all S01–S11 evidence including S08 supplier review, data and transfer terms, licensed use, facility boundaries, incidents, exit, assessments and reviewer approvals. Reopen on change or expiry. Unpriced services, certification, insurance and staffing remain outside this trial. |
 
+## S07 parser admission
+
+Three concurrent requests from one tenant for the same NIST periodic STEP file dispatched one parse and returned three independent meshes of 112,410 faces each. On the same macOS host, three distinct STEP files reserved 902 MiB apiece. They reached one, two and three overlapping pool submissions at configured budgets of 1,434, 2,048 and 4,096 MiB respectively. These are application reservations and observed submissions. They do not measure peak resident memory or establish production throughput.
+
+The [shared parse tests](../../backend/tests/test_single_flight_parse.py) cover failures, timeouts, a caller already holding the only available room, disconnects and a retry during cleanup. [PostgreSQL](../../backend/tests/test_tenant_workload_pg.py) recorded one lease for two callers in a one-slot tenant. A second tenant with no free slot received a 429 on the same bytes. Both leases cleared after the work ended. Sharing applies to cold parses in one event loop. A request can still be refused earlier at API admission.
+
+With a disposable migrated PostgreSQL database, the backend environment and gmsh installed, run the following from the project root. The [real pool test](../../backend/tests/test_parse_pool.py) also respects available workers, CPU quota and the memory left above the process baseline.
+
+```sh
+for mib in 1434 2048 4096
+do
+  COMPUTE_MEMORY_BUDGET_MB="$mib" backend/.venv/bin/python -m pytest -q \
+    backend/tests/test_single_flight_parse.py backend/tests/test_tenant_workload_pg.py \
+    backend/tests/test_parse_pool.py::test_pool_parallelizes_concurrent_distinct_parts
+done
+```
+
 ## Reproduce the measurements
 
 Use a trusted checkout containing both commits, backend dependencies, PostgreSQL tools, Redis and tar. Run from the repository root. Each drill creates its own database. Keep output outside Git.

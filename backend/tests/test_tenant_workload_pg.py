@@ -5,9 +5,11 @@ import asyncio
 import os
 import sys
 import threading
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import trimesh
 from fastapi import HTTPException
 from sqlalchemy import text
 
@@ -17,6 +19,55 @@ from tests.test_kept_part_jobs_pg import _client, _count, _count_reads, world
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(
     not os.environ.get("DATABASE_URL", "").startswith("postgresql"), reason="requires migrated PostgreSQL")]
+
+
+async def test_shared_parse_uses_one_tenant_permit_and_respects_another_tenants_limit(monkeypatch):
+    from src.api import routes
+    from src.parsers import parse_pool
+    from src.services.tenant_workload import acquire, tenant_key, tenant_scope
+
+    monkeypatch.setenv("CAD_TENANT_SLOTS", "1")
+    monkeypatch.setenv("CAD_TENANT_MEMORY_MB", "2048")
+    monkeypatch.setattr(routes, "is_step_supported", lambda: True)
+    monkeypatch.setattr(parse_pool, "_warm_shared_pool", AsyncMock())
+    org, busy = uuid4().hex, uuid4().hex
+    data = b"ISO-10303-21;\nHEADER;\nENDSEC;\n" + uuid4().hex.encode() + b" " * 64
+    started, finish = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def dispatch(_data, _suffix):
+        nonlocal calls
+        calls += 1
+        started.set()
+        await finish.wait()
+        return trimesh.creation.box()
+
+    async def leases():
+        async with get_session_factory()() as db:
+            return (await db.execute(text(
+                "SELECT tenant,bytes FROM workload_leases WHERE tenant IN (:a,:b)"),
+                {"a": tenant_key(org), "b": tenant_key(busy)})).all()
+
+    monkeypatch.setattr(parse_pool, "submit_async", dispatch)
+    with tenant_scope(busy):
+        permit = await acquire(1024)
+        assert permit
+    with tenant_scope(org):
+        tasks = [asyncio.create_task(routes._parse_mesh_async(data, "x.step")) for _ in range(2)]
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        assert sorted(await leases()) == sorted([
+            (tenant_key(org), cb.need_for_data(data, "x.step")), (tenant_key(busy), 1024)])
+        with tenant_scope(busy), pytest.raises(cb.ComputeBusy):
+            # A different tenant must acquire its own permit even with identical bytes.
+            await asyncio.wait_for(routes._parse_mesh_async(data, "x.step"), 2)
+    finally:
+        finish.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        permit.release()
+        await permit.drain()
+    assert len({id(task.result()[0]) for task in tasks}) == 2 and calls == 1
+    assert not await leases()
 
 
 async def test_two_workers_cancel_growth_timeout_and_release(monkeypatch):

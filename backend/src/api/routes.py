@@ -56,7 +56,7 @@ from src.services.tenant_processors import restricted
 from src.parsers.step_mesher import is_step_supported, step_to_trimesh_from_bytes
 from src.parsers.stl_parser import parse_stl_from_bytes
 from src.profiles.database import MACHINES, MATERIALS, get_all_processes
-from src.services import analysis_service, compute_budget, repair_service
+from src.services import analysis_service, compute_budget, repair_service, tenant_workload
 
 if TYPE_CHECKING:
     import trimesh
@@ -269,8 +269,19 @@ def _parse_mesh(data: bytes, filename: str) -> tuple[trimesh.Trimesh, str]:
     return mesh, suffix
 
 
-def _inflight_parses():
-    """Loop-local single-flight registry: ``cache_key -> shared parse Task``.
+class _SharedParse:
+    """One cold parse. An enclosing hold guarantees admission immediately."""
+
+    def __init__(self, data: bytes, filename: str, admitted: bool):
+        import asyncio
+
+        self.admitted = admitted
+        self.waiters = 0
+        self.task = asyncio.create_task(_reserved_parse(data, filename, self))
+
+
+def _inflight_parses() -> dict[tuple[str, tuple[str, str]], _SharedParse]:
+    """Loop-local registry of cold parses by tenant and file.
 
     Concurrent parses of byte-IDENTICAL content (the validate + cost + preview
     burst the Verify stage fires on ONE upload) must not each pay a full parse on
@@ -323,8 +334,7 @@ async def _parse_mesh_async(data: bytes, filename: str) -> tuple[trimesh.Trimesh
     # Disabled cache => no coordination: today's exact behavior (N concurrent =
     # N independent parses). Keeps the switch a full escape hatch.
     if mesh_cache.is_disabled():
-        async with compute_budget.hold_for_data(data, filename, label="parse"):
-            return await _parse_mesh_async_uncoordinated(data, filename)
+        return await _reserved_parse(data, filename)
 
     loop = asyncio.get_event_loop()
 
@@ -336,67 +346,74 @@ async def _parse_mesh_async(data: bytes, filename: str) -> tuple[trimesh.Trimesh
     )
     if cached is not None:
         return cached, suffix
-    # A real parse holds room in the compute budget (joining the caller's hold,
-    # when it has one), so the mesh it builds is counted while it is built.
-    async with compute_budget.hold_for_data(data, filename, label="parse"):
-        return await _parse_mesh_async_shared(data, filename, loop, cache, cache_key)
-
-
-async def _parse_mesh_async_shared(
-    data: bytes, filename: str, loop, cache, cache_key
-) -> tuple[trimesh.Trimesh, str]:
-    """The single-flight half of ``_parse_mesh_async`` (a cold cache)."""
-    import asyncio
-
     if cache is None or cache_key is None:  # defensive; disabled handled above
-        return await _parse_mesh_async_uncoordinated(data, filename)
+        return await _reserved_parse(data, filename)
 
-    # SINGLE-FLIGHT: elect one leader to run the real parse as a SHARED Task; all
-    # others await it. The Task is detached from any single request, so a caller
-    # disconnecting (its await cancelled) never kills the parse the others need.
+    # Elect before reserving. With only one file's worth of room, waiting
+    # separately for admission would repeat a failed parse for every caller.
+    # A request already holding room cannot wait on a task queued for that
+    # same room. Move the queued work to its reservation before parsing starts.
+    outer = compute_budget.current()
+    tenant = outer.permit.key if outer and outer.permit else tenant_workload.current_key()
+    key = (tenant, cache_key)
     reg = _inflight_parses()
-    task = reg.get(cache_key)
-    if task is None:
-        task = loop.create_task(_parse_mesh_async_uncoordinated(data, filename))
-        reg[cache_key] = task
+    shared = reg.get(key)
+    if shared is None or (outer is not None and not shared.admitted):
+        if shared is None:
+            shared = _SharedParse(data, filename, admitted=outer is not None)
+            reg[key] = shared
+        else:
+            shared.task.cancel()
+            shared.admitted = True
+            shared.task = asyncio.create_task(_reserved_parse(data, filename, shared))
 
-        def _clear(t: "asyncio.Task", k=cache_key, r=reg) -> None:
-            if r.get(k) is t:
-                r.pop(k, None)
+        def _clear(t: "asyncio.Task") -> None:
+            if reg.get(key) is shared and shared.task is t:
+                del reg[key]
             # Retrieve any exception so a leaderless failure doesn't log
             # "Task exception was never retrieved"; awaiters still re-raise it.
             if not t.cancelled():
                 t.exception()
 
-        task.add_done_callback(_clear)
+        shared.task.add_done_callback(_clear)
 
     # Track waiter ownership. Cancelling one request must not kill work still
     # needed by siblings, but once the final waiter disappears the shared task
     # is abandoned and must cancel/kill its parser child immediately.
-    waiters = getattr(loop, "_cadverify_parse_waiters", None)
-    if waiters is None:
-        waiters = {}
-        setattr(loop, "_cadverify_parse_waiters", waiters)
-    waiters[cache_key] = waiters.get(cache_key, 0) + 1
-    cancelled = False
+    shared.waiters += 1
     try:
-        mesh, suffix = await asyncio.shield(task)
-        return mesh.copy(), suffix
-    except asyncio.CancelledError:
-        cancelled = True
-        raise
+        while True:
+            task = shared.task
+            try:
+                mesh, suffix = await asyncio.shield(task)
+                return mesh.copy(), suffix
+            except asyncio.CancelledError:
+                # Only a replaced admission wait is retried. Always propagate
+                # cancellation of this caller or of the active parse.
+                caller = asyncio.current_task()
+                if task is shared.task or caller is None or caller.cancelling():
+                    raise
     finally:
-        remaining = waiters.get(cache_key, 1) - 1
-        if remaining > 0:
-            waiters[cache_key] = remaining
-        else:
-            waiters.pop(cache_key, None)
-            if cancelled and not task.done():
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
+        shared.waiters -= 1
+        task = shared.task
+        if not shared.waiters and not task.done():
+            # A retry gets a fresh task even if the parser takes time to
+            # stop. The first task keeps its reservation during cleanup.
+            if reg.get(key) is shared:
+                del reg[key]
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+
+async def _reserved_parse(data: bytes, filename: str, shared: _SharedParse | None = None) -> tuple[trimesh.Trimesh, str]:
+    """One reservation for the work, joining any enclosing request hold."""
+    async with compute_budget.hold_for_data(data, filename, label="parse"):
+        if shared is not None:
+            shared.admitted = True
+        return await _parse_mesh_async_uncoordinated(data, filename)
 
 
 async def _parse_mesh_async_uncoordinated(data: bytes, filename: str) -> tuple[trimesh.Trimesh, str]:

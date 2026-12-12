@@ -34,6 +34,11 @@ def tenant_key(org: str) -> str:
     return hashlib.sha256(("cad-work:" + org).encode()).hexdigest()
 
 
+def current_key() -> str:
+    """Partition shared work by the tenant that must pay for its permit."""
+    return tenant_key(_SCOPE.get() or "unscoped")
+
+
 @contextmanager
 def tenant_scope(org: str):
     token = _SCOPE.set(org)
@@ -141,6 +146,6 @@ class Permit:
 async def acquire(need: int) -> Permit | None:
     if not enabled():
         return None
-    key, uid = tenant_key(_SCOPE.get() or "unscoped"), uuid4().hex
+    key, uid = current_key(), uuid4().hex
     await _change(key, uid, max(0, need))
     return Permit(key, uid)
