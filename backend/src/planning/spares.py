@@ -419,14 +419,18 @@ def _load(case):
     free = case["free_minutes"]
     jobs = case["jobs"]
     overload = {}
+    required = {}
     for resource in sorted(set(free).union(*jobs)):
         needs = [job.get(resource) for job in jobs]
+        total = None if None in needs else sum(needs)
+        required[resource] = total
         overload[resource] = (
-            None if free.get(resource) is None or None in needs else max(0, sum(needs) - free[resource])
+            None if free.get(resource) is None or total is None else max(0, total - free[resource])
         )
     windows = {r: [[0, n]] if n else [] for r, n in free.items()}
     timing = case.get("calendar") or {}
     operations = []
+    orders = {}
     for i, job in enumerate(jobs):
         if any(value is None for value in overload.values()):
             break
@@ -435,6 +439,7 @@ def _load(case):
         elevations = sorted({n for n in job.values() if n})
         for end in elevations:
             key = f"order-{i + 1}-{end}"
+            orders[key] = i + 1
             operations.append(
                 {
                     "id": key,
@@ -453,7 +458,20 @@ def _load(case):
                 }
             )
             start, previous = end, [key]
-    return overload, schedule({"calendars": windows, **timing, "jobs": operations})
+    result = schedule({"calendars": windows, **timing, "jobs": operations})
+    if not timing and None not in overload.values():
+        result["required_minutes"] = required
+        result["combined_window_min"] = sum(op["minutes"] for op in operations)
+        miss = result.get("first_conflict") or {}
+        result["window_conflict"] = None
+        if not any(overload.values()) and miss.get("reason") in free and miss.get("id") in orders:
+            resource = miss["reason"]
+            result["window_conflict"] = {
+                "job": orders[miss["id"]],
+                "resource": resource,
+                "end": free[resource],
+            }
+    return overload, result
 
 
 def spares(case: dict, *, require_match=False, bound=True) -> dict:
@@ -534,7 +552,11 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
         }
     )
     if allowed and economics["simulated_delta_cents"] is None:
-        flag("No comparable supplier price.", "Buyer", "Request a scoped offer before comparing cost.")
+        flag(
+            "No comparable supplier price.",
+            "Buyer",
+            "Leave the price blank to find the limit or test an assumed price.",
+        )
     if inventory["first_shortage"]:
         flag(
             "Inventory falls below the service floor.",

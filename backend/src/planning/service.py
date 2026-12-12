@@ -167,8 +167,19 @@ def _intact(head, revision):
 
 def _item(head, revision, basis, *, intact=True):
     held_sources = sorted({s["source"] for s in basis.get("sources", []) if not s["current"] or s["held"]})
+    # Older simulations used one common fee ceiling even when the options carried different charges.
+    reprice = bool(
+        intact
+        and head.sector == "tooling"
+        and any(
+            option.get("charges") or option.get("fee_included")
+            for option in revision.inputs["tooling"]["options"]
+        )
+        and any("fee_ceiling_cents" not in option for option in revision.report["sector"].get("options", []))
+    )
     stale = (
         not intact
+        or reprice
         or revision.version != head.version
         or revision.basis != basis
         or bool(held_sources)
@@ -184,6 +195,7 @@ def _item(head, revision, basis, *, intact=True):
         "usage_id": head.usage_id,
         "usage_version": revision.basis.get("usage", {}).get("version") if intact else None,
         "integrity": intact,
+        "reprice": reprice,
         "held_sources": held_sources,
         "stale": stale,
         "input_sha256": revision.input_sha256,

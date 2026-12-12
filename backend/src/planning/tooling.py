@@ -516,8 +516,16 @@ def tooling(case: dict) -> dict:
     for opt in case["options"]:
         mins = runtime + opt["stop_min"]
         fee = 0 if opt.get("fee_included") else opt["fee_cents"]
-        extras = [amount for key, amount in opt.get("charges", {}).items() if key not in opt.get("included", [])]
-        total = base + fee + sum(extras) if fee is not None and None not in extras and not review else None
+        extras = [
+            amount for key, amount in opt.get("charges", {}).items() if key not in opt.get("included", [])
+        ]
+        before_fee = base + sum(extras) if None not in extras and not review else None
+        total = before_fee + fee if before_fee is not None and fee is not None else None
+        ceiling = (
+            target - before_fee
+            if before_fee is not None and before_fee <= target and not opt.get("fee_included")
+            else None
+        )
         life = opt["available_cycles"]
         if extended and opt["action"] in ("reuse", "refurbish"):
             service = opt.get("restored_cycles", 0) if opt["action"] == "refurbish" else 0
@@ -541,6 +549,8 @@ def tooling(case: dict) -> dict:
                 "action": opt["action"],
                 "required_min": mins,
                 "short_min": max(0, mins - free),
+                "shift_needed_min": case["committed_min"] + mins,
+                "fee_ceiling_cents": ceiling,
                 "total_cents": total,
                 "each_pair_cents": total / pairs if total is not None else None,
                 "rounded_pair_cents": (2 * total + pairs) // (2 * pairs) if total is not None else None,
@@ -554,6 +564,7 @@ def tooling(case: dict) -> dict:
         )
     if extended:
         details.update(_actuals(case, tool["revision"], site["site"], pairs, options[0]["total_cents"]))
+    ceilings = {option["fee_ceiling_cents"] for option in options}
     return {
         **details,
         "cycles": cycles,
@@ -562,7 +573,7 @@ def tooling(case: dict) -> dict:
         "free_min": free,
         "target_cents": target,
         "base_cents": base if not review else None,
-        "affordable_fee_cents": target - base if not review and target >= base else None,
+        "affordable_fee_cents": next(iter(ceilings)) if len(ceilings) == 1 else None,
         "options": options,
         "blockers": issues,
         "plan": "review" if any(o["plan"] == "review" for o in options) else "hold",

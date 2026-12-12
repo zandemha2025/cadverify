@@ -213,11 +213,18 @@ def _tooling() -> dict:
             {
                 "action": "refurbish",
                 "fee_cents": 9000,
+                "charges": {"freight": 0},
                 "stop_min": 120,
                 "available_cycles": 360,
                 "restored_cycles": 200,
             },
-            {"action": "replace", "fee_cents": 30000, "stop_min": 0, "available_cycles": 500},
+            {
+                "action": "replace",
+                "fee_cents": 30000,
+                "charges": {"freight": 0},
+                "stop_min": 0,
+                "available_cycles": 500,
+            },
         ],
     }
 

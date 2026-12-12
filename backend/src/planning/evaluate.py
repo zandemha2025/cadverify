@@ -105,10 +105,10 @@ def _tool_metrics(case, data):
             "Fee ceiling",
             _money(data.get("affordable_fee_cents")),
             "USD",
-            "Target less setup and run costs",
+            "Target less setup, run and other charges",
             scope,
             denominator,
-            "Unknown cost, unsupported process or target already exceeded.",
+            "Check each option for different limits, unknown charges or a target already exceeded.",
         ),
     ]
     for option in data.get("options", []):

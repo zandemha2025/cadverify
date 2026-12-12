@@ -156,3 +156,29 @@ async def test_replacing_a_certificate_does_not_reactivate_previous_plan_reviews
     assert (await api["owner"].get(path + "/packet?version=2")).status_code == 200
     await q.u.post(api["owner"], record, q.command(3, "replacement"))
     assert (await api["owner"].get(path + "/packet?version=2")).status_code == 409
+
+
+async def test_legacy_fee_claim_with_extra_costs_requires_new_version(lots):
+    api, usage, *_ = lots
+    owner = api["owner"]
+    data = q.planning.new()
+    data["inputs"]["tooling"]["options"][0]["charges"] = {"freight": 1000}
+    saved = await q.u.post(owner, scenarios, data)
+    path = scenarios + "/" + saved["id"]
+    async with get_session_factory()() as db:
+        row = await db.get(ScenarioRevision, (usage["org_id"], saved["id"], 1))
+        report = row.report
+        for option in report["sector"]["options"]:
+            option.pop("fee_ceiling_cents", None)
+        report["sector"]["affordable_fee_cents"] = 7920
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=usage["org_id"], scenario_id=saved["id"], version=1)
+            .values(report=report, result_sha256=service.digest(report))
+        )
+        await db.commit()
+    previous = (await owner.get(path)).json()
+    assert previous["integrity"] and previous["stale"] and previous["reprice"]
+    assert (await owner.get(path + "/packet")).status_code == 409
+    refreshed = await q.u.post(owner, path + "/revisions", {"expected_version": 1, "inputs": data["inputs"]})
+    assert not refreshed["stale"] and refreshed["report"]["sector"]["options"][0]["fee_ceiling_cents"] == 6920
