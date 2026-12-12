@@ -18,12 +18,13 @@ from src.services.supplier_evidence import query_planning_evidence
 from src.services.usage_access import lock_key, now, permitted, principal, require_usage
 
 from .common import digest
-from .contracts import Create, Preview, Review, Revision
+from .contracts import Create, Preview, Review, Revision, Worksheet
 from .evaluate import evaluate
 from .ledger import needs_reconciliation, posting_changes
 from .portfolio import needs_recalculation
 from .samples import TITLES, inputs_for
 from .schedule import reserved_calendar
+from .worksheets import worksheet
 
 SEATS = {"engineering": "engineering", "quality": "quality", "sourcing": "purchasing"}
 
@@ -113,6 +114,11 @@ async def _calculate(sector, inputs, basis, frozen=None):
         raise HTTPException(422, "Inputs do not match the sector")
     if len(json.dumps(inputs, ensure_ascii=False).encode()) > 2_000_000:
         raise HTTPException(413, "Reduce the scenario to two megabytes")
+    if (
+        inputs.get("sheets")
+        and len(json.dumps(inputs, ensure_ascii=False, separators=(",", ":")).encode()) > 1_000_000
+    ):
+        raise HTTPException(413, "Reduce the combined sheets and assumptions to one megabyte.")
     try:
         report = await run_in_threadpool(evaluate, sector, inputs, basis, frozen=frozen)
     except ValueError as exc:
@@ -140,6 +146,20 @@ async def preview(session: AsyncSession, ctx: OrgAuthContext, body: Preview):
     inputs = body.inputs.model_dump(exclude_unset=True)
     frozen = await _forecast(session, ctx, inputs, basis)
     return await _calculate(body.sector, inputs, basis, frozen)
+
+
+async def preview_worksheet(session: AsyncSession, ctx: OrgAuthContext, body: Worksheet):
+    await _member(session, ctx)
+    basis = await _basis(session, ctx, body.usage_id, body.usage_version)
+    inputs = body.inputs.model_dump(exclude_unset=True)
+    source = body.source.model_dump() if body.source else None
+    try:
+        data = await run_in_threadpool(worksheet, body.sector, inputs, body.table, source)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not source:
+        return data
+    return await _calculate(body.sector, data, basis)
 
 
 async def _head(session, ctx, sid, *, write=False):
@@ -178,6 +198,7 @@ async def _forecast(session, ctx, inputs, basis, head=None):
     if (
         not recorded.get("estimate_route")
         or not forecast.get("pairs")
+        or "material_review" not in forecast
         or forecast.get("process_review")
         or not any(r["action"] == recorded["estimate_route"] for r in forecast.get("options", []))
         or anchor.inputs.get("returns")
@@ -213,6 +234,12 @@ def _item(head, revision, basis, *, intact=True):
         )
         and any("fee_ceiling_cents" not in option for option in revision.report["sector"].get("options", []))
     )
+    recheck_footwear = bool(
+        intact
+        and head.sector == "tooling"
+        and "facility_status" in revision.report["sector"]
+        and "material_review" not in revision.report["sector"]
+    )
     recheck_portfolio = False
     if intact:
         portfolio = revision.inputs["portfolio"]
@@ -227,6 +254,7 @@ def _item(head, revision, basis, *, intact=True):
     stale = (
         not intact
         or recheck_portfolio
+        or recheck_footwear
         or reprice
         or revision.version != head.version
         or revision.basis != basis
@@ -247,6 +275,7 @@ def _item(head, revision, basis, *, intact=True):
         "integrity": intact,
         "reprice": reprice,
         "recheck_portfolio": recheck_portfolio,
+        "recheck_footwear": recheck_footwear,
         "held_sources": held_sources,
         "source_changes": [
             {"source": key, "previous": previous.get(key), "latest": latest.get(key)}

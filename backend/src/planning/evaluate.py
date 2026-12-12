@@ -6,6 +6,7 @@ from .pilot import score, source_check
 from .portfolio import portfolio
 from .spares import spares
 from .tooling import tooling
+from .worksheets import reconcile_sheets
 
 
 def _money(cents):
@@ -217,6 +218,7 @@ def _reference_matches(sector, case, ref):
 
 def evaluate(sector: str, inputs: dict, basis: dict | None = None, *, frozen=None) -> dict:
     case = inputs[sector]
+    sheets = reconcile_sheets(case, inputs.get("sheets", {}))
     basis = basis or {}
     reference = basis.get("usage")
     bound = reference is None or _reference_matches(sector, case, reference)
@@ -363,6 +365,7 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None, *, frozen=Non
     if issues and result["plan"] == "review":
         summary = "Portfolio or source checks remain open."
     return {
+        **({"worksheets": sheets} if sheets else {}),
         "status": "hold" if issues else "review",
         "summary": summary,
         "metrics": metrics + _portfolio_metrics(plan, totals),

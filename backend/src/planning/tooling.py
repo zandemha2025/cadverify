@@ -4,10 +4,20 @@ from collections import defaultdict
 
 from .common import allocate, blocker, unique
 from .family import demand, process_gaps, ramp
+from .material import material_review
 from .schedule import schedule
 
 
-def _facility(site):
+def facility_request(case):
+    return {
+        "intents": {use["intent"] for use in case["uses"]},
+        "markets": {use["market"] for use in case["uses"]},
+        "process": case["process"],
+        "machines": set(case["tool"].get("machines", [])),
+    }
+
+
+def _facility(site, request=None):
     if not site or site.get("site") != site.get("qualified_site") or site.get("scope") != "fixture":
         return "unknown"
     if site.get("status") in {"denied", "revoked", "suspended"}:
@@ -26,13 +36,28 @@ def _facility(site):
     if (
         site.get("role") == "finished_goods"
         or site.get("role") == "prototype"
-        and "production" in site.get("permissions", ())
+        and set(site.get("permissions", ())) - {"prototype"}
     ):
         return "denied"
-    if "external_id" in site and any(not site.get(k) for k in ("entity", "reviewer", "evidence_digest")):
+    identity = ("entity", "external_id", "reviewer", "evidence_digest", "role")
+    if any(key in site for key in identity) and (
+        any(not site.get(k) for k in (*identity, "permissions"))
+        or any(day not in site for day in ("order_day", "transfer_day"))
+    ):
         return "unknown"
     if any(site.get(f"qualified_{k}") != site.get(k) for k in ("market", "line", "process")):
         return "unknown"
+    if request:
+        if "permissions" in site and not request["intents"].issubset(site["permissions"]):
+            return "denied"
+        if "permissions" not in site and "production" in request["intents"]:
+            return "unknown"
+        if site.get("market") and request["markets"] != {site["market"]}:
+            return "unknown"
+        if site.get("process") and request["process"] != site["process"]:
+            return "unknown"
+        if request["machines"] and site.get("line") not in request["machines"]:
+            return "unknown"
     return "review"
 
 
@@ -120,6 +145,8 @@ def _uses(case, tool):
                 "intent",
                 "revision",
                 "fixture",
+                "fixture_revision",
+                "unit",
             )
         )
         if use.get("match", "id") != "id" or (
@@ -153,55 +180,6 @@ def _uses(case, tool):
         "affected_uses": sorted(changed),
         "matched_pairs": matched,
     }
-
-
-def _chemistry(case, site):
-    scope = case.get("applicability", {})
-    required = set(scope.get("required", ()))
-    missing = []
-    for name in sorted(required):
-        candidates = [
-            r
-            for r in case.get("evidence", [])
-            if r["list"] == name
-            and r["site"] == site.get("site")
-            and all(
-                r.get(k) == scope[k]
-                for k in ("lot", "edition", "formulation", "market", "colorant", "operation")
-                if k in scope
-            )
-        ]
-        scoped = any(scope.get(k) for k in ("formulation", "colorant", "operation")) or any(
-            "applies_to" in row for row in candidates
-        )
-        coverage_gap = False
-        if scoped:
-            valid = [
-                row
-                for row in candidates
-                if all(row.get(k) for k in ("issuer", "method", "reviewer", "applies_to"))
-            ]
-            covered = {key for row in valid for key in row["applies_to"]}
-            required_uses = {row["id"] for row in case["uses"]}
-            coverage_gap = required_uses != covered or any(
-                scope.get("market") and row["market"] != scope["market"] for row in case["uses"]
-            )
-        if (
-            not candidates
-            or coverage_gap
-            or any(
-                r["result"] != "pass"
-                or not r.get("reviewed")
-                or r["expires"] < site["run_day"]
-                or r.get("review_day", 0) > site["run_day"]
-                for r in candidates
-            )
-        ):
-            missing.append(name)
-    for name in {"RSL", "MRSL"} - required:
-        if not (scope.get("exemptions", {}).get(name) or {}).get("reason"):
-            missing.append(name)
-    return sorted(missing)
 
 
 def _transfer(data, site, tool):
@@ -421,17 +399,7 @@ def tooling(case: dict) -> dict:
                     "Check units, sides, weeks and source keys.",
                 )
             )
-        eligibility = _facility(site)
-        if "permissions" in site and any(row["intent"] not in site["permissions"] for row in case["uses"]):
-            eligibility = "denied"
-        if site.get("market") and any(row["market"] != site["market"] for row in case["uses"]):
-            eligibility = "unknown"
-        if site.get("process") and case.get("process") != site["process"]:
-            eligibility = "unknown"
-        if tool.get("machines") and site.get("line") not in tool["machines"]:
-            eligibility = "unknown"
-        if "permissions" not in site and any(use.get("intent") == "production" for use in case["uses"]):
-            eligibility = "unknown"
+        eligibility = _facility(site, facility_request(case))
         life = _cycle_ledger(tool, site["run_day"])
         transfer = case["transfer"]
         if transfer.get("state") == "in_transit":
@@ -439,7 +407,7 @@ def tooling(case: dict) -> dict:
                 in_transit=True, available_cycles=0, cycle_sensitivity={"rating_only": 0, "with_service": 0}
             )
         uses = _uses(case, tool)
-        missing = _chemistry(case, site)
+        missing, coverage, findings = material_review(case, site)
         received = (
             _transfer(case.get("transfer"), site, life) and tool.get("site", site["site"]) == site["site"]
         )
@@ -501,6 +469,8 @@ def tooling(case: dict) -> dict:
             **uses,
             facility_status=eligibility,
             missing_evidence=missing,
+            material_review=coverage,
+            report_findings=findings,
             evidence_status="hold" if missing else "review",
             transfer_status="review" if received and not uses["affected_uses"] else "hold",
             transfer_differences=sorted(

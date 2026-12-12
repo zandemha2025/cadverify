@@ -33,6 +33,7 @@ run -m alembic upgrade 0073_quality_cases >>"$out/migrate.log" 2>&1
 run -m alembic downgrade 0072_fusion_exports >>"$out/migrate.log" 2>&1
 run -m alembic upgrade head >>"$out/migrate.log" 2>&1
 run -m pytest -q -s tests/test_planning_api_pg.py tests/test_planning_integrity_pg.py tests/test_planning_engine.py tests/test_planning_starters.py tests/test_planning_acceptance.py tests/test_planning_decisions.py tests/test_planning_industry.py tests/test_planning_portfolio.py tests/test_planning_exchange_pg.py \
+    tests/test_planning_footwear.py tests/test_planning_footwear_pg.py \
     tests/test_planning_pilot.py tests/test_planning_pilot_pg.py tests/test_planning_pilot_sources.py \
     tests/test_import_staging.py tests/test_import_staging_pg.py tests/test_import_reconciliation.py \
     tests/test_import_assurance.py tests/test_import_assurance_pg.py tests/test_import_retry.py \

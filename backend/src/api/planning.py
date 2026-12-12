@@ -9,7 +9,7 @@ from src.auth.rate_limit import limiter
 from src.auth.rbac import OrgAuthContext, OrgRole, require_org_role, require_org_writer
 from src.db.engine import get_db_session
 from src.planning import examples, service
-from src.planning.contracts import Create, Preview, Review, Revision
+from src.planning.contracts import Create, Preview, Review, Revision, Worksheet
 
 
 def _private(response: Response) -> None:
@@ -72,6 +72,18 @@ async def preview(
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ):
     return await service.preview(session, ctx, body)
+
+
+@router.post("/worksheet")
+@limiter.limit("600/hour")
+async def worksheet(
+    request: Request,
+    response: Response,
+    body: Worksheet,
+    ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+):
+    return await service.preview_worksheet(session, ctx, body)
 
 
 @router.get("/scenarios")

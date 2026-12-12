@@ -802,7 +802,16 @@ class Tooling(Input):
         return self
 
 
+WorksheetTable = Literal["uses", "demand", "sites", "evidence", "plants", "movements"]
+
+
+class WorksheetSource(Input):
+    file_sha256: Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")]
+    csv: Annotated[str, StringConstraints(min_length=1, max_length=500_000)]
+
+
 class SparePlan(Input):
+    sheets: dict[Literal["plants", "movements"], WorksheetSource] = Field(default_factory=dict)
     spares: Spares
     portfolio: Portfolio
 
@@ -817,6 +826,9 @@ class ReturnedFile(Input):
 
 
 class ToolPlan(Input):
+    sheets: dict[Literal["uses", "demand", "sites", "evidence"], WorksheetSource] = Field(
+        default_factory=dict
+    )
     tooling: Tooling
     portfolio: Portfolio
     returns: ReturnedFile | None = None
@@ -835,6 +847,11 @@ class Preview(Input):
         if (self.sector == "spares") != isinstance(self.inputs, SparePlan):
             raise ValueError("Inputs do not match the sector.")
         return self
+
+
+class Worksheet(Preview):
+    table: WorksheetTable
+    source: WorksheetSource | None = None
 
 
 class Create(Preview):

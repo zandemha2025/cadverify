@@ -33,6 +33,7 @@ def demand(case):
                 use.get(k)
                 for k in (
                     "size",
+                    "size_system",
                     "style",
                     "season",
                     "width",
