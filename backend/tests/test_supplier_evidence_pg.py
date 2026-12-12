@@ -290,3 +290,35 @@ async def test_staging_must_exclude_unknowns_and_holdouts(plant):
         assert all(r["status"] == "rejected" and r["errors"] for r in dry["rows"])
         assert success(await buyer.post(f"/imports/{dry['id']}/commit"))["counts"]["imported"] == 0
         assert success(await buyer.get("/register"))["records"] == []
+
+
+async def test_expiry_during_archive_preparation_denies_release(plant, monkeypatch):
+    from src.services import supplier_inbox
+
+    w = plant
+    identifier = await invite(w, "alfa")
+    render = supplier_inbox._archive
+    rendered = []
+
+    def expires_during_render(*args):
+        pdf = render(*args)
+        rendered.append(True)
+        monkeypatch.setattr(supplier_inbox, "now", lambda: now() + timedelta(days=6))
+        return pdf
+
+    monkeypatch.setattr(supplier_inbox, "_archive", expires_during_render)
+    async with client(w, "alfa") as supplier, client(w, "buyer") as buyer:
+        response = await supplier.get(f"/inbox/{identifier}/download.zip")
+        assert rendered and response.status_code == 404
+        events = success(await buyer.get(f"/invitations/{identifier}/transfers"))["transfers"]
+        assert events[0]["outcome"] == "denied" and not any(e["outcome"] == "released" for e in events)
+
+
+async def test_legacy_write_cannot_bypass_a_controlled_revision(plant):
+    from src.services.groundtruth_service import ingest_record
+
+    async with get_session_factory()() as s:
+        with pytest.raises(ValueError, match="scoped receipt"):
+            await ingest_record(s, plant["org"], plant["buyer"], dict(
+                part_id="fixture.stl", evidence_sha256=plant["cad"], process="cnc_3axis",
+                quantity=250, source_type="actual", material_class="aluminum", actual_unit_cost_usd=10))
