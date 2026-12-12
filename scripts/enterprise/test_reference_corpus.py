@@ -103,6 +103,8 @@ class ReferenceTests(unittest.TestCase):
             },
         }
         self.assertEqual(corpus.assess(case, row), [])
+        retry = row["production"] | {"attempts": [{"outcome": "cpu_cap"}, {"outcome": "ok"}]}
+        self.assertEqual(corpus.assess(case, row | {"production": retry}), [])
         for group in ("dimensions", "tolerances", "datums"):
             for field in ("labels", "direct_shape_links"):
                 damaged = copy.deepcopy(row)

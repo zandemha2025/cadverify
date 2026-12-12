@@ -241,6 +241,8 @@ def worker(mode, case):
 
 def probe(raw, case, mode):
     start = time.monotonic()
+    paths = os.environ.get("PYTHONPATH") or str(ROOT / "backend")
+    pythonpath = os.pathsep.join(os.path.abspath(path) for path in paths.split(os.pathsep))
     with tempfile.TemporaryDirectory() as directory:
         command = [sys.executable, __file__, "--worker", mode, json.dumps(case)]
         with subprocess.Popen(
@@ -249,7 +251,13 @@ def probe(raw, case, mode):
             stdout=subprocess.PIPE,
             start_new_session=True,
             cwd=directory,
-            env={**os.environ, "HOME": directory, "TMPDIR": directory, "MESH_PARSE_CACHE_DISABLED": "1"},
+            env={
+                **os.environ,
+                "PYTHONPATH": pythonpath,
+                "HOME": directory,
+                "TMPDIR": directory,
+                "MESH_PARSE_CACHE_DISABLED": "1",
+            },
         ) as child:
             try:
                 output, _ = child.communicate(raw, timeout=120 if mode == "production" else 60)
@@ -280,9 +288,11 @@ def matches(actual, expected, tolerance):
 def matches_shape(case, shape):
     tolerance = case["uncertainty_mm"]
     bounds = shape.get("bounds_mm", [])
+    maximum = [a + b for a, b in zip(case["min_mm"], case["xyz_mm"], strict=True)]
     return (
         len(bounds) == 2
         and matches(bounds[0], case["min_mm"], tolerance)
+        and matches(bounds[1], maximum, tolerance)
         and matches(shape.get("centre_mm", []), case["centre_mm"], tolerance)
         and abs(shape.get("volume_mm3", 0) / case["volume_mm3"] - 1) <= case["relative_volume_tolerance"]
     )
@@ -308,6 +318,8 @@ def assess(case, row):
                 errors.append("Missing worker trace")
             elif any(a["outcome"] == "native_exit" for a in part["attempts"]):
                 errors.append("Native process exited")
+            elif part["attempts"][-1]["outcome"] != "ok":
+                errors.append("Worker trace did not finish successfully")
     if result["status"] != case["expected"]:
         return errors + ["Unexpected parser result"]
     if result["status"] != "geometry":
@@ -322,11 +334,14 @@ def assess(case, row):
         errors.append("Mesh position, centre or signed volume changed")
     if case["representation"] != "STL":
         ref = row["reference"]
-        if ref.get("solids") != case["bodies"] or not matches_shape(case, ref) or not matches(
-            ref.get("xyz_mm", []), case["xyz_mm"], case["uncertainty_mm"]
+        if (
+            ref.get("status") != "observed"
+            or ref.get("solids") != case["bodies"]
+            or not matches_shape(case, ref)
+            or not matches(ref.get("xyz_mm", []), case["xyz_mm"], case["uncertainty_mm"])
         ):
             errors.append("Solid reference changed")
-        if row["annotations"].get("units") != [case["units"]]:
+        if row["annotations"].get("status") != "observed" or row["annotations"].get("units") != [case["units"]]:
             errors.append("Source unit differs or could not be read")
         if "member" in case and case["representation"] == "AP242":
             counts = row["annotations"].get("annotations", {})
