@@ -36,6 +36,8 @@ from typing import Any, Iterable, Optional
 import numpy as np
 import trimesh
 
+from src.analysis.planar import rectangle_dimensions
+
 logger = logging.getLogger("cadverify.part_types")
 
 # Bodies we describe one by one. Past this (unmerged triangle soup, a scan of
@@ -414,14 +416,6 @@ def _reflex_and_pockets(poly) -> tuple[int, int]:
     return reflex, len(big)
 
 
-def _rect_dims(poly) -> tuple[float, float]:
-    rect = poly.minimum_rotated_rectangle
-    xy = np.asarray(rect.exterior.coords)[:4]
-    a = float(np.linalg.norm(xy[1] - xy[0]))
-    b = float(np.linalg.norm(xy[2] - xy[1]))
-    return (max(a, b), min(a, b))
-
-
 def _min_rectangle(points: np.ndarray) -> tuple[float, np.ndarray]:
     """Smallest-area rectangle around 2D points: (area, the direction of one of its sides).
 
@@ -567,14 +561,20 @@ def stock_of(body_mesh: trimesh.Trimesh, volume: float) -> Optional[dict]:
                     out.update(kind="round_tube", od_mm=round(od, 2), wall_mm=round(wall, 2),
                                words=f"Round tube Ø{_fmt(od)} × {_fmt(wall)} mm, {_fmt(length)} mm long")
                 else:
-                    a, b = _rect_dims(outer)
+                    dimensions = rectangle_dimensions(outer)
+                    if dimensions is None:
+                        return None
+                    a, b = dimensions
                     name = "Square tube" if abs(a - b) <= 0.02 * a else "Rectangular tube"
                     out.update(kind="rect_tube", section_mm=[round(a, 2), round(b, 2)], wall_mm=round(wall, 2),
                                words=f"{name} {_fmt(a)} × {_fmt(b)} × {_fmt(wall)} mm, {_fmt(length)} mm long")
                 out["thickness_mm"] = out["wall_mm"]
                 return out
             if holes == 0:
-                a, b = _rect_dims(poly)
+                dimensions = rectangle_dimensions(poly)
+                if dimensions is None:
+                    return None
+                a, b = dimensions
                 sec_fill = area / (a * b) if a * b > 0 else 0.0
                 if iso >= 0.95:
                     d = 2 * math.sqrt(area / math.pi)
@@ -695,7 +695,10 @@ def _patch_shape(points: np.ndarray) -> tuple[float, float, float, float]:
     if hull.geom_type != "Polygon":
         length = float(hull.length) if hull.geom_type == "LineString" else 0.0
         return length, 0.0, 2 * length, 0.0
-    a, b = _rect_dims(hull)
+    dimensions = rectangle_dimensions(hull)
+    if dimensions is None:
+        return 0.0, 0.0, 0.0, 0.0
+    a, b = dimensions
     return a, b, float(hull.length), float(hull.area)
 
 
