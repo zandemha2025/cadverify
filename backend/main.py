@@ -46,6 +46,7 @@ from src.api.admin_routes import router as admin_router
 from src.api.routes import router
 from src.api.cost_decisions import public_cost_share_router, router as cost_decisions_router
 from src.api.rfq_packages import public_package_router, router as rfq_packages_router
+from src.api.supplier_evidence import router as supplier_evidence_router
 from src.api.catalog import router as catalog_router
 from src.api.rate_library import router as rate_library_router
 from src.api.shop_library import router as shop_library_router
@@ -513,6 +514,7 @@ app.include_router(public_package_router, prefix="/s")
 # RFQ/supplier evidence packages: downloadable, local packages built from saved
 # decisions; no live supplier send or supplier-network claim.
 app.include_router(rfq_packages_router, prefix="/api/v1/rfq-packages")
+app.include_router(supplier_evidence_router, prefix="/api/v1/supplier-evidence", tags=["supplier-evidence"])
 # Catalog read surface (W1 step 4): the org-scoped parts×decisions grid.
 app.include_router(catalog_router, prefix="/api/v1/catalog", tags=["catalog"])
 # Governed rate-library (W4 slice 1): versioned, effective-dated rate-card asset.
