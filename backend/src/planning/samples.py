@@ -2,6 +2,8 @@
 
 from itertools import product
 
+from .industrial import pin_sample
+
 TITLES = {"spares": "Store-room label holder", "tooling": "Paired inspection fixture"}
 
 
@@ -94,6 +96,7 @@ def _spares() -> dict:
             {
                 "org": "demo",
                 "part": f"Tag-{site}",
+                "match": "id",
                 "site": site,
                 "duty": duty,
                 "criticality": risk,
@@ -230,4 +233,7 @@ def _tooling() -> dict:
 
 
 def inputs_for(sector: str) -> dict:
-    return {sector: {"spares": _spares, "tooling": _tooling}[sector](), "portfolio": _portfolio()}
+    case = {"spares": _spares, "tooling": _tooling}[sector]()
+    if sector == "spares":
+        pin_sample(case)
+    return {sector: case, "portfolio": _portfolio()}

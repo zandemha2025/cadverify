@@ -5,6 +5,7 @@ from collections import defaultdict
 from statistics import median
 
 from .common import blocker, digest, unique
+from .industrial import USE_ID, fingerprints, lot_issues, source_issues
 from .schedule import schedule
 
 SUPPORTED_DUTIES = {"label holder", "store-room label holder"}
@@ -154,7 +155,9 @@ def _inventory(case):
         balance += changes[day]
         if first is None and balance < floor:
             first = {"day": day, "units": floor - balance}
-        timeline.append({"day": day, "change": changes[day], "balance": balance, "gap": max(0, floor - balance)})
+        timeline.append(
+            {"day": day, "change": changes[day], "balance": balance, "gap": max(0, floor - balance)}
+        )
         last = day
     carrying = None
     if stock.get("carrying_bps") is not None and stock.get("unit_value_cents") is not None:
@@ -198,23 +201,17 @@ def _inventory(case):
     }
 
 
-def _scope(case):
+def _scope(case, require_match):
     scope = case.get("scope", {})
     duty = scope.get("duty")
     uses = []
     seen = set()
     references = defaultdict(set)
     for use in case["usages"]:
-        identity = tuple(
-            use.get(k)
-            for k in ("org", "part", "revision", "site", "program", "equipment", "occurrence", "variant")
-        )
+        identity = tuple(use.get(k) for k in USE_ID)
         references[identity].add((use["duty"], use["criticality"], use["geometry"]))
     for use in case["usages"]:
-        identity = tuple(
-            use.get(k)
-            for k in ("org", "part", "revision", "site", "program", "equipment", "occurrence", "variant")
-        )
+        identity = tuple(use.get(k) for k in USE_ID)
         required = tuple(use[k] for k in ("org", "part", "revision", "site", "duty"))
         key = required + identity[4:]
         if not all(isinstance(k, str) and k.strip() for k in required) or key in seen:
@@ -223,7 +220,7 @@ def _scope(case):
         ok = (
             len(references[identity]) == 1
             and use["criticality"] == "noncritical"
-            and use.get("match", "id") == "id"
+            and use.get("match", "missing" if require_match else "id") == "id"
         )
         if scope:
             ok = ok and use["duty"] == duty
@@ -260,7 +257,11 @@ def _qualification(case, day):
             holds[name] = "suspended"
         elif plant.get("site") in suspended:
             holds[name] = "conflicting facility status"
-        elif case.get("item") and (not plant.get("qualified_site") or not plant.get("qualification")):
+        elif any(case.get(k) for k in ("item", "operation", "material")) and (
+            not all(case.get(k) for k in ("item", "operation", "material", "size_mm"))
+            or not plant.get("qualified_site")
+            or not plant.get("qualification")
+        ):
             holds[name] = "missing approval scope"
         elif plant.get("valid_through") is None:
             holds[name] = "expiry missing"
@@ -308,29 +309,13 @@ def _inspection(base, proof, review_day):
     return outcomes
 
 
-def _evidence(case, candidates):
+def _evidence(case, candidates, baseline, allowed):
     base = case.get("baseline", {})
     day = case.get("release_day") or case["review_day"]
     proof = case.get("evidence") or {}
     observations = _inspection(base, proof, case["review_day"])
-    scoped = not observations or (
-        proof.get("issuer")
-        and proof.get("site") in {row["site"] for row in case["plants"] if row["name"] in candidates}
-        and all(row["status"] == "matched" for row in observations)
-    )
-    tested = all(
-        proof.get(k) == base[k]
-        for k in ("lot", "inspection", "grade", "form", "specification", "heat_treatment", "tests")
-        if k in base
-    )
-    lot_reviewed = bool(
-        base
-        and proof.get("accepted")
-        and proof.get("expires", -1) >= day
-        and tested
-        and scoped
-        and proof.get("reviewer") != base.get("prepared_by")
-    )
+    gaps = lot_issues(case, candidates, observations, baseline, allowed)
+    lot_reviewed = not gaps
     reviews, conflicts = unique(case.get("reviews", []), "role")
     frozen_hash = digest({k: v for k, v in case.items() if k != "reviews"})
     current = (
@@ -349,6 +334,7 @@ def _evidence(case, candidates):
     )
     return {
         "lot_reviewed": lot_reviewed,
+        "lot_issues": gaps,
         "packet_current": current,
         "packet_sha256": frozen_hash,
         **({"inspection_results": observations} if observations else {}),
@@ -360,7 +346,11 @@ def _economics(case):
     count = cost.get("quantity", 0)
     base = cost.get("baseline_cents")
     price = cost.get("price_cents")
-    extras = [cost.get("qualification_cents"), cost.get("freight_cents"), *cost.get("other_cents", {}).values()]
+    extras = [
+        cost.get("qualification_cents"),
+        cost.get("freight_cents"),
+        *cost.get("other_cents", {}).values(),
+    ]
     ceiling = delta = None
     if count and base is not None and None not in extras and cost.get("comparable", True):
         remaining = base - sum(extras)
@@ -385,20 +375,20 @@ def _economics(case):
     }
 
 
-def _alternatives(case, candidates, calendar):
+def _alternatives(case, candidates, calendar, overload, comparable):
     rows = []
     baseline = case["cost"]
     for option in case.get("alternatives", []):
-        extras = [
-            option[field + "_cents"]
-            for field in ("carrying", "qualification", "freight", "disposal", "interruption")
-        ]
+        fees = ("carrying", "qualification", "freight", "disposal", "interruption")
+        extras = [option[field + "_cents"] for field in fees]
         reason = None
-        if (
+        if not comparable:
+            reason = "source differs"
+        elif (
             option["currency"] != baseline["currency"]
             or option["quantity"] != baseline["quantity"]
             or not baseline.get("comparable", True)
-            or ("horizon_day" in option and option["horizon_day"] != case["stock"].get("horizon_day"))
+            or option.get("horizon_day") != case["stock"].get("horizon_day")
         ):
             reason = "terms differ"
         elif option["valid_through"] < (case.get("release_day") or case["review_day"]):
@@ -410,6 +400,7 @@ def _alternatives(case, candidates, calendar):
             or calendar["conflicts"]
             or not case.get("calendar")
             or not calendar["assignments"]
+            or any(value != 0 for value in overload.values())
         ):
             reason = "delivery unconfirmed"
         elif option["unit_cents"] is None or None in extras:
@@ -426,6 +417,7 @@ def _alternatives(case, candidates, calendar):
         rows.append(
             {
                 "route": option["route"],
+                "missing_terms": [key for key in ("unit", *fees) if option[key + "_cents"] is None],
                 "ceiling_cents": ceiling,
                 "plant": option.get("plant"),
                 "total_cents": total,
@@ -499,28 +491,28 @@ def _load(case):
 
 def spares(case: dict, *, require_match=False, bound=True) -> dict:
     inventory = _inventory(case)
-    uses, allowed = _scope(case)
+    uses, allowed = _scope(case, require_match)
+    target, use_hash, baseline = fingerprints(case)
     if require_match:
         matches = [
-            item for item in uses if item["status"] == "review" and item["key"][2] == case["baseline"]["drawing"]
+            item
+            for item in uses
+            if item["status"] == "review" and item["key"][2] == case["baseline"]["drawing"]
         ]
         allowed = allowed and bound and len(matches) == 1
+        for item in uses:
+            if not allowed or item["key"][2] != case["baseline"]["drawing"]:
+                item["status"] = "hold"
     source = case.get("source", {})
     accepted = source.get("kind") == "synthetic"
+    discrepancies = source_issues(case, inventory, use_hash, require_match)
     reconciled = bool(
         accepted
+        and not discrepancies
         and not inventory["conflicts"]
         and not inventory["missing_periods"]
         and not inventory["location_conflicts"]
         and not inventory["ignored_unconfirmed"]
-        and source.get("movement_count", inventory["movement_count"]) == inventory["movement_count"]
-        and source.get("opening_units", inventory["opening"]) == inventory["opening"]
-        and source.get("currency", case.get("cost", {}).get("currency")) == case.get("cost", {}).get("currency")
-        and source.get("unit") == "each"
-        and source.get("quantity") == case.get("cost", {}).get("quantity")
-        and source.get("revision") == case.get("baseline", {}).get("drawing")
-        and source.get("closing_units", inventory["end_balance"]) == inventory["end_balance"]
-        and ("total_cents" not in source or source["total_cents"] == case["cost"]["baseline_cents"])
     )
     if not reconciled:
         inventory.update(carrying_cents=None, downtime_cents=None)
@@ -540,14 +532,16 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
         holds.update({name: "outage" for name in reviewed if sites[name] == outage})
     candidates = [name for name in reviewed if name not in holds]
     overload, calendar = _load(case)
-    evidence = _evidence(case, candidates)
+    evidence = _evidence(case, candidates, baseline, allowed)
     issues = []
 
     def flag(reason, owner, action):
         issues.append(blocker("spares", reason, owner, action))
 
     if not allowed:
-        flag("Intended use is outside the noncritical trial.", "Asset owner", "Confirm scope and criticality.")
+        flag(
+            "Intended use is outside the noncritical trial.", "Asset owner", "Confirm scope and criticality."
+        )
     if not reconciled:
         flag(
             "Source records do not reconcile.",
@@ -567,18 +561,23 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
     if not evidence["packet_current"]:
         flag("Independent reviews missing or stale.", "Engineering", "Review the frozen drawing and scope.")
     if calendar["unbooked"] or calendar["conflicts"] or any(v is None or v > 0 for v in overload.values()):
-        flag("Not enough confirmed capacity.", "Planner", "Check the limiting resource or change the due date.")
+        flag(
+            "Not enough confirmed capacity.", "Planner", "Check the limiting resource or change the due date."
+        )
     economics = (
         _economics(case)
-        if allowed
+        if allowed and not discrepancies
         else {
             "break_even_each_cents": None,
+            "unallocated_cents": None,
+            "local_cents": None,
+            "imported_cents": None,
             "simulated_delta_cents": None,
             "realized_savings": None,
             "official_score": None,
         }
     )
-    if allowed and economics["simulated_delta_cents"] is None:
+    if allowed and not discrepancies and economics["simulated_delta_cents"] is None:
         flag(
             "No comparable supplier price.",
             "Buyer",
@@ -609,12 +608,15 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
         "source_accepted": accepted,
         "source_writes": 0,
         "reconciled": reconciled,
-        "baseline_sha256": digest({"requirements": case["baseline"], "uses": uses})
-        if case.get("baseline", {}).get("checks")
-        else digest(case.get("baseline", {})),
+        "baseline_sha256": baseline,
+        "selected_use": target if allowed else None,
+        "use_sha256": use_hash,
+        "source_issues": discrepancies,
         "plant_holds": holds,
         "eligible_plants": candidates if allowed else [],
-        "alternatives": _alternatives(case, candidates, calendar) if allowed else [],
+        "alternatives": _alternatives(case, candidates, calendar, overload, not discrepancies)
+        if allowed
+        else [],
         "overload_min": overload,
         "capacity": calendar,
         "blockers": issues,

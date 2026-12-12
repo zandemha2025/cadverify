@@ -2,6 +2,7 @@
 
 import random
 
+from .industrial import pin_sample
 from .samples import inputs_for
 
 
@@ -202,6 +203,7 @@ def _spares(outage):
         }
         for route, price in (("stock", 940), ("original", 990), ("local", 920), ("on_demand", 800))
     ]
+    pin_sample(case)
     return inputs
 
 

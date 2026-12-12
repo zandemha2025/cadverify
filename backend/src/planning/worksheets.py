@@ -3,14 +3,28 @@
 import csv
 import hashlib
 import io
+import json
 import re
 from collections import Counter
+from typing import get_args
 
 from pydantic import ValidationError
 
 from src.services.csv_safe import safe_cell
 
-from .contracts import Chemistry, Demand, Facility, FamilyUse, Movement, Plant
+from .contracts import (
+    Alternative,
+    Chemistry,
+    Demand,
+    Facility,
+    FamilyUse,
+    IndustrialTable,
+    LotMeasurement,
+    Movement,
+    Plant,
+    Use,
+)
+from .industrial import USE_ID
 from .tooling import _facility, facility_request
 
 MODELS = {
@@ -20,12 +34,20 @@ MODELS = {
     "evidence": Chemistry,
     "movements": Movement,
     "plants": Plant,
+    "usages": Use,
+    "inspections": LotMeasurement,
+    "offers": Alternative,
 }
 # These belong to the planned job. No source row may move the run or choose the requested process.
 REQUEST = ("market", "line", "process", "order_day", "transfer_day", "run_day")
 LISTS = {"approved_fixtures", "permissions", "applies_to"}
 IDENTITY = {"sites": ("site", "external_id"), "plants": ("name",), "evidence": ("reference",)}
+COMPOSITE = {"usages": USE_ID, "offers": ("route", "plant")}
+CERTIFICATE = ("baseline_sha256", "lot", "certificate", "issuer", "site")
+UNIQUE_LIMIT = {"inspections": 128, "offers": 32}
 INTEGERS = {
+    "value",
+    "horizon_day",
     "tolerance_um",
     "pieces_per_pair",
     "expires",
@@ -41,6 +63,12 @@ INTEGERS = {
     "min_mm",
     "max_mm",
 }
+
+
+def exceeds_worksheet_limit(inputs):
+    return bool(inputs.get("sheets")) and (
+        len(json.dumps(inputs, ensure_ascii=False, separators=(",", ":")).encode()) > 1_000_000
+    )
 
 
 def _headers(table):
@@ -59,6 +87,8 @@ def _cell(value):
 
 
 def _value(key, value):
+    if key.endswith("_cents") and re.fullmatch(r"[0-9]{1,13}", value):
+        return int(value)
     if key in INTEGERS:
         if not re.fullmatch(r"-?[0-9]{1,10}", value):
             raise ValueError
@@ -113,6 +143,8 @@ def _read(table, source, request):
                     raise ValueError(f"{position} has an invalid {key}. Check the template.") from None
             if table == "sites" and not row.get("external_id"):
                 raise ValueError(f"{position} needs the external site ID.")
+            if table == "offers":
+                row.setdefault("plant", None)
             if table == "evidence":
                 row.setdefault("applies_to", [])
             if table == "uses":
@@ -122,15 +154,22 @@ def _read(table, source, request):
             except ValidationError as exc:
                 key = exc.errors(include_input=False)[0]["loc"][0]
                 raise ValueError(f"{position} has a missing or invalid {key}. Check the template.") from None
-            keys = IDENTITY.get(table, ("id",))
-            for key in keys:
-                pair = (key, row[key])
+            if table in COMPOSITE:
+                identities = [(table, tuple(row.get(k) for k in COMPOSITE[table]))]
+            else:
+                identities = [(key, row[key]) for key in IDENTITY.get(table, ("id",))]
+            for pair in identities:
                 if pair in seen and seen[pair] != row:
-                    raise ValueError(f"{position} conflicts with an earlier {key}. Correct it and try again.")
-            if (keys[0], row[keys[0]]) not in seen:
+                    label = {"usages": "part use", "offers": "route at this plant"}.get(pair[0], pair[0])
+                    raise ValueError(
+                        f"{position} conflicts with an earlier {label}. Correct it and try again."
+                    )
+            if identities[0] not in seen:
                 records.append(row)
-                for key in keys:
-                    seen[key, row[key]] = row
+                for pair in identities:
+                    seen[pair] = row
+                if table in UNIQUE_LIMIT and len(records) > UNIQUE_LIMIT[table]:
+                    raise ValueError(f"Use at most {UNIQUE_LIMIT[table]} unique rows for {table}.")
     except csv.Error:
         raise ValueError("Check the CSV quoting, column lengths and separators.") from None
     if not records:
@@ -143,6 +182,16 @@ def _apply(case, table, source):
     request = {key: target[key] for key in REQUEST if key in target}
     records, count = _read(table, source, request)
     receipt = {"file_sha256": source["file_sha256"], "rows": count, "unique": len(records)}
+    if table == "offers":
+        return "alternatives", records, receipt
+    if table == "inspections":
+        evidence = case.get("evidence") or {}
+        if any(row[key] != evidence.get(key) for row in records for key in CERTIFICATE):
+            raise ValueError(
+                "Check the lot, certificate, site, issuer and drawing baseline against the scenario."
+            )
+        checks = [{key: value for key, value in row.items() if key not in CERTIFICATE} for row in records]
+        return "evidence", {**evidence, "checks": checks}, receipt
     if table != "sites":
         return table, records, receipt
     selected = next(
@@ -170,8 +219,23 @@ def _apply(case, table, source):
     return "facility", selected, receipt
 
 
+def _rows(case, table):
+    if table == "sites":
+        return [case["facility"]]
+    if table == "offers":
+        return case.get("alternatives", [])
+    if table == "inspections":
+        evidence = case.get("evidence") or {}
+        if not all(evidence.get(key) for key in CERTIFICATE):
+            raise ValueError("Load the stock replay example with a complete fictional certificate first.")
+        return [
+            {**check, **{key: evidence[key] for key in CERTIFICATE}} for check in evidence.get("checks", [])
+        ]
+    return case.get(table, [])
+
+
 def worksheet(sector, inputs, table, source=None):
-    if (sector == "spares") != (table in {"plants", "movements"}):
+    if (sector == "spares") != (table in get_args(IndustrialTable)):
         raise ValueError("Choose a table for this planning exercise.")
     if inputs.get("returns"):
         raise ValueError("Start from the original estimate before replacing assumptions.")
@@ -181,8 +245,7 @@ def worksheet(sector, inputs, table, source=None):
         stream = io.StringIO(newline="")
         writer = csv.writer(stream)
         writer.writerow(headers)
-        records = [case["facility"]] if table == "sites" else case.get(table, [])
-        for row in records:
+        for row in _rows(case, table):
             writer.writerow([safe_cell(_cell(row.get(k))) for k in headers])
         return {"table": table, "csv": stream.getvalue(), "synthetic": True}
     key, records, _ = _apply(case, table, source)

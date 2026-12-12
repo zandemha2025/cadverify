@@ -271,7 +271,7 @@ class Use(Input):
     revision: Name
     geometry: Name
     criticality: Name | None
-    match: Literal["id", "filename", "missing"] = "id"
+    match: Literal["id", "filename", "missing"] = "missing"
 
 
 class InspectionRequirement(Input):
@@ -392,7 +392,11 @@ class Content(Input):
     rows: list[Origin]
 
 
+Fingerprint = Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")]
+
+
 class Source(Input):
+    use_sha256: Fingerprint | None = None
     movement_count: Count | None = None
     opening_units: int | None = Field(default=None, ge=-100_000_000, le=100_000_000)
     currency: Currency | None = None
@@ -406,6 +410,7 @@ class Source(Input):
 
 
 class Lot(Input):
+    baseline_sha256: Fingerprint | None = None
     checks: list[InspectionFinding] = Field(default_factory=list, max_length=128)
     issuer: Name | None = None
     site: Name | None = None
@@ -802,7 +807,16 @@ class Tooling(Input):
         return self
 
 
-WorksheetTable = Literal["uses", "demand", "sites", "evidence", "plants", "movements"]
+IndustrialTable = Literal["plants", "movements", "usages", "inspections", "offers"]
+WorksheetTable = Literal["uses", "demand", "sites", "evidence", IndustrialTable]
+
+
+class LotMeasurement(InspectionFinding):
+    baseline_sha256: Fingerprint
+    lot: Name
+    certificate: Name
+    issuer: Name
+    site: Name
 
 
 class WorksheetSource(Input):
@@ -811,7 +825,7 @@ class WorksheetSource(Input):
 
 
 class SparePlan(Input):
-    sheets: dict[Literal["plants", "movements"], WorksheetSource] = Field(default_factory=dict)
+    sheets: dict[IndustrialTable, WorksheetSource] = Field(default_factory=dict)
     spares: Spares
     portfolio: Portfolio
 

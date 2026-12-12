@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ from src.planning.contracts import (
 )
 from src.planning.evaluate import evaluate
 from src.planning.examples import EXAMPLES, preview_body
+from src.planning.worksheets import MODELS, exceeds_worksheet_limit, worksheet
 
 TABLES = {
     "uses": FamilyUse,
@@ -34,7 +36,9 @@ def rows(path, table):
     if path.stat().st_size > 2_000_000:
         raise ValueError("Use a CSV smaller than two megabytes.")
     fields = TABLES[table].model_json_schema()["properties"]
-    texts = {k for k, spec in fields.items() if any(t.get("type") == "string" for t in spec.get("anyOf", [spec]))}
+    texts = {
+        k for k, spec in fields.items() if any(t.get("type") == "string" for t in spec.get("anyOf", [spec]))
+    }
     records = []
     with path.open(encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file, strict=True)
@@ -73,14 +77,53 @@ def load(name, overrides):
     return validated.model_dump(exclude_unset=True)
 
 
+def load_worksheets(body, sheets):
+    seen = set()
+    for table, path in sheets:
+        if table not in MODELS or table in seen:
+            raise ValueError("Choose each worksheet once.")
+        seen.add(table)
+        with Path(path).open("rb") as stream:
+            raw = stream.read(500_001)
+        if len(raw) > 500_000:
+            raise ValueError("Choose a worksheet no larger than 500,000 bytes.")
+        source = {"csv": raw.decode("utf-8"), "file_sha256": hashlib.sha256(raw).hexdigest()}
+        body["inputs"] = worksheet(body["sector"], body["inputs"], table, source)
+        if exceeds_worksheet_limit(body["inputs"]):
+            raise ValueError("Reduce the combined sheets and assumptions to one megabyte.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name", choices=EXAMPLES)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--template", choices=MODELS, help="Print current scenario worksheet CSV")
     mode.add_argument("--table", choices=TABLES, help="Print a synthetic CSV example")
-    mode.add_argument("--evaluate", action="store_true", help="Calculate locally instead of emitting the body")
+    mode.add_argument(
+        "--evaluate", action="store_true", help="Calculate locally instead of emitting the body"
+    )
     parser.add_argument("--replace", nargs=2, action="append", default=[], metavar=("TABLE", "FILE"))
+    parser.add_argument(
+        "--worksheet",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("TABLE", "FILE"),
+        help="Apply a UTF-8 worksheet using the signed planning screen's parser",
+    )
     args = parser.parse_args()
+    if args.template:
+        if args.replace or args.worksheet:
+            parser.error("Templates use only bundled fictional records.")
+        body = preview_body(args.name)
+        try:
+            csv_text = worksheet(body["sector"], body["inputs"], args.template)["csv"]
+        except ValueError as exc:
+            parser.error(str(exc))
+        sys.stdout.buffer.write(csv_text.encode("utf-8"))
+        return
+    if args.worksheet and (args.table or args.replace):
+        parser.error("Use worksheet files separately from the legacy CSV format.")
     if args.table:
         if args.replace:
             parser.error("CSV export is available only for the bundled synthetic examples.")
@@ -98,6 +141,14 @@ def main():
         return
     try:
         body = load(args.name, args.replace)
+        if args.worksheet:
+            try:
+                load_worksheets(body, args.worksheet)
+            except UnicodeDecodeError:
+                parser.error("Choose a UTF-8 CSV file.")
+            except ValueError as exc:
+                parser.error(str(exc))
+            body = Preview.model_validate(body).model_dump(exclude_unset=True)
         result = evaluate(body["sector"], body["inputs"]) if args.evaluate else body
         print(json.dumps(result, indent=2, allow_nan=False, ensure_ascii=False))
     except (ValueError, OSError, csv.Error) as exc:

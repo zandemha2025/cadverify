@@ -24,7 +24,7 @@ from .ledger import needs_reconciliation, posting_changes
 from .portfolio import needs_recalculation
 from .samples import TITLES, inputs_for
 from .schedule import reserved_calendar
-from .worksheets import worksheet
+from .worksheets import exceeds_worksheet_limit, worksheet
 
 SEATS = {"engineering": "engineering", "quality": "quality", "sourcing": "purchasing"}
 
@@ -114,10 +114,7 @@ async def _calculate(sector, inputs, basis, frozen=None):
         raise HTTPException(422, "Inputs do not match the sector")
     if len(json.dumps(inputs, ensure_ascii=False).encode()) > 2_000_000:
         raise HTTPException(413, "Reduce the scenario to two megabytes")
-    if (
-        inputs.get("sheets")
-        and len(json.dumps(inputs, ensure_ascii=False, separators=(",", ":")).encode()) > 1_000_000
-    ):
+    if exceeds_worksheet_limit(inputs):
         raise HTTPException(413, "Reduce the combined sheets and assumptions to one megabyte.")
     try:
         report = await run_in_threadpool(evaluate, sector, inputs, basis, frozen=frozen)
@@ -240,6 +237,9 @@ def _item(head, revision, basis, *, intact=True):
         and "facility_status" in revision.report["sector"]
         and "material_review" not in revision.report["sector"]
     )
+    recheck_industrial = bool(
+        intact and head.sector == "spares" and "source_issues" not in revision.report["sector"]
+    )
     recheck_portfolio = False
     if intact:
         portfolio = revision.inputs["portfolio"]
@@ -255,6 +255,7 @@ def _item(head, revision, basis, *, intact=True):
         not intact
         or recheck_portfolio
         or recheck_footwear
+        or recheck_industrial
         or reprice
         or revision.version != head.version
         or revision.basis != basis
@@ -276,6 +277,7 @@ def _item(head, revision, basis, *, intact=True):
         "reprice": reprice,
         "recheck_portfolio": recheck_portfolio,
         "recheck_footwear": recheck_footwear,
+        "recheck_industrial": recheck_industrial,
         "held_sources": held_sources,
         "source_changes": [
             {"source": key, "previous": previous.get(key), "latest": latest.get(key)}
