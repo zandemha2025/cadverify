@@ -66,7 +66,62 @@ class BlindReviewTests(unittest.TestCase):
         result = self.score(self.pair(0, "eligible") + self.pair(1, "blocked"))
         self.assertEqual(result["outcome"], "fixture_pass")
         self.assertEqual(result["by_family"]["FTC07"]["correct"], 2)
+        self.assertEqual(result["distinct_designs"], 1)
+        self.assertEqual(result["total"]["correct_eligible"], 1)
+        self.assertEqual(result["total"]["correct_blocked"], 1)
+        self.assertEqual(len(result["by_family_site_severity"]), 2)
+        self.assertEqual(result["by_family_site_severity"][0]["correct_eligible"], 1)
         self.assertFalse(result["qualified"])
+
+    def test_no_new_observation_for_the_same_design_site_and_criterion(self):
+        self.example["cases"][1]["site"] = "Ｓｙｎｔｈｅｔｉｃ   0"
+        with self.assertRaisesRegex(ValueError, "Duplicate design"):
+            review.prepare(self.example)
+        self.example["cases"][1]["criterion"] = "A separate engineering check"
+        review.prepare(self.example)
+
+    def test_abstention_survives_adjudication(self):
+        split = [self.ballot(0, "a", "eligible"), self.ballot(0, "b", "abstained")]
+        final = self.ballot(0, "adjudicator", "eligible", conflict=split)
+        result = self.score(split + [final] + self.pair(1, "blocked"))
+        self.assertEqual(result["total"]["reviewer_abstained"], 1)
+        self.assertEqual(result["outcome"], "hold")
+
+    def test_frozen_geometry_must_cover_every_member_and_match_observations(self):
+        self.example["cases"] = [dict(self.example["cases"][0], id="tiny")]
+        manifest = review.reference_corpus.read_manifest()
+        report = {
+            "schema": 2,
+            "manifest_sha256": review.reference_corpus.PINNED,
+            "outcome": "pass",
+            "blocked_families": [],
+            "native_exits": 0,
+            "cases": [],
+        }
+        for case in manifest["cases"]:
+            if case["family"] == "limits":
+                report["cases"].append({
+                    "id": case["id"], "family": "limits", "split": "holdout", "sha256": case["sha256"],
+                    "issues": [],
+                    "production": {
+                        "status": "geometry", "bodies": 1, "xyz_mm": case["xyz_mm"],
+                        "volume_mm3": case["volume_mm3"], "centre_mm": case["centre_mm"],
+                        "bounds_mm": [[0, 0, 0], case["xyz_mm"]], "watertight": True, "consistent_winding": True,
+                    },
+                })
+        frozen = review.prepare(self.example, report)
+        self.assertNotIn("geometry", frozen["packet"])
+        result = review.score(frozen, review.digest(frozen), [])
+        self.assertEqual(result["geometry_sha256"], review.digest(report))
+        for change in (
+            {"native_exits": 1}, {"outcome": "hold"}, {"blocked_families": ["limits"]},
+            {"cases": report["cases"][:1]}, {"cases": report["cases"] * 2},
+        ):
+            with self.assertRaises(ValueError):
+                review.prepare(self.example, report | change)
+        report["cases"][1]["production"]["volume_mm3"] = 0
+        with self.assertRaises(ValueError):
+            review.prepare(self.example, report)
 
     def test_malformed_scope_and_aliases(self):
         for role, field in (("b", "identity"), ("adjudicator", "key")):
@@ -78,6 +133,7 @@ class BlindReviewTests(unittest.TestCase):
             {"id": "FTC06-AP203"},
             {"approved": True},
             {"drawing_sha256": "none"},
+            {"drawing_sha256": "a" * 64},
             {"criterion": " "},
             {"prediction": "accepted"},
         ):

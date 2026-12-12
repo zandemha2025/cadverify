@@ -4,12 +4,14 @@ import argparse
 import hashlib
 import json
 import secrets
+import unicodedata
 from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 
 import reference_corpus
+from nist import EXPECTED as ARCHIVE_SHA256
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -72,12 +74,43 @@ def digest(value):
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def _build(raw, nonce):
+def identity(value):
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def check_geometry(report, families, members):
+    """Recompute the family gate from measurements, including the other representation."""
+    if (
+        report["schema"] != 2
+        or report["manifest_sha256"] != reference_corpus.PINNED
+        or report["outcome"] != "pass"
+        or report["blocked_families"]
+        or report["native_exits"] != 0
+    ):
+        raise ValueError("Geometry report is on hold or for another corpus")
+    observed = {row["id"]: row for row in report["cases"]}
+    if len(observed) != len(report["cases"]):
+        raise ValueError("Duplicate geometry result")
+    for case in members.values():
+        if case["family"] not in families:
+            continue
+        row = observed.get(case["id"])
+        if (
+            not row
+            or ("member" in case and report.get("archive_sha256") != ARCHIVE_SHA256)
+            or any(row.get(k) != case.get(k) for k in ("family", "split", "sha256", "drawing_sha256"))
+            or row["issues"]
+            or reference_corpus.assess(case, row)
+        ):
+            raise ValueError("Missing or failed geometry comparison")
+
+
+def _build(raw, nonce, geometry):
     run = Review.model_validate(raw)
     roster = run.roster
     if (
         set(roster) != set(ROLES)
-        or len({s.identity.casefold() for s in roster.values()}) != 3
+        or len({identity(s.identity) for s in roster.values()}) != 3
         or len({s.key for s in roster.values()}) != 3
     ):
         raise ValueError("Three distinct reviewers and keys are required")
@@ -95,11 +128,17 @@ def _build(raw, nonce):
     private = []
     for case in run.cases:
         source = members.get(case.id)
-        identity = (case.id, case.site.casefold(), case.criterion.casefold())
-        if not source or identity in identities:
-            raise ValueError("Each review case must be a unique held-out use")
-        identities.add(identity)
-        token = digest([nonce, identity])
+        if not source:
+            raise ValueError("Only held-out geometry can be reviewed")
+        if source.get("drawing_sha256", case.drawing_sha256) != case.drawing_sha256:
+            raise ValueError("Wrong companion drawing")
+        # The NIST exports are representations of one design. Separate uses can
+        # have different criteria or sites, but a re-export adds no new use.
+        use = (source.get("drawing_sha256", source["sha256"]), identity(case.site), identity(case.criterion))
+        if use in identities:
+            raise ValueError("Duplicate design, site and criterion")
+        identities.add(use)
+        token = digest([nonce, use])
         public.append(
             {
                 "token": token,
@@ -110,19 +149,22 @@ def _build(raw, nonce):
                 "criterion": case.criterion,
             }
         )
-        private.append({"token": token, "family": source["family"], **case.model_dump()})
-    packet = {"version": 1, "as_of": run.as_of, "cases": public}
+        private.append({"token": token, "family": source["family"], "design": use[0], **case.model_dump()})
+    if geometry is not None:
+        check_geometry(geometry, {item["family"] for item in private}, members)
+    packet = {"version": 2, "as_of": run.as_of, "cases": public}
     return {
         "manifest_sha256": reference_corpus.PINNED,
         "nonce": nonce,
         "run": run.model_dump(),
         "packet": packet,
         "expected": private,
+        "geometry": geometry,
     }
 
 
-def prepare(run):
-    return _build(run, secrets.token_hex(32))
+def prepare(run, geometry=None):
+    return _build(run, secrets.token_hex(32), geometry)
 
 
 def dispute(ballots):
@@ -210,6 +252,7 @@ def _decision(case, votes):
     return {
         "token": case["token"],
         "category": category,
+        "prediction": case["prediction"],
         "reference": choice,
         "disagreements": int(split),
         "adjudicated": int(bool(arbiter)),
@@ -225,7 +268,7 @@ CATEGORIES = ("correct", "false_eligible", "false_blocked", "abstained", "missin
 def _totals(counts):
     evaluated = sum(counts[c] for c in CATEGORIES[:3])
     return {
-        **dict.fromkeys(CATEGORIES, 0),
+        **dict.fromkeys((*CATEGORIES, "correct_eligible", "correct_blocked"), 0),
         **counts,
         "evaluated": evaluated,
         "coverage": evaluated / counts["denominator"],
@@ -233,10 +276,11 @@ def _totals(counts):
 
 
 def score(frozen, anchor, ballots):
-    if digest(frozen) != anchor or _build(frozen["run"], frozen["nonce"]) != frozen:
-        raise ValueError("Frozen predictions or roster changed")
+    if digest(frozen) != anchor or _build(frozen["run"], frozen["nonce"], frozen["geometry"]) != frozen:
+        raise ValueError("Frozen predictions, geometry or roster changed")
     votes = _verified(frozen, ballots)
     grouped = {k: defaultdict(Counter) for k in ("family", "site", "severity")}
+    slices = defaultdict(Counter)
     counts = Counter()
     critical = set()
     rows = []
@@ -244,20 +288,32 @@ def score(frozen, anchor, ballots):
         row = _decision(case, votes[case["token"]])
         rows.append(row)
         tick = {"denominator": 1, row["category"]: 1, **{k: v for k, v in row.items() if isinstance(v, int)}}
+        if row["category"] == "correct":
+            tick["correct_" + case["prediction"]] = 1
         counts.update(tick)
         for k in grouped:
             grouped[k][case[k]].update(tick)
+        slices[case["family"], case["site"], case["severity"]].update(tick)
         if case["severity"] == "critical" and row["category"] == "false_eligible":
             critical.add(case["family"])
-    clean = counts["correct"] == counts["denominator"] and not counts["uncertain"] and not counts["exceptions"]
+    clean = counts["correct"] == counts["denominator"] and not any(
+        counts[k] for k in ("uncertain", "exceptions", "reviewer_abstained")
+    )
     return {
         "outcome": "fixture_pass" if clean else "hold",
         "qualified": False,
         "independent_human_review_verified": False,
         "frozen_sha256": anchor,
+        "ballots_sha256": digest(ballots),
+        "geometry_sha256": digest(frozen["geometry"]) if frozen["geometry"] is not None else None,
+        "distinct_designs": len({c["design"] for c in frozen["expected"]}),
         "critical_holds": sorted(critical),
         "total": _totals(counts),
         "rows": rows,
+        "by_family_site_severity": [
+            {"family": family, "site": site, "severity": severity, **_totals(tally)}
+            for (family, site, severity), tally in sorted(slices.items())
+        ],
         **{
             "by_" + k: {label: _totals(tally) for label, tally in entries.items()}
             for k, entries in grouped.items()
@@ -276,13 +332,14 @@ def fixture():
         }
         for role, key in keys.items()
     }
+    drawings = {case["id"]: case.get("drawing_sha256") for case in reference_corpus.read_manifest()["cases"]}
     cases = [
         {
             "id": "FTC07-" + suffix,
             "site": "Synthetic " + str(i),
             "criterion": "Compare drawing to process limit",
             "severity": "critical" if i == 0 else "minor",
-            "drawing_sha256": digest(["synthetic drawing", i]),
+            "drawing_sha256": drawings["FTC07-" + suffix],
             "prediction": "eligible" if i == 0 else "blocked",
         }
         for i, suffix in enumerate(("AP203", "AP242"))
@@ -295,9 +352,9 @@ def fixture():
     }, keys
 
 
-def demo():
+def demo(geometry=None):
     raw, keys = fixture()
-    frozen = prepare(raw)
+    frozen = prepare(raw, geometry)
     packet = frozen["packet"]
     samples = []
     for first in ("eligible", "blocked"):
@@ -313,17 +370,24 @@ def demo():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(required=True, dest="action")
-    sub.add_parser("demo")
+    demonstration = sub.add_parser("demo")
     prep = sub.add_parser("prepare")
     prep.add_argument("input", type=Path)
     prep.add_argument("directory", type=Path)
+    for command in (prep, demonstration):
+        command.add_argument("--geometry-report", type=Path, help="Bind a local reference corpus run to the review")
     check = sub.add_parser("score")
     check.add_argument("frozen", type=Path)
     check.add_argument("ballots", type=Path)
     check.add_argument("--expected-sha256", required=True)
     args = parser.parse_args()
+    geometry = None
+    if args.action in ("prepare", "demo") and args.geometry_report:
+        geometry = json.loads(args.geometry_report.read_bytes())
+        if not isinstance(geometry, dict):
+            raise ValueError("Missing geometry report")
     if args.action == "prepare":
-        frozen = prepare(json.loads(args.input.read_bytes()))
+        frozen = prepare(json.loads(args.input.read_bytes()), geometry)
         args.directory.mkdir(mode=0o700)
         for name, content in (("frozen", frozen), ("packet", frozen["packet"])):
             (args.directory / (name + ".json")).write_bytes(canonical(content))
@@ -335,7 +399,7 @@ def main():
         print(json.dumps(result, indent=2))
         return int(result["outcome"] == "hold")
     else:
-        print(json.dumps(demo(), indent=2))
+        print(json.dumps(demo(geometry), indent=2))
     return 0
 
 

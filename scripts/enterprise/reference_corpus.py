@@ -15,13 +15,14 @@ import sys
 import tempfile
 import time
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import nist
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "backend/tests/reference-corpus/manifest.json"
-PINNED = "8341fe7682c19e7282a0bd81e20a971bcbe8e6674b44e0e8571bd297aae017c9"
+PINNED = "1accbd0d607bab20104246fdf0925fc76ca01c8b547f5ed23d118e1d9bd8cde3"
 CONTROL = ROOT / "backend/src/parsers/fixtures/prewarm-cube.step"
 
 
@@ -41,6 +42,9 @@ def tetrahedron(x, y, z):
 
 def materialize(case, archive):
     if "member" in case:
+        drawing = archive.read("NIST-PMI-STEP-Files/" + case["drawing_member"])
+        if sha(drawing) != case["drawing_sha256"]:
+            raise ValueError("Unexpected companion drawing for " + case["id"])
         return archive.read("NIST-PMI-STEP-Files/" + case["member"])
     if case["id"] == "warm-box":
         return CONTROL.read_bytes()
@@ -54,7 +58,7 @@ def materialize(case, archive):
 
 
 def validate(manifest):
-    if manifest.get("schema") != 1 or not manifest.get("cases"):
+    if manifest.get("schema") != 2 or not manifest.get("cases"):
         raise ValueError("Unsupported manifest")
     families = {}
     files = {}
@@ -90,6 +94,20 @@ def validate(manifest):
                 raise ValueError("Invalid body reference")
             if len(item.get("xyz_mm", [])) != 3 or not 0 <= item.get("uncertainty_mm", -1) <= nist.LIMIT_MM:
                 raise ValueError("Invalid reference uncertainty")
+            for key in ("min_mm", "centre_mm"):
+                values = item.get(key, [])
+                if len(values) != 3 or not all(math.isfinite(v) for v in values):
+                    raise ValueError("Missing coordinate reference")
+            volume = item.get("volume_mm3", 0)
+            if not math.isfinite(volume) or volume <= 0 or not 0 < item.get("relative_volume_tolerance", 0) <= 0.001:
+                raise ValueError("Invalid volume reference")
+            if "member" in item and (not item.get("drawing_member") or len(item.get("drawing_sha256", "")) != 64):
+                raise ValueError("Missing drawing reference")
+            if "drawing_sha256" in item and files.setdefault(item["drawing_sha256"], split) != split:
+                raise ValueError("Duplicate drawing across splits")
+            groups = {"dimensions", "tolerances", "datums"}
+            if item["representation"] == "AP242" and set(item.get("annotations", {})) != groups:
+                raise ValueError("Missing annotation reference")
         elif item["expected"] not in ("unsupported", "invalid"):
             raise ValueError("Unknown expected disposition")
     return manifest
@@ -141,6 +159,8 @@ def _pmi(raw):
 def _topology(mesh):
     return {
         "xyz_mm": mesh.extents.tolist(),
+        "centre_mm": mesh.center_mass.tolist(),
+        "volume_mm3": float(mesh.volume),
         "bodies": int(mesh.body_count),
         "triangles": len(mesh.faces),
         "bounds_mm": mesh.bounds.tolist(),
@@ -200,7 +220,7 @@ def worker(mode, case):
         raise ValueError("Worker bytes changed")
     try:
         if mode == "reference":
-            result = {"status": "observed", **nist.reference(raw)}
+            result = {"status": "observed", **nist.reference(raw, inspect_solid=True)}
         elif mode == "annotations":
             result = _pmi(raw)
         else:
@@ -255,16 +275,30 @@ def matches(actual, expected, tolerance):
     )
 
 
+def matches_shape(case, shape):
+    tolerance = case["uncertainty_mm"]
+    bounds = shape.get("bounds_mm", [])
+    return (
+        len(bounds) == 2
+        and matches(bounds[0], case["min_mm"], tolerance)
+        and matches(shape.get("centre_mm", []), case["centre_mm"], tolerance)
+        and abs(shape.get("volume_mm3", 0) / case["volume_mm3"] - 1) <= case["relative_volume_tolerance"]
+    )
+
+
 def assess(case, row):
     errors = []
     result = row["production"]
     if case["representation"] in ("STEP", "AP203", "AP242"):
         follow = result.get("recovery", {})
+        control = next(c for c in read_manifest()["cases"] if c["id"] == "warm-box")
         if (
-            not follow.get("watertight")
+            follow.get("status") != "geometry"
+            or not follow.get("watertight")
             or not follow.get("consistent_winding")
             or follow.get("bodies") != 1
-            or not matches(follow.get("xyz_mm", []), [20, 15, 10], 0.001)
+            or not matches(follow.get("xyz_mm", []), control["xyz_mm"], control["uncertainty_mm"])
+            or not matches_shape(control, follow)
         ):
             errors.append("Next known-good part did not recover")
         for part in (result, follow):
@@ -282,11 +316,11 @@ def assess(case, row):
         errors.append("Unexpected connectivity, winding or open surface")
     if not matches(result["xyz_mm"], case["xyz_mm"], case["uncertainty_mm"]):
         errors.append("Mesh outside the frozen XYZ tolerance")
-    if "coordinates" in case and (result["bounds_mm"][0][0] < 0) != (case["coordinates"][0] < 0):
-        errors.append("Mirrored side changed")
+    if not matches_shape(case, result):
+        errors.append("Mesh position, centre or signed volume changed")
     if case["representation"] != "STL":
         ref = row["reference"]
-        if ref.get("solids") != case["bodies"] or not matches(
+        if ref.get("solids") != case["bodies"] or not matches_shape(case, ref) or not matches(
             ref.get("xyz_mm", []), case["xyz_mm"], case["uncertainty_mm"]
         ):
             errors.append("Solid reference changed")
@@ -294,8 +328,8 @@ def assess(case, row):
             errors.append("Source unit differs or could not be read")
         if "member" in case and case["representation"] == "AP242":
             counts = row["annotations"].get("annotations", {})
-            if not all(counts.get(k, {}).get("direct_shape_links") for k in ("dimensions", "tolerances")):
-                errors.append("Required annotation links unavailable")
+            if counts != case["annotations"]:
+                errors.append("Annotation labels or direct shape links changed")
     return errors
 
 
@@ -333,6 +367,8 @@ def run(path, family):
             if sha(raw) != case["sha256"]:
                 raise ValueError("Fixture digest changed for " + case["id"])
             row = {"id": case["id"], "family": case["family"], "split": case["split"], "sha256": case["sha256"]}
+            if "member" in case:
+                row["drawing_sha256"] = case["drawing_sha256"]
             if case["representation"] in ("STEP", "AP203", "AP242"):
                 for mode in ("reference", "annotations"):
                     row[mode] = probe(raw, case, mode)
@@ -354,8 +390,13 @@ def run(path, family):
     print(
         json.dumps(
             {
-                "schema": 1,
+                "schema": 2,
                 "manifest_sha256": PINNED,
+                "archive_sha256": nist.EXPECTED if path else None,
+                "probe_sha256": {f.name: sha(f.read_bytes()) for f in (Path(__file__), Path(nist.__file__))},
+                "worker_image": os.getenv("REFERENCE_WORKER_IMAGE"),
+                "parser_revision": os.getenv("REFERENCE_PARSER_REVISION"),
+                "finished_at": datetime.now(timezone.utc).isoformat(),
                 "platform": platform.platform(),
                 "versions": versions(),
                 "cases": rows,

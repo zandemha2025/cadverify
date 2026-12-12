@@ -18,7 +18,7 @@ CASES = ("AP203 geometry only/nist_ftc_06_asme1_rd.stp", "nist_ftc_06_asme1_ap24
 LIMIT_MM = 0.1
 
 
-def reference(raw):
+def reference(raw, *, inspect_solid=False):
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
     from OCP.IFSelect import IFSelect_RetDone
@@ -36,12 +36,25 @@ def reference(raw):
         if not solids.More():
             raise ValueError("Missing solid")
         box = Bnd_Box()
-        BRepBndLib.AddOptimal_s(solids.Current(), box, False, False)
+        solid = solids.Current()
+        BRepBndLib.AddOptimal_s(solid, box, False, False)
         solids.Next()
         if solids.More():
             raise ValueError("Expected exactly one solid")
         bounds = box.Get()
-        return {"xyz_mm": [bounds[i + 3] - bounds[i] for i in range(3)], "solids": 1}
+        result = {"xyz_mm": [bounds[i + 3] - bounds[i] for i in range(3)], "solids": 1}
+        if inspect_solid:
+            from OCP.BRepCheck import BRepCheck_Analyzer
+            from OCP.BRepGProp import BRepGProp
+            from OCP.GProp import GProp_GProps
+
+            if not BRepCheck_Analyzer(solid).IsValid():
+                raise ValueError("Invalid reference solid")
+            props = GProp_GProps()
+            BRepGProp.VolumeProperties_s(solid, props, True)
+            result.update(bounds_mm=[bounds[:3], bounds[3:]], volume_mm3=props.Mass(),
+                          centre_mm=props.CentreOfMass().Coord())
+        return result
 
 
 def production(raw):

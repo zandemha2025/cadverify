@@ -14,6 +14,9 @@ class ReferenceTests(unittest.TestCase):
         self.cases = {c["id"]: c for c in self.manifest["cases"]}
 
     def test_freeze_and_synthetic_sources(self):
+        import math
+
+        self.assertAlmostEqual(self.cases["warm-box"]["volume_mm3"], (20 * 15 - 9 * math.pi) * 10)
         for case in self.cases.values():
             if "member" not in case:
                 self.assertEqual(corpus.sha(corpus.materialize(case, None)), case["sha256"])
@@ -27,6 +30,9 @@ class ReferenceTests(unittest.TestCase):
             {"sha256": self.cases["metric"]["sha256"], "split": "holdout", "family": "other"},
             {"bodies": 0},
             {"uncertainty_mm": 1},
+            {"relative_volume_tolerance": 0.2},
+            {"volume_mm3": float("inf")},
+            {"min_mm": [1]},
             {"xyz_mm": [0, 1, 2]},
             {"license": ""},
         ):
@@ -50,11 +56,20 @@ class ReferenceTests(unittest.TestCase):
             "bodies": 1,
             "xyz_mm": case["xyz_mm"],
             "bounds_mm": [[-12, 0, 0], [0, 7, 5]],
+            "centre_mm": [-3, 1.75, 1.25],
+            "volume_mm3": 70,
             "watertight": True,
             "consistent_winding": True,
         }
         self.assertEqual(corpus.assess(case, {"production": mesh}), [])
-        for change in ({"bounds_mm": [[0, 0, 0], [12, 7, 5]]}, {"xyz_mm": [v / 25.4 for v in case["xyz_mm"]]}):
+        for change in (
+            {"bounds_mm": [[0, 0, 0], [12, 7, 5]]},
+            {"bounds_mm": [[-12, 2, 0], [0, 9, 5]]},
+            {"xyz_mm": [v / 25.4 for v in case["xyz_mm"]]},
+            {"centre_mm": [3, 1.75, 1.25]},
+            {"volume_mm3": -70},
+            {"volume_mm3": 68},
+        ):
             self.assertTrue(corpus.assess(case, {"production": mesh | change}))
 
     def test_native_and_recovery_failures_do_not_hide_behind_extents(self):
@@ -63,19 +78,33 @@ class ReferenceTests(unittest.TestCase):
             "status": "geometry",
             "bodies": 1,
             "xyz_mm": [20, 15, 10],
+            "bounds_mm": [[0, 0, 0], [20, 15, 10]],
+            "centre_mm": [10, 7.5, 5],
+            "volume_mm3": 2717.26,
             "watertight": True,
             "consistent_winding": True,
             "attempts": [{"outcome": "ok"}],
         }
+        shape = {
+            "xyz_mm": case["xyz_mm"],
+            "bounds_mm": [case["min_mm"], [x + y for x, y in zip(case["xyz_mm"], case["min_mm"])]],
+            "volume_mm3": case["volume_mm3"],
+            "centre_mm": case["centre_mm"],
+        }
         row = {
-            "production": box | {"recovery": box, "xyz_mm": case["xyz_mm"]},
-            "reference": {"solids": 1, "xyz_mm": case["xyz_mm"]},
+            "production": box | {"recovery": box} | shape,
+            "reference": {"solids": 1} | shape,
             "annotations": {
                 "units": [case["units"]],
-                "annotations": {key: {"direct_shape_links": 1} for key in ("dimensions", "tolerances")},
+                "annotations": case["annotations"],
             },
         }
         self.assertEqual(corpus.assess(case, row), [])
+        for group in ("dimensions", "tolerances", "datums"):
+            for field in ("labels", "direct_shape_links"):
+                damaged = copy.deepcopy(row)
+                damaged["annotations"]["annotations"][group][field] -= 1
+                self.assertTrue(corpus.assess(case, damaged))
         for section, changes in (
             (
                 "production",
@@ -84,13 +113,14 @@ class ReferenceTests(unittest.TestCase):
                     {"consistent_winding": False},
                     {"bodies": 2},
                     {"recovery": {}},
+                    {"recovery": box | {"volume_mm3": 3000}},
                     {"attempts": []},
                     {"attempts": [{"outcome": "native_exit"}]},
                     {"xyz_mm": list(reversed(case["xyz_mm"]))},
                     {"status": "busy"},
                 ],
             ),
-            ("reference", [{"solids": 2}, {"xyz_mm": [1, 2, 3]}]),
+            ("reference", [{"solids": 2}, {"xyz_mm": [1, 2, 3]}, {"volume_mm3": 123}]),
             ("annotations", [{"units": ["MILLIMETRE"]}, {"annotations": {}}]),
         ):
             for change in changes:
