@@ -17,6 +17,7 @@ import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import nist
 
@@ -184,7 +185,7 @@ async def _parse(raw, case):
             "reason": str(exc.detail),
             "http_status": exc.status_code,
         }
-    result = {}
+    result: dict[str, Any] = {}
     with parse_trace.capture() as events:
         try:
             if case["representation"] == "STL":
@@ -205,16 +206,17 @@ async def _parse(raw, case):
         with parse_trace.capture() as recovery:
             try:
                 box = await parse_pool.submit_async(CONTROL.read_bytes(), ".step")
-                result["recovery"] = {"status": "geometry", **_topology(box)}
+                follow = {"status": "geometry", **_topology(box)}
             except (OSError, ValueError, RuntimeError, ImportError) as exc:
-                result["recovery"] = {"status": "failed", "reason": type(exc).__name__}
-            result["recovery"]["attempts"] = recovery
+                follow = {"status": "failed", "reason": type(exc).__name__}
+            result["recovery"] = {**follow, "attempts": recovery}
     return result
 
 
 def worker(mode, case):
     import resource
 
+    result: dict[str, Any]
     raw = sys.stdin.buffer.read()
     if sha(raw) != case["sha256"]:
         raise ValueError("Worker bytes changed")
