@@ -111,9 +111,13 @@ async function shareWithClipboardDenied() {
   await page.setViewportSize({ width: 1440, height: 960 });
   const hash = new URL(page.url()).pathname.split("/").at(-1);
   assert.match(hash, /^[a-f0-9]{64}$/);
-  const response = await page.request.get("/api/proxy/cost-decisions?mesh_hash=" + hash);
-  assert(response.ok());
-  const rows = (await response.json()).cost_decisions.filter(row => row.filename === "tube.stl");
+  const request = (url, method = "GET") => page.evaluate(async ({ url, method }) => {
+    const response = await fetch(url, { method, cache: "no-store" });
+    if (!response.ok) throw Error("Cost record " + method + " failed HTTP " + response.status);
+    return method === "GET" ? response.json() : null;
+  }, { url, method });
+  const response = await request("/api/proxy/cost-decisions?mesh_hash=" + hash);
+  const rows = response.cost_decisions.filter(row => row.filename === "tube.stl");
   assert.equal(rows.length, 1);
   const record = "/api/proxy/cost-decisions/" + rows[0].id;
   assert(!rows[0].is_public);
@@ -147,11 +151,9 @@ async function shareWithClipboardDenied() {
   } finally {
     await page.context().clearPermissions();
     if (created) {
-      const off = await page.request.delete(record + "/share", { headers: { Origin: app } });
-      assert(off.ok());
-      const refreshed = await page.request.get(record);
-      assert(refreshed.ok());
-      check("creator revoked the saved link", (await refreshed.json()).share_status === "off");
+      await request(record + "/share", "DELETE");
+      const refreshed = await request(record);
+      check("creator revoked the saved link", refreshed.share_status === "off");
     }
   }
 }
