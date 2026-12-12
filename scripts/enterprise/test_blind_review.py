@@ -2,7 +2,11 @@
 
 import copy
 import json
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import blind_review as review
 
@@ -179,6 +183,51 @@ class BlindReviewTests(unittest.TestCase):
         self.example["roster"]["b"]["valid_through"] = "2000-01-01"
         with self.assertRaises(ValueError):
             review.prepare(self.example)
+
+    def test_separate_reviewers_and_one_disputed_synthetic_case(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+
+            def run(*args, answers="", status=0):
+                result = subprocess.run(
+                    [sys.executable, review.__file__, *args], cwd=folder, input=answers, text=True,
+                    capture_output=True, check=False, timeout=10,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                return result.stdout.strip()
+
+            for role in review.ROLES:
+                run("enroll", role, "participant-" + role, "2099-01-01")
+                self.assertEqual((folder / role / "private.key").stat().st_mode & 0o077, 0)
+            run("enroll", "a", "replacement", "2099-01-01", status=1)
+            (folder / "geometry.json").write_text(json.dumps(self.limits_report()))
+            anchor = run(
+                "prepare-limits", "geometry.json", "batch", "--a", "a/public.json",
+                "--b", "b/public.json", "--adjudicator", "adjudicator/public.json",
+            )
+            packet = "batch/packet.json"
+            public = (folder / packet).read_text()
+            for private in ("participant-", "prediction", "geometry", "eligible", "blocked"):
+                self.assertNotIn(private, public)
+            fits = "eligible\nAll three spans fit.\n\n\n"
+            too_large = "blocked\nAn axis is longer than the available space.\n\n\n"
+            run("vote", packet, "a", "a.json", answers=fits + too_large)
+            run("vote", packet, "b", "b.json", answers=too_large + too_large)
+            score = ("score", "batch/frozen.json", "a.json", "b.json")
+            pending = json.loads(run(*score, "--expected-sha256", anchor, status=1))
+            self.assertEqual(pending["total"]["missing"], 1)
+            disputed = run("disputes", packet, "a.json", "b.json")
+            self.assertEqual(len(json.loads(disputed)), 2)
+            self.assertNotIn("prediction", disputed)
+            (folder / "disputes.json").write_text(disputed)
+            run("vote", packet, "adjudicator", "third.json", answers=fits, status=1)
+            run("vote", packet, "a", "third.json", "--disputes", "disputes.json", answers=fits, status=1)
+            run("vote", packet, "adjudicator", "third.json", "--disputes", "disputes.json", answers=fits)
+            result = json.loads(run(*score, "third.json", "--expected-sha256", anchor))
+            self.assertEqual(result["total"]["adjudicated"], 1)
+            self.assertEqual(result["total"]["correct"], 2)
+            self.assertFalse(result["independent_human_review_verified"])
+            self.assertFalse(result["qualified"])
 
     def test_tampering_duplicate_replay_and_case_swaps(self):
         ballots = self.pair(0, "eligible")
