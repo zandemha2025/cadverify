@@ -126,6 +126,7 @@ def test_priced_process_still_requires_operations_when_stored_register_is_incomp
 def test_slot_preview_keeps_both_setups_and_inspections_at_every_quantity(tolerance, expected_once):
     from src.costing import EstimateOptions, estimate_decision
     from src.costing.quantity_model import unit_cost_at
+
     from tests.test_mechanical_disconnects import _analyze, _undercut_block
 
     result, mesh, _, features = _analyze(_undercut_block())

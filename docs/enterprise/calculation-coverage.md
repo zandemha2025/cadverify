@@ -8,6 +8,28 @@ The engine checks material, machine, labor and amortized fixed cost for each qua
 
 Older records without a register retain their historical status. Explicit exclusions still apply. A complete list of modeled operations does not verify physical feasibility, rates or a supplier's methods.
 
+### Check the setup assumptions on a part
+
+Open **Cost** and pick a quantity. Expand the selected method above the rankings. For CNC, check the setup count, time per setup, first-article inspection per setup and programming time per order. The count is an estimate. The time inputs come from reference rates or declarations. Confirm both with the shop. Machine cycle time excludes these order-level hours.
+
+Expand **Routes without a finished price** to see which operations each route lacks. A missing operation excludes that estimate from the part chart, rankings and quantity preview. A historical record may lack setup details. Recheck the file to obtain the current calculation.
+
+### Reproduce the setup and price checks
+
+The [browser check](../../scripts/enterprise/coverage-browser.mjs) uploads a synthetic slotted desk block and selects aluminum. Its measured undercut leads the model to assume two setups. With the fixture's reference rate of $35 per hour, the order carries two 45-minute setups, two 30-minute first-article checks and two hours of programming. The total is $157.50, or $6.30 each for 25 parts. An outside finishing order stays a single lot when the part needs a second setup.
+
+1. Select 10,000 parts. The $15.86 investment casting omits finish machining. The cheapest eligible finished estimate is $37.43 for 3-axis milling.
+2. Enter 25 in **Other quantity**, then choose **Price 25**. The preview and fresh calculation both show $51.44 each. Open **History**, return and reload. The selected quantity stays at 25.
+3. Use the [workspace lab](../../scripts/enterprise/workspace_lab.py) to run and verify the flow in a disposable local account.
+
+```sh
+proof=$(mktemp -d /tmp/scalecad-coverage.XXXXXX)
+backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$proof" --only coverage access
+backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$proof" --only coverage access --verify
+```
+
+After the live workflow, the browser test changes only its local copy of the response to simulate one remaining route, a missing inspection price and an empty result. The [engine tests](../../backend/tests/test_route_scope.py) also exercise a declared setup duration, tighter tolerance and an outside finishing lot. These checks establish arithmetic and presentation on fixtures. They supply no shop measurements, supplier quotes or manufacturing approval.
+
 ## E06 · Pressure trials always require a specialist
 
 The [stored-part trial](../../backend/src/api/part_recheck.py) reads retained source bytes in the active organization. It requires explicit STL units. The [upload path](../../backend/src/services/analysis_service.py) keeps the trial in a separate `pressure_trial` field. Neither path can issue a pressure decision.
