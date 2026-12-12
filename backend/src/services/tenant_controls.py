@@ -155,6 +155,17 @@ async def held(session: AsyncSession, org: str, resources: list[str] | None = No
     return await session.scalar(query.limit(1)) is not None
 
 
+async def check_departure(session: AsyncSession, org: str, user_id: int, *, lock: bool = True) -> None:
+    """Voluntary changes need a successor. Forced identity suspension must still take effect."""
+    policy = await policy_for(session, org, lock=lock)
+    if not policy:
+        return
+    if policy.profile.get("legal_owner_id") == user_id:
+        raise HTTPException(409, "Transfer legal ownership before changing this administrator's access")
+    if policy.profile.get("identity") == "oidc_mfa" and policy.profile.get("recovery_admin_id") == user_id:
+        raise HTTPException(409, "Assign a different recovery administrator before removing this account")
+
+
 async def ensure_disposal_allowed(session: AsyncSession, org: str, resources: list[str] | None = None) -> None:
     # Use the same transaction lock as hold issuance. A late hold wins if accepted before a step starts.
     await lock_key(session, "controls", org)
@@ -168,7 +179,7 @@ async def ensure_disposal_allowed(session: AsyncSession, org: str, resources: li
 
 
 async def _profile(session: AsyncSession, org: str, incoming: dict, current: dict) -> dict:
-    owner, role, writable = await principal(session, org, incoming["legal_owner_id"])
+    owner, role, writable = await principal(session, org, incoming["legal_owner_id"], lock=True)
     if owner.org_role != "admin" or role == "superadmin" or not writable:
         raise HTTPException(422, "Legal owner must be an active customer administrator")
     if incoming["legal_owner_id"] != current.get("legal_owner_id") and await held(session, org):
@@ -221,8 +232,8 @@ async def change(session: AsyncSession, ctx: OrgAuthContext, operation: str, bod
                 raise HTTPException(409, "Restore standard sign-in before transferring ownership")
             if not mfa_session or not recovery or recovery == ctx.user_id:
                 raise HTTPException(409, "Use OIDC MFA, then choose a separate local MFA recovery administrator")
-            member, role, writable = await principal(session, org, recovery)
-            challenge = await two_step.load(session, recovery)
+            member, role, writable = await principal(session, org, recovery, lock=True)
+            challenge = await two_step.load(session, recovery, for_update=True)
             if (not writable or member.org_role != "admin" or role == "superadmin" or not challenge
                     or not challenge.enabled or await two_step.signs_in_with_single_sign_on(session, recovery)):
                 raise HTTPException(409, "Recovery administrator must have local MFA enabled")

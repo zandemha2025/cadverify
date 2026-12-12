@@ -298,16 +298,19 @@ async def test_suspend_both_sessions_key_and_queued_source_then_reactivate_witho
         app = FastAPI()
         app.state.limiter = limiter
         app.include_router(usages.router, prefix=API)
+        app.add_middleware(TenantIngress)
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
                                cookies={COOKIE_NAME: sign(uid)}) as one, AsyncClient(
                                transport=ASGITransport(app=app), base_url="http://test",
-                               cookies={COOKIE_NAME: sign(uid, int(time.time()) - 1)}) as two:
+                               cookies={COOKIE_NAME: sign(uid, int(time.time()) - 1)}) as two, AsyncClient(
+                               transport=ASGITransport(app=app), base_url="http://test", headers=auth) as machine:
             assert (await one.get(path)).status_code == (await two.get(path)).status_code == 200
-            assert (await owner.get(path, headers=auth)).status_code == 200
+            assert (await owner.get(path, headers=auth)).status_code == 403
+            assert (await machine.get(path)).status_code == 200
             await patch("orgRole", "viewer")
             await patch("active", False)
             start = time.monotonic()
-            for response in await asyncio.gather(one.get(path), two.get(path), owner.get(path, headers=auth)):
+            for response in await asyncio.gather(one.get(path), two.get(path), machine.get(path)):
                 assert response.status_code in (401, 403, 404)
             print(f"post-commit parallel denial {round(1000 * (time.monotonic() - start))} ms")
             await patch("active", False)
@@ -315,7 +318,7 @@ async def test_suspend_both_sessions_key_and_queued_source_then_reactivate_witho
                 with pytest.raises(HTTPException, match="404"):
                     await read_usage_artifact(db, task, part["id"], 1)
             await patch("active", True)
-            assert (await owner.get(path, headers=auth)).status_code == 401
+            assert (await machine.get(path)).status_code == 401
             assert (await two.get(path)).status_code in (401, 403, 404)
             assert (await clients["other"].get(API)).json()["count"] == 0
     finally:
@@ -428,3 +431,35 @@ async def test_existing_anonymous_link_rechecks_issuer_not_visitors_org(lab):
             await cost.get_shared(token, db)
         with pytest.raises(HTTPException, match="409"):
             await cost.create_share(tenant["source"], users["owner"], db)
+
+
+async def test_voluntary_exit_protects_owner_and_recovery_admin_until_handoff(lab, monkeypatch):
+    from src.auth import two_step
+    from src.services import account_deletion_service, org_service
+    tenant, users, clients, _, _ = lab
+    owner, deputy = users["owner"], users["engineering"]
+    org = tenant["org"]
+    async with get_session_factory()() as db, db.begin():
+        await db.execute(text("UPDATE memberships SET org_role='admin' WHERE user_id=:id"), {"id": deputy})
+        await db.execute(text("INSERT INTO user_two_step (user_id,secret_sealed,enabled_at) "
+                              "VALUES (:id,'fernet:v1:fixture',now())"), {"id": deputy})
+    monkeypatch.setenv("SSO_ORG_ID", org)
+    clients["owner"].cookies.set(COOKIE_NAME, sign(owner, proof="oidc_mfa"))
+    await put(clients["owner"], 0, profile(users, identity="oidc_mfa", recovery_admin_id=deputy))
+    for user in (owner, deputy):
+        async with get_session_factory()() as db:
+            with pytest.raises(HTTPException, match="409"):
+                await org_service.change_member_role(db, org, user, "member")
+            with pytest.raises(HTTPException, match="409"):
+                await org_service.remove_member(db, org, user, owner)
+            email = await db.scalar(text("SELECT email FROM users WHERE id=:id"), {"id": user})
+            with pytest.raises(HTTPException, match="409"):
+                await account_deletion_service.delete_account(db, user_id=user, confirm_email=email)
+    async with get_session_factory()() as db:
+        with pytest.raises(HTTPException, match="409"):
+            await two_step.disable(db, deputy)
+    await put(clients["owner"], 1, profile(users))
+    await put(clients["owner"], 2, profile(users, legal_owner_id=deputy))
+    async with get_session_factory()() as db, db.begin():
+        await two_step.disable(db, deputy)
+        assert (await org_service.change_member_role(db, org, owner, "member")).org_role == "member"
