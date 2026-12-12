@@ -212,3 +212,35 @@ async def test_quote_and_cad_fail_closed_when_policy_is_being_written(program_la
         assert (await owner.post(part, json={})).status_code == 409
         assert (await owner.post(path + "/share", json={})).status_code == 409
     await check_links(public, record, package, live=True)
+
+
+@pytest.mark.parametrize("audience", ["buyer", "supplier"])
+async def test_approval_withdrawn_during_zip_preparation_holds_even_completed_archive(program_lab, monkeypatch, audience):
+    from tests.test_rfq_release_pg import _review
+
+    w, owner, public = program_lab
+    _, path, _, package = await make_links(w, owner)
+    original = rfq_package_service.build_zip
+    prepared = []
+
+    async def withdraw(*args, **kwargs):
+        data = await original(*args, **kwargs)
+        assert data.startswith(b"PK")
+        prepared.append(True)
+        await _review(w["single"], "unreviewed")
+        return data
+
+    monkeypatch.setattr(rfq_package_service, "build_zip", withdraw)
+    account, path, expected = (owner, path, 409) if audience == "buyer" else (public, package, 404)
+    response = await account.get(path + "/download.zip")
+    assert prepared and response.status_code == expected
+    assert not response.content.startswith(b"PK")
+    assert "content-disposition" not in response.headers
+
+
+async def test_approved_buyer_archive_cannot_be_reused_from_a_shared_http_cache(program_lab):
+    w, owner, _ = program_lab
+    _, path, _, _ = await make_links(w, owner)
+    response = await owner.get(path + "/download.zip")
+    assert response.status_code == 200 and response.content.startswith(b"PK")
+    assert "no-store" in response.headers.get("cache-control", "")
