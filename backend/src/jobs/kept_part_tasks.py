@@ -26,7 +26,16 @@ from sqlalchemy import select
 
 from src.db.engine import get_session_factory
 from src.db.models import Job
-from src.jobs.stored_check_tasks import _BIG_MAX_TRIANGLES, _check_authority, _claimable, _Failed, _give_memory_back, _now, _Progress
+from src.jobs.stored_check_tasks import (
+    _BIG_MAX_TRIANGLES,
+    _check_authority,
+    _check_memory,
+    _claimable,
+    _Failed,
+    _give_memory_back,
+    _now,
+    _Progress,
+)
 
 logger = logging.getLogger("cadverify.kept_part_tasks")
 
@@ -118,11 +127,8 @@ async def run_kept_part(ctx: dict, job_ulid: str) -> dict:
                           f"{'re-priced' if action == kept.RECHECK else 'repaired'} from here. Nothing was charged.")
         name = str(params.get("filename") or f"part{info.suffix}")
         need, basis = kept.memory_need(info)
-        budget = svc.check_memory_budget_bytes()
-        result.update(part_filename=name, part_bytes=info.size,
-                      memory={"need_bytes": need, "budget_bytes": budget, "basis": basis})
-        if need > budget:
-            raise _Failed("CHECK_TOO_LARGE", svc.too_heavy_message(need, basis, budget))
+        result.update(part_filename=name, part_bytes=info.size)
+        _check_memory(result, need, basis)
 
         budget_sec = svc.time_budget_sec(info.size, name)
         stage = "pricing" if action == kept.RECHECK else "repairing"

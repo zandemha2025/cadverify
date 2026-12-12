@@ -26,6 +26,7 @@ import hashlib
 import io
 import logging
 import os
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -61,6 +62,18 @@ class _Failed(Exception):
         self.code = code
         self.message = message
         self.charged = charged
+
+
+def _check_memory(result: dict, need: int, basis: dict) -> None:
+    from src.services import stored_check_service as svc, tenant_workload
+
+    worker = svc.check_memory_budget_bytes()
+    budget = tenant_workload.job_memory_budget(worker)
+    result["memory"] = {"need_bytes": need, "budget_bytes": budget, "basis": basis}
+    if need > budget:
+        message = (tenant_workload.MEMORY_LIMIT_MESSAGE if budget < worker
+                   else svc.too_heavy_message(need, basis, worker))
+        raise _Failed("CHECK_TOO_LARGE", message)
 
 
 async def _check_authority(session, user) -> None:
@@ -306,6 +319,35 @@ def _unlink(path: str) -> None:
         pass
 
 
+class _Scratch:
+    """Own files from the producing thread, even if its awaiting job has ended."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._files: set[str] | None = set()
+
+    def keep(self, path: str) -> None:
+        with self._lock:
+            if self._files is not None:
+                self._files.add(path)
+                return
+        _unlink(path)
+
+    async def produce(self, fn, *args, **kwargs):
+        def run():
+            result = fn(*args, **kwargs)
+            self.keep(result if isinstance(result, str) else result.path)
+            return result
+
+        return await asyncio.to_thread(run)
+
+    def close(self) -> None:
+        with self._lock:
+            files, self._files = self._files, None
+        for path in files or ():
+            _unlink(path)
+
+
 async def _owned_processes(session, org_id: str) -> Optional[str]:
     from src.db.models import MachineInstance
     from src.jobs.batch_tasks import _catalog_owned_processes
@@ -418,7 +460,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
     params = meta["params"]
     progress = _Progress(job_ulid)
     progress.start()
-    paths: list[str] = []
+    scratch = _Scratch()
     result: dict[str, Any] = {}
     check_id: Optional[str] = None
     identity = None
@@ -430,27 +472,24 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
         if params.get("source") == svc.SOURCE_LINK:
             # -- fetching (a share link) ---------------------------------
             path, name = await _fetch_link(job_ulid, params, upload, progress, result)
-            paths.append(path)
+            scratch.keep(path)
         else:
             # -- verifying -----------------------------------------------
             await progress.stage("verifying")
             progress.total = int(upload.expected_size_bytes)
             try:
-                path = await asyncio.to_thread(uploads.download_to_bounded_tempfile, upload, progress.bytes_done)
+                path = await scratch.produce(uploads.download_to_bounded_tempfile, upload, progress.bytes_done)
             except uploads.DirectUploadError as exc:
                 raise _Failed(exc.code, exc.message) from exc
-            paths.append(path)
             name = upload.filename
 
         # -- unpacking ---------------------------------------------------
         if compression_of(name) != "none":
             await progress.stage("unpacking")
             try:
-                part = await asyncio.to_thread(unpack_part, path, name, max_bytes=uploads.part_max_size_bytes())
+                part = await scratch.produce(unpack_part, path, name, max_bytes=uploads.part_max_size_bytes())
             except PartArchiveError as exc:
                 raise _Failed(exc.code, exc.message) from exc
-            if part.path != path:
-                paths.append(part.path)
             path, name = part.path, part.filename
         part_bytes = os.path.getsize(path)
         result.update(part_filename=name, part_bytes=part_bytes)
@@ -458,10 +497,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
         # -- sizing ------------------------------------------------------
         await progress.stage("sizing", part_filename=name, part_bytes=part_bytes)
         need, basis = svc.estimate_memory_bytes(path, name)
-        budget = svc.check_memory_budget_bytes()
-        result["memory"] = {"need_bytes": need, "budget_bytes": budget, "basis": basis}
-        if need > budget:
-            raise _Failed("CHECK_TOO_LARGE", svc.too_heavy_message(need, basis, budget))
+        _check_memory(result, need, basis)
 
         # Room in the compute budget for the whole check, waiting for the parts
         # already being checked; its time limits start once it has room. The wait
@@ -486,10 +522,10 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
         mesh_hash = hashlib.sha256(data).hexdigest()
         result["mesh_hash"] = mesh_hash
         check_id, identity = await _admit(user, name, data)
+        op = "analysis"
 
         # -- measuring ---------------------------------------------------
         await progress.stage("measuring", mesh_hash=mesh_hash, memory=result["memory"])
-        op = "analysis"
         factory = get_session_factory()
         with larger_limits(budget_sec=budget_sec, max_triangles=_BIG_MAX_TRIANGLES, max_bytes=uploads.part_max_size_bytes()):
             async with factory() as session:
@@ -603,11 +639,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
             "CHECK_FAILED", "The check didn't finish because of an error on our side. Nothing was charged."))
         return {"ok": False}
     finally:
-        for p in paths:
-            try:
-                os.unlink(p)
-            except OSError:
-                pass
+        scratch.close()
         _give_memory_back(result.get("mesh_hash"))
 
 

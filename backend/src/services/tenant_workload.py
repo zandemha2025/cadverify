@@ -24,6 +24,8 @@ from src.services.tenant_processors import restricted
 _SCOPE = contextvars.ContextVar("cad_work_tenant", default="")
 logger = logging.getLogger(__name__)
 _TASKS: set[asyncio.Task] = set()
+_LOCK = text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 71))")
+MEMORY_LIMIT_MESSAGE = "This check exceeds the tenant memory limit. Nothing was charged."
 
 
 def enabled() -> bool:
@@ -69,17 +71,21 @@ def capacity_status() -> dict:
     return {"state": "enabled", "slots": slots, "memory_mib": capacity // (1024 * 1024)}
 
 
+def job_memory_budget(worker_bytes: int) -> int:
+    """The hard limit for a single job, independent of other running work."""
+    return min(worker_bytes, limits()[1]) if enabled() else worker_bytes
+
+
 async def _change(key: str, uid: str, need: int, *, resize: bool = False) -> None:
     from src.services.compute_budget import ComputeBusy
 
     slots, capacity = limits()
     if need > capacity:
-        raise HTTPException(413, {"code": "CHECK_TOO_LARGE",
-                                  "message": "This check exceeds the tenant memory limit. Nothing was charged."})
+        raise HTTPException(413, {"code": "CHECK_TOO_LARGE", "message": MEMORY_LIMIT_MESSAGE})
     try:
         async with get_session_factory()() as db, db.begin():
             params = {"key": key, "uid": uid, "need": need}
-            await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 71))"), params)
+            await db.execute(_LOCK, params)
             await db.execute(text("DELETE FROM workload_leases WHERE tenant=:key AND expires_at<=now()"), params)
             used, total = (await db.execute(text(
                 "SELECT count(*), coalesce(sum(bytes),0) FROM workload_leases WHERE tenant=:key AND id<>:uid"),
@@ -95,6 +101,17 @@ async def _change(key: str, uid: str, need: int, *, resize: bool = False) -> Non
                                       "VALUES (:uid,:key,:need,now()+interval '2 minutes')"), params)
     except SQLAlchemyError as exc:
         raise ComputeBusy() from exc
+
+
+async def _remove(key: str, uid: str) -> None:
+    try:
+        async with get_session_factory()() as db, db.begin():
+            # A cancelled caller can leave while its transaction is still committing.
+            await db.execute(_LOCK, {"key": key})
+            await db.execute(text("DELETE FROM workload_leases WHERE tenant=:key AND id=:uid"),
+                             {"key": key, "uid": uid})
+    except SQLAlchemyError:
+        logger.warning("CAD capacity reservation will expire")
 
 
 class Permit:
@@ -136,16 +153,16 @@ class Permit:
                     except SQLAlchemyError:
                         logger.warning("Cannot renew CAD capacity reservation")
         finally:
-            try:
-                async with get_session_factory()() as db, db.begin():
-                    await db.execute(text("DELETE FROM workload_leases WHERE id=:id"), {"id": self.uid})
-            except SQLAlchemyError:
-                logger.warning("CAD capacity reservation will expire")
+            await _remove(self.key, self.uid)
 
 
 async def acquire(need: int) -> Permit | None:
     if not enabled():
         return None
     key, uid = current_key(), uuid4().hex
-    await _change(key, uid, max(0, need))
+    try:
+        await _change(key, uid, max(0, need))
+    except asyncio.CancelledError:
+        await _remove(key, uid)
+        raise
     return Permit(key, uid)
