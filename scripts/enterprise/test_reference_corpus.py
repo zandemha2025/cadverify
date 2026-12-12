@@ -65,6 +65,8 @@ class ReferenceTests(unittest.TestCase):
         for change in (
             {"bounds_mm": [[0, 0, 0], [12, 7, 5]]},
             {"bounds_mm": [[-12, 2, 0], [0, 9, 5]]},
+            {"bounds_mm": [[-12, 0, 0], [1000, 7, 5]]},
+            {"bounds_mm": [[-12, 0, 0], []]},
             {"xyz_mm": [v / 25.4 for v in case["xyz_mm"]]},
             {"centre_mm": [3, 1.75, 1.25]},
             {"volume_mm3": -70},
@@ -93,8 +95,9 @@ class ReferenceTests(unittest.TestCase):
         }
         row = {
             "production": box | {"recovery": box} | shape,
-            "reference": {"solids": 1} | shape,
+            "reference": {"status": "observed", "solids": 1} | shape,
             "annotations": {
+                "status": "observed",
                 "units": [case["units"]],
                 "annotations": case["annotations"],
             },
@@ -114,14 +117,16 @@ class ReferenceTests(unittest.TestCase):
                     {"bodies": 2},
                     {"recovery": {}},
                     {"recovery": box | {"volume_mm3": 3000}},
+                    {"recovery": box | {"bounds_mm": [[0, 0, 0], [20, 15, 200]]}},
                     {"attempts": []},
                     {"attempts": [{"outcome": "native_exit"}]},
+                    {"attempts": [{"outcome": "busy"}]},
                     {"xyz_mm": list(reversed(case["xyz_mm"]))},
                     {"status": "busy"},
                 ],
             ),
-            ("reference", [{"solids": 2}, {"xyz_mm": [1, 2, 3]}, {"volume_mm3": 123}]),
-            ("annotations", [{"units": ["MILLIMETRE"]}, {"annotations": {}}]),
+            ("reference", [{"status": "error"}, {"solids": 2}, {"xyz_mm": [1, 2, 3]}, {"volume_mm3": 123}]),
+            ("annotations", [{"status": "error"}, {"units": ["MILLIMETRE"]}, {"annotations": {}}]),
         ):
             for change in changes:
                 with self.subTest(change=change):
