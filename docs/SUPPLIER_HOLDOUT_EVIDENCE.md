@@ -10,21 +10,19 @@ coupons and geometry-only archives cannot create this evidence.
   tune the model.
 - Retain independent quotes from at least three suppliers across additive, CNC,
   and injection-molding launch families.
-- Include at least five quoted parts and three independent suppliers in each
-  launch family; global totals alone are not sufficient evidence.
+- Include at least 10 CNC parts, five additive parts and five injection-molded parts.
+  Each family requires three independent supplier groups.
 - Evaluate the exact 40-character release SHA being promoted.
 - Require MAPE at or below 30%, P90 absolute error at or below 50%, and median
   signed bias within ±25% for every represented process family.
 - Have an accountable reviewer approve the retained corpus, quotes, results,
   licensing record, and holdout/tuning separation.
 
-The protected summary JSON must contain exactly these fields. Angle-bracket
-values below are placeholders; numeric and boolean fields must use native JSON
-types rather than quoted strings:
+The protected summary JSON must contain exactly these fields. Replace each placeholder. Use native JSON numbers and booleans.
 
 ```json
 {
-  "schema": "cadverify-supplier-holdout-v1",
+  "schema": "cadverify-supplier-holdout-v2",
   "release_sha": "<40 lowercase hex>",
   "generated_at": "<UTC timestamp ending in Z>",
   "expires_at": "<UTC timestamp ending in Z>",
@@ -59,16 +57,30 @@ types rather than quoted strings:
 }
 ```
 
-The timestamps must be recent: evidence older than 30 days, already expired,
-generated in the future, or issued with a validity window longer than 90 days is
-rejected. Hash fields identify the retained confidential artifacts; do not put
-supplier names, quote values, CAD, or personal data in the summary.
+The custodian records UTC timestamps with whole seconds. Approval expires after at most 90 days.
+The gate rejects approvals more than 30 days old and allows five minutes of clock skew.
 
-After protected-main CI creates the immutable release, evaluate that exact SHA.
-Base64-encode the reviewed JSON without changing it and set the result as the
-`CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64` secret in both protected GitHub
-environments. Replace both for every release. Staging validates the secret
-before any deployment and records only its SHA-256 digest. After the production
-approval wait, production independently revalidates freshness and every gate,
-then requires its digest to match staging's. Missing, malformed, stale, changed,
-release-mismatched, under-sampled, or failing evidence blocks deployment.
+The digest fields bind four inputs.
+
+| Field | SHA-256 input |
+| --- | --- |
+| `corpus_sha256` | Exact frozen manifest bytes, including release, configuration, rate card, development identities and scoped predictions |
+| `quotes_sha256` | Exact confidential register bytes, including declines, provenance, permissions and approval metadata |
+| `results_sha256` | Canonical detailed report from the offline scorer |
+| `approval_sha256` | Canonical aggregate JSON excluding only that field |
+
+Canonical JSON uses sorted keys, ASCII escapes and no optional whitespace. The reviewer signs the complete aggregate bytes with Ed25519.
+Only the reviewer controls that private key. The deployment runner uses OpenSSL 3 or newer.
+
+## Protected environment values
+
+| Name | Type | Value |
+| --- | --- | --- |
+| `CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64` | Secret | Standard base64 of the reviewed `unsigned.json` bytes |
+| `CADVERIFY_HOLDOUT_SIGNATURE_B64` | Secret | Standard base64 of the detached 64-byte signature |
+| `CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64` | Variable | Standard base64 of the independently pinned 32-byte public key |
+
+Staging and production verify their protected values separately. The workflow also compares the exact SHA-256 digest of both summaries.
+Operators must separate permission to change the public key from permission to supply evidence.
+Legacy summaries and unsigned studies fail the commercial promotion check.
+See [Run a private study](enterprise/offline-study.md) for the offline procedure.

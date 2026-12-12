@@ -1,0 +1,102 @@
+"""Synthetic blind-study mechanics. Fixtures have no authority outside the disposable test."""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from src.costing import supplier_holdout as gate
+from src.costing import supplier_study as study
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def fixture():
+    current = datetime.now(timezone.utc).replace(microsecond=0)
+    def when(days):
+        return (current + timedelta(days=days)).isoformat()
+    manifest = dict(release_sha="a" * 40, config_sha256="b" * 64, rates_sha256="c" * 64,
+                    frozen_at=when(-3), author="pricing", development=[], predictions=[])
+    register = dict(unblinded_at=when(-2), custodian="custodian", reviewer_id="reviewer",
+                    approval_id="test-approval", reviewed_at=when(-1), expires_at=when(10),
+                    license_reviewed=True, holdout_excluded_from_tuning=True, provenance_locked=True, bids=[])
+    for i in range(21):
+        family = "cnc_3axis" if i < 10 else "sls" if i < 15 else "injection_molding"
+        scope = dict(part=f"part-{i}", group=f"assembly-{i}", cad_sha256=f"{i:064x}", drawing_sha256=f"{i+30:064x}",
+                     revision="rev-b", spec_sha256="d" * 64, site="plant", material_grade="grade-a",
+                     terms="exw", process=family, quantity=10, basis="recurring_usd_each")
+        price = dict(unit_usd="110", low_usd="95", high_usd="125", decline=None)
+        if i == 20:
+            price = dict(unit_usd=None, low_usd=None, high_usd=None, decline="unsupported")
+        manifest["predictions"].append(dict(scope=scope, **price))
+        for j, amount in enumerate(("90", "100", "120")):
+            register["bids"].append(dict(scope_sha256=sha(gate.canonical(scope)), supplier_group=f"alias-{j}",
+                source_doc_sha256=f"{i*3+j:064x}", source_line="line-1", rights_ref="test-permission",
+                source="licensed_offer", expires_at=when(11), unit_usd=amount, decline=None))
+    register["frozen_sha256"] = sha(gate.canonical(manifest))
+    return manifest, register
+
+
+def test_score_recomputes_and_verifies_the_signed_result(tmp_path):
+    manifest, register = fixture()
+    first = tmp_path / "predictions.json"
+    second = tmp_path / "offers.json"
+    first.write_bytes(gate.canonical(manifest))
+    second.write_bytes(gate.canonical(register))
+    result, summary = study.score(first.read_bytes(), second.read_bytes(), register["frozen_sha256"], "a" * 40)
+    assert summary["mean_abs_pct_error"] == 0.1 and summary["p90_abs_pct_error"] == 0.1
+    assert summary["n_parts"] == 20 and result["coverage"] == 20 / 21
+    assert result["interval_coverage"] == 1 and result["mape_bootstrap_95"] == pytest.approx([.1, .1])
+    assert result["omit_supplier"]["alias-0"]["mape"] == 0
+    out = tmp_path / "run"
+    entry = Path(__file__).resolve().parents[1]
+    def run(*opts, expected=0):
+        cmd = [sys.executable, "scripts/supplier_study.py", *opts]
+        env = {**os.environ, "PYTHONPATH": str(entry) + os.pathsep + os.environ.get("PYTHONPATH", "")}
+        proc = subprocess.run(cmd, cwd=entry, capture_output=True, text=True, env=env, check=False)
+        assert proc.returncode == expected, proc.stderr
+        assert "alias-0" not in proc.stdout + proc.stderr
+        return proc.stdout
+    frozen = json.loads(run("freeze", first))
+    assert frozen["frozen_sha256"] == register["frozen_sha256"]
+    opts = [first, second, out, "--release", "a" * 40, "--frozen-sha256", frozen["frozen_sha256"]]
+    run("score", *opts)
+    signing = Ed25519PrivateKey.generate()
+    public, signature = tmp_path / "public", tmp_path / "signature"
+    public.write_bytes(signing.public_key().public_bytes_raw())
+    signature.write_bytes(signing.sign((out / "unsigned.json").read_bytes()))
+    verify = ["verify", *opts, "--public-key", public, "--signature", signature]
+    assert "Verified" in run(*verify)
+    (out / "report.json").write_bytes(b"{}")
+    run(*verify, expected=1)
+
+
+@pytest.mark.parametrize("issue", ["overlap", "frozen", "authority", "dupe", "release", "expired", "wrong_scope"])
+def test_invalid_studies_fail_closed(issue):
+    manifest, register = fixture()
+    release = "a" * 40
+    if issue == "overlap":
+        scope = manifest["predictions"][0]["scope"]
+        manifest["development"] = [{k: scope[k] for k in study.Identity.model_fields}]
+        register["frozen_sha256"] = sha(gate.canonical(manifest))
+    elif issue == "frozen":
+        manifest["predictions"][1]["unit_usd"] = "100"
+    elif issue == "authority":
+        register["reviewer_id"] = register["custodian"]
+    elif issue == "dupe":
+        register["bids"].append(register["bids"][0])
+    elif issue == "release":
+        release = "b" * 40
+    elif issue == "expired":
+        register["expires_at"] = register["reviewed_at"]
+    else:
+        register["bids"][0]["scope_sha256"] = "a" * 64
+    with pytest.raises(ValueError):
+        study.score(gate.canonical(manifest), gate.canonical(register), register["frozen_sha256"], release)
