@@ -1285,6 +1285,7 @@ async def create_share(
     from src.services.audit_service import emit_event
 
     d = await _owned_for_share(ulid, user_id, session)
+    await share_links.check_public_scope(session, d, creating=True)
     active = share_links.status(d) == "active"
     if active and options is None:
         return _share_link(d)
@@ -1300,7 +1301,8 @@ async def create_share(
     if "quantity" in opts.model_fields_set and opts.quantity is None:
         snapshot.update(quantity=None, yearly_volume=None)
     share_links.open_link(d, user_id, opts.expires_in_days, short_id, ends_at=opts.ends_at(),
-                          shows={**opts.shown(), "request_v1": snapshot})
+                          shows={**opts.shown(), "request_v1": snapshot,
+                                 "review_v1": supplier_links.review_stamp(d)})
     await emit_event(
         session,
         actor_id=user_id,

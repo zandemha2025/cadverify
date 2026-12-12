@@ -1074,7 +1074,7 @@ async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[s
     if not ids:
         return set()
     rows = await session.execute(
-        select(CostDecision.ulid, CostDecision.approved_at, PartContext.part_specs)
+        select(CostDecision.ulid, CostDecision.approved_at, CostDecision.mesh_hash, PartContext.part_specs)
         .outerjoin(PartContext, (PartContext.org_id == CostDecision.org_id)
                    & (PartContext.mesh_hash == CostDecision.mesh_hash))
         .where(CostDecision.org_id == org, CostDecision.ulid.in_(ids),
@@ -1083,7 +1083,12 @@ async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[s
                CostDecision.stale_at.is_(None) | (CostDecision.stale_at > _now()))
     )
     # A general tolerance changes the supplier's instructions without changing the cost.
-    live = {did: (approved_at, outbound.part_specs(specs)) for did, approved_at, specs in rows}
+    from src.services.usage_access import is_controlled_many
+
+    entries = rows.all()
+    protected = await is_controlled_many(session, org, {h for _, _, h, _ in entries})
+    live = {did: (approved_at, outbound.part_specs(specs))
+            for did, approved_at, mesh_hash, specs in entries if mesh_hash not in protected}
     return {
         p.ulid for p in packages if p.org_id == org and lines[p.ulid] and p.created_at and all(
             did in live and live[did][0] <= p.created_at and live[did][1] == specs

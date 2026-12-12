@@ -159,7 +159,7 @@ async def download_rfq_package(
     )
 
 
-class PackageShareBody(BaseModel):
+class PackageShareBody(BaseModel, extra="forbid"):
     """How long a package's link lasts (``ShareOptions``'s expiry fields). What it
     shows is the package itself: our cost only when the package was built with it."""
 

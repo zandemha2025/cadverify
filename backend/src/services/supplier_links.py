@@ -34,6 +34,19 @@ from src.services import rfq_package_service as rfq
 logger = logging.getLogger("cadverify.supplier_links")
 
 
+def review_stamp(d: CostDecision) -> dict:
+    return {"state": d.approval_status, "actor": d.approved_by_user_id,
+            "at": d.approved_at.isoformat() if d.approved_at else None}
+
+
+async def require_record(session: AsyncSession, d: CostDecision) -> None:
+    await share_links.check_public_scope(session, d)
+    old = (d.share_options or {}).get("review_v1")
+    stale = d.stale_at and d.stale_at <= share_links.now_utc()
+    if stale or (old is not None and old != review_stamp(d)):
+        raise HTTPException(404, "Shared record not found")
+
+
 def shows(row: Any) -> dict[str, Any]:
     """What a link shows; a link made before options shows no cost and no CAD."""
     opts = getattr(row, "share_options", None)
@@ -102,6 +115,7 @@ def quotable(d: CostDecision) -> bool:
 
 async def record_view(session: AsyncSession, d: CostDecision, short_id: str) -> dict[str, Any]:
     """Older links keep their read view. Only a frozen request accepts answers."""
+    await require_record(session, d)
     opt = shows(d)
     frozen = frozen_request(d)
     req = frozen or await record_request(session, d, opt["quantity"])
@@ -143,6 +157,7 @@ async def record_cad(session: AsyncSession, short_id: str) -> tuple[str, bytes]:
     d = (await session.execute(select(CostDecision).where(CostDecision.share_short_id == short_id))
          ).scalar_one_or_none()
     d = share_links.public_or_raise(d, "Shared part not found")
+    await require_record(session, d)
     if not shows(d)["include_cad"]:
         raise HTTPException(status_code=404, detail="This link doesn't include the CAD file.")
     info = await _cad_info(d)
