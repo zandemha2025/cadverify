@@ -59,6 +59,7 @@ from src.api.part_context import router as part_context_router
 from src.api.usages import router as usages_router
 from src.api.planning import router as planning_router
 from src.api.imports import router as imports_router
+from src.api.fusion import router as fusion_router
 from src.api.tenant_controls import router as tenant_controls_router
 from src.services.tenant_ingress import TenantIngress
 from src.services.tenant_processors import destination_allowed
@@ -560,6 +561,7 @@ app.include_router(
 app.include_router(usages_router, prefix="/api/v1/usages", tags=["usages"])
 app.include_router(planning_router, prefix="/api/v1/planning", tags=["planning"])
 app.include_router(imports_router, prefix="/api/v1/imports", tags=["imports"])
+app.include_router(fusion_router, prefix="/api/v1")
 app.include_router(tenant_controls_router, prefix="/api/v1/tenant-controls", tags=["tenant-controls"])
 # Stored-source 3D view: the org's own kept CAD, tessellated for the browser in
 # the analysis face space. Org-scoped, never the raw bytes, never a check.
