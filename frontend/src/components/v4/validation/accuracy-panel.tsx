@@ -241,6 +241,12 @@ export function AccuracyPanel({
               {boughtLine(s)}
             </p>
           ) : null}
+          {!compact && (
+            <p className="val-sub">
+              Keep test jobs marked as synthetic. Supplier quotes and invoices are separate comparisons.{" "}
+              <Link href="/method#evidence">Which costs count as evidence?</Link>
+            </p>
+          )}
           {s.parts > 0 ? figsOf(data) : null}
           {s.parts > 0 ? <MethodTable d={data} /> : null}
           {!compact && data.rows.length ? <ActualsTable rows={data.rows} /> : null}

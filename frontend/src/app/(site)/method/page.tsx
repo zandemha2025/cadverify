@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { DocumentPage } from "@/components/site/document-page";
+import { MIN_HELD_OUT, MIN_REAL_RECORDS } from "@/components/v4/calibration-limits";
 
 export const metadata: Metadata = {"title": "How it works — ScaleCAD", "description": "Move from a CAD file to a manufacturing decision with the inputs, assumptions and open questions still attached.", "alternates": {"canonical": "/method"}};
 
@@ -8,14 +9,14 @@ export default function Page() {
   {
     "id": "part",
     "title": "Start with the part and its requirements.",
-    "body": "Upload the geometry and declare the conditions it needs to survive. Dimensions and features tell one part of the story; your material, environment and equipment tell the rest.",
+    "body": "Try the sample or a synthetic part first. Describe the material, operating conditions and available equipment. Get approval for the deployment and the data before uploading restricted CAD.",
     "href": "/sample",
     "link": "Inspect the sample geometry"
   },
   {
     "id": "route",
     "title": "Find a process worth investigating.",
-    "body": "The engine uses geometry to suggest manufacturing routes and checks manufacturability for each process. A suggested route is a starting point for review, not an engineering approval.",
+    "body": "The engine uses geometry to suggest manufacturing routes and checks manufacturability for each process. An engineer still needs to approve the route and operating conditions.",
     "bullets": [
       "Check access, draft and other process-specific findings.",
       "Review your available machine envelope and materials.",
@@ -25,24 +26,36 @@ export default function Page() {
   {
     "id": "sources",
     "title": "Open the inputs behind the estimate.",
-    "body": "Material, machine time, labor and setup make up the resource estimate. Each driver carries its source. Shop inputs and user declarations stay distinct from defaults.",
+    "body": "Check the sources for material, machine time, labor and setup. Replace assumptions with your own rates where available. Leave missing supplier prices unknown. An unpriced route has no cost comparison or savings to claim.",
     "href": "/sample?view=resources",
-    "link": "Inspect a source-backed estimate"
+    "link": "Inspect the sample estimate"
   },
   {
     "id": "uncertainty",
     "title": "Keep uncertainty visible.",
-    "body": "The recorded sample shows $14.14 per part for MJF at quantity 10, with an $8.49–$19.80 assumption band and zero measured outcomes. That range is not an accuracy claim. Actual results are needed to validate it."
+    "body": "The recorded sample estimates $14.14 per part for MJF at quantity 10. The $8.49–$19.80 range comes from assumptions. With zero measured outcomes, its accuracy is unknown."
+  },
+  {
+    "id": "evidence",
+    "title": "Which costs count as evidence?",
+    "body": "You can explore the workflow without supplier data. Keep test rows marked as synthetic. A supplier quote can inform a purchase comparison. It cannot measure your shop’s production cost.",
+    "bullets": [
+      "Match your own jobs to the same part, method and quantity. Review quoted prices and invoices separately from in-house costs.",
+      "For cost calibration, use actual or pilot unit costs in USD with known materials, supported processes and usable estimates. Hours alone can inform a time comparison.",
+      "Supplier quotes, invoices, anonymous replies, test data, unconverted currencies and unverified weldment costs do not count toward cost calibration.",
+      `Cost calibration needs at least ${MIN_REAL_RECORDS} eligible jobs with usable estimates. A measured range needs at least ${MIN_HELD_OUT} held-out results for that method. Parts set aside for this check stay out of the fit. Meeting the minimum does not guarantee accuracy.`
+    ],
+    "href": "/pilot-report#accuracy",
+    "link": "Review the pilot evidence"
   },
   {
     "id": "repair",
     "title": "Repair a part that isn’t a closed solid.",
-    "body": "Every process needs a closed solid, so a file with open edges gets no price. ScaleCAD can try to close it on a copy: it joins faces that touch but were never joined, caps each remaining opening, then checks the copy like an upload. Your file is never changed and the repair doesn’t use a check. Each attempt ends with one of these answers.",
+    "body": "When a file has open edges, some routes cannot be priced. ScaleCAD can try closing gaps on a copy and checking the result. Review the geometry before using a repaired file.",
     "bullets": [
-      "Repaired: the copy is a closed solid. Closing gaps moves the volume by less than 1%; the before and after are shown, and the copy can be downloaded or opened as a new part linked to yours.",
-      "Closed, but the shape changed: a cap filled something that belongs to the design, such as a bore or a pocket. ScaleCAD says so, and by how much, when the volume moves more than 2%. Fix it in your CAD tool to keep the design.",
-      "Not repaired, and why: a surface with no thickness has no solid to close, and a missing face can be too large to rebuild. For a STEP or IGES file whose faces aren’t sewn, ScaleCAD can sew them into a solid instead.",
-      "In your CAD tool: heal or knit the faces into a solid (Import Diagnostics and Knit Surface in SOLIDWORKS, Stitch in Fusion, Fill and Enclose in Onshape, Repair Bodies and Stitch in Inventor, Import DataDoctor in Creo, Sew in NX), then export the solid body as STEP, not surfaces."
+      "If the copy is a closed solid, compare the before and after volumes. Download it or open it as a new part linked to the original.",
+      "Inspect critical features even when the volume barely changes. A repair can fill a bore or pocket that belongs in the design.",
+      "If the shape changed or repair failed, heal the faces in your CAD tool and export a solid body. A surface with no thickness may need redesign."
     ]
   },
   {
