@@ -99,7 +99,9 @@ async def test_six_local_sources_produce_distinct_reconciliations(exchange):
         assert preview["publishable"] and not preview["active"], preview
         signed = await publish(owner, preview)
         assert (
-            signed["active"] and signed["external_writes"] == 0 and signed["applied"] == payload["expected_rows"]
+            signed["active"]
+            and signed["external_writes"] == 0
+            and signed["applied"] == payload["expected_rows"]
         )
         assert signed["status"] == "published" and signed["fresh"]
         assert (await publish(owner, preview))["applied"] == 0
@@ -205,7 +207,9 @@ async def test_cannot_restore_stale_parent(exchange, plant, monkeypatch):
     monkeypatch.setattr(service, "now", lambda: later)
     updated = (await owner.get(path(second))).json()
     assert updated["active"] and updated["fresh"] and not updated["can_restore"]
-    result = await owner.post(path(second) + "/restore", json={"digest": second["digest"], "reason": "rollback"})
+    result = await owner.post(
+        path(second) + "/restore", json={"digest": second["digest"], "reason": "rollback"}
+    )
     assert result.status_code == 409 and before == await inspect(plant[0]["org"])
 
 
@@ -235,7 +239,9 @@ async def test_access_invalid_scope_and_usage_revoke(exchange, plant):
     assert (await owner.post(path(preview) + "/publish", json={"digest": preview["digest"]})).status_code == 409
     async with get_session_factory()() as db:
         await db.execute(
-            text("UPDATE usage_grants SET revoked_at=now() WHERE org_id=:org AND user_id=:uid AND action='read'"),
+            text(
+                "UPDATE usage_grants SET revoked_at=now() WHERE org_id=:org AND user_id=:uid AND action='read'"
+            ),
             {"org": tenant["org"], "uid": users["owner"]},
         )
         await db.commit()
@@ -310,6 +316,23 @@ async def test_signed_proposal_timeout_reconciliation_and_permission_loss(exchan
     assert (await owner.post(act, json={**execute, "authorize_local_simulation": False})).status_code == 403
     uncertain = await post(owner, act, execute, 200)
     assert uncertain["status"] == "uncertain" and uncertain["readback"] is None
+    competing = {
+        **payload,
+        "new_description": "A different description",
+        "command_id": "try-2",
+        "ticket": "DEMO-002",
+    }
+    assert (await owner.post(url, json=competing)).status_code == 409
+    # Importing a later file must not silently strand the uncertain receipt.
+    newer = await publish(owner, await stage(owner, {**sample("sap"), "cursor": "later"}))
+    stale_panel = (await owner.get(path(batch))).json()["simulation"]
+    assert not stale_panel["can_propose"] and stale_panel["proposals"][0]["status"] == "uncertain"
+    assert (await owner.get(endpoint)).json()["status"] == "uncertain"
+    assert (await owner.post(url, json=competing)).status_code == 409
+    new_url = path(newer) + "/proposals"
+    latest_change = {**competing, "digest": newer["digest"]}
+    assert (await owner.post(new_url, json=latest_change)).status_code == 409
+    assert (await reviewer.post(act, json=execute)).status_code == 403
     result = await post(owner, act, execute, 200)
     assert (
         result["status"] == "applied"
@@ -317,6 +340,9 @@ async def test_signed_proposal_timeout_reconciliation_and_permission_loss(exchan
         and result["external_writes"] == 0
     )
     assert result == await post(owner, act, execute, 200)
+    continuation = await post(owner, new_url, latest_change)
+    assert continuation["statement"]["prior_change"] == proposal["id"]
+    assert continuation["statement"]["old"] == result["readback"]
     assert (await owner.get(path(batch) + "/rows")).json()["rows"][0]["normalized"][
         "description"
     ] == "Training label holder"

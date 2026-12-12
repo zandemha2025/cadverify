@@ -71,7 +71,11 @@ export type Batch = {
   }[];
 };
 type Status = "proposed" | "reviewed" | "rejected" | "uncertain" | "applied";
-export type Exercise = { proposals: { id: string; status: Status; ticket: string }[]; external_writes: 0 };
+export type Exercise = {
+  proposals: { id: string; status: Status; ticket: string }[];
+  external_writes: 0;
+  can_propose: boolean;
+};
 export type Change = {
   id: string;
   status: Status;

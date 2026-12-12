@@ -25,10 +25,14 @@ export function Simulation({ snapshot, simulation, actor, refresh }: Props) {
         <h2 id="exercise-title">Local simulation</h2>
         <Badge status="training only" />
       </div>
-      <p>
-        Practice changing one material description. Each change needs a ticket and a second administrator. This
-        changes a separate training copy. It leaves the published snapshot and SAP untouched.
-      </p>
+      {simulation.can_propose ? (
+        <p>
+          Practice changing one material description. Each change needs a ticket and a second administrator. This
+          changes a separate training copy. It leaves the published snapshot and SAP untouched.
+        </p>
+      ) : (
+        <p>This snapshot is historical. You can still check a stored result after a lost reply.</p>
+      )}
       {simulation.proposals.length > 0 && (
         <div className="desk-selector" role="group" aria-label="Simulation tickets">
           {simulation.proposals.map((item) => (
@@ -41,9 +45,11 @@ export function Simulation({ snapshot, simulation, actor, refresh }: Props) {
               <bdi>{item.ticket}</bdi> · {item.status}
             </button>
           ))}
-          <button aria-pressed={!selected} disabled={op.busy} onClick={() => open("")}>
-            New proposal
-          </button>
+          {simulation.can_propose && (
+            <button aria-pressed={!selected} disabled={op.busy} onClick={() => open("")}>
+              New proposal
+            </button>
+          )}
         </div>
       )}
       {selected ? (
@@ -51,13 +57,14 @@ export function Simulation({ snapshot, simulation, actor, refresh }: Props) {
           key={selected}
           path={path + "/" + selected}
           actor={actor}
+          canPropose={simulation.can_propose}
           refresh={refresh}
           reverse={(change) => {
             open("");
             reverse(change);
           }}
         />
-      ) : (
+      ) : simulation.can_propose ? (
         <form
           className="desk-form"
           autoComplete="off"
@@ -100,7 +107,7 @@ export function Simulation({ snapshot, simulation, actor, refresh }: Props) {
             <Save busy={op.busy} label="Propose local change" />
           </div>
         </form>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -108,11 +115,13 @@ export function Simulation({ snapshot, simulation, actor, refresh }: Props) {
 function Decision({
   path,
   actor,
+  canPropose,
   refresh,
   reverse,
 }: {
   path: string;
   actor: number;
+  canPropose: boolean;
   refresh: () => void;
   reverse: (v: Reversal) => void;
 }) {
@@ -225,7 +234,7 @@ function Decision({
         ) : (
           <p>Only the preparer can run or reconcile this simulation.</p>
         ))}
-      {item.status === "applied" && (
+      {item.status === "applied" && canPropose && (
         <div className="desk-actions">
           <button className="btn sm" onClick={() => reverse(signed)}>
             Prepare reversal

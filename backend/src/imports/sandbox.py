@@ -43,15 +43,18 @@ def _detail(row):
     }
 
 
-async def _context(session, ctx, bid):
+async def _context(session, ctx, bid, *, historical=False):
     _key()
     batch, current = await load_batch(session, ctx, bid, write=True)
     latest = await head(session, ctx.org_id, batch.source)
-    if not current or not freshness(batch) or not latest or latest.batch_id != bid or batch.status != "published":
-        raise HTTPException(409, "A current reconciled snapshot is required")
     if batch.source != "sap" or batch.settings["references"]:
         raise HTTPException(403, "Only unlinked material descriptions are supported in this simulation")
-    return batch, latest
+    active = bool(
+        current and freshness(batch) and latest and latest.batch_id == bid and batch.status == "published"
+    )
+    if not active and not historical:
+        raise HTTPException(409, "A current reconciled snapshot is required")
+    return batch, latest, active
 
 
 async def _readback(session, ctx, batch, key):
@@ -59,11 +62,13 @@ async def _readback(session, ctx, batch, key):
 
 
 async def propose(session, ctx, bid, body):
-    batch, latest = await _context(session, ctx, bid)
+    batch, latest, _ = await _context(session, ctx, bid)
     if batch.digest != body.digest:
         raise HTTPException(409, "Snapshot digest changed")
     await lock_key(session, "sandbox-change", ctx.org_id, body.command_id)
-    earlier = await session.scalar(select(SandboxChange).filter_by(org_id=ctx.org_id, command_id=body.command_id))
+    earlier = await session.scalar(
+        select(SandboxChange).filter_by(org_id=ctx.org_id, command_id=body.command_id)
+    )
     if earlier:
         values = earlier.statement
         if (earlier.actor, earlier.batch_id, values["key"], values["new"], values["ticket"]) != (
@@ -74,11 +79,22 @@ async def propose(session, ctx, bid, body):
             body.ticket,
         ):
             raise HTTPException(409, "Command ID already used")
-        return _detail(earlier)
+        return await detail(session, ctx, bid, earlier.id)
     entry = (await _previous(session, latest)).get(body.key)
     if not entry or entry["normalized"]["kind"] != "product" or not entry["normalized"].get("description"):
         raise HTTPException(422, "Choose a product with a current description")
     previous = await _readback(session, ctx, batch, body.key)
+    if previous:
+        prior = await session.get(SandboxChange, (ctx.org_id, previous.change_id))
+        if not prior or prior.status != "applied":
+            raise HTTPException(409, "Reconcile the earlier simulation ticket before proposing another change.")
+        if (
+            not hmac.compare_digest(_sign(ctx.org_id, prior.statement), prior.signature)
+            or prior.statement["key"] != body.key
+            or prior.statement["new"] != previous.value
+            or prior.statement["id"] != previous.change_id
+        ):
+            raise HTTPException(409, "Training copy differs from its signed receipt. Stop and review the copy.")
     old = previous.value if previous else entry["normalized"]["description"]
     if old == body.new_description or not body.new_description.strip() or not body.ticket.strip():
         raise HTTPException(422, "Provide a change ticket and a different description")
@@ -116,13 +132,21 @@ async def propose(session, ctx, bid, body):
 
 
 async def _load(session, ctx, bid, cid, signature=None):
-    batch, latest = await _context(session, ctx, bid)
+    batch, latest, active = await _context(session, ctx, bid, historical=True)
     row = await session.get(SandboxChange, (ctx.org_id, cid), with_for_update=True)
     if not row or row.batch_id != batch.id:
         raise missing()
+    # A read-back may finish after a new file arrives. An old review may never
+    # be applied to a different snapshot.
+    if not active and row.status not in ("uncertain", "applied", "rejected"):
+        raise HTTPException(409, "A current reconciled snapshot is required")
     if (
         not hmac.compare_digest(_sign(ctx.org_id, row.statement), row.signature)
-        or row.statement["snapshot_hash"] != latest.snapshot_hash
+        or row.statement["snapshot_hash"] != batch.snapshot_hash
+        or active
+        and batch.snapshot_hash != latest.snapshot_hash
+        or row.statement["batch_id"] != bid
+        or row.statement["id"] != cid
         or row.statement["actor"] != row.actor
         or row.statement["reviewer"] != row.reviewer
         or signature
@@ -144,8 +168,9 @@ async def detail(session, ctx, bid, cid):
 
 async def panel(session, ctx, data):
     """Show pending simulation work only for a current, supported and authorized snapshot."""
-    if data["source"] != "sap" or not data["active"] or not data["fresh"]:
+    if data["source"] != "sap" or not data["snapshot_hash"]:
         return None
+    can_propose = data["active"] and data["fresh"]
     try:
         _key()
     except HTTPException:
@@ -161,10 +186,13 @@ async def panel(session, ctx, data):
     proposals = [
         {"id": row.id, "status": row.status, "ticket": row.statement["ticket"]}
         for row in rows
-        if row.statement.get("snapshot_hash") == data["snapshot_hash"]
+        if (can_propose or row.status in ("uncertain", "applied", "rejected"))
+        and row.statement.get("snapshot_hash") == data["snapshot_hash"]
         and hmac.compare_digest(_sign(ctx.org_id, row.statement), row.signature)
     ]
-    return {"external_writes": 0, "proposals": proposals}
+    if not can_propose and not proposals:
+        return None
+    return {"external_writes": 0, "proposals": proposals, "can_propose": can_propose}
 
 
 async def review(session, ctx, bid, cid, body):
@@ -173,6 +201,8 @@ async def review(session, ctx, bid, cid, body):
         raise HTTPException(403, "Another administrator must review the proposal")
     if row.status != "proposed":
         raise HTTPException(409, "This proposal already has a decision")
+    if not body.reason.strip():
+        raise HTTPException(422, "Give a reason for the review decision.")
     row.reviewer = ctx.user_id
     row.statement = {**row.statement, "reviewer": ctx.user_id, "decision": body.decision, "reason": body.reason}
     row.signature = _sign(ctx.org_id, row.statement)
@@ -191,6 +221,8 @@ async def execute(session, ctx, bid, cid, body):
     key = row.statement["key"]
     value = await _readback(session, ctx, batch, key)
     if row.status == "reviewed":
+        if not freshness(batch):
+            raise HTTPException(409, "The source snapshot expired. No change was made.")
         if (
             row.statement["prior_change"] != (value.change_id if value else None)
             or value
@@ -203,6 +235,8 @@ async def execute(session, ctx, bid, cid, body):
         value.change_id = cid
         value.value = row.statement["new"]
         await session.flush()
+        if not freshness(batch):
+            raise HTTPException(409, "The source snapshot expired. No change was made.")
         row.updated_at = now()
         if body.simulate_timeout:
             row.status = "uncertain"

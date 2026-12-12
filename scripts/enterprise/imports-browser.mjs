@@ -299,6 +299,82 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
   await view(p, "history-mobile", true);
   await noClip(p, 1280);
   await view(p, "history", true);
+  const reviewOriginal = async (page) => {
+    await button(page, "Review SAP · " + first.digest.slice(0, 10)).click();
+    await has(page, "Local simulation");
+  };
+  await reviewOriginal(p);
+  await button(p, "New proposal").click();
+  const delayed = await propose("TEST-04", "Training change awaiting read-back");
+  await approve("TEST-04", delayed);
+  await check(p, /Simulate a lost reply/).check();
+  await clickFor(p, "Run local simulation", "/" + delayed.id + "/simulate");
+  await button(p, "Check stored result").waitFor();
+  await button(p, "New proposal").click();
+  await by(p, "Material key").fill("000017");
+  await by(p, "Change ticket").fill("TEST-05");
+  await by(p, "Proposed description").fill("Duplicate operation must be refused");
+  await clickFor(p, "Propose local change", "/proposals", 409);
+  await has(p, "Reconcile the earlier simulation ticket");
+  rec(
+    "Uncertain operation prevents another material change",
+    (await req(p, "imports/" + pending.id)).data.simulation.proposals.length === 4,
+  );
+  await history(p);
+  await example("sap");
+  await field(p, /Cursor/).fill("Later export");
+  const replacement = await preview();
+  await publish(replacement);
+  await history(p);
+  await reviewOriginal(p);
+  await button(p, "TEST-04 · uncertain").click();
+  await button(p, "Check stored result").waitFor();
+  rec(
+    "A superseded historical file allows read-back only",
+    !(await button(p, "New proposal").count()) && !(await button(p, "Run local simulation").count()),
+  );
+  const receipt = await clickFor(p, "Check stored result", "/" + delayed.id + "/simulate");
+  await has(p, "Read-back matched");
+  rec(
+    "Stored value survived the next export without changing it",
+    receipt.readback === delayed.statement.new &&
+      (await req(p, "imports/" + replacement.id)).data.active &&
+      !(await button(p, "Prepare reversal").count()),
+  );
+  await view(p, "historical-readback", true);
+  await history(p);
+  await example("sap");
+  const lines = ex.content.trimEnd().split("\n");
+  const extra = Array.from({ length: 95 }, (_, i) => lines[1].replaceAll("000017", String(200 + i).padStart(6, "0")));
+  await field(p, /Cursor/).fill("ملف تدريب · " + "長い資料番号".repeat(18));
+  await p.getByRole("spinbutton", { name: /Expected rows/ }).fill("100");
+  await field(p, "File contents").fill([...lines, ...extra, extra[0]].join("\n"));
+  const many = await preview();
+  rec(
+    "A hundred distinct records plus one duplicate reconcile",
+    many.counts.duplicates === 1 && many.counts.received === 101 && many.publishable,
+  );
+  await button(p, "Next rows").click();
+  await section(p, "Row 13 ·").waitFor();
+  await choose(p, /Show rows/).selectOption("duplicate");
+  await section(p, "Row 101 ·").waitFor();
+  rec(
+    "Filtering a later page resets the cursor and selects the right duplicate",
+    !(await button(p, "Next rows").count()),
+  );
+  await noClip(p, 320, "rtl");
+  await view(p, "long-name", true);
+  await noClip(p, 1280);
+  await button(p, "Import history").click();
+  await button(p, "Older imports").click();
+  await txt(p, "Page 2").waitFor();
+  await button(p, "Newer imports").click();
+  await txt(p, "Page 1").waitFor();
+  const buttons = await p.getByRole("article").getByRole("button").allTextContents();
+  rec(
+    "Repeated cursors have distinct identifiers and multi-page history",
+    buttons.length === 12 && new Set(buttons).size === buttons.length,
+  );
   const viewer = await open(team.viewer);
   await viewer.goto(path);
   await has(viewer, "Administrator access required");
