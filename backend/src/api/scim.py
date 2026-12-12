@@ -3,7 +3,8 @@
 Mounted at /scim/v2 for Okta/Entra-style provisioning, and only on deployments
 that use single sign-on (AUTH_MODE saml, oidc or hybrid) or that set
 ``SCIM_ENABLED=1``; see :func:`mount_scim`. Authentication uses the existing
-Bearer API-key path, authorization requires org admin, and the key's org must
+Bearer API-key path with an explicit scope and expiration. The owner must
+be an organization administrator, and the key's organization must
 be a shared organization (a personal org never uses SCIM) that owns this
 deployment's identity provider, ``SSO_ORG_ID`` (:mod:`src.auth.sso_org`), the
 same rule SAML group mappings follow. SCIM creates accounts for addresses no one
@@ -17,6 +18,7 @@ import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.org_context import org_is_personal
@@ -24,6 +26,7 @@ from src.auth.rbac import OrgAuthContext, OrgRole, require_org_role
 from src.auth.sso_org import sso_org_id
 from src.config.public_urls import error_doc_url
 from src.db.engine import get_db_session
+from src.db.models import ApiKey
 from src.services import scim_service as svc
 
 logger = logging.getLogger("cadverify.scim")
@@ -116,6 +119,20 @@ async def _org_id(ctx: OrgAuthContext, session: AsyncSession) -> str:
         )
     if ctx.org_id != sso_org_id():
         raise _sso_org_required()
+    if not ctx.api_key_id or ctx.org_role != "admin" or await session.scalar(
+        select(ApiKey.id).where(
+            ApiKey.id == ctx.api_key_id,
+            ApiKey.org_id == ctx.org_id,
+            ApiKey.user_id == ctx.user_id,
+            ApiKey.revoked_at.is_(None),
+            ApiKey.expires_at > func.now(),
+            ApiKey.scope.in_(("read", "read_write")),
+        )
+    ) is None:
+        raise HTTPException(403, detail={
+            "code": "scim_key_required",
+            "message": "Use an organization administrator's API key with a scope and an expiry date.",
+        })
     return ctx.org_id
 
 

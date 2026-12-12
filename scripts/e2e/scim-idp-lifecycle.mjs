@@ -15,7 +15,7 @@ const apiBase = (process.env.PROOFSHAPE_API_URL || process.env.CADVERIFY_API_URL
 // throwaway local org can never be it, so this run never makes one.
 const token = process.env.CADVERIFY_SCIM_TOKEN || process.env.PROOFSHAPE_SCIM_TOKEN || process.env.CADVERIFY_API_KEY || process.env.PROOFSHAPE_API_KEY || "";
 const missingCredential =
-  "Requires CADVERIFY_SCIM_TOKEN (or PROOFSHAPE_SCIM_TOKEN): an admin API key issued in the organization the backend names in SSO_ORG_ID, on a backend that mounts SCIM (AUTH_MODE saml/oidc/hybrid or SCIM_ENABLED=1). SCIM answers no other organization.";
+  "Requires CADVERIFY_SCIM_TOKEN (or PROOFSHAPE_SCIM_TOKEN): an expiring admin API key with read and write access issued in the organization the backend names in SSO_ORG_ID, on a backend that mounts SCIM (AUTH_MODE saml/oidc/hybrid or SCIM_ENABLED=1). SCIM answers no other organization.";
 
 const artifacts = {
   json: path.join(outputRoot, `scim-idp-lifecycle-${runId}.json`),
@@ -77,6 +77,10 @@ async function runProvider(provider) {
     assert(
       !(config.status === 403 && (config.json?.code ?? config.json?.detail?.code) === "sso_org_required"),
       "ServiceProviderConfig HTTP 403 sso_org_required: the key's organization is not the backend's SSO_ORG_ID organization",
+    );
+    assert(
+      !(config.status === 403 && (config.json?.code ?? config.json?.detail?.code) === "scim_key_required"),
+      "Use an expiring organization admin API key with read and write access for this lifecycle.",
     );
     assert(config.status === 200, `ServiceProviderConfig HTTP ${config.status}`);
     assert(config.json?.patch?.supported === true, "PATCH not advertised");
@@ -198,8 +202,8 @@ async function main() {
     generatedAt: new Date().toISOString(),
     runId,
     apiBase,
-    boundary: "SCIM protocol lifecycle simulation over the real ScaleCad SCIM HTTP surface; not vendor sandbox certification.",
-    credential: { source: "configured admin key of the SSO_ORG_ID organization" },
+    boundary: "Directory contract simulation over the ScaleCAD SCIM routes. Vendor certification remains unverified.",
+    credential: { source: "expiring read and write key owned by an administrator of the SSO_ORG_ID organization" },
     providers,
     failed,
   };

@@ -37,6 +37,7 @@ def _build_app(session, ctx: OrgAuthContext | None = None):
     org_row = MagicMock()
     org_row.first.return_value = ("Acme Corp", "acme-corp-01abcdef")
     session.execute = AsyncMock(return_value=org_row)
+    session.scalar = AsyncMock(return_value=22)
 
     async def _fake_ctx():
         return ctx or _ctx()

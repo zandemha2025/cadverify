@@ -4,23 +4,24 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI, HTTPException, Response
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from src.api import scim, tenant_controls, usages
 from src.auth import keys_api
 from src.auth.dashboard_session import COOKIE_NAME, sign
 from src.auth.rate_limit import limiter
 from src.db.engine import get_session_factory
-from src.db.models import Membership, User
+from src.db.models import ApiKey, Membership, User
 from src.services import org_saml_service, org_service
 from src.services.tenant_ingress import TenantIngress
 
-from tests.test_usages_pg import API, body, grant, post
+from tests.test_usages_pg import API, body, cmd, grant, post
 from tests.test_usages_pg import plant as plant  # noqa: PLC0414
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(
@@ -245,3 +246,57 @@ async def test_two_sessions_keys_and_waiting_export_across_two_memberships(workp
         await grant(clients["owner"], protected_path, uid, "read")
         assert (await mobile.get(protected)).content == data
         assert (await integration.get(protected)).status_code == 401
+
+
+@pytest.mark.parametrize("lifetime", [None, 365, 30])
+async def test_directory_key_rotation_respects_tightened_policy(workplace, plant, lifetime):
+    app, _, _, _, _ = workplace
+    _, users, _, _, _ = plant
+    async with client(app, cookies={COOKIE_NAME: sign(users["owner"])}) as owner:
+        issued = await owner.post(KEYS, json={"name": "Sync", "scope": "read_write", "expires_in_days": lifetime})
+        assert issued.status_code == 200
+        old = issued.json()
+        settings = await owner.put(CONTROLS + "/profile", json=cmd(
+            0, profile={"legal_owner_id": users["owner"], "mode": "standard", "max_key_days": 30}))
+        assert settings.status_code == 200
+        async with client(app, headers=auth(old)) as sync:
+            assert (await sync.get(USERS)).status_code == (200 if lifetime == 30 else 403)
+            rotated = await owner.post(f"{KEYS}/{old['id']}/rotate")
+            assert rotated.status_code == 200
+            assert (await sync.get(USERS)).status_code == 401
+        current = rotated.json()
+        assert current["scope"] == "read_write" and current["expires_at"]
+        remaining = datetime.fromisoformat(current["expires_at"]) - datetime.now(UTC)
+        assert timedelta(days=29, hours=23) < remaining <= timedelta(days=30)
+        inventory = (await owner.get(KEYS + "/org")).json()["keys"]
+        replacement_row = next(row for row in inventory if row["id"] == current["id"])
+        assert replacement_row["owner_user_id"] == users["owner"] and "secret" not in replacement_row
+        async with client(app, headers=auth(current)) as replacement:
+            assert (await replacement.get(USERS)).status_code == 200
+
+
+async def test_directory_admin_uses_an_expiring_key_with_explicit_operations(workplace, plant):
+    app, _, _, _, _ = workplace
+    _, users, _, _, _ = plant
+    async with client(app, cookies={COOKIE_NAME: sign(users["owner"])}) as owner:
+        unbounded = (await owner.post(KEYS, json={"name": "Local report", "scope": "read_write"})).json()
+        read = (await owner.post(KEYS, json={"name": "Directory report", "scope": "read",
+                                           "expires_in_days": 30})).json()
+        assert (await owner.get(KEYS)).status_code == 200
+        assert (await owner.get(USERS)).status_code == 403
+    async with client(app, headers=auth(unbounded)) as reports:
+        assert (await reports.get(API)).status_code == 200
+        assert (await reports.get(USERS)).status_code == 403
+    async with client(app, headers=auth(read)) as reports:
+        assert (await reports.get(USERS)).status_code == 200
+        assert (await reports.post(USERS, json={"userName": "report@example.test"})).status_code == 403
+        async with get_session_factory()() as db:
+            await db.execute(update(ApiKey).where(ApiKey.id == read["id"]).values(scope=None))
+            await db.commit()
+        assert (await reports.get(API)).status_code == 200
+        assert (await reports.get(USERS)).status_code == 403
+        async with get_session_factory()() as db:
+            await db.execute(update(ApiKey).where(ApiKey.id == read["id"]).values(
+                scope="read", expires_at=datetime.now(UTC) - timedelta(minutes=1)))
+            await db.commit()
+        assert (await reports.get(USERS)).status_code == 401

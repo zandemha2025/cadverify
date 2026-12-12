@@ -377,8 +377,10 @@ async def rotate_key(
     """Revoke the caller's key and make its replacement, in one transaction.
 
     The replacement keeps the name, the scope (read only if the owner is now a
-    viewer) and the same lifetime from now.
+    viewer) and the same lifetime, capped by the organization's current policy.
     """
+    from src.services.tenant_controls import policy_for
+
     async with _session()() as s:
         r = (
             await s.execute(
@@ -401,6 +403,11 @@ async def rotate_key(
             if org_role == "viewer"
             else (old_scope or SCOPE_READ_WRITE)
         )
+        policy = await policy_for(s, org_id)
+        max_days = policy.profile.get("max_key_days") if policy else None
+        if max_days:
+            maximum = timedelta(days=max_days)
+            lifetime = maximum if lifetime is None else min(lifetime, maximum)
         expires_at = (
             datetime.now(timezone.utc) + lifetime
             if isinstance(lifetime, timedelta)
