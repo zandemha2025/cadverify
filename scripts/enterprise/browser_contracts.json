@@ -443,5 +443,25 @@
       "Five attached source files retain all digests and no write authority",
       "The trial price and route worksheet use separate charges for ten pieces"
     ]
+  },
+  "assembly": {
+    "minimum": 74,
+    "artifact": "pairs.png",
+    "required": [
+      "All 44 candidates were measured",
+      "The STEP file yields 22 overlaps and ten seats",
+      "The displayed total uses exactly one estimate per occurrence",
+      "The plate exposes all fourteen neighbors",
+      "A neighbor beyond the old eight-row cutoff becomes the selected part",
+      "Keyboard selection reaches a different part",
+      "Each of 32 joints is reachable from both sides",
+      "Selecting another nut moves the highlight on the rendered 3D model",
+      "A catalog nut does not propose a sheet metal route",
+      "The account control stays on the first row at 320 pixels",
+      "An unpriced repeat makes the sum pending",
+      "A rejected solid cannot use a matching catalog estimate",
+      "An empty partial scan makes no clearance claim",
+      "The earlier workspace also opens a measured neighbor"
+    ]
   }
 }
