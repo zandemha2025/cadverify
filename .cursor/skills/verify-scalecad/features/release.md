@@ -9,6 +9,9 @@ Use Parts, RFQ packages. Select two records, then build and open a package. Try 
 ## Driving it with HTTP
 Run verify.sh in api mode. test_rfq_release_pg.py requires 409 on internal export of a draft and 404 for every public read after review lapses, including the first CAD line when only the second line is stale. A newly built approved package must open. Revocation must still work.
 
+## Signed-in browser
+Run `scripts/enterprise/progress-browser.mjs` as described in the skill. Compare the held and eligible packages in both the V4 and legacy screens. The held package should explain how to regain approval. Only the eligible package should offer to download the ZIP.
+
 ## Gotchas
 A saved draft keeps its original review status. Rebuild after approval. HTTP assertions do not verify the signed-in package buttons or the recipient's identity.
 

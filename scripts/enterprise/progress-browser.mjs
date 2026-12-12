@@ -1,0 +1,183 @@
+// Run against a disposable production build with NEXT_PUBLIC_UI_V4=1, a local API,
+// and its migrated PostgreSQL database. Seed synthetic data only.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { grantLocalPaidAccess, isLoopbackOrigin } from "../e2e/local-admin-api-key.mjs";
+
+const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
+const { chromium } = require("playwright-core");
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const { APP_URL: app, API_URL: api, DATABASE_URL: db, E2E_ARTIFACT_DIR: out } = process.env;
+for (const endpoint of [app, api, db]) assert(isLoopbackOrigin(endpoint), "Disposable loopback services required");
+assert(out, "Set E2E_ARTIFACT_DIR to a private output directory.");
+const python = process.env.PYTHON || path.join(root, "backend/.venv/bin/python");
+const fixture = JSON.parse(execFileSync(python, ["-c", `
+import asyncio, base64, json, runpy, secrets
+from tests.part_type_cases import welded_frame
+from tests.test_pressure_screen import _tube_mesh
+f = runpy.run_path("../scripts/e2e/compare-rfq-key-fixture.py")
+async def setup():
+    pw = secrets.token_urlsafe(24)
+    try:
+        data = await f["seed"](secrets.token_hex(6), pw)
+        print(json.dumps(dict(user=data["owner"]["email"], pw=pw,
+            ids=[data["decisions"][key]["id"] for key in ("A","B")],
+            frame=base64.b64encode(welded_frame()).decode(),
+            tube=base64.b64encode(_tube_mesh(100, 80, 40).export(file_type="stl")).decode())))
+    finally:
+        await f["eng"].dispose_engine()
+asyncio.run(setup())
+`], { cwd: path.join(root, "backend"), encoding: "utf8" }));
+assert(await grantLocalPaidAccess(fixture.user));
+await mkdir(out, { recursive: true });
+const browser = await chromium.launch({ headless: true });
+const page = await browser.newPage({
+  baseURL: app, viewport: { width: 1440, height: 960 }, reducedMotion: "reduce",
+  extraHTTPHeaders: { "x-real-ip": "192.0.2.91" },
+});
+page.setDefaultTimeout(30_000);
+const checks = [];
+const errors = [];
+const screenshot = (name) => page.screenshot({ path: path.join(out, name + ".png") });
+const check = (name, pass) => checks.push({ name, pass: Boolean(pass) });
+page.on("pageerror", (error) => errors.push(error.name));
+page.on("console", (message) => {
+  if (message.type() !== "error") return;
+  const resource = message.location().url;
+  // The frame's touching bodies fail as a single solid. Verify its exact response below.
+  if (resource === new URL("/api/proxy/validate/cost", app).href &&
+      /^Failed to load resource: the server responded with a status of 400\b/.test(message.text())) return;
+  errors.push(resource ? new URL(resource).pathname : "console error");
+});
+
+async function post(route, data) {
+  const result = await page.evaluate(async ({ route, data }) => {
+    const res = await fetch(route, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+    });
+    return { code: res.status, pkg: route.endsWith("rfq-packages") ? (await res.json()).package : null };
+  }, { route, data });
+  assert(result.code >= 200 && result.code < 300, route + " failed HTTP " + result.code);
+  return result.pkg;
+}
+
+async function packages(held) {
+  const title = held ? "Held sourcing check" : "Eligible sourcing check";
+  const pkg = await post("/api/proxy/rfq-packages", {
+    title, decision_ids: held ? fixture.ids : fixture.ids.slice(0, 1),
+  });
+  assert.equal(pkg.release_ready, !held);
+  for (const v4 of [true, false]) {
+    const name = (v4 ? "v4" : "legacy") + (held ? "-held" : "-eligible");
+    await page.goto((v4 ? "/app/parts/packages/" : "/rfq-packages/") + pkg.id);
+    const panel = v4 ? page.getByRole("complementary", { name: "The package" }) : page.locator("body");
+    const zip = panel.getByRole("button", { name: "Download ZIP", exact: true });
+    await zip.waitFor();
+    const copy = await panel.innerText();
+    await screenshot(name);
+    check(name + " download availability", await zip.isDisabled() === held);
+    check(name + " release instructions", /download the ZIP/i.test(copy) === !held);
+    check(name + " hold reason", /Export on hold|Internal draft/i.test(copy) === held);
+    if (v4) check(name + " share availability", await panel.getByRole("button", { name: "Share", exact: true }).isDisabled() === held);
+  }
+}
+
+async function upload(part) {
+  const frame = part === "frame";
+  await page.goto("/app/check");
+  await page.getByLabel("Choose a CAD file to check").setInputFiles({
+    name: part + ".stl", mimeType: "model/stl", buffer: Buffer.from(fixture[part], "base64"),
+  });
+  const postResponse = (pattern) => page.waitForResponse(
+    (r) => r.request().method() === "POST" && pattern.test(new URL(r.url()).pathname),
+    { timeout: 120_000 },
+  );
+  const cost = postResponse(/^\/api\/proxy\/validate\/cost$/);
+  const bodies = frame ? postResponse(/^\/api\/proxy\/parts\/[^/]+\/bodies$/) : null;
+  await page.getByRole("button", { name: "Check it", exact: true }).click();
+  const result = await cost;
+  const data = await result.json();
+  const panel = page.locator("section.prog");
+  await panel.getByRole("heading", { name: "Checked", exact: true }).waitFor();
+  if (frame) {
+    assert.equal(result.status(), 400);
+    assert.equal(data.code, "GEOMETRY_INVALID");
+    const before = await panel.innerText();
+    const response = await bodies;
+    assert.equal(response.status(), 200);
+    const details = await response.json();
+    assert.equal(details.part_type.body_count, 4);
+    assert.equal(details.material_basis, "weldment_default");
+    assert.equal(details.material_class, "steel");
+    const after = await panel.innerText();
+    await screenshot("frame-progress");
+    check("multi-body progress reports measured bodies", /4 closed bodies/.test(after));
+    check("multi-body progress never claims a single-part price", !/Priced in plastic|Each body checked/i.test(before + after));
+    check("multi-body progress points to the body breakdown", /body by body/i.test(after));
+    await panel.getByRole("button", { name: "Open result", exact: true }).click();
+    await page.getByText(/Priced in steel by default/).first().waitFor();
+    await screenshot("frame-breakdown");
+  } else {
+    assert.equal(result.status(), 200);
+    assert.equal(data.material_class, "polymer");
+    assert(data.estimates.length > 0);
+    check("single-part pricing remains visible", /Priced in plastic/.test(await panel.innerText()));
+    await screenshot("single-progress");
+    await panel.getByRole("button", { name: "Open result", exact: true }).click();
+  }
+}
+
+async function mobileResult(width) {
+  await page.setViewportSize({width, height: width === 320 ? 673 : 844});
+  await page.getByRole("navigation", {name: "Questions about this part"}).getByRole("button", {name: /^Specs/}).click();
+  const panel = page.getByRole("region", {name: "Pressure wall screen"});
+  if (await panel.locator("details").getAttribute("open") === null) {
+    await panel.getByText("Enter a rated pressure and grade").click();
+  }
+  const run = panel.getByRole("button", {name: "Screen stored CAD"});
+  const rated = panel.getByLabel("Rated pressure, bar");
+  await rated.fill("0");
+  check(width + " invalid input held", await run.isDisabled());
+  await panel.getByLabel("Declared grade").selectOption({ label: "316L" });
+  await panel.getByLabel("STL source units").selectOption("mm");
+  await rated.fill("300");
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/pressure-screen") && r.request().method() === "POST"),
+    run.click(),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.equal((await response.json()).review_status, "unreviewed");
+  const status = panel.getByRole("status");
+  await status.getByText("Measured below estimate").waitFor();
+  const visible = await status.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const box = el.getBoundingClientRect();
+    return [0.05, 0.5, 0.95].every(y =>
+      el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height * y)));
+  });
+  check(width + " unreviewed result clear of setup and navigation", visible);
+  await screenshot("pressure-" + width);
+}
+
+try {
+  await page.goto("/login");
+  await post("/api/auth/login", { email: fixture.user, password: fixture.pw });
+  await packages(true);
+  await packages(false);
+  await upload("frame");
+  await upload("tube");
+  const skip = page.getByRole("button", {name: "Skip tips", exact: true});
+  await skip.click();
+  await page.getByRole("complementary", {name: "Your shop"}).waitFor();
+  for (const width of [320, 390]) await mobileResult(width);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(checks.filter((item) => !item.pass), []);
+  console.log(checks.length + " browser assertions passed");
+} finally {
+  await writeFile(path.join(out, "progress.json"), JSON.stringify({ checks, errors }, null, 2));
+  await browser.close();
+}

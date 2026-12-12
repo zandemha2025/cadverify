@@ -24,6 +24,17 @@ Before driving, the harness checks the children are alive, reads a fixture throu
 
 Follow the [journey map](features/README.md). `scripts/enterprise/browser.mjs` uses real form labels, submits to the same-origin proxy and checks request fields and success feedback. `drive.py` checks the stored receipts. `fixture.tsx` mounts the buyer dialog only in the temporary app and intercepts its creation callback. It cannot establish full signed-in shell behavior. Add the missing surface before claiming broader coverage. Run the relevant Python and frontend tests for each affected route. For any RFQ permission change also use verify-rfq-release.
 
+## Signed-in browser
+
+Use a separate disposable local app with V4 enabled at build time (`NEXT_PUBLIC_UI_V4=1`), the API, worker, Redis, retained file storage and a freshly migrated PostgreSQL database. Install the test dependencies in `backend/.venv`. Set `APP_URL`, `API_URL` and `DATABASE_URL` to the matching loopback services. Use a plain PostgreSQL URL. This test creates its own synthetic pilot and records.
+
+```sh
+export E2E_ARTIFACT_DIR=$(mktemp -d /tmp/scalecad-signed.XXXXXX)
+node scripts/enterprise/progress-browser.mjs
+```
+
+Inspect `progress.json` and the screenshots. Require a passing exit, all checks true and no unexpected console errors. This run checks both package screens, four-body pricing and the visibility of a stored pressure result. Discard the disposable database and file store when finished.
+
 ## Evidence
 
 Retain the path, revision, changed files and run result. Inspect each screenshot, the WebM, `checks.json` and `stored.json` and confirm both rows are excluded. Check for wrapping, hidden controls, horizontal scrolling, keyboard focus and explicit consent at 320, 390, 640 and 1280 pixels. The 640 run doubles the root font, which does not enlarge fixed pixel sizes. Test actual browser zoom separately before an accessibility claim. A missing action, silent skip or unexplained error remains open. The temporary server logs can contain expired local test links. Never publish raw logs.

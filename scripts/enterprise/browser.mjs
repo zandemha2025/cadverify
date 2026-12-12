@@ -60,6 +60,17 @@ try {
         const label = "consent-" + data + "-" + width;
         await check(label, "[role=dialog]");
         if (await cad.isChecked()) problems.push(label + " preselects CAD");
+        if (data === "worst") {
+          const quantity = page.getByLabel("Quantity", {exact:true});
+          await quantity.fill("رقم");
+          await page.getByRole("button", {name:"Create and copy"}).click();
+          const warning = page.getByRole("dialog").getByRole("alert");
+          await warning.filter({hasText:"Quantity is a whole number"}).waitFor();
+          assert.equal(await page.locator("output").textContent(), "");
+          assert.doesNotMatch(await page.getByRole("dialog").innerText(), /Quantity: (NaN|Infinity)/);
+          await quantity.fill(String(qty));
+          await warning.waitFor({state:"detached"});
+        }
         const optedIn = width === 390;
         if (optedIn) await cad.check();
         await page.getByRole("button", {name:"Create and copy"}).click();
