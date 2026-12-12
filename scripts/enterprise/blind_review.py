@@ -3,28 +3,34 @@
 import argparse
 import hashlib
 import json
+import os
 import secrets
 import unicodedata
 from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 import reference_corpus
-from nist import EXPECTED as ARCHIVE_SHA256
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from nist import EXPECTED as ARCHIVE_SHA256
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
 REVIEWERS = ("a", "b")
 ROLES = (*REVIEWERS, "adjudicator")
 Role = Literal["a", "b", "adjudicator"]
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+MAX_TEXT = 512
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TEXT)]
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Decision = Literal["eligible", "blocked", "abstained"]
+LIMIT_MM = 100
+LIMITS_SITE = "Synthetic desk"
+LIMITS_METHOD = "Synthetic desk dimensions"
+LIMITS_CRITERION = f"Fit inside a {LIMIT_MM} mm cube without rotation."
 
 
 class Strict(BaseModel):
@@ -163,6 +169,8 @@ def _build(raw, nonce, geometry):
     if geometry is not None:
         check_geometry(geometry, {item["family"] for item in private}, members)
     packet = {"version": 2, "as_of": run.as_of, "cases": public}
+    if run.method == LIMITS_METHOD and all(item["family"] == "limits" for item in private):
+        packet["review_keys"] = {role: signer.key for role, signer in roster.items()}
     return {
         "manifest_sha256": reference_corpus.PINNED,
         "nonce": nonce,
@@ -208,9 +216,8 @@ def sign(
     return {"label": label, "signature": key.sign(canonical(label)).hex()}
 
 
-def _verified(frozen, ballots):
+def _verified(packet, keys, ballots):
     packets = defaultdict(dict)
-    packet = frozen["packet"]
     fingerprint = digest(packet)
     drawings = {c["token"]: c["drawing_sha256"] for c in packet["cases"]}
     if not isinstance(ballots, list) or len(ballots) > 3 * len(drawings):
@@ -229,7 +236,7 @@ def _verified(frozen, ballots):
             raise ValueError("Only an adjudicator can resolve a disagreement")
         if mark.role in packets[mark.token]:
             raise ValueError("Duplicate vote")
-        key = frozen["run"]["roster"][mark.role]["key"]
+        key = keys[mark.role]
         try:
             Ed25519PublicKey.from_public_bytes(bytes.fromhex(key)).verify(
                 bytes.fromhex(ballot["signature"]), canonical(ballot["label"])
@@ -288,7 +295,8 @@ def _totals(counts):
 def score(frozen, anchor, ballots):
     if digest(frozen) != anchor or _build(frozen["run"], frozen["nonce"], frozen["geometry"]) != frozen:
         raise ValueError("Frozen predictions, geometry or roster changed")
-    votes = _verified(frozen, ballots)
+    keys = {role: signer["key"] for role, signer in frozen["run"]["roster"].items()}
+    votes = _verified(frozen["packet"], keys, ballots)
     grouped = {k: defaultdict(Counter) for k in ("family", "site", "severity")}
     slices = defaultdict(Counter)
     counts = Counter()
@@ -381,34 +389,146 @@ def demo(geometry=None):
     return samples
 
 
-def limits_demo(geometry):
-    members = {c["id"]: c for c in reference_corpus.read_manifest()["cases"] if c["family"] == "limits"}
+def limits_members():
+    return {c["id"]: c for c in reference_corpus.read_manifest()["cases"] if c["family"] == "limits"}
+
+
+def limits_cases(geometry, false_fit=None):
+    members = limits_members()
     observed = check_geometry(geometry, {"limits"}, members)
-    limit_mm = 100
+    cases = []
+    for name, source in members.items():
+        longest = max(observed[name]["production"]["xyz_mm"])
+        cases.append({
+            "id": name,
+            "site": LIMITS_SITE,
+            "criterion": LIMITS_CRITERION,
+            "severity": "critical",
+            "drawing_sha256": drawing_fields(source)["drawing_sha256"],
+            "prediction": "eligible" if name == false_fit or longest <= LIMIT_MM else "blocked",
+        })
+    return cases
+
+
+def limits_demo(geometry):
     samples = []
     for false_fit in (None, "large"):
-        cases = []
-        for name, source in members.items():
-            longest = max(observed[name]["production"]["xyz_mm"])
-            cases.append({
-                "id": name,
-                "site": "Synthetic desk",
-                "criterion": f"Fit inside a {limit_mm} mm cube without rotation.",
-                "severity": "critical",
-                "drawing_sha256": drawing_fields(source)["drawing_sha256"],
-                "prediction": "eligible" if name == false_fit or longest <= limit_mm else "blocked",
-            })
-        raw, keys = _fixture(cases)
+        raw, keys = _fixture(limits_cases(geometry, false_fit))
         frozen = prepare(raw, geometry)
         packet = frozen["packet"]
         signed = []
         for index, item in enumerate(packet["cases"]):
             points = item["drawing"]["vertices"]
-            fits = all(max(axis) - min(axis) <= limit_mm for axis in zip(*points, strict=True))
+            fits = all(max(axis) - min(axis) <= LIMIT_MM for axis in zip(*points, strict=True))
             choice = "eligible" if fits else "blocked"
             signed.extend(sign(packet, keys[role], index, role, choice) for role in REVIEWERS)
         samples.append(score(frozen, digest(frozen), signed))
     return samples
+
+
+def write_private(path, data):
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+
+
+def enroll(directory, alias, expiry):
+    key = Ed25519PrivateKey.generate()
+    public = Reviewer(
+        identity=alias,
+        key=key.public_key().public_bytes_raw().hex(),
+        authority="Synthetic exercise only",
+        valid_through=date.fromisoformat(expiry).isoformat(),
+    )
+    directory.mkdir(mode=0o700)
+    write_private(directory / "private.key", key.private_bytes_raw())
+    (directory / "public.json").write_bytes(canonical(public.model_dump()))
+
+
+def read_ballots(paths):
+    rows = []
+    for path in paths:
+        batch = json.loads(path.read_bytes())
+        if not isinstance(batch, list):
+            raise TypeError("Expected a list of signed ballots")
+        rows.extend(batch)
+    return rows
+
+
+def read_limits_packet(path):
+    packet = json.loads(path.read_bytes())
+    if set(packet) != {"version", "cases", "review_keys", "as_of"} or packet["version"] != 2:
+        raise ValueError("Expected a synthetic desk packet")
+    keys = TypeAdapter(dict[Role, Digest]).validate_python(packet["review_keys"])
+    if set(keys) != set(ROLES) or len(set(keys.values())) != len(ROLES):
+        raise ValueError("Missing or duplicate public keys")
+    if len({c["token"] for c in packet["cases"]}) != len(packet["cases"]):
+        raise ValueError("Duplicate drawing token")
+    for item, source in zip(packet["cases"], limits_members().values(), strict=True):
+        if item != {
+            "token": item["token"],
+            "site": LIMITS_SITE,
+            "criterion": LIMITS_CRITERION,
+            "units": source["units"],
+            "source_sha256": source["sha256"],
+            **drawing_fields(source),
+        }:
+            raise ValueError("Unexpected synthetic drawing or criterion")
+    return packet
+
+
+def disputes(packet, ballots):
+    votes = _verified(packet, packet["review_keys"], ballots)
+    pairs = {}
+    for token, cast in votes.items():
+        if set(cast) != set(REVIEWERS):
+            raise ValueError("Two initial reviews are required per drawing")
+        if cast["a"]["label"]["decision"] != cast["b"]["label"]["decision"]:
+            pairs[token] = [cast["a"], cast["b"]]
+    return pairs
+
+
+def response(prompt, *, choices=False, optional=False):
+    while True:
+        value = input(prompt + " ").strip()
+        if choices and value not in get_args(Decision):
+            print("Use one of the listed decisions.")
+        elif len(value) > MAX_TEXT or (not value and not optional):
+            print(f"Enter 1 to {MAX_TEXT} characters.")
+        else:
+            return value
+
+
+def vote(packet, directory, conflicts):
+    key = Ed25519PrivateKey.from_private_bytes((directory / "private.key").read_bytes())
+    public = key.public_key().public_bytes_raw().hex()
+    role = next((r for r, value in packet["review_keys"].items() if value == public), None)
+    if not role or (role == "adjudicator") != (conflicts is not None):
+        raise ValueError("The signing key or dispute file does not match the role")
+    pairs = disputes(packet, read_ballots([conflicts])) if conflicts is not None else {}
+    signed = []
+    for index, item in enumerate(packet["cases"]):
+        pair = pairs.get(item["token"])
+        if role == "adjudicator" and not pair:
+            continue
+        print(f"\nDrawing {index + 1}. {item['criterion']}")
+        print("X, Y, Z in", item["units"])
+        for point in item["drawing"]["vertices"]:
+            print(*point, sep=", ")
+        for prior in pair or []:
+            label = prior["label"]
+            fields = ("role", "decision", "reasoning", "uncertainty", "exception")
+            print(json.dumps({k: label.get(k) for k in fields}, ensure_ascii=False))
+        signed.append(sign(
+            packet, key, index, role, response("Choose eligible, blocked or abstained.", choices=True),
+            reasoning=response("Explain the decision."),
+            uncertainty=response("Record any uncertainty or press Enter.", optional=True) or None,
+            exception=response("Record any exception or press Enter.", optional=True) or None,
+            conflict=pair,
+        ))
+    if not signed:
+        raise ValueError("No disputed drawings to review")
+    return signed
 
 
 def main():
@@ -419,27 +539,67 @@ def main():
     prep = sub.add_parser("prepare")
     prep.add_argument("input", type=Path)
     prep.add_argument("directory", type=Path)
+    signup = sub.add_parser("enroll", help="Make a disposable key pair for the synthetic desk exercise")
+    signup.add_argument("directory", type=Path)
+    signup.add_argument("alias")
+    signup.add_argument("valid_through")
+    practice = sub.add_parser("prepare-limits", help="Freeze measured desk predictions with separate reviewers")
+    practice.add_argument("geometry_report", type=Path)
+    practice.add_argument("directory", type=Path)
+    for role in ROLES:
+        practice.add_argument("--" + role, type=Path, required=True)
+    ballot = sub.add_parser("vote", help="Review and sign a synthetic desk packet offline")
+    ballot.add_argument("packet", type=Path)
+    ballot.add_argument("directory", type=Path)
+    ballot.add_argument("output", type=Path)
+    ballot.add_argument("--disputes", type=Path)
+    split = sub.add_parser("disputes", help="Export only signed disagreements for the adjudicator")
+    split.add_argument("packet", type=Path)
+    split.add_argument("ballots", type=Path, nargs=2)
     for command in (prep, demonstration):
         command.add_argument("--geometry-report", type=Path, help="Bind a local reference corpus run to the review")
     check = sub.add_parser("score")
     check.add_argument("frozen", type=Path)
-    check.add_argument("ballots", type=Path)
+    check.add_argument("ballots", type=Path, nargs="+")
     check.add_argument("--expected-sha256", required=True)
     args = parser.parse_args()
     geometry = None
-    if args.action in ("prepare", "demo") and args.geometry_report:
+    if args.action in ("prepare", "prepare-limits", "demo") and args.geometry_report:
         geometry = json.loads(args.geometry_report.read_bytes())
         if not isinstance(geometry, dict):
             raise ValueError("Missing geometry report")
-    if args.action == "prepare":
-        frozen = prepare(json.loads(args.input.read_bytes()), geometry)
+    if args.action == "enroll":
+        enroll(args.directory, args.alias, args.valid_through)
+    elif args.action == "vote":
+        signed = vote(read_limits_packet(args.packet), args.directory, args.disputes)
+        write_private(args.output, canonical(signed))
+    elif args.action == "disputes":
+        pairs = disputes(read_limits_packet(args.packet), read_ballots(args.ballots))
+        print(json.dumps([entry for pair in pairs.values() for entry in pair]))
+    elif args.action in ("prepare", "prepare-limits"):
+        if args.action == "prepare-limits":
+            if (
+                geometry is None
+                or geometry.get("archive_sha256")
+                or {c["id"] for c in geometry["cases"]} != set(limits_members())
+            ):
+                parser.error("Use a report generated with reference_corpus.py --family limits")
+            raw = {
+                "method": LIMITS_METHOD,
+                "as_of": date.today().isoformat(),
+                "roster": {role: json.loads(getattr(args, role).read_bytes()) for role in ROLES},
+                "cases": limits_cases(geometry),
+            }
+        else:
+            raw = json.loads(args.input.read_bytes())
+        frozen = prepare(raw, geometry)
         args.directory.mkdir(mode=0o700)
         for name, content in (("frozen", frozen), ("packet", frozen["packet"])):
             (args.directory / (name + ".json")).write_bytes(canonical(content))
         print(digest(frozen))
     elif args.action == "score":
         result = score(
-            json.loads(args.frozen.read_bytes()), args.expected_sha256, json.loads(args.ballots.read_bytes())
+            json.loads(args.frozen.read_bytes()), args.expected_sha256, read_ballots(args.ballots)
         )
         print(json.dumps(result, indent=2))
         return int(result["outcome"] == "hold")
@@ -455,5 +615,5 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, KeyError, ValueError, TypeError) as exc:
+    except (EOFError, OSError, KeyError, ValueError, TypeError) as exc:
         raise SystemExit("Blind review refused: " + type(exc).__name__) from None

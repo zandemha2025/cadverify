@@ -209,9 +209,14 @@ class BlindReviewTests(unittest.TestCase):
             public = (folder / packet).read_text()
             for private in ("participant-", "prediction", "geometry", "eligible", "blocked"):
                 self.assertNotIn(private, public)
+            damaged = json.loads(public)
+            damaged["cases"][0]["drawing"]["vertices"][1][0] = 999
+            (folder / "damaged.json").write_text(json.dumps(damaged))
             fits = "eligible\nAll three spans fit.\n\n\n"
             too_large = "blocked\nAn axis is longer than the available space.\n\n\n"
-            run("vote", packet, "a", "a.json", answers=fits + too_large)
+            run("vote", "damaged.json", "a", "a.json", answers=fits + too_large, status=1)
+            prompts = run("vote", packet, "a", "a.json", answers="unsure\n" + fits + too_large)
+            self.assertIn("Use one of the listed decisions", prompts)
             run("vote", packet, "b", "b.json", answers=too_large + too_large)
             score = ("score", "batch/frozen.json", "a.json", "b.json")
             pending = json.loads(run(*score, "--expected-sha256", anchor, status=1))
@@ -220,9 +225,14 @@ class BlindReviewTests(unittest.TestCase):
             self.assertEqual(len(json.loads(disputed)), 2)
             self.assertNotIn("prediction", disputed)
             (folder / "disputes.json").write_text(disputed)
+            changed = json.loads(disputed)
+            changed[0]["label"]["reasoning"] = "Changed after signing"
+            (folder / "altered.json").write_text(json.dumps(changed))
+            run("vote", packet, "adjudicator", "third.json", "--disputes", "altered.json", answers=fits, status=1)
             run("vote", packet, "adjudicator", "third.json", answers=fits, status=1)
             run("vote", packet, "a", "third.json", "--disputes", "disputes.json", answers=fits, status=1)
-            run("vote", packet, "adjudicator", "third.json", "--disputes", "disputes.json", answers=fits)
+            prompts = run("vote", packet, "adjudicator", "third.json", "--disputes", "disputes.json", answers=fits)
+            self.assertNotIn("Drawing 2", prompts)
             result = json.loads(run(*score, "third.json", "--expected-sha256", anchor))
             self.assertEqual(result["total"]["adjudicated"], 1)
             self.assertEqual(result["total"]["correct"], 2)
