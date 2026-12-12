@@ -1,19 +1,43 @@
 import { titleCase } from "./domain.ts";
-import { readPath, rowsAt, type Inputs, type Path } from "./simulation.ts";
+import { minor, readPath, rowsAt, type Inputs, type Path } from "./simulation.ts";
 
-export type Kind = "count" | "integer" | "amount" | "text" | "choice";
+export type Kind = "count" | "integer" | "amount" | "text" | "choice" | "boolean";
 export type Control = { path: Path; label: string; kind: Kind; allowUnknown: boolean; options?: string[] };
-export type Group = { label: string; hint?: string; fields: Control[] };
+export type Group = { label: string; hint?: string; pageSize?: number; fields: Control[] };
 type Add = (path: Path, label: string, kind?: Kind, allowUnknown?: boolean, options?: string[]) => void;
-type GroupBuilder = (label: string, hint?: string) => Add;
+type GroupBuilder = (label: string, hint?: string, pageSize?: number) => Add;
 
 export function exercises(inputs: Inputs, group: GroupBuilder) {
+  portfolioFields(inputs, group);
   if (inputs.spares) {
     const scope = group(
       "Scope and stock policy",
       "The inventory comparison stays on hold when the drawing, duty or lot does not match.",
     );
     scope(["spares", "scope", "duty"], "Service duty", "text", true);
+    const usage = group(
+      "Part usage references",
+      "A linked record must match the program, occurrence, variant, drawing, site, part, duty and geometry.",
+    );
+    rowsAt(inputs, ["spares", "usages"]).forEach((_, i) => {
+      for (const key of [
+        "part",
+        "site",
+        "program",
+        "occurrence",
+        "variant",
+        "equipment",
+        "revision",
+        "geometry",
+        "duty",
+      ])
+        usage(
+          ["spares", "usages", i, key],
+          "Use " + (i + 1) + " · " + titleCase(key),
+          "text",
+          ["program", "occurrence", "variant", "equipment"].includes(key),
+        );
+    });
     scope(["spares", "baseline", "drawing"], "Drawing revision", "text");
     scope(["spares", "evidence", "lot"], "Inspection lot", "text");
     scope(["spares", "evidence", "expires"], "Lot evidence through day");
@@ -176,5 +200,162 @@ export function moneyFields(inputs: Inputs, add: Add) {
     add(["portfolio", "suppliers", i, "reference"], id + "spend reference", "text", true);
     add(["portfolio", "suppliers", i, "expires"], id + "valid through day");
     add(["portfolio", "suppliers", i, "subcontractor"], id + "subcontractor", "text", true);
+  });
+}
+
+export function formValue(kind: Kind, value: string) {
+  if (!value) return null;
+  if (kind === "amount") return minor(value);
+  if (kind === "boolean") return value === "true";
+  return kind === "text" || kind === "choice" ? value : Number(value);
+}
+
+function portfolioFields(inputs: Inputs, group: GroupBuilder) {
+  const cash = group(
+    "Investment assumptions",
+    "Compare one route at a time. Only the selected route contributes orders to the total.",
+  );
+  const routes = rowsAt(inputs, ["portfolio", "cash", "candidates"]);
+  const currency = String(readPath(inputs, ["portfolio", "finance_currency"]) ?? "");
+  cash(
+    ["portfolio", "cash", "selected"],
+    "Active investment route",
+    "choice",
+    false,
+    routes.map((r) => String(r.id)),
+  );
+  cash(["portfolio", "cash", "start_day"], "Earliest operating day");
+  cash(["portfolio", "cash", "discount_bps"], "Discount in basis points", "count", true);
+  cash(["portfolio", "cash", "horizon_years"], "Annual cash flows in years");
+  for (const key of Object.keys(
+    (readPath(inputs, ["portfolio", "cash", "annual_benefit_cents"]) as Inputs) ?? {},
+  ))
+    cash(
+      ["portfolio", "cash", "annual_benefit_cents", key],
+      key + " · annual benefit · " + currency,
+      "amount",
+      true,
+    );
+  routes.forEach((route, i) => {
+    const root = ["portfolio", "cash", "candidates", i];
+    const prefix = String(route.id) + " · ";
+    cash([...root, "qualified"], prefix + "qualified in this exercise", "boolean");
+    cash([...root, "ready_day"], prefix + "ready day");
+    if (!route.kind) return;
+    const costs = group(
+      titleCase(String(route.kind)) + " costs · " + route.id,
+      "Operating costs repeat annually. Installation, purchase, training and working capital occur once.",
+    );
+    for (const phase of ["annual_extras", "initial_extras"])
+      for (const name of Object.keys((route[phase] as Inputs) ?? {}))
+        costs([...root, phase, name], prefix + titleCase(name) + " · " + currency, "amount", true);
+  });
+  const policy = group(
+    "Replenishment and interruption",
+    "Test lead times independently. A downtime amount requires a shortage, a stop confirmed by the owner and no backup asset.",
+  );
+  const stock = ["spares", "stock"];
+  for (const [key, label] of [
+    ["quarantined", "Quarantined pieces"],
+    ["expiry_day", "Shelf-life end day"],
+    ["expired_units", "Expiring pieces"],
+    ["carrying_bps", "Annual carrying basis points"],
+    ["reorder_point", "Reorder point"],
+    ["minimum_lot", "Minimum lot"],
+    ["lost_hours", "Lost hours"],
+  ])
+    policy([...stock, key], label, "count", key === "lost_hours");
+  const delays = readPath(inputs, [...stock, "lead_days"]);
+  if (Array.isArray(delays))
+    delays.forEach((_, i) => policy([...stock, "lead_days", i], "Lead time " + (i + 1) + " in days"));
+  policy([...stock, "expedite_cents"], "Expedited freight · USD", "amount", true);
+  policy([...stock, "loss_per_hour_cents"], "Loss per hour · USD", "amount", true);
+  policy([...stock, "stops_work"], "Shortage stops work", "boolean");
+  policy([...stock, "redundant"], "Backup asset available", "boolean", true);
+  policy([...stock, "owner_review"], "Owner review reference", "text", true);
+  policy([...stock, "service_test"], "Service test", "choice", true, ["pass", "fail"]);
+  const supplier = group(
+    "Supplier dependencies",
+    "A shared physical resource or subcontractor contributes capacity once.",
+  );
+  rowsAt(inputs, ["portfolio", "suppliers"]).forEach((r, i) => {
+    const root = ["portfolio", "suppliers", i];
+    for (const [key, label] of [
+      ["site", "site"],
+      ["region", "region"],
+      ["operation", "operation"],
+      ["resource", "physical resource"],
+    ])
+      supplier([...root, key], r.id + " · " + label, "text", ["region", "resource"].includes(key));
+    supplier([...root, "demand"], r.id + " · required units", "count", true);
+    supplier([...root, "recovery_days"], r.id + " · recovery days");
+    supplier([...root, "status"], r.id + " · facility status", "choice", false, [
+      "active",
+      "suspended",
+      "unknown",
+    ]);
+  });
+  const parts = rowsAt(inputs, ["portfolio", "parts"]);
+  const family = group(
+    "Family comparison",
+    "Match geometry and dimensions before comparing requirements. Only the design owner can release a change.",
+  );
+  family(
+    ["portfolio", "family_anchor"],
+    "Find parts matching",
+    "choice",
+    false,
+    parts.map((p) => String(p.id)),
+  );
+  for (const key of Object.keys((readPath(inputs, ["portfolio", "family_cost"]) as Inputs) ?? {}))
+    family(["portfolio", "family_cost", key], titleCase(key) + " · " + currency, "amount", true);
+  parts.forEach((part, i) => {
+    const add = group("Compare part · " + part.id);
+    for (const field of Object.keys(part).filter((k) => k !== "id"))
+      add(
+        ["portfolio", "parts", i, field],
+        part.id + " · " + titleCase(field),
+        "text",
+        !["geometry", "material", "hand", "revision"].includes(field),
+      );
+  });
+  const ledger = ["portfolio", "ledger"];
+  const control = group(
+    "Posting controls",
+    "Use a new baseline reference when changing frozen terms. Shared charges use each order’s weight.",
+  );
+  const unit = String(readPath(inputs, [...ledger, "currency"]) ?? "");
+  control([...ledger, "terms"], "Baseline terms", "text");
+  for (const key of ["disputed", "cancelled", "comparable"])
+    control([...ledger, key], titleCase(key) + " order", "boolean");
+  for (const key of ["identified", "committed"])
+    control([...ledger, key + "_cents"], titleCase(key) + " amount · " + unit, "amount", true);
+  rowsAt(inputs, [...ledger, "charges"]).forEach((row, i) =>
+    control([...ledger, "charges", i, "amount"], row.id + " · shared charge · " + unit, "amount"),
+  );
+  const postings = rowsAt(inputs, [...ledger, "lines"]);
+  const many =
+    postings.length > 4
+      ? group(
+          "Order postings",
+          "Select the order to reconcile. Changes to other orders remain in your draft.",
+          10,
+        )
+      : null;
+  postings.forEach((row, i) => {
+    const prefix = row.order + " · ";
+    const line =
+      many ??
+      group(
+        "Posting · " + row.order,
+        "Reconcile the posted amount after credit and shared charges. Opposite errors on another order cannot offset this one.",
+      );
+    const root = [...ledger, "lines", i];
+    for (const key of ["reference", "terms", "period", "currency"])
+      line([...root, key], prefix + key, "text");
+    for (const key of ["units", "returned"]) line([...root, key], prefix + key);
+    for (const key of ["invoice", "credit", "posted"])
+      line([...root, key + "_cents"], prefix + key + " · " + row.currency, "amount", key === "posted");
+    line([...ledger, "allocation", String(row.order)], prefix + "allocation weight");
   });
 }

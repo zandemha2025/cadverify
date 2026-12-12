@@ -51,3 +51,34 @@ test("repeated previews target the same next exception version", async () => {
   assert.deepEqual(nextException(2), first);
   assert.deepEqual(nextException(), { version: 1, apply_to: 1 });
 });
+
+test("a controller can edit per-order postings and independent costs in the form", async () => {
+  const { exercises } = await import("./plan-exercises.ts");
+  const data = {
+    portfolio: {
+      ledger: { currency: "USD", lines: [{ order: "A", posted_cents: null }] },
+      cash: {
+        selected: "mill",
+        candidates: [{ id: "mill", kind: "acquisition", annual_extras: { staffing: 0 } }],
+      },
+      parts: [{ id: "left", dimensions: "1 mm", hand: "L" }],
+    },
+  };
+  const rows: string[] = [];
+  exercises(data, () => (path) => rows.push(path.join(".")));
+  for (const field of [
+    "ledger.lines.0.posted_cents",
+    "cash.candidates.0.annual_extras.staffing",
+    "parts.0.hand",
+  ])
+    assert.ok(rows.includes("portfolio." + field), field);
+});
+
+test("false, unknown and zero retain their meaning in edited assumptions", async () => {
+  const { formValue } = await import("./plan-exercises.ts");
+  assert.equal(formValue("boolean", "false"), false);
+  assert.equal(formValue("boolean", "true"), true);
+  assert.equal(formValue("boolean", ""), null);
+  assert.equal(formValue("amount", "0.00"), 0);
+  assert.equal(formValue("text", "false"), "false");
+});

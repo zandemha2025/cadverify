@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { exercises, moneyFields, type Control, type Group, type Kind } from "./plan-exercises";
+import { exercises, formValue, moneyFields, type Control, type Group, type Kind } from "./plan-exercises";
 import { Trial, applyTrial } from "./plan-trial";
 import { Field, Save } from "./components";
 import { titleCase } from "./domain";
@@ -9,7 +9,6 @@ import {
   applyEdits,
   nextException,
   fromMinor,
-  minor,
   readPath,
   rowsAt,
   type Change,
@@ -31,9 +30,9 @@ const read = (data: FormData, k: string) => String(data.get(k) ?? "").trim();
 
 function controls({ inputs, sector }: Simulation) {
   const groups: Group[] = [];
-  function group(label: string, hint?: string) {
+  function group(label: string, hint?: string, pageSize?: number) {
     const fields: Control[] = [];
-    groups.push({ label, hint, fields });
+    groups.push({ label, hint, pageSize, fields });
     return (path: Path, label: string, kind: Kind = "count", allowUnknown = false, options?: string[]) => {
       if (readPath(inputs, path) !== undefined) fields.push({ path, label, kind, allowUnknown, options });
     };
@@ -198,7 +197,13 @@ function Edit({ control, inputs, name }: { control: Control; inputs: Inputs; nam
   };
   return (
     <Field label={label}>
-      {kind === "choice" ? (
+      {kind === "boolean" ? (
+        <select {...input}>
+          {allowUnknown && <option value="">Unknown</option>}
+          <option value="true">Yes</option>
+          <option value="false">No</option>
+        </select>
+      ) : kind === "choice" ? (
         <select {...input}>
           {allowUnknown && <option value="">Unknown</option>}
           {typeof value === "string" && !options?.includes(value) && <option value={value}>{value}</option>}
@@ -223,8 +228,10 @@ function Edit({ control, inputs, name }: { control: Control; inputs: Inputs; nam
   );
 }
 
-function IssueFields({ issue }: { issue?: Exception }) {
+function IssueFields({ issue, mark }: { issue?: Exception; mark: () => void }) {
   const [enabled, toggle] = useState(!!issue);
+  const [state, change] = useState(issue?.state ?? "open");
+  const closed = !!issue && issue.state !== "open";
   return (
     <details className="desk-fold">
       <summary>Exception owner and follow-up</summary>
@@ -240,12 +247,33 @@ function IssueFields({ issue }: { issue?: Exception }) {
       </label>
       {enabled && (
         <div className="desk-grid">
+          <Field label="Exception category">
+            <select name="category" defaultValue={issue?.category ?? "pending_evidence"}>
+              {[
+                "pending_evidence",
+                "supplier_withdrawal",
+                "duplicate_jobs",
+                "reapproval",
+                "delegated_absence",
+                "failed_sync",
+                "patch_rollback",
+                "change_freeze",
+                "disputed_outcome",
+              ].map((value) => (
+                <option key={value} value={value}>
+                  {titleCase(value)}
+                </option>
+              ))}
+            </select>
+          </Field>
           {(["id", "owner", "reason", "action", "escalation", "evidence"] as const).map((key) => (
             <Field label={key === "id" ? "Exception ID" : titleCase(key)} key={key}>
               <input
                 name={key}
-                defaultValue={issue?.[key] ?? ""}
-                required={key !== "evidence"}
+                key={key === "evidence" && closed ? state : key}
+                defaultValue={key === "evidence" && closed && state === "open" ? "" : (issue?.[key] ?? "")}
+                disabled={key === "evidence" && closed && state === "open"}
+                required={key !== "evidence" || state === "resolved"}
                 maxLength={160}
                 readOnly={!!issue && key === "id"}
               />
@@ -255,7 +283,7 @@ function IssueFields({ issue }: { issue?: Exception }) {
             <input type="number" name="due_day" min="0" required defaultValue={issue?.due_day} />
           </Field>
           <Field label="Exception status">
-            <select name="state" defaultValue={issue?.state}>
+            <select name="state" value={state} onChange={(event) => change(event.target.value)}>
               {["open", "resolved", "rejected", "withdrawn", "superseded"].map((s) => (
                 <option key={s} value={s}>
                   {titleCase(s)}
@@ -263,6 +291,24 @@ function IssueFields({ issue }: { issue?: Exception }) {
               ))}
             </select>
           </Field>
+          {closed && state !== "open" && (
+            <div>
+              <p>
+                Reopen before changing a closed decision. Saving a new version preserves the original
+                decision.
+              </p>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  change("open");
+                  mark();
+                }}
+              >
+                Reopen exception
+              </button>
+            </div>
+          )}
         </div>
       )}
     </details>
@@ -271,7 +317,7 @@ function IssueFields({ issue }: { issue?: Exception }) {
 
 function PagedFields({ group, index, inputs }: { group: Group; index: number; inputs: Inputs }) {
   const count = group.fields.length;
-  const per = 24;
+  const per = group.pageSize ?? 24;
   const [page, go] = useState(0);
   const [visited, keep] = useState([0]);
   const pages = Math.ceil(count / per);
@@ -333,14 +379,7 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion }: P
           const key = "plan_" + g + "_" + i;
           if (!data.has(key)) return;
           const value = read(data, key);
-          const normalized =
-            value === ""
-              ? null
-              : kind === "amount"
-                ? minor(value)
-                : kind === "text" || kind === "choice"
-                  ? value
-                  : Number(value);
+          const normalized = formValue(kind, value);
           if (normalized !== readPath(plan.inputs, path)) edits.push([path, normalized]);
         }),
       );
@@ -350,12 +389,16 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion }: P
         (draft.portfolio as Inputs).exception = {
           id: read(data, "id"),
           owner: read(data, "owner"),
+          category: read(data, "category"),
           state: read(data, "state"),
           reason: read(data, "reason"),
           action: read(data, "action"),
           due_day: Number(read(data, "due_day")),
           escalation: read(data, "escalation"),
-          evidence: read(data, "evidence") || null,
+          evidence:
+            issue && issue.state !== "open" && read(data, "state") === "open"
+              ? null
+              : read(data, "evidence") || null,
           ...nextException(savedVersion),
         };
       }
@@ -414,7 +457,7 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion }: P
             <PagedFields key={group.label} group={group} index={index} inputs={plan.inputs} />
           ))}
           <Trial inputs={plan.inputs} />
-          <IssueFields issue={issue} />
+          <IssueFields mark={mark} issue={issue} />
         </>
       )}
       {message && (

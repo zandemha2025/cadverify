@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { OrderReconciliation, InvestmentCases, Replenishment } from "./plan-portfolio";
 import { Finance } from "./plan-finance";
 import { Capacity } from "./plan-resources";
 import { Badge, Field } from "./components";
@@ -71,6 +72,7 @@ function Stock({ plan }: { plan: Simulation }) {
           </li>
         ))}
       </ol>
+      <Replenishment plan={plan} />
       <h3>Which facilities qualify in this exercise?</h3>
       <p>
         Commodity {displayValue(readPath(plan.inputs, ["spares", "commodity"]))} · Review day{" "}
@@ -521,16 +523,24 @@ function Risk({ report }: { report: PlanReport }) {
         values={{
           uncovered_units: data.uncovered,
           unknown_demand: data.unknown_demand,
+          eligible_suppliers: data.eligible_suppliers,
+          assigned_units: data.allocation,
+          excluded_capacity: data.supplier_holds,
           recovery_days: data.recovery_days,
         }}
       />
       <h3>Standard part candidates</h3>
       <Facts
         values={{
+          matching_parts: data.family_members,
+          outside_family: data.unmatched_members,
+          discovered_groups: data.discovered_families,
           differences: data.differences,
           missing_fields: data.missing_fields,
           affected_occurrences: data.affected_occurrences,
-          modeled_net: moneyOutput(data.net_cents),
+          modeled_net: data.finance?.cash_currency
+            ? moneyOutput(data.net_cents, data.finance.cash_currency)
+            : "—",
         }}
       />
       <p>Geometry is a search aid. Only the design owner can release a substitution.</p>
@@ -544,6 +554,7 @@ function Ledger({ plan }: { plan: Simulation }) {
   return (
     <>
       <Finance plan={plan} />
+      <OrderReconciliation plan={plan} />
       <h3>
         Finance reconciliation · {r.period ?? "Period unknown"} · {r.currency ?? "Currency unknown"}
       </h3>
@@ -576,17 +587,20 @@ function Ledger({ plan }: { plan: Simulation }) {
           capital: moneyOutput(r.initial_cents, r.finance?.cash_currency ?? "USD"),
           annual_net: moneyOutput(r.annual_net_cents, r.finance?.cash_currency ?? "USD"),
           payback_status: r.payback_status,
-          years_to_payback: r.payback_years,
+          years_to_payback: r.payback_years?.toFixed(2),
           net_present_value: moneyOutput(r.npv_cents, r.finance?.cash_currency ?? "USD"),
-          unassigned: r.missing_orders,
+          unassigned: r.unassigned_orders,
+          missing_estimates: r.missing_orders,
           conflicts: r.conflicting_candidates,
         }}
       />
-      {r.allocations?.map((a, i) => (
-        <p key={i}>
-          <b>{a.id}</b> · {a.orders.length ? a.orders.join(", ") : "No incremental orders"}
-        </p>
-      ))}
+      <InvestmentCases plan={plan} />
+      {!r.capital_options?.length &&
+        r.allocations?.map((a, i) => (
+          <p key={i}>
+            <b>{a.id}</b> · {a.orders.length ? a.orders.join(", ") : "No incremental orders"}
+          </p>
+        ))}
       <Risk report={plan.report} />
     </>
   );

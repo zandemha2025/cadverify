@@ -58,12 +58,19 @@ function Exercises({ usage }: { usage: Usage | null }) {
   );
 }
 
+function countLabel(n: number | undefined, noun: string) {
+  return String(n ?? 0) + " " + noun + (n === 1 ? "" : "s");
+}
 function Library({ usage }: { usage: Usage | null }) {
   const [exceptions, issues] = useState(false);
   const [offset, skip] = useState(0);
-  const results = useRead<{ scenarios?: Summary[]; exceptions?: Summary[]; blocked_on_page?: number }>(
-    "/planning/" + (exceptions ? "exceptions" : "scenarios") + "?offset=" + offset + "&limit=25",
-  );
+  const results = useRead<{
+    scenarios?: Summary[];
+    exceptions?: Summary[];
+    blocked_on_page?: number;
+    open_on_page?: number;
+    corrections_on_page?: number;
+  }>("/planning/" + (exceptions ? "exceptions" : "scenarios") + "?offset=" + offset + "&limit=25");
   const rows = results.data?.exceptions ?? results.data?.scenarios;
   return (
     <>
@@ -128,7 +135,13 @@ function Library({ usage }: { usage: Usage | null }) {
       )}
       {rows && rows.length > 0 && (
         <section className="desk-panel">
-          {exceptions && <p>{results.data?.blocked_on_page} held scenarios on this page</p>}
+          {exceptions && (
+            <p>
+              {countLabel(results.data?.blocked_on_page, "held scenario")} on this page ·{" "}
+              {countLabel(results.data?.open_on_page, "open exception")} · {results.data?.corrections_on_page}{" "}
+              reopened
+            </p>
+          )}
           <ul className="desk-list">
             {rows.map((row) => (
               <li key={row.id}>
@@ -155,9 +168,12 @@ function Library({ usage }: { usage: Usage | null }) {
                       {row.exception.escalation}
                     </p>
                     <small>
-                      {row.observed_revisions} revisions{" "}
+                      {titleCase(row.exception.category ?? "pending_evidence")} ·{" "}
+                      {countLabel(row.observed_revisions, "revision")} ·{" "}
+                      {countLabel(row.observed_corrections, "correction")}
+                      {row.overdue ? " · Overdue" : ""}
                       {row.resolution_seconds != null
-                        ? " · Resolved in " + Math.round(row.resolution_seconds) + " seconds"
+                        ? " · Closed in " + Math.round(row.resolution_seconds) + " seconds"
                         : ""}
                     </small>
                   </>

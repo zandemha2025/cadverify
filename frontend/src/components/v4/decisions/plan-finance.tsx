@@ -156,7 +156,7 @@ export function Finance({ plan }: { plan: Simulation }) {
           This scenario cannot record savings. The reconciliation below is a modeled difference for accepted
           units.
         </p>
-        {r.ledger_hold && <p className="desk-warning">{r.ledger_hold}</p>}
+        {r.ledger_hold && <p>Check the flagged items under order reconciliation.</p>}
         <Facts
           values={{
             baseline_record: ledger.baseline_ref,
