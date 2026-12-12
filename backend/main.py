@@ -61,6 +61,7 @@ from src.api.planning import router as planning_router
 from src.api.imports import router as imports_router
 from src.api.tenant_controls import router as tenant_controls_router
 from src.services.tenant_ingress import TenantIngress
+from src.services.tenant_processors import destination_allowed
 from src.api.part_preview import router as part_preview_router
 from src.api.part_fixes import router as part_fixes_router
 from src.api.part_revisions import router as part_revisions_router
@@ -329,7 +330,7 @@ structlog.configure(
     cache_logger_on_first_use=True,
 )
 
-if os.getenv("SENTRY_DSN"):
+if destination_allowed("crash") and os.getenv("SENTRY_DSN"):
     import sentry_sdk
 
     sentry_sdk.init(
@@ -444,7 +445,7 @@ app = FastAPI(
 # them when this did not activate. See src/obs/tracing.py.
 from src.obs.tracing import setup_tracing
 
-if setup_tracing(app):
+if destination_allowed("tracing") and setup_tracing(app):
     logger.info("OpenTelemetry tracing ENABLED")
 
 # Check controlled uploads before a multipart parser receives any source bytes.

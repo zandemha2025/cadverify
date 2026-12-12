@@ -95,7 +95,8 @@ export function choicesSummary(c: PrivacyChoices | null): string {
   return `Analytics ${w(c.analytics)} · Recordings ${w(c.recordings)} · Visitor ID ${w(c.visitors)}`;
 }
 
-/** Pages where nothing loads and nothing is asked: supplier share pages (/s/...). */
+/** Keep externally shared content and controlled decisions out of every capture mode. */
 export function trackingFreePath(path: string | null | undefined): boolean {
-  return !!path && (path === "/s" || path.startsWith("/s/"));
+  return !!path && (path === "/s" || path.startsWith("/s/") ||
+    path === "/app/decisions" || path.startsWith("/app/decisions/"));
 }

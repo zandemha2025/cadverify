@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def restricted() -> bool:
@@ -12,7 +13,7 @@ def restricted() -> bool:
 
 
 def destination_allowed(name: str) -> bool:
-    if restricted() or name not in {"sms", "crm", "crash", "tracing"}:
+    if restricted() or name not in {"sms", "crm", "crash", "tracing", "analytics"}:
         return False
     return os.getenv("ENTERPRISE_PROCESSORS", "on").strip().lower() in {"on", "1", "true", "yes"}
 
@@ -28,5 +29,7 @@ UNRESTRICTED_ACCOUNT = """
 
 
 async def account_allowed(session: AsyncSession, user_id: int) -> bool:
+    from sqlalchemy import text
+
     return bool(await session.scalar(text(
         "SELECT 1 FROM users WHERE id=:uid AND " + UNRESTRICTED_ACCOUNT), {"uid": user_id}))

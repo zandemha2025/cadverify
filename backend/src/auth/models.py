@@ -384,19 +384,21 @@ async def get_login_credentials(
         return (int(r[0]), r[1], r[2]) if r else None
 
 
-async def get_user_public(user_id: int) -> tuple[str, str, str, bool] | None:
+async def get_user_public(user_id: int) -> tuple[str, str, str, bool, bool] | None:
     """Return public account state; never return the password hash."""
+    from src.services.tenant_processors import UNRESTRICTED_ACCOUNT
+
     async with _session()() as s:
         r = (
             await s.execute(
                 text(
-                    "SELECT email, role, auth_provider, password_hash IS NOT NULL "
-                    "FROM users WHERE id = :u"
+                    "SELECT email, role, auth_provider, password_hash IS NOT NULL, "
+                    + UNRESTRICTED_ACCOUNT + " FROM users WHERE id = :u"
                 ),
                 {"u": user_id},
             )
         ).first()
-        return (r[0], r[1], r[2], bool(r[3])) if r else None
+        return (r[0], r[1], r[2], bool(r[3]), bool(r[4])) if r else None
 
 
 async def update_password_hash(user_id: int, password_hash: str) -> None:

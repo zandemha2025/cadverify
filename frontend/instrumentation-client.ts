@@ -1,7 +1,10 @@
 import * as Sentry from "@sentry/nextjs";
 import { scrubSentryEvent } from "@/lib/sentry-scrub";
+import { trackingFreePath } from "@/lib/privacy-choices";
+import { inEnabledDocument } from "@/lib/processors";
 
-Sentry.init({
+const permitted = () => inEnabledDocument() && !trackingFreePath(location.pathname);
+if (permitted() && process.env.NEXT_PUBLIC_SENTRY_DSN) Sentry.init({
   dsn: process.env.NEXT_PUBLIC_SENTRY_DSN || "",
   tracesSampleRate: 0.1,
   replaysSessionSampleRate: 0,
@@ -17,6 +20,8 @@ Sentry.init({
       ? undefined
       : { tags: { deployment_origin: window.location.origin } },
   sendDefaultPii: false,
-  beforeSend: scrubSentryEvent,
+  beforeSend: (event) => permitted() ? scrubSentryEvent(event) : null,
+  beforeSendTransaction: (event) => permitted() ? scrubSentryEvent(event) : null,
+  beforeBreadcrumb: (value) => permitted() ? value : null,
   enabled: !!process.env.NEXT_PUBLIC_SENTRY_DSN,
 });

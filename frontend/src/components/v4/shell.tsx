@@ -13,7 +13,8 @@ import { useAuth } from "@/components/ui/auth-provider";
 import { API_BASE } from "@/lib/api-base";
 import { browserPendingPartStore, normalizeEmail, peekPendingPart } from "@/lib/pending-part";
 import { ANALYTICS_PREFERENCES_EVENT } from "@/lib/analytics";
-import { CHOICES_EVENT, choicesSummary, readChoices, type PrivacyChoices } from "@/lib/privacy-choices";
+import { CHOICES_EVENT, choicesSummary, readChoices, trackingFreePath, type PrivacyChoices } from "@/lib/privacy-choices";
+import { inEnabledDocument } from "@/lib/processors";
 import { NAV, R, GO_KEYS, sectionOf } from "./routes";
 import { setPendingFile } from "./pending-file";
 import { Palette, PaletteProvider, searchWords, usePalette } from "./palette";
@@ -463,7 +464,9 @@ function AccountMenu({
               <Link href={R.data} onClick={() => setOpen(false)} style={{ fontSize: 12.5 }}>
                 Details
               </Link>
-              <small style={{ display: "block", color: "var(--ink3)", fontSize: 12 }}>{choicesSummary(consent)}</small>
+              <small style={{ display: "block", color: "var(--ink3)", fontSize: 12 }}>
+                {inEnabledDocument() && !trackingFreePath(location.pathname) ? choicesSummary(consent) : "All off on this page"}
+              </small>
             </span>
             <button
               type="button"

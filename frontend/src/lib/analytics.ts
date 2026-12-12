@@ -1,5 +1,6 @@
 import posthog from "posthog-js";
-import { LEGACY_KEY, effectiveChoices } from "./privacy-choices.ts";
+import { LEGACY_KEY, effectiveChoices, trackingFreePath } from "./privacy-choices.ts";
+import { inEnabledDocument } from "./processors.ts";
 
 /** The bundled v2 key; the three separate choices live in ./privacy-choices. */
 export const ANALYTICS_CONSENT = LEGACY_KEY;
@@ -7,7 +8,7 @@ export const ANALYTICS_CONSENT = LEGACY_KEY;
 export const ANALYTICS_PREFERENCES_EVENT = "scalecad:analytics-preferences";
 /** Product analytics (PostHog) is allowed: chosen, and no Do Not Track. */
 export function analyticsAllowed(): boolean {
-  return effectiveChoices().analytics;
+  return inEnabledDocument() && !trackingFreePath(location.pathname) && effectiveChoices().analytics;
 }
 
 export function track(event: string, properties: Record<string, string | number | boolean> = {}) {

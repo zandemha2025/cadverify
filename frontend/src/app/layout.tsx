@@ -7,6 +7,9 @@ import { STAGE_UI } from "@/lib/stage-flag";
 import { Analytics } from "@/components/analytics";
 import { SignedInProvider } from "@/components/site/signed-in";
 import { SESSION_COOKIE } from "@/lib/session";
+import { getUser } from "@/lib/dal";
+import { allowDestinations, allowForSession } from "@/lib/processors";
+import { trackingFreePath } from "@/lib/privacy-choices";
 import "./globals.css";
 
 const geistSans = localFont({ src: "./fonts/geist.ttf", variable: "--font-geist-sans", weight: "100 900", display: "swap" });
@@ -51,11 +54,17 @@ export default async function RootLayout({
   // Nonces require dynamic rendering; this is an explicit security tradeoff
   // for a product that handles customer CAD and authentication material.
   await connection();
-  const nonce = (await headers()).get("x-nonce") || undefined;
+  const request = await headers();
+  const nonce = request.get("x-nonce") || undefined;
   const signedIn = Boolean((await cookies()).get(SESSION_COOKIE)?.value);
+  const path = request.get("x-proofshape-request-path")?.split("?")[0];
+  const deployment = allowDestinations(process.env) && !trackingFreePath(path);
+  const verified = deployment && signedIn ? await getUser().catch(() => null) : null;
+  const processors = allowForSession(deployment, signedIn, verified?.nonessential_processors);
   return (
     <html
       lang="en"
+      data-processors={processors ? "on" : "off"}
       // Stage-UI gate: when NEXT_PUBLIC_STAGE_UI is on, `[data-stage]` swaps the
       // semantic tokens onto the D5 stage register (see globals.css). Off = the
       // attribute is omitted entirely → today's graphite UI, byte-identical.
@@ -81,7 +90,7 @@ export default async function RootLayout({
       </head>
       <body className="min-h-full flex flex-col">
         <SignedInProvider signedIn={signedIn}>{children}</SignedInProvider>
-        <Analytics token={process.env.POSTHOG_PROJECT_TOKEN || ""} nonce={nonce} />
+        <Analytics token={processors ? process.env.POSTHOG_PROJECT_TOKEN || "" : ""} nonce={nonce} blocked={!processors} />
         {/* Toasts live bottom-right so they never occlude the top-right control
             cluster (⌘K / Jump / notifications bell) or their dropdowns — a
             recurring finding (W4 + W7). One place, fixed everywhere. */}
