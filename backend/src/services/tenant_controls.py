@@ -82,13 +82,13 @@ async def policy_for(session: AsyncSession, org_id: str, *, lock: bool = False) 
     return await session.scalar(query.with_for_update(read=True) if lock else query)
 
 
-async def external_blocked(session: AsyncSession, org_id: str) -> bool:
+async def external_blocked(session: AsyncSession, org_id: str, *, lock: bool = True) -> bool:
     """Check the issuer even when the requester has no session or belongs to a different tenant."""
     from src.services.tenant_processors import restricted
 
     if restricted():
         return True
-    policy = await policy_for(session, org_id, lock=True)
+    policy = await policy_for(session, org_id, lock=lock)
     return bool(policy and (policy.profile["mode"] == "restricted" or policy.profile["incident_hold"]))
 
 
@@ -192,10 +192,13 @@ async def check_departure(session: AsyncSession, org: str, user_id: int, *, lock
         raise HTTPException(409, "Assign a different recovery administrator before removing this account")
 
 
-async def ensure_disposal_allowed(session: AsyncSession, org: str, resources: list[str] | None = None) -> None:
-    # Use the same transaction lock as hold issuance. A late hold wins if accepted before a step starts.
-    await lock_key(session, "controls", org)
-    if await external_blocked(session, org):
+async def ensure_disposal_allowed(
+    session: AsyncSession, org: str, resources: list[str] | None = None, *, lock: bool = True,
+) -> None:
+    """Only previews and preflight before billing may opt out of the hold issuance lock."""
+    if lock:
+        await lock_key(session, "controls", org)
+    if await external_blocked(session, org, lock=lock):
         raise HTTPException(409, "Legacy disposal is paused by the current tenant policy")
     if await held(session, org, resources):
         raise HTTPException(409, "Disposal is paused by an active hold")
