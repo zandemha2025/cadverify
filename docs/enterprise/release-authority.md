@@ -10,6 +10,19 @@ Every controlled use requires a named recipient and facility. To restrict existi
 
 For a use that requires lot inspection, enter the lot, specification and whole-order quantity. Recheck after the quality reviewer accepts the evidence. The decision pins the evidence digest. An exception for a smaller quantity cannot clear the order. A changed certificate requires a new calculation and signatures, even after acceptance. Clearing the lot while evidence remains linked creates an unresolved hold. Unrelated lots cannot clear a hold.
 
+## Review from two tabs
+
+A reviewer can leave a reason unfinished, return to a tab or reconnect. The app reloads the decision, assignments and review history. An unchanged form keeps the text, focus and confirmation. A replacement signature or a new delegation requires a fresh review. The server returns a conflict if the submitted form refers to an earlier signature or assignment. The audit record keeps the prior action.
+
+To reproduce with separate synthetic accounts, use an empty output directory and the project Python environment.
+
+```sh
+python scripts/enterprise/workspace_lab.py "$OUT" --only reviewer release-policy supplier
+python scripts/enterprise/workspace_lab.py "$OUT" --verify --only reviewer release-policy supplier
+```
+
+The [browser case](../../scripts/enterprise/reviewer-browser.mjs) submits an outdated withdrawal, changes a delegation and interrupts a successful save. Repeating the same command must recover one receipt. The [database case](../../backend/tests/test_usages_pg.py) also submits simultaneous changes to the same review. Exactly one succeeds. Legacy clients have narrower checks described in the [formal source map](../../.cursor/skills/verify-rfq-release/SKILL.md#releaseauthority).
+
 ## Where the server checks access
 
 | Path | Decision and local evidence |
