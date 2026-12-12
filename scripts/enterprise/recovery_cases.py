@@ -16,7 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
 
@@ -135,11 +135,17 @@ async def setup(tenant, users, clients, data, monkeypatch):
 
 
 async def incident(lab, buyers, report, email):
-    _, users, clients, mesh, _ = lab
+    from src.auth.keys_api import CreateIn, create_key
+    from src.services import cost_decision_service, org_service
+
+    tenant, users, clients, mesh, _ = lab
     owner, buyer, supplier = clients["owner"], buyers["owner"], buyers["other"]
     # Vault enrollment required restriction. Only standard synthetic data is released.
     standard = {**evidence(users), "mode": "standard"}
     await put(owner, 2, standard)
+    await create_key(CreateIn(name="disposable", expires_in_days=30), Response(), user_id=users["owner"])
+    async with get_session_factory()() as db, db.begin():
+        await cost_decision_service.create_share(tenant["source"], users["owner"], db)
     original = await revision(clients, users, mesh, "B")
     path = API + "/" + original["usage_id"]
     viewer = await grant(owner, path, users["viewer"], "read")
@@ -154,6 +160,12 @@ async def incident(lab, buyers, report, email):
     checksum = await download(supplier, first, mesh, "B")
     timeline["manifest_B_received"] = now()
     backup("earlier")
+    async with get_session_factory()() as db, db.begin():
+        org = tenant["org"]
+        await org_service.remove_member(db, org, users["staff"], users["owner"])
+        await db.execute(text("UPDATE api_keys SET revoked_at=now() WHERE org_id=:org"), {"org": org})
+        await db.execute(text("UPDATE cost_decisions SET share_revoked_at=now() WHERE org_id=:org "
+                              "AND share_short_id IS NOT NULL"), {"org": org})
     message = dict(action="question", message="Wrong drawing. Expected C, received B.", idempotency_key="wrong")
     success(await supplier.post(f"/inbox/{first['id']}/actions", json=message))
     timeline["reported"] = now()
@@ -204,7 +216,7 @@ async def incident(lab, buyers, report, email):
 
 
 async def restore_earlier(lab, supplier, old, journal, monkeypatch):
-    tenant, _, clients, _, _ = lab
+    tenant, users, clients, _, _ = lab
     await restore("earlier", monkeypatch)
     org = tenant["org"]
     async with get_session_factory()() as db:
@@ -216,13 +228,20 @@ async def restore_earlier(lab, supplier, old, journal, monkeypatch):
         with pytest.raises(ValueError, match="Invalid"):
             await replay_offline(db, "unrelated", journal)
         changes = await replay_offline(db, org, journal)
-        assert changes == {"holds": 2, "grants": 1, "invitations": 1, "disposed": 1, "withdrawn_decisions": 1}
+        assert changes == {"holds": 2, "grants": 1, "invitations": 1, "disposed": 1, "withdrawn_decisions": 1,
+                           "memberships": 1, "keys": 1, "public_links": 1}
         await db.commit()
     owner = clients["owner"]
     assert success(await owner.get(ROOT))["profile"]["incident_hold"]
     assert (await owner.get(API + "/" + old["usage_id"])).status_code == 409
     async with get_session_factory()() as db:
         assert not any((await replay_offline(db, org, journal)).values())
+        assert not await db.scalar(text("SELECT 1 FROM memberships WHERE org_id=:org AND user_id=:uid"),
+                                   {"org": org, "uid": users["staff"]})
+        assert not await db.scalar(text("SELECT 1 FROM api_keys WHERE org_id=:org AND revoked_at IS NULL"), {"org": org})
+        assert not await db.scalar(text("SELECT 1 FROM cost_decisions WHERE org_id=:org "
+                                        "AND share_short_id IS NOT NULL AND share_revoked_at IS NULL"), {"org": org})
+        assert await db.scalar(text("SELECT 1 FROM memberships WHERE user_id=:uid"), {"uid": users["other"]})
     await deny(supplier, old)
     assert (await clients["viewer"].get(API + "/" + old["usage_id"])).status_code == 409
     assert (await owner.get(OBJECTS + "/disposed")).status_code == 409

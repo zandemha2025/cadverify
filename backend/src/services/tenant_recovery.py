@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import hmac
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.db.models import Analysis, ApiKey, CostDecision, Membership, RfqPackage, User
 from src.db.supplier_evidence import SupplierInvitation
 from src.db.tenant_controls import ControlledObject, DataHold, TenantPolicy
 from src.db.usages import DecisionUsage, UsageGrant, UsageReview
@@ -17,6 +18,52 @@ from src.services.usage_service import digest
 
 def _sign(policy: TenantPolicy, records: dict) -> str:
     return hmac.digest(policy.audit_salt, ("recovery:" + digest(records)).encode(), "sha256").hex()
+
+
+_PUBLIC = (Analysis, CostDecision, RfqPackage)
+
+
+async def _authority(session: AsyncSession, org: str) -> dict[str, dict]:
+    """Retain fingerprints of valid identities, never secrets, public URLs or user names."""
+    members = await session.execute(select(
+        Membership.id, Membership.user_id, Membership.org_role, User.role, User.session_version, User.is_active
+    ).join(User, User.id == Membership.user_id).where(Membership.org_id == org))
+    keys = await session.execute(select(
+        ApiKey.id, ApiKey.user_id, ApiKey.hmac_index, ApiKey.scope, ApiKey.expires_at
+    ).where(ApiKey.org_id == org, ApiKey.revoked_at.is_(None)))
+    result = {
+        "memberships": {digest({"member": list(r)}): (r.id, r.user_id) for r in members},
+        "keys": {digest({"credential": [*r[:4], str(r.expires_at)]}): r.id for r in keys},
+        "public_links": {},
+    }
+    for model in _PUBLIC:
+        # Include even links suppressed by current usage grants. A restored
+        # database may predate the grant that hides a shared part.
+        table = model.__table__
+        rows = await session.execute(select(table.c.id, table.c.share_short_id).where(
+            table.c.org_id == org, table.c.share_short_id.is_not(None),
+            table.c.share_revoked_at.is_(None), table.c.is_public.is_(True)))
+        for row in rows:
+            result["public_links"][digest({"record": [table.name, row.id, row.share_short_id]})] = (table, row.id)
+    return result
+
+
+async def _remove_stale_authority(session: AsyncSession, org: str, allowed: dict) -> dict:
+    stale = await _authority(session, org)
+    for kind, rows in stale.items():
+        for fingerprint in allowed[kind]:
+            rows.pop(fingerprint, None)
+    for member, user in stale["memberships"].values():
+        await session.execute(delete(Membership).where(Membership.id == member, Membership.org_id == org))
+        await session.execute(update(User).where(User.id == user, User.current_org_id == org).values(current_org_id=None))
+    instant = datetime.now(timezone.utc)
+    if stale["keys"]:
+        await session.execute(update(ApiKey).where(
+            ApiKey.org_id == org, ApiKey.id.in_(list(stale["keys"].values()))).values(revoked_at=instant))
+    for table, uid in stale["public_links"].values():
+        await session.execute(table.update().where(table.c.org_id == org, table.c.id == uid).values(
+            is_public=False, share_revoked_at=instant))
+    return {kind: len(rows) for kind, rows in stale.items()}
 
 
 async def checkpoint(session: AsyncSession, org_id: str) -> dict:
@@ -38,6 +85,7 @@ async def checkpoint(session: AsyncSession, org_id: str) -> dict:
     for key, model in (("invitations", SupplierInvitation), ("grants", UsageGrant)):
         rows = await session.scalars(select(model).where(model.org_id == org_id, model.revoked_at.is_not(None)))
         records[key] = [{"id": row.id, "at": row.revoked_at.isoformat()} for row in rows if row.revoked_at]
+    records["authority"] = {k: sorted(v) for k, v in (await _authority(session, org_id)).items()}
     return {"records": records, "signature": _sign(policy, records)}
 
 
@@ -51,6 +99,7 @@ async def replay_offline(session: AsyncSession, org_id: str, journal: dict) -> d
             or data["version"] < policy.version):
         raise ValueError("Invalid or stale recovery checkpoint")
     changed = {"holds": 0, "disposed": 0, "invitations": 0, "grants": 0, "withdrawn_decisions": 0}
+    changed.update(await _remove_stale_authority(session, org_id, data["authority"]))
     for entry in data["holds"]:
         row = await session.get(DataHold, (org_id, entry["id"]))
         if not row:
