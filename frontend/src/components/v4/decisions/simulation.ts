@@ -11,11 +11,38 @@ export type Metric = {
   denominator: string | null;
   reason: string | null;
 };
-type Scheduled = { id: string; start: number; end: number; resources: string[]; setup_min?: number };
+type Scheduled = {
+  available?: number;
+  batches?: { start: number; end: number; units: number }[];
+  id: string;
+  start: number;
+  end: number;
+  resources: string[];
+  setup_min?: number;
+};
 type Unscheduled = { id: string; reason: string; alternative_minute?: number | null };
-export type CalendarResult = { assignments: Scheduled[]; unbooked: Unscheduled[]; zone?: string };
+type Comparison = {
+  job_id: string;
+  selected: string | null;
+  changed: { id: string; was: number | null; now: number | null }[];
+  routes: {
+    id: string | null;
+    count: number;
+    available: number | null;
+    reason: string | null;
+    displaced: string[];
+    conflicts: number;
+  }[];
+};
+export type CalendarResult = {
+  comparison?: Comparison;
+  conflict_keys?: string[];
+  assignments: Scheduled[];
+  unbooked: Unscheduled[];
+  zone?: string;
+};
 type Exposure = {
-  denominator: number;
+  denominator: number | null;
   unknown_rows: number;
   shares: Record<string, number>;
   top: number | null;
@@ -33,7 +60,19 @@ export type Exception = {
   escalation: string;
   evidence?: string | null;
 };
+type MoneyLine = { id: string; amount_cents: number | null; reason: string | null };
 type PortfolioResult = CalendarResult & {
+  finance?: {
+    currency: string | null;
+    cash_currency: string | null;
+    addressable_cents: number | null;
+    opportunity_cents: number | null;
+    order_count: number;
+    suppliers: (MoneyLine & { site: string; reference: string | null; currency: string | null })[];
+    orders: (MoneyLine & { candidate: string | null; job: string | null })[];
+  };
+  ledger_hold?: string;
+  allocated_cents?: Record<string, number>;
   exposure: Record<string, Record<string, Exposure>>;
   uncovered?: unknown;
   allocations?: { id: string; orders: string[] }[];
@@ -64,6 +103,15 @@ type PortfolioResult = CalendarResult & {
   stale_exception?: boolean;
 };
 export type SectorResult = {
+  finance?: {
+    currency: string;
+    peak_gap: number;
+    inventory_exposure_cents: number | null;
+    documented_local_cents: number | null;
+    excluded_origin_cents: number | null;
+    total_cents: number | null;
+    origins: { origin?: string; amount: number; reference?: string; reason: string | null }[];
+  };
   plan?: string;
   scope_eligible?: boolean;
   process_review?: boolean;
@@ -100,6 +148,20 @@ export type PlanReport = {
 };
 export type Inputs = Record<string, unknown>;
 export type Simulation = {
+  evidence?: {
+    sources: { source: string; current: boolean; held: boolean; snapshot_hash: string }[];
+    receipts: {
+      id: string;
+      source: string;
+      valid_until: string;
+      quantity: number;
+      unit: string;
+      site: string;
+      process: string;
+      revision: string;
+      scope_sha256: string;
+    }[];
+  };
   sector: Sector;
   inputs: Inputs;
   report: PlanReport;
@@ -191,7 +253,12 @@ export function metricText(metric: Metric) {
 export function shiftCalendar(value: number) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return (
-    "Day " + (Math.floor(value / 1440) + 1) + " · " + pad(Math.floor((value % 1440) / 60)) + ":" + pad(value % 60)
+    "Day " +
+    (Math.floor(value / 1440) + 1) +
+    " · " +
+    pad(Math.floor((value % 1440) / 60)) +
+    ":" +
+    pad(value % 60)
   );
 }
 export function describeImpact(before: CalendarResult, after: CalendarResult) {
@@ -200,12 +267,18 @@ export function describeImpact(before: CalendarResult, after: CalendarResult) {
     const next = after.assignments.find((t) => t.id === row.id);
     if (next && row.end !== next.end)
       changes.push(
-        row.id + " finishes " + Math.abs(next.end - row.end) + " min " + (next.end > row.end ? "later." : "earlier."),
+        row.id +
+          " finishes " +
+          Math.abs(next.end - row.end) +
+          " min " +
+          (next.end > row.end ? "later." : "earlier."),
       );
     if (!next) {
       const issue = after.unbooked.find((t) => t.id === row.id);
       changes.push(
-        issue ? row.id + " no longer fits. " + titleCase(issue.reason) + "." : row.id + " is outside the new plan.",
+        issue
+          ? row.id + " no longer fits. " + titleCase(issue.reason) + "."
+          : row.id + " is outside the new plan.",
       );
     }
   }
@@ -213,4 +286,31 @@ export function describeImpact(before: CalendarResult, after: CalendarResult) {
     if (after.assignments.some((t) => t.id === row.id)) changes.push(row.id + " now fits.");
   }
   return changes;
+}
+
+export function calendarWeeks(result: CalendarResult, portfolio?: Inputs) {
+  const spans: number[][] = [];
+  const add = (start: unknown, end: unknown) => {
+    if (typeof start === "number" && typeof end === "number" && end > start)
+      spans.push([Math.floor(start / 10080), Math.floor((end - 1) / 10080)]);
+  };
+  for (const row of result.assignments) {
+    if (row.batches?.length) for (const batch of row.batches) add(batch.start, batch.end);
+    else add(row.start, row.end);
+  }
+  for (const rows of Object.values((portfolio?.calendars ?? {}) as Record<string, number[][]>))
+    for (const [a, b] of rows) add(a, b);
+  for (const row of rowsAt(portfolio, ["commitments"])) add(row.start, row.end);
+  const outage = readPath(portfolio, ["trial", "outage"]) as Inputs | undefined;
+  if (outage) add(outage.start, outage.end);
+  const weeks: number[] = [];
+  let next = 0;
+  for (const [lo, hi] of spans.sort((a, b) => a[0] - b[0])) {
+    for (next = Math.max(next, lo); next <= hi; next++) weeks.push(next);
+  }
+  return weeks;
+}
+
+export function nextException(savedVersion = 0) {
+  return { version: savedVersion + 1, apply_to: savedVersion + 1 };
 }

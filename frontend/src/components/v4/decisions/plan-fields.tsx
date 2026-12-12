@@ -1,10 +1,13 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { exercises, moneyFields, type Control, type Group, type Kind } from "./plan-exercises";
+import { Trial, applyTrial } from "./plan-trial";
 import { Field, Save } from "./components";
 import { titleCase } from "./domain";
 import {
   applyEdits,
+  nextException,
   fromMinor,
   minor,
   readPath,
@@ -18,14 +21,12 @@ import {
 
 type Props = {
   plan: Simulation;
+  savedVersion?: number;
   preview: (values: Inputs) => void;
   mark: () => void;
   dirty: boolean;
   busy: boolean;
 };
-type Kind = "count" | "integer" | "amount" | "text" | "choice";
-type Control = { path: Path; label: string; kind: Kind; allowUnknown: boolean; options?: string[] };
-type Group = { label: string; hint?: string; fields: Control[] };
 const read = (data: FormData, k: string) => String(data.get(k) ?? "").trim();
 
 function controls({ inputs, sector }: Simulation) {
@@ -113,6 +114,7 @@ function controls({ inputs, sector }: Simulation) {
       evidence(["tooling", "evidence", i, "expires"], prefix + " expiry day", "count", true);
     });
   }
+  exercises(inputs, group);
   const jobs = group(
     "Shared schedule",
     "Minutes count from the start of day 1. Calendar windows, reservations and jobs all use this origin.",
@@ -134,6 +136,7 @@ function controls({ inputs, sector }: Simulation) {
   rowsAt(inputs, ["portfolio", "jobs"]).forEach((r, i) => {
     jobs(["portfolio", "jobs", i, "minutes"], r.id + " duration");
     jobs(["portfolio", "jobs", i, "ready"], r.id + " earliest start");
+    jobs(["portfolio", "jobs", i, "material_ready"], r.id + " material ready minute", "count", true);
     jobs(["portfolio", "jobs", i, "due"], r.id + " due minute");
     jobs(["portfolio", "jobs", i, "priority"], r.id + " priority (lower first)");
   });
@@ -158,6 +161,7 @@ function controls({ inputs, sector }: Simulation) {
     money(["portfolio", "suppliers", i, "parent"], r.id + " legal parent", "text", true);
     money(["portfolio", "suppliers", i, "capacity"], r.id + " available units");
   });
+  moneyFields(inputs, money);
   return groups.filter((g) => g.fields.length);
 }
 
@@ -242,7 +246,48 @@ function IssueFields({ issue }: { issue?: Exception }) {
   );
 }
 
-export function PlanFields({ plan, preview, mark, dirty, busy }: Props) {
+function PagedFields({ group, index, inputs }: { group: Group; index: number; inputs: Inputs }) {
+  const count = group.fields.length;
+  const per = 24;
+  const [page, go] = useState(0);
+  const [visited, keep] = useState([0]);
+  const pages = Math.ceil(count / per);
+  return (
+    <details className="desk-fold" open={index === 0}>
+      <summary>{group.label}</summary>
+      {group.hint && <p>{group.hint}</p>}
+      {pages > 1 && (
+        <Field label={group.label + " · fields"}>
+          <select
+            value={page}
+            onChange={(event) => {
+              const next = Number(event.target.value);
+              if (!visited.includes(next)) keep([...visited, next]);
+              go(next);
+            }}
+          >
+            {Array.from({ length: pages }, (_, number) => (
+              <option key={number} value={number}>
+                {number * per + 1}–{Math.min(count, number * per + per)} · {group.fields[number * per].label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {visited.map((n) => (
+        <div key={n} hidden={n !== page} onInvalidCapture={() => go(n)}>
+          <div className="desk-grid">
+            {group.fields.slice(per * n, per * (n + 1)).map((ctrl, i) => (
+              <Edit key={i} name={"plan_" + index + "_" + (n * per + i)} inputs={inputs} control={ctrl} />
+            ))}
+          </div>
+        </div>
+      ))}
+    </details>
+  );
+}
+
+export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion }: Props) {
   const groups = controls(plan);
   const [message, report] = useState("");
   const [raw, toggle] = useState(false);
@@ -262,7 +307,9 @@ export function PlanFields({ plan, preview, mark, dirty, busy }: Props) {
       const edits: Change[] = [];
       groups.forEach((group, g) =>
         group.fields.forEach(({ path, kind }, i) => {
-          const value = read(data, "plan_" + g + "_" + i);
+          const key = "plan_" + g + "_" + i;
+          if (!data.has(key)) return;
+          const value = read(data, key);
           const normalized =
             value === ""
               ? null
@@ -275,8 +322,8 @@ export function PlanFields({ plan, preview, mark, dirty, busy }: Props) {
         }),
       );
       const draft = applyEdits(plan.inputs, edits);
+      applyTrial(draft, data);
       if (data.has("exception") || issue) {
-        const version = (issue?.version ?? 0) + 1;
         (draft.portfolio as Inputs).exception = {
           id: read(data, "id"),
           owner: read(data, "owner"),
@@ -286,8 +333,7 @@ export function PlanFields({ plan, preview, mark, dirty, busy }: Props) {
           due_day: Number(read(data, "due_day")),
           escalation: read(data, "escalation"),
           evidence: read(data, "evidence") || null,
-          version,
-          apply_to: version,
+          ...nextException(savedVersion),
         };
       }
       preview(draft);
@@ -302,7 +348,14 @@ export function PlanFields({ plan, preview, mark, dirty, busy }: Props) {
     }
   }
   return (
-    <form className="desk-form" onSubmit={readDraft} onChange={mark}>
+    <form
+      className="desk-form"
+      onSubmit={readDraft}
+      onChange={(event) => {
+        const field = event.target;
+        if (!(field instanceof HTMLSelectElement) || field.name) mark();
+      }}
+    >
       <div className="desk-spread">
         <h2>Assumptions</h2>
         <button
@@ -334,17 +387,10 @@ export function PlanFields({ plan, preview, mark, dirty, busy }: Props) {
         </Field>
       ) : (
         <>
-          {groups.map(({ fields, hint, label }, g) => (
-            <details className="desk-fold" open={g === 0} key={label}>
-              <summary>{label}</summary>
-              {hint && <p>{hint}</p>}
-              <div className="desk-grid">
-                {fields.map((ctrl, i) => (
-                  <Edit key={i} name={"plan_" + g + "_" + i} inputs={plan.inputs} control={ctrl} />
-                ))}
-              </div>
-            </details>
+          {groups.map((group, index) => (
+            <PagedFields key={group.label} group={group} index={index} inputs={plan.inputs} />
           ))}
+          <Trial inputs={plan.inputs} />
           <IssueFields issue={issue} />
         </>
       )}

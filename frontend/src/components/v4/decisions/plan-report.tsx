@@ -1,11 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { Finance } from "./plan-finance";
+import { Capacity } from "./plan-resources";
 import { Badge, Field } from "./components";
 import { displayValue, Facts, SourceData } from "./facts";
 import { titleCase } from "./domain";
 import {
   describeImpact,
+  calendarWeeks,
+  type Inputs,
   metricText,
   moneyOutput,
   readPath,
@@ -58,7 +62,11 @@ function Stock({ plan }: { plan: Simulation }) {
             </span>
             <b>{x.balance} left</b>
             <span>
-              {x.gap > 0 ? x.gap + " short" : i === 0 ? "Opening" : (x.change > 0 ? "+" : "") + x.change + " change"}
+              {x.gap > 0
+                ? x.gap + " short"
+                : i === 0
+                  ? "Opening"
+                  : (x.change > 0 ? "+" : "") + x.change + " change"}
             </span>
           </li>
         ))}
@@ -83,6 +91,28 @@ function Stock({ plan }: { plan: Simulation }) {
           </li>
         ))}
       </ul>
+      {rowsAt(r, ["alternatives"]).length > 0 && (
+        <>
+          <h3>Comparable supply routes</h3>
+          <p>Each amount covers one lot. Excluded routes have no total.</p>
+          <ul className="desk-list">
+            {rowsAt(r, ["alternatives"]).map((row, i) => (
+              <li key={i}>
+                <b>{titleCase(String(row.route))}</b> · {displayValue(row.plant ?? "Stock")} ·{" "}
+                {moneyOutput(row.total_cents, String(readPath(plan.inputs, ["spares", "cost", "currency"])))}
+                <p>{row.reason ? "Excluded · " + row.reason : "Comparable in this exercise"}</p>
+              </li>
+            ))}
+          </ul>
+          <Facts
+            values={{
+              source_reconciled: readPath(r, ["reconciled"]),
+              lot_reviewed: readPath(r, ["lot_reviewed"]),
+              supplier_lead_days: readPath(r, ["supplier_lead_days"]),
+            }}
+          />
+        </>
+      )}
       {r.capacity && (
         <>
           <h3>Spare part operations</h3>
@@ -105,8 +135,8 @@ function Stock({ plan }: { plan: Simulation }) {
           }}
         />
         <p>
-          A reseller address alone cannot establish local origin. This exercise produces no official local content
-          score.
+          A reseller address alone cannot establish local origin. This exercise produces no official local
+          content score.
         </p>
       </details>
     </>
@@ -129,9 +159,55 @@ function Tools({ plan }: { plan: Simulation }) {
         }}
       />
       <p>
-        Each size rounds up separately. A shared shape can still have different duties, sides, markets and release
-        conditions.
+        Each size rounds up separately. A shared shape can still have different duties, sides, markets and
+        release conditions.
       </p>
+      {!!readPath(result, ["ramp"]) && (
+        <details className="desk-fold">
+          <summary>Weekly ramp and demand</summary>
+          <Facts
+            values={{
+              demand_by_size: readPath(result, ["demand_by_size"]),
+              demand_conflicts: readPath(result, ["demand_conflicts"]),
+            }}
+          />
+          <Facts values={readPath(result, ["ramp"]) as object} />
+        </details>
+      )}
+      {!!readPath(plan.inputs, ["tooling", "bid"]) && (
+        <details className="desk-fold">
+          <summary>Bid, invoices and rejected pieces</summary>
+          <Facts
+            values={{
+              bid_comparable: readPath(result, ["bid_comparable"]),
+              converted_bid: moneyOutput(readPath(result, ["converted_bid_cents"])),
+              invoice_total: moneyOutput(readPath(result, ["invoice_cents"])),
+              ...Object.fromEntries(
+                [
+                  "matched_count",
+                  "excluded_count",
+                  "invoice_conflicts",
+                  "rejected_pieces",
+                  "accepted_actual",
+                  "downtime_minutes",
+                  "rework_minutes",
+                  "late_shipments",
+                ].map((k) => [k, readPath(result, [k])]),
+              ),
+            }}
+          />
+          <p>
+            Only one copy of each matched invoice counts. Reversed, disputed or mismatched lines cannot
+            confirm a saving.
+          </p>
+        </details>
+      )}
+      {result.process_review && (
+        <div className="desk-warning">
+          <b>Process review required</b>
+          <p>{displayValue(readPath(result, ["process_gaps"]))}</p>
+        </div>
+      )}
       <h3>Alternatives for this order</h3>
       <div className="desk-grid">
         {result.options?.map((row) => (
@@ -165,6 +241,14 @@ function Tools({ plan }: { plan: Simulation }) {
       </div>
       <h3>Facility and chemistry review</h3>
       <Facts values={readPath(plan.inputs, ["tooling", "facility"]) as object} />
+      <Facts
+        values={Object.fromEntries(
+          ["evidence_status", "missing_evidence", "transfer_status", "transfer_differences"].map((k) => [
+            k,
+            readPath(result, [k]),
+          ]),
+        )}
+      />
       <ol className="desk-list">
         {rowsAt(plan.inputs, ["tooling", "evidence"]).map((e, i) => (
           <li key={i}>
@@ -200,14 +284,29 @@ function Tools({ plan }: { plan: Simulation }) {
   );
 }
 
-function Schedule({ result, prior }: { result: CalendarResult; prior?: CalendarResult }) {
+function Schedule({
+  result,
+  prior,
+  portfolio,
+}: {
+  result: CalendarResult;
+  prior?: CalendarResult;
+  portfolio?: Inputs;
+}) {
   const [week, select] = useState(0);
-  const weeks = [
-    ...new Set(result.assignments.flatMap((a) => [Math.floor(a.start / 10080), Math.floor((a.end - 1) / 10080)])),
-  ].sort((a, b) => a - b);
+  const weeks = calendarWeeks(result, portfolio);
   const current = weeks.includes(week) ? week : (weeks[0] ?? 0);
   const start = current * 10080;
-  const rows = result.assignments.filter((a) => a.start < start + 10080 && a.end > start);
+  const rows = result.assignments
+    .flatMap((job) =>
+      (job.batches?.length ? job.batches : [job]).map((batch) => ({
+        ...job,
+        start: batch.start,
+        end: batch.end,
+      })),
+    )
+    .filter((a) => a.start < start + 10080 && a.end > start);
+  const jobs = new Map(rowsAt(portfolio, ["jobs"]).map((job) => [job.id, job]));
   const limit = Math.max(480, ...rows.map((a) => Math.min(a.end - start, 10080)));
   const changes = prior ? describeImpact(prior, result) : [];
   return (
@@ -228,6 +327,7 @@ function Schedule({ result, prior }: { result: CalendarResult; prior?: CalendarR
           </Field>
         )}
       </div>
+      {portfolio && <Capacity portfolio={portfolio} start={start} result={result} />}
       {changes.length > 0 && (
         <ul className="desk-warning">
           {changes.map((s, i) => (
@@ -241,16 +341,19 @@ function Schedule({ result, prior }: { result: CalendarResult; prior?: CalendarR
           {result.unbooked.map((u, i) => (
             <p key={i}>
               {u.id} · {u.reason}
-              {u.alternative_minute != null && " · Earliest alternative " + shiftCalendar(u.alternative_minute)}
+              {u.alternative_minute != null &&
+                " · Earliest alternative " + shiftCalendar(u.alternative_minute)}
             </p>
           ))}
         </div>
       )}
+      <h3>Scheduled operations</h3>
+      {!rows.length && <p>No jobs fit this week.</p>}
       <ul className="desk-list">
         {rows.map((row) => {
           const pos = Math.max(0, row.start - start);
           return (
-            <li key={row.id}>
+            <li key={row.id + "-" + row.start}>
               <div className="desk-spread">
                 <b>{row.id}</b>
                 <span>
@@ -265,6 +368,16 @@ function Schedule({ result, prior }: { result: CalendarResult; prior?: CalendarR
                   }}
                 />
               </div>
+              {portfolio && (
+                <p>
+                  Material ready ·{" "}
+                  {jobs.get(row.id)?.material_ready === undefined
+                    ? "No separate constraint"
+                    : jobs.get(row.id)?.material_ready === null
+                      ? "Unknown"
+                      : shiftCalendar(Number(jobs.get(row.id)?.material_ready))}
+                </p>
+              )}
               <small>
                 {row.resources.join(" · ")} · {row.end - row.start} min
                 {row.setup_min ? " including " + row.setup_min + " min setup" : ""}
@@ -273,7 +386,9 @@ function Schedule({ result, prior }: { result: CalendarResult; prior?: CalendarR
           );
         })}
       </ul>
-      <p>Times show elapsed intervals from the start of the exercise. A slot here never reserves equipment.</p>
+      <p>
+        Times show elapsed intervals from the start of the exercise. A slot here never reserves equipment.
+      </p>
     </>
   );
 }
@@ -318,8 +433,8 @@ function Risk({ report }: { report: PlanReport }) {
             }}
           />
           <p>
-            Concentration adds the squared shares of the known {basis}. One means one source accounts for the full
-            denominator.
+            Concentration adds the squared shares of the known {basis}. One means one source accounts for the
+            full denominator.
           </p>
           <ol className="desk-list">
             {Object.entries(shares.shares).map(([label, value]) => (
@@ -359,6 +474,7 @@ function Ledger({ plan }: { plan: Simulation }) {
   const amount = (value?: number | null) => (r.currency ? moneyOutput(value, r.currency) : "—");
   return (
     <>
+      <Finance plan={plan} />
       <h3>
         Finance reconciliation · {r.period ?? "Period unknown"} · {r.currency ?? "Currency unknown"}
       </h3>
@@ -378,7 +494,9 @@ function Ledger({ plan }: { plan: Simulation }) {
       <details className="desk-fold">
         <summary>Inspect baseline, charges, returns and exclusions</summary>
         <Facts
-          values={(readPath(plan.inputs, ["portfolio", "ledger"]) as object) ?? { status: "No ledger supplied" }}
+          values={
+            (readPath(plan.inputs, ["portfolio", "ledger"]) as object) ?? { status: "No ledger supplied" }
+          }
         />
         <p>Source amounts use minor units. Check exchange terms before comparing currencies.</p>
         <Facts values={{ charge_conflicts: r.charge_conflicts }} />
@@ -386,11 +504,11 @@ function Ledger({ plan }: { plan: Simulation }) {
       <h3>Capital alternatives</h3>
       <Facts
         values={{
-          capital: moneyOutput(r.initial_cents),
-          annual_net: moneyOutput(r.annual_net_cents),
+          capital: moneyOutput(r.initial_cents, r.finance?.cash_currency ?? "USD"),
+          annual_net: moneyOutput(r.annual_net_cents, r.finance?.cash_currency ?? "USD"),
           payback_status: r.payback_status,
           years_to_payback: r.payback_years,
-          net_present_value: moneyOutput(r.npv_cents),
+          net_present_value: moneyOutput(r.npv_cents, r.finance?.cash_currency ?? "USD"),
           unassigned: r.missing_orders,
           conflicts: r.conflicting_candidates,
         }}
@@ -405,7 +523,15 @@ function Ledger({ plan }: { plan: Simulation }) {
   );
 }
 
-export function PlanReportView({ plan, prior, dirty }: { plan: Simulation; prior?: Simulation; dirty: boolean }) {
+export function PlanReportView({
+  plan,
+  prior,
+  dirty,
+}: {
+  plan: Simulation;
+  prior?: Simulation;
+  dirty: boolean;
+}) {
   const [tab, select] = useState("Result");
   const r = plan.report;
   const priority =
@@ -424,7 +550,7 @@ export function PlanReportView({ plan, prior, dirty }: { plan: Simulation; prior
           Assumptions changed. Run the scenario to update these results before saving.
         </p>
       )}
-      <MetricList rows={main} prior={prior?.report.metrics} />
+      {tab === "Result" && <MetricList rows={main} prior={prior?.report.metrics} />}
       <nav className="desk-selector" aria-label="Planning results">
         {["Result", "Schedule", "Finance", "Sources"].map((k) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => select(k)}>
@@ -458,16 +584,11 @@ export function PlanReportView({ plan, prior, dirty }: { plan: Simulation; prior
             These jobs use the separate shared schedule in Assumptions. Move the earliest start or change a
             reservation to test a delay.
           </p>
-          <Schedule result={r.portfolio} prior={prior?.report.portfolio} />
-          <h3>Capacity windows and commitments</h3>
-          <Facts values={readPath(plan.inputs, ["portfolio", "calendars"]) as object} />
-          <ul className="desk-list">
-            {rowsAt(plan.inputs, ["portfolio", "commitments"]).map((c, i) => (
-              <li key={i}>
-                <b>{displayValue(c.resource)}</b> · {displayValue(c.start)} to {displayValue(c.end)} min reserved
-              </li>
-            ))}
-          </ul>
+          <Schedule
+            result={r.portfolio}
+            prior={prior?.report.portfolio}
+            portfolio={plan.inputs.portfolio as Inputs}
+          />
         </>
       )}
       {tab === "Finance" && <Ledger plan={plan} />}

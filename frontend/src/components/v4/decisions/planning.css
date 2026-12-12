@@ -46,3 +46,14 @@
   .ob .desk .plan-examples { grid-template-columns: minmax(0,1fr); }
   .ob .desk .plan-stock li { grid-template-columns: 1fr 1.3fr; }
 }
+.ob .desk .plan-exercises { margin-block-end: 20px; }
+.ob .desk .plan-exercises ul { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,325px),1fr)); gap: 0 22px; }
+.ob .desk .plan-exercises li { display: flex; flex-direction: column; align-items: flex-start; }
+.ob .desk .plan-exercises a { min-height: 30px; display: inline-flex; align-items: center; }
+.ob .desk .plan-check { display: inline-flex; align-items: center; gap: 9px; margin-block: 6px; }
+.ob .desk .plan-check input[type=checkbox] { width: 18px; height: 18px; min-height: 18px; }
+.ob .desk .plan-drill summary strong { margin-inline-start: 8px; font: 600 1.16rem/1.4 var(--v4-disp); }
+.ob .desk .plan-drill summary small { display: block; font-weight: 400; margin-block-start: 3px; }
+.ob .desk .plan-drill[open] summary { color: var(--file); }
+.ob .desk .plan-report :is(ul,li,strong,dt,dd,p,summary) { overflow-wrap: anywhere; min-width: 0; }
+.ob .desk .plan-controls select { max-width: 100%; text-overflow: ellipsis; }

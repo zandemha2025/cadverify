@@ -30,6 +30,34 @@ function useWritable() {
   );
 }
 
+function Exercises({ usage }: { usage: Usage | null }) {
+  const examples = useRead<{ id: string; title: string; sector: Sector }[]>("/planning/examples");
+  return (
+    <section className="desk-panel plan-exercises">
+      <h2>More planning exercises</h2>
+      {examples.loading && <Waiting />}
+      <Problem error={examples.error} retry={examples.retry} />
+      <ul className="desk-list">
+        {examples.data?.map((row) => (
+          <li key={row.id}>
+            <Link
+              href={
+                R.plan +
+                "?exercise=" +
+                encodeURIComponent(row.id) +
+                (usage ? "&usage=" + encodeURIComponent(usage.id) : "")
+              }
+            >
+              {row.title}
+            </Link>
+            <small>{row.id.startsWith("portfolio-") ? "Portfolio" : sectors[row.sector]}</small>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Library({ usage }: { usage: Usage | null }) {
   const [exceptions, issues] = useState(false);
   const [offset, skip] = useState(0);
@@ -54,7 +82,9 @@ function Library({ usage }: { usage: Usage | null }) {
           <section className="desk-panel" key={k}>
             <span className="desk-label">Synthetic example · {sectors[k]}</span>
             <h2>
-              {k === "spares" ? "Will stock last until the next receipt?" : "Can the tool finish the order on time?"}
+              {k === "spares"
+                ? "Will stock last until the next receipt?"
+                : "Can the tool finish the order on time?"}
             </h2>
             <p>
               {k === "spares"
@@ -69,6 +99,7 @@ function Library({ usage }: { usage: Usage | null }) {
           </section>
         ))}
       </div>
+      <Exercises usage={usage} />
       <nav className="desk-selector" aria-label="Scenario library">
         {["Saved scenarios", "Exceptions"].map((label, i) => (
           <button
@@ -162,7 +193,11 @@ function SavedReview({ item, usage, reload }: { item: Saved; usage: Usage | null
   );
   function replay() {
     void action.run(
-      () => submit<{ matches: boolean; stale: boolean }>(endpoint(item.id) + "/replay?version=" + item.version, {}),
+      () =>
+        submit<{ matches: boolean; stale: boolean }>(
+          endpoint(item.id) + "/replay?version=" + item.version,
+          {},
+        ),
       report,
     );
   }
@@ -292,7 +327,9 @@ function Model({
     select(next);
     requestAnimationFrame(() => {
       if (window.matchMedia("(max-width: 900px)").matches) {
-        const target = document.querySelector<HTMLElement>(next === "result" ? ".plan-output" : ".plan-controls");
+        const target = document.querySelector<HTMLElement>(
+          next === "result" ? ".plan-output" : ".plan-controls",
+        );
         target?.focus({ preventScroll: true });
         target?.scrollIntoView({ block: "start" });
       }
@@ -314,7 +351,7 @@ function Model({
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (mustRun || !canSave) return;
-    const body = { inputs: result.inputs, title: title.trim() };
+    const body = { inputs: result.inputs, title: title.trim(), preview_sha256: result.input_sha256 };
     const complete = (record: Saved) => router.replace(savedPath(record.id, record.version));
     if (saved) {
       void request.run(
@@ -325,11 +362,13 @@ function Model({
             usage_version: usage?.version,
           }),
         (record) => {
-          if (location.search === new URL(savedPath(record.id, record.version), location.href).search) reload();
+          if (location.search === new URL(savedPath(record.id, record.version), location.href).search)
+            reload();
           else complete(record);
         },
       );
-    } else void request.send<Saved>("/planning/scenarios", { ...body, ...linked, sector: start.sector }, complete);
+    } else
+      void request.send<Saved>("/planning/scenarios", { ...body, ...linked, sector: start.sector }, complete);
   }
   function clear() {
     if (!reset) {
@@ -357,12 +396,13 @@ function Model({
         actions={<Badge status="simulation only" />}
       />
       <p className="desk-note">
-        Use invented inputs. Running a scenario cannot order parts, approve tooling, book a shift or post savings.
+        Use invented inputs. Running a scenario cannot order parts, approve tooling, book a shift or post
+        savings.
       </p>
       {saved?.stale && (
         <p className="desk-warning">
-          The saved reference is out of date. Its earlier reviews cannot be used. Inspect the current requirements and
-          run a new simulation.
+          The saved reference is out of date. Its earlier reviews cannot be used. Inspect the current
+          requirements and run a new simulation.
         </p>
       )}
       {missingLink && (
@@ -392,6 +432,7 @@ function Model({
           <div className="desk-panel">
             <PlanFields
               key={generation}
+              savedVersion={saved?.version}
               plan={result}
               preview={preview}
               mark={() => mark(true)}
@@ -426,6 +467,14 @@ function Model({
               {panel === "result" && <Problem error={request.error} />}
             </form>
           )}
+          {request.error?.status === 409 && saved && (
+            <div className="desk-warning" role="alert">
+              Another change may affect the reservations or evidence. Check the latest version before saving.
+              <a href={savedPath(saved.id)} target="_blank" rel="noopener noreferrer">
+                Open latest in a new tab
+              </a>
+            </div>
+          )}
           <PlanReportView plan={result} prior={prior} dirty={dirty} />
         </div>
       </div>
@@ -436,9 +485,11 @@ function Model({
 export function Planning() {
   const params = useSearchParams();
   const sector = params.get("example");
+  const exercise = params.get("exercise");
   const id = safeId(params.get("scenario"));
   const version = params.get("version");
   const valid =
+    (!params.has("exercise") || (!id && !sector && /^[a-z]+-[a-z0-9-]+$/.test(exercise ?? ""))) &&
     (!params.has("example") || sector === "spares" || sector === "tooling") &&
     (!params.has("version") || (!!id && /^[1-9]\d{0,8}$/.test(version ?? ""))) &&
     (!params.has("scenario") || (!!id && !sector && !params.has("usage"))) &&
@@ -446,9 +497,11 @@ export function Planning() {
   const path = valid
     ? id
       ? endpoint(id) + (version ? "?version=" + version : "")
-      : sector
-        ? "/planning/samples/" + sector
-        : null
+      : exercise
+        ? "/planning/examples/" + exercise + "?calculate=true"
+        : sector
+          ? "/planning/samples/" + sector
+          : null
     : null;
   const data = useRead<Example | Saved>(path);
   const related = id ? data.data?.usage_id : safeId(params.get("usage"));

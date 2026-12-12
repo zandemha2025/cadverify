@@ -26,3 +26,28 @@ test("do not lose a delayed job between revisions or describe a missing amount a
   assert.equal(metricText({ value: "0", unit: "USD" } as Metric), "$0.00");
   assert.equal(shiftCalendar(10080), "Day 8 · 00:00");
 });
+
+test("a week with a shutdown or only a shift stays selectable", async () => {
+  const { calendarWeeks } = await import("./simulation.ts");
+  const base = { assignments: [], unbooked: [] };
+  assert.deepEqual(
+    calendarWeeks(base, {
+      calendars: {
+        mill: [
+          [0, 10080],
+          [30240, 40320],
+        ],
+      },
+      commitments: [{ resource: "mill", start: 10080, end: 10300 }],
+    }),
+    [0, 1, 3],
+  );
+});
+
+test("repeated previews target the same next exception version", async () => {
+  const { nextException } = await import("./simulation.ts");
+  const first = nextException(2);
+  assert.deepEqual(first, { version: 3, apply_to: 3 });
+  assert.deepEqual(nextException(2), first);
+  assert.deepEqual(nextException(), { version: 1, apply_to: 1 });
+});
