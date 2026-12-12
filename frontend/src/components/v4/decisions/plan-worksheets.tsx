@@ -11,6 +11,9 @@ const labels: Record<string, string> = {
   demand: "Demand by week",
   sites: "Site permissions",
   evidence: "Material reports",
+  usages: "Part uses",
+  inspections: "Lot measurements",
+  offers: "Supply costs",
   plants: "Plant scope",
   movements: "Stock movements",
 };
@@ -22,6 +25,12 @@ const hints: Record<string, string> = {
     "Match both site and external ID. Use | between permissions and 5:7 for a suspension on days 5 and 6. The job sets the requested line, process and dates.",
   evidence:
     "Enter RSL for finished materials or MRSL for manufacturing inputs. List use IDs in applies_to separated by |. Enter yes or no for reviewed.",
+  usages:
+    "Keep the part, revision, site and occurrence together. Use id for a confirmed match, filename for an unresolved filename or missing for an unknown reference.",
+  inspections:
+    "Keep the certificate, site, lot, issuer and baseline intact. Use accepted, rejected or deviation for each finding. Include at most 128 distinct measurements.",
+  offers:
+    "Use whole cents for each amount. Enter price per piece and other costs for the lot. Leave unknown prices blank to see the limit. Include at most 32 distinct routes and plants.",
   plants:
     "Give each plant its own name, site, commodity and validity dates. A sister site cannot inherit approval.",
   movements:
@@ -39,7 +48,16 @@ type Props = {
 };
 
 export function Worksheets({ plan, linked, disabled, historical, request, apply, pending }: Props) {
-  const tables = plan.sector === "spares" ? ["movements", "plants"] : ["uses", "demand", "sites", "evidence"];
+  const tables =
+    plan.sector === "spares"
+      ? [
+          "movements",
+          "plants",
+          "usages",
+          ...(readPath(plan.inputs, ["spares", "evidence", "baseline_sha256"]) ? ["inspections"] : []),
+          ...(readPath(plan.inputs, ["spares", "alternatives"]) ? ["offers"] : []),
+        ]
+      : ["uses", "demand", "sites", "evidence"];
   const receipts = Object.entries(plan.report.worksheets ?? {});
   const [table, choose] = useState(tables[0]);
   const [selected, select] = useState<File>();

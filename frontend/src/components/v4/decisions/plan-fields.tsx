@@ -99,8 +99,14 @@ function controls({ inputs, sector }: Simulation) {
     plant(["spares", "review_day"], "Review day");
     rowsAt(inputs, ["spares", "plants"]).forEach((r, i) => {
       plant(["spares", "plants", i, "approved_for"], r.name + " approved commodity", "text", true);
-      plant(["spares", "plants", i, "valid_through"], r.name + " valid through day");
-      plant(["spares", "plants", i, "status"], r.name + " status", "choice", false, ["active", "suspended"]);
+      plant(["spares", "plants", i, "valid_through"], r.name + " valid through day", "count", true);
+      plant(["spares", "plants", i, "status"], r.name + " status", "choice", false, [
+        "active",
+        "suspended",
+        "revoked",
+        "denied",
+        "unknown",
+      ]);
     });
   } else {
     const main = group(

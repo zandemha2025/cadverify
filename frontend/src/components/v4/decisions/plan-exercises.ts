@@ -15,6 +15,10 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
       "The inventory comparison stays on hold when the drawing, duty or lot does not match.",
     );
     scope(["spares", "scope", "duty"], "Service duty", "text", true);
+    scope(["spares", "scope", "criticality"], "Trial criticality", "choice", true, [
+      "noncritical",
+      "critical",
+    ]);
     const usage = group(
       "Part usage references",
       "A linked record must match the program, occurrence, variant, drawing, site, part, duty and geometry.",
@@ -30,15 +34,23 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
         "revision",
         "geometry",
         "duty",
+        "criticality",
+        "match",
       ])
         usage(
           ["spares", "usages", i, key],
           "Use " + (i + 1) + " · " + titleCase(key),
-          "text",
-          ["program", "occurrence", "variant", "equipment"].includes(key),
+          key === "match" ? "choice" : "text",
+          ["program", "occurrence", "variant", "equipment", "criticality"].includes(key),
+          key === "match" ? ["id", "filename", "missing"] : undefined,
         );
     });
     scope(["spares", "baseline", "drawing"], "Drawing revision", "text");
+    scope(["spares", "baseline", "tolerance_um"], "Drawing tolerance · µm");
+    scope(["spares", "baseline", "bom"], "Bill of materials revision", "text");
+    scope(["spares", "baseline", "instructions"], "Work instructions revision", "text");
+    scope(["spares", "baseline", "inspection"], "Inspection plan revision", "text");
+    scope(["spares", "baseline", "specification"], "Required specification and edition", "text");
     scope(["spares", "evidence", "lot"], "Inspection lot", "text");
     scope(["spares", "evidence", "expires"], "Lot evidence through day");
     scope(["spares", "release_day"], "Proposed release day");

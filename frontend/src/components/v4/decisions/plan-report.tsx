@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { OrderReconciliation, InvestmentCases, Replenishment } from "./plan-portfolio";
 import { Disruption } from "./plan-disruption";
+import { IndustrialScope, SupplyTerms, TrialPrice } from "./plan-industrial";
 import { MaterialReview } from "./plan-material";
 import { Finance, ReviewTrail } from "./plan-finance";
 import { Capacity } from "./plan-resources";
@@ -56,6 +57,7 @@ function Stock({ plan }: { plan: Simulation }) {
   const max = Math.max(1, ...rows.map((m) => Math.abs(m.balance)));
   return (
     <>
+      <IndustrialScope plan={plan} />
       {!!checks.length && (
         <section aria-label="Lot measurements">
           <h3>Lot measurements</h3>
@@ -65,7 +67,10 @@ function Stock({ plan }: { plan: Simulation }) {
               <li key={check.id}>
                 <div className="desk-spread">
                   <b dir="auto">{titleCase(check.id)}</b>
-                  <span className="desk-badge" data-state={check.status === "matched" ? "ready" : "hold"}>
+                  <span
+                    className="desk-badge"
+                    data-state={check.status === "matched" && r.lot_reviewed ? "ready" : "hold"}
+                  >
                     {titleCase(check.status)}
                   </span>
                 </div>
@@ -138,6 +143,7 @@ function Stock({ plan }: { plan: Simulation }) {
                 <b>{titleCase(String(row.route))}</b> · {displayValue(row.plant ?? "Stock")} ·{" "}
                 {moneyOutput(row.total_cents, String(readPath(plan.inputs, ["spares", "cost", "currency"])))}
                 <p>{row.reason ? "Excluded · " + row.reason : "Comparable in this exercise"}</p>
+                <SupplyTerms plan={plan} row={row} index={i} />
                 {row.ceiling_cents != null && (
                   <small>
                     Break-even limit ·{" "}
@@ -590,6 +596,7 @@ export function PlanReportView({
         </p>
       )}
       {tab === "Result" && <MetricList rows={main} prior={prior?.report.metrics} />}
+      {tab === "Result" && plan.sector === "spares" && <TrialPrice plan={plan} />}
       <nav className="desk-selector" aria-label="Planning results">
         {["Result", "Schedule", "Finance", "Sources"].map((k) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => select(k)}>

@@ -162,6 +162,11 @@ type PortfolioResult = CalendarResult & {
   stale_exception?: boolean;
 };
 export type SectorResult = {
+  baseline_sha256?: string;
+  selected_use?: Record<string, string | null> | null;
+  lot_issues?: string[];
+  source_issues?: string[];
+  lot_reviewed?: boolean;
   facility_status?: string;
   material_review?: Record<
     string,
@@ -314,6 +319,7 @@ export type Saved = Simulation & {
   reprice: boolean;
   recheck_portfolio?: boolean;
   recheck_footwear?: boolean;
+  recheck_industrial?: boolean;
   integrity: boolean;
   review_sha256: string;
   review_state: "unassigned" | "pending" | "reviewed" | "rejected" | "lapsed" | "stale";

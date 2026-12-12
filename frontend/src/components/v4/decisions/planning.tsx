@@ -576,6 +576,12 @@ function Model({
           using the figures or requesting reviews.
         </p>
       )}
+      {saved?.recheck_industrial && (
+        <p className="desk-warning">
+          This saved version predates the checks that tie the source and lot to a single drawing and use.
+          Reopen the original exercise with its current sample evidence before comparing prices.
+        </p>
+      )}
       {saved?.recheck_footwear && (
         <p className="desk-warning">
           This earlier version predates the side, site and material coverage checks. Run the assumptions again
@@ -584,6 +590,7 @@ function Model({
       )}
       {saved?.stale &&
         !saved.recheck_footwear &&
+        !saved.recheck_industrial &&
         !saved.recheck_portfolio &&
         !saved.reprice &&
         !saved.held_sources?.length && (
