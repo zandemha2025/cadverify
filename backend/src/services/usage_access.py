@@ -1,0 +1,181 @@
+"""One authorization boundary for usage reads, changes, planning and release."""
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterable
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import and_, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.auth.rbac import OrgAuthContext
+from src.db.models import ApiKey, Membership, User
+from src.db.usages import PartUsage, RevisionArtifact, UsageDesign, UsageGrant, UsageRequirements
+
+SEATS = ("engineering", "quality", "purchasing")
+POLICY_VERSION = 1
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def missing() -> HTTPException:
+    return HTTPException(404, "Usage not found")
+
+
+async def lock_key(session: AsyncSession, *parts: str) -> None:
+    """Serialize a new identity or command before its first row exists."""
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                          {"k": "\x1f".join(parts)})
+
+
+async def is_controlled_many(session: AsyncSession, org_id: str, mesh_hashes: Iterable[str]) -> set[str]:
+    hashes = {h.lower() for h in mesh_hashes if h}
+    if not hashes:
+        return set()
+    return set(await session.scalars(select(PartUsage.mesh_hash).where(
+        PartUsage.org_id == org_id, PartUsage.mesh_hash.in_(hashes), PartUsage.design_id.is_not(None)
+    ).distinct()))
+
+
+async def is_controlled(session: AsyncSession, org_id: str, mesh_hash: str) -> bool:
+    # Inactive and withdrawn usages still protect their files.
+    return bool(await is_controlled_many(session, org_id, [mesh_hash]))
+
+
+async def principal(session: AsyncSession, org_id: str | None, user_id: int, key_id: int = 0,
+                    *, lock: bool = False) -> tuple[Membership, str, bool]:
+    q = select(Membership, User.role).join(User, User.id == Membership.user_id).where(
+        Membership.org_id == org_id, Membership.user_id == user_id, User.is_active.is_(True))
+    record = (await session.execute(q.with_for_update(read=True) if lock else q)).one_or_none()
+    if not record:
+        raise missing()
+    member, role = record
+    writable = member.org_role in ("admin", "member") and role in ("admin", "analyst", "superadmin")
+    if key_id:
+        key_query = select(ApiKey).where(
+            ApiKey.id == key_id, ApiKey.user_id == user_id, ApiKey.org_id == org_id,
+            ApiKey.revoked_at.is_(None), or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
+        key = await session.scalar(key_query.with_for_update(read=True) if lock else key_query)
+        if not key:
+            raise missing()
+        writable = writable and key.scope == "read_write"
+    return member, role, writable
+
+
+def live_grants(instant: datetime):
+    return (UsageGrant.revoked_at.is_(None), UsageGrant.valid_from <= instant,
+            or_(UsageGrant.expires_at.is_(None), UsageGrant.expires_at > instant),
+            UsageGrant.policy_version == POLICY_VERSION)
+
+
+async def permitted(session: AsyncSession, ctx: OrgAuthContext, *, usage_id: str | None = None,
+                    lock: bool = False) -> dict[str, dict[str, UsageGrant]]:
+    member, role, writable = await principal(session, ctx.org_id, ctx.user_id, ctx.api_key_id, lock=lock)
+    query = select(UsageGrant).where(
+        UsageGrant.org_id == ctx.org_id, UsageGrant.user_id == ctx.user_id,
+        UsageGrant.membership_id == member.id, UsageGrant.api_key_id == ctx.api_key_id,
+        *live_grants(now()))
+    if usage_id is not None:
+        query = query.where(UsageGrant.usage_id == usage_id)
+    if role == "superadmin":
+        query = query.where(UsageGrant.expires_at.is_not(None))
+    if ctx.api_key_id:
+        query = query.where(UsageGrant.action.in_(("read", "write", "release")))
+    if not writable:
+        query = query.where(UsageGrant.action == "read")
+    if member.org_role != "admin" or role == "superadmin":
+        query = query.where(UsageGrant.action != "admin")
+    grants: dict[str, dict[str, UsageGrant]] = {}
+    ambiguous: set[tuple[str, str]] = set()
+    for grant in await session.scalars(query):
+        actions = grants.setdefault(grant.usage_id, {})
+        if grant.action in actions:
+            ambiguous.add((grant.usage_id, grant.action))
+        actions[grant.action] = grant
+    for scope, action in ambiguous:
+        del grants[scope][action]
+    return {scope: actions for scope, actions in grants.items() if "read" in actions}
+
+
+def usage_rows(org_id: str | None):
+    return (select(PartUsage, UsageDesign, RevisionArtifact, UsageRequirements, User.full_name)
+            .join(UsageDesign, and_(UsageDesign.org_id == PartUsage.org_id, UsageDesign.id == PartUsage.design_id))
+            .join(RevisionArtifact, and_(RevisionArtifact.org_id == PartUsage.org_id,
+                  RevisionArtifact.design_id == PartUsage.design_id, RevisionArtifact.mesh_hash == PartUsage.mesh_hash,
+                  RevisionArtifact.representation == PartUsage.representation))
+            .join(UsageRequirements, and_(UsageRequirements.org_id == PartUsage.org_id,
+                  UsageRequirements.usage_id == PartUsage.id, UsageRequirements.version == PartUsage.version))
+            .outerjoin(User, User.id == PartUsage.owner)
+            .where(PartUsage.org_id == org_id))
+
+
+def usage_data(row: Any, actions: dict[str, UsageGrant]) -> dict:
+    usage, design, artifact, req, label = row
+    instant = now()
+    document = req.document
+    active = (usage.active and design.valid_from <= instant and
+              (design.valid_to is None or design.valid_to > instant) and
+              (not document.get("valid_from") or datetime.fromisoformat(document["valid_from"]) <= instant) and
+              (not document.get("valid_to") or datetime.fromisoformat(document["valid_to"]) > instant))
+    return {
+        "id": usage.id, "org_id": usage.org_id, "mesh_hash": usage.mesh_hash,
+        "design_id": design.id, "design": {
+            "source": design.source, "part_number": design.part_number, "revision": design.revision,
+            "iteration": design.iteration, "configuration": design.configuration,
+            "lifecycle": design.lifecycle, "evidence": design.evidence, "units": artifact.units,
+            "representation": artifact.representation, "valid_from": design.valid_from.isoformat(),
+            "valid_to": design.valid_to.isoformat() if design.valid_to else None,
+        },
+        "program": usage.program, "site": usage.site, "duty": usage.duty,
+        "variant": usage.variant, "occurrence": usage.occurrence, "version": usage.version,
+        "requirements": document, "requirements_hash": req.digest, "author": req.author,
+        "source_time": req.created_at.isoformat(), "source": design.source, "active": active,
+        "owner": usage.owner, "owner_label": label or f"Member {usage.owner}",
+        "assignee": document.get("assignee") or usage.owner, "due_date": document.get("due_date"),
+        "permissions": sorted(actions),
+    }
+
+
+async def require_usage(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, action: str = "read",
+                        expected_version: int | None = None, lock: bool = False) -> dict:
+    query = usage_rows(ctx.org_id).where(PartUsage.id == usage_id)
+    if lock:
+        # Lock the head first. A concurrent version change may have replaced the joined requirements.
+        await session.scalar(select(PartUsage.id).where(PartUsage.org_id == ctx.org_id,
+                             PartUsage.id == usage_id).with_for_update())
+    grants = (await permitted(session, ctx, usage_id=usage_id, lock=lock)).get(usage_id)
+    if not grants:
+        raise missing()
+    if action not in grants:
+        raise HTTPException(403, "No active permission for this action")
+    row = (await session.execute(query.execution_options(populate_existing=True))).one_or_none()
+    if not row:
+        raise missing()
+    data = usage_data(row, grants)
+    if expected_version is not None and data["version"] != expected_version:
+        raise HTTPException(409, "Requirements changed. Reload before saving.")
+    if not data["active"] and action not in ("read", "admin"):
+        raise HTTPException(409, "Usage outside its effective period")
+    return data
+
+
+async def read_usage_artifact(session: AsyncSession, ctx: OrgAuthContext, usage_id: str,
+                              expected_version: int) -> tuple[bytes, str]:
+    from src.services.source_artifact_service import _read_source_bytes
+    from src.storage import ObjectNotFoundError
+
+    usage = await require_usage(session, ctx, usage_id, expected_version=expected_version, lock=True)
+    if not usage["active"]:
+        raise HTTPException(409, "Usage outside its effective period")
+    try:
+        data, suffix = await _read_source_bytes(usage["org_id"], usage["mesh_hash"])
+    except (ObjectNotFoundError, FileNotFoundError, ValueError):
+        raise HTTPException(404, "Kept source is unavailable")
+    if hashlib.sha256(data).hexdigest() != usage["mesh_hash"]:
+        raise HTTPException(409, "Kept source differs from the approved identity")
+    await require_usage(session, ctx, usage_id, expected_version=expected_version)
+    return data, suffix

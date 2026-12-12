@@ -169,6 +169,23 @@ async def declare_part_context(
     org_id = await _require_org(session, user.user_id)
     import copy
 
+    from src.auth.rbac import OrgAuthContext
+    from src.services.usage_access import is_controlled, lock_key, permitted
+    from src.db.usages import PartUsage
+    from sqlalchemy import select
+
+    await lock_key(session, "mesh", org_id, mesh_hash.lower())
+    if await is_controlled(session, org_id, mesh_hash):
+        ctx = OrgAuthContext(org_id=org_id, user_id=user.user_id, role=user.role,
+                             api_key_id=user.api_key_id, key_prefix=user.key_prefix, is_superadmin=False)
+        rights = await permitted(session, ctx)
+        ids = list(await session.scalars(select(PartUsage.id).where(
+            PartUsage.org_id == org_id, PartUsage.mesh_hash == mesh_hash.lower(), PartUsage.id.in_(rights.keys()))))
+        if not ids:
+            raise HTTPException(404, "No declared context for part")
+        raise HTTPException(409, {"code": "usage_required", "usage_ids": ids,
+                                  "message": "Choose a usage and edit its current requirements."})
+
     before = copy.deepcopy(svc.engine_inputs(await svc.get_context(session, org_id, mesh_hash)))
     try:
         fields = body.model_dump(exclude_unset=True)

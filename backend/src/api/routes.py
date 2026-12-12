@@ -1781,6 +1781,7 @@ async def _cost_decision(
     orientation: Optional[str] = None,
     material_name: Optional[str] = None,
     org_id: Optional[str] = None,
+    usage_requirements: Optional[dict] = None,
     room: "compute_budget.DeferredHold | None" = None,
 ) -> dict:
     """Shared should-cost / make-vs-buy compute for the authed and public-demo
@@ -1894,7 +1895,7 @@ async def _cost_decision(
     # must be computed off this original value — filling a non-polymer class
     # FROM the CAD file must never get flagged USER (that would misrepresent an
     # unconfirmed CAD annotation as a buyer declaration).
-    material_class_is_user = material_class != "polymer" or bool(material_name)
+    material_class_is_user = usage_requirements is not None or material_class != "polymer" or bool(material_name)
     material_class_from_cad = False
 
     # Span 1/4 — mesh parse: read the upload, tessellate/parse to a trimesh,
@@ -1905,7 +1906,8 @@ async def _cost_decision(
             # Room for the parse and the price; their time limits start after it.
             # The shop lookup's connection goes back to the pool before the wait;
             # a STEP or IGES takes room for its parse, then what its mesh needs.
-            await analysis_service.release_read_connection(session)
+            if usage_requirements is None:
+                await analysis_service.release_read_connection(session)
             await room.take_for_data(data, file.filename or "", provisional=True)
 
         # ── honest "material read from CAD" slice (no-kernel text scan) ──────
@@ -2047,9 +2049,12 @@ async def _cost_decision(
                 if _inventory:
                     options.inventory = tuple(_inventory)
                     options.shop_caps = await load_shop_caps(session, cal_org_id)
-                _ctx = await get_context(
-                    session, cal_org_id, _compute_mesh_hash(data)
-                )
+                if usage_requirements is None:
+                    _ctx = await get_context(session, cal_org_id, _compute_mesh_hash(data))
+                else:
+                    from types import SimpleNamespace
+
+                    _ctx = SimpleNamespace(**usage_requirements)
                 _env = (
                     getattr(_ctx, "service_environment", None)
                     if _ctx is not None else None
@@ -2064,6 +2069,8 @@ async def _cost_decision(
                 if _specs:
                     options.part_specs = _specs
             except Exception:
+                if usage_requirements is not None:
+                    raise
                 logger.warning(
                     "machine-inventory feed failed for org %s; decision proceeds "
                     "without the machine lens", cal_org_id, exc_info=True,
@@ -2163,7 +2170,7 @@ async def _cost_decision(
     # identity (the demo/anon path serves identity=null). Gate the reuse of the
     # cost engine's geometry for the identity signature on that same condition so
     # the demo path pays exactly zero extra work.
-    identity_wanted = user is not None and session is not None
+    identity_wanted = usage_requirements is None and user is not None and session is not None
 
     # Snapshot the OTel context on the event loop so the DFM / should-cost spans
     # created inside the executor thread nest under the compute span (contextvars
@@ -2299,7 +2306,8 @@ async def _cost_decision(
 
     timeout = _analysis_timeout_sec()
     # The org reads above are done: their connection goes back to the pool for the compute.
-    await analysis_service.release_read_connection(session)
+    if usage_requirements is None:
+        await analysis_service.release_read_connection(session)
     # Parent span for the off-loop compute; capture the OTel context INSIDE it so
     # the executor-thread DFM / should-cost child spans nest here. No-op when off.
     with tracing.span("cost.compute"):
@@ -2401,7 +2409,7 @@ async def _cost_decision(
     # a decision's mesh hash to a tenant-scoped object instead of relying on a
     # filename or an operator-side corpus. A storage failure is not silently
     # downgraded: strict production health requires this evidence plane.
-    if isinstance(cal_org_id, str) and cal_org_id:
+    if usage_requirements is None and isinstance(cal_org_id, str) and cal_org_id:
         from src.services.analysis_service import compute_mesh_hash
         from src.services.source_artifact_service import (
             save_costable_mesh_artifact,
@@ -2473,7 +2481,7 @@ async def _cost_decision(
     # Turns the flagship decision into a durable artifact (list/export/share/
     # compare). The /demo route passes no user/session, so it stays IP-local
     # and ephemeral — honest to its docstring. Behind COST_PERSIST_ENABLED.
-    if user is not None and session is not None:
+    if usage_requirements is None and user is not None and session is not None:
         from src.services.cost_decision_service import (
             compute_params_hash,
             cost_persist_enabled,
@@ -2543,7 +2551,7 @@ async def _cost_decision(
     # ground it). Best-effort: a retrieval failure logs + degrades to null and
     # NEVER breaks the live cost response.
     identity_payload = None
-    if user is not None and session is not None:
+    if usage_requirements is None and user is not None and session is not None:
         from src.auth.org_context import resolve_org
 
         _identity_org = org_id if org_id is not None else await resolve_org(session, user.user_id)

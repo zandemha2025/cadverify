@@ -242,7 +242,14 @@ async def upsert_context(
     ``null``, like every other declared field.
     ``created_by`` is stamped on insert.
     """
+    from src.services.usage_access import is_controlled, lock_key
+
     validate_context(fields)
+    # Only a full source digest can identify a controlled artifact.
+    if len(mesh_hash) == 64:
+        await lock_key(session, "mesh", org_id, mesh_hash.lower())
+        if await is_controlled(session, org_id, mesh_hash):
+            raise ValueError("Controlled part requires an explicit usage and version")
     if "buy_price" in fields and not (isinstance(fields["buy_price"], dict) and fields["buy_price"].get("source")
                                       in BUY_PRICE_SOURCES and fields["buy_price"].get("updated_at")):
         # A price typed through the API is "you"; the catalog run stores its own, already normalized.
