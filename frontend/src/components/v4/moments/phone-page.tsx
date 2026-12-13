@@ -2,8 +2,8 @@
 
 /**
  * /app/phone: verify a phone before the free checks start (board X2), with the
- * part waiting on the stage when there is one (held on the sign-in screen, or
- * handed over in memory). Once verified, "Open part" hands the part to Check a
+ * account's saved part waiting on the stage when there is one.
+ * Once verified, "Open part" hands the part to Check a
  * part. When this account doesn't need a phone check, a waiting part goes
  * straight to the check.
  *

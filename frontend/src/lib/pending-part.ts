@@ -19,13 +19,15 @@ export type PendingPartRecord = {
   lastModified: number;
   email: string;
   savedAt: number;
+  attempt?: string;
 };
 
 /** The storage seam: IndexedDB in browsers, a Map in tests. */
 export interface PendingPartStore {
   get(): Promise<PendingPartRecord | undefined>;
   set(record: PendingPartRecord): Promise<void>;
-  clear(): Promise<void>;
+  /** Read and delete in one transaction. A failed sign-in can undo only its own write. */
+  consume(attempt?: string): Promise<PendingPartRecord | undefined>;
 }
 
 /** Mirrors backend normalize_email: lowercase, strip +tags, Gmail dots. */
@@ -39,7 +41,7 @@ export function normalizeEmail(email: string): string {
   return `${local}@${domain}`;
 }
 
-export async function holdPendingPart(store: PendingPartStore, file: File, email: string, now = Date.now()): Promise<boolean> {
+export async function holdPendingPart(store: PendingPartStore, file: File, email: string, now = Date.now(), attempt?: string): Promise<boolean> {
   if (!file.size || file.size > PENDING_PART_MAX_BYTES || !email.includes("@")) return false;
   try {
     await store.set({
@@ -49,11 +51,61 @@ export async function holdPendingPart(store: PendingPartStore, file: File, email
       lastModified: file.lastModified,
       email: normalizeEmail(email),
       savedAt: now,
+      attempt,
     });
     return true;
   } catch {
     return false;
   }
+}
+
+export class PartStorageError extends Error {}
+
+/** One form, including its password and email-link buttons, owns one submission.
+ * On success stay locked through the redirect or until the user changes email. */
+export function createPartSubmission(store = browserPendingPartStore()) {
+  let active = false;
+  let attempt: string | undefined;
+
+  async function discard() {
+    if (!attempt) return;
+    try {
+      await store.consume(attempt);
+      attempt = undefined;
+    } catch {
+      throw new PartStorageError("This browser couldn’t clear the saved file. Please try again.");
+    }
+  }
+
+  return {
+    get active() { return active; },
+    async reset() {
+      await discard();
+      active = false;
+    },
+    async post(file: File | null, email: string, send: () => Promise<Response>) {
+      if (active) return;
+      active = true;
+      let accepted = false;
+      try {
+        await discard();
+        if (file) {
+          const id = crypto.randomUUID();
+          if (!await holdPendingPart(store, file, email, Date.now(), id)) {
+            throw new PartStorageError("This browser couldn’t save your file. Try again or remove it and add it after signing in.");
+          }
+          attempt = id;
+        }
+        const response = await send();
+        accepted = response.ok;
+        return response;
+      } finally {
+        if (!accepted) {
+          try { await discard(); } finally { active = false; }
+        }
+      }
+    },
+  };
 }
 
 /** Read without consuming: lets a page say which file is waiting. */
@@ -67,24 +119,16 @@ export async function peekPendingPart(store: PendingPartStore, now = Date.now())
   }
 }
 
-/** Consume the held part for this signed-in account, or nothing. Always
- * clears, so a held part is offered at most once. */
+/** Do not hand the part to the checker until deletion has committed. */
 export async function takePendingPart(store: PendingPartStore, accountEmail: string, now = Date.now()): Promise<File | null> {
-  let record: PendingPartRecord | undefined;
   try {
-    record = await store.get();
+    const record = await store.consume();
+    if (!record || now - record.savedAt > PENDING_PART_TTL_MS) return null;
+    if (record.email !== normalizeEmail(accountEmail)) return null;
+    return new File([record.file], record.name, { type: record.type, lastModified: record.lastModified });
   } catch {
     return null;
   }
-  if (!record) return null;
-  try {
-    await store.clear();
-  } catch {
-    // Expiry still bounds an uncleared record.
-  }
-  if (now - record.savedAt > PENDING_PART_TTL_MS) return null;
-  if (record.email !== normalizeEmail(accountEmail)) return null;
-  return new File([record.file], record.name, { type: record.type, lastModified: record.lastModified });
 }
 
 const DB_NAME = "scalecad-pending-part";
@@ -109,7 +153,13 @@ export function browserPendingPartStore(): PendingPartStore {
   const run = async <T>(mode: IDBTransactionMode, body: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
     const db = await open();
     try {
-      return await request(body(db.transaction(STORE, mode).objectStore(STORE)));
+      // A put can succeed and then abort at commit, for example on a full disk.
+      return await new Promise<T>((resolve, reject) => {
+        const transaction = db.transaction(STORE, mode);
+        const req = body(transaction.objectStore(STORE));
+        transaction.oncomplete = () => resolve(req.result);
+        transaction.onabort = () => reject(transaction.error);
+      });
     } finally {
       db.close();
     }
@@ -117,6 +167,15 @@ export function browserPendingPartStore(): PendingPartStore {
   return {
     get: () => run("readonly", (store) => store.get(KEY) as IDBRequest<PendingPartRecord | undefined>),
     set: async (record) => { await run("readwrite", (store) => store.put(record, KEY)); },
-    clear: async () => { await run("readwrite", (store) => store.delete(KEY)); },
+    consume: async (attempt) => {
+      const record = await run("readwrite", (store) => {
+        const req = store.get(KEY) as IDBRequest<PendingPartRecord | undefined>;
+        req.onsuccess = () => {
+          if (req.result && (!attempt || req.result.attempt === attempt)) store.delete(KEY);
+        };
+        return req;
+      });
+      return !attempt || record?.attempt === attempt ? record : undefined;
+    },
   };
 }

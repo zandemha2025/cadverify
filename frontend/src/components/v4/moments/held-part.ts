@@ -9,43 +9,36 @@
  *
  * `useHeldPart()` → `{ file, ready }`: call it on a signed-in v4 page; `ready`
  * turns true once the store has been read (`file` is null when nothing waits).
- * The in-memory hand-off (`setPendingFile`/`takePendingFile`) is checked first,
- * so a file picked moments ago on the same tab wins.
+ * Only an account-bound part may start automatically after authentication.
  */
 import * as React from "react";
 import { useAuth } from "@/components/ui/auth-provider";
 import { browserPendingPartStore, takePendingPart } from "@/lib/pending-part";
-import { takePendingFile } from "../pending-file";
 import { markHeld } from "../onboard/state";
 
 export function useHeldPart(): { file: File | null; ready: boolean } {
   const { user } = useAuth();
   const email = user?.email ?? null;
-  const [state, setState] = React.useState<{ file: File | null; ready: boolean }>({ file: null, ready: false });
-  // One take per mount, shared by Strict Mode's repeated effect runs.
-  const pending = React.useRef<Promise<File | null> | null>(null);
+  const [state, setState] = React.useState<{ email: string; file: File | null } | null>(null);
+  // Share the take across repeated effects, never across signed-in accounts.
+  const pending = React.useRef<{ email: string; result: Promise<File | null> } | null>(null);
   React.useEffect(() => {
-    if (!pending.current) {
-      const memory = takePendingFile();
-      pending.current = memory
-        ? Promise.resolve(memory)
-        : email
-          ? takePendingPart(browserPendingPartStore(), email)
-              .then((f) => {
-                // The first check says "Held from sign-up" for this file (N1).
-                if (f) markHeld(f);
-                return f;
-              })
-              .catch(() => null)
-          : Promise.resolve(null);
+    if (!email) {
+      pending.current = null;
+      return;
+    }
+    if (pending.current?.email !== email) {
+      pending.current = { email, result: takePendingPart(browserPendingPartStore(), email) };
     }
     let live = true;
-    void pending.current.then((file) => {
-      if (live) setState({ file, ready: true });
+    void pending.current.result.then((file) => {
+      if (!live) return;
+      if (file) markHeld(file);
+      setState({ email, file });
     });
     return () => {
       live = false;
     };
   }, [email]);
-  return state;
+  return state && state.email === email ? { file: state.file, ready: true } : { file: null, ready: false };
 }
