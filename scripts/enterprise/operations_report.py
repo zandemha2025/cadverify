@@ -146,7 +146,8 @@ Only the intended exercise recipient received the replacement.</p>
         text(phases["stopped"]["health_http"])
     }. A diagnostic upload bypassed it. The job waited {diagnostic["queue_ms"]:,} ms and finished in {
         diagnostic["duration_ms"]:,} ms. This minute counts as bad even though the worker recovered.</p>
-<p>The rollback returned the same analysis and CSV. The browser identity was simulated. No live traffic switched.</p>
+<p>The rollback returned the same analysis and CSV. The drill checked the served web scripts and challenged
+each running worker on a private queue. No live traffic switched.</p>
 <details><summary>Inspect traffic decisions and queue depth</summary>
 <p>The 30-day calculation charges all missing minutes to the internal budget of {
         window["budget_minutes"]

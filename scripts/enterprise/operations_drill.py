@@ -12,11 +12,15 @@ from tempfile import mkdtemp
 
 import incident_review
 from incident_review import encode, recovery_checks
+from release_identity import PRIOR, PRIOR_SCHEMA, WORKER_SCHEMA
 from release_policy import REQUIRED, ROLES, digest, load, release_ready, utc, window
 
 PHASES = {
     "prior": ("prior", "prior", "prior", "prior"),
-    "new_worker_prior_schema": ("prior", "prior", "candidate", "prior"),
+    "new_worker_prior_schema": ("prior", "prior", "candidate", "bridge"),
+    "prior_bridge": ("prior", "prior", "prior", "bridge"),
+    "prior_expanded": ("prior", "prior", "prior", "candidate"),
+    "stale_worker": ("candidate", "candidate", "prior", "candidate"),
     "stopped": ("candidate", "candidate", None, "candidate"),
     "backlog": ("candidate", "candidate", None, "candidate"),
     "stale_web": ("prior", "candidate", "candidate", "candidate"),
@@ -28,6 +32,23 @@ FILES = ("recovery-*.json", "postgres-restore-drill-*.json", "incident.json", "r
 ERRORS = (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError, RecursionError, OverflowError)
 
 
+def _hash(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
+def _worker_observed(probe, manifest, seen):
+    if not manifest:
+        return probe is None
+    if not isinstance(probe, dict):
+        return False
+    challenge = probe.get("challenge_sha256")
+    if not _hash(challenge) or challenge in seen:
+        return False
+    seen.add(challenge)
+    return (probe.get("release") == manifest["release"] and probe.get("process_matched") is True
+            and _hash(probe.get("source_sha256")) and probe["source_sha256"] == manifest.get("worker_source_sha256"))
+
+
 def release_checks(receipt, sha):
     issues = []
     if (
@@ -35,8 +56,10 @@ def release_checks(receipt, sha):
         or receipt["decision"] != "hold"
         or receipt["completed"] is not True
         or receipt["candidate"]["release"] != sha
-        or receipt["prior"]["release"] == sha
-        or receipt["prior"]["schema"] == receipt["candidate"]["schema"]
+        or receipt["prior"]["release"] != PRIOR or sha == PRIOR
+        or receipt["prior"]["schema"] != PRIOR_SCHEMA
+        or receipt.get("bridge") != {"schema": WORKER_SCHEMA}
+        or receipt["candidate"]["schema"] in (PRIOR_SCHEMA, WORKER_SCHEMA)
         or receipt["missing_external_evidence"] != list(REQUIRED)
         or receipt["pending_reviewers"] != list(ROLES)
         or not receipt["exceptions"]
@@ -44,22 +67,37 @@ def release_checks(receipt, sha):
     ):
         issues.append("scope_or_outstanding_approval")
     for key in ("prior", "candidate"):
+        manifest = receipt[key]
+        web = manifest.get("web_probe") or {}
         if (
-            not re.fullmatch("[0-9a-f]{64}", receipt[key]["requirements_lock"])
+            not all(_hash(manifest.get(k)) for k in (
+                "requirements_lock", "frontend_lock", "worker_source_sha256", "web_build_sha256",
+            ))
+            or not re.fullmatch("[0-9a-f]{40}", manifest.get("web_source_tree", ""))
+            or web.get("release") != manifest["release"] or web.get("http") != 200
+            or not _hash(web.get("scripts_sha256"))
+            or type(web.get("scripts")) is not int or web["scripts"] < 1
             or receipt[key]["signed_build_provenance"]
             or receipt[key]["image_digests"]
         ):
             issues.append("build_evidence")
     observations = receipt["observations"]
+    if set(observations) != set(PHASES):
+        return [*issues, "missing_or_unexpected_release_phase"]
+    seen = set()
     last = utc(receipt["at"])
     for phase, (web, api, worker, schema) in PHASES.items():
         obs = observations[phase]
         expected_http = 503 if not worker else 200
         expected_workers = receipt[worker]["release"] if worker else None
-        expected_admission = phase in ("prior", "aligned", "drained", "rollback")
+        expected_admission = phase in ("prior", "prior_bridge", "prior_expanded", "aligned", "drained", "rollback")
         head = receipt[schema]["schema"]
         admitted = release_ready(obs, receipt[api]["release"], head)
         when = utc(obs["observed_at"])
+        if not obs.get("web_probe") or obs["web_probe"] != receipt[web].get("web_probe"):
+            issues.append("web_identity:" + phase)
+        if "worker_probe" not in obs or not _worker_observed(obs["worker_probe"], receipt.get(worker), seen):
+            issues.append("worker_identity:" + phase)
         if (
             obs["web"] != receipt[web]["release"]
             or obs["api"] != receipt[api]["release"]
@@ -68,6 +106,8 @@ def release_checks(receipt, sha):
             or obs["health_http"] != expected_http
             or obs["deep_http"] != expected_http
             or obs["healthy"] is not bool(worker)
+            or (obs.get("state") == "ok") != bool(worker)
+            or type(obs["depth"]) is not int or obs["depth"] < 0
             or obs["admitted"] is not admitted
             or admitted is not expected_admission
             or when < last
@@ -77,11 +117,12 @@ def release_checks(receipt, sha):
     if observations["backlog"]["depth"] < 1 or observations["drained"]["depth"] != 0:
         issues.append("queue")
     results = [
-        receipt[key] for key in ("prior_result", "compatible_result", "candidate_result", "rollback_write")
+        receipt[key] for key in ("prior_result", "compatible_result", "expanded_write", "candidate_result", "rollback_write")
     ]
     if (
         receipt["rollback_result"] != receipt["candidate_result"]
-        or len({r["analysis_id"] for r in results}) != 4
+        or receipt["expanded_read"] != receipt["prior_result"]
+        or len({r["analysis_id"] for r in results}) != 5
         or any(
             type(r["analysis_id"]) is not int
             or r["persisted_rows"] != 1
