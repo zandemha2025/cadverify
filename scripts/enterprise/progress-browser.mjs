@@ -6,6 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { grantLocalPaidAccess, isLoopbackOrigin } from "../e2e/local-admin-api-key.mjs";
 
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
@@ -16,7 +17,7 @@ for (const endpoint of [app, api, db]) assert(isLoopbackOrigin(endpoint), "Dispo
 assert(out, "Set E2E_ARTIFACT_DIR to a private output directory.");
 const python = process.env.PYTHON || path.join(root, "backend/.venv/bin/python");
 const fixture = JSON.parse(execFileSync(python, ["-c", `
-import asyncio, base64, json, runpy, secrets
+import asyncio, base64, json, runpy, secrets, trimesh
 from tests.part_type_cases import welded_frame
 from tests.test_pressure_screen import _tube_mesh
 f = runpy.run_path("../scripts/e2e/compare-rfq-key-fixture.py")
@@ -27,6 +28,7 @@ async def setup():
         print(json.dumps(dict(user=data["owner"]["email"], pw=pw,
             ids=[data["decisions"][key]["id"] for key in ("A","B")],
             frame=base64.b64encode(welded_frame()).decode(),
+            panel=base64.b64encode(trimesh.creation.box(extents=[20, 12, 3]).export(file_type="stl")).decode(),
             tube=base64.b64encode(_tube_mesh(100, 80, 40).export(file_type="stl")).decode())))
     finally:
         await f["eng"].dispose_engine()
@@ -216,6 +218,84 @@ async function upload(part) {
   }
 }
 
+// Use the same panel for both answers. Gzip sends even this small fixture
+// through the multipart upload, the queued worker and the persisted decision.
+async function storedPanel(pickPlastic) {
+  const name = pickPlastic ? "stored polymer" : "stored automatic";
+  await page.setViewportSize(pickPlastic ? { width: 1440, height: 960 } : { width: 390, height: 844 });
+  await page.goto("/app/check");
+  await page.getByLabel("Choose a CAD file to check").setInputFiles({
+    name: pickPlastic ? "panel.stl.gz" : "لوحة-候補-" + "panel-".repeat(12) + "sample.stl.gz",
+    mimeType: "application/gzip", buffer: gzipSync(Buffer.from(fixture.panel, "base64")),
+  });
+
+  // Give the user time to answer. Continue the original request without
+  // modifying any headers, payloads or responses.
+  const gate = Promise.withResolvers();
+  await page.route("**/api/proxy/uploads/multipart", async route => {
+    await gate.promise;
+    await route.continue();
+  }, { times: 1 });
+  let submitted;
+  try {
+    await page.getByRole("button", { name: "Check it", exact: true }).click();
+    const group = page.getByRole("radiogroup", { name: "Material class" });
+    const auto = group.getByRole("radio", { name: "Automatic", exact: true });
+    const plastic = group.getByRole("radio", { name: "Plastic", exact: true });
+    await auto.waitFor();
+    check(name + " starts automatic", await auto.isChecked() && !await plastic.isChecked());
+    await plastic.click();
+    check(name + " accepts plastic", await plastic.isChecked() && !await auto.isChecked());
+    if (!pickPlastic) await plastic.press("ArrowLeft");
+    const selected = pickPlastic ? plastic : auto;
+    await selected.scrollIntoViewIfNeeded();
+    check(name + " selection fits viewport", await selected.isChecked() && await group.evaluate(el =>
+      [...el.querySelectorAll("button")].every(button => {
+        const box = button.getBoundingClientRect();
+        return box.width > 0 && box.left >= 0 && box.right <= document.documentElement.clientWidth + 1;
+      })));
+    await screenshot(pickPlastic ? "stored-polymer" : "stored-automatic");
+    submitted = page.waitForResponse(r => r.request().method() === "POST" &&
+      new URL(r.url()).pathname === "/api/proxy/checks", { timeout: 90_000 });
+  } finally {
+    gate.resolve();
+  }
+  const response = await submitted;
+  assert.equal(response.status(), 202);
+  const payload = response.request().postDataJSON();
+  const job = await response.json();
+  check(name + " submits expected choice", pickPlastic
+    ? payload.material_class === "polymer" && job.material_class === "polymer"
+    : !Object.hasOwn(payload, "material_class") && job.material_class === null);
+  await page.waitForURL(url => /^\/app\/part\/[a-f0-9]{64}$/.test(url.pathname), { timeout: 120_000 });
+  await page.getByRole("navigation", { name: "Questions about this part" }).waitFor();
+  const { completed, decision } = await page.evaluate(async checkId => {
+    const read = async route => {
+      const res = await fetch("/api/proxy/" + route, { cache: "no-store" });
+      if (!res.ok) throw Error("Stored check evidence returned HTTP " + res.status);
+      return res.json();
+    };
+    const completed = await read("checks/" + encodeURIComponent(checkId));
+    if (!completed.cost_decision_id) throw Error("Worker did not save its cost decision");
+    const decision = await read("cost-decisions/" + encodeURIComponent(completed.cost_decision_id));
+    return { completed, decision };
+  }, job.check_id);
+  check(name + " checks uploaded file", completed.status === "done" && completed.source === "upload" &&
+    completed.mesh_hash === decision.mesh_hash && completed.part_url === new URL(page.url()).pathname &&
+    completed.cost_decision_id === decision.id && completed.timings_ms?.pricing >= 0);
+  const result = decision.result;
+  const origin = result.assumptions.find(a => a.name === "material_class")?.provenance;
+  const sheet = result.estimates.some(e => e.process === "sheet_metal");
+  if (pickPlastic) {
+    check("stored polymer persists USER pricing", result.material_class === "polymer" && origin === "USER" && !result.material_inference);
+    check("stored polymer excludes metal stock", result.estimates.length > 0 && !sheet && result.routing?.material_hint === "polymer");
+  } else {
+    check("stored automatic persists DEFAULT pricing", result.material_class === "aluminum" && origin === "DEFAULT");
+    check("stored automatic uses sheet inference", sheet && result.material_inference?.material_class === "aluminum");
+  }
+  await screenshot(pickPlastic ? "stored-polymer-result" : "stored-automatic-result");
+}
+
 // The browser considers a field covered by the fixed view bar "in view".
 // Start with it there, then use the keyboard and hit-test the actual text area.
 async function keyboardReturn(width) {
@@ -317,6 +397,14 @@ try {
   for (const width of [320, 390]) await mobileResult(width);
   for (const width of [320, 390, 768, 1280, 1440]) await keyboardReturn(width);
   await shareWithClipboardDenied();
+  for (const pickPlastic of [true, false]) {
+    try {
+      await storedPanel(pickPlastic);
+    } catch (error) {
+      await screenshot(pickPlastic ? "stored-polymer-failed" : "stored-automatic-failed").catch(() => {});
+      throw error;
+    }
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(checks.filter((item) => !item.pass), []);
   console.log(checks.length + " browser assertions passed");

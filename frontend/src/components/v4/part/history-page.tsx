@@ -25,6 +25,7 @@ import { currentlyApproved, priorStatus } from "../records/standing";
 import { R } from "../routes";
 import { Content, ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
 import { startCheck } from "./store";
+import { declaredMaterial } from "./material-choice";
 import { loadPartMesh, recheckStored } from "./api";
 import { listMachines, ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, qtyWord, savedMeasures, shortId, trimNum } from "./model";
@@ -193,7 +194,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
     setRechecking(true);
     try {
       const machines = await listMachines().then((x) => x.machines).catch(() => []);
-      await recheckStored(partKey, { materialClass: latest?.result.material_class ?? null, qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
+      await recheckStored(partKey, { materialClass: declaredMaterial(latest?.result), qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
       router.push(R.part(partKey));
     } catch (e) {
       setRecheckErr(e instanceof Error ? e.message : "The re-check didn’t finish.");
@@ -207,7 +208,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
       setRecheckErr("That's a different file from this part (its fingerprint doesn't match). Check it from Check a part to save it as its own part.");
       return;
     }
-    startCheck(f, { materialClass: latest?.result.material_class ?? "polymer" });
+    startCheck(f, { materialClass: declaredMaterial(latest?.result) });
     router.push(R.part(partKey));
   };
   return (

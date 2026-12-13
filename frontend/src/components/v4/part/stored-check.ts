@@ -440,7 +440,7 @@ export function retryStoredCheck(id: number, file?: File, filename?: string | nu
 }
 
 /** The material the check prices in; it can change until the check starts (the upload runs first). */
-export function setStoredMaterial(id: number, materialClass: string): boolean {
+export function setStoredMaterial(id: number, materialClass?: string): boolean {
   const c = checks.get(id);
   if (!c || !canPickStoredMaterial(c.phase)) return false;
   patch(id, { materialClass });

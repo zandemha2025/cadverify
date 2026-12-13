@@ -16,6 +16,7 @@ import { R } from "../routes";
 import { cx } from "../ui";
 import { usePart } from "../part/ctx";
 import { setPanel } from "../part/store";
+import { declaredMaterial } from "../part/material-choice";
 import { qtyWord } from "../part/model";
 import { ahaModel, ranOnMachines } from "./first-run";
 import { closeRecheck, type Recheck } from "./state";
@@ -134,7 +135,7 @@ export function Aha({ rc }: { rc: Recheck }) {
           </p>
           <div style={{ display: "flex", gap: 8, padding: "6px 12px" }}>
             {p.canRecheck ? (
-              <button className="btn ink sm" type="button" onClick={() => p.recheck({ materialClass: rc.before.material_class })}>
+              <button className="btn ink sm" type="button" onClick={() => p.recheck({ materialClass: declaredMaterial(rc.before) })}>
                 Re-check again
               </button>
             ) : null}

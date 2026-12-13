@@ -24,19 +24,30 @@ import "../onboard/onboard.css";
 import "./stored-check.css";
 
 const MATERIAL: Record<string, string> = Object.fromEntries(MATERIALS);
+const CHOICES: [string | undefined, string][] = [[undefined, "Automatic"], ...MATERIALS];
 
 /** "What will it be made of?" while the file uploads: the check prices in the answer. */
 function StoredMaterial({ id, current, open }: { id: number; current?: string; open: boolean }) {
   const material = current ? (MATERIAL[current] ?? current).toLowerCase() : null;
+  const group = React.useRef<HTMLSpanElement>(null);
+  const move = (event: React.KeyboardEvent, i: number) => {
+    const delta = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : ["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 0;
+    if (!delta) return;
+    event.preventDefault();
+    const next = (i + delta + CHOICES.length) % CHOICES.length;
+    setStoredMaterial(id, CHOICES[next][0]);
+    group.current?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
+  };
   return (
-    <div className="nb-ask set" role="group" aria-labelledby={`sc-mat-${id}`}>
+    <div className={cx("nb-ask", current && "set")} role="group" aria-labelledby={`sc-mat-${id}`}>
       <div className="q">
         <b id={`sc-mat-${id}`}>What will it be made of?</b>
-        <span aria-live="polite">{material ? `Pricing in ${material}` : "No material selected"}</span>
+        <span aria-live="polite">{material ? `Pricing in ${material}` : "Automatic material selection"}</span>
       </div>
-      <span className="seg" role="radiogroup" aria-label="Material class">
-        {MATERIALS.map(([k, label]) => (
-          <button key={k} type="button" role="radio" className={cx(current === k && "on")} aria-checked={current === k} disabled={!open} onClick={() => setStoredMaterial(id, k)}>
+      <span className="seg" role="radiogroup" aria-label="Material class" ref={group}>
+        {CHOICES.map(([k, label], i) => (
+          <button key={label} type="button" role="radio" className={cx(current === k && "on")} aria-checked={current === k}
+            tabIndex={current === k ? 0 : -1} disabled={!open} onClick={() => setStoredMaterial(id, k)} onKeyDown={(event) => move(event, i)}>
             {label}
           </button>
         ))}
@@ -234,7 +245,7 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
           ) : null}
           {failed ? null : <StoredMaterial id={id} current={c.materialClass} open={canPickStoredMaterial(c.phase)} />}
           <div className="ft">
-            <span>{failed ? (c.failure?.code === "CHECK_TOO_LARGE" || c.failure?.code?.startsWith("LINK_") || !c.checkId ? "Nothing was charged." : "Nothing after this step ran.") : "The same file always gets the same result."}</span>
+            <span>{failed ? (c.failure?.code === "CHECK_TOO_LARGE" || c.failure?.code?.startsWith("LINK_") || !c.checkId ? "Nothing was charged." : "Nothing after this step ran.") : "Material selection affects the price estimate. Geometry checks use the uploaded file."}</span>
           </div>
         </section>
       </section>
