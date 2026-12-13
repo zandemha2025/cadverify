@@ -110,6 +110,7 @@ jobs:
           build-args: |
             NEXT_PUBLIC_SENTRY_DSN=${{ env.NEXT_PUBLIC_SENTRY_DSN }}
             NEXT_PUBLIC_SENTRY_RELEASE=${{ inputs.release_sha }}
+            NEXT_PUBLIC_BUILD_SHA=${{ inputs.release_sha }}
           cache-from: type=gha,scope=aws-commercial-frontend
           cache-to: type=gha,mode=max,scope=aws-commercial-frontend
 

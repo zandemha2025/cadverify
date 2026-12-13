@@ -273,6 +273,20 @@ def test_frontend_dockerfile_matches_current_next_runtime_mode():
     assert 'CMD ["node", "node_modules/next/dist/bin/next", "start"]' in dockerfile
 
 
+def test_frontend_images_pin_the_public_build_to_the_source_commit():
+    # Each promotion builds separately. Sentry tags cannot establish image identity.
+    for workflow, job, commit in [
+        ("ci", "docker-build", "github.sha"),
+        ("aws-commercial-promote", "build-release-images", "inputs.release_sha"),
+        ("regulated-release", "build-sign", "github.sha"),
+    ]:
+        steps = load_yaml(f".github/workflows/{workflow}.yml")["jobs"][job]["steps"]
+        build, = [step["with"] for step in steps if step.get("with", {}).get("context") == "frontend"]
+        assert "NEXT_PUBLIC_BUILD_SHA=${{ " + commit + " }}" in build["build-args"].splitlines()
+    builder = read("frontend/Dockerfile").split("RUN npm run build")[0]
+    assert "ARG NEXT_PUBLIC_BUILD_SHA" in builder.splitlines()
+
+
 def test_frontend_image_probe_retries_an_initial_connection_reset(tmp_path):
     import shlex
     import socket

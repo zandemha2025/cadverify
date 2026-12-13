@@ -692,6 +692,7 @@ jobs:
           build-args: |
             NEXT_PUBLIC_SENTRY_DSN=${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
             NEXT_PUBLIC_SENTRY_RELEASE=${{ github.sha }}
+            NEXT_PUBLIC_BUILD_SHA=${{ github.sha }}
           cache-from: type=gha,scope=frontend-image
           cache-to: type=gha,mode=max,scope=frontend-image
 
@@ -778,20 +779,31 @@ jobs:
       - name: Exercise frontend image default startup and share image
         if: always() && steps.frontend-image.outcome == 'success'
         run: |
-          container=$(docker run --detach --publish 127.0.0.1::3000 "proofshape-ci/frontend:${GITHUB_SHA}")
+          # A stale runtime label must never replace the commit that produced the image.
+          container=$(docker run --detach --env PROOFSHAPE_BUILD_ID=0000000000000000000000000000000000000000 \
+            --publish 127.0.0.1::3000 "proofshape-ci/frontend:${GITHUB_SHA}")
           trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
           port=$(docker port "$container" 3000/tcp | awk -F: 'NR == 1 {print $NF}')
+          export port
           curl --fail --silent --show-error --retry 30 --retry-all-errors \
             --retry-delay 1 --retry-max-time 60 --max-time 3 \
             "http://127.0.0.1:${port}/opengraph-image" \
             --output outputs/security-proof/frontend-share.png
           python3 - <<'PY'
+          import os
           import struct
+          from http.client import HTTPConnection
           from pathlib import Path
           data = Path("outputs/security-proof/frontend-share.png").read_bytes()
           assert data[:8] == b"\x89PNG\r\n\x1a\n", "share route did not return PNG"
           assert struct.unpack(">II", data[16:24]) == (1200, 630), "unexpected share image dimensions"
-          print("Default frontend image startup served a 1200x630 PNG.")
+          client = HTTPConnection("127.0.0.1", int(os.environ["port"]), timeout=15)
+          client.request("GET", "/login")
+          login = client.getresponse()
+          assert login.status == 200, f"image login returned {login.status}"
+          assert login.getheader("X-ProofShape-Build") == os.environ["GITHUB_SHA"], "wrong web image revision"
+          client.close()
+          print("The web image served the expected commit and a 1200x630 PNG.")
           PY
 
       - name: Exercise backend image native STEP parser
