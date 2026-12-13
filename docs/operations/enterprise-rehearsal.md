@@ -78,13 +78,14 @@ release=$(mktemp -d)
 Review `release-*.json` in the output directory. Keep failed receipts alongside successful reruns. Treat a missing receipt or `completed: false` as a failed exercise.
 
 1. Compare the source revisions, schema heads, dependency locks and local package inventory. Record the deployed image digests and verified build attestations separately. The drill runs archived Python source.
-2. Check that the candidate worker completed the synthetic analysis on intermediate schema 0071. It requires tenant policies missing from the 0065 baseline. Mixed API and worker revisions must block admission. After the remaining migrations, compare `expanded_read` with `prior_result` and check `expanded_write` for a fresh analysis.
-3. Check both HTTP health codes during the outage. Expect 503 and a queue depth of at least one after the diagnostic upload. Only the synthetic probe may cross the closed gate in this exercise.
-4. Inspect `stale_worker` and `stale_web` separately. Each must block traffic with both health checks returning 200. Look for a matching release and schema after the restart. Verify the queue reaches zero.
-5. Compare `candidate_result` and `rollback_result`. Require one stored analysis, the same analysis ID and identical CSV hashes. Check that the prior release also completes a fresh upload against the expanded schema.
-6. For an incompatible migration, stop the rollout. Keep the prior schema until you test a compatible expansion. Defer destructive changes to a separate release after the rollback window.
+2. Check that `bridge.candidate_allowed` is false on 0071. Keep the prior services running through `0076_release_monitor`. Compare `expanded_read` with `prior_result` and check `expanded_write` for a fresh analysis.
+3. Check `new_worker_prior_api` on 0076. The prior API's diagnostic upload must complete while mixed revisions block admission. Require the [scheduled review and direct replay](../enterprise/release-verification.md#what-proves-the-scheduled-review-ran) to process exactly one due usage between them.
+4. Check both HTTP health codes during the outage. Expect 503 and a queue depth of at least one after the diagnostic upload. Only the synthetic probe may cross the closed gate in this exercise.
+5. Inspect `stale_worker` and `stale_web` separately. Each must block traffic with both health checks returning 200. Compare `aligned.reported_schema` and `aligned.heartbeat_release` under `observations` with the candidate schema and commit. Verify the queue reaches zero.
+6. Compare `candidate_result` and `rollback_result`. Require one stored analysis, the same analysis ID and identical CSV hashes. Check that the prior release also completes a fresh upload against the expanded schema.
+7. For an incompatible migration, stop the rollout. Keep the prior schema until you test a compatible expansion. Defer destructive changes to a separate release after the rollback window.
 
-The drill uses a socket-only database, loopback Redis, signed HTTP requests and real ARQ workers. It disables scheduled work and uses a short heartbeat. The collector compares the served login scripts with the archived build and sends a fresh challenge through the worker queue. Check routing, browser behavior and service identities again in the target environment. The rehearsal never switches live traffic.
+The drill uses a socket-only database, loopback Redis, signed HTTP requests and real ARQ workers. It preserves the worker schedule and shortens heartbeat expiry only for the outage. The collector compares the served login scripts with the archived build and sends a fresh challenge through the worker queue. Check routing, browser behavior and service identities again in the target environment. The rehearsal never switches live traffic.
 
 ## Measure a candidate window
 

@@ -4,13 +4,14 @@ The [release drill](../../scripts/enterprise/release_drill.py) starts from commi
 
 ## Migration order
 
-The candidate [batch worker](../../backend/src/jobs/batch_tasks.py) checks the submitting organization through [tenant policies](../../backend/src/services/tenant_jobs.py). Schema 0065 lacks that table. The drill starts the candidate worker only after applying migrations through 0071. It leaves the expanded schema in place during rollback.
+Keep the prior worker running until PostgreSQL reports `0076_release_monitor` in `alembic_version.version_num`. The [batch worker](../../backend/src/jobs/batch_tasks.py) needs [tenant policies](../../backend/src/services/tenant_jobs.py) at 0071. The [scheduled release review](../../backend/src/jobs/release_tasks.py) also runs at startup and reads `usage_release_watch`, which [migration 0076](../../backend/alembic/versions/0076_release_monitor.py) creates. A successful upload at 0071 would miss this dependency. The drill keeps the expanded schema during rollback.
 
 | Phase | Expected observation |
 | --- | --- |
 | Prior release | The prior web server, API and worker agree on the pinned revision at 0065. One upload persists one analysis. |
-| Intermediate schema | The prior API submits a diagnostic job to the candidate worker on 0071. The job finishes but the mixed revisions block admission. The prior worker then rejoins the prior API before the remaining migrations. |
-| Expanded schema | The prior services read the original result with the same analysis ID and CSV digest. A new upload also completes. |
+| Intermediate schema | The prior services stay healthy on 0071. The drill refuses to start the candidate worker and records `bridge.candidate_allowed` as false. |
+| Expanded schema | On 0076 the prior services read the original result with the same analysis ID and CSV digest. A new upload also completes. |
+| New worker, prior API | The candidate worker runs the scheduled review and handles a diagnostic upload from the prior API. The mixed revisions block admission. |
 | Stale worker | Only the worker runs the prior revision. Both health checks return 200. The mismatch blocks admission. |
 | Stopped worker | Both health checks return 503. One diagnostic upload stays queued. |
 | Stale web server | Only the web server runs the prior revision. Both health checks return 200. The mismatch blocks admission. |
@@ -19,9 +20,17 @@ The candidate [batch worker](../../backend/src/jobs/batch_tasks.py) checks the s
 
 ## What establishes identity
 
-Each web build receives its commit through `NEXT_PUBLIC_BUILD_SHA` at build time. The server starts without runtime release variables. Each observation reads the `X-ProofShape-Build` header on `/login` and compares the returned JavaScript files byte for byte with the corresponding build. The receipt records the file count and a digest of paths and contents. The API provides its build ID through `/health`.
+The prior web build receives `NEXT_PUBLIC_BUILD_SHA`. The candidate build receives only `RENDER_GIT_COMMIT` for its identity. At runtime the drill sets `PROOFSHAPE_BUILD_ID`, `RENDER_GIT_COMMIT`, `GITHUB_SHA` and `NEXT_PUBLIC_BUILD_SHA` to the prior commit on the candidate server. The `X-ProofShape-Build` header on `/login` must still identify the candidate. Each observation compares the served scripts byte for byte with the expected build. The receipt records the file count and a digest of paths and contents.
 
-Each running worker answers a fresh job on the same ARQ queue as the STL analysis. The [probe](../../scripts/enterprise/release_identity.py) uses the imported worker's source location, reads the Git archive commit and hashes the Python sources. The collector checks the challenge and process ID. The receipt retains a challenge digest and the outcome of the process check. This diagnostic job exists only in the isolated worker. The rehearsal disables unrelated scheduled jobs.
+Each running worker answers a fresh job on the same ARQ queue as the STL analysis. The [probe](../../scripts/enterprise/release_identity.py) uses the imported worker's source location, reads the Git archive commit and hashes the Python sources. The collector checks the challenge and process ID. The receipt retains a challenge digest and the outcome of the process check. This diagnostic job exists only in the isolated worker.
+
+The API provides its build ID through `/health`. The candidate API also reports `checks.postgres.schema_revision` on `/health/deep`. That value must match the database query. With the candidate worker running, `checks.worker.build_id` must identify the same commit as the queue probe. A legacy worker can remain healthy without a build ID.
+
+## What proves the scheduled review ran
+
+The drill creates one synthetic usage due for review before starting the candidate worker. ARQ runs its configured startup schedule. The drill retains the scheduled job's result for three minutes and checks that the database moved the next review into the future. It then sends the same review function directly through the private queue. The second call must leave the due time unchanged.
+
+Expect `sweeps.startup.checked` to equal 1, `sweeps.direct.checked` to equal 0 and `sweeps.advanced_once` to equal true. Both calls must report zero failures and alerts. HTTP health alone cannot satisfy these checks. This exercise covers one due review without supplier invitations or external notifications.
 
 ## Run on an isolated CI runner
 
