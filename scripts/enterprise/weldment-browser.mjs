@@ -137,7 +137,8 @@ await checkWorkspace(async (workspace) => {
   rec(
     "A material-only bid cannot enter the comparison",
     material.status === 422 &&
-      /eight fabrication costs/.test(material.data.detail) &&
+      material.data?.code === "VALIDATION_ERROR" &&
+      material.data.message === "Provide the eight fabrication costs for one completed assembly." &&
       !(await req(supplier, inbox + "/" + first.id)).data.offers.length &&
       !(await req(p, comparison)).data.groups.length,
   );
@@ -264,7 +265,8 @@ await checkWorkspace(async (workspace) => {
     "A replacement rejects the prior manifest and preserves buyer history",
     replacement.manifest_sha256 !== first.manifest_sha256 &&
       stale.status === 422 &&
-      /current assembly request/.test(stale.data.detail) &&
+      stale.data?.code === "VALIDATION_ERROR" &&
+      stale.data.message === "Use the current assembly request for this facility." &&
       (await req(supplier, inbox + "/" + first.id)).status === 404 &&
       history.invitation.status === "superseded" &&
       same(
