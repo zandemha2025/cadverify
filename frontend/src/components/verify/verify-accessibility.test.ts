@@ -34,10 +34,11 @@ test("service conditions are an explicit edit, not a run side effect", () => {
   assert.match(appSource, /saveServiceConditions\(meshHash, next,/);
 });
 
-// Regression: QA ISSUE-007 — material value/provenance follows the cost record;
-// selecting the API's undeclared polymer default is never mislabeled USER.
-test("material provenance follows the engine contract", () => {
+test("the selected material stays distinct from the material inferred by the engine", () => {
   assert.match(screenSource, /assumption\.name === "material_class"/);
   assert.match(screenSource, /normProv\(materialAssumption\.provenance\)/);
-  assert.match(appSource, /setMaterialTouched\(next !== "polymer"\)/);
+  assert.match(screenSource, /key: null, label: "Automatic"/);
+  assert.match(screenSource, /const on = materialClass === material\.key/);
+  assert.match(appSource, /\[materialClass, setMaterialClass\] = useState<string \| null>\(null\)/);
+  assert.match(appSource, /setMaterialClass=\{setMaterialClass\}/);
 });

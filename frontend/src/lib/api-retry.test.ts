@@ -13,6 +13,22 @@ const api = await import("./api.ts");
 const { partCheckHeaders } = await import("./verify/check-id.ts");
 hooks.deregister();
 
+test("cost uploads omit automatic material and preserve an explicit polymer choice", async (t) => {
+  const bodies: FormData[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit = {}) => {
+    assert.ok(init.body instanceof FormData);
+    bodies.push(init.body);
+    return Response.json({});
+  });
+  const file = new File(["test CAD"], "part.step");
+  for (const material_class of [null, "polymer", "steel", null]) {
+    await api.costEstimate(file, {
+      qty: "1", region: "auto", material_class, units: "mm", complexity: "moderate", cavities: 1,
+    });
+  }
+  assert.deepEqual(bodies.map((body) => body.getAll("material_class")), [[], ["polymer"], ["steel"], []]);
+});
+
 test("failed compute and writes run once; reads and keyed submissions retain bounded retries", async () => {
   const calls: RequestInit[] = [];
   let reply = async () => Response.json({ detail: "Analysis exceeded 60s timeout." }, { status: 504 });

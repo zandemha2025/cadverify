@@ -115,9 +115,8 @@ interface Props {
   onSaveConditions: (env: ServiceEnvironment) => Promise<{ ok: boolean; error: string | null }>;
   /** Conditions set before any part's record is shown, for the next verification. */
   onPendingConditions: (env: ServiceEnvironment | null) => void;
-  materialClass: string;
-  materialProvenance: "DEFAULT" | "USER";
-  setMaterialClass: (materialClass: string) => void;
+  materialClass: string | null;
+  setMaterialClass: (materialClass: string | null) => void;
   onPickFile: () => void;
   onReverify: () => void;
   onRetryCost: () => void;
@@ -161,6 +160,7 @@ const conditionInputStyle: CSSProperties = {
 };
 
 const MATERIAL_CLASSES = [
+  { key: null, label: "Automatic" },
   { key: "polymer", label: "Polymer" },
   { key: "aluminum", label: "Aluminum" },
   { key: "steel", label: "Steel" },
@@ -183,7 +183,6 @@ export function VerifyScreen(props: Props) {
     onSaveConditions,
     onPendingConditions,
     materialClass,
-    materialProvenance,
     setMaterialClass,
     onPickFile,
     onReverify,
@@ -262,7 +261,6 @@ export function VerifyScreen(props: Props) {
           onPendingConditions={onPendingConditions}
           onReverify={onReverify}
           materialClass={materialClass}
-          materialProvenance={materialProvenance}
           setMaterialClass={setMaterialClass}
         />
       </div>
@@ -290,7 +288,6 @@ function PersonalizationDoor({
   onPendingConditions,
   onReverify,
   materialClass,
-  materialProvenance,
   setMaterialClass,
 }: Pick<
   Props,
@@ -300,7 +297,6 @@ function PersonalizationDoor({
   | "onPendingConditions"
   | "onReverify"
   | "materialClass"
-  | "materialProvenance"
   | "setMaterialClass"
 >) {
   // Once a part's record was read, the editor shows its STORED conditions and
@@ -312,23 +308,21 @@ function PersonalizationDoor({
   const stale = !!result && conditionsChangedSinceRun(result.serviceEnvironment, result.partContext);
   const editable = !running && !(bound && result?.envError);
   const door = envDoorStatus(running, result, stale);
-  const materialAssumption = result?.cost?.assumptions.find(
+  const materialAssumption = result?.cost?.assumptions?.find(
     (assumption) => assumption.name === "material_class"
   );
-  const assumptionClass = materialAssumption?.unit.toLowerCase() ?? null;
-  const effectiveMaterialClass = assumptionClass && MATERIAL_CLASSES.some(
-    (material) => material.key === assumptionClass
-  )
-    ? assumptionClass
-    : materialClass;
   const effectiveMaterialProvenance = materialAssumption
     ? normProv(materialAssumption.provenance)
-    : materialProvenance;
+    : materialClass == null ? "DEFAULT" : "USER";
+  const pricedMaterial = result?.cost?.material_class;
+  const inferred = effectiveMaterialProvenance === "DEFAULT" && pricedMaterial && result?.cost?.material_inference?.material_class === pricedMaterial;
   const answerBasis = effectiveMaterialProvenance === "USER"
-    ? "The answer above uses your declared material and the service conditions stored on this part."
+    ? `This estimate uses ${pricedMaterial}, the material you selected.`
     : effectiveMaterialProvenance === "CAD"
-      ? "The answer above uses the material class read from this CAD file; confirm it if the annotation is not authoritative."
-      : "The answer above uses a default material until you declare one, and the service conditions stored on this part (ambient when none).";
+      ? `This estimate uses ${pricedMaterial} from the CAD file. Choose a material below to confirm or change it.`
+      : inferred
+        ? `The part geometry suggests ${pricedMaterial}. Choose a material below to confirm or change it.`
+        : `This estimate uses ${pricedMaterial} by default. Choose a material below to confirm or change it.`;
 
   return (
     <section
@@ -344,9 +338,9 @@ function PersonalizationDoor({
       <div style={{ marginBottom: 15 }}>
         <Kicker>MAKE THIS VERDICT YOURS · OPTIONAL</Kicker>
         <p style={{ margin: "6px 0 0", color: C.ink55, fontSize: 12.5, lineHeight: 1.55 }}>
-          {result
+          {pricedMaterial
             ? answerBasis
-            : "You can start with the defaults. Declare these only when they matter to your part."}
+            : "Automatic uses the material in your CAD file when available. Otherwise it uses the part geometry or a default."}
         </p>
       </div>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
@@ -372,7 +366,7 @@ function PersonalizationDoor({
       <div style={{ marginTop: 16, borderTop: `1px solid ${C.hair2}`, paddingTop: 14 }}>
         <Kicker>
           MATERIAL CLASS ·{" "}
-          <ProvChip p={effectiveMaterialProvenance} />
+          {inferred ? "Inferred" : <ProvChip p={effectiveMaterialProvenance} />}
         </Kicker>
         <div
           role="radiogroup"
@@ -380,10 +374,10 @@ function PersonalizationDoor({
           style={{ marginTop: 10, display: "flex", flexWrap: "wrap", gap: 8 }}
         >
           {MATERIAL_CLASSES.map((material) => {
-            const on = effectiveMaterialClass === material.key;
+            const on = materialClass === material.key;
             return (
               <button
-                key={material.key}
+                key={material.key ?? "auto"}
                 type="button"
                 role="radio"
                 aria-checked={on}

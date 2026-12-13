@@ -88,7 +88,7 @@ export function DecisionInspector({
   estimate: CostEstimate | null;
   process: string;
   qty: number;
-  materialClass: string;
+  materialClass: string | null;
   /** dotted override keys currently applied (for the Audit tab) */
   overrideKeys: string[];
   /** dotted engine key → value → real re-cost */

@@ -9,12 +9,14 @@ import type { CostEstimate, CostReport, ValidationResult } from "@/lib/api";
 import type { OwnedMachine } from "@/lib/verify/machine-api";
 import type { ServiceEnvironment } from "@/lib/verify/part-context";
 import { MATERIAL_CLASS_LABEL, cheapestAt, costLines, dimsText, money, plural, srcOf, trimNum, type Method } from "./model.ts";
+import { materialSource } from "./material-choice.ts";
 
 export type SureKind = "file" | "yours" | "typ";
 export type SureLens = "make" | "cost" | "use" | "shop" | "decide";
 
 export interface SureItem {
   kind: SureKind;
+  sourceLabel?: string;
   /** What it is ("Shape", "Range"). */
   k: string;
   /** What it rests on, in words. */
@@ -60,10 +62,16 @@ function shapeItem(i: SureInput): SureItem | null {
   return { kind: "file", k: "Shape", v: [`measured from your file: ${dims}`, faces != null ? `${faces.toLocaleString("en-US")} mesh triangles` : null, tight == null ? null : tight ? "closed solid" : "not a closed solid"].filter(Boolean).join(", ") };
 }
 
-function materialItem(i: SureInput): SureItem {
-  const cls = i.cost?.material_class ?? i.materialClass ?? null;
-  if (!cls || cls === "polymer") return { kind: "typ", k: "Material", v: `${MATERIAL_CLASS_LABEL.polymer.toLowerCase()}, the default until you choose another in Specs` };
-  return { kind: "yours", k: "Material", v: `${(MATERIAL_CLASS_LABEL[cls] ?? cls).toLowerCase()}, chosen for this check` };
+function materialItem(i: SureInput): { line: string; item: SureItem } {
+  const cls = i.cost?.material_class ?? i.materialClass;
+  const name = cls && (MATERIAL_CLASS_LABEL[cls] ?? cls).toLowerCase();
+  const source = i.cost ? materialSource(i.cost) : i.materialClass ? "USER" : null;
+  const k = "Material";
+  if (source === "USER") return { line: "your material", item: { kind: "yours", k, v: `${name}, chosen for this check` } };
+  if (source === "CAD") return { line: "material from CAD", item: { kind: "file", k, v: `${name}, read from the CAD file` } };
+  if (source === "INFERRED") return { line: "inferred material", item: { kind: "typ", sourceLabel: "Inferred", k, v: `${name}, estimated from the part geometry` } };
+  if (source === "DEFAULT") return { line: "default material", item: { kind: "typ", k, v: `${name}, the default until you choose a material in Specs` } };
+  return { line: "material source unknown", item: { kind: "typ", sourceLabel: "Unknown", k, v: name ? `${name}, source not recorded` : "No material recorded" } };
 }
 
 function conditionsItem(i: SureInput): SureItem {
@@ -120,9 +128,10 @@ export function sureOf(lens: SureLens, i: SureInput): Sure | null {
     const items: SureItem[] = [];
     if (shape) items.push(shape);
     items.push(pack ? { kind: "yours", k: "Design rules", v: `rule pack ${pack.name} ${pack.version}` } : { kind: "typ", k: "Design rules", v: "typical limits for each process, cited on each problem" });
-    items.push(materialItem(i));
+    const material = materialItem(i);
+    items.push(material.item);
     items.push(conditionsItem(i));
-    const line = `Shape from your file · ${pack ? "your rule pack" : "typical design rules"} · ${items.find((x) => x.k === "Material")!.kind === "typ" ? "default material" : "your material"}`;
+    const line = `Shape from your file · ${pack ? "your rule pack" : "typical design rules"} · ${material.line}`;
     return { line, items, next: hasEnv(i.env) ? null : { text: "Set where it’s used", to: "conditions" } };
   }
   if (lens === "cost" || lens === "decide") {
@@ -134,7 +143,7 @@ export function sureOf(lens: SureLens, i: SureInput): Sure | null {
     return { line: c.line, items, next };
   }
   if (lens === "use") {
-    const items = [conditionsItem(i), materialItem(i)];
+    const items = [conditionsItem(i), materialItem(i).item];
     return { line: hasEnv(i.env) ? "Your conditions · ruled-out materials cite their standard" : "No conditions set · nothing ruled out yet", items, next: null };
   }
   // In-house

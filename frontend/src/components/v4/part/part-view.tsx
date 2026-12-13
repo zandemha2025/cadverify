@@ -105,7 +105,7 @@ export function PartView({
   /** A quantity from the link (?qty=N): shown at that quantity, or the nearest one the check priced. */
   initialQty?: number | null;
   canRecheck: boolean;
-  onRecheck: (opts?: { materialClass?: string; qty?: number }) => void;
+  onRecheck: (opts?: { materialClass?: string | null; qty?: number }) => void;
   onRetryPrices: () => void;
   onDropFile?: (file: File) => void;
   /** Ask for the 3D preview again (same file, same check) after it failed. */

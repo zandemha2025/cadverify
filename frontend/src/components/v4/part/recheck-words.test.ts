@@ -32,6 +32,16 @@ test("the same pick at a new price reads as a price change", () => {
   assert.match(recheckSummary(b, a, 250, null), /at 250: ScaleCAD's pick 3-axis milling on your KCM Mill 3, \$17\.89 → \$18\.73 each · no check used$/);
 });
 
+test("confirming a material or returning to automatic is visible even if the price and class stay the same", () => {
+  const priced = (provenance: string) => cost({}, {
+    material_class: "polymer",
+    assumptions: [{ name: "material_class", provenance }],
+  });
+  assert.equal(recheckReason(priced("DEFAULT"), priced("USER")), "in plastic as selected");
+  assert.equal(recheckReason(priced("USER"), priced("CAD")), "with automatic material selection");
+  assert.equal(recheckReason(priced("USER"), priced("USER")), "with your machines and conditions");
+});
+
 test("refusals are said in plain words, the server's own words kept for Details (buyer-04, buyer-05)", () => {
   const gmsh = "Could not tessellate this part: gmsh could not mesh the geometry [rung 2 exceeded 15s cap] (all 3 mesh strategies failed).";
   const r = plainError("recheck", 400, gmsh);

@@ -34,6 +34,7 @@ import {
   type ValidationResult,
 } from "@/lib/api";
 import { API_BASE } from "@/lib/api-base";
+import { DEFAULT_COST_OPTIONS } from "@/lib/cost-options";
 import { fetchSourceKept, recheckStored } from "../part/api";
 import { partCheckHeaders } from "@/lib/verify/check-id";
 import { computeMeshHash } from "@/lib/verify/part-context";
@@ -87,17 +88,6 @@ export interface WbState {
   pkgId: string | null;
 }
 
-export const DEFAULT_OPTIONS: CostOptions = {
-  qty: "50,5000",
-  region: "auto",
-  cavities: 1,
-  complexity: "moderate",
-  material_class: "polymer",
-  units: "mm",
-  shop: null,
-  overrides: {},
-};
-
 function empty(): WbState {
   return {
     key: null,
@@ -109,7 +99,7 @@ function empty(): WbState {
     decisionsError: null,
     decision: null,
     kept: null,
-    opts: DEFAULT_OPTIONS,
+    opts: DEFAULT_COST_OPTIONS,
     report: null,
     baseline: null,
     cost: { phase: "idle", error: null, geom: null, pending: null },

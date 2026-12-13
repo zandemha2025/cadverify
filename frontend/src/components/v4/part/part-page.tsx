@@ -14,7 +14,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { fetchRevisions, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
 import { recheckSummary } from "./recheck-words";
-import { declaredMaterial } from "./material-choice";
+import { recheckMaterial } from "./material-choice";
 import { setStoredRecheck } from "./recheck-state";
 import { keptToastLine } from "./kept-job-model";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
@@ -211,8 +211,8 @@ export function PartPage({ partKey }: { partKey: string }) {
     }
   }, []);
   const recheck = React.useCallback(
-    (opts?: { materialClass?: string; orientation?: string | null; qty?: number }) => {
-      const materialClass = opts?.materialClass ?? (activeCheck?.materialChosen ? activeCheck.materialClass : declaredMaterial(data?.cost));
+    (opts?: { materialClass?: string | null; orientation?: string | null; qty?: number }) => {
+      const materialClass = recheckMaterial(opts?.materialClass, activeCheck, data?.cost);
       // A quantity typed in Other quantity is priced by the model from the kept file (no check used),
       // then shown: the page, the problem costs and the fix savings all move to it.
       const requested = opts?.qty;
@@ -227,7 +227,7 @@ export function PartPage({ partKey }: { partKey: string }) {
         if (recordId) showRecord(null);
         openPrice();
         startCheck(file, {
-          materialClass,
+          materialClass: materialClass ?? undefined,
           quantity: opts?.qty,
           sample: session?.sample,
           orientation: opts?.orientation !== undefined ? opts.orientation : shownOrientation,
@@ -237,7 +237,10 @@ export function PartPage({ partKey }: { partKey: string }) {
       // No file in this browser: price it again from the kept file. The decision is saved like an
       // upload's, so reloading the part shows it.
       if (kept !== true || storedRunning) return;
-      const what = requested != null ? `at ${qtyWord(requested)}` : materialClass && materialClass !== data?.cost?.material_class ? `in ${MATERIAL_WORD[materialClass] ?? materialClass}` : "with your machines and conditions";
+      const what = requested != null ? `at ${qtyWord(requested)}`
+        : opts?.materialClass === null ? "with automatic material selection"
+        : opts?.materialClass ? `in ${MATERIAL_WORD[opts.materialClass] ?? opts.materialClass}`
+        : "with your machines and conditions";
       // What the page shows now, to say what the re-check changed against it.
       const before = data?.cost ?? null;
       // The records the page knew when pressed: one that appears later was saved meanwhile.
@@ -277,7 +280,7 @@ export function PartPage({ partKey }: { partKey: string }) {
           setStored({ s: "error", msg, detail: err?.detail ?? null, limit: !!err?.limit });
         });
     },
-    [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, recordId, activeCheck?.materialChosen, activeCheck?.materialClass, session?.sample, data?.cost, askedQty, shownOrientation],
+    [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, recordId, activeCheck, session?.sample, data?.cost, askedQty, shownOrientation],
   );
 
   if (!lens) return null;

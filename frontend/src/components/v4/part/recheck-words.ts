@@ -7,6 +7,7 @@
  */
 import type { CostReport, CostRecommendation } from "@/lib/api";
 import { days, methodName, money, qtyWord } from "./model.ts";
+import { materialSource } from "./material-choice.ts";
 import { runSpecs, sameSpecs, specLines } from "./specs.ts";
 
 const MATERIAL_WORD: Record<string, string> = { polymer: "plastic", aluminum: "aluminum", steel: "steel", stainless: "stainless steel", titanium: "titanium" };
@@ -34,6 +35,12 @@ export function recheckReason(before: CostReport | null, after: CostReport): str
   if (!sameSpecs(a, b)) return b ? "with the saved specs" : "without specs";
   if (before?.material_class && after.material_class && before.material_class !== after.material_class) {
     return `in ${MATERIAL_WORD[after.material_class] ?? after.material_class}`;
+  }
+  const previous = materialSource(before);
+  const next = materialSource(after);
+  if (previous && next && previous !== next) {
+    if (next === "USER") return `in ${MATERIAL_WORD[after.material_class] ?? after.material_class} as selected`;
+    if (previous === "USER") return "with automatic material selection";
   }
   return "with your machines and conditions";
 }

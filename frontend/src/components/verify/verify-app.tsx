@@ -107,8 +107,7 @@ export function VerifyApp({
     "idle" | "running" | "ready" | "error"
   >("idle");
   const [guidedSummaryOpen, setGuidedSummaryOpen] = useState(false);
-  const [materialClass, setMaterialClass] = useState("polymer");
-  const [materialTouched, setMaterialTouched] = useState(false);
+  const [materialClass, setMaterialClass] = useState<string | null>(null);
   const [result, setResult] = useState<VerifyResult | null>(null);
   const [running, setRunning] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -987,14 +986,7 @@ export function VerifyApp({
                   pendingConditions.current = next;
                 }}
                 materialClass={materialClass}
-                materialProvenance={materialTouched ? "USER" : "DEFAULT"}
-                setMaterialClass={(next) => {
-                  // The backend contract treats "polymer" as the undeclared
-                  // default; do not label it USER until the API can preserve an
-                  // explicit-default declaration separately.
-                  setMaterialTouched(next !== "polymer");
-                  setMaterialClass(next);
-                }}
+                setMaterialClass={setMaterialClass}
                 onPickFile={pickOwnFile}
                 onReverify={onReverify}
                 onRetryCost={onRetryCost}

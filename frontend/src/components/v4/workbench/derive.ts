@@ -24,6 +24,8 @@ import type {
 import { deriveBreakeven, recommendAt, unitCostAt, type Breakeven, type ProcessCurve } from "../../../lib/breakeven.ts";
 import { flattenIssues, issueProcesses } from "../../../lib/dfm-scope.ts";
 import { parseCalibration } from "../../../lib/cost-views.ts";
+import { DEFAULT_COST_OPTIONS, materialFromSelect } from "../../../lib/cost-options.ts";
+import { declaredMaterial } from "../part/material-choice.ts";
 import { openingQty } from "../part/model.ts";
 import { ROUNDING_KEY, footLines, foldedTooling, roundingWords } from "../../../lib/cost-lines.ts";
 import {
@@ -52,7 +54,7 @@ export interface FormDraft {
   cav: string;
 }
 
-export const DEFAULT_FORM: FormDraft = { qty: "50, 5000", mat: "polymer", reg: "auto", units: "mm", cx: "moderate", cav: "1" };
+export const DEFAULT_FORM = optionsToForm(DEFAULT_COST_OPTIONS);
 
 export const QTY_RULE = "Use 1 to 6 whole numbers from 1 to 10,000,000, separated by commas.";
 export const CAV_RULE = "Enter a whole number, 1 or more.";
@@ -85,7 +87,7 @@ export function formToOptions(form: FormDraft, base?: Pick<CostOptions, "shop" |
     region: form.reg,
     cavities: Math.max(1, Math.round(Number(form.cav) || 1)),
     complexity: form.cx,
-    material_class: form.mat,
+    material_class: materialFromSelect(form.mat),
     units: form.units,
     shop: base?.shop ?? null,
     overrides: { ...(base?.overrides ?? {}) },
@@ -95,7 +97,7 @@ export function formToOptions(form: FormDraft, base?: Pick<CostOptions, "shop" |
 export function optionsToForm(opts: CostOptions): FormDraft {
   return {
     qty: qtyParts(opts.qty).join(", "),
-    mat: opts.material_class,
+    mat: opts.material_class ?? "auto",
     reg: opts.region || "auto",
     units: opts.units,
     cx: opts.complexity,
@@ -112,7 +114,7 @@ export function sameForm(a: FormDraft, b: FormDraft): boolean {
 
 /**
  * The inputs behind a saved report, read off the report itself: its quantities,
- * material class, the complexity and cavity assumptions, the bound shop (from
+ * declared material, the complexity and cavity assumptions, the bound shop (from
  * the calibration note) and the region multiplier's own source line. Overrides
  * can't be recovered from a saved report, so they start empty.
  */
@@ -129,7 +131,7 @@ export function optionsFromReport(report: CostReport, shops: readonly ShopProfil
     region: shop || !region || region === "US" ? "auto" : region,
     cavities: cav && cav >= 1 ? Math.round(cav) : 1,
     complexity: cx && ["simple", "moderate", "complex", "very_complex"].includes(cx) ? cx : "moderate",
-    material_class: report.material_class || "polymer",
+    material_class: declaredMaterial(report) ?? null,
     units,
     shop,
     overrides: {},

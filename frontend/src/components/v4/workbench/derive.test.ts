@@ -166,12 +166,44 @@ test("form round trip keeps the shop and overrides; sameForm ignores spacing", (
   assert.ok(!sameForm(optionsToForm(opts), { ...DEFAULT_FORM, qty: "50,5000", cav: "2" }));
 });
 
+test("automatic, explicit polymer and returning to automatic are distinct edits", () => {
+  const automatic = formToOptions(DEFAULT_FORM);
+  assert.equal(automatic.material_class, null);
+  const polymer = { ...DEFAULT_FORM, mat: "polymer" };
+  assert.ok(!sameForm(DEFAULT_FORM, polymer));
+  const declared = formToOptions(polymer, automatic);
+  assert.equal(declared.material_class, "polymer");
+  assert.ok(sameForm(optionsToForm(declared), polymer));
+  assert.equal(formToOptions(DEFAULT_FORM, declared).material_class, null);
+});
+
+test("changing quantity on a reopened part carries only a user-declared material", () => {
+  for (const [material, source, expected] of [
+    ["steel", "CAD", null],
+    ["polymer", "DEFAULT", null],
+    ["stainless", null, null],
+    ["polymer", "USER", "polymer"],
+    ["steel", "USER", "steel"],
+  ] as const) {
+    const saved = report({ material_class: material });
+    if (source) saved.assumptions.push({
+      name: "material_class", unit: material, value: 0, source: "material",
+      provenance: source,
+    });
+    const opts = optionsFromReport(saved, []);
+    assert.equal(opts.material_class, expected, `${source} ${material}`);
+    const next = formToOptions({ ...optionsToForm(opts), qty: "120" }, opts);
+    assert.equal(next.material_class, expected);
+    assert.equal(next.qty, "120");
+  }
+});
+
 test("options read back off a saved report", () => {
   const o = optionsFromReport(report({ notes: ["Calibrated to shop 'Midwest Precision CNC' (region US): 19 rate(s). Source: export."] }), [
     { id: "midwest-precision-cnc", name: "Midwest Precision CNC", region: "US", source: null },
   ]);
   assert.equal(o.qty, "1,10,100");
-  assert.equal(o.material_class, "stainless");
+  assert.equal(o.material_class, null, "the saved result has no material declaration");
   assert.equal(o.complexity, "complex");
   assert.equal(o.cavities, 2);
   assert.equal(o.shop, "midwest-precision-cnc");

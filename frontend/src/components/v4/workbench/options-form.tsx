@@ -39,6 +39,7 @@ export function OptionsForm({
       <label className="field">
         Material class
         <select value={form.mat} onChange={up("mat")} disabled={disabled}>
+          <option value="auto">Automatic</option>
           {MATERIAL_OPTIONS.map(([v, l]) => (
             <option key={v} value={v}>
               {l}

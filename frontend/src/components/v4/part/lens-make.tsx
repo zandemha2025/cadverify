@@ -6,6 +6,7 @@ import { closestUnconfirmedModel, identityCardModel } from "@/lib/verify/identit
 import { confirmIdentity } from "@/lib/verify/identity-api";
 import { Loading, cx } from "../ui";
 import { usePart } from "./ctx";
+import { selectedMaterial } from "./material-choice";
 import {
   VERDICT_LABEL,
   canMakeCount,
@@ -230,7 +231,7 @@ function Fixes() {
 export function makeTop(p: ReturnType<typeof usePart>, problems: { severity: string }[]): { title: string; meta: string; figs: FigItem[] } {
   const v = p.data.validation;
   // With no price back (it didn't finish), the material the check was asked for, not the default (me-12).
-  const cls = p.data.cost?.material_class ?? p.session?.materialClass ?? null;
+  const cls = p.data.cost?.material_class ?? (p.session ? selectedMaterial(p.session) : null);
   // Busy is the server's, not the file's: "waiting for room", never a warning (capacity D1–D3).
   const bv = busyView(p.session);
   const busyCheck = bv?.phase === "waiting" && (viewStep(bv) === "probe" || viewStep(bv) === "validate");

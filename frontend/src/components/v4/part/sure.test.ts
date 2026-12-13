@@ -53,7 +53,7 @@ function input(over: Partial<SureInput> = {}, costExtra: AnyObj = {}): SureInput
     estimates: [est("mjf", 10, 7.5, costExtra)],
     engine_feasibility: [],
     notes: [],
-    assumptions: [],
+    assumptions: [{ name: "material_class", value: 0, unit: "polymer", provenance: "DEFAULT", source: "fixture" }],
     decision: null,
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -86,6 +86,29 @@ test("Process: shape from the file, typical rules, default material, no conditio
   const hot = sureOf("make", input({ env: { max_temp_c: 120 } as never }))!;
   assert.equal(hot.items.find((x) => x.k === "Conditions")!.kind, "yours");
   assert.equal(hot.next, null);
+});
+
+test("the Process and Specs explanations label the source, even for explicit plastic", () => {
+  const base = input();
+  for (const [material, provenance, kind, description] of [
+    ["polymer", "USER", "yours", "your material"],
+    ["polymer", "CAD", "file", "material from CAD"],
+    ["steel", "CAD", "file", "material from CAD"],
+    ["aluminum", "DEFAULT", "typ", "inferred material"],
+  ] as const) {
+    const cost = {
+      ...base.cost!, material_class: material,
+      assumptions: [{ name: "material_class", value: 0, unit: material, provenance, source: "fixture" }],
+      material_inference: provenance === "DEFAULT" ? { material_class: material, badge: "Inferred", reason: "sheet" } : undefined,
+    };
+    const process = sureOf("make", { ...base, cost })!;
+    assert.ok(process.line.endsWith(description), process.line);
+    assert.equal(sureOf("use", { ...base, cost })!.items.find((x) => x.k === "Material")!.kind, kind);
+  }
+  const failed = sureOf("make", { ...base, cost: null, materialClass: "polymer" })!;
+  assert.match(failed.line, /your material/);
+  const legacy = sureOf("make", { ...base, cost: { ...base.cost!, assumptions: [] } })!;
+  assert.match(legacy.line, /material source unknown/);
 });
 
 test("In-house with no machines says nothing is checked, and where to add one", () => {

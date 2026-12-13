@@ -1115,7 +1115,7 @@ export interface CostAssumption {
   name: string;
   value: number;
   unit: string;
-  provenance: Provenance;
+  provenance: Provenance | "CAD";
   source: string;
   /** The org's published rate card version this value comes from; absent for a typical value. */
   rate_card?: number;
@@ -1234,7 +1234,8 @@ export interface CostOptions {
   region: string; // "auto" | US|EU|MX|CN|IN|SA ("auto" => omit, shop region or US)
   cavities: number; // >= 1
   complexity: string; // simple|moderate|complex|very_complex
-  material_class: string; // polymer|aluminum|steel|stainless|titanium
+  /** null lets the engine read the file. Every class, including polymer, is a declaration. */
+  material_class: string | null;
   /** Explicit interpretation for unitless STL/mesh coordinates. */
   units: "mm" | "inch";
   /** per-shop calibration profile id (see getShops). null/undefined => generic defaults. */
@@ -1299,7 +1300,7 @@ async function _costEstimate(
   if (opts.region && opts.region !== "auto") form.append("region", opts.region);
   form.append("cavities", String(opts.cavities));
   form.append("complexity", opts.complexity);
-  form.append("material_class", opts.material_class);
+  if (opts.material_class != null) form.append("material_class", opts.material_class);
   form.append("units", opts.units);
   // Per-shop calibration (F1): bind the shop's real rates → SHOP-tagged number.
   if (opts.shop) form.append("shop", opts.shop);

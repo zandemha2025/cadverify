@@ -25,7 +25,7 @@ import { currentlyApproved, priorStatus } from "../records/standing";
 import { R } from "../routes";
 import { Content, ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
 import { startCheck } from "./store";
-import { declaredMaterial } from "./material-choice";
+import { declaredMaterial, recheckMaterial } from "./material-choice";
 import { loadPartMesh, recheckStored } from "./api";
 import { listMachines, ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, qtyWord, savedMeasures, shortId, trimNum } from "./model";
@@ -194,7 +194,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
     setRechecking(true);
     try {
       const machines = await listMachines().then((x) => x.machines).catch(() => []);
-      await recheckStored(partKey, { materialClass: declaredMaterial(latest?.result), qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
+      await recheckStored(partKey, { materialClass: recheckMaterial(undefined, null, latest?.result), qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
       router.push(R.part(partKey));
     } catch (e) {
       setRecheckErr(e instanceof Error ? e.message : "The re-check didn’t finish.");

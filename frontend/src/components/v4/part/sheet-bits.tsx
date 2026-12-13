@@ -8,6 +8,7 @@ import { useShell } from "../shell";
 import { cx } from "../ui";
 import { usePart } from "./ctx";
 import { MATERIAL_CLASS_LABEL, ratesNote } from "./model";
+import { selectedMaterial } from "./material-choice";
 import { plainError } from "./plain-errors";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
@@ -60,12 +61,13 @@ function SureLine({ lens, route = null }: { lens: SureLens; route?: string | nul
   const p = usePart();
   const [open, setOpen] = React.useState(false);
   const id = React.useId();
+  const materialClass = p.session ? selectedMaterial(p.session) : null;
   const sure = React.useMemo(
     () =>
       p.checking || p.interrupted
         ? null
-        : sureOf(lens, { validation: p.data.validation, cost: p.data.cost, machines: p.data.machines, env: p.data.runEnvironment, methods: p.methods, q: p.q, route, materialClass: p.session?.materialClass ?? null }),
-    [lens, p.checking, p.interrupted, p.data.validation, p.data.cost, p.data.machines, p.data.runEnvironment, p.methods, p.q, route, p.session?.materialClass],
+        : sureOf(lens, { validation: p.data.validation, cost: p.data.cost, machines: p.data.machines, env: p.data.runEnvironment, methods: p.methods, q: p.q, route, materialClass }),
+    [lens, p.checking, p.interrupted, p.data.validation, p.data.cost, p.data.machines, p.data.runEnvironment, p.methods, p.q, route, materialClass],
   );
   if (!sure) return null;
   const to = sure.next ? SURE_TO[sure.next.to] : null;
@@ -80,7 +82,7 @@ function SureLine({ lens, route = null }: { lens: SureLens; route?: string | nul
         <div className="sure-d swap" id={id}>
           {sure.items.map((x) => (
             <div key={x.k} className="sure-r">
-              <span className={cx("src", `s-${x.kind}`)}>{SURE_SRC[x.kind]}</span>
+              <span className={cx("src", `s-${x.kind}`)}>{x.sourceLabel ?? SURE_SRC[x.kind]}</span>
               <span>
                 <b>{x.k}</b> {x.v}
               </span>
@@ -287,7 +289,7 @@ function RunState() {
 }
 
 export function classLabel(cls: string | null | undefined): string {
-  return cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : "Plastic";
+  return cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : "Material unknown";
 }
 
 /** "sour gas, corrosive, up to 120 °C, NACE MR0175" from the stored conditions. */

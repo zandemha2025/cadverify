@@ -140,6 +140,7 @@ function errorCode(body: unknown): string | null {
 export async function recheckStored(
   key: string,
   opts: {
+    /** undefined reuses saved input, null re-evaluates the file without a declaration. */
     materialClass?: string | null;
     qty?: number[];
     owned?: string[];
@@ -155,7 +156,7 @@ export async function recheckStored(
   },
 ): Promise<StoredRecheck> {
   const q = new URLSearchParams();
-  if (opts.materialClass) q.set("material_class", opts.materialClass);
+  if (opts.materialClass !== undefined) q.set("material_class", opts.materialClass ?? "auto");
   if (opts.qty?.length) q.set("qty", opts.qty.join(","));
   const owned = (opts.owned ?? []).filter((p) => KNOWN_ENGINE_PROCESSES.has(p));
   if (owned.length) q.set("owned_processes", owned.join(","));

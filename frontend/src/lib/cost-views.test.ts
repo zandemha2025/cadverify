@@ -232,6 +232,7 @@ test("driverOverrideKey maps each driver to the underlying RATE it actually re-c
   assert.equal(driverOverrideKey("labor_cost", "cnc_milling", "aluminum"), "labor_rate");
   assert.equal(driverOverrideKey("setup_cost", "cnc_milling", "aluminum"), "labor_rate");
   assert.equal(driverOverrideKey("material_cost", "cnc_milling", "aluminum"), "material_price.@aluminum");
+  assert.equal(driverOverrideKey("material_cost", "cnc_milling", null), null);
   assert.equal(driverOverrideKey("unknown_driver", "cnc_milling", "aluminum"), null);
 });
 
