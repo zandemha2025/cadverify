@@ -126,6 +126,23 @@ async def test_receipt_requires_exact_operations_even_when_two_prices_have_the_s
         assert not success(await buyer.get("/comparison/" + w["usage_id"]))["groups"]
 
 
+async def test_correction_after_preview_rejects_the_previous_bid_at_commit(plant):  # noqa: F811
+    w = plant
+    path = "/inbox/" + await invite(w, "alfa")
+    async with client(w, "alfa") as supplier, client(w, "buyer") as buyer:
+        manifest = success(await supplier.get(path))["invitation"]["manifest_sha256"]
+        first = success(await supplier.post(path + "/offers", json=bid(manifest)))
+        draft = success(await buyer.post("/imports/preview", json={"rows": [observation(w, first)]}))
+        assert draft["rows"][0]["status"] == "ready"
+        changed = bid(manifest, previous_id=first["id"], idempotency_key="correction")
+        changed["scope"]["fabrication"]["breakdown"] = dict(SUPPLIED, cutting="1", fit_up="2")
+        corrected = success(await supplier.post(path + "/offers", json=changed))
+        assert corrected["version"] == 2 and corrected["amount"] == first["amount"]
+        committed = success(await buyer.post("/imports/" + draft["id"] + "/commit"))
+        assert committed["rows"][0]["status"] == "rejected"
+        assert success(await buyer.get("/register"))["records"] == []
+
+
 @pytest.mark.parametrize("with_scope", [False, True])
 async def test_historical_bid_stays_readable_and_retryable_but_cannot_rank_or_verify(
     plant, monkeypatch, with_scope,  # noqa: F811

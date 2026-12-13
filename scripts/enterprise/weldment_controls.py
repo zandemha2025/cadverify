@@ -68,7 +68,7 @@ def main(out: Path):
             print(f"{guard} caught by {test[2:]}", flush=True)
         restored = trial(working, "")
         passed = re.search(r"^(\d+) passed in ", restored.stdout, re.M)
-        if restored.returncode != 0 or not passed or int(passed[1]) < 5:
+        if restored.returncode != 0 or not passed or int(passed[1]) < 6:
             raise SystemExit("The intact fabrication tests did not all pass after restoring the guards.")
         results["restored_tests_passed"] = int(passed[1])
     (out / "weldment-controls.json").write_text(json.dumps(results, indent=2) + "\n")
