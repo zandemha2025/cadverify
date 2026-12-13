@@ -11,7 +11,7 @@ from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from release_identity import rehearsal_web
+from release_identity import INTERMEDIATE_SCHEMA, PRIOR, PRIOR_SCHEMA, rehearsal_web, worker_allowed
 
 ROLES = ("founder", "buyer_security", "counsel")
 SCOPE = ("tenant", "environment", "data_class", "use", "facilities", "providers", "regions", "policy_revision",
@@ -30,12 +30,28 @@ LOCAL_REVIEW_HEADER = "<small>ScaleCAD / Operations rehearsal</small>"
 
 def release_ready(levels, sha, schema, *, rehearsal=False):
     web = rehearsal_web(sha) if rehearsal is True else sha
-    return bool(isinstance(levels, dict) and isinstance(sha, str) and isinstance(schema, str)
-                and re.fullmatch("[a-f0-9]{40}", sha) and re.fullmatch(r"[0-9]{4}_[a-z0-9_]+", schema)
-                and levels.get("healthy") is True and levels.get("schema") == schema
-                and all(levels.get(probe) == 200 for probe in ("health_http", "deep_http"))
-                and re.fullmatch("[a-f0-9]{40}", web) and levels.get("web") == web
-                and levels.get("api") == levels.get("worker") == sha)
+    if not (
+        isinstance(levels, dict) and isinstance(sha, str) and isinstance(schema, str)
+        and re.fullmatch("[a-f0-9]{40}", sha) and re.fullmatch(r"[0-9]{4}_[a-z0-9_]+", schema)
+        and levels.get("healthy") is True and levels.get("state") == "ok"
+        and levels.get("schema") == schema
+        and all(levels.get(probe) == 200 for probe in ("health_http", "deep_http"))
+        and re.fullmatch("[a-f0-9]{40}", web) and levels.get("web") == web
+        and levels.get("api") == levels.get("worker") == sha
+    ):
+        return False
+    if rehearsal is True and sha == PRIOR:
+        # The pinned prior API reported worker state but neither deep identity field.
+        return (
+            (schema in (PRIOR_SCHEMA, INTERMEDIATE_SCHEMA) or worker_allowed(schema))
+            and levels.get("reported_schema") is None
+            and levels.get("heartbeat_release") is None
+        )
+    return (
+        worker_allowed(schema)
+        and levels.get("reported_schema") == schema
+        and levels.get("heartbeat_release") == sha
+    )
 
 
 def utc(value):

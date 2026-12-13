@@ -11,6 +11,7 @@ from pathlib import Path
 import release_policy as policy
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from operations_report import render
+from release_identity import INTERMEDIATE_SCHEMA, PRIOR, PRIOR_SCHEMA, PRIOR_WEB, WORKER_SCHEMA
 
 END = datetime(2030, 1, 31, tzinfo=UTC)
 SHA = "a" * 40
@@ -49,27 +50,75 @@ class ReleaseTests(unittest.TestCase):
             "web": SHA,
             "api": SHA,
             "worker": SHA,
-            "schema": "0071_workload",
+            "schema": WORKER_SCHEMA,
+            "reported_schema": WORKER_SCHEMA,
+            "heartbeat_release": SHA,
+            "state": "ok",
             "healthy": True,
             "health_http": 200,
             "deep_http": 200,
         }
-        self.assertTrue(policy.release_ready(levels, SHA, "0071_workload"))
-        for probe in ("health_http", "deep_http"):
+        self.assertTrue(policy.release_ready(levels, SHA, WORKER_SCHEMA))
+        for probe in levels:
             partial = {k: v for k, v in levels.items() if k != probe}
-            self.assertFalse(policy.release_ready(partial, SHA, "0071_workload"))
+            with self.subTest(missing=probe):
+                self.assertFalse(policy.release_ready(partial, SHA, WORKER_SCHEMA))
         for key, value in (
             ("api", "unknown"),
             ("worker", SHA[:7]),
             ("web", "b" * 40),
             ("schema", "0070_tenant_controls"),
+            ("reported_schema", PRIOR_SCHEMA),
+            ("reported_schema", None),
+            ("heartbeat_release", PRIOR),
+            ("heartbeat_release", None),
+            ("state", "unknown"),
+            ("state", "stale"),
             ("healthy", False),
             ("health_http", 503),
             ("deep_http", 503),
         ):
-            self.assertFalse(policy.release_ready({**levels, key: value}, SHA, "0071_workload"))
+            with self.subTest(key=key, value=value):
+                changed = {**levels, key: value}
+                self.assertFalse(policy.release_ready(changed, SHA, WORKER_SCHEMA))
+                self.assertFalse(policy.release_ready(changed, SHA, WORKER_SCHEMA, rehearsal=True))
         self.assertFalse(policy.release_ready(dict.fromkeys(levels, "unknown"), "unknown", "unknown"))
         self.assertFalse(policy.release_ready(levels, None, None))
+        for schema in (PRIOR_SCHEMA, INTERMEDIATE_SCHEMA, "0077_unrecognized"):
+            with self.subTest(schema=schema):
+                early = dict(levels, schema=schema, reported_schema=schema)
+                self.assertFalse(policy.release_ready(early, SHA, schema))
+                self.assertFalse(policy.release_ready(early, SHA, schema, rehearsal=True))
+
+    def test_only_the_pinned_prior_rehearsal_lacks_deep_build_and_schema_fields(self):
+        levels = {
+            "web": PRIOR_WEB,
+            "api": PRIOR,
+            "worker": PRIOR,
+            "reported_schema": None,
+            "heartbeat_release": None,
+            "state": "ok",
+            "healthy": True,
+            "health_http": 200,
+            "deep_http": 200,
+        }
+        for schema in (PRIOR_SCHEMA, INTERMEDIATE_SCHEMA, WORKER_SCHEMA):
+            with self.subTest(schema=schema):
+                previous = dict(levels, schema=schema)
+                self.assertTrue(policy.release_ready(previous, PRIOR, schema, rehearsal=True))
+                self.assertFalse(policy.release_ready(previous, PRIOR, schema))
+                self.assertFalse(policy.release_ready(dict(previous, web=PRIOR), PRIOR, schema))
+        current = dict(levels, schema=WORKER_SCHEMA, web=SHA, api=SHA, worker=SHA)
+        self.assertFalse(policy.release_ready(current, SHA, WORKER_SCHEMA, rehearsal=True))
+        for change in (
+            {"state": "unknown"},
+            {"heartbeat_release": SHA},
+            {"reported_schema": PRIOR_SCHEMA},
+            {"schema": "0077_unrecognized"},
+        ):
+            with self.subTest(change=change):
+                mixed = {**levels, "schema": WORKER_SCHEMA, **change}
+                self.assertFalse(policy.release_ready(mixed, PRIOR, mixed["schema"], rehearsal=True))
 
     def test_complete_thirty_days_and_missing_minutes(self):
         sample = {"file_class": "STEP", "outcome": "completed", "queue_ms": 5, "duration_ms": 900}
