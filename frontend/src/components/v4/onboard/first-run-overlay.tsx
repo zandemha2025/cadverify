@@ -45,7 +45,7 @@ function dropParam(name: string) {
   }
 }
 
-/** Is a dialog open over the page (out of checks, sample result, asking to fix…)? */
+/** Is a dialog open over the page while the guide is active? */
 function useModalOpen(enabled: boolean): boolean {
   const [open, setOpen] = React.useState(false);
   React.useEffect(() => {
@@ -176,7 +176,7 @@ export function FirstRun() {
   useRegisterPaletteItems("first-run", palette);
 
   // A viewer can't add the shop's machines, so the card isn't offered to them.
-  const card = guideRequested && !checkBlocked && tips && !quiet && !nMachines && !skipped ? shopCardDue(tips, now) : null;
+  const card = !checkBlocked && guideRequested && tips && !quiet && !nMachines && !skipped ? shopCardDue(tips, now) : null;
 
   return (
     <>
