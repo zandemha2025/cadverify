@@ -56,7 +56,6 @@ export function SiteNav({ activeHref }: SiteNavProps) {
     <Link href="/" className="cv-brand" aria-label="ScaleCAD home"><SiteMark />ScaleCAD</Link>
     <nav id="site-navigation" className="cv-site-links" data-open={open} aria-label="Primary" onClick={() => setOpen(false)}>
       {SITE_NAV.map(item => <Link key={item.href} href={item.href} aria-current={active === item.href || active?.startsWith(item.href + "/") ? "page" : undefined}>{item.label}</Link>)}
-      {!user && canJoin && <Link href="/login" className="cv-mobile-login">Sign in</Link>}
     </nav>
     <div className="cv-nav-actions">
       {user ? <>

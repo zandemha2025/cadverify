@@ -145,11 +145,14 @@ try {
     step("One tap from homepage to create account at " + width);
     await page.setViewportSize({ width, height });
     const bounds = await home();
+    const login = banner.getByRole("link", { name: "Sign in", exact: true });
+    assert(await login.isVisible(), "Sign in must be visible without opening navigation");
     await frame("home-" + width);
     await banner.getByRole("link", { name: "Get started" }).tap();
     await page.waitForURL(base + "/signup");
     await page.locator("#v4-signup #name").waitFor();
     await fits();
+    assert.equal(await page.locator("#v4-signup #phone").count(), 0, "Do not request an optional phone number");
     await frame("signup-" + width);
     verified(bounds);
   }
@@ -167,6 +170,8 @@ try {
   await select({ name: "part.stl.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
   await page.getByRole("alert").filter({ hasText: "STEP, STL or IGES" }).waitFor();
   await fits();
+  assert(await page.getByRole("alert").filter({ hasText: "STEP, STL or IGES" }).evaluate(
+    el => el.getBoundingClientRect().bottom <= innerHeight), "The file issue is cut off");
   await frame("invalid-320");
   verified();
 
@@ -176,6 +181,7 @@ try {
   const filename = page.getByText(long.name, { exact: true });
   await filename.waitFor();
   await fits();
+  assert(await filename.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight), "Selection is off screen");
   await frame("long-320");
   await page.getByRole("link", { name: "Have an account? Sign in" }).tap();
   await page.waitForURL(url => url.pathname === "/login");
@@ -196,6 +202,8 @@ try {
   await page.waitForURL(base + "/signup");
   await page.getByText(first.name, { exact: true }).waitFor();
   await fits();
+  assert(await page.getByRole("button", { name: "Create account", exact: true }).evaluate(
+    el => el.getBoundingClientRect().bottom <= innerHeight), "Create account is off screen");
   await frame("selection");
   assert.deepEqual(posts, [], "A request was posted before the visitor submitted");
   verified({ postsBeforeSubmit: posts.length });

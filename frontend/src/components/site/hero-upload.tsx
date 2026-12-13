@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { ArrowRight, LockKeyhole } from "lucide-react";
 import { R } from "@/components/v4/routes";
 import { V4_HELD_PART } from "@/components/v4/moments/landing";
@@ -28,6 +28,11 @@ export function HeroUpload() {
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, startTransition] = useTransition();
+
+  const issueMessage = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) issueMessage.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
 
   function choose(files: FileList | null) {
     if (!files?.length || busy || part || step === "managed") return;
@@ -110,12 +115,18 @@ export function HeroUpload() {
                 className={`cv-button ${styles.choose}`}
                 ref={trigger}
                 onClick={() => picker.current?.click()}
-                aria-describedby="file-types file-use"
+                aria-describedby={error ? "file-issue file-types file-use" : "file-types file-use"}
                 disabled={busy}
               >
                 {busy ? "Opening…" : dragging ? "Drop your file here" : "Check my part"}
                 <ArrowRight size={20} aria-hidden />
               </button>
+              {error && (
+                <p ref={issueMessage} id="file-issue" className={styles.error} role="alert">
+                  {error}
+                  {user && <> <Link href={UI_V4 ? R.check : APP_HOME_HREF}>Open workspace</Link></>}
+                </p>
+              )}
               <p id="file-types" className={styles.formats}>
                 <span>Or drop a file here</span>
                 STEP, STL or IGES · Up to {FORM_MAX_MB} MB
@@ -127,12 +138,6 @@ export function HeroUpload() {
             </>
           )}
         </>
-      )}
-      {error && (
-        <p className={styles.error} role="alert">
-          {error}
-          {user && <> <Link href={UI_V4 ? R.check : APP_HOME_HREF}>Open workspace</Link></>}
-        </p>
       )}
     </div>
   );

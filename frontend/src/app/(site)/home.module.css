@@ -14,7 +14,7 @@
   font-size: clamp(64px, 6.4vw, 94px);
   font-weight: 500;
   line-height: .99;
-  letter-spacing: -.06em;
+  letter-spacing: -.043em;
   text-wrap: balance;
 }
 .intro h1 span { color: #ed4b11; }
@@ -96,6 +96,7 @@
   font-size: 15px;
   margin-top: 14px;
 }
+.error a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; }
 .email {
   display: grid;
   gap: 12px;
@@ -177,12 +178,12 @@
 @media (max-width: 600px) {
   .home { width: calc(100% - 32px); }
   .start { padding-block: 30px 34px; gap: 22px; }
-  .intro h1 { font-size: clamp(37px, 10.3vw, 52px); letter-spacing: -.05em; }
+  .intro h1 { font-size: clamp(37px, 10.3vw, 52px); letter-spacing: -.034em; }
   .intro p { font-size: 17px; line-height: 1.42; margin-top: 14px; }
   .upload { border-radius: 18px; padding: 22px 15px; }
   .upload > svg { width: 126px; margin-bottom: 15px; }
   .upload .formats { margin-top: 12px; font-size: 14px; }
-  .upload .privacy { font-size: 13px; }
+  .upload .privacy { font-size: 13px; text-wrap: pretty; text-align: left; }
   .outcomes p, .questions p { font-size: 16px; }
   .questions summary { font-size: 19px; }
 }

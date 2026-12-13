@@ -204,6 +204,12 @@ export function V4SignIn({
               ) : null}
               {canSignIn ? (
                 <>
+                  {part ? (
+                    <div className="heldrow ph-no-capture" data-private>
+                      <span><b dir="auto">{part.name}</b> · checks after sign-in</span>
+                      <button className="btn ghost sm" type="button" disabled={busy} onClick={async () => { if (await submission.reset()) setPart(null); }}>Remove</button>
+                    </div>
+                  ) : null}
                   <label className="field">
                     Email
                     <input
@@ -266,12 +272,6 @@ export function V4SignIn({
                       />
                     </>
                   )}
-                  {part ? (
-                    <div className="heldrow ph-no-capture" data-private>
-                      <span><b dir="auto">{part.name}</b> · checks after sign-in</span>
-                      <button className="btn ghost sm" type="button" disabled={busy} onClick={async () => { if (await submission.reset()) setPart(null); }}>Remove</button>
-                    </div>
-                  ) : null}
                   {submission.problem || error ? (
                     <p id="signin-error" className="err" role="alert">
                       {submission.problem ?? error}

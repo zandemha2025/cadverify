@@ -3,8 +3,8 @@
 /**
  * Create account (board X12: signup, managed, email-link only), behind UI_V4.
  * Same rules as today's signup: the password form only when public password
- * signup is on (POST /api/auth/signup, same fields and limits, same analytics
- * events); otherwise accounts start from the email link or come from the
+ * signup is on (POST /api/auth/signup). Ask for a number only when verification
+ * needs it. Other accounts start from the email link or come from the
  * identity provider. A new account lands on Home with Get started open.
  *
  * When free checks need a verified phone, the number typed here is the one
@@ -140,7 +140,7 @@ export function V4SignUp({
           email: invite ? invite.email : email,
           password,
           name,
-          phone: invite ? "" : phone,
+          phone: inviteToken || !phoneNeeded ? "" : phone,
           ...signupMetadata(),
           ...(invite && inviteToken ? { invite_token: inviteToken } : {}),
         }),
@@ -178,7 +178,7 @@ export function V4SignUp({
     ? [`Joining ${org}`, `Role: ${roleWord(invite.role)}`, inviterLine(invite)].filter((x): x is string => Boolean(x))
     : inviteToken
       ? ["Organization invite"]
-      : [`${freeChecks.work} free checks with a work email`, `${freeChecks.personal} with a personal one`, "No credit card"];
+      : part ? [] : ["No credit card required"];
   return (
     <AuthCard
       label="Create account"
@@ -205,6 +205,12 @@ export function V4SignUp({
       }
     >
       <form id="v4-signup" ref={formRef} className="form" onSubmit={submit}>
+        {!inviteToken && part ? (
+          <div className="heldrow ph-no-capture" data-private aria-live="polite">
+            <span><b dir="auto">{part.name}</b> · ready to check after sign-up</span>
+            <button className="btn ghost sm" type="button" disabled={busy} onClick={async () => { if (await submission.reset()) setPart(null); }}>Remove</button>
+          </div>
+        ) : null}
         <CardField id="name" name="name" label="Full name" type="text" autoComplete="name" required maxLength={160} placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
         <CardField
           id="email"
@@ -226,17 +232,17 @@ export function V4SignUp({
             {hint.text}
           </p>
         )}
-        {inviteToken ? null : <CardField
+        {inviteToken || !phoneNeeded ? null : <CardField
           id="phone"
           name="phone"
-          label={phoneNeeded ? "Mobile number" : "Phone (optional)"}
+          label="Mobile number"
           type="tel"
           autoComplete="tel"
           inputMode="tel"
           maxLength={32}
           placeholder="+1 555 123 4567"
           value={phone}
-          hint={phoneNeeded ? PHONE_WHY : undefined}
+          hint={PHONE_WHY}
           onChange={(e) => setPhone(e.target.value)}
         />}
         {/* HTML counts UTF-16 units; allow two per server-validated code point. */}
@@ -252,12 +258,6 @@ export function V4SignUp({
           hint="8–128 characters, with a letter and a number"
           onChange={(e) => setPassword(e.target.value)}
         />
-        {!inviteToken && part ? (
-          <div className="heldrow ph-no-capture" data-private aria-live="polite">
-            <span><b dir="auto">{part.name}</b> · checks after sign-up</span>
-            <button className="btn ghost sm" type="button" disabled={busy} onClick={async () => { if (await submission.reset()) setPart(null); }}>Remove</button>
-          </div>
-        ) : null}
       </form>
     </AuthCard>
   );
