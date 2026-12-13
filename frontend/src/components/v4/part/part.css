@@ -138,6 +138,8 @@
 .ob .pv .tick{display:flex;flex-direction:column;gap:4px}
 .ob .pv .gate{margin:6px 12px 0;color:var(--warn);font-size:12.5px}
 .ob .pv .ptoast{position:absolute;left:calc(33% - 200px);bottom:104px;width:400px;z-index:8}
+.ob .pv .crossover{position:absolute;top:18px;width:max-content;max-width:42%;font-size:11.5px;line-height:1.4;background:rgba(255,255,255,.94);color:#663abf;overflow-wrap:anywhere}
+.ob .pv .layer .lbl{max-width:30%;white-space:normal;overflow-wrap:anywhere}
 .ob .pv .chart-hit{position:absolute;left:0;top:0;width:760px;height:400px;cursor:ew-resize;touch-action:none}
 .ob .pv .chart-hit:focus-visible{outline:2px solid var(--file);outline-offset:2px;border-radius:12px}
 .ob .pv .askchips{display:flex;gap:6px;padding:0 12px 6px;overflow-x:auto;scrollbar-width:none}
@@ -185,14 +187,19 @@
 .ob .pv .on-phone{display:none}
 @media (max-width:900px){.ob .pv .on-desk{display:none}.ob .pv .on-phone{display:inline}}
 @media (prefers-reduced-motion:reduce){.ob .pv .st.now .m::after{animation:none}}
-/* Cost ranking rows move as one 56px track; keep each to its height. */
 .ob .pv .rank .mr>span:first-child{min-width:0}
-.ob .pv .rank .mr small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* Ranked rows sit at fixed 56px steps, so a row may never grow: one line for the name, one for the detail. */
-.ob .pv .rank .mr{height:52px}
-.ob .pv .rank .mr b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* On phones other rows drop the chip under the name; a ranked row can't grow, so its chip keeps its own column. */
-@media (max-width:900px){.ob .pv .rank .mr{grid-template-columns:minmax(0,1fr) auto auto;gap:8px;padding:7px 10px}.ob .pv .rank .mr .chip{grid-column:2;grid-row:1;justify-self:end}.ob .pv .rank .mr .c{grid-column:3;grid-row:1;min-width:56px}}
+@media (min-width:901px){
+/* On large screens the ranked rows slide between fixed positions. */
+.ob .pv .rank{height:var(--rank-height)}
+.ob .pv .rank .mr{height:52px;transform:translateY(var(--rank-top))}
+.ob .pv .rank .mr :is(b,small){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@media (max-width:900px){
+/* Let each route and its details wrap in price order above the fixed controls. */
+.ob .pv .rank{display:grid;gap:6px}
+.ob .pv .rank .mr{position:static;row-gap:5px;scroll-margin-block:12px 88px;overflow-wrap:anywhere}
+.ob .pv .rank .mr .c{min-width:56px;max-width:36vw}
+}
 /* Design Studio import, while the imported revision is being checked. */
 .ob .pv .design-note{position:absolute;left:24px;top:200px;width:min(440px,calc(100% - 48px));z-index:5}
 @media (max-width:900px){.ob .pv .design-note{left:16px;top:150px;width:calc(100% - 32px)}}

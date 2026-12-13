@@ -104,7 +104,7 @@ export function CostLayer() {
             </span>
           ))}
           {chart.crossoverX != null && d?.crossover_qty ? (
-            <span className="num" style={{ position: "absolute", left: chart.crossoverX, top: 18, transform: "translateX(6px)", fontSize: 11.5, color: "#7A4FD6", whiteSpace: "nowrap" }}>
+            <span className="num crossover" style={{ left: chart.crossoverX, transform: chart.crossoverX > chart.width / 2 ? "translateX(calc(-100% - 6px))" : "translateX(6px)" }}>
               {crossName} tooling crossover ≈ {qtyWord(Math.round(d.crossover_qty))}{d.tooling_dfm_ready ? "" : " · after redesign"}
             </span>
           ) : null}
@@ -121,7 +121,7 @@ export function CostLayer() {
           </span>
           <span style={{ position: "absolute", right: 20, top: 376, fontSize: 11.5, color: "var(--ink3)" }}>parts per order, log scale</span>
           {sel && lblY != null ? (
-            <span className="lbl num" style={{ left: chart.x(p.q), top: lblY }}>
+            <span className="lbl num" style={{ left: chart.x(p.q), top: lblY, transform: `translate(${chart.x(p.q) < chart.width / 3 ? "0" : chart.x(p.q) > chart.width * 2 / 3 ? "-100%" : "-50%"},${lblY < 100 ? "12px" : "calc(-100% - 12px)"})` }}>
               {sel.name} · {selHours != null ? `${hoursText(selHours)} · ` : ""}
               {money(priceAt(sel, p.q))}
             </span>
@@ -134,7 +134,7 @@ export function CostLayer() {
             aria-valuemin={p.qs[0]}
             aria-valuemax={p.qs[p.qs.length - 1]}
             aria-valuenow={p.q}
-            aria-valuetext={`${qtyWord(p.q)} parts; cheapest ${sel ? `${sel.name.toLowerCase()} at ${money(priceAt(sel, p.q))}` : "none"}; ${priced.length} methods priced`}
+            aria-valuetext={`${qtyWord(p.q)} parts; selected ${sel && priceAt(sel, p.q) != null ? `${sel.name.toLowerCase()} at ${money(priceAt(sel, p.q))}` : "none"}; ${priced.length} methods priced`}
             onPointerDown={(e) => {
               drag.current = true;
               e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -347,7 +347,6 @@ export function CostSheet() {
   const cost = p.data.cost;
   const priced = p.methods.filter((m) => isPriced(m) && m.prices.has(p.q));
   const ranked = [...priced].sort((a, b) => priceAt(a, p.q)! - priceAt(b, p.q)!);
-  const order = new Map(ranked.map((m, i) => [m.code, i]));
   const oq = otherQtyNote(p.methods, p.qs, p.oq);
   const oqRaw = Number.parseInt(p.oq, 10);
   const oqN = Number.isFinite(oqRaw) && oqRaw >= 1 && oqRaw <= 1_000_000 ? oqRaw : null;
@@ -406,9 +405,9 @@ export function CostSheet() {
               <span>At {qtyWord(p.q)}, cheapest first</span>
               <span>price each</span>
             </div>
-            <div className="rank" style={{ height: priced.length * 56 }}>
+            <div className="rank" style={{ "--rank-height": `${ranked.length * 56}px` } as React.CSSProperties}>
               {/* me-20: the rows are in price order on the page itself (read aloud, copied, tabbed through), not only drawn in it. */}
-              {ranked.map((m) => {
+              {ranked.map((m, i) => {
                 const line = inText(rowLine(m, routeResources(m.prices.get(p.q), vol), m.prices.get(p.q)!.material), unit);
                 return (
                 <button
@@ -420,7 +419,7 @@ export function CostSheet() {
                     p.setCostPick(m.code);
                     p.setSel(m.code);
                   }}
-                  style={{ transform: `translateY(${(order.get(m.code) ?? 0) * 56}px)` }}
+                  style={{ "--rank-top": `${i * 56}px` } as React.CSSProperties}
                 >
                   <span>
                     <b>{m.name}</b>

@@ -165,6 +165,13 @@ async function openCosts(result, mobile) {
   await frame(mobile ? "opened-320" : "opened-1440");
   assert.equal(await page.getByRole("button", { name: "Skip tips" }).count(), 0, "Open result must show the answer directly");
   assert(await unobstructed(costTab), "The Cost tab is covered after opening the result");
+  if (mobile) {
+    const header = page.locator("header.bar");
+    const top = await header.locator(".brand, .check-action button, .bell, .av").evaluateAll(items =>
+      items.map(item => { const r = item.getBoundingClientRect(); return r.top + r.height / 2; }));
+    assert.equal(top.length, 4);
+    assert(Math.max(...top) - Math.min(...top) < 2, "Account control wrapped onto its own line");
+  }
   await costTab.tap();
   const sheet = page.getByRole("complementary", { name: "The answer" });
   const group = sheet.getByText(/^At [\d,]+, cheapest first$/);
@@ -188,6 +195,47 @@ async function openCosts(result, mobile) {
   }
   await fits();
   await frame(mobile ? "cost-320" : "cost-1440");
+  if (mobile) {
+    const rows = sheet.locator(".rank button");
+    const fullNames = await rows.evaluateAll(els => els.every((row, i) =>
+      row.querySelector("b").scrollWidth <= row.querySelector("b").clientWidth + 1
+      && row.querySelector("small").scrollWidth <= row.querySelector("small").clientWidth + 1
+      && (i === 0 || row.getBoundingClientRect().top >= els[i-1].getBoundingClientRect().bottom - 1)));
+    assert(fullNames, "Process names and route details must fit without overlap");
+    await rows.first().focus();
+    for (let i = 1; i < displayed.length; i++) {
+      await page.keyboard.press("Tab");
+      assert(await rows.nth(i).evaluate(btn => btn === document.activeElement), "Price order is also tab order");
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      if (!await unobstructed(rows.nth(i))) {
+        await frame("covered-cost-" + i);
+        assert.fail("Focused cost row " + (i + 1) + " is covered by the navigation");
+      }
+    }
+    await frame("last-cost-320");
+  } else {
+    const slider = page.getByRole("slider", { name: "Quantity", exact: true });
+    for (const [width, height] of [[1280, 720], [1024, 768], [901, 768], [1440, 900]]) {
+      await page.setViewportSize({width, height});
+      await frame("chart-" + width);
+    }
+    for (const key of ["Home", "End"]) {
+      await slider.press(key);
+      const bound = await slider.getAttribute(key === "Home" ? "aria-valuemin" : "aria-valuemax");
+      await page.waitForFunction(target => document.querySelector(".chart-hit")?.getAttribute("aria-valuenow") === target, bound);
+      await slider.evaluate(el => Promise.all(el.parentElement.getAnimations({ subtree:true }).map(a => a.finished)));
+      await frame("cost-" + key.toLowerCase());
+      assert(await slider.evaluate(el => {
+        const edge = el.getBoundingClientRect();
+        const labels = [...el.parentElement.querySelectorAll(".crossover, .lbl")];
+        return labels.length === 2 && labels.every(label => {
+          const r = label.getBoundingClientRect();
+          return r.left >= edge.left && r.right <= edge.right && r.top >= edge.top && r.bottom <= edge.bottom;
+        });
+      }), "Selected cost and crossover must stay within the chart at either quantity limit");
+      assert.match(await slider.getAttribute("aria-valuetext"), /selected/);
+    }
+  }
   return { quantity, displayedCostsMatched: displayed.length };
 }
 

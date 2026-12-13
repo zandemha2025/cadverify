@@ -11,6 +11,11 @@
 .ob .num{font-variant-numeric:tabular-nums}
 .ob .disp{font-family:var(--v4-disp)}
 .ob .bar{position:relative;z-index:5;display:flex;align-items:center;gap:4px;height:56px;padding:0 18px;background:rgba(255,255,255,.72);backdrop-filter:blur(20px) saturate(1.4);-webkit-backdrop-filter:blur(20px) saturate(1.4);border-bottom:1px solid var(--rule);flex-wrap:wrap}
+.ob .bar .check-action{display:inline-flex;margin-left:8px}
+@media (max-width:360px){
+.ob .bar .check-action{margin-left:0}
+.ob .bar:has(.check-action) .brand svg{display:none}
+}
 .ob .brand{display:flex;align-items:center;gap:9px;margin-right:14px;font-weight:700;font-size:16px;color:var(--ink);text-decoration:none}
 .ob .pl{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:999px;color:var(--ink2);text-decoration:none;font-weight:500}
 .ob .pl.on{color:var(--ink);background:rgba(20,24,31,.06)}

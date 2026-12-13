@@ -207,7 +207,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             {searchWords(palette.extra).button}
             <span className="kbd" aria-hidden="true">⌘K</span>
           </button>
-          <span title={checkBlocked ?? undefined} style={{ marginLeft: 8, display: "inline-flex" }}>
+          <span className="check-action" title={checkBlocked ?? undefined}>
             <button className="btn go sm" type="button" onClick={pickFile} disabled={!!checkBlocked} aria-describedby={checkBlocked ? "v4-check-blocked" : undefined}>
               Check a part
             </button>
