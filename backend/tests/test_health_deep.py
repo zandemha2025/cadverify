@@ -17,9 +17,13 @@ from httpx import ASGITransport, AsyncClient
 from main import app
 
 
-def _mock_pg_ok():
+def _mock_pg_ok(versions=("0076_release_monitor",)):
     mock_conn = AsyncMock()
-    mock_conn.execute = AsyncMock()
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = list(versions) if versions is not None else []
+    mock_conn.execute = AsyncMock(
+        side_effect=[MagicMock(), result if versions is not None else PermissionError()]
+    )
     mock_cm = AsyncMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_conn)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -32,6 +36,7 @@ def _mock_redis(
     *,
     ping_ok=True,
     heartbeat_age_seconds=5,
+    worker_build=None,
     arq_key_present=False,
     queue_depth=3,
 ):
@@ -47,7 +52,8 @@ def _mock_redis(
         stamp = (
             datetime.now(timezone.utc) - timedelta(seconds=heartbeat_age_seconds)
         ).isoformat()
-        r.get = AsyncMock(return_value=stamp)
+        companion = f"{stamp}|{worker_build}" if worker_build else None
+        r.get = AsyncMock(side_effect=[stamp, companion])
 
     r.exists = AsyncMock(return_value=1 if arq_key_present else 0)
     r.zcard = AsyncMock(return_value=queue_depth)
@@ -93,18 +99,35 @@ async def test_deep_healthy_reports_all_deps(monkeypatch):
     monkeypatch.delenv("PRODUCTION_DEEP_HEALTH_AUTH_REQUIRED", raising=False)
     monkeypatch.setenv("REDIS_URL", "redis://localhost:6379")
     monkeypatch.delenv("RELEASE", raising=False)
-    with _mock_pg_ok(), _mock_redis(heartbeat_age_seconds=5, queue_depth=7):
+    monkeypatch.setenv("PROOFSHAPE_BUILD_ID", "b" * 40)
+    with _mock_pg_ok(), _mock_redis(heartbeat_age_seconds=5, worker_build="c" * 40, queue_depth=7):
         resp = await _get_deep()
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "ok"
     checks = data["checks"]
+    assert data["version"] == "b" * 40
     assert checks["postgres"]["ok"] is True
+    assert checks["postgres"]["schema_revision"] == "0076_release_monitor"
+    assert checks["worker"]["build_id"] == "c" * 40
     assert checks["redis"]["ok"] is True
     assert checks["worker"]["state"] == "ok"
     assert checks["worker"]["heartbeat_age_seconds"] == 5
     assert checks["queue"]["depth"] == 7
     assert checks["object_store"]["expected"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("versions", [None, (), ("0071_workload", "other"), ("bad value",)])
+async def test_deep_missing_or_ambiguous_version_cannot_certify_a_release(monkeypatch, versions):
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379")
+    with _mock_pg_ok(versions), _mock_redis():
+        response = await _get_deep()
+    assert response.status_code == 200
+    checks = response.json()["checks"]
+    assert checks["postgres"]["schema_revision"] is None
+    assert checks["worker"]["state"] == "ok"
+    assert checks["worker"]["build_id"] is None
 
 
 @pytest.mark.asyncio
