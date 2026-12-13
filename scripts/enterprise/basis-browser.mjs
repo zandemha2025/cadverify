@@ -89,7 +89,60 @@ await checkWorkspace(
           0,
         )
         .toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const rod = initial.per_part.find((r) => r.name === "rod");
+    await picker.selectOption(rod.id);
+    const review = sheet.getByRole("region", { name: "Process review" });
+    const cost = rod.should_cost;
+    const route = cost.route_review;
+    const warning = route.top_issues.find((i) => i.code === "PRISMATIC_PROFILE_UNVERIFIED");
+    rec(
+      "Choosing steel leaves the undeclared cost region at its default",
+      initial.cost_context.material_source === "declared" &&
+        initial.cost_context.region_source === "default" &&
+        !new URL(res.url()).searchParams.has("region") &&
+        (await main.innerText()).includes("US (default)"),
+    );
+    await review.getByText("Review required", { exact: true }).waitFor();
+    const findings = await review.innerText();
+    rec(
+      "A general pass cannot clear a warning on the priced wire EDM route",
+      rod.dfm_summary.verdict === "pass" &&
+        cost.make_now_process === "wire_edm" &&
+        route.process === cost.make_now_process &&
+        route.verdict === "issues" &&
+        warning?.severity === "warning" &&
+        findings.includes("Wire EDM") &&
+        findings.includes(warning.message) &&
+        !findings.includes("Process checks passed"),
+    );
+    await review.locator("summary").filter({ hasText: "What this estimate includes" }).press("Enter");
+    const basisText = await review.innerText();
+    rec(
+      "The disclosed grade and rate card match the priced route",
+      route.grade && basisText.includes(route.grade) && route.rate_sha256.length === 64 &&
+        basisText.includes(route.rate_sha256) && basisText.includes(route.machine_envelope),
+    );
+    await review.locator("summary").filter({ hasText: "Excluded routes" }).click();
+    rec(
+      "Excluded finish machining has a reason and no competing price",
+      cost.withheld_routes.some((r) => r.reasons.includes("finish_machining")) &&
+        cost.withheld_routes.every((r) =>
+          !("unit_cost_usd" in r) && !cost.estimates.some((e) => e.process === r.process)) &&
+        (await review.innerText()).includes("finish machining omitted") && !(await review.innerText()).includes("$"),
+    );
+    writeFileSync(join(dir, "route.json"), JSON.stringify({ review: route, excluded: cost.withheld_routes }, null, 2));
+    for (const [width, direction] of [[320, "ltr"], [390, "rtl"], [1280, "ltr"]]) {
+      await noClip(p, width, direction);
+      rec(
+        "Process findings and rate digest fit at " + width,
+        await review.evaluate((panel) => [panel, ...panel.querySelectorAll("p,dd,code,li,summary")]
+          .every((node) => node.scrollWidth <= node.clientWidth + 1)),
+      );
+      await review.getByText("Review required").evaluate((el) => el.scrollIntoView({block:"start"}));
+      await view(p, "process-" + width);
+    }
     await picker.selectOption(last.id);
+    rec("A catalog nut cannot retain the rod review", (await review.count()) === 0);
     rec(
       "The form starts from the returned material, region and counted quantity",
       (await material.inputValue()) === "steel" &&
@@ -157,6 +210,7 @@ await checkWorkspace(
     rec(
       "The server returns stainless in Saudi Arabia at nine builds",
       adjusted.cost_context.material_class === "stainless" &&
+        adjusted.cost_context.region_source === "declared" &&
         adjusted.cost_context.region === "SA" &&
         adjusted.cost_context.assemblies_per_year === 9,
     );

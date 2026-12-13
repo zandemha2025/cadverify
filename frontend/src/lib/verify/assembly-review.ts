@@ -1,10 +1,38 @@
 import type { AssemblyAnalysis, InterferenceBlock, InterferencePair, PartAnalysis, PartInstance } from "./assembly";
 
+export function pricedEstimates(part: PartAnalysis | null) {
+  const cost = part?.should_cost;
+  if (!part || part.error || part.cots?.is_cots || cost?.status !== "OK") return [];
+  const rows = cost.estimates ?? [];
+  const excluded = new Set(cost.withheld_routes?.map((row) => row.process));
+  const seen = new Set<string>();
+  for (const { process } of rows) {
+    if (!process) continue;
+    if (seen.has(process)) excluded.add(process);
+    seen.add(process);
+  }
+  return rows.filter((row) => {
+    if (!row.process || excluded.has(row.process) || row.dfm_verdict === "fail") return false;
+    if (cost.cost_quantity != null && row.quantity !== cost.cost_quantity) return false;
+    return row.unit_cost_usd != null && Number.isFinite(row.unit_cost_usd) && row.unit_cost_usd > 0;
+  });
+}
+
 export function selectedEstimate(part: PartAnalysis | null) {
   const cost = part?.should_cost;
-  if (!part || part.error || part.cots?.is_cots || cost?.status !== "OK") return null;
-  const choice = cost.make_now_process;
-  return cost.estimates?.find((e) => e.process === choice && !!choice) ?? null;
+  const choice = cost?.make_now_process;
+  if (!choice) return null;
+  const review = cost?.route_review;
+  if (review && (review.process !== choice || review.verdict === "fail")) return null;
+  return pricedEstimates(part).find((row) => row.process === choice) ?? null;
+}
+
+export function routeVerdict(part: PartAnalysis | null) {
+  const row = selectedEstimate(part);
+  if (!row) return undefined;
+  const review = part?.should_cost?.route_review;
+  if (row.dfm_verdict === "issues" || review?.verdict === "issues") return "issues";
+  return row.dfm_verdict === "pass" && review?.verdict === "pass" ? "pass" : "unknown";
 }
 
 export function unitPrice(part: PartAnalysis | null): number | null {

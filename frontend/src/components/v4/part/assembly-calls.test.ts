@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { assemblyAnalysis, assemblyGlb, type PostAssembly } from "./assembly-calls.ts";
+import { assemblyAnalysis, assemblyGlb, assemblyQuery, type PostAssembly } from "./assembly-calls.ts";
 import { assemblyViews, busyMeta, busyTitle, serverMeta, stillBusyMeta } from "./busy-state.ts";
 import { BUSY_BOUND_MS, type BusyWait } from "../../../lib/verify/busy.ts";
 
@@ -63,6 +63,8 @@ test("a repeated pricing request accepts only the inputs and lot sizes we sent",
     null,
     { ...correct, cost_context: { ...quote, material_class: "aluminum" } },
     { ...correct, cost_context: { ...quote, region: "US" } },
+    { ...correct, cost_context: { ...quote, region_source: "default" } },
+    { ...correct, cost_context: { ...quote, material_source: "default" } },
     { ...correct, cost_context: { ...quote, assemblies_per_year: null } },
     { ...correct, per_part: [{ id: "P", quantity: 2, should_cost: { status: "OK", cost_quantity: 2 } }] },
   ]) {
@@ -129,4 +131,12 @@ test("the assembly page shows these as the same busy state: countdown, still bus
   assert.equal(assemblyViews({}, { analysisError: "No solid bodies", analysisStatus: 422 }).sheet, null);
   assert.equal(assemblyViews({}, { glbUrl: "blob:x", glbServer: 504 }).stage, null);
   assert.equal(assemblyViews({}, { analysis: { ok: 1 }, analysisBusy: { kind: "server", waitedMs: 1 } }).sheet, null);
+});
+
+test("selecting a material during upload does not declare a region", () => {
+  const steel = { material_class: "steel", region: "US", assemblies_per_year: null };
+  assert.equal(assemblyQuery("analysis", { ...steel, region_source: "default" }), "format=analysis&material_class=steel");
+  assert.equal(assemblyQuery("analysis", steel), "format=analysis&material_class=steel&region=US");
+  assert.equal(assemblyQuery("analysis", { ...steel, material_source: "default" }), "format=analysis&region=US");
+  assert.equal(assemblyQuery("glb", steel), "format=glb");
 });

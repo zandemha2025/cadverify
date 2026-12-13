@@ -406,7 +406,7 @@ async function run(id: number) {
         assembly: {
           model: probe.model,
           pricing: current?.materialChosen
-            ? { material_class: current.materialClass, region: "US", assemblies_per_year: null }
+            ? { material_class: current.materialClass, material_source: "declared", region: "US", region_source: "default", assemblies_per_year: null }
             : null,
           glbUrl: null,
           gate: null,

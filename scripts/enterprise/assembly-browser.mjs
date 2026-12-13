@@ -387,6 +387,19 @@ await checkWorkspace(
     );
     await classic.scrollIntoViewIfNeeded();
     await view(p, "earlier");
+    await p.getByTestId("assembly-part-row").filter({ hasText: /\brod\b/i }).first().click();
+    const review = p.getByRole("region", { name: "Process review" });
+    await review.locator("summary").filter({ hasText: "What this estimate includes" }).click();
+    const record = await review.innerText();
+    const pricedRod = analysis.per_part.find((row) => row.name === "rod").should_cost.route_review;
+    rec(
+      "The earlier workspace shows the same priced rod and rate card",
+      record.includes(pricedRod.rate_sha256) && record.includes(pricedRod.grade) &&
+        record.includes(pricedRod.verdict === "pass" ? "Process checks passed" : "Review required") &&
+        !record.includes("Passes DFM"),
+    );
+    await review.scrollIntoViewIfNeeded();
+    await view(p, "earlier-process");
   },
   { desktopZoom: true },
 );

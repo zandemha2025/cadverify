@@ -5,7 +5,8 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import type { PartAnalysis } from "@/lib/verify/assembly";
-import { reviewAssembly, selectedEstimate, unitPrice } from "@/lib/verify/assembly-review";
+import { AssemblyFindings } from "@/components/verify/assembly-findings";
+import { pricedEstimates, reviewAssembly, routeVerdict, selectedEstimate, unitPrice } from "@/lib/verify/assembly-review";
 import { AssemblyCoverage, AssemblyNeighbors } from "@/components/verify/assembly-neighbors";
 import { R } from "../routes";
 import { cx } from "../ui";
@@ -26,8 +27,7 @@ function verdictOf(pa: PartAnalysis | null, ready: boolean): { chip: string; lab
   if (pa.should_cost?.status === "GEOMETRY_INVALID") return { chip: "c-bad", label: "Check geometry" };
   if (unitPrice(pa) == null) return { chip: "c-warn", label: "No price" };
   if (pa.cots?.is_cots) return { chip: "c-unk", label: "Buy" };
-  const v = pa.dfm_summary?.verdict;
-  return v === "pass" ? { chip: "c-ok", label: "Make" } : v === "fail" ? { chip: "c-bad", label: "Can't as drawn" } : { chip: "c-warn", label: "Make, check" };
+  return routeVerdict(pa) === "pass" ? { chip: "c-ok", label: "Modeled" } : { chip: "c-warn", label: "Review" };
 }
 
 export function AssemblyView({ session, onPick }: { session: CheckSession; onPick: (f: File) => void }) {
@@ -53,12 +53,14 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
   const pairs = (analysis?.interference.pairs ?? []).filter((p) => inst && (p.part_a.id === inst.id || p.part_b.id === inst.id));
   const basis = analysis?.cost_context ?? a.pricing;
   const cls = basis?.material_class;
+  const materialChosen = basis?.material_source === "declared" || (!basis?.material_source && !!a.pricing);
+  const regionChosen = basis?.region_source === "declared" || (!basis?.region_source && !!a.pricing);
   const annual = analysis?.cost_context.assemblies_per_year;
   const lot = annual ? annual.toLocaleString("en-US") : null;
   const complete = review.total != null && review.priced === model.part_count;
   const figs: FigItem[] = ready
     ? [
-        { k: "Make", v: String(review.make), s: "process estimates" },
+        { k: "Modeled", v: String(review.make), s: "process estimates" },
         { k: "Buy", v: String(review.buy), s: "catalog estimates" },
         { k: "Sum of parts", v: complete ? money(review.total) : "Pending", s: complete ? (annual ? "per assembly" : "1 assembly, estimated") : `${model.part_count - review.priced} unpriced`, tone: complete ? undefined : "warn" },
       ]
@@ -74,12 +76,13 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
   const bounds: [string, string, string, string][] = [
     ["Quantity", analysis?.boundaries.quantity ?? "Matching names can refer to different parts. Confirm revisions before ordering.", "Grouped", "s-file"],
     ["Yearly volume", lot ? `Each part count is multiplied by ${lot} assemblies. Rates assume one annual lot.` : "Prices use the counts for one build. Set assemblies per year in Pricing inputs to change the lot.", lot ? "Yours" : "One build", lot ? "s-yours" : "s-typ"],
-    ["Material", "One material class applies to the made parts. Confirm the grade and local rates before requesting quotes.", a.pricing ? "Selected" : "Default", a.pricing ? "s-yours" : "s-typ"],
+    ["Material", "One material class applies to the made parts. Confirm the grade and local rates before requesting quotes.", materialChosen ? "Selected" : "Default", materialChosen ? "s-yours" : "s-typ"],
+    ["Region", basis ? `The estimate uses the ${basis.region} rate region. Confirm the rates with the shop.` : "Waiting for a rate region.", regionChosen ? "Selected" : "Default", regionChosen ? "s-yours" : "s-typ"],
     ["Interference", analysis?.boundaries.interference ?? "Measurements use the positioned meshes.", "Meshes", "s-file"],
     ["Service environment", "The position of a part cannot establish operating conditions or its duty.", "Unknown", "s-typ"],
     ["Mating faces and tolerance stack-up", "The mesh cannot confirm fits or permissible tolerances. Review the controlled drawings.", "Unchecked", "s-typ"],
   ];
-  const alts = (pa?.should_cost?.estimates ?? []).filter((e) => e !== est && e.unit_cost_usd != null).sort((x, y) => (x.unit_cost_usd ?? 0) - (y.unit_cost_usd ?? 0)).slice(0, 3);
+  const alts = pricedEstimates(pa).filter((e) => e !== est).sort((x, y) => (x.unit_cost_usd ?? 0) - (y.unit_cost_usd ?? 0)).slice(0, 3);
   return (
     <main className="world pv assembly-view" aria-label="The assembly">
       <section className="stage" aria-label="The assembly">
@@ -93,7 +96,7 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
             Assembly · {model.part_count} parts · {designs.length} designs{size ? ` · ${size.map((n) => trimNum(n, 0)).join(" × ")} mm` : ""} · {model.source_suffix.toUpperCase()}
           </span>
           <span>
-            {cls && basis ? `${MATERIAL_CLASS_LABEL[cls] ?? cls} · ${basis.region} · ${a.pricing ? "pricing inputs" : "defaults"}` : "Waiting for pricing inputs"}
+            {cls && basis ? `${MATERIAL_CLASS_LABEL[cls] ?? cls}${materialChosen ? "" : " (default)"} · ${basis.region}${regionChosen ? "" : " (default)"}` : "Waiting for pricing inputs"}
             {lot ? ` · ${lot} assemblies per year` : " · counts from the product tree"}
           </span>
         </div>
@@ -185,7 +188,9 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
               ? ready ? "Choose a position to review the available results" : d.instances[0]?.tree_path ?? ""
               : d.analysis.cots?.is_cots
                 ? `Standard fastener · ${d.analysis.cots.identity?.designation ?? d.analysis.cots.nominal_size ?? d.analysis.cots.kind}`
-                : `${methodName(e?.process)} · ${e?.material ?? ""} · DFM ${d.analysis.dfm_summary?.verdict ?? "—"}`;
+                : e
+                  ? `${methodName(e.process)} · ${e.material ?? ""} · ${routeVerdict(d.analysis) === "pass" ? "Process checks passed" : "Review required"}`
+                  : d.analysis.error?.message ?? d.analysis.should_cost?.reason ?? "Review the excluded processes";
             const cost = money(d.unit);
             return (
               <button key={d.key} type="button" className={cx("mr", on && "on")} aria-pressed={on} onClick={() => setPick(d.instances[0].id)}>
@@ -249,7 +254,7 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
                   <span>
                     {est.lead_time ? `${Math.round(est.lead_time.low_days)}–${Math.round(est.lead_time.high_days)} days · ` : ""}
                     {est.est_error_band_pct != null ? `±${trimNum(est.est_error_band_pct, 0)}%, typical values` : "typical values"}
-                    {pa.should_cost?.crossover_qty ? ` · tooling crossover ≈ ${qtyWord(Math.round(pa.should_cost.crossover_qty))} parts` : " · no tooling crossover"}
+                    {pa.should_cost?.crossover_qty ? ` · tooling crossover ≈ ${qtyWord(Math.round(pa.should_cost.crossover_qty))} parts` : ""}
                   </span>
                   {alts.length ? (
                     <span className="kv" style={{ padding: "2px 0 0" }}>
@@ -257,7 +262,7 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
                         <React.Fragment key={`${x.process}-${x.material}`}>
                           <span>
                             {methodName(x.process)}, {x.material}
-                            {x.dfm_verdict === "fail" ? " (after redesign)" : ""}
+                            {x.dfm_verdict === "pass" ? "" : " (review)"}
                           </span>
                           <b className="num">{money(x.unit_cost_usd)}</b>
                         </React.Fragment>
@@ -281,23 +286,7 @@ export function AssemblyView({ session, onPick }: { session: CheckSession; onPic
                   <span>{pa.error.message}</span>
                 </div>
               ) : null}
-              {ready && pa?.dfm_summary && !pa.error && pa.should_cost?.status !== "GEOMETRY_INVALID" ? (
-                <>
-                  <div className="gh">
-                    <span>{pa.cots?.is_cots ? "Geometry checks" : "DFM"}</span>
-                    <span>
-                      <span className={`chip ${pa.dfm_summary.verdict === "pass" ? "c-ok" : pa.dfm_summary.verdict === "fail" ? "c-bad" : "c-warn"}`}>
-                        <i />
-                        {pa.dfm_summary.verdict === "pass" ? "Pass" : pa.dfm_summary.verdict === "fail" ? "Fail" : "Review"}
-                      </span>
-                    </span>
-                  </div>
-                  <p style={{ margin: "0 12px", color: "var(--ink2)", fontSize: 13 }}>
-                    {pa.dfm_summary.top_issues.length ? pa.dfm_summary.top_issues.slice(0, 2).map((i) => i.message).join(" ") : pa.dfm_summary.verdict === "pass" ? "Passes DFM." : "The overall rating includes process checks. There are no findings common to all routes."}
-                    {!pa.cots?.is_cots && pa.dfm_summary.best_process ? ` Leading process for this geometry: ${methodName(pa.dfm_summary.best_process).toLowerCase()}.` : ""}
-                  </p>
-                </>
-              ) : null}
+              {ready && pa && <AssemblyFindings key={pa.id} part={pa} />}
               {analysis && <AssemblyNeighbors analysis={analysis} selected={inst.id} onSelect={setPick} />}
             </div>
           ) : null}

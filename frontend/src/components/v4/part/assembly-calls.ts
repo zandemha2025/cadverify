@@ -20,8 +20,8 @@ export type AssemblyPricing = Omit<AssemblyAnalysis["cost_context"], "quantity_b
 export function assemblyQuery(format: "json" | "glb" | "analysis", pricing?: AssemblyPricing) {
   const query = new URLSearchParams({ format });
   if (format === "analysis" && pricing) {
-    query.set("material_class", pricing.material_class);
-    query.set("region", pricing.region);
+    if (pricing.material_source !== "default") query.set("material_class", pricing.material_class);
+    if (pricing.region_source !== "default") query.set("region", pricing.region);
     if (pricing.assemblies_per_year != null) query.set("assemblies_per_year", String(pricing.assemblies_per_year));
   }
   return query.toString();
@@ -35,6 +35,8 @@ function pricedAsRequested(analysis: AssemblyAnalysis, requested: AssemblyPricin
   return (
     basis?.material_class === material_class &&
     basis.region === region &&
+    (!basis.material_source || basis.material_source === (requested.material_source ?? "declared")) &&
+    (!basis.region_source || basis.region_source === (requested.region_source ?? "declared")) &&
     basis.assemblies_per_year === assemblies_per_year &&
     Array.isArray(analysis.per_part) &&
     analysis.per_part.every(

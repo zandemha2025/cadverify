@@ -7,7 +7,7 @@ import type {
   PartAnalysis,
   PartInstance,
 } from "./assembly.ts";
-import { reviewAssembly, pairMeasurement, scanCoverage } from "./assembly-review.ts";
+import { reviewAssembly, pairMeasurement, scanCoverage, routeVerdict, pricedEstimates } from "./assembly-review.ts";
 
 const parts = ["A", "B", "C"].map((id, i) => ({
   id,
@@ -132,4 +132,45 @@ test("partial mesh, deadline, capped, failed and historical scans disclose why t
   assert.match(scanCoverage(block({ pairs_unresolved: undefined }), 3).warning, /earlier scan/);
   assert.match(scanCoverage(block({ pairs_checked: 2 }), 3).warning, /Incomplete/);
   assert.equal(scanCoverage(block(), 3).warning, "");
+});
+
+test("a rejected route or a mismatched review cannot supply a total", () => {
+  for (const issue of ["failed", "withdrawn", "mismatched", "wrong lot", "duplicate"]) {
+    const entry = row("A", 9);
+    const cost = entry.should_cost!;
+    const chosen = cost.estimates![1];
+    chosen.dfm_verdict = "pass";
+    chosen.quantity = 2;
+    cost.cost_quantity = 2;
+    if (issue === "failed") chosen.dfm_verdict = "fail";
+    if (issue === "withdrawn") cost.withheld_routes = [{ process: "chosen", reasons: ["finish_machining"] }];
+    if (issue === "mismatched") cost.route_review = { process: "other", verdict: "pass", issue_count: 0, top_issues: [] };
+    if (issue === "wrong lot") chosen.quantity = 100;
+    if (issue === "duplicate") cost.estimates!.push({ ...chosen, unit_cost_usd: 12 });
+    const result = reviewAssembly(parts.slice(0, 1), priced([entry]));
+    assert.equal(result.total, null, issue);
+    assert.equal(result.priced, 0, issue);
+  }
+});
+
+test("the selected process needs its own evidence even when general geometry passes", () => {
+  const entry = row("A", 9);
+  entry.dfm_summary = { verdict: "pass", best_process: "other", issue_count: 0, top_issues: [] };
+  assert.equal(routeVerdict(entry), "unknown");
+  const cost = entry.should_cost!;
+  const chosen = cost.estimates![1];
+  chosen.dfm_verdict = "pass";
+  cost.route_review = { process: "chosen", verdict: "issues", issue_count: 1, top_issues: [
+    { code: "CHECK", message: "Confirm the profile", severity: "warning" },
+  ] };
+  assert.equal(routeVerdict(entry), "issues");
+  cost.route_review = { process: "chosen", verdict: "pass", issue_count: 0, top_issues: [] };
+  assert.equal(routeVerdict(entry), "pass");
+  chosen.dfm_verdict = "issues";
+  assert.equal(routeVerdict(entry), "issues");
+  cost.withheld_routes = [{ process: "other", reasons: ["finish_machining"] }];
+  assert.deepEqual(pricedEstimates(entry), [chosen]);
+  cost.route_review.verdict = "fail";
+  assert.equal(routeVerdict(entry), undefined);
+  assert.equal(reviewAssembly(parts.slice(0, 1), priced([entry])).priced, 0);
 });

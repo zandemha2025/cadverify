@@ -39,7 +39,8 @@ import {
   type PartShouldCost,
 } from "@/lib/verify/assembly";
 
-import { selectedEstimate, unitPrice } from "@/lib/verify/assembly-review";
+import { AssemblyFindings } from "./assembly-findings";
+import { routeVerdict, selectedEstimate, unitPrice } from "@/lib/verify/assembly-review";
 import { AssemblyCoverage, AssemblyNeighbors } from "./assembly-neighbors";
 
 /** verdict → light status tone. Falls back to slate for "unknown". */
@@ -237,7 +238,7 @@ function RowReadout({
 }) {
   const qty = pa?.quantity;
   const cost = unitPrice(pa ?? null);
-  const verdict = pa?.dfm_summary?.verdict;
+  const verdict = routeVerdict(pa ?? null);
   const errored = !!pa?.error || pa?.should_cost?.status === "GEOMETRY_INVALID";
   const cots = pa?.cots?.is_cots ? pa.cots : null;
 
@@ -253,7 +254,7 @@ function RowReadout({
       )}
       {pa && !errored && verdict && (
         <span
-          title={`DFM verdict: ${verdict}`}
+          title={`Process checks · ${verdict}`}
           style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
         >
           <span aria-hidden style={{ width: 7, height: 7, borderRadius: "50%", background: verdictColor(verdict) }} />
@@ -378,7 +379,7 @@ function SelectedPartCard({
   const gs = part.geometry_summary;
   const w = part.world;
   const dims = w?.bbox_size ?? gs?.bbox_dims ?? null;
-  const verdict = analysis?.dfm_summary?.verdict;
+  const verdict = routeVerdict(analysis ?? null);
   const errored = !!analysis?.error || analysis?.should_cost?.status === "GEOMETRY_INVALID";
   return (
     <div style={{ marginTop: 16 }}>
@@ -404,7 +405,7 @@ function SelectedPartCard({
                 textTransform: "uppercase",
               }}
             >
-              DFM {verdict}
+              {verdict === "issues" ? "Review required" : verdict === "pass" ? "Process checks passed" : "Recheck process"}
             </span>
           )}
           {analysis?.cots?.is_cots && unitPrice(analysis) != null && (
@@ -482,7 +483,6 @@ function PartAnalysisDetail({ analysis }: { analysis: PartAnalysis }) {
     );
   }
   const est = unitPrice(analysis) != null ? selectedEstimate(analysis) : null;
-  const dfm = analysis.dfm_summary;
   const cots = analysis.cots?.is_cots ? analysis.cots : null;
   return (
     <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 14 }}>
@@ -506,59 +506,21 @@ function PartAnalysisDetail({ analysis }: { analysis: PartAnalysis }) {
               )}
             </div>
             <div style={{ marginTop: 12, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <Stat label="cost quantity" value={sc?.cost_quantity != null ? `${sc.cost_quantity} @ per-assembly` : String(est.quantity ?? "—")} />
+              <Stat label="priced lot" value={String(sc?.cost_quantity ?? est.quantity ?? "—")} />
               <Stat label="material" value={est.material ?? sc?.make_now_material ?? "—"} />
               <Stat label="fixed / variable" value={`${USD(est.fixed_cost_usd)} / ${USD(est.variable_cost_usd)}`} />
               <Stat label="lead time" value={leadTimeStr(est.lead_time)} />
               <Stat label="crossover qty" value={sc?.crossover_qty != null ? String(sc.crossover_qty) : "—"} />
-              <Stat label="make-now" value={procLabel(sc?.make_now_process)} />
+              <Stat label="estimated route" value={procLabel(sc?.make_now_process)} />
             </div>
-            <p style={{ margin: "11px 0 0", fontSize: 11.5, lineHeight: 1.5, color: C.ink55 }}>
-              Recommendation: make in-house on {procLabel(sc?.make_now_process)}
-              {sc?.make_now_material ? ` in ${sc.make_now_material}` : ""} at the per-assembly
-              quantity{sc?.crossover_qty != null ? ` (crossover ≈ ${sc.crossover_qty})` : ""}.
-            </p>
           </>
         ) : (
-          <p style={{ margin: "8px 0 0", fontSize: 12, color: C.ink55 }}>No should-cost estimate returned for this part.</p>
+          <p style={{ margin: "8px 0 0", fontSize: 12, color: C.ink55 }}>{sc?.reason ?? "No complete estimate for this part."}</p>
         )}
       </div>
       )}
 
-      {/* DFM summary — the same issues the single-part walk surfaces. */}
-      {dfm && (
-        <div style={{ border: `1px solid ${C.hair}`, borderRadius: 12, padding: "13px 14px", background: "#fff" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-            <Kicker>DFM</Kicker>
-            <span style={{ fontFamily: MONO, fontSize: 10.5, color: verdictColor(dfm.verdict) }}>
-              {dfm.verdict} · {dfm.issue_count} issue{dfm.issue_count === 1 ? "" : "s"}
-            </span>
-          </div>
-          {/* A COTS part's recommendation is BUY (see the BUY card). A machined
-              "best process" on standard hardware is incoherent noise — a thin hex
-              nut is not sheet metal — so we do NOT present it for COTS parts. The
-              geometric DFM findings below still show. */}
-          <p style={{ margin: "8px 0 0", fontFamily: MONO, fontSize: 11, color: C.ink55 }}>
-            {cots
-              ? "best process n/a — standard part, BUY (see BUY card)"
-              : `best process ${procLabel(dfm.best_process)}`}
-          </p>
-          {dfm.top_issues.length > 0 ? (
-            <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 7 }}>
-              {dfm.top_issues.map((i, k) => (
-                <div key={`${i.code}-${k}`} style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-                  <span aria-hidden style={{ width: 6, height: 6, borderRadius: "50%", background: statusColor(i.severity), flexShrink: 0, marginTop: 5 }} />
-                  <span style={{ fontSize: 12, lineHeight: 1.45, color: C.ink70 }}>
-                    <span style={{ fontFamily: MONO, fontSize: 10, color: C.ink45 }}>{i.code}</span> — {i.message}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p style={{ margin: "8px 0 0", fontSize: 12, color: C.ink55 }}>No DFM issues flagged for this part.</p>
-          )}
-        </div>
-      )}
+      <AssemblyFindings key={analysis.id} part={analysis} />
     </div>
   );
 }
