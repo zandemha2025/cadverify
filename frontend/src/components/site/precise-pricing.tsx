@@ -1,11 +1,11 @@
-import { FALLBACK_PLANS, formatProPrice } from "@/lib/billing";
+import { FALLBACK_PLANS, publicProPrice } from "@/lib/billing";
 import { getPlans } from "@/lib/plans";
 import { SiteShell, SiteCta } from "./site-shell";
 
 export async function PrecisePricing() {
   const plans = await getPlans();
   const { free, pro } = plans;
-  const price = pro.checkout_available && pro.price?.currency.toLowerCase() === "usd" ? formatProPrice(pro.price) : null;
+  const price = publicProPrice(pro);
   const catalog = free.catalog_parts ? `${free.catalog_parts} with work email` : "Unavailable";
   return <SiteShell><div className="precise precise-pricing">
 <section className="s-dark" style={{"position": "relative", "overflow": "hidden"}}>

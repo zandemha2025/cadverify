@@ -133,7 +133,12 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var
 .precise-pricing .s-dark { --fg:#f4f5f2;--fg2:#b9beba;--card:#0d0f0e;background:#0d0f0e;color:#f4f5f2; }
 .precise-pricing .disp { font-family:var(--font-funnel-display),sans-serif;line-height:1;letter-spacing:-.04em;font-weight:500!important; }
 .precise-pricing .tier { padding:30px;border-radius:22px;display:flex;flex-direction:column;gap:20px;background:var(--card);box-shadow:0 0 0 1px var(--line); }
-.precise-pricing .tier .disp { font-size:clamp(36px,3.7vw,56px)!important; }
+.precise .pro-offer, .precise-pricing .tier { container-type: inline-size; }
+.precise .pro-offer .num { font-weight:500;letter-spacing:-.04em;line-height:1; }
+.precise .pro-offer .num, .precise-pricing .tier .disp {
+  font-size:clamp(32px,19cqi,56px)!important;
+  overflow-wrap:anywhere;
+}
 .precise-pricing .lbl { font-family:var(--font-martian-mono),monospace;font-size:11px;text-transform:uppercase; }
 .precise-pricing .btn-cta { background:#ff5b1f;color:#0d0f0e; }
 .precise-pricing .inc { margin:0;padding:0;display:grid;gap:12px;list-style:none; }

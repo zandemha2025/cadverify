@@ -314,17 +314,17 @@ return <SiteShell><div className="precise">
 <div style={{"padding": "40px", "display": "flex", "flexDirection": "column", "gap": "12px", "boxShadow": "inset 1px 0 0 #E6E8E4"}}>
 <span style={{"fontWeight": 600, "fontSize": "17px"}}>Free</span>
 <span className="display num" style={{"fontSize": "56px", "fontWeight": 500, "letterSpacing": "-0.04em", "lineHeight": 1}}>$0</span>
-<span style={{"fontSize": "15px", "lineHeight": 1.55, "color": "#474D4A"}}>{workChecks} checks with a work email, {personalChecks} with a personal email. The full answer every time.</span>
+<span style={{"fontSize": "15px", "lineHeight": 1.55, "color": "#474D4A"}}>{workChecks} checks with a work email, {personalChecks} with a personal email. Start with single parts.</span>
 </div>
-<div style={{"padding": "40px", "display": "flex", "flexDirection": "column", "gap": "12px", "boxShadow": "inset 1px 0 0 #E6E8E4"}}>
+<div className="pro-offer" style={{"padding": "40px", "display": "flex", "flexDirection": "column", "gap": "12px", "boxShadow": "inset 1px 0 0 #E6E8E4"}}>
 <span style={{"display": "flex", "alignItems": "center", "gap": "10px", "fontWeight": 600, "fontSize": "17px"}}>Pro </span>
-<span className="display num" style={{"fontSize": "56px", "fontWeight": 500, "letterSpacing": "-0.04em", "lineHeight": 1}}>Pay monthly</span>
-<span style={{"fontSize": "15px", "lineHeight": 1.55, "color": "#474D4A"}}>Uses your own machines and prices.</span>
+<span className="display num">{session.proPrice ?? "By request"}</span>
+<span style={{"fontSize": "15px", "lineHeight": 1.55, "color": "#474D4A"}}>Recurring single-part checks with your machines and rates.</span>
 </div>
 <div style={{"padding": "40px", "display": "flex", "flexDirection": "column", "gap": "12px", "boxShadow": "inset 1px 0 0 #E6E8E4"}}>
 <span style={{"fontWeight": 600, "fontSize": "17px"}}>Pilot</span>
 <span className="display num" style={{"fontSize": "56px", "fontWeight": 500, "letterSpacing": "-0.04em", "lineHeight": 1}}>$7,500</span>
-<span style={{"fontSize": "15px", "lineHeight": 1.55, "color": "#474D4A"}}>We set it up for one factory: up to 500 parts over 4–6 weeks. The fee counts toward your first year.</span>
+<span style={{"fontSize": "15px", "lineHeight": 1.55, "color": "#474D4A"}}>One factory, up to 500 supported parts over 4–6 weeks. Confirm the first-year credit in your annual agreement.</span>
 </div>
 </div>
 </div>

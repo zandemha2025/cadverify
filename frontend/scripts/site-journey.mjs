@@ -32,6 +32,9 @@ try {
   await visit('/');
   assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'Can you make it?');
   await page.getByRole('navigation', { name: 'Primary', exact: true }).getByRole('link', { name: 'Pricing', exact: true }).waitFor();
+  const homeOffer = page.locator('section').filter({has: page.getByRole('link', {name:'Compare plans', exact:true})});
+  const homePrice = await homeOffer.locator('span.display.num').filter({hasText:/^(By request|\$.*\/(mo|yr))$/}).innerText();
+  await homeOffer.getByText('One factory, up to 500 supported parts over 4–6 weeks. Confirm the first-year credit in your annual agreement.', {exact:true}).waitFor();
   await page.screenshot({ path: output + 'home-desktop.png', fullPage: true });
   await page.screenshot({ path: output + 'hero-desktop.png' });
   const apiRequests = [];
@@ -84,9 +87,24 @@ try {
   await visit('/pricing');
   await page.getByRole('heading', { name: 'Free to start.' }).waitFor();
   assert((await page.locator('h1').boundingBox()).y < 500, 'Pricing headline stays above the fold');
-  await page.getByText('One factory, up to 500 parts, 4–6 weeks. Counts toward your first year.').waitFor();
-  await page.getByText('Send us 25 typical parts and we’ll tell you, free.').waitFor();
-  assert.match(await page.locator('main').innerText(), /Use ScaleCAD/);
+  await page.getByText('One factory, up to 500 supported parts, 4–6 weeks.', {exact:true}).waitFor();
+  await page.getByText('Discuss up to 25 parts for free. Agree on data handling before sharing CAD.', {exact:true}).waitFor();
+  for (const name of ['Plan a pilot', 'Discuss a pilot']) {
+    assert.equal(await page.locator('main').getByRole('link', {name, exact:true}).getAttribute('href'), '/pilot');
+  }
+  const credit = page.locator('details').filter({hasText:'Is the pilot fee credited?'});
+  await credit.locator('summary').click();
+  assert.match(await credit.innerText(), /If you continue with an annual agreement, the \$7,500 pilot fee counts toward the first year\. Confirm the credit in the order form\./);
+  const pro = page.locator('main .tier').filter({has:page.getByText('Pro', {exact:true})});
+  const price = await pro.locator('span.disp').innerText();
+  assert.equal(price, homePrice, 'The home and pricing pages show the same offer');
+  if (price === 'By request') {
+    assert.equal(await pro.getByRole('link', {name:'Ask about Pro', exact:true}).getAttribute('href'), '/contact');
+    assert.equal(await pro.getByRole('link', {name:'Use ScaleCAD', exact:true}).count(), 0);
+  } else {
+    assert.match(price, /^\$[\d,]+(?:\.\d\d)?\/(?:mo|yr)$/);
+    assert.equal(await pro.getByRole('link', {name:'Use ScaleCAD', exact:true}).getAttribute('href'), '/signup');
+  }
   assert.doesNotMatch(await page.locator('main').innerText(), /Contact us/);
   assert.doesNotMatch(await page.locator('main').innerText(), /\[149\]|\[50\]/);
   await page.screenshot({ path: output + 'pricing-desktop.png', fullPage: true });
