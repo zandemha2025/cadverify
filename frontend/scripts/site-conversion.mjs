@@ -156,6 +156,16 @@ try {
     await frame("signup-" + width);
     verified(bounds);
   }
+  step("A missing public link offers a readable way back");
+  const missing = await page.goto(base + "/missing-website-journey", { waitUntil: "networkidle" });
+  assert.equal(missing.status(), 404);
+  await page.getByRole("heading", { name: "We can’t find this page." }).waitFor();
+  await fits();
+  await frame("missing");
+  await page.getByRole("link", { name: "Back to ScaleCAD" }).tap();
+  await page.waitForURL(base + "/");
+  await button.waitFor();
+  verified();
   await home();
   await privacy();
   step("Reject a group of files or an unsupported part without sending them");

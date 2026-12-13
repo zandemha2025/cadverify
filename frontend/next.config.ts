@@ -43,6 +43,7 @@ const nextConfig: NextConfig = {
         permanent: false,
       },
       { source: "/pricing", destination: "/", permanent: true },
+      { source: "/plans", destination: "/", permanent: true },
       { source: "/sample", destination: "/", permanent: true },
       { source: "/developers", destination: "/", permanent: true },
       { source: "/dashboard", destination: "/history", permanent: true },

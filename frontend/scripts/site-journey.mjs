@@ -36,6 +36,11 @@ async function visit(route) {
 try {
   await visit('/');
   await checkPublicNavigation(page);
+  assert.match(await page.locator('meta[property="og:title"]').getAttribute('content'), /Check your part before you make it/);
+  const preview = await context.request.get(base + '/opengraph-image');
+  assert.equal(preview.status(), 200);
+  assert.match(preview.headers()['content-type'], /image\/png/);
+  await writeFile(output + 'social.png', await preview.body());
   const primary = page.getByRole('button', { name: 'Check my part', exact: true });
   const verifyEntry = async (width, height) => {
     await page.setViewportSize({width, height});
@@ -95,7 +100,7 @@ try {
   await visit('/pilot');
   assert.match(await page.locator('main').innerText(), /25 .{0,25}parts/i);
   assert.match(await page.locator('main').innerText(), /500 supported part numbers/);
-  for (const path of ['/pricing', '/developers', '/sample?view=design']) {
+  for (const path of ['/pricing', '/plans', '/developers', '/sample?view=design']) {
     const retired = await context.request.get(base + path, {maxRedirects:0});
     assert.equal(retired.status(), 308, path);
     assert.equal(new URL(retired.headers().location, base).pathname, '/');
