@@ -1,37 +1,139 @@
 "use client";
-import { useState } from "react";
+
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CAD_ACCEPT, isSupportedCad } from "@/lib/cad-file";
-import { browserPendingPartStore, holdPendingPart, PENDING_PART_MAX_BYTES } from "@/lib/pending-part";
+import { useRef, useState, useTransition } from "react";
+import { ArrowRight, LockKeyhole } from "lucide-react";
+import { R } from "@/components/v4/routes";
+import { V4_HELD_PART } from "@/components/v4/moments/landing";
+import { setPendingFile } from "@/components/v4/pending-file";
+import { CAD_ACCEPT } from "@/lib/cad-file";
+import { browserPendingPartStore, holdPendingPart } from "@/lib/pending-part";
+import { fileIssue, startStep } from "@/lib/site/file-start";
+import { APP_HOME_HREF, SIGNUP_HREF } from "@/lib/site/navigation";
+import { UI_V4 } from "@/lib/ui-v4-flag";
+import { FORM_MAX_MB } from "@/lib/upload-limit";
 import { SignupEmailForm } from "./signup-email-form";
 import { useSiteSession } from "./site-shell";
+import { UploadMark } from "./upload-mark";
+import styles from "@/app/(site)/home.module.css";
 
-export function HeroUpload({ children }: { children: React.ReactNode }) {
-  const { user, siteKey } = useSiteSession();
+export function HeroUpload() {
+  const { user, siteKey, passwordSignup } = useSiteSession();
+  const step = startStep(!!user, passwordSignup, !!siteKey);
   const router = useRouter();
+  const picker = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [part, setPart] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [busy, setBusy] = useState(false);
-  async function choose(file?: File) {
-    if (!file || busy) return;
-    setError(null);
-    if (!isSupportedCad(file.name) || !file.size) { setError("ScaleCAD works with non-empty STEP, STL and IGES files. Save your part as STEP in your CAD program, then choose it again."); return; }
-    if (file.size > PENDING_PART_MAX_BYTES) { setError("Sign in first to upload a file larger than 100 MB."); return; }
-    setBusy(true);
-    try {
-      if (user) {
-        if (!await holdPendingPart(browserPendingPartStore(), file, user.email)) throw new Error("File storage unavailable");
-        router.push("/verify");
-      } else setPart(file);
-    } catch { setError("Could not keep this file in your browser. Please try again, or sign in and upload it in ScaleCAD."); }
-    finally { setBusy(false); }
+  const [busy, startTransition] = useTransition();
+
+  function choose(files: FileList | null) {
+    if (!files?.length || busy || part || step === "managed") return;
+    const issue = fileIssue(files, !!user);
+    setError(issue);
+    if (issue) return;
+    const file = files[0];
+    if (user) {
+      startTransition(async () => {
+        // Bind the file to this account across any authentication redirect.
+        const held = await holdPendingPart(browserPendingPartStore(), file, user.email);
+        if (!held) {
+          setError("This browser couldn’t keep the file. Open ScaleCAD and choose it there.");
+          return;
+        }
+        startTransition(() => router.push(UI_V4 ? V4_HELD_PART : APP_HOME_HREF));
+      });
+    } else if (step === "email") {
+      setPart(file);
+    } else {
+      // No account yet. Hand the file to the next screen only in this tab.
+      setPendingFile(file);
+      startTransition(() => router.push(SIGNUP_HREF));
+    }
   }
-  return <div className="cv-hero-upload" data-dragging={dragging} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }} onDrop={event => { event.preventDefault(); setDragging(false); void choose(event.dataTransfer.files[0]); }}>
-    {children}
-    <div className="cv-upload-choice"><label>Have a part? <span>Choose its 3D file</span> to check it.<input type="file" accept={CAD_ACCEPT} disabled={busy} onChange={event => { void choose(event.target.files?.[0]); event.target.value = ""; }} /></label>{busy && <span role="status">Preparing your part…</span>}</div>
-    {error && <p className="cv-upload-error" role="alert">{error}</p>}
-    {dragging && <div className="cv-drop-hint">Drop to check this part</div>}
-    {part && <div className="cv-upload-signup"><strong className="cv-upload-filename">{part.name}</strong><h2>Your part is ready.</h2><p>{siteKey ? "Enter your email and we’ll send you a sign-in link. Your part runs as soon as you click it." : "Create your account to check this part. It stays in this browser until you sign up."}</p><SignupEmailForm part={part} /><button className="cv-text-link" type="button" onClick={async () => { try { await browserPendingPartStore().clear(); setPart(null); } catch { setError("Could not clear the saved file. Please try again."); } }}>Use a different file</button></div>}
-  </div>;
+
+  return (
+    <div
+      className={`${styles.upload} ph-no-capture`}
+      data-private
+      data-dragging={dragging}
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (!part && step !== "managed" && event.dataTransfer.types.includes("Files")) setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        choose(event.dataTransfer.files);
+      }}
+    >
+      {part ? (
+        <div className={`${styles.email} cv-upload-signup`}>
+          <strong dir="auto">{part.name}</strong>
+          <p>Open the sign-in link in this browser to check your part.</p>
+          <SignupEmailForm
+            part={part}
+            onRemove={() => {
+              setPart(null);
+              setError(null);
+              requestAnimationFrame(() => trigger.current?.focus());
+            }}
+          />
+        </div>
+      ) : (
+        <>
+          <UploadMark />
+          {step === "managed" ? (
+            <>
+              <Link className="cv-button" href="/login">Sign in to check a part <ArrowRight size={18} aria-hidden /></Link>
+              <p>Use your organization’s account to open ScaleCAD.</p>
+            </>
+          ) : (
+            <>
+              <input
+                ref={picker}
+                type="file"
+                hidden
+                accept={CAD_ACCEPT}
+                onChange={(event) => {
+                  choose(event.currentTarget.files);
+                  event.currentTarget.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className={`cv-button ${styles.choose}`}
+                ref={trigger}
+                onClick={() => picker.current?.click()}
+                aria-describedby="file-types file-use"
+                disabled={busy}
+              >
+                {busy ? "Opening…" : dragging ? "Drop your file here" : "Check my part"}
+                <ArrowRight size={20} aria-hidden />
+              </button>
+              <p id="file-types" className={styles.formats}>
+                <span>Or drop a file here</span>
+                STEP, STL or IGES · Up to {FORM_MAX_MB} MB
+              </p>
+              <p id="file-use" className={styles.privacy}>
+                <LockKeyhole size={15} aria-hidden />
+                {user ? "Your part will be saved in your workspace." : "Your file stays in this browser until you sign in."}
+              </p>
+            </>
+          )}
+        </>
+      )}
+      {error && (
+        <p className={styles.error} role="alert">
+          {error}
+          {user && <> <Link href={UI_V4 ? R.check : APP_HOME_HREF}>Open workspace</Link></>}
+        </p>
+      )}
+    </div>
+  );
 }

@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   ),
   title: "ScaleCAD — Can you make it?",
   description:
-    "Check manufacturing options, review design findings, and trace the resources behind your next decision. Explore a recorded sample without an account.",
+    "Check a 3D model for manufacturing problems and compare estimated costs before you make the part.",
   alternates: { canonical: "/" },
   icons: {
     icon: "/icon.svg",

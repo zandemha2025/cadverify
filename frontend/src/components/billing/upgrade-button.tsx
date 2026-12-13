@@ -9,7 +9,7 @@ type Props = {
   style?: CSSProperties;
   /** Known server-side (public pages); skips the signed-in status read. */
   checkoutAvailable?: boolean;
-  /** Start checkout on mount, for /pricing?plan=pro after sign-in. */
+  /** Start checkout on mount when continuing a plan change. */
   autoStart?: boolean;
 };
 

@@ -5,6 +5,7 @@ import { publicApiOrigin } from "@/lib/public-api";
 
 export const metadata: Metadata = {
   title: "API reference — ScaleCAD",
+  robots: { index: false },
   description: "Create a ScaleCAD API key, choose its permissions and connect your tools to check parts or read cost records.",
   alternates: { canonical: "/api-reference" },
 };

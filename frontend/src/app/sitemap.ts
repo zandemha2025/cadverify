@@ -4,7 +4,6 @@ const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://scalecad.ai";
 
 const PUBLIC_ROUTES = [
   "",
-  "/sample",
   "/method",
   "/platform",
   "/teams",
@@ -14,16 +13,13 @@ const PUBLIC_ROUTES = [
   "/teams/shop-owners",
   "/teams/sourcing",
   "/security",
-  "/developers",
   "/company",
-  "/pricing",
   "/contact",
   "/pilot",
   "/privacy",
   "/terms",
   "/dpa",
   "/status",
-  "/api-reference",
   "/pilot-report",
 ];
 

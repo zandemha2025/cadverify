@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
 import "./site.css";
-import "./precise.css";
 import { siteFonts } from "@/lib/site/fonts";
 import { SiteSessionBoundary } from "@/components/site/site-session";
 
 export const metadata: Metadata = {
-  title: "ScaleCAD — Can you make it?",
-  description: "Make manufacturing decisions with traceable evidence. Explore a sample, review the findings, and bring your own part.",
+  title: "ScaleCAD — Manufacturing checks for 3D parts",
+  description: "Check a 3D model for manufacturing problems and compare the estimated cost of different methods.",
 };
 
 export default function SiteLayout({ children }: { children: React.ReactNode }) {

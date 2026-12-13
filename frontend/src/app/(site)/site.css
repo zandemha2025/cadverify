@@ -395,18 +395,17 @@
 @media(max-width:1200px){.cv-site-nav{gap:24px;padding-inline:24px}.cv-site-links{gap:18px}.cv-checks{display:none}}
 @media(max-width:1000px){.cv-menu-toggle{display:grid;place-items:center;width:44px;height:44px;background:transparent;border:0}.cv-site-links{display:none;position:absolute;top:100%;left:0;right:0;background:var(--site-paper);border-bottom:1px solid var(--site-line);padding:20px;margin:0}.cv-site-links[data-open="true"]{display:grid;gap:4px}.cv-site-links a{min-height:44px}.cv-mobile-login{display:block}.cv-login-link{display:none}.cv-footer-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.cv-wrap{width:calc(100% - 32px)}.cv-site-nav{min-height:64px;padding:10px 16px;gap:6px}.cv-brand{font-size:19px;gap:7px}.cv-brand svg{width:22px;height:22px}.cv-nav-actions{gap:4px}.cv-nav-actions .cv-button{font-size:14px;padding:10px 14px}.cv-nav-actions .cv-button svg{display:none}.cv-signup-page{padding-block:40px}}
-.cv-hero-upload { position:relative; }
-.cv-hero-upload[data-dragging="true"] { outline:2px solid var(--site-lime);border-radius:22px; }
-.cv-upload-choice { padding:16px 18px 55px;font-size:14px;color:var(--site-body); }
-.cv-upload-choice label { cursor:pointer; }
-.cv-upload-choice label:focus-within { outline:2px solid var(--site-lime);outline-offset:5px; }
-.cv-upload-choice label>span { font-weight:600;text-decoration:underline;text-underline-offset:3px;color:var(--site-ink); }
-.cv-upload-choice input { position:absolute;width:1px;height:1px;opacity:0; }
-.cv-upload-error { background:#fbf6ec;padding:16px;border-radius:12px;color:#5c3d00;margin-bottom:50px!important; }
-.cv-upload-signup { position:relative;z-index:4;background:white;padding:26px;border-radius:22px;margin-bottom:64px;box-shadow:0 0 0 1px var(--site-line);display:grid;gap:16px; }
-.cv-upload-signup h2 { font-size:28px; }
-.cv-upload-filename { overflow-wrap:anywhere; }
-.cv-drop-hint { position:absolute;inset:0;display:grid;place-items:center;border-radius:22px;background:#f4f5f2ee;pointer-events:none; }
+/* Keep the account action and the primary menu reachable on small screens. */
+.cv-site-nav { z-index: 20; }
+.cv-site-links { max-height: calc(100dvh - 72px); overflow-y: auto; }
+.cv-site-nav .cv-login-link { min-height: 44px; align-content: center; }
+.cv-account summary, .cv-menu-toggle { min-width: 44px; min-height: 44px; }
+.cv-site-links a:focus-visible { outline-offset: -2px; }
+@media (min-width: 1001px) { .cv-site-links { overflow: visible; } }
+@media (min-width: 401px) and (max-width: 1000px) {
+  .cv-site-nav .cv-login-link { display: grid; }
+  .cv-site-nav .cv-mobile-login { display: none; }
+}
 @media(max-width:360px){.cv-site-nav{padding-inline:12px}.cv-brand{font-size:17px;gap:4px}.cv-nav-actions .cv-button{font-size:12px;padding-inline:10px}.cv-menu-toggle{width:40px}}
 
 /* The overlapping v4 object-system tokens keep the public and product controls aligned. */

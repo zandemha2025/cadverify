@@ -81,9 +81,6 @@ export function PublicFooter() {
   return (
     <footer className="border-t border-border bg-card">
       <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center justify-center gap-6 px-4 py-8 text-sm text-muted-foreground lg:px-8">
-        <a href="/scalar" className="transition-colors hover:text-foreground">
-          API reference
-        </a>
         <Link href="/privacy" className="transition-colors hover:text-foreground">
           Privacy
         </Link>
@@ -93,14 +90,11 @@ export function PublicFooter() {
         <Link href="/status" className="transition-colors hover:text-foreground">
           Status
         </Link>
-        <Link href="/docs" className="transition-colors hover:text-foreground">
-          Quickstart
-        </Link>
         <Link href="/" className="transition-colors hover:text-foreground">
           Home
         </Link>
-        <Link href="/developers" className="transition-colors hover:text-foreground">
-          Developers
+        <Link href="/contact" className="transition-colors hover:text-foreground">
+          Contact
         </Link>
       </div>
     </footer>

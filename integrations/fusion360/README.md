@@ -12,8 +12,9 @@ deep link to the full report.
 2. Fusion 360 → **UTILITIES → ADD-INS → Add-Ins tab** → green ➕ → select
    the unzipped folder (the one containing `ScaleCADCheck.py`).
 3. Run **Check with ScaleCAD** once — it opens the palette and asks for:
-   - **API origin** — the public API address shown on the web app's
-     `/developers` page (e.g. `https://scalecad-api.onrender.com`)
+   - **API origin** — sign in and open [API settings](https://scalecad.ai/app/account/api).
+     Copy the host from the example request, including `https://` and leaving
+     out `/api/v1/validate`. If no host is listed, ask your ScaleCAD contact.
    - **API key** — web app → **Settings → Developer → New key**, scope
      **read+write** (checks are writes). The key is stored only on this
      machine, `~/.scalecad-addin/settings.json`, mode 600.

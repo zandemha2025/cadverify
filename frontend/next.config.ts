@@ -33,6 +33,18 @@ const nextConfig: NextConfig = {
   // at request time (no auth needed).
   async redirects() {
     return [
+      // Old bookmarks should start a check. A canceled checkout goes back to
+      // the account without starting a second checkout.
+      {
+        source: "/pricing",
+        has: [{ type: "query", key: "checkout", value: "cancelled" }],
+        destination: process.env.NEXT_PUBLIC_UI_V4 === "1" || process.env.NEXT_PUBLIC_UI_V4 === "true"
+          ? "/app/account/billing" : "/history",
+        permanent: false,
+      },
+      { source: "/pricing", destination: "/", permanent: true },
+      { source: "/sample", destination: "/", permanent: true },
+      { source: "/developers", destination: "/", permanent: true },
       { source: "/dashboard", destination: "/history", permanent: true },
       { source: "/dashboard/analyses", destination: "/history", permanent: true },
       {
