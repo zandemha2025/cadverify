@@ -59,7 +59,7 @@
     "artifact": "history.png"
   },
   "queue": {
-    "minimum": 45,
+    "minimum": 53,
     "required": [
       "1280px retains the exact selection and filters after link",
       "320px retains the exact selection and filters after link",
@@ -69,7 +69,15 @@
       "An open detail closes when its read grant expires",
       "An offline viewer cannot retrieve the use",
       "A real reconnect fetches the permitted rows again",
-      "An untouched visible queue loses access even without a reconnect event"
+      "An untouched visible queue loses access even without a reconnect event",
+      "A second session revises the open draft",
+      "200% moved draft focuses a readable queue update",
+      "200% moved draft reaches the next permitted action with Tab",
+      "A moved draft leaves 50 accessible rows on the original filtered page",
+      "Keyboard recovery finds the revised draft under the same filters",
+      "320px revoked use focuses a readable queue update",
+      "320px revoked use reaches the next permitted action with Tab",
+      "Renewed access clears the old notice without restoring a revoked selection"
     ],
     "artifact": "queue-revoked.png"
   },
@@ -279,10 +287,14 @@
     "artifact": "approved-scope.png"
   },
   "progress": {
-    "minimum": 75,
+    "minimum": 89,
     "required": [
       "no false clipboard confirmation",
-      "creator revoked the saved link"
+      "creator revoked the saved link",
+      "stored polymer persists USER pricing",
+      "stored polymer excludes metal stock",
+      "stored automatic persists DEFAULT pricing",
+      "stored automatic uses sheet inference"
     ],
     "artifact": "v4-held.png"
   },
@@ -431,7 +443,7 @@
     "artifact": "held.png"
   },
   "footwear": {
-    "minimum": 110,
+    "minimum": 135,
     "required": [
       "Family replay counts eight exact uses from nine rows",
       "A conflicting unit cannot replace the earlier version",
@@ -442,7 +454,14 @@
       "Stock movement sheet recalculates industrial balance without a price",
       "A revised insert reopens 52 of 100 uses and leaves the other 48 alone",
       "The full list of unpriced invoices remains available",
-      "A rejected upload cannot display the previous ready verdict"
+      "A rejected upload cannot display the previous ready verdict",
+      "Week one stays 120 pairs short even though the final total is 180",
+      "Restoring the due week returns the 582-minute modeled arrival",
+      "Omitting material readiness withholds every arrival",
+      "Revoked tooling sites lose the shift assignments and arrival",
+      "A received flag cannot replace the owner authorization and receipt",
+      "Deleting covered uses cannot turn the bid into a generic price",
+      "Restoring the route and all eight uses recovers the 270 dollar bid"
     ],
     "artifact": "uncovered.png"
   },
