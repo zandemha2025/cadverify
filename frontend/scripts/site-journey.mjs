@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
-import { checkPublicPage, checkPublicNavigation, publicRoutes } from '../../scripts/e2e/public-site-journey.mjs';
+import { checkPublicPage, checkPublicNavigation, PUBLIC_NAV_TARGETS, publicRoutes } from '../../scripts/e2e/public-site-journey.mjs';
 
 const base = process.env.APP_URL || 'http://localhost:3000';
 const output = (process.env.E2E_ARTIFACT_DIR || new URL('../../.gstack/qa-reports/website-redesign/', import.meta.url).pathname).replace(/\/?$/, '/');
@@ -32,6 +32,70 @@ async function visit(route) {
   for (const anchor of await page.locator('a[href^="#"]').evaluateAll(links => links.map(link => link.getAttribute('href')))) {
     assert(await page.locator(`[id="${anchor.slice(1)}"]`).count(), `Missing anchor ${route}${anchor}`);
   }
+}
+async function checkMenuKeyboard() {
+  const header = page.getByRole('banner');
+  const open = header.getByRole('button', { name: 'Open navigation' });
+  const close = header.getByRole('button', { name: 'Close navigation' });
+  const primary = header.getByRole('navigation', { name: 'Primary' });
+  const links = PUBLIC_NAV_TARGETS.map(({ label }) => primary.getByRole('link', { name: label, exact: true }));
+  const signup = header.getByRole('link', { name: 'Get started' });
+  async function press(key, target) {
+    await page.keyboard.press(key);
+    assert(await target.evaluate(el => el === document.activeElement), `${key} should focus ${target}`);
+  }
+  async function closed() {
+    await open.waitFor();
+    assert.equal(await open.getAttribute('aria-expanded'), 'false');
+    assert.equal(await primary.isVisible(), false);
+  }
+
+  for (const width of [390, 320, 1000]) {
+    await page.setViewportSize({ width, height: 844 });
+    await closed();
+    await signup.focus();
+    await press('Tab', open);
+    await press('Enter', close);
+    await checkPublicNavigation(page);
+    await press('Tab', links[0]);
+    if (width === 390) await page.screenshot({ path: output + 'menu-keyboard-390.png' });
+    await press('Shift+Tab', close);
+    for (const link of links) await press('Tab', link);
+    await press('Escape', open);
+    await closed();
+  }
+
+  await press('Space', close);
+  for (const link of links) await press('Tab', link);
+  await page.keyboard.press('Tab');
+  await closed();
+  assert(await page.getByRole('main').evaluate(main => main.contains(document.activeElement)), 'Tab exits to page content');
+  await open.focus();
+  await press('Enter', close);
+  await press('Shift+Tab', signup);
+  await closed();
+  await open.click();
+  await close.click();
+  await closed();
+  await open.click();
+  await page.getByRole('main').click({ position: { x: 2, y: 480 } });
+  await closed();
+
+  await open.click();
+  await press('Tab', links[0]);
+  await page.setViewportSize({ width: 1001, height: 844 });
+  await header.locator('button[aria-controls="site-navigation"][aria-expanded="false"]').waitFor({ state: 'attached' });
+  await checkPublicNavigation(page);
+  assert.equal(await open.isVisible(), false);
+  await primary.locator('a:focus').waitFor();
+  assert(await links[0].evaluate(link => link === document.activeElement), 'Resize preserves focus on Platform');
+  await header.getByRole('link', { name: 'ScaleCAD home' }).focus();
+  for (const link of links) await press('Tab', link);
+  await press('Escape', links.at(-1));
+  await press('Tab', header.getByRole('link', { name: 'Sign in' }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await closed();
+  checks.push('Mobile menu follows the toggle, dismisses on escape, focus exit or outside click, and resets at desktop width');
 }
 try {
   await visit('/');
@@ -212,6 +276,7 @@ try {
   await visit('/');
   await page.screenshot({ path: output + 'home-mobile.png', fullPage: true });
   await page.screenshot({ path: output + 'hero-mobile.png' });
+  await checkMenuKeyboard();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   assert.equal(await page.getByRole('button', { name: 'Close navigation' }).getAttribute('aria-expanded'), 'true');
   const nav = await checkPublicNavigation(page);
