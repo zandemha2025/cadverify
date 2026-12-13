@@ -1,11 +1,53 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { assertPublicDocument, publicRoutes } from "./public-site-journey.mjs";
+import { requirements } from "./human-sim-journey-coverage.mjs";
 
 const source = await readFile(
   new URL("./public-auth-verify-golden-matrix.mjs", import.meta.url),
   "utf8",
 );
+
+test("the public journey still covers the API reference directly and through the docs shortcut", () => {
+  const page = {
+    path: "/api-reference",
+    heading: "API reference",
+    text: "API reference · POST /api/v1/validate/cost",
+    links: ["/signup", "/security"],
+  };
+  for (const route of ["/api-reference", "/docs"]) {
+    assert(publicRoutes.includes(route));
+    assertPublicDocument(route, page);
+    assert.throws(() => assertPublicDocument(route, { ...page, path: "/developers" }), /wrong page/);
+    assert.throws(() => assertPublicDocument(route, { ...page, text: "API reference" }), /missing/);
+  }
+  for (const path of ["/developers", "/pricing", "/sample", "/plans"]) {
+    assert(!publicRoutes.includes(path));
+    assert(!requirements.some((item) => item.id === "public." + path.slice(1)));
+  }
+  for (const path of ["/method", "/pilot", "/contact", "/pilot-report", "/api-reference", "/docs"]) {
+    assert(requirements.some((item) => item.id === "public." + path.slice(1)), path);
+  }
+});
+
+test("public pages reject old sales and sample links, including hidden links and obsolete docs targets", () => {
+  const page = {
+    path: "/",
+    heading: "Check your part before you make it.",
+    text: "Check your part before you make it. Estimate cost. Check my part",
+    links: ["/login", "/signup"],
+  };
+  assertPublicDocument("/", page);
+  assert.throws(() => assertPublicDocument("/", { ...page, heading: "Can you make it?" }), /heading/);
+  for (const path of ["/pricing", "/plans", "/developers", "/sample", "/sample/", "/sample?type=part", "/docs"]) {
+    assert.throws(() => assertPublicDocument("/", { ...page, links: [...page.links, path] }), /links to/);
+  }
+  for (const stale of ["View sample output", "Explore a sample", "Try a sample", "Compare plans"]) {
+    assert.throws(() => assertPublicDocument("/", { ...page, text: page.text + " " + stale }));
+  }
+  assert.throws(() => assertPublicDocument("/", { ...page, text: page.heading }), /missing/);
+});
 
 test("AUTH-03 captures the rejected login before valid recovery and AUTH-05", () => {
   const knownError = source.indexOf("const knownError =");
