@@ -118,6 +118,7 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, link, txt, view, c
     feasible.report.status === "review" && feasible.report.sector.options[0].plan === "review",
   );
   await view(p, "review-only");
+  await section(p, "Tool life").click();
   await by(p, "Reserved cycles").fill("150");
   const constrained = await roll();
   const limit = p.getByText(/Other orders reserve 150 of 300 rated cycles/);
@@ -134,9 +135,11 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, link, txt, view, c
   await limit.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await view(p, "reserved-tool");
   await noClip(p, 1280);
+  await section(p, "Tool life").click();
   await by(p, "Reserved cycles").fill("99");
   const exact = await roll();
   rec("Releasing 51 cycles restores the exact fit", exact.report.sector.options[0].plan === "review");
+  await section(p, "Tool life").click();
   await by(p, "Reserved cycles").fill("0");
   await by(p, "Paired yield (%)").fill("");
   const missingYield = await roll();
