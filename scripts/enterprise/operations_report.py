@@ -51,6 +51,15 @@ def rows(data):
     return "<ul>" + "".join(f"<li>{text(v)}</li>" for v in data) + "</ul>"
 
 
+def rollback_summary(release):
+    if not (release.get("rollback_startup") and release.get("rollback_result")
+            and release.get("observations", {}).get("rollback", {}).get("web_started_at")
+            and release.get("proxy", {}).get("rollback")):
+        return "The receipt lacks a complete cold restart."
+    return ("The prior migrator refused the expanded schema. The fallback started uvicorn directly. "
+            "The restarted web server returned the same CSV through the authenticated proxy.")
+
+
 def _findings(recovery, incident, release):
     old = incident["comparison"]["earlier"]
     current = incident["comparison"]["consistent"]
@@ -149,13 +158,14 @@ Only the intended exercise recipient received the replacement.</p>
 <p>The prior services still read and wrote results after migration. The candidate worker's scheduled review
 checked one due usage. An immediate replay found no work. The drill checked the served web scripts and
 compared the candidate heartbeat with a separate queue challenge.</p>
-<p>The rollback returned the same analysis and CSV. No live traffic switched.</p>
+<p>{rollback_summary(release)} No live traffic switched.</p>
 <details><summary>Inspect traffic decisions and queue depth</summary>
 <p>The 30-day calculation charges all missing minutes to the internal budget of {
         window["budget_minutes"]
     } bad minutes. One experiment cannot establish uptime.</p>
 {traffic}
-<p>Previous release<br><code>{text(release["prior"]["release"])}</code></p>
+<p>Prior API and worker<br><code>{text(release["prior"]["release"])}</code></p>
+<p>Prior web<br><code>{text(release["prior"].get("web_release", "Unrecorded"))}</code></p>
 <p>Analysis result SHA-256<br><code>{text(release["candidate_result"]["csv_sha256"])}</code></p>
 </details></section>"""
 

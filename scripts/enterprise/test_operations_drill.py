@@ -123,13 +123,18 @@ def challenge(folder, pin):
         (3, ("sweeps", "direct", "checked"), 1, "release_sweep"),
         (3, ("observations", "prior_expanded", "schema"), "0065_draft_editor", "traffic:prior_expanded"),
         (3, ("observations", "stale_worker", "admitted"), True, "traffic:stale_worker"),
+        (3, ("observations", "stale_worker", "heartbeat_release"), baseline["candidate"], "health_identity:stale_worker"),
         (3, ("observations", "stale_web", "admitted"), True, "traffic:stale_web"),
+        (3, ("prior", "web_release"), baseline["candidate"], "build_evidence"),
         (3, ("observations", "aligned", "web_probe", "scripts_sha256"), "0" * 64, "web_identity:aligned"),
         (3, ("observations", "aligned", "worker_probe", "source_sha256"), "0" * 64, "worker_identity:aligned"),
         (3, ("observations", "backlog", "depth"), 0, "queue"),
         (3, ("candidate_result", "persisted_rows"), 2, "result_or_duplicate"),
         (3, ("expanded_read", "csv_sha256"), "0" * 64, "result_or_duplicate"),
         (3, ("rollback_result", "csv_sha256"), "0" * 64, "result_or_duplicate"),
+        (3, ("rollback_startup", "exit_code"), 0, "rollback_startup"),
+        (3, ("observations", "rollback", "depth"), 1, "queue"),
+        (3, ("proxy", "rollback", "anonymous_http"), 200, "proxy:rollback"),
         (3, ("diagnostic", "admitted"), True, "outage_scoring"),
     ]
     results = []

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from release_identity import rehearsal_web
 
 ROLES = ("founder", "buyer_security", "counsel")
 SCOPE = ("tenant", "environment", "data_class", "use", "facilities", "providers", "regions", "policy_revision",
@@ -27,12 +28,14 @@ WINDOW = 30 * 24 * 60
 LOCAL_REVIEW_HEADER = "<small>ScaleCAD / Operations rehearsal</small>"
 
 
-def release_ready(levels, sha, schema):
+def release_ready(levels, sha, schema, *, rehearsal=False):
+    web = rehearsal_web(sha) if rehearsal is True else sha
     return bool(isinstance(levels, dict) and isinstance(sha, str) and isinstance(schema, str)
                 and re.fullmatch("[a-f0-9]{40}", sha) and re.fullmatch(r"[0-9]{4}_[a-z0-9_]+", schema)
                 and levels.get("healthy") is True and levels.get("schema") == schema
                 and all(levels.get(probe) == 200 for probe in ("health_http", "deep_http"))
-                and all(levels.get(name) == sha for name in ("web", "api", "worker")))
+                and re.fullmatch("[a-f0-9]{40}", web) and levels.get("web") == web
+                and levels.get("api") == levels.get("worker") == sha)
 
 
 def utc(value):

@@ -13,12 +13,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx
+import operations_report
 from operations_drill import PHASES, release_checks
-from release_drill import startup_sweep, verify, verify_sweeps, web_environment
+from release_drill import prior_migration_refusal, proxy_result, startup_sweep, verify, verify_sweeps, web_environment
 from release_identity import (
     INTERMEDIATE_SCHEMA,
     PRIOR,
     PRIOR_SCHEMA,
+    PRIOR_WEB,
     WORKER_SCHEMA,
     release_probe,
     web_receipt,
@@ -26,13 +29,13 @@ from release_identity import (
     worker_receipt,
     worker_sources,
 )
-from release_policy import REQUIRED, ROLES, window
+from release_policy import REQUIRED, ROLES, digest, release_ready, window
 
 SHA = "b" * 40
 HEAD = "0076_release_monitor"
 
 
-def example():
+def example(prior_web=PRIOR_WEB):
     start = datetime(2025, 12, 1, tzinfo=UTC)
     sample = {
         "minute": start.isoformat(),
@@ -52,6 +55,13 @@ def example():
         "exceptions": ["no external proof"],
         "missing_external_evidence": list(REQUIRED),
         "observations": {},
+        "rollback_startup": {
+            "exit_code": 255,
+            "refused_revision": HEAD,
+            "schema_after": HEAD,
+            "depth": 0,
+            "observed_at": (start + timedelta(seconds=1)).isoformat(),
+        },
         "bridge": {"schema": INTERMEDIATE_SCHEMA, "candidate_allowed": False},
         "sweeps": {
             "startup": {"checked": 1, "alerted": 0, "failed": 0},
@@ -62,8 +72,10 @@ def example():
         "illustrative_window": window([sample], start + timedelta(minutes=1), 60000),
     }
     for key, commit, schema, sign in [("prior", PRIOR, PRIOR_SCHEMA, "a"), ("candidate", SHA, HEAD, "b")]:
+        web_commit = prior_web if key == "prior" else commit
         data[key] = {
             "release": commit,
+            "web_release": web_commit,
             "schema": schema,
             "requirements_lock": "a" * 64,
             "image_digests": None,
@@ -72,7 +84,7 @@ def example():
             "worker_source_sha256": sign * 64,
             "web_build_sha256": sign * 64,
             "web_source_tree": sign * 40,
-            "web_probe": {"release": commit, "http": 200, "scripts": 1, "scripts_sha256": sign * 64},
+            "web_probe": {"release": web_commit, "http": 200, "scripts": 1, "scripts_sha256": sign * 64},
         }
     for i, (phase, (web, api, worker, schema)) in enumerate(PHASES.items()):
         probe = None
@@ -85,13 +97,14 @@ def example():
                 "process_matched": True,
             }
         data["observations"][phase] = {
-            "web": data[web]["release"],
+            "web": data[web]["web_release"],
             "api": data[api]["release"],
             "worker": probe["release"] if probe else None,
             "reported_schema": HEAD if api == "candidate" else None,
             "heartbeat_release": SHA if api == worker == "candidate" else None,
             "schema": data[schema]["schema"],
-            "observed_at": start.isoformat(),
+            "observed_at": (start + timedelta(seconds=3 if phase == "rollback" else 0)).isoformat(),
+            "web_started_at": (start + timedelta(seconds=2 if phase == "rollback" else 0)).isoformat(),
             "depth": int(phase == "backlog"),
             "web_probe": deepcopy(data[web]["web_probe"]),
             "worker_probe": probe,
@@ -108,10 +121,70 @@ def example():
         data[key] = {"analysis_id": i + 1, "persisted_rows": 1, "csv_sha256": f"{i:064x}"}
     data["expanded_read"] = dict(data["prior_result"])
     data["rollback_result"] = dict(data["candidate_result"])
+    data["proxy"] = {
+        key: {"anonymous_http": 401, "session_http": 200, "csv_sha256": data[key + "_result"]["csv_sha256"]}
+        for key in ("prior", "candidate", "rollback")
+    }
     return data
 
 
 class ReleaseReviewTests(unittest.TestCase):
+    def test_only_the_pinned_web_can_run_with_the_prior_backend_in_the_drill(self):
+        web = "d" * 40
+        with patch("release_identity.PRIOR_WEB", web):
+            data = example(web)
+            self.assertEqual(release_checks(data, SHA), [])
+            self.assertFalse(release_ready(data["observations"]["prior"], PRIOR, PRIOR_SCHEMA))
+            self.assertTrue(release_checks(example(PRIOR), SHA))
+            self.assertTrue(release_checks(example("e" * 40), SHA))
+            data["observations"]["stale_web"]["admitted"] = True
+            self.assertIn("traffic:stale_web", release_checks(data, SHA))
+
+    def test_receipt_cannot_nominate_its_own_web_build(self):
+        for key in ("prior", "candidate"):
+            data = example()
+            data[key]["web_release"] = "d" * 40
+            self.assertIn("build_evidence", release_checks(data, SHA))
+        data = example()
+        data["candidate"]["web_build_sha256"] = data["prior"]["web_build_sha256"]
+        self.assertIn("build_evidence", release_checks(data, SHA))
+
+    def test_old_migrator_must_refuse_before_a_cold_restart_with_empty_queue(self):
+        data = example()
+        del data["rollback_startup"]
+        self.assertIn("rollback_startup", release_checks(data, SHA))
+        for key, value in (("exit_code", 0), ("refused_revision", PRIOR_SCHEMA),
+                           ("schema_after", PRIOR_SCHEMA), ("depth", 1), ("observed_at", data["at"])):
+            with self.subTest(key=key):
+                data = example()
+                data["rollback_startup"][key] = value
+                self.assertIn("rollback_startup", release_checks(data, SHA))
+        data = example()
+        data["observations"]["rollback"]["web_started_at"] = data["at"]
+        self.assertIn("rollback_startup", release_checks(data, SHA))
+        data = example()
+        data["observations"]["rollback"]["depth"] = 1
+        self.assertIn("queue", release_checks(data, SHA))
+
+    def test_each_web_session_download_must_match_the_persisted_batch(self):
+        for phase in ("prior", "candidate", "rollback"):
+            for key, value in (("anonymous_http", 200), ("session_http", 503), ("csv_sha256", "f" * 64)):
+                with self.subTest(phase=phase, field=key):
+                    data = example()
+                    data["proxy"][phase][key] = value
+                    self.assertIn("proxy:" + phase, release_checks(data, SHA))
+        data = example()
+        del data["proxy"]
+        self.assertIn("proxy:rollback", release_checks(data, SHA))
+
+    def test_report_describes_the_fallback_only_after_a_proven_restart(self):
+        sample = example()
+        self.assertIn("uvicorn", operations_report.rollback_summary(sample))
+        for key in ("rollback_startup", "observations", "proxy", "rollback_result"):
+            data = deepcopy(sample)
+            del data[key]
+            self.assertNotIn("uvicorn", operations_report.rollback_summary(data))
+
     def test_replay_rejects_a_different_revision_or_ambiguous_receipt(self):
         with tempfile.TemporaryDirectory() as root, patch("release_drill.git", return_value="c" * 40):
             output = Path(root)
@@ -142,6 +215,7 @@ class ReleaseReviewTests(unittest.TestCase):
             ("prior_expanded", "schema", PRIOR_SCHEMA, "traffic"),
             ("new_worker_prior_api", "schema", INTERMEDIATE_SCHEMA, "traffic"),
             ("stale_worker", "reported_schema", INTERMEDIATE_SCHEMA, "health_identity"),
+            ("stale_worker", "heartbeat_release", SHA, "health_identity"),
             ("aligned", "heartbeat_release", None, "health_identity"),
             ("drained", "heartbeat_release", PRIOR, "health_identity"),
             (
@@ -202,6 +276,38 @@ class ReleaseReviewTests(unittest.TestCase):
 
 
 class ObservationsTests(unittest.TestCase):
+    def test_proxy_compares_anonymous_and_session_responses_without_retaining_credentials(self):
+        def reply(request):
+            self.assertEqual(request.url.path, "/api/proxy/batch/one/results/csv")
+            if "cookie" not in request.headers:
+                return httpx.Response(anonymous)
+            self.assertEqual(request.headers["cookie"], "dash_session=sample")
+            return httpx.Response(200, content=payload)
+
+        api = SimpleNamespace(cookies={"dash_session": "sample"})
+        expected = {"csv_sha256": digest(b"contents")}
+        path = "/api/v1/batch/one"
+        with httpx.Client(base_url="http://test.invalid", transport=httpx.MockTransport(reply)) as web:
+            anonymous, payload = 401, b"contents"
+            self.assertEqual(proxy_result(web, api, path, expected),
+                             {"anonymous_http": 401, "session_http": 200, **expected})
+            for anonymous, payload in ((200, b"contents"), (401, b"different")):
+                with self.assertRaises(RuntimeError):
+                    proxy_result(web, api, path, expected)
+
+    def test_old_migration_must_fail_for_the_expanded_revision_only(self):
+        error = "FAILED: Can't locate revision identified by '0076_release_monitor'"
+        with patch("release_drill.subprocess.run") as run:
+            before = SimpleNamespace(cwd=Path("/tmp"), env={})
+            run.return_value = SimpleNamespace(returncode=255, stdout=error)
+            self.assertEqual(prior_migration_refusal(before),
+                             {"exit_code": 255, "refused_revision": HEAD})
+            for code, message in ((0, error), (255, "Connection refused"), (1, error),
+                                  (255, error.replace(HEAD, PRIOR_SCHEMA))):
+                run.return_value = SimpleNamespace(returncode=code, stdout=message)
+                with self.assertRaises(RuntimeError):
+                    prior_migration_refusal(before)
+
     def test_login_and_script_bytes_both_have_to_match(self):
         with tempfile.TemporaryDirectory() as root:
             frontend = Path(root)

@@ -1,6 +1,8 @@
 # S11 upgrade and rollback rehearsal
 
-The [release drill](../../scripts/enterprise/release_drill.py) starts from commit `03a881b80e3bbc42b548b07c35846c3e5389cfd3`, the merge of PR 158. It uses two archived releases, two production builds of Next.js, private PostgreSQL and Redis services, and synthetic STL uploads. Its traffic decisions apply only to the rehearsal. The receipt always says `simulation` and `hold`.
+The [release drill](../../scripts/enterprise/release_drill.py) uses archived source, two Next.js builds, private PostgreSQL and Redis services, and synthetic STL uploads. Its traffic decisions apply only to the rehearsal. The receipt always says `simulation` and `hold`.
+
+The [baseline pins](../../scripts/enterprise/release_identity.py) identify each service. `PRIOR` pins the API and worker to `03a881b80e3bbc42b548b07c35846c3e5389cfd3`, the merge of PR 158. `PRIOR_WEB` pins the web server separately. After a web-only deployment, use the full deployed web commit for `PRIOR_WEB`. Leave `PRIOR` unchanged. The candidate always requires one commit across all three services.
 
 ## Migration order
 
@@ -8,19 +10,30 @@ Keep the prior worker running until PostgreSQL reports `0076_release_monitor` in
 
 | Phase | Expected observation |
 | --- | --- |
-| Prior release | The prior web server, API and worker agree on the pinned revision at 0065. One upload persists one analysis. |
+| Prior release | Each service matches its pin at 0065. One upload persists one analysis. The web proxy returns its CSV. |
 | Intermediate schema | The prior services stay healthy on 0071. The drill refuses to start the candidate worker and records `bridge.candidate_allowed` as false. |
 | Expanded schema | On 0076 the prior services read the original result with the same analysis ID and CSV digest. A new upload also completes. |
 | New worker, prior API | The candidate worker runs the scheduled review and handles a diagnostic upload from the prior API. The mixed revisions block admission. |
-| Stale worker | Only the worker runs the prior revision. Both health checks return 200. The mismatch blocks admission. |
+| Stale worker | The prior worker writes a heartbeat without a build ID. Both health checks return 200. The worker mismatch blocks admission. |
 | Stopped worker | Both health checks return 503. One diagnostic upload stays queued. |
 | Stale web server | Only the web server runs the prior revision. Both health checks return 200. The mismatch blocks admission. |
-| Candidate | Web, API and worker revisions agree. The candidate serves the queued result once and drains the queue. |
-| Rollback | The prior services retrieve the candidate result unchanged and process a new upload on the expanded schema. |
+| Candidate | Web, API and worker revisions agree. The candidate processes the queued upload once. The web proxy returns its CSV. The queue drains. |
+| Migration refusal | After the candidate stops, the queue stays empty. The prior migrator rejects 0076 and leaves the schema unchanged. |
+| Cold rollback | Fresh prior processes retrieve the candidate result, return the same CSV through the proxy and complete a new upload. The queue drains again. |
+
+## What the rollback proves
+
+The [API image](../../backend/Dockerfile) at the prior commit runs `alembic upgrade head` before it starts uvicorn. The prior migration history ends at 0065. The drill runs the migration command against the expanded database after the candidate has written data. It requires exit code 255 and Alembic's diagnostic for the unknown revision `0076_release_monitor`. A connection failure or a successful exit fails the drill.
+
+The exercise then starts uvicorn directly. The prior web process must start after the refusal and serve the original archived build. The receipt records the refusal and the unchanged schema in `rollback_startup`. It records the web start time in `observations.rollback.web_started_at`.
+
+This fallback checks one source-level restart. The default prior image cannot pass its migration step on 0076. The exercise does not run that image, switch provider traffic, downgrade the database or give new queued work to an old worker.
 
 ## What establishes identity
 
-The prior web build receives `NEXT_PUBLIC_BUILD_SHA`. The candidate build receives only `RENDER_GIT_COMMIT` for its identity. At runtime the drill sets `PROOFSHAPE_BUILD_ID`, `RENDER_GIT_COMMIT`, `GITHUB_SHA` and `NEXT_PUBLIC_BUILD_SHA` to the prior commit on the candidate server. The `X-ProofShape-Build` header on `/login` must still identify the candidate. Each observation compares the served scripts byte for byte with the expected build. The receipt records the file count and a digest of paths and contents.
+The PR 158 web build receives `NEXT_PUBLIC_BUILD_SHA`. Later builds receive only `RENDER_GIT_COMMIT` for their identity. At runtime the drill sets `PROOFSHAPE_BUILD_ID`, `RENDER_GIT_COMMIT`, `GITHUB_SHA` and `NEXT_PUBLIC_BUILD_SHA` to the PR 158 commit on those servers. The `X-ProofShape-Build` header on `/login` must still match the archived web commit. Each observation compares the served scripts byte for byte with the expected build. The receipt records the file count and a digest of paths and contents.
+
+The prior, candidate and rollback web servers each connect to the matching private API. A request to `/api/proxy/batch/{id}/results/csv` without a session must return 401. With the synthetic session it must return 200 and match the API download byte for byte. The `proxy` observations retain only the status codes and CSV digest.
 
 Each running worker answers a fresh job on the same ARQ queue as the STL analysis. The [probe](../../scripts/enterprise/release_identity.py) uses the imported worker's source location, reads the Git archive commit and hashes the Python sources. The collector checks the challenge and process ID. The receipt retains a challenge digest and the outcome of the process check. This diagnostic job exists only in the isolated worker.
 
@@ -34,7 +47,7 @@ Expect `sweeps.startup.checked` to equal 1, `sweeps.direct.checked` to equal 0 a
 
 ## Run on an isolated CI runner
 
-Use a full Git checkout with the pinned revision, a non-root user, the backend environment, Node 22, locked frontend dependencies, PostgreSQL 16 tools, Redis and `shasum`. Run from the repository root.
+Use a full Git checkout with both pins, a non-root user, the backend environment, Node 22, locked frontend dependencies, PostgreSQL 16 tools, Redis and `shasum`. Run from the repository root.
 
 ```sh
 python=backend/.venv/bin/python
@@ -45,6 +58,6 @@ proof=$(mktemp -d)
 "$python" scripts/enterprise/release_drill.py --output "$proof" --verify --expect "$(git rev-parse HEAD)"
 ```
 
-Retain only `release-*.json` from that directory. Verification requires exactly one receipt. It replays each phase and compares both reported source trees, dependency locks and worker source digests with Git. Missing observations, reused challenges, revision mismatches and changed persisted results fail verification.
+Retain only `release-*.json` from that directory. Verification requires exactly one receipt. It checks each frontend tree and npm lock against `web_release`. It checks the Python lock and worker sources against `release`. Replay checks the recorded observations without rebuilding Next.js. Missing observations, reused challenges, revision mismatches and changed persisted results fail verification.
 
 The receipt covers one service path on an isolated runner. It cannot establish provider deployment identity, signed image provenance, compatibility of every queue task, a safe database downgrade or 30 days of availability. The [external acceptance requirements](acceptance.md) remain open.

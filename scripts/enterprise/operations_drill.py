@@ -17,6 +17,7 @@ from release_identity import (
     PRIOR,
     PRIOR_SCHEMA,
     WORKER_SCHEMA,
+    rehearsal_web,
     sweep_ok,
 )
 from release_policy import REQUIRED, ROLES, digest, load, release_ready, utc, window
@@ -62,7 +63,7 @@ def release_checks(receipt, sha):
         or receipt["decision"] != "hold"
         or receipt["completed"] is not True
         or receipt["candidate"]["release"] != sha
-        or receipt["prior"]["release"] != PRIOR or sha == PRIOR
+        or receipt["prior"]["release"] != PRIOR or sha in (PRIOR, rehearsal_web(PRIOR))
         or receipt["prior"]["schema"] != PRIOR_SCHEMA
         or receipt.get("bridge", {}).get("schema") != INTERMEDIATE_SCHEMA
         or receipt["bridge"].get("candidate_allowed") is not False
@@ -89,13 +90,16 @@ def release_checks(receipt, sha):
                 "requirements_lock", "frontend_lock", "worker_source_sha256", "web_build_sha256",
             ))
             or not re.fullmatch("[0-9a-f]{40}", manifest.get("web_source_tree", ""))
-            or web.get("release") != manifest["release"] or web.get("http") != 200
+            or manifest.get("web_release") != rehearsal_web(manifest["release"])
+            or web.get("release") != manifest.get("web_release") or web.get("http") != 200
             or not _hash(web.get("scripts_sha256"))
             or type(web.get("scripts")) is not int or web["scripts"] < 1
             or receipt[key]["signed_build_provenance"]
             or receipt[key]["image_digests"]
         ):
             issues.append("build_evidence")
+    if receipt["prior"].get("web_build_sha256") == receipt["candidate"].get("web_build_sha256"):
+        issues.append("build_evidence")
     observations = receipt["observations"]
     if set(observations) != set(PHASES):
         return [*issues, "missing_or_unexpected_release_phase"]
@@ -107,19 +111,20 @@ def release_checks(receipt, sha):
         expected_workers = receipt[worker]["release"] if worker else None
         expected_admission = phase in ("prior", "prior_bridge", "prior_expanded", "aligned", "drained", "rollback")
         head = receipt[schema]["schema"]
-        admitted = release_ready(obs, receipt[api]["release"], head)
+        target = PRIOR if api == worker == "prior" else sha
+        admitted = release_ready(obs, target, head, rehearsal=True)
         when = utc(obs["observed_at"])
         if not obs.get("web_probe") or obs["web_probe"] != receipt[web].get("web_probe"):
             issues.append("web_identity:" + phase)
         if "worker_probe" not in obs or not _worker_observed(obs["worker_probe"], receipt.get(worker), seen):
             issues.append("worker_identity:" + phase)
         if api == "candidate" and (
-            obs.get("reported_schema") != head
-            or (worker == "candidate" and obs.get("heartbeat_release") != expected_workers)
+            obs.get("reported_schema") != head or "heartbeat_release" not in obs
+            or obs["heartbeat_release"] != (sha if worker == "candidate" else None)
         ):
             issues.append("health_identity:" + phase)
         if (
-            obs["web"] != receipt[web]["release"]
+            obs["web"] != rehearsal_web(receipt[web]["release"])
             or obs["api"] != receipt[api]["release"]
             or obs["worker"] != expected_workers
             or obs["schema"] != head
@@ -134,8 +139,25 @@ def release_checks(receipt, sha):
         ):
             issues.append("traffic:" + phase)
         last = when
-    if observations["backlog"]["depth"] < 1 or observations["drained"]["depth"] != 0:
+    rollback = observations["rollback"]
+    if observations["backlog"]["depth"] < 1 or observations["drained"]["depth"] != 0 or rollback["depth"] != 0:
         issues.append("queue")
+    startup = receipt.get("rollback_startup")
+    if (
+        not isinstance(startup, dict)
+        or startup.get("exit_code") != 255 or startup.get("refused_revision") != WORKER_SCHEMA
+        or startup.get("schema_after") != WORKER_SCHEMA
+        or type(startup.get("depth")) is not int or startup["depth"] != 0
+        or not startup.get("observed_at") or not rollback.get("web_started_at")
+        or not (utc(observations["drained"]["observed_at"]) < utc(startup["observed_at"])
+                < utc(rollback["web_started_at"]) <= utc(rollback["observed_at"]))
+    ):
+        issues.append("rollback_startup")
+    for phase in ("prior", "candidate", "rollback"):
+        if receipt.get("proxy", {}).get(phase) != {
+            "anonymous_http": 401, "session_http": 200, "csv_sha256": receipt[phase + "_result"]["csv_sha256"]
+        }:
+            issues.append("proxy:" + phase)
     results = [
         receipt[key] for key in ("prior_result", "compatible_result", "expanded_write", "candidate_result", "rollback_write")
     ]
