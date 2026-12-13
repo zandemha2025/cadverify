@@ -544,6 +544,7 @@ jobs:
             ${{ runner.temp }}/identity-proof/result.json
             ${{ runner.temp }}/supplier-proof/base.txt
             ${{ runner.temp }}/supplier-proof/weldment-controls.json
+            ${{ runner.temp }}/supplier-proof/planning-controls.json
             ${{ runner.temp }}/supplier-proof/fusion/results.json
             ${{ runner.temp }}/supplier-proof/fusion/*.png
             ${{ runner.temp }}/price-study/results.json
@@ -558,6 +559,7 @@ jobs:
             ${{ runner.temp }}/decision-proof/quality/inspection-after-issue.png
             ${{ runner.temp }}/decision-proof/planning/reserved-tool.png
             ${{ runner.temp }}/decision-proof/planning/held-job.png
+            ${{ runner.temp }}/decision-proof/planning-portfolio/dated-cash-*.png
             ${{ runner.temp }}/decision-proof/commercial/results.json
             ${{ runner.temp }}/decision-proof/commercial/adjustment-link*.png
             ${{ runner.temp }}/decision-proof/commercial/report-exclusions-390.png

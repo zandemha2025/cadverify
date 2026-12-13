@@ -55,6 +55,7 @@ run -m pytest -q tests/test_rfq_release_pg.py tests/test_rfq_supplier_copy_pg.py
     tests/test_share_replace_pg.py tests/test_quote_back.py tests/test_part_context_api.py tests/test_outbound_copies_pg.py | tee "$out/api.log"
 grep -Eq '^[0-9]+ passed in' "$out/api.log"
 run ../scripts/enterprise/weldment_controls.py "$out"
+run ../scripts/enterprise/planning_controls.py "$out"
 if [[ ${2:-all} == api ]]; then exit 0; fi
 test -s "$out/fusion/results.json"
 run ../scripts/enterprise/drive.py "$scratch" "$out"

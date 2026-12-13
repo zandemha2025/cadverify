@@ -191,10 +191,13 @@
     "artifact": "guide-1280.png"
   },
   "planning-portfolio": {
-    "minimum": 43,
+    "minimum": 56,
     "required": [
       "Corrected postings restore only the modeled difference",
-      "Closed version remains immutable"
+      "Closed version remains immutable",
+      "Only the route with both orders can use the full dated estimate",
+      "Losing order-2 keeps one dollar annual net and withholds the three dollar dated estimate",
+      "The explicit dated order set replays without reassignment"
     ],
     "artifact": "final-order.png"
   },
