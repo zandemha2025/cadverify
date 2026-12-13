@@ -96,6 +96,22 @@ test("false, unknown and zero retain their meaning in edited assumptions", async
   assert.equal(formValue("text", "false"), "false");
 });
 
+test("dated inputs preserve signed amounts and explicit order IDs without inventing a scope", async () => {
+  const { exercises, formValue } = await import("./plan-exercises.ts");
+  const cash = { candidates: [], flows: [{ day: 365, cents: -25 }] };
+  const fields = new Map<string, string>();
+  const record = () => (path: (string | number)[], _: string, kind?: string) =>
+    fields.set(path.join("."), kind ?? "count");
+  exercises({ portfolio: { cash } }, record);
+  assert.equal(fields.get("portfolio.cash.flows.0.cents"), "integer");
+  assert.equal(formValue("integer", "-25"), -25);
+  assert.equal(fields.get("portfolio.cash.flows.0.day"), "count");
+  assert.ok(!fields.has("portfolio.cash.flow_orders.0"));
+  exercises({ portfolio: { cash: { ...cash, flow_orders: ["001"] } } }, record);
+  assert.equal(fields.get("portfolio.cash.flow_orders.0"), "text");
+  assert.equal(formValue("text", "001"), "001");
+});
+
 test("inspection values follow the check identifier and keep the observed unit", async () => {
   const { inspectionComparisons } = await import("./simulation.ts");
   const points = [

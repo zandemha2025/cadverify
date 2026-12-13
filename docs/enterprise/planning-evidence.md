@@ -124,6 +124,31 @@ The [portfolio tests](../../backend/tests/test_planning_portfolio.py) vary each 
 | P06 · [Ledger](../../backend/src/planning/ledger.py) | Ten receipts less two returns at $20 each give a $160 baseline. Add $20 setup and $0.10 freight to the $140 invoice and deduct the $10 credit. Order postings of $57.70 and $92.40 reconcile to $150.10. Moving two cents between orders flags both despite the unchanged total. Repricing a saved baseline under its old reference returns 409. | A ledger covers one period, currency and set of terms. Each order can vary by at most one minor unit, and the posted total must match exactly. Shared charges use largest remainders with stable ID ties. Identified and committed amounts are modeled. Approved estimates and realized benefits stay empty without authorized finance records. |
 | P07 · [Exception history](../../backend/src/planning/service.py) | Save a disputed outcome, resolve with a reference and reopen it. Version 3 records one correction. Version 2 keeps its decision. Changing assumptions behind a closed disposition fails. All nine categories accept assignment, deadline and escalation. A rejected, superseded or withdrawn case cannot claim savings. | Counts cover the visible page. A correction is a recorded reopening. Time runs from the latest opening until closure. The inbox tracks one current exception per scenario. It sends no external notifications. |
 
+### Check a dated estimate after an order drops out
+
+The [two-order example](../../backend/tests/test_planning_dated_cash.py) has $1 and $2 in annual benefits and a $3 cash flow on day 365. To reproduce the [portfolio browser exercise](../../scripts/enterprise/planning-portfolio-browser.mjs), open **Review a shared supplier outage**. Choose **Edit all inputs**, replace only `portfolio.cash` with the object below and run the scenario.
+
+```json
+{
+  "selected": "both",
+  "candidates": [
+    { "id": "both", "orders": ["order-1", "order-2"], "qualified": true },
+    { "id": "first", "orders": ["order-1"], "qualified": true }
+  ],
+  "annual_benefit_cents": { "order-1": 100, "order-2": 200 },
+  "annual_costs_cents": 0,
+  "capital_cents": 0,
+  "discount_bps": 0,
+  "flows": [{ "day": 365, "cents": 300 }]
+}
+```
+
+1. Under **Shared schedule**, shorten the first workstation window to minute 330. The second job drops out. **Finance** shows $1 annual net and names the missing order. It withholds net present value and the dated schedule.
+2. Restore the end to 480. Under **Dated cash estimate**, set the day 365 amount to 275 minor units. Net present value is now $2.75.
+3. In **Edit all inputs**, set `portfolio.cash.selected` to `"first"`. Add `flow_orders` with the value `["order-1"]` and replace `flows` with `[{"day":365,"cents":100}]`. Only that route can use the new $1 estimate. Save and replay the revision.
+
+If `flow_orders` is absent, a dated estimate covers every order in `annual_benefit_cents`. A narrower estimate requires distinct IDs from that list and new amounts for that scope. The calculation never prorates a dated total. Annual projections using `horizon_years` still use the annual net for assigned orders. Recalculate any older result that included an unmatched dated estimate before seeking review.
+
 ### Resolve a shift conflict and a posting error in the same scenario
 
 Open **Schedule 100 orders across 14 shifts**. Save the initial scenario. The [plant and finance exercise](../../scripts/enterprise/plant-browser.mjs) uses seven versions, two browser sessions and a separate organization.

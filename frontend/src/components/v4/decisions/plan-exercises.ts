@@ -239,6 +239,23 @@ function portfolioFields(inputs: Inputs, group: GroupBuilder) {
   cash(["portfolio", "cash", "start_day"], "Earliest operating day");
   cash(["portfolio", "cash", "discount_bps"], "Discount in basis points", "count", true);
   cash(["portfolio", "cash", "horizon_years"], "Annual cash flows in years");
+  const flows = rowsAt(inputs, ["portfolio", "cash", "flows"]);
+  if (flows.length) {
+    const scope = readPath(inputs, ["portfolio", "cash", "flow_orders"]);
+    const dated = group(
+      "Dated cash estimate",
+      Array.isArray(scope)
+        ? "Review the amounts whenever you change the covered orders. Use negative amounts for outflows."
+        : "This estimate covers all orders with annual benefit entries. Use Edit all inputs to specify a smaller set in flow_orders and enter its new cash flows.",
+    );
+    if (Array.isArray(scope))
+      scope.forEach((_, i) => dated(["portfolio", "cash", "flow_orders", i], "Covered order " + (i + 1), "text"));
+    flows.forEach((_, i) => {
+      const path = ["portfolio", "cash", "flows", i];
+      dated([...path, "day"], "Cash flow " + (i + 1) + " · day");
+      dated([...path, "cents"], "Cash flow " + (i + 1) + " · signed minor units", "integer");
+    });
+  }
   for (const key of Object.keys(
     (readPath(inputs, ["portfolio", "cash", "annual_benefit_cents"]) as Inputs) ?? {},
   ))

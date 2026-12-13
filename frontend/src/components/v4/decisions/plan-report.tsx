@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { OrderReconciliation, InvestmentCases, Replenishment } from "./plan-portfolio";
+import { CashWarning, OrderReconciliation, InvestmentCases, Replenishment } from "./plan-portfolio";
 import { Disruption } from "./plan-disruption";
 import { IndustrialScope, SupplyTerms, TrialPrice } from "./plan-industrial";
 import { MaterialReview } from "./plan-material";
@@ -554,19 +554,22 @@ function Ledger({ plan, edit }: { plan: Simulation; edit?: EditField }) {
         <p>Source amounts use minor units. Check exchange terms before comparing currencies.</p>
         <Facts values={{ charge_conflicts: r.charge_conflicts }} />
       </details>
-      <h3>Capital alternatives</h3>
-      <Facts
-        values={{
-          capital: moneyOutput(r.initial_cents, r.finance?.cash_currency ?? "USD"),
-          annual_net: moneyOutput(r.annual_net_cents, r.finance?.cash_currency ?? "USD"),
-          payback_status: r.payback_status,
-          years_to_payback: r.payback_years?.toFixed(2),
-          net_present_value: moneyOutput(r.npv_cents, r.finance?.cash_currency ?? "USD"),
-          unassigned: r.unassigned_orders,
-          missing_estimates: r.missing_orders,
-          conflicts: r.conflicting_candidates,
-        }}
-      />
+      <section aria-label="Capital overview">
+        <h3>Capital alternatives</h3>
+        <CashWarning gap={r.dated_flow_gap} />
+        <Facts
+          values={{
+            capital: moneyOutput(r.initial_cents, r.finance?.cash_currency ?? "USD"),
+            annual_net: moneyOutput(r.annual_net_cents, r.finance?.cash_currency ?? "USD"),
+            payback_status: r.payback_status,
+            years_to_payback: r.payback_years?.toFixed(2),
+            net_present_value: moneyOutput(r.npv_cents, r.finance?.cash_currency ?? "USD"),
+            unassigned: r.unassigned_orders,
+            missing_estimates: r.missing_orders,
+            conflicts: r.conflicting_candidates,
+          }}
+        />
+      </section>
       <InvestmentCases plan={plan} />
       {!r.capital_options?.length &&
         r.allocations?.map((a, i) => (

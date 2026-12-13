@@ -205,4 +205,88 @@ await checkWorkspace(async ({ p, rec, button, by, link, txt, view, clickFor, sec
   await show(txt(p, "Replenishment scenarios"), "stock");
   await noClip(p, 390);
   await noClip(p, 1280);
+
+  await choose(label);
+  const editCash = async (change) => {
+    await button(p, "Edit all inputs").click();
+    const editor = p.locator("textarea.plan-json");
+    const draft = JSON.parse(await editor.inputValue());
+    change(draft.portfolio);
+    await editor.fill(JSON.stringify(draft));
+    return (await roll()).portfolio;
+  };
+  const overview = p.getByRole("region", { name: "Capital overview" });
+  const amount = (name) => overview.locator("dl > div").filter({ hasText: name }).locator("dd").innerText();
+  const full = await editCash((board) => {
+    board.cash = {
+      selected: "both",
+      candidates: [
+        { id: "both", orders: ["order-1", "order-2"], qualified: true },
+        { id: "first", orders: ["order-1"], qualified: true },
+      ],
+      annual_benefit_cents: { "order-1": 100, "order-2": 200 },
+      annual_costs_cents: 0,
+      capital_cents: 0,
+      discount_bps: 0,
+      flows: [{ day: 365, cents: 300 }],
+    };
+  });
+  await finance();
+  rec(
+    "Only the route with both orders can use the full dated estimate",
+    full.npv_cents === 300 &&
+      full.capital_options.find((row) => row.id === "first").npv_cents === null &&
+      (await amount("Net present value")) === "$3.00" &&
+      (await txt(p, "In the estimate but unassigned · order-2").count()) === 1,
+  );
+  await expand("Shared schedule");
+  await by(p, "Workstation window 1 end").fill("330");
+  const partial = (await roll()).portfolio;
+  await finance();
+  await overview.getByText("In the estimate but unassigned · order-2").waitFor();
+  rec(
+    "Losing order-2 keeps one dollar annual net and withholds the three dollar dated estimate",
+    partial.annual_net_cents === 100 &&
+      partial.npv_cents === null &&
+      !partial.discounted_schedule.length &&
+      (await amount("Annual net")) === "$1.00" &&
+      (await amount("Net present value")) === "—",
+  );
+  await noClip(p, 320, "rtl");
+  await show(overview, "dated-cash-hold");
+  await noClip(p, 1280);
+  await expand("Shared schedule");
+  await by(p, "Workstation window 1 end").fill("480");
+  await expand("Dated cash estimate");
+  await by(p, "Cash flow 1 · signed minor units").fill("275");
+  const repaired = (await roll()).portfolio;
+  await finance();
+  rec(
+    "Restoring the booking uses the revised day 365 amount",
+    repaired.npv_cents === 275 &&
+      repaired.discounted_schedule[0].day === 365 &&
+      (await amount("Net present value")) === "$2.75",
+  );
+  const rebound = await editCash(({ cash }) => {
+    cash.selected = "first";
+    cash.flow_orders = ["order-1"];
+    cash.flows = [{ day: 365, cents: 100 }];
+  });
+  await finance();
+  await txt(p, "Assigned but outside the estimate · order-2").waitFor();
+  rec(
+    "A new one-order estimate cannot fund the two-order alternative",
+    rebound.npv_cents === 100 &&
+      rebound.capital_options.find((row) => row.id === "both").npv_cents === null &&
+      (await amount("Net present value")) === "$1.00",
+  );
+  await show(overview, "dated-cash-corrected");
+  await by(p, "Scenario name").fill("Dated estimate for order one");
+  await clickFor(p, "Save scenario", "/planning/scenarios", 201);
+  await txt(p, "Saved version 1").waitFor();
+  const replay = await clickFor(p, "Replay version 1", "/replay");
+  rec(
+    "The explicit dated order set replays without reassignment",
+    replay.matches && !replay.stale && replay.report.portfolio.npv_cents === 100,
+  );
 });

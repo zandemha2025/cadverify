@@ -123,6 +123,17 @@ class Cash(Input):
     start_day: Count = 0
     discount_bps: Count | None = None
     flows: list[CashFlow] = Field(default_factory=list)
+    flow_orders: list[Name] | None = Field(default=None, min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def check_flow_orders(self):
+        if self.flow_orders is not None:
+            scope = set(self.flow_orders)
+            if not self.flows:
+                raise ValueError("Specify covered orders only for dated cash flows.")
+            if len(scope) != len(self.flow_orders) or scope - self.annual_benefit_cents.keys():
+                raise ValueError("List each covered order once using its annual benefit ID.")
+        return self
 
 
 class Supplier(Input):

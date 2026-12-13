@@ -259,6 +259,8 @@ def test_unmapped_incremental_demand_and_hhi_do_not_pass_as_independent():
     case["cash"]["annual_benefit_cents"]["unknown"] = 90000
     case["cash"]["discount_bps"] = 1000
     case["cash"]["flows"] = [{"day": 365, "cents": 11000}]
+    assert run(inputs)["portfolio"]["npv_cents"] is None
+    case["cash"]["flow_orders"] = ["order-1", "order-2"]
     data = run(inputs)["portfolio"]
     assert data["payback_years"] == 3 and data["npv_cents"] == -50000
     assert data["parent_hhi"] == 1.0 and data["exposure"]["site"]["spend"]["hhi"] == 0.52

@@ -74,6 +74,7 @@ export type Exception = {
   evidence?: string | null;
 };
 type MoneyLine = { id: string; amount_cents: number | null; reason: string | null };
+export type DatedFlowGap = { unassigned: string[]; uncovered: string[] };
 type PortfolioResult = CalendarResult & {
   finance?: {
     currency: string | null;
@@ -116,6 +117,7 @@ type PortfolioResult = CalendarResult & {
     annual_outlay_cents: number | null;
     initial_cents: number | null;
     npv_cents: number | null;
+    dated_flow_gap?: DatedFlowGap;
     payback_status: string;
     payback_years: number | null;
     discounted_schedule: { day: number; cents: number }[];
@@ -137,6 +139,7 @@ type PortfolioResult = CalendarResult & {
   payback_years?: number | null;
   payback_status?: string;
   npv_cents?: number | null;
+  dated_flow_gap?: DatedFlowGap;
   missing_orders?: string[];
   conflicting_candidates?: string[];
   recovery_days?: number | null;

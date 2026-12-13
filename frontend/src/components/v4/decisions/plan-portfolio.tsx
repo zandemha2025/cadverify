@@ -7,6 +7,7 @@ import {
   postingHistory,
   readPath,
   rowsAt,
+  type DatedFlowGap,
   type EditField,
   type Simulation,
   type Inputs,
@@ -171,6 +172,18 @@ export function OrderReconciliation({ plan, edit }: { plan: Simulation; edit?: E
   );
 }
 
+export function CashWarning({ gap }: { gap?: DatedFlowGap }) {
+  if (!gap) return null;
+  return (
+    <div className="desk-warning">
+      <p>Net present value withheld. The dated estimate covers a different set of orders.</p>
+      {!!gap.unassigned.length && <p>In the estimate but unassigned · {gap.unassigned.join(", ")}</p>}
+      {!!gap.uncovered.length && <p>Assigned but outside the estimate · {gap.uncovered.join(", ")}</p>}
+      <p>Check the schedule or enter a new dated estimate for the assigned orders.</p>
+    </div>
+  );
+}
+
 export function InvestmentCases({ plan }: { plan: Simulation }) {
   const report = plan.report.portfolio;
   const rows = report.capital_options ?? [];
@@ -203,6 +216,7 @@ export function InvestmentCases({ plan }: { plan: Simulation }) {
                   : row.payback_years.toFixed(2) + " years to payback"}
             </p>
             {!row.qualified_in_scenario && <p className="desk-warning">Qualification missing or late.</p>}
+            {!row.selected && <CashWarning gap={row.dated_flow_gap} />}
             <details className="desk-fold">
               <summary>Cash flow · {row.id}</summary>
               <Facts
