@@ -1,13 +1,23 @@
 """Reconciliation rules at source boundaries. All inputs are invented export rows."""
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from src.imports.contracts import Preview
 from src.imports.reconcile import reconcile
 from src.imports.samples import sample
 
 from tests.test_import_staging import dry, unpack
+
+
+def reconcile_after(source, prior, current):
+    records, report = dry(source, prior)
+    assert report["publishable"]
+    previous = {row["source_key"]: row for row in records}
+    body = Preview.model_validate(
+        {**sample(source), "format": "json", "content": json.dumps(current), "expected_rows": len(current)}
+    )
+    return reconcile(body, previous, {})[1]
 
 
 def test_sap_requires_identifiable_lines_and_base_stock_status():
@@ -106,6 +116,36 @@ def test_sourcing_events_must_match_their_recipient_and_commercial_scope():
         assert not dry("sourcing", [a, b, wrong_recipient])[1]["publishable"]
 
 
+def test_award_requires_a_live_offer_at_the_instant_of_the_award():
+    a, b = unpack("sourcing")
+    cutoff = datetime.fromisoformat(a["event_time"]) + timedelta(hours=3)
+    withdrawal = dict(
+        a, kind="withdrawal", source_key="withdraw", parent_key=a["source_key"], event_time=cutoff.isoformat()
+    )
+    repeat = dict(withdrawal, source_key="repeat", event_time=(cutoff + timedelta(hours=1)).isoformat())
+    prior = [a, b, withdrawal, repeat]
+
+    def award(quote, when):
+        return dict(quote, kind="award", source_key="award", parent_key=quote["source_key"], event_time=when)
+
+    same_instant = cutoff.astimezone(timezone(timedelta(hours=-5))).isoformat()
+    for when in (same_instant, (cutoff + timedelta(microseconds=1)).isoformat()):
+        report = reconcile_after("sourcing", prior, [award(a, when), *prior])
+        assert not report["publishable"]
+        assert report["rejects"] == [
+            {"row": 1, "key": "award", "reason": "Quote withdrawn at or before award"}
+        ]
+    earlier = award(a, (cutoff - timedelta(microseconds=1)).isoformat())
+    for event in (earlier, award(b, cutoff.isoformat())):
+        report = reconcile_after("sourcing", prior, [event, *prior])
+        assert report["publishable"]
+        assert [offer["active"] for offer in report["summary"]["offers"]] == [False, True]
+    # A late withdrawal can also contradict an award carried over from the last export.
+    committed = [a, b, award(a, (cutoff + timedelta(minutes=1)).isoformat())]
+    report = reconcile_after("sourcing", committed, [*committed, withdrawal])
+    assert not report["publishable"] and report["rejects"][0]["key"] == "award"
+
+
 def test_document_and_change_must_belong_to_the_effective_part():
     rows = unpack("windchill")
     for kind in ("document", "change"):
@@ -143,6 +183,62 @@ def test_mes_cannot_turn_unknown_or_impossible_losses_into_capacity():
     assert not dry("mes", [*rows, op, dict(op, source_key="op-2")])[1]["publishable"]
     rows[1].pop("reason")
     assert not dry("mes", rows)[1]["publishable"]
+
+
+def test_operation_minutes_exclude_overlapping_maintenance_and_downtime_once():
+    shift, stop, maintenance, reservation = unpack("mes")
+    prior = [shift, stop, maintenance, dict(stop, source_key="repeat")]
+    # The first 180 minutes contain a 60-minute stop and 60 minutes of maintenance overlapping by 30.
+    work = dict(
+        shift,
+        source_key="op",
+        kind="operation",
+        order="job-3",
+        operation="mill",
+        end=reservation["end"],
+        setup_minutes="20",
+        run_minutes="70",
+        disposition="complete",
+    )
+    report = reconcile_after("mes", prior, [work, *prior])
+    assert report["publishable"]
+    resource = report["summary"]["resources"][0]
+    assert resource["free_min"] == 300 and resource["setup_min"] == 20 and resource["run_min"] == 70
+    for patch in (
+        {"run_minutes": "71"},
+        {"start": stop["start"], "end": stop["end"], "run_minutes": "40"},
+        {"start": stop["end"], "end": maintenance["end"], "run_minutes": "10"},
+    ):
+        report = reconcile_after("mes", prior, [*prior, {**work, **patch}])
+        assert not report["publishable"]
+        assert "Setup and run time exceed the operating minutes available after stops." in report["issues"]
+    # The same work can finish on another staffed resource, even at the same site.
+    parallel = [
+        dict(shift, resource="Mill 02", source_key="shift-2"),
+        dict(work, resource="Mill 02", run_minutes="160"),
+    ]
+    assert reconcile_after("mes", prior, [*prior, *parallel])["publishable"]
+
+
+def test_late_stop_spanning_adjacent_operations_limits_each_work_window():
+    shift, stop, _, reservation = unpack("mes")
+    middle = (datetime.fromisoformat(stop["start"]) + timedelta(minutes=30)).isoformat()
+    first = dict(
+        shift,
+        source_key="op-1",
+        kind="operation",
+        order="job",
+        operation="cut",
+        end=middle,
+        setup_minutes="10",
+        run_minutes="20",
+        disposition="complete",
+    )
+    second = dict(first, source_key="op-2", operation="finish", start=middle, end=reservation["end"])
+    # The reservation can belong to this job. Only the outage removes 30 minutes from each operation.
+    for minutes, valid in (("80", True), ("81", False)):
+        prior = [shift, reservation, first, {**second, "run_minutes": minutes}]
+        assert reconcile_after("mes", prior, [*prior, stop])["publishable"] is valid
 
 
 def test_quality_deviation_is_bound_to_its_exact_drawing_and_lot():

@@ -62,6 +62,44 @@ def packet(data, rows):
     return {**data, "content": json.dumps(rows), "expected_rows": len(rows), "format": "json"}
 
 
+@pytest.mark.parametrize("source", ["mes", "sourcing"])
+async def test_older_reconciliation_cannot_publish_replay_or_restore(exchange, monkeypatch, source):
+    from src.imports import service
+
+    owner = exchange["owner"]
+    payload = sample(source)
+    # Make genuine receipts with the previous digest contract and no revision marker.
+    with monkeypatch.context() as old:
+        old.delitem(service.RECONCILIATION_VERSIONS, source)
+        original = await f.publish(owner, await f.stage(owner, payload))
+        pending = await f.stage(owner, {**payload, "cursor": "second-preview"})
+        assert pending["publishable"]
+
+    for receipt in (original, pending):
+        detail = (await owner.get(f.path(receipt))).json()
+        assert detail["status"] == "blocked" and not detail["fresh"] and not detail["publishable"]
+        assert detail["file_sha256"] == receipt["file_sha256"] and detail["summary"] == receipt["summary"]
+        denied = await owner.post(f.path(receipt) + "/publish", json={"digest": receipt["digest"]})
+        assert denied.status_code == 409
+    assert (await owner.get(f.path(original))).json()["active"]
+
+    checked = await f.stage(owner, payload)
+    assert checked["publishable"] and checked["id"] != original["id"]
+    assert checked["digest"] != original["digest"] and checked["file_sha256"] == original["file_sha256"]
+    assert checked["counts"]["unchanged"] == payload["expected_rows"]
+    current = await f.publish(owner, checked)
+    assert current["active"] and current["fresh"] and current["applied"] == 0
+    assert (await f.stage(owner, payload))["id"] == current["id"]
+    assert (await f.publish(owner, current))["applied"] == 0
+    assert not (await owner.get(f.path(current))).json()["can_restore"]
+    rollback = await owner.post(
+        f.path(current) + "/restore", json={"digest": current["digest"], "reason": "old checks"}
+    )
+    assert rollback.status_code == 409 and (await owner.get(f.path(current))).json()["active"]
+    archived = (await owner.get(f.path(original) + "/rows")).json()["rows"]
+    assert len(archived) == payload["expected_rows"]
+
+
 @pytest.mark.parametrize(
     "column", ["tombstone=true", "status='duplicate'", "revision='revised'", "original_unit='KG'"]
 )

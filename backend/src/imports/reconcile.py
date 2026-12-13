@@ -154,6 +154,8 @@ def _links(entries, issues):
     order_lines = set()
     packs = defaultdict(set)
     alternatives = {}
+    withdrawn_at = {}
+    awards = []
     for key, row in active.items():
         entry = entries[key]
         kind = row["kind"]
@@ -238,6 +240,13 @@ def _links(entries, issues):
                     _reject(entry, "Commercial currency differs from the parent")
                 if row["event_time"] < parent["event_time"]:
                     _reject(entry, "Child event predates its parent")
+                if entry["status"] != "rejected":
+                    if kind == "withdrawal":
+                        quote = row["parent_key"]
+                        when = entry["event_time"]
+                        withdrawn_at[quote] = min(when, withdrawn_at.get(quote, when))
+                    elif kind == "award":
+                        awards.append(entry)
             if kind == "deviation" and any(
                 row.get(k) != parent.get(k)
                 for k in ("part_id", "site_id", "drawing", "lot", "usage_id", "usage_version")
@@ -266,6 +275,11 @@ def _links(entries, issues):
                 _reject(entry, "Document, dataset or change belongs to a different item or configuration")
     if any(len(sizes) > 1 for sizes in packs.values()):
         issues.append("Mixed units or pack sizes for one item at a site.")
+    # Reconcile the entire snapshot, including unchanged awards and withdrawals, in either file order.
+    for award in awards:
+        cutoff = withdrawn_at.get(award["normalized"]["parent_key"])
+        if cutoff is not None and award["event_time"] >= cutoff:
+            _reject(award, "Quote withdrawn at or before award")
     active = {key: row for key, row in active.items() if entries[key]["status"] != "rejected"}
     try:
         return active, list(tree.static_order())
@@ -343,23 +357,28 @@ def _purchasing(active, issues):
 
 def _plant_time(rows, issues):
     calendars = defaultdict(lambda: defaultdict(list))
-    work = defaultdict(lambda: [Decimal(0), Decimal(0)])
+    operations = defaultdict(list)
     for row in rows:
         start, end = [int(timestamp(row[k]).timestamp()) for k in ("start", "end")]
         key = row["site_id"], row["resource"]
         calendars[key][row["kind"]].append((start, end))
         if row["kind"] == "operation":
-            work[key][0] += Decimal(row["setup_minutes"])
-            work[key][1] += Decimal(row["run_minutes"])
+            setup = int(Decimal(row["setup_minutes"]))
+            run = int(Decimal(row["run_minutes"]))
+            operations[key].append((start, end, setup, run))
     durations = []
     for (site, resource), events in sorted(calendars.items()):
         free = _union(events.pop("shift", []))
         total = sum(b - a for a, b in free) // 60
-        # Both lists are ordered. Multiple outages can overlap, but the same
-        # resource cannot carry out two production operations at once.
+        # A reservation blocks new work but may cover this very operation. Only stops remove run time.
+        outages = iter(_union(events.get("downtime", []) + events.get("maintenance", [])))
+        stop = next(outages, None)
+        setup_total = run_total = 0
         shift = 0
         previous_end = None
-        for start, end in sorted(events.get("operation", [])):
+        for start, end, setup, run in sorted(operations[site, resource]):
+            setup_total += setup
+            run_total += run
             while shift < len(free) and free[shift][1] <= start:
                 shift += 1
             if shift == len(free) or free[shift][0] > start or end > free[shift][1]:
@@ -367,6 +386,14 @@ def _plant_time(rows, issues):
             if previous_end is not None and previous_end > start:
                 issues.append("Two operations overlap on one resource.")
             previous_end = end
+            available = end - start
+            while stop and stop[0] < end:
+                available -= max(0, min(end, stop[1]) - max(start, stop[0]))
+                if stop[1] > end:
+                    break
+                stop = next(outages, None)
+            if (setup + run) * 60 > available:
+                issues.append("Setup and run time exceed the operating minutes available after stops.")
         for a, b in _union([span for ranges in events.values() for span in ranges]):
             free = _without(free, a, b)
         usable = sum(b - a for a, b in free) // 60
@@ -377,8 +404,8 @@ def _plant_time(rows, issues):
                 "staffed_min": total,
                 "free_min": usable,
                 "blocked_min": total - usable,
-                "setup_min": int(work[site, resource][0]),
-                "run_min": int(work[site, resource][1]),
+                "setup_min": setup_total,
+                "run_min": run_total,
                 "free_epoch_min": [[a // 60, b // 60] for a, b in free],
             }
         )

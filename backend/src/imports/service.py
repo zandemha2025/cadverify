@@ -27,6 +27,10 @@ from .quality import (
 )
 from .reconcile import reconcile
 
+# Rule changes require a new preview even when the export bytes and schema are unchanged.
+RECONCILIATION_VERSIONS = {"mes": 2, "sourcing": 2}
+RECHECK = "Reconciliation rules changed. Preview the complete file again before using it."
+
 
 def missing():
     return HTTPException(404, "Import not found")
@@ -108,8 +112,13 @@ async def head(session, org, source):
     return await session.get(SourceHead, (org, source), populate_existing=True)
 
 
+def _current_rules(batch):
+    required = RECONCILIATION_VERSIONS.get(batch.source)
+    return required is None or batch.settings.get("reconciliation_version") == required
+
+
 def freshness(batch):
-    return batch.as_of >= now() - timedelta(hours=batch.settings["freshness_hours"])
+    return _current_rules(batch) and batch.as_of >= now() - timedelta(hours=batch.settings["freshness_hours"])
 
 
 async def active_origins(session, org):
@@ -131,6 +140,8 @@ def describe(batch, latest, current=True, *, short=False, origins=frozenset()):
     report = batch.report
     training = fictional(batch)
     blocked = None if batch.source == "worksheet" else restriction(training, origins)
+    if not _current_rules(batch):
+        blocked = blocked or RECHECK
     fresh = batch.source != "worksheet" and freshness(batch) and current
     gate = (
         batch.status == "ready"
@@ -213,7 +224,9 @@ async def preview(session, ctx, body: Preview):
         raise HTTPException(422, "Snapshot is dated in the future")
     file_hash = hashlib.sha256(body.content.encode()).hexdigest()
     metadata = body.model_dump(exclude={"content", "training"})
-    # Omit the new field for ordinary exports so existing customer retries keep their digest.
+    if body.source in RECONCILIATION_VERSIONS:
+        metadata["reconciliation_version"] = RECONCILIATION_VERSIONS[body.source]
+    # Omit the training flag for ordinary exports so their retries keep the same digest.
     if is_example(body.cursor, body.training) or MARKER in body.content:
         metadata["training"] = True
     signature = digest([ctx.org_id, ctx.user_id, metadata, file_hash])
@@ -319,6 +332,8 @@ async def publish(session, ctx, bid, signature):
     await lock_key(session, "import-origin", ctx.org_id)
     if blocked := restriction(fictional(batch), await active_origins(session, ctx.org_id)):
         raise HTTPException(409, blocked)
+    if not _current_rules(batch):
+        raise HTTPException(409, RECHECK)
     if batch.status == "published" and latest and latest.batch_id == batch.id:
         return {**describe(batch, latest), "applied": 0, "unchanged": batch.row_count}
     if not describe(batch, latest)["publishable"]:
