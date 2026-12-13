@@ -14,7 +14,7 @@ import { R } from "../routes";
 import { markCheckOpened, readsAsBodies, resumableSession, startCheck, useSession, retryPrices, retryPreview, setPanel, type CheckSession } from "./store";
 import { StartScreen } from "./start";
 import { OutOfChecks } from "./blocked";
-import { DesignImportBanner, PhoneGateView } from "../moments";
+import { DesignImportBanner, PhoneGateView, useHeldPart } from "../moments";
 import { designIdFromSearch, designRevisionFromSearch, importDesignStep } from "@/lib/verify/design-import";
 import { ProgressPanel } from "./progress";
 import { PartView, type MeshSource } from "./part-view";
@@ -34,7 +34,8 @@ export function liveMesh(s: CheckSession): MeshSource {
   return { url: s.preview.url, faceHash: s.preview.faceHash, faceSpace: s.preview.faceSpace, kind: "glb", origin: s.preview.url ? "live" : null, loading: s.preview.status === "loading", error: s.preview.error, busy: !!s.preview.busy, server: s.preview.server ?? null };
 }
 
-export function CheckPage() {
+export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
+  const held = useHeldPart(recoverHeld);
   const router = useRouter();
   const [sid, setSid] = React.useState<number | null>(null);
   // A big or compressed file: uploaded to storage, checked on the worker (stored-check.ts).
@@ -84,7 +85,13 @@ export function CheckPage() {
 
   React.useEffect(() => {
     if (started.current) return;
+    if (recoverHeld && !held.ready) return;
     started.current = true;
+    if (recoverHeld) {
+      window.history.replaceState(window.history.state, "", R.check);
+      if (held.file) begin(held.file);
+      return;
+    }
     const ctx = checkContext(window.location.search);
     carriedRef.current = ctx;
     setCarried(ctx);
@@ -120,7 +127,7 @@ export function CheckPage() {
     // finished and not yet looked at) carries on here, rather than a blank start.
     const resume = resumableSession();
     if (resume != null) setSid(resume);
-  }, [begin, beginLink]);
+  }, [begin, beginLink, recoverHeld, held.ready, held.file]);
 
   // Too heavy for the web process: the same file went to the worker's check; show that one.
   React.useEffect(() => {
@@ -161,10 +168,14 @@ export function CheckPage() {
     }
   }, [session?.key, session?.validation, session?.status, session?.file.name, session?.id, router]);
 
+  if (recoverHeld && !held.ready) return <p role="status">Opening your part…</p>;
   if (stored != null) return <StoredCheckView id={stored} onPick={(file) => begin(file)} onRetried={setStored} />;
   const designBanner = design ? <DesignImportBanner state={design.state} name={design.name} revision={design.revision} detail={design.detail} onDismiss={design.state === "done" ? () => setDesign(null) : undefined} /> : null;
   if (!session) {
-    return <StartScreen file={picked} onFile={setPicked} onClear={() => setPicked(null)} onCheck={() => picked && begin(picked)} onLink={beginLink} notice={designBanner} carried={carried} />;
+    const notice = recoverHeld && !held.file && !picked
+      ? <p role="status">Your file is no longer waiting in this browser. Choose it again to start a check.</p>
+      : designBanner;
+    return <StartScreen file={picked} onFile={setPicked} onClear={() => setPicked(null)} onCheck={() => picked && begin(picked)} onLink={beginLink} notice={notice} carried={carried} />;
   }
   const f = session.failure;
   if (session.status === "assembly" && session.assembly) return <AssemblyView session={session} onPick={(file) => begin(file)} />;

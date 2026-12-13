@@ -114,6 +114,22 @@ async function enter() {
   await page.locator("#password").fill("Q7!" + randomBytes(16).toString("hex"));
 }
 
+// Observe committed browser state without reading the file, account, or attempt keys.
+async function pendingCounts() {
+  return page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open("scalecad-pending-part");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      try {
+        const keys = db.transaction("parts", "readonly").objectStore("parts").getAllKeys();
+        keys.onerror = () => reject(keys.error);
+        keys.onsuccess = () => resolve({ accepted: keys.result.includes("pending"), total: keys.result.length });
+      } catch (error) { reject(error); } finally { db.close(); }
+    };
+  }));
+}
+
 async function result(file, action) {
   const hash = createHash("sha256").update(file.buffer).digest("hex");
   const afterPost = path => page.waitForResponse(
@@ -234,10 +250,17 @@ try {
   verified();
 
   step("Retry creates one account and saves the chosen geometry without reselecting");
+  let beforeResponse;
+  await page.route("**" + signup, async route => {
+    try { beforeResponse = await pendingCounts(); }
+    finally { await route.continue(); }
+  }, { times: 1 });
   const one = await result(first, () => submit.tap());
+  assert.deepEqual(beforeResponse, { accepted: false, total: 1 });
+  assert.deepEqual(await pendingCounts(), { accepted: false, total: 0 });
   assert(Math.abs(one.volume - 7200) < 0.01);
   await frame("result");
-  verified({ volumeMm3: one.volume, savedPrivate: true, matchedSha256: true });
+  verified({ volumeMm3: one.volume, savedPrivate: true, matchedSha256: true, beforeResponse });
 
   step("Returning user opens the workspace in one tap");
   await home();
@@ -247,11 +270,35 @@ try {
   assert.doesNotMatch(await page.locator("body").innerText(), /\b(?:try|run|check|use) (?:the |a )?sample\b/i);
   verified();
 
-  step("Returning user checks a different file from the homepage");
-  await page.setViewportSize({ width: 1440, height: 900 });
+  step("A selected file survives a reload during a required phone check");
   await home();
   const second = makePart("Cover.stl", 32);
-  const two = await result(second, () => select(second));
+  // Add a phone requirement to this fixture. No SMS is sent. Restore the
+  // account's real usage response before observing its second saved result.
+  const usage = "**/api/auth/me/usage";
+  await page.route(usage, async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    await route.fulfill({ response, json: { ...await response.json(), phone_verification_required: true } });
+  });
+  await select(second);
+  const waiting = page.getByRole("region", { name: "Your part, waiting" });
+  await waiting.getByText(second.name, { exact: true }).waitFor();
+  await page.reload({ waitUntil: "networkidle" });
+  await waiting.getByText(second.name, { exact: true }).waitFor();
+  await fits();
+  await frame("phone-reload");
+  assert.deepEqual(await pendingCounts(), { accepted: true, total: 1 });
+  assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), [signup, validate, cost]);
+  await page.unroute(usage);
+  const phoneRequests = posts.filter(path => path.startsWith("/api/proxy/account/phone/"));
+  assert.deepEqual(phoneRequests, []);
+  verified({ phoneRequirement: "simulated", phoneRequests: phoneRequests.length });
+
+  step("Returning user checks a different file from the homepage");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const two = await result(second, () => page.reload());
+  assert.deepEqual(await pendingCounts(), { accepted: false, total: 0 });
   assert.notEqual(one.id, two.id);
   assert(Math.abs(two.volume - 7680) < 0.01);
   await frame("second-result");

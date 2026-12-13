@@ -348,7 +348,7 @@ export function PhoneGateView({
               <span className="shade" />
               <PartGlyph />
             </div>
-            <b>{fileName}</b>
+            <b className="ph-no-capture" data-private dir="auto">{fileName}</b>
             <span>{done ? "Ready to check" : "Checks after verification"}</span>
           </div>
         ) : (

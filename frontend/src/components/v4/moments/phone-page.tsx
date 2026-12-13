@@ -13,12 +13,11 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { safeLocalPath } from "@/lib/safe-return-path";
-import { setPendingFile } from "../pending-file";
 import { R } from "../routes";
 import { useShell } from "../shell";
 import { Empty, World } from "../ui";
 import { PageError } from "./banners";
-import { useHeldPart } from "./held-part";
+import { useWaitingPartName } from "./held-part";
 import { PhoneGateView } from "./phone-gate";
 import type { CheckUsage } from "./out-of-checks";
 import "./moments.css";
@@ -26,7 +25,7 @@ import "./moments.css";
 export function PhonePage() {
   const router = useRouter();
   const { pickFile } = useShell();
-  const held = useHeldPart();
+  const fileName = useWaitingPartName();
   const [usage, setUsage] = React.useState<CheckUsage | null | "failed">(null);
   const [next, setNext] = React.useState("");
   const [attempt, setAttempt] = React.useState(0);
@@ -47,23 +46,17 @@ export function PhonePage() {
   }, [attempt]);
 
   const required = usage && usage !== "failed" ? usage.phone_verification_required === true : null;
-  const file = held.file;
+  const checkHeldPart = R.check + "?held=1";
 
-  const openPart = React.useCallback(() => {
-    if (file) {
-      setPendingFile(file);
-      router.push(R.check);
-    } else if (next) router.push(next);
+  function openPart() {
+    if (fileName) router.push(checkHeldPart);
+    else if (next) router.push(next);
     else pickFile();
-  }, [file, next, router, pickFile]);
+  }
 
-  // No phone check needed: a waiting part goes straight to the check.
   React.useEffect(() => {
-    if (required === false && held.ready && file) {
-      setPendingFile(file);
-      router.replace(R.check);
-    }
-  }, [required, held.ready, file, router]);
+    if (required === false && fileName) router.replace(checkHeldPart);
+  }, [required, fileName, router, checkHeldPart]);
 
   if (usage === "failed")
     return (
@@ -73,11 +66,11 @@ export function PhonePage() {
         </div>
       </World>
     );
-  if (!usage || !held.ready || (required === false && file))
+  if (!usage || fileName === undefined || (required === false && fileName))
     return (
       <World label="Verify your phone">
         <div className="mo-pagefail" role="status">
-          <span className="smeta">{file ? "Opening your part…" : "Loading…"}</span>
+          <span className="smeta">{fileName ? "Opening your part…" : "Loading…"}</span>
         </div>
       </World>
     );
@@ -107,10 +100,10 @@ export function PhonePage() {
     );
   return (
     <PhoneGateView
-      fileName={file?.name ?? null}
+      fileName={fileName}
       onVerified={() => {}}
       onContinue={openPart}
-      continueLabel={file ? "Open part" : next ? "Continue" : "Check a part"}
+      continueLabel={fileName ? "Open part" : next ? "Continue" : "Check a part"}
     />
   );
 }
