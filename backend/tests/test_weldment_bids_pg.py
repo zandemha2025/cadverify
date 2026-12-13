@@ -60,17 +60,22 @@ async def test_material_only_bid_cannot_supply_a_complete_assembly_price(plant):
     path = "/inbox/" + invitation
     async with client(w, "alfa") as supplier, client(w, "buyer") as buyer:
         material = dict(scoped(process="weldment_fab", quantity=10), amount="11.123456")
-        assert (await supplier.post(path + "/offers", json=material)).status_code == 422
+        response = await supplier.post(path + "/offers", json=material)
+        assert response.status_code == 422, "A material-only price was accepted"
         assert (await supplier.post(path + "/offers", json={**material, "scope": None})).status_code == 422
         detail = success(await supplier.get(path))
         assert detail["offers"] == []
         entry = bid(detail["invitation"]["manifest_sha256"])
         scope = entry["scope"]
-        for change in ({"revision": "E"}, {"quantity": 100}, {"process": "saw_cut"},
-                       {"fabrication": {**scope["fabrication"], "manifest_sha256": "0" * 64}}):
+        for change in ({"revision": "E"}, {"quantity": 100}, {"process": "saw_cut"}):
             wrong = dict(entry, scope={**scope, **change})
-            assert (await supplier.post(path + "/offers", json=wrong)).status_code == 422
-        for costs in (dict(SUPPLIED, joining="0", cutting="5"), dict(SUPPLIED, fit_up="1.000001"),
+            response = await supplier.post(path + "/offers", json=wrong)
+            assert response.status_code == 422, "A different assembly scope was accepted"
+        response = await supplier.post(path + "/offers", json=bid("0" * 64))
+        assert response.status_code == 422, "A different manifest was accepted"
+        response = await supplier.post(path + "/offers", json={**entry, "amount": "21.123457"})
+        assert response.status_code == 422, "A one-millionth price difference was accepted"
+        for costs in (dict(SUPPLIED, joining="0", cutting="5"),
                       {key: value for key, value in SUPPLIED.items() if key != "overhead"}):
             wrong = dict(entry, scope={**scope, "fabrication": {**scope["fabrication"], "breakdown": costs}})
             assert (await supplier.post(path + "/offers", json=wrong)).status_code == 422
@@ -94,7 +99,8 @@ async def test_receipt_requires_exact_operations_even_when_two_prices_have_the_s
         matched = observation(w, submitted, cutting="2.000000")
         batch = success(await buyer.post("/imports/preview", json={"rows": [
             {**changed, "reference": "moved"}, matched]}))
-        assert [item["status"] for item in batch["rows"]] == ["rejected", "ready"]
+        statuses = [item["status"] for item in batch["rows"]]
+        assert statuses == ["rejected", "ready"], "Two operation splits were treated as equal"
         assert "operation" in batch["rows"][0]["errors"][0].lower()
         created = success(await buyer.post("/imports/" + batch["id"] + "/commit"))
         saved = created["rows"][1]["evidence_id"]
@@ -106,7 +112,7 @@ async def test_receipt_requires_exact_operations_even_when_two_prices_have_the_s
         corrected = success(await supplier.post(path + "/offers", json=revised))
         assert corrected["version"] == 2
         stale, = success(await buyer.get("/register"))["records"]
-        assert not stale["eligible"]
+        assert not stale["eligible"], "A corrected price stayed eligible"
         old = observation(w, corrected, fit_up="2", cutting="1")
         old["reference"] = "Corrected"
         staged = success(await buyer.post("/imports/preview", json={"rows": [old]}))
@@ -155,13 +161,14 @@ async def test_historical_bid_stays_readable_and_retryable_but_cannot_rank_or_ve
         assert "grade" not in detail["parts"][0]["fabrication"]
         assert success(await supplier.post(path + "/offers", json={
             **previous, "idempotency_key": retry_key})) == recorded
+        correction = bid(original, idempotency_key="correct", previous_id=recorded["id"])
+        response = await supplier.post(path + "/offers", json=correction)
+        assert response.status_code == 422, "An ungraded request accepted a correction"
         quote = observation(w, recorded)
         draft = success(await buyer.post("/imports/preview", json={"rows": [quote]}))
         assert draft["rows"][0]["status"] == "rejected" and "grade" in draft["rows"][0]["errors"][0].lower()
         summary = success(await buyer.get("/comparison/" + w["usage_id"]))
         assert not summary["groups"] and "grade" in summary["excluded"][0]["reasons"][0].lower()
-        correction = bid(original, idempotency_key="correct", previous_id=recorded["id"])
-        assert (await supplier.post(path + "/offers", json=correction)).status_code == 422
         renewal = success(await buyer.post("/invitations", json={**w["alfa_spec"], "previous_id": invitation}))
         updated = success(await supplier.get("/inbox/" + renewal["id"]))
         assert updated["parts"][0]["fabrication"]["grade"] == "A36" and not updated["offers"]
