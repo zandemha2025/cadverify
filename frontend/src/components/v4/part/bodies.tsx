@@ -93,7 +93,7 @@ export function useBodies(data: PartData, opts: { sourceKept: boolean | null; qs
         .catch((e: unknown) => setOpenError(e instanceof Error ? e.message : "The body didn’t open."))
         .finally(() => setOpening(null));
     },
-    [key, check?.material_basis, check?.material_class, material, router],
+    [key, check, material, router],
   );
   if (!multi) return null;
   // Once checked, the body check's own reading (a STEP file's product tree) is the one shown.
