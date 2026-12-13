@@ -5,9 +5,10 @@ import { fileURLToPath } from "node:url";
 import { checkWorkspace } from "./workspace-browser.mjs";
 import { approvedUse } from "./approved-use.mjs";
 
-await checkWorkspace(async (workspace) => {
-  const { p, team, rec, view, link, button, txt, dir, req, open } = workspace;
+async function queueJourney(workspace) {
+  const { p: desktop, team, rec, view, link, button, txt, dir, req, open, zoom } = workspace;
   const { approved } = await approvedUse(workspace);
+  const p = await open(team.owner);
   const root = fileURLToPath(new URL("../../", import.meta.url));
   execFileSync(
     process.env.PYTHON || path.join(root, "backend/.venv/bin/python"),
@@ -18,6 +19,36 @@ await checkWorkspace(async (workspace) => {
     },
   );
   const queue = "/app/decisions";
+  const change = "The use you opened is no longer on this page. The queue or your access may have changed.";
+  const returnByKeyboard = async (page, label, frame, action) => {
+    await link(page, "Work queue").last().focus();
+    await page.keyboard.press("Enter");
+    const notice = page.getByRole("status").filter({ hasText: change });
+    await notice.waitFor();
+    const readable = await notice.evaluate((node) => {
+      const { top, bottom, left, right } = node.getBoundingClientRect();
+      return (
+        document.activeElement === node &&
+        document.documentElement.scrollWidth <= innerWidth &&
+        top >= 0 &&
+        bottom <= innerHeight &&
+        left >= 0 &&
+        right <= innerWidth &&
+        node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)) &&
+        [node, ...node.children].every((part) => part.scrollWidth <= part.clientWidth + 1)
+      );
+    });
+    await view(page, frame);
+    rec(label + " focuses a readable queue update", readable);
+    await page.keyboard.press("Tab");
+    rec(
+      label + " reaches the next permitted action with Tab",
+      await link(page, action).evaluate((node) => {
+        const bounds = node.getBoundingClientRect();
+        return document.activeElement === node && bounds.top >= 0 && bounds.bottom <= innerHeight;
+      }),
+    );
+  };
   const docs = p.locator("[data-entry]");
   const settled = () =>
     p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
@@ -87,6 +118,51 @@ await checkWorkspace(async (workspace) => {
     await run(width, true, "history");
     await view(p, "return-" + width);
   }
+  await desktop.goto(route);
+  const moved = desktop.locator('[data-entry="' + record.id + '"]');
+  await moved.waitFor();
+  const sizing = await zoom(2);
+  fs.writeFileSync(dir + "/queue-zoom.json", JSON.stringify(sizing, null, 2));
+  await moved.focus();
+  await desktop.keyboard.press("Enter");
+  await button(desktop, "History").waitFor();
+  const updated = await req(p, "usages/" + record.id, "PATCH", {
+    command_id: crypto.randomUUID(),
+    expected_version: record.version,
+    requirements: { quantity: record.requirements.quantity + 1 },
+  });
+  rec(
+    "A second session revises the open draft",
+    updated.status === 200 && updated.data.version === record.version + 1,
+  );
+  await returnByKeyboard(desktop, "200% moved draft", "queue-moved-zoom", "Open the first matching page");
+  const kept = new URL(desktop.url()).searchParams;
+  rec(
+    "A moved draft leaves 50 accessible rows on the original filtered page",
+    (await desktop.locator("[data-entry]").count()) === 50 &&
+      !(await moved.isVisible()) &&
+      kept.get("offset") === "500" &&
+      kept.get("status") === "draft" &&
+      kept.get("site") === "Plant North" &&
+      !kept.has("usage"),
+  );
+  await desktop.keyboard.press("Enter");
+  await moved.waitFor();
+  const recovered = new URL(desktop.url()).searchParams;
+  rec(
+    "Keyboard recovery finds the revised draft under the same filters",
+    !recovered.has("offset") &&
+      recovered.get("status") === "draft" &&
+      recovered.get("site") === "Plant North" &&
+      (await moved.locator("small").first().innerText()).endsWith("v" + updated.data.version) &&
+      (await moved.evaluate((row) => {
+        const { top, bottom } = row.getBoundingClientRect();
+        return document.activeElement === row && top < innerHeight && bottom > 0;
+      })) &&
+      !(await desktop.getByRole("status").filter({ hasText: change }).count()),
+  );
+  await view(desktop, "queue-recovered-zoom");
+  await zoom(1);
   await p.goto(queue + "?offset=950&status=reviewed");
   await txt(p, "No more uses on this page").waitFor();
   rec(
@@ -136,7 +212,9 @@ await checkWorkspace(async (workspace) => {
       (response) => ({ response, ms: Math.round(performance.now() - since) }),
       () => null,
     );
-  await theirs.click();
+  await observer.setViewportSize({ width: 320, height: 770 });
+  await theirs.focus();
+  await observer.keyboard.press("Enter");
   await button(observer, "History").waitFor();
   const history = await req(p, usePath + "/history");
   const read = history.data.grants.find((g) => g.user_id === team.viewer.id && g.action === "read");
@@ -147,12 +225,9 @@ await checkWorkspace(async (workspace) => {
   });
   rec("Owner revokes the viewer's only grant", revocation.status === 200);
   rec("Server immediately denies the old record", (await req(observer, usePath)).status === 404);
-  await link(observer, "Work queue").last().click();
+  await returnByKeyboard(observer, "320px revoked use", "queue-revoked", "Browse cost records");
   await txt(observer, "Decision queue").waitFor();
   await observer.locator(".desk-wait").first().waitFor({ state: "hidden" });
-  await settled();
-
-  await view(observer, "queue-revoked");
   rec("An inaccessible record cannot reappear on return to the queue", !(await theirs.isVisible()));
   await txt(observer, "No decisions waiting").waitFor();
   const recovery = idle
@@ -188,6 +263,11 @@ await checkWorkspace(async (workspace) => {
   rec("One short inspection window is granted", grant.status === 201);
   await Promise.all([observer, idle].map((page) => button(page, "Refresh").click()));
   await Promise.all([theirs.waitFor(), waiting.waitFor()]);
+  rec(
+    "Renewed access clears the old notice without restoring a revoked selection",
+    !(await observer.getByRole("status").filter({ hasText: change }).count()) &&
+      (await theirs.evaluate((row) => document.activeElement !== row)),
+  );
   await theirs.click();
   await button(observer, "History").waitFor();
   await Promise.all([
@@ -225,4 +305,6 @@ await checkWorkspace(async (workspace) => {
       (await quiet.evaluate(() => document.visibilityState === "visible")),
   );
   await quiet.context().close();
-});
+}
+
+await checkWorkspace(queueJourney, { desktopZoom: true });

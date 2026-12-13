@@ -231,17 +231,16 @@ export function DecisionQueue() {
   useEffect(() => {
     if (usageId) returnTo.current.id = usageId;
   }, [usageId]);
-  const restore = useCallback((node: HTMLElement | null) => {
+  const restore = useCallback((node: HTMLElement): "missing" | undefined => {
     const { id, y } = returnTo.current;
-    if (!node || !id) return;
-    const row = node.querySelector<HTMLElement>('[data-entry="' + id + '"]');
-    if (row) {
-      row.focus({ preventScroll: true });
-      window.scrollTo(0, y);
-      if (row.getBoundingClientRect().bottom > innerHeight || row.getBoundingClientRect().top < 0)
-        row.scrollIntoView({ block: "center" });
-    }
+    if (!id) return;
     returnTo.current = { id: "", y: 0 };
+    const row = node.querySelector<HTMLElement>('[data-entry="' + id + '"]');
+    if (!row) return "missing";
+    row.focus({ preventScroll: true });
+    window.scrollTo(0, y);
+    if (row.getBoundingClientRect().bottom > innerHeight || row.getBoundingClientRect().top < 0)
+      row.scrollIntoView({ block: "center" });
   }, []);
   function goToRecord(row: Usage) {
     router.replace(selected("usage=" + encodeURIComponent(row.id)));
@@ -275,14 +274,35 @@ type PageProps = {
   part: string | null;
   canCreate: boolean;
   batch: boolean;
-  restore: (node: HTMLElement | null) => void;
+  restore: (node: HTMLElement) => "missing" | undefined;
   remember: () => void;
   select: (key: string) => string;
 };
 
+function focusResult(node: HTMLElement | null) {
+  if (!node) return;
+  node.focus({ preventScroll: true });
+  node.scrollIntoView({ block: "center" });
+}
+
 function QueuePage({ query, offset, base, part, canCreate, batch, remember, restore, select }: PageProps) {
   const list = useRead<Queue>("/usages?limit=" + PAGE + "&offset=" + offset + (query ? "&" + query : ""));
   const rows = list.data;
+  const [missing, setMissing] = useState(false);
+  const openFirst = useRef(false);
+  const ready = useCallback(
+    (node: HTMLElement | null) => {
+      if (!node) {
+        setMissing(false);
+      } else if (openFirst.current) {
+        openFirst.current = false;
+        focusResult(node.querySelector<HTMLElement>("[data-entry], .desk-empty a"));
+      } else if (restore(node) === "missing") {
+        setMissing(true);
+      }
+    },
+    [restore],
+  );
   useUsageRefresh(rows?.items ?? null, list.revalidate, batch);
   const total = rows?.count ?? 0;
   const canBatch = rows?.items.some((r) => r.permissions.includes("write") && r.active);
@@ -304,7 +324,7 @@ function QueuePage({ query, offset, base, part, canCreate, batch, remember, rest
     </Link>
   ) : null;
   return (
-    <section onClickCapture={remember}>
+    <section onClickCapture={remember} ref={rows ? ready : undefined}>
       <ScreenTitle
         title="Decision queue"
         subtitle={
@@ -337,6 +357,21 @@ function QueuePage({ query, offset, base, part, canCreate, batch, remember, rest
       <Filters key={query} criteria={query} />
       <Problem error={list.error} retry={list.retry} />
       {list.loading && <Waiting />}
+      {rows && missing && (
+        <div className="desk-note" role="status" tabIndex={-1} ref={focusResult}>
+          <span>The use you opened is no longer on this page. The queue or your access may have changed.</span>
+          {offset > 0 && rows.items.length > 0 && (
+            <Link
+              href={listUrl(query)}
+              onNavigate={() => {
+                openFirst.current = true;
+              }}
+            >
+              Open the first matching page
+            </Link>
+          )}
+        </div>
+      )}
       {rows && total > 0 && offset >= total && (
         <Empty title="No more uses on this page">
           <p>
@@ -371,7 +406,7 @@ function QueuePage({ query, offset, base, part, canCreate, batch, remember, rest
         </Empty>
       )}
       {!!rows?.items.length && (
-        <div className="desk-panel desk-table" ref={restore}>
+        <div className="desk-panel desk-table">
           <div className="desk-row desk-table-head" aria-hidden="true">
             <span>Part and use</span>
             <span>Review</span>
