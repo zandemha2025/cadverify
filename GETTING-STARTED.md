@@ -1,46 +1,31 @@
-# Run ProofShape on your computer
+# Use ScaleCAD in a browser
 
-Works the same on **Windows, Mac, and Linux**. No accounts, no cloud — everything
-runs privately on your machine.
+Open [ScaleCAD](https://scalecad.ai/) or [sign in](https://scalecad.ai/login). You can also [explore a sample part](https://scalecad.ai/sample) without uploading a file. The hosted web app, analysis worker and database run independently of your computer. Docker Desktop can stay closed.
 
-## 1. Install Docker Desktop (one time)
+A local installation keeps its own accounts, CAD and analyses. Opening the hosted site leaves them in place. Only upload files you have permission to share with the hosted service.
 
-Download it here and install like any normal app:
-**https://www.docker.com/products/docker-desktop/**
+## Check a proposed change
 
-Open it once after installing and wait until it says it's running.
-(Linux servers: install Docker Engine + the compose plugin instead.)
+On an authorized pull request, open **Checks** and select **CI / Build Proof**. GitHub runs the build, migrations, browser journeys and image checks on disposable runners. Match the run to your commit. Each new push replaces an unfinished run on that pull request. Use synthetic fixtures on the runners. A passing check does not deploy a release.
 
-## 2. Start ProofShape
+## Optional self-hosting
 
-Open the ProofShape folder (the one this file is in) and:
+Use the steps below only for a separate installation on a machine with enough memory for the containers and CAD jobs. The launchers still use the original ProofShape filename.
 
-- **Windows:** double-click **`start-proofshape.bat`**
-- **Mac:** double-click **`start-proofshape.command`**
-  (first time, if macOS complains: right-click the file → Open → Open)
-- **Linux:** run `bash start-proofshape.sh`
+### 1. Install Docker
 
-The **first start takes 10–20 minutes** — it's building the whole app. A window
-shows progress; when it's done your browser opens at **http://localhost:3000**.
-Every start after that takes seconds.
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS or Windows. On Linux use Docker Engine with the Compose plugin. Start Docker on the intended host.
 
-## 3. Sign in
+### 2. Start the separate installation
 
-Click **Sign up**, enter any email and a password (8+ characters with a letter
-and a digit), and you're in. Accounts live only on your machine.
+From the repository folder, choose the launcher for that host.
 
-## Everyday use
+- On Windows, open `start-proofshape.bat`.
+- On macOS, open `start-proofshape.command`.
+- On Linux, run `bash start-proofshape.sh`.
 
-| I want to…            | Do this                                              |
-|-----------------------|------------------------------------------------------|
-| Start the app         | Double-click the same start file again               |
-| Stop the app          | In the folder, run `docker compose down`             |
-| Get an app update     | Replace the folder with the new one I send, keep your old `.env` file, and start again |
+The first start builds the application and can take several minutes. When it finishes, open [the local app](http://localhost:3000). Keep the generated `.env` private. Use an isolated development host because the database and cache ports are published to the host.
 
-Your data (accounts, parts, analyses) is stored in Docker volumes and survives
-stops, restarts, and app updates.
+### 3. Stop and restart
 
-## Something's wrong?
-
-Run `docker compose logs --tail 50` in the folder and send me the output —
-that tells me everything I need.
+Run `docker compose stop` in the same folder to stop just this project and `docker compose start` to resume existing containers. Keep the Docker volumes and back up your data before upgrading. If a service fails, inspect `docker compose ps` and its logs privately. Remove credentials, customer details and links before sharing diagnostics.

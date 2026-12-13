@@ -1,11 +1,17 @@
 ---
 name: verify-scalecad
-description: Drive local ScaleCAD supplier quotes, sharing and RFQ release changes with Chromium, Next.js, FastAPI and disposable PostgreSQL. Use before declaring user-facing behavior verified.
+description: Verify ScaleCAD quotes, sharing and RFQ releases on a disposable runner with Chromium, Next.js, FastAPI and PostgreSQL. Use before declaring user-facing behavior verified.
 ---
 
 # Verify ScaleCAD
 
-## Launch
+## Hosted verification
+
+Prefer the GitHub-hosted **CI / Build Proof** workflow on an authorized branch. Check the run's head against the intended commit. Pull requests test GitHub's merge commit, so also record the tested SHA and tree from the signed browser evidence. Match the relevant journeys, named checks and frames to the change. A passing build alone tells you nothing about those actions. Keep failures with the run ID and report any path without proof.
+
+Keep Docker Desktop, local product services and full builds off the operator's laptop unless the user requests a local run. Use a small unit test there to reproduce a logic error. Run the commands below on the disposable runner for integration proof. Never upload raw logs, real CAD, session data or secrets.
+
+## Launch on a disposable runner
 
 From the repository root on macOS or Linux use Node 22.18+ or 24, Python 3.12 with the backend production and test requirements, and PostgreSQL 16+ server tools on PATH. Install the frontend once with `npm ci --prefix frontend`, then `frontend/node_modules/.bin/playwright-core install --only-shell chromium`. Use the repo's backend environment or set `PYTHON` to its absolute Python executable. Run as an unprivileged user.
 
