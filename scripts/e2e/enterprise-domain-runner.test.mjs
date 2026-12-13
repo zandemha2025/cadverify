@@ -1,11 +1,84 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { postCalibrationCost } from "./calibration-cost.mjs";
 
 const source = await readFile(
   new URL("./enterprise-domain-runner.mjs", import.meta.url),
   "utf8",
 );
+
+const spacer = { partId: "spacer.stl", quantity: 50, buffer: Buffer.from("fixture"), timeout: 150_000 };
+
+function reply(status, code, seconds) {
+  return {
+    status: () => status,
+    headers: () => ({ "retry-after": seconds }),
+    json: async () => ({ code }),
+  };
+}
+
+test("calibration waits for admission and resubmits the same CAD and price inputs", async () => {
+  const accepted = reply(200);
+  const replies = [reply(429, "org_at_capacity", "5"), reply(429, "server_busy", "7"), accepted];
+  const events = [];
+  const request = {
+    post: async (url, options) => {
+      assert.equal(url, "/api/proxy/validate/cost");
+      assert.deepEqual(options, {
+        timeout: 150_000,
+        multipart: {
+          file: { name: "spacer.stl", mimeType: "model/stl", buffer: Buffer.from("fixture") },
+          qty: "50",
+          material_class: "polymer",
+          units: "mm",
+        },
+      });
+      events.push("post");
+      return replies.shift();
+    },
+  };
+  const result = await postCalibrationCost(request, spacer, async (ms) => {
+    await Promise.resolve();
+    events.push(ms);
+  });
+  assert.equal(result.response, accepted);
+  assert.deepEqual(result.retries, ["org_at_capacity", "server_busy"]);
+  assert.deepEqual(events, ["post", 5000, "post", 7000, "post"]);
+});
+
+test("calibration never retries quota, authentication, malformed responses or unsafe delays", async () => {
+  const busy = reply(429, "org_at_capacity", "5");
+  for (const refusal of [
+    reply(401, "server_busy", "5"),
+    reply(403, "org_at_capacity", "5"),
+    reply(503, "server_busy", "5"),
+    reply(429, "rate_limited", "5"),
+    reply(429, "org_rate_limited", "5"),
+    reply(429, "org_quota_exceeded", "5"),
+    reply(429, undefined, "5"),
+    { ...busy, json: async () => { throw new SyntaxError(); } },
+    ...[undefined, "", "0", "-1", "1.5", "5s", "31", "9999999999"].map((s) => reply(429, "org_at_capacity", s)),
+  ]) {
+    let calls = 0;
+    const request = { post: async () => { calls++; return refusal; } };
+    const result = await postCalibrationCost(request, spacer, () => assert.fail("unexpected wait"));
+    assert.equal(calls, 1);
+    assert.equal(result.response, refusal);
+    assert.deepEqual(result.retries, []);
+  }
+});
+
+test("calibration returns the last refusal after two admission retries", async () => {
+  const last = reply(429, "org_at_capacity", "5");
+  const replies = [reply(429, "server_busy", "1"), reply(429, "server_busy", "30"), last];
+  const waits = [];
+  const request = { post: async () => replies.shift() };
+  const result = await postCalibrationCost(request, spacer, async (ms) => waits.push(ms));
+  assert.equal(result.response, last);
+  assert.deepEqual(waits, [1000, 30000]);
+  assert.deepEqual(result.retries, ["server_busy", "server_busy"]);
+});
 
 const ownedIds = [
   "VER-06",
@@ -92,7 +165,8 @@ test("integration, history, reconstruction, and interruption assert persisted ou
   assert.match(source, /terminalJob\?\.status === "failed"/);
   assert.match(source, /mesh\.status === 200 && mesh\.bytes > 0/);
   assert.match(source, /failure displayed a fake preview/);
-  assert.match(source, /source-bound actuals lost their exact CAD hash/);
+  assert.match(source, /saved\.mesh_hash === sha256/);
+  assert.match(source, /record\?\.evidence_sha256 === job\.sha256/);
   assert.match(source, /hasProcessScopedConfidence\(servedConfidence, validatedProcesses\)/);
   assert.match(source, /sameArray\(validatedProcesses, \["fdm"\]\)/);
   assert.match(source, /const selectedValidated = validatedProcesses.includes\(selectedProcess\)/);

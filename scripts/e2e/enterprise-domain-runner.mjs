@@ -1,4 +1,5 @@
 import { grantLocalPaidAccess } from "./local-admin-api-key.mjs";
+import { postCalibrationCost } from "./calibration-cost.mjs";
 import { createRequire } from "node:module";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -1714,6 +1715,7 @@ class EnterpriseDomainQA {
     const { STLExporter } = require("three/addons/exporters/STLExporter.js");
     const exporter = new STLExporter();
     const jobs = [];
+    this.evidence.calibrationAdmissionRetries = { org_at_capacity: 0, server_busy: 0 };
     for (const job of calibrationJobs) {
       if (!job.mm) {
         jobs.push({ ...job, sha256: this.evidence.meshHash });
@@ -1722,15 +1724,13 @@ class EnterpriseDomainQA {
       const stl = exporter.parse(new Mesh(new BoxGeometry(...job.mm)), { binary: true });
       const buffer = Buffer.from(stl.buffer);
       const sha256 = createHash("sha256").update(buffer).digest("hex");
-      const response = await this.context.request.post("/api/proxy/validate/cost", {
+      const { response, retries } = await postCalibrationCost(this.context.request, {
+        partId: job.partId,
+        quantity: job.quantity,
+        buffer,
         timeout: cadUploadTimeoutMs,
-        multipart: {
-          file: { name: job.partId, mimeType: "model/stl", buffer },
-          qty: String(job.quantity),
-          material_class: "polymer",
-          units: "mm",
-        },
       });
+      for (const code of retries) this.evidence.calibrationAdmissionRetries[code] += 1;
       assert(response.status() === 200, `${job.partId} cost HTTP ${response.status()}`);
       const cost = await response.json();
       assert(cost.saved?.id, `${job.partId} did not save a cost decision`);
@@ -2802,6 +2802,7 @@ class EnterpriseDomainQA {
           issues: this.issues.length,
           failedSteps,
           goldenPaths: `${validation.valid}/${validation.total}`,
+          calibrationAdmissionRetries: this.evidence.calibrationAdmissionRetries,
           goldenPathStatus: Object.fromEntries(
             structuredGoldenIds.map((id) => [id, goldenPaths[id]?.status || "MISSING"]),
           ),
