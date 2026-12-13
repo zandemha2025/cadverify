@@ -254,35 +254,32 @@ def select_sheet_material(material_class: str, rates: RateCard,
                           env: dict | None = None, prefer: Optional[str] = None):
     """Sheet stock for the sheet-metal route, cheapest blank (density × $/kg).
 
-    A metal class is priced in its own sheet stock. When none is on file
-    (titanium, nickel), there is no sheet-metal price in that class:
-    ``sheet_stock_gap`` says so; it is never priced as another metal (a titanium
-    plate was priced as 5052 aluminum). Sheet metal is never plastic, so the
-    plastic class (the default when no material is given) is priced in the
-    cheapest sheet stock and the estimate names that metal.
-    Returns a MaterialProfile or None."""
-    mats, in_class = _sheet_stock(material_class)
-    if not mats:
+    Estimation resolves an unanswered sheet material to aluminum before
+    routing. A remaining polymer class is a real constraint from the caller
+    or the CAD file. Only stock in the resolved material class is eligible.
+    """
+    if material_class == "polymer":
+        return None
+    _, in_class = _sheet_stock(material_class)
+    if not in_class:
         return None
     exact, allowed = _named_grade(in_class, material_class, prefer)
     if exact:
         pool = exact
     elif prefer and not allowed:
-        return None  # a named plastic is never priced as sheet metal
-    elif in_class:
-        pool = in_class
-    elif material_class == "polymer":
-        pool = mats
-    else:
         return None
+    else:
+        pool = in_class
     pool = _env_preferred_materials(PT.SHEET_METAL, pool, env)
     return min(pool, key=lambda m: m.density * m.cost_per_kg)
 
 
 def sheet_stock_gap(material_class: str) -> Optional[str]:
     """The plain reason a sheet part isn't priced as sheet metal in this class."""
+    if material_class == "polymer":
+        return "The part calls for plastic. The sheet metal process requires metal stock."
     mats, in_class = _sheet_stock(material_class)
-    if in_class or material_class == "polymer" or not mats:
+    if in_class or not mats:
         return None
     return (f"No {material_class} sheet stock is on file, so this part isn't priced as "
             f"sheet metal in {material_class}.")
@@ -336,8 +333,6 @@ def eligible_processes(result, drivers, material_class: str, rates: RateCard,
             if not _routing_sane(process, material_class, drivers):
                 continue
             if process == PT.SHEET_METAL:
-                # sheet metal is always a metal; pick metal stock regardless of the
-                # (polymer) default class so the flat-panel route yields a real $.
                 mat = select_sheet_material(material_class, rates,
                                             env=env_for_materials, prefer=prefer)
             else:
@@ -453,7 +448,7 @@ def _avoid_dfm_failed_headline(rec: "RoutingRecommendation", dfm_failed,
     )
 
 
-def recommend_routing(drivers, material_class: str = "polymer",
+def recommend_routing(drivers, material_class: str | None = None,
                       dfm_failed=None, dfm_clean=None,
                       available_processes=None) -> Optional[RoutingRecommendation]:
     """Classify the part's manufacturing archetype, then guarantee the headline
@@ -471,6 +466,8 @@ def recommend_routing(drivers, material_class: str = "polymer",
     the engine's own DFM fails it, so the routing card and the DFM matrix in the
     same panel can never contradict each other.
     """
+    if material_class is None:
+        material_class = "aluminum" if drivers.sheet_like else "polymer"
     rec = _classify_archetype(drivers, material_class)
     if available_processes is None:
         rates = build_rate_card()
@@ -482,6 +479,8 @@ def recommend_routing(drivers, material_class: str = "polymer",
         }
     else:
         available = set(available_processes)
+    if material_class == "polymer":
+        available.discard(PT.SHEET_METAL.value)
     return _avoid_dfm_failed_headline(rec, dfm_failed, dfm_clean, available)
 
 
@@ -504,6 +503,17 @@ def _classify_archetype(drivers, material_class: str = "polymer") -> RoutingReco
 
     # 1) SHEET PANEL ----------------------------------------------------------
     if drivers.sheet_like:
+        if material_class == "polymer":
+            return RoutingRecommendation(
+                archetype="sheet_panel",
+                process=PT.CNC_3AXIS.value,
+                eval_family="subtractive",
+                material_hint=material_class,
+                confidence=0.6,
+                reasoning=(f"This {gauge:g} mm panel calls for plastic. Compare machining and printing "
+                           "in plastic. The sheet metal process requires metal stock."),
+                alternatives=[PT.MJF.value, PT.SLS.value, PT.FDM.value],
+            )
         d = drivers.sheet_blank_mm or d
         bends = drivers.bend_count
         op = ("a flat laser or punch blank" if bends == 0

@@ -22,6 +22,18 @@ def test_body_quantity_ladders_are_per_file():
     assert body_filename("as1.step", 5, "bolt") == "as1 - bolt.stl"
 
 
+def test_a_plastic_plate_uses_plastic_stock_even_when_metal_is_available():
+    from types import SimpleNamespace
+
+    from src.costing.rates import MATERIAL_FAMILY, build_rate_card
+    from src.services.body_check_service import _stock_material
+
+    plate = SimpleNamespace(stock={"kind": "plate"}, volume=1000)
+    for choice in ("polymer", "aluminum", "steel"):
+        stock = _stock_material(plate, choice, build_rate_card())
+        assert stock and MATERIAL_FAMILY[stock["material"]] == choice
+
+
 def _entry(kind: str, designs: list[dict]) -> dict:
     return {"kind": kind, "body_count": sum(d["copies"] for d in designs), "shapes": len(designs),
             "parent_mesh_hash": "f" * 64, "designs": designs, "summary": "This file holds …"}

@@ -71,6 +71,24 @@ def test_flat_plate_routes_to_sheet_metal():
     assert sheets[0]["dfm_verdict"] != "fail"
 
 
+@pytest.mark.parametrize("origin", ["USER", "CAD"])
+def test_polymer_sheet_never_offers_a_metal_price_or_headline(origin):
+    result, mesh, _ctx, feats = _analyze(trimesh.creation.box(extents=[20, 12, 3]))
+    report = estimate_decision(result, mesh, feats, EstimateOptions(
+        quantities=[10], material_class="polymer", material_class_is_user=origin == "USER",
+        material_class_from_cad=origin == "CAD",
+    ))
+    assert report.status == "OK" and report.material_class == "polymer"
+    assert report.material_inference is None
+    assert next(a.provenance.value for a in report.assumptions if a.name == "material_class") == origin
+    assert report.estimates and not _est(report, "sheet_metal")
+    assert report.routing["material_hint"] == "polymer"
+    assert report.routing["recommended_process"] != "sheet_metal"
+    assert "sheet_metal" not in report.routing["alternatives"]
+    row = next(v for v in report.engine_feasibility if v["process"] == "sheet_metal")
+    assert "plastic" in row["cost_exclusion_reason"]
+
+
 def test_sheet_cycle_is_explainable_and_sums():
     result, mesh, _ctx, feats = _analyze(_flat_plate())
     report = estimate_decision(result, mesh, feats, EstimateOptions(quantities=[100]))
