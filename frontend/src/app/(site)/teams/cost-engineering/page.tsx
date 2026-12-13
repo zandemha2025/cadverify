@@ -1,31 +1,42 @@
 import type { Metadata } from "next";
 import { DocumentPage } from "@/components/site/document-page";
 
-export const metadata: Metadata = {"title": "Cost engineering — ScaleCAD", "description": "Spend the conversation on the inputs that matter: material, machine time, labor and setup. Keep every source available when the number is challenged.", "alternates": {"canonical": "/teams/cost-engineering"}};
+const intro = "Explain the cost of a part by showing how much comes from materials, machine time, labor and setup.";
+
+export const metadata: Metadata = {
+  title: "Cost engineering — ScaleCAD",
+  description: intro,
+  alternates: { canonical: "/teams/cost-engineering" },
+};
 
 export default function Page() {
-  return <DocumentPage label="Cost engineering" title="Bring a defensible estimate to the review." intro="Spend the conversation on the inputs that matter: material, machine time, labor and setup. Keep every source available when the number is challenged." sections={[
-  {
-    "id": "drivers",
-    "title": "Explain the drivers, not just the total.",
-    "body": "Open the resource estimate line by line. The sample separates labor, setup, machine and material costs and preserves each source string.",
-    "href": "/sample?view=resources",
-    "link": "Inspect the resource estimate"
-  },
-  {
-    "id": "basis",
-    "title": "Distinguish declared rates from assumptions.",
-    "body": "A shop rate can be declared while the cycle-time model still uses a default. Both facts belong beside the result. A precise decimal does not mean the model has been validated."
-  },
-  {
-    "id": "compare",
-    "title": "Compare on the same basis.",
-    "body": "Keep process, quantity, materials and calibration visible when comparing alternatives. A supplier quote and an internal resource estimate answer different questions."
-  },
-  {
-    "id": "actuals",
-    "title": "Bring the actuals back.",
-    "body": "Use measured outcomes to examine error and improve the next analysis. Until that evidence exists, the uncertainty remains an assumption band."
-  }
-]} />;
+  return (
+    <DocumentPage
+      label="Cost engineering"
+      title="Bring a defensible estimate to the review."
+      intro={intro}
+      sections={[
+        {
+          id: "drivers",
+          title: "Review each cost.",
+          body: "Look at the time, quantity and rate behind each amount. For example, a long setup can make a small order much more expensive per part.",
+        },
+        {
+          id: "basis",
+          title: "Check where the rates came from.",
+          body: "Your shop may supply the machine rate while ScaleCAD estimates how long each part takes. Flag any default that needs a shop measurement.",
+        },
+        {
+          id: "compare",
+          title: "Compare the same job.",
+          body: "Match the part, material, process and quantity before comparing options. Check which extra costs a supplier included in a quote.",
+        },
+        {
+          id: "actuals",
+          title: "Check the estimate against completed work.",
+          body: "Compare the estimate with recorded hours, materials and costs. Use the differences to decide which assumptions need another look.",
+        },
+      ]}
+    />
+  );
 }

@@ -1,31 +1,42 @@
 import type { Metadata } from "next";
 import { DocumentPage } from "@/components/site/document-page";
 
-export const metadata: Metadata = {"title": "Shop owners — ScaleCAD", "description": "Start with the equipment, rates and manufacturing questions that determine whether a part belongs on your floor.", "alternates": {"canonical": "/teams/shop-owners"}};
+const intro = "Check whether your equipment can handle a job and use your own rates to prepare a quote.";
+
+export const metadata: Metadata = {
+  title: "Shop owners — ScaleCAD",
+  description: intro,
+  alternates: { canonical: "/teams/shop-owners" },
+};
 
 export default function Page() {
-  return <DocumentPage label="Shop owners" title="See whether the incoming job fits your shop." intro="Start with the equipment, rates and manufacturing questions that determine whether a part belongs on your floor." sections={[
-  {
-    "id": "fit",
-    "title": "Check the route before committing capacity.",
-    "body": "Review the suggested manufacturing process and its findings. Match the work to your declared equipment and materials.",
-    "href": "/sample?view=process",
-    "link": "Inspect the process example"
-  },
-  {
-    "id": "rates",
-    "title": "Work from your own operating inputs.",
-    "body": "Bind machine and labor rates to the review and keep default assumptions visible. Review resource estimates in the context of the equipment you own."
-  },
-  {
-    "id": "quote",
-    "title": "Use the evidence to prepare your quote.",
-    "body": "Review setup, machine time, material and labor before making a commercial commitment. The estimate supports your quoting work; it does not issue a supplier quote."
-  },
-  {
-    "id": "learn",
-    "title": "Compare the estimate with the completed job.",
-    "body": "Bring real hours and costs back into the review. Measure where the model matched and where your shop’s experience says it needs work."
-  }
-]} />;
+  return (
+    <DocumentPage
+      label="Shop owners"
+      title="See whether the incoming job fits your shop."
+      intro={intro}
+      sections={[
+        {
+          id: "fit",
+          title: "Check the job before booking time.",
+          body: "Review the proposed manufacturing process. Confirm that a machine in your shop can handle the part’s size, material and setup.",
+        },
+        {
+          id: "rates",
+          title: "Use your shop’s rates.",
+          body: "Enter machine and labor rates. Check any defaults against your experience with similar parts.",
+        },
+        {
+          id: "quote",
+          title: "Prepare your quote.",
+          body: "Review setup, machine time, material and labor. Use the estimate to decide what to charge, then confirm the terms and delivery date with your customer.",
+        },
+        {
+          id: "learn",
+          title: "Compare the estimate with the completed job.",
+          body: "Check the hours and costs you recorded against the estimate. When they differ, look at which step took more time or used more material.",
+        },
+      ]}
+    />
+  );
 }
