@@ -51,6 +51,7 @@ import { isLifetimeQuotaErrorMessage, isPhoneVerificationMessage } from "@/lib/a
 import { useAuth } from "@/components/ui/auth-provider";
 import { UpgradeButton } from "@/components/billing/upgrade-button";
 import { browserPendingPartStore, takePendingPart } from "@/lib/pending-part";
+import { createHeldPartReader } from "./held-part";
 import { PhoneGate } from "./phone-gate";
 import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
 import type { ServiceEnvironment } from "@/lib/verify/part-context";
@@ -141,8 +142,14 @@ export function VerifyApp({
   const [phoneRequired, setPhoneRequired] = useState(false);
   const [upgradedNotice, setUpgradedNotice] = useState(false);
   // A part held through sign-in, waiting on phone verification if required.
-  const heldPart = useRef<File | null>(null);
-  const heldPartChecked = useRef(false);
+  const heldPart = useRef<{ email: string; file: File | null } | null>(null);
+  const [readHeldPart] = useState(() => createHeldPartReader(
+    async () => {
+      const usage = await fetch("/api/auth/me/usage").then((res) => (res.ok ? res.json() : null)).catch(() => null);
+      return usage?.phone_verification_required === true;
+    },
+    (email) => takePendingPart(browserPendingPartStore(), email),
+  ));
   const workspaceDestinationApplied = useRef(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   // The last part the user verified — so a material or inventory change can re-run
@@ -523,26 +530,17 @@ export function VerifyApp({
       });
   }, [hasActiveOrganization, runVerify]);
 
-  // Allowance gate + sign-in handoff: a part dropped before the email link
-  // checks itself here, once, for the account that dropped it.
+  // Password and email-link sign-ins both arrive here after authentication.
   useEffect(() => {
-    if (!hasActiveOrganization || !user?.email || heldPartChecked.current) return;
-    heldPartChecked.current = true;
-    let live = true;
-    void (async () => {
-      const usage = await fetch("/api/auth/me/usage").then((res) => (res.ok ? res.json() : null)).catch(() => null);
-      const held = await takePendingPart(browserPendingPartStore(), user.email);
-      if (!live) return;
+    const email = user?.email;
+    if (!hasActiveOrganization || !email) return;
+    return readHeldPart(email, (held, required) => {
       if (held) setWelcomeOpen(false);
-      if (usage?.phone_verification_required) {
-        heldPart.current = held;
-        setPhoneRequired(true);
-      } else if (held) {
-        void runVerify(held);
-      }
-    })();
-    return () => { live = false; };
-  }, [hasActiveOrganization, user?.email, runVerify]);
+      heldPart.current = required ? { email, file: held } : null;
+      setPhoneRequired(required);
+      if (!required && held) void runVerify(held);
+    });
+  }, [hasActiveOrganization, user?.email, readHeldPart, runVerify]);
 
   // Back from Stripe Checkout: the webhook may land a moment later.
   useEffect(() => {
@@ -565,10 +563,12 @@ export function VerifyApp({
     setPhoneRequired(false);
     setUploadRejection(null);
     window.dispatchEvent(new Event("proofshape:usage-changed"));
-    const next = heldPart.current ?? latestFile.current;
+    const pending = heldPart.current;
     heldPart.current = null;
+    if (pending && pending.email !== user?.email) return;
+    const next = pending?.file ?? latestFile.current;
     if (next) void runVerify(next);
-  }, [runVerify]);
+  }, [runVerify, user?.email]);
 
   // Recompute the retained file when returning from a changed machine inventory.
   useEffect(() => {
