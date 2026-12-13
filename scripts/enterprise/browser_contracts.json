@@ -170,11 +170,13 @@
     "artifact": "inspection-history.png"
   },
   "planning": {
-    "minimum": 130,
+    "minimum": 136,
     "required": [
       "Qualified opportunities = $300.00",
       "One cent difference quarantines the duplicate",
-      "Week-two worker absence removes exactly the affected job"
+      "Week-two worker absence removes exactly the affected job",
+      "Refurbishment leaves 150 cycles after reservations and the order is 51 short",
+      "Releasing 51 cycles restores the exact fit"
     ],
     "artifact": "held-job.png"
   },
@@ -243,7 +245,14 @@
       "A fresh read keeps the first search for quarantined",
       "Retirement targets the displayed adjustment and never republishes a held factor",
       "Held run blocks report.pdf",
-      "Retry keeps export unavailable on a held run"
+      "Retry keeps export unavailable on a held run",
+      "A held shop adjustment links to the saved decision without disclosing factors",
+      "Retired adjustment links survive undo without clearing unknown impact",
+      "A pre-undo impact review cannot quarantine the decision",
+      "A failed refresh disables the previous preview",
+      "Lost reply follows a real three-row commit",
+      "Retry counts existing entries without duplicating the import",
+      "Report separates unverified invoices and quotes"
     ],
     "artifact": "history-320.png"
   },
@@ -452,7 +461,7 @@
     ]
   },
   "assembly": {
-    "minimum": 74,
+    "minimum": 75,
     "artifact": "pairs.png",
     "required": [
       "All 44 candidates were measured",
@@ -468,7 +477,8 @@
       "An unpriced repeat makes the sum pending",
       "A rejected solid cannot use a matching catalog estimate",
       "An empty partial scan makes no clearance claim",
-      "The earlier workspace also opens a measured neighbor"
+      "The earlier workspace also opens a measured neighbor",
+      "The earlier workspace shows the same priced rod and rate card"
     ]
   },
   "key": {
@@ -484,7 +494,7 @@
     ]
   },
   "basis": {
-    "minimum": 23,
+    "minimum": 34,
     "artifact": "recalculated.png",
     "required": [
       "The checker accepts a confirmed material during the upload",
@@ -501,7 +511,23 @@
       "The nut count is eight per build and seventy-two per year",
       "A yearly lot changes the rates while the total is still per assembly",
       "Clearing builds restores per-assembly quantities and keeps the region",
-      "Per-build prices replace annual lot prices after reset"
+      "Per-build prices replace annual lot prices after reset",
+      "Choosing steel leaves the undeclared cost region at its default",
+      "A general pass cannot clear a warning on the priced wire EDM route",
+      "The disclosed grade and rate card match the priced route",
+      "Excluded finish machining has a reason and no competing price",
+      "Process findings and rate digest fit at 320",
+      "A catalog nut cannot retain the rod review"
+    ]
+  },
+  "weldment": {
+    "minimum": 60,
+    "artifact": "weldment-reviewed.png",
+    "required": [
+      "The recipient sees the exact graded preview without buyer costs or CAD",
+      "A material-only bid cannot enter the comparison",
+      "A same-total correction retires the reviewed source",
+      "A replacement rejects the prior manifest and preserves buyer history"
     ]
   }
 }

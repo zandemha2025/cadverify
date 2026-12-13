@@ -21,17 +21,19 @@ umask 077
 initdb -U proof -A trust -D "$scratch/db" -E UTF8 --locale=C >"$scratch/init.log"
 pg_ctl -D "$scratch/db" -o "-k $scratch -h ''" -l "$scratch/pg.log" -w start
 export DATABASE_URL="postgresql+asyncpg://proof@/postgres?host=$scratch"
+palette=""
+if [[ ${2:-all} != api ]]; then palette="$out/fusion"; fi
 run() {
     env -i PATH="$PATH" HOME="$HOME" PYTHONPATH=. DB_POOL=null DATABASE_URL="$DATABASE_URL" \
         OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
         SOURCE_ARTIFACT_BLOB_DIR="$scratch/blobs" RATE_LIMIT_DISABLED=1 NEXT_TELEMETRY_DISABLED=1 \
-        LANG=en_US.UTF-8 "$python" "$@"
+        FUSION_PALETTE_PROOF_DIR="$palette" LANG=en_US.UTF-8 "$python" "$@"
 }
 git rev-parse HEAD >"$out/base.txt"
 cd backend
 run -m alembic upgrade head >"$out/migrate.log" 2>&1
 run -m pytest -q tests/test_rfq_release_pg.py tests/test_rfq_supplier_copy_pg.py tests/test_supplier_links_pg.py \
-    tests/test_rfq_packages_api.py tests/test_stored_weldment_quotes.py \
+    tests/test_rfq_packages_api.py tests/test_stored_weldment_quotes.py tests/test_weldment_bids_pg.py \
     tests/test_release_programs_pg.py tests/test_release_quality_pg.py tests/test_release_watch_pg.py \
     tests/test_queue_pg.py tests/test_usages_pg.py tests/test_usage_preview_pg.py tests/test_usage_transition_pg.py tests/test_org_gate_toctou_pg.py \
     tests/test_supplier_evidence_pg.py tests/test_buyer_comparison_pg.py tests/test_supplier_access_lifecycle_pg.py \
@@ -47,9 +49,12 @@ run -m pytest -q tests/test_rfq_release_pg.py tests/test_rfq_supplier_copy_pg.py
     tests/test_tenant_processors.py tests/test_tenant_workload_pg.py tests/test_workload_lifecycle_pg.py \
     tests/test_processor_policy_pg.py \
     tests/test_assembly_geometry.py tests/test_assembly_identity.py tests/test_assembly_analysis.py::test_as1_interference_fasteners_vs_brackets_plate \
-    tests/test_actuals_api.py tests/test_groundtruth_api.py tests/test_frontend_api_config.py \
+    tests/test_actuals_history_pg.py tests/test_actuals_legacy_import.py tests/test_commercial_lineage_pg.py tests/test_adjustment_trace.py \
+    tests/test_assembly_route_prices.py tests/test_actuals_api.py tests/test_groundtruth_api.py tests/test_frontend_api_config.py \
     tests/test_pressure_upload_pg.py tests/test_pressure_referral.py tests/test_pressure_screen.py tests/test_route_scope.py \
     tests/test_share_replace_pg.py tests/test_quote_back.py tests/test_part_context_api.py tests/test_outbound_copies_pg.py | tee "$out/api.log"
 grep -Eq '^[0-9]+ passed in' "$out/api.log"
+run ../scripts/enterprise/weldment_controls.py "$out"
 if [[ ${2:-all} == api ]]; then exit 0; fi
+test -s "$out/fusion/results.json"
 run ../scripts/enterprise/drive.py "$scratch" "$out"

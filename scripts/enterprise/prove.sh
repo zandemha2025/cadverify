@@ -12,6 +12,7 @@ if [[ ! -f "$jar" ]]; then
     curl -fsSL --retry 2 --max-time 90 https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$jar"
 fi
 echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $jar" | shasum -a 256 -c -
+model_dir=$PWD
 cp Release.tla Release.cfg release-view.mjs NamedRelease.tla NamedRelease.cfg named-view.mjs ReleaseAuthority.{tla,cfg} authority-view.mjs "$out"
 cd "$out"
 sed 's/EnforceReview = TRUE/EnforceReview = FALSE/' Release.cfg > Broken.cfg
@@ -51,4 +52,5 @@ done
 authority_tlc ReleaseAuthority.cfg > authority.log 2>&1 || { cat authority.log; exit 1; }
 grep -F 'No error has been found' authority.log
 grep 'distinct states' authority.log | tail -1
+"$model_dir/prove-fabrication.sh" "$out" "$jar"
 echo "Model evidence in $out"
