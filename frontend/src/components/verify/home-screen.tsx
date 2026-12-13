@@ -17,8 +17,7 @@
  *   - ACTIVITY              ← cost-decisions ⊕ governance events (merged, real)
  *
  * The row-shaping is pure + unit-tested in home-derive.ts; this component only
- * fetches, renders, and navigates. No scripted walkthroughs live here (design
- * rule — those are ⌘K only).
+ * fetches, renders, and navigates.
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -34,13 +33,11 @@ import { Kicker } from "./primitives";
 export function HomeScreen({
   onPickFile,
   onDropFile,
-  onSample,
   onOpenGuide,
   nav,
 }: {
   onPickFile: () => void;
   onDropFile: (file: File) => void;
-  onSample: () => void;
   onOpenGuide: () => void;
   nav: (s: string) => void;
 }) {
@@ -186,7 +183,7 @@ export function HomeScreen({
             Help me choose →
           </button>
         </div>
-        <div className="cv-verify-start-grid" style={{ marginTop: 14, display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
+        <div className="cv-verify-start-grid" style={{ marginTop: 14, display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
           <button
             type="button"
             onClick={onPickFile}
@@ -204,11 +201,6 @@ export function HomeScreen({
             <span style={{ display: "block", fontFamily: MONO, fontSize: 9.5, letterSpacing: "0.1em", color: "rgba(255,255,255,0.68)" }}>PRIMARY · DROP OR BROWSE CAD</span>
             <span style={{ display: "block", marginTop: 8, fontSize: 15, fontWeight: 650 }}>Check my part</span>
             <span style={{ display: "block", marginTop: 5, color: "rgba(255,255,255,0.72)", fontSize: 11.5, lineHeight: 1.5 }}>STEP, STL, or IGES · 3D preview · geometry and DFM checks.</span>
-          </button>
-          <button type="button" onClick={onSample} style={{ minHeight: 116, border: `1px solid ${C.hair}`, borderRadius: 14, background: C.sunken, color: C.ink, padding: "16px 17px", textAlign: "left", cursor: "pointer", fontFamily: "inherit" }}>
-            <span style={{ display: "block", fontFamily: MONO, fontSize: 9.5, letterSpacing: "0.1em", color: C.measured }}>NO FILE NEEDED · REAL ENGINE</span>
-            <span style={{ display: "block", marginTop: 8, fontSize: 15, fontWeight: 650 }}>Run a guided example</span>
-            <span style={{ display: "block", marginTop: 5, color: C.ink55, fontSize: 11.5, lineHeight: 1.5 }}>See one result in decision order, then check your own part.</span>
           </button>
           <Link href="/designs" style={{ minHeight: 116, display: "block", border: `1px solid ${C.hair}`, borderRadius: 14, background: C.sunken, color: C.ink, padding: "16px 17px", textAlign: "left", textDecoration: "none" }}>
             <span style={{ display: "block", fontFamily: MONO, fontSize: 9.5, letterSpacing: "0.1em", color: C.user }}>I NEED TO CREATE ONE</span>
@@ -243,7 +235,7 @@ export function HomeScreen({
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <Kicker>MAKE THE ESTIMATES YOURS</Kicker>
           <span style={{ fontFamily: MONO, fontSize: 10.5, color: C.ink45 }}>
-            optional after your first example
+            optional after your first check
           </span>
         </div>
         <div style={{ marginTop: 14, display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 10 }}>

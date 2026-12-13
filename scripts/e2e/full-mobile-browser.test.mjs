@@ -369,7 +369,7 @@ test("remaining public, Verify, palette, ledger, settings, batch, and reconstruc
   assert.match(sections, /assertion\("Verify section viewport captures", 24, visualSteps\.length\)/);
 
   const palette = method("runVerifyCommandPalette", "runSupportedCad");
-  ordered(palette, ["Jump to a surface", "Command palette search", 'fillPrimary(search, "triage"', "Go to Triage", "Triage at scale"]);
+  ordered(palette, ["Search every tool and saved record", "Command palette search", "Jump to a surface or action", 'fillPrimary(search, "triage"', "Go to Triage", "Triage at scale"]);
 
   const history = method("runHistory", "runNotifications");
   ordered(history, ["Recent analyses", 'getByRole("heading", { name: "History"', 'getByRole("combobox")']);

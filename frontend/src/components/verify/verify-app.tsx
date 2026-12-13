@@ -6,7 +6,7 @@
  * and tools; platform navigation, theme, search, and account controls live in the
  * common shell.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { C, MONO, SANS } from "@/lib/verify/tokens";
 import {
@@ -41,15 +41,13 @@ import { ToastProvider } from "./toast";
 import { ShortcutsOverlay } from "./shortcuts-overlay";
 import { CalibrationSwitcher } from "./calibration-switcher";
 import { WelcomeGuide, WELCOME_STORAGE_KEY } from "./welcome-guide";
-import { GuidedResultSummary } from "./guided-result-summary";
-import { sampleBracketFile } from "@/lib/verify/sample-cad";
 import { designIdFromSearch, designRevisionFromSearch, importDesignStep } from "@/lib/verify/design-import";
 import {
   workspaceScreenFromSearch,
   type WorkspaceScreen,
 } from "@/lib/verify/workspace-screen-route";
 import type { OrganizationAccess } from "@/lib/organization-access";
-import { isQuotaErrorMessage, isLifetimeQuotaErrorMessage, isPhoneVerificationMessage } from "@/lib/api-recovery";
+import { isLifetimeQuotaErrorMessage, isPhoneVerificationMessage } from "@/lib/api-recovery";
 import { useAuth } from "@/components/ui/auth-provider";
 import { UpgradeButton } from "@/components/billing/upgrade-button";
 import { browserPendingPartStore, takePendingPart } from "@/lib/pending-part";
@@ -103,10 +101,6 @@ export function VerifyApp({
   const [selectedProgram, setSelectedProgram] = useState<string | null>(null);
   const [selectedComparisonRecord, setSelectedComparisonRecord] = useState<string | null>(null);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
-  const [guidedSampleState, setGuidedSampleState] = useState<
-    "idle" | "running" | "ready" | "error"
-  >("idle");
-  const [guidedSummaryOpen, setGuidedSummaryOpen] = useState(false);
   const [materialClass, setMaterialClass] = useState("polymer");
   const [materialTouched, setMaterialTouched] = useState(false);
   const [result, setResult] = useState<VerifyResult | null>(null);
@@ -165,9 +159,6 @@ export function VerifyApp({
   // — the material-chip race where the walk still reads "Polymer" after clicking Steel.
   // Only the latest-dispatched run is allowed to write result/running state.
   const runSeq = useRef(0);
-  // The sample owns a separate UI lifecycle. Leaving it or starting personal CAD
-  // invalidates its completion callback even if the underlying request finishes.
-  const guidedRunSeq = useRef(0);
 
   const onInventoryChanged = useCallback(() => {
     inventoryDirty.current = true;
@@ -182,20 +173,11 @@ export function VerifyApp({
     if (s === "palette") return setPaletteOpen(true);
     setPaletteOpen(false);
     if (s !== "compare") setSelectedComparisonRecord(null);
-    if (s !== "verify") {
-      ++guidedRunSeq.current;
-      setGuidedSampleState("idle");
-      setGuidedSummaryOpen(false);
-    }
     if (s === "acquisition") return setScreen("acquisition");
     setScreen(s as Screen);
   }, []);
 
-  const pickFile = useCallback(() => fileRef.current?.click(), []);
   const pickOwnFile = useCallback(() => {
-    ++guidedRunSeq.current;
-    setGuidedSampleState("idle");
-    setGuidedSummaryOpen(false);
     fileRef.current?.click();
   }, []);
 
@@ -207,7 +189,7 @@ export function VerifyApp({
       failure = error instanceof Error ? error.message : "Assembly analysis could not finish.";
       return null;
     });
-    if (runSeq.current !== seq) return;
+    if (!isCurrentRun(seq, runSeq.current)) return;
     setAssemblyAnalysis(analysis);
     setAssemblyAnalysisError(failure);
     setAssemblyAnalyzing(false);
@@ -238,7 +220,7 @@ export function VerifyApp({
       const seq = ++runSeq.current;
       if (f.name.toLowerCase().endsWith(".stl")) {
         const integrityError = await clientStlIntegrityError(f);
-        if (runSeq.current !== seq) return null;
+        if (!isCurrentRun(seq, runSeq.current)) return null;
         if (integrityError) {
           latestFile.current = null;
           setFile(null); // never hand corrupt bytes to STLLoader
@@ -297,7 +279,7 @@ export function VerifyApp({
       // three truthful requests: structured model, renderable GLB, and per-part
       // analysis. Single solids and non-assembly formats continue below.
       const assemblyProbe = await probeAssembly(f);
-      if (runSeq.current !== seq) {
+      if (!isCurrentRun(seq, runSeq.current)) {
         if (assemblyProbe.kind === "assembly") assemblyProbe.render.revoke();
         return null;
       }
@@ -332,7 +314,7 @@ export function VerifyApp({
           { file: f, materialClass, declare: pendingConditions.current },
           {
             onValidation: ({ validation, validationError }) => {
-              if (runSeq.current !== seq || !validation) return;
+              if (!isCurrentRun(seq, runSeq.current) || !validation) return;
               // First useful answer: render real routing + DFM while the
               // sequential should-cost request continues in the background.
               const nextResult: VerifyResult = {
@@ -358,18 +340,15 @@ export function VerifyApp({
             },
           }
         );
-        // The part's record was resolved, so the held conditions were applied or
-        // deliberately not (its own conditions win); from here edits are saves.
-        if (r.meshHash) pendingConditions.current = null;
-        // Drop a result that a newer run has superseded — last dispatch wins, so the
-        // displayed verdict/material always matches the most recent selection.
-        if (runSeq.current === seq) {
+        // A newer upload owns both its result and its pending conditions.
+        if (isCurrentRun(seq, runSeq.current)) {
+          if (r.meshHash) pendingConditions.current = null;
           setResult(r);
           return r;
         }
         return null;
       } catch (caught) {
-        if (runSeq.current === seq) {
+        if (isCurrentRun(seq, runSeq.current)) {
           const message =
             caught instanceof Error ? caught.message : "Verification could not finish";
           // The progress callback runs asynchronously; keep its last real value
@@ -401,7 +380,7 @@ export function VerifyApp({
         return null;
       } finally {
         window.dispatchEvent(new Event("proofshape:usage-changed"));
-        if (runSeq.current === seq) setRunning(false);
+        if (isCurrentRun(seq, runSeq.current)) setRunning(false);
       }
     },
     [materialClass, runAssemblyAnalysis]
@@ -409,8 +388,8 @@ export function VerifyApp({
 
   const onReverify = useCallback(() => {
     if (file) void runVerify(file);
-    else pickFile();
-  }, [file, runVerify, pickFile]);
+    else pickOwnFile();
+  }, [file, runVerify, pickOwnFile]);
 
   const onRetryCost = useCallback(async () => {
     if (!file || !result?.validation) {
@@ -429,7 +408,7 @@ export function VerifyApp({
       // The retried cost read the conditions now on the record (a saved edit
       // included), so the result states those as the ones it applied.
       const applied = storedServiceEnvironment(previous.partContext);
-      if (runSeq.current === seq) {
+      if (isCurrentRun(seq, runSeq.current)) {
         setResult({
           ...previous,
           ...retried,
@@ -438,7 +417,7 @@ export function VerifyApp({
         });
       }
     } finally {
-      if (runSeq.current === seq) setRunning(false);
+      if (isCurrentRun(seq, runSeq.current)) setRunning(false);
     }
   }, [file, materialClass, onReverify, result]);
 
@@ -457,22 +436,6 @@ export function VerifyApp({
     return { ok: saved.ok, error: saved.error };
   }, [result]);
 
-  const runSample = useCallback(() => {
-    const guidedSeq = ++guidedRunSeq.current;
-    setScreen("verify");
-    setGuidedSampleState("running");
-    setGuidedSummaryOpen(false);
-    void runVerify(sampleBracketFile()).then((sampleResult) => {
-      if (!isCurrentRun(guidedSeq, guidedRunSeq.current)) return;
-      if (sampleResult?.validation || sampleResult?.cost || sampleResult?.costGeometryInvalid) {
-        setGuidedSampleState("ready");
-        setGuidedSummaryOpen(true);
-      } else {
-        setGuidedSampleState("error");
-      }
-    });
-  }, [runVerify]);
-
   const rememberWelcomeSeen = useCallback(() => {
     try {
       window.localStorage.setItem(WELCOME_STORAGE_KEY, "1");
@@ -485,11 +448,6 @@ export function VerifyApp({
     rememberWelcomeSeen();
     setWelcomeOpen(false);
   }, [rememberWelcomeSeen]);
-
-  const startGuidedSample = useCallback(() => {
-    closeWelcome();
-    runSample();
-  }, [closeWelcome, runSample]);
 
   const startOwnUpload = useCallback(() => {
     closeWelcome();
@@ -717,11 +675,7 @@ export function VerifyApp({
         style={{ display: "none" }}
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) {
-            setGuidedSampleState("idle");
-            setGuidedSummaryOpen(false);
-            void runVerify(f);
-          }
+          if (f) void runVerify(f);
           e.target.value = "";
         }}
       />
@@ -732,22 +686,10 @@ export function VerifyApp({
           if (open) setWelcomeOpen(true);
           else closeWelcome();
         }}
-        onSample={startGuidedSample}
         onUpload={startOwnUpload}
         onDesign={startDesign}
         onMachines={startMachines}
       />
-      <GuidedResultSummary
-        open={guidedSummaryOpen}
-        result={result}
-        onOpenChange={setGuidedSummaryOpen}
-        onUpload={pickOwnFile}
-        onBack={() => {
-          setGuidedSummaryOpen(false);
-          nav("home");
-        }}
-      />
-
       {/* Verify-local navigation. Platform navigation stays in AppShell. */}
       <nav className="cv-verify-workspace-nav" aria-label="Verify workspace sections" style={{ minHeight: 52, flexShrink: 0, borderBottom: `1px solid ${C.hair2}`, background: C.panel, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "6px 14px" }}>
         <div className="cv-verify-workspace-tabs" style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0, overflowX: "auto" }}>
@@ -909,29 +851,10 @@ export function VerifyApp({
           </div>
         )}
 
-        {guidedSampleState !== "idle" && screen === "verify" && (
-          <GuidedExampleBar
-            state={guidedSampleState}
-            error={uploadRejection?.action ?? result?.costError ?? result?.validationError ?? null}
-            onUpload={pickOwnFile}
-            onBack={() => {
-              setGuidedSummaryOpen(false);
-              nav("home");
-            }}
-            onRetry={runSample}
-          />
-        )}
-
         {screen === "home" && (
           <HomeScreen
             onPickFile={pickOwnFile}
-            onDropFile={(dropped) => {
-              ++guidedRunSeq.current;
-              setGuidedSampleState("idle");
-              setGuidedSummaryOpen(false);
-              void runVerify(dropped);
-            }}
-            onSample={startGuidedSample}
+            onDropFile={(dropped) => void runVerify(dropped)}
             onOpenGuide={() => setWelcomeOpen(true)}
             nav={nav}
           />
@@ -980,7 +903,6 @@ export function VerifyApp({
               <VerifyScreen
                 result={result}
                 running={running}
-                guided={guidedSampleState !== "idle"}
                 fileName={result?.file?.name ?? file?.name ?? null}
                 onSaveConditions={onSaveConditions}
                 onPendingConditions={(next) => {
@@ -1028,7 +950,6 @@ export function VerifyApp({
           onClose={() => setPaletteOpen(false)}
           nav={nav}
           onVerify={pickOwnFile}
-          onSample={startGuidedSample}
           onShortcuts={() => { setPaletteOpen(false); setShortcutsOpen(true); }}
         />
       )}
@@ -1036,105 +957,6 @@ export function VerifyApp({
     </div>
     </ToastProvider>
   );
-}
-
-function GuidedExampleBar({
-  state,
-  error,
-  onUpload,
-  onBack,
-  onRetry,
-}: {
-  state: "running" | "ready" | "error";
-  error: string | null;
-  onUpload: () => void;
-  onBack: () => void;
-  onRetry: () => void;
-}) {
-  const quota = isQuotaErrorMessage(error);
-  const failed = state === "error" || quota;
-  const lifetimeQuota = isLifetimeQuotaErrorMessage(error);
-  return (
-    <section
-      role={failed ? "alert" : "status"}
-      data-testid="guided-example-status"
-      className="cv-verify-guided-bar"
-      style={{
-        flexShrink: 0,
-        display: "flex",
-        alignItems: "center",
-        gap: 14,
-        flexWrap: "wrap",
-        borderBottom: `1px solid ${failed ? "rgba(150,102,20,0.36)" : "rgba(55,114,171,0.3)"}`,
-        background: failed ? "#fff8ea" : "#eef5fb",
-        padding: "11px 18px",
-        color: C.ink,
-      }}
-    >
-      <span
-        aria-hidden
-        style={{
-          width: 26,
-          height: 26,
-          flexShrink: 0,
-          display: "grid",
-          placeItems: "center",
-          borderRadius: "50%",
-          background: failed ? C.cond : C.measured,
-          color: "#fff",
-          fontFamily: MONO,
-          fontSize: 11,
-        }}
-      >
-        {state === "running" ? "1" : failed ? "!" : "✓"}
-      </span>
-      <div style={{ flex: 1, minWidth: 240 }}>
-        <p style={{ margin: 0, fontSize: 12.5, fontWeight: 650 }}>
-          {state === "running"
-            ? "Guided example: analyzing a real routing bracket"
-            : quota && state === "ready"
-              ? "Example partially complete: allowance used up"
-              : failed ? "The guided example was interrupted" : "Example complete: this is a manufacturing answer"}
-        </p>
-        <p style={{ margin: "3px 0 0", color: C.ink55, fontSize: 11.5, lineHeight: 1.5 }}>
-          {state === "running"
-            ? "ScaleCAD is measuring geometry, checking manufacturability, choosing processes, and estimating cost."
-            : quota ? error : failed
-              ? "No completed result was created. Retry the example or check one of your own CAD files."
-              : "Read geometry and DFM first; route, first issue, resource cost, and shop fit follow in decision order."}
-        </p>
-      </div>
-      {lifetimeQuota ? (
-        <UpgradeButton style={guidedBarButton(C.cond)} />
-      ) : failed ? (
-        <button type="button" onClick={onRetry} style={guidedBarButton(C.cond)}>
-          Retry example
-        </button>
-      ) : state === "ready" ? (
-        <button type="button" onClick={onUpload} style={guidedBarButton(C.measured)}>
-          Check my CAD next
-        </button>
-      ) : null}
-      <button type="button" onClick={onBack} style={guidedBarButton(C.ink55, true)}>
-        Back to start
-      </button>
-    </section>
-  );
-}
-
-function guidedBarButton(color: string, quiet = false): CSSProperties {
-  return {
-    minHeight: 36,
-    border: `1px solid ${quiet ? C.hair : color}`,
-    borderRadius: 999,
-    background: quiet ? C.panel : color,
-    color: quiet ? C.ink : "#fff",
-    padding: "7px 13px",
-    fontFamily: "inherit",
-    fontSize: 11.5,
-    fontWeight: 650,
-    cursor: "pointer",
-  };
 }
 
 function OrganizationAccessGate({
@@ -1331,13 +1153,6 @@ const KEYFRAMES = `
   }
   .cv-verify-start {
     padding: 15px 14px !important;
-  }
-  .cv-verify-guided-bar {
-    align-items: flex-start !important;
-    padding: 12px 14px !important;
-  }
-  .cv-verify-guided-bar > button {
-    flex: 1 1 140px;
   }
   .cv-verify-home button,
   .cv-verify-walk button {

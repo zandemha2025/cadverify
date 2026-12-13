@@ -910,10 +910,13 @@ class FullMobileBrowserRun {
     await this.goto("/verify", "Verify command palette");
     await this.navigateVerifySection(VERIFY_SECTIONS[0]);
     await this.clickPrimary(
-      this.page.getByRole("button", { name: /Jump to a surface, action, or sample walkthrough/i }),
+      this.page.getByRole("button", { name: /Search every tool and saved record/i }),
       "open Verify command palette",
     );
     const search = this.page.getByRole("textbox", { name: "Command palette search" });
+    invariant((await search.getAttribute("placeholder")) === "Jump to a surface or action…", "Verify command prompt is missing");
+    await this.fillPrimary(search, "sample", "check for retired commands");
+    await this.page.getByText(/^No matches/).waitFor({ state: "visible" });
     await this.fillPrimary(search, "triage", "Verify command palette search");
     await this.clickPrimary(this.page.getByRole("button", { name: /^Go to Triage/ }), "command palette Triage result");
     await this.page.getByRole("heading", { name: "Triage at scale", exact: true }).waitFor({ state: "visible" });
