@@ -574,7 +574,7 @@ export function ranOnMachines(cost: CostReport | null | undefined): boolean {
 
 export type HomeMode = "loading" | "first" | "back" | "normal";
 
-/** Home's first-run mode: before any part, the three ways; with a few parts and setup open, pick up where you left off. */
+/** Home's first-run mode: before any part, the file and Design Studio options; with a few parts and setup open, pick up where you left off. */
 export function homeMode(i: { records: number | null; parts: number | null; dismissed: boolean; maxParts?: number }): HomeMode {
   if (i.records == null) return "loading";
   if (i.records === 0) return "first";
@@ -628,7 +628,7 @@ export function firstSteps(i: FirstStepsInput): FirstStep[] {
   const steps: FirstStep[] = [];
   if (i.records == null) steps.push({ key: "check", title: "Check your first part", detail: f.records ? "Records didn’t load" : "Checking records", chip: "Unknown", tone: f.records ? "bad" : "unk" });
   else if (has) steps.push({ key: "check", title: "Check your first part", detail: i.part ? [i.part.file, i.part.material, pl(i.records, "record")].filter(Boolean).join(" · ") : pl(i.records, "record"), chip: "Done", tone: "done" });
-  else steps.push({ key: "check", title: "Check your first part", detail: "Your file, the sample or a simple part from Design Studio", chip: "To do", tone: "warn" });
+  else steps.push({ key: "check", title: "Check your first part", detail: "Upload a CAD file or make a part in Design Studio", chip: "To do", tone: "warn" });
 
   const nm = i.machines ? i.machines.reduce((n, m) => n + (m.count ?? 1), 0) : null;
   if (nm == null) steps.push({ key: "machines", title: "Add your machines", detail: f.machines ? "Machines didn’t load" : "Checking machines", chip: "Unknown", tone: f.machines ? "bad" : "unk" });

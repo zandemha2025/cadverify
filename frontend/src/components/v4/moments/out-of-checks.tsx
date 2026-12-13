@@ -216,7 +216,7 @@ export function OutOfChecks({
               </span>
             )}
             <span>1 check = one part&apos;s preview, analysis and cost. Re-running a step on the same file doesn&apos;t use another.</span>
-            <span>Without checks you can still open saved parts, run the sample, and use ScaleCAD&apos;s fixes, mesh repair, Design Studio and Fit in assembly.</span>
+            <span>Without checks you can still open saved parts and use ScaleCAD&apos;s fixes, mesh repair, Design Studio and Fit in assembly.</span>
           </div>
         ) : null}
         {!pro ? (

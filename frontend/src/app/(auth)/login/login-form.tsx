@@ -1,5 +1,6 @@
 "use client";
 
+import { setPendingFile, takePendingFile } from "@/components/v4/pending-file";
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import { AuthField, AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
@@ -8,7 +9,7 @@ import { safeLocalPath } from "@/lib/safe-return-path";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { twoStepHref } from "@/components/two-step/href";
 import { PartDrop } from "@/components/auth/part-drop";
-import { browserPendingPartStore, holdPendingPart } from "@/lib/pending-part";
+import { usePartSubmission } from "@/components/auth/use-part-submission";
 
 const POST_LOGIN_HOME = "/verify";
 
@@ -31,37 +32,39 @@ export function LoginForm({
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
-  const [loading, setLoading] = React.useState(false);
+  const submission = usePartSubmission();
   const [magicEmail, setMagicEmail] = React.useState("");
   const [magicError, setMagicError] = React.useState<string | null>(null);
-  const [magicLoading, setMagicLoading] = React.useState(false);
   const [turnstileToken, setTurnstileToken] = React.useState<string | null>(null);
   const [turnstileReset, setTurnstileReset] = React.useState(0);
   const [pendingPart, setPendingPart] = React.useState<File | null>(null);
 
-  React.useEffect(() => setHydrated(true), []);
+  React.useEffect(() => {
+    const file = takePendingFile();
+    if (file) setPendingPart(file);
+    setHydrated(true);
+  }, []);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setLoading(true);
     try {
-      const res = await fetch("/api/auth/login", {
+      const res = await submission.post("password", pendingPart, email, () => fetch("/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, password }),
-      });
+      }));
+      if (!res) return;
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(authErrorMessage(res.status, data, "Invalid email or password."));
         return;
       }
       // Two-step sign-in: the password was right; the code comes next.
-      window.location.href = data?.two_step ? twoStepHref(next) : next;
+      const landing = pendingPart ? POST_LOGIN_HOME : next;
+      window.location.href = data?.two_step ? twoStepHref(landing) : landing;
     } catch {
       setError("Could not reach the server. Please try again.");
-    } finally {
-      setLoading(false);
     }
   }
 
@@ -72,29 +75,32 @@ export function LoginForm({
       return;
     }
     setMagicError(null);
-    setMagicLoading(true);
     try {
-      // Hold the part before sending, so the link can never arrive first.
-      const held = pendingPart ? await holdPendingPart(browserPendingPartStore(), pendingPart, magicEmail) : false;
-      const res = await fetch("/api/auth/magic/start", {
+      const res = await submission.post("link", pendingPart, magicEmail, () => fetch("/api/auth/magic/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email: magicEmail, turnstileToken, ...(next !== POST_LOGIN_HOME ? { next } : {}) }),
-      });
+      }));
+      if (!res) return;
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMagicError(authErrorMessage(res.status, data, "Could not send a sign-in link."));
         setTurnstileReset((value) => value + 1);
         return;
       }
-      window.location.href = held ? "/magic/sent?part=1" : "/magic/sent";
+      window.location.href = pendingPart ? "/magic/sent?part=1" : "/magic/sent";
     } catch {
       setMagicError("Could not send a sign-in link. Please try again.");
       setTurnstileReset((value) => value + 1);
-    } finally {
-      setMagicLoading(false);
     }
   }
+
+  const picker = (
+    <div inert={submission.busy}>
+      <PartDrop file={pendingPart} onFile={async (file) => { if (await submission.reset()) setPendingPart(file); }} />
+      {submission.problem && <p role="alert" style={{ color: "#b42318" }}>{submission.problem}</p>}
+    </div>
+  );
 
   return (
     <AuthFrame
@@ -109,7 +115,7 @@ export function LoginForm({
       }
       footer={
         passwordEnabled || turnstileSiteKey ? (
-          <>New here? <AuthTextLink href={`/signup?next=${encodeURIComponent(next)}`}>Create an account</AuthTextLink></>
+          <>New here? <AuthTextLink href={`/signup?next=${encodeURIComponent(next)}`} onNavigate={() => { if (!submission.busy && pendingPart) setPendingFile(pendingPart); }}>Create an account</AuthTextLink></>
         ) : (
           <span className="st-mono" style={{ fontSize: 11, color: "#53635a" }}>
             Access is managed by your organization administrator.
@@ -134,6 +140,7 @@ export function LoginForm({
         </div>
       )}
 
+      {passwordEnabled && pendingPart && picker}
       {passwordEnabled && <form onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <AuthField
           id="email"
@@ -158,7 +165,7 @@ export function LoginForm({
           error={error}
           onChange={(e) => setPassword(e.target.value)}
         />
-        <AuthSubmit loading={loading} disabled={!hydrated}>Log in</AuthSubmit>
+        <AuthSubmit loading={submission.method === "password"} disabled={!hydrated || submission.busy}>Log in</AuthSubmit>
         <div style={{ textAlign: "center", fontSize: 13 }}>
           <AuthTextLink href="/forgot-password">Forgot your password?</AuthTextLink>
         </div>
@@ -185,14 +192,14 @@ export function LoginForm({
               onChange={(e) => setMagicEmail(e.target.value)}
               hint={freeChecks && !magicError ? `New here? A work email gets ${freeChecks.work} free checks, a personal one ${freeChecks.personal}. No credit card.` : undefined}
             />
-            <PartDrop file={pendingPart} onFile={setPendingPart} />
+            {(!passwordEnabled || !pendingPart) && picker}
             <TurnstileWidget
               siteKey={turnstileSiteKey}
               nonce={nonce}
               resetSignal={turnstileReset}
               onToken={setTurnstileToken}
             />
-            <AuthSubmit loading={magicLoading} disabled={!hydrated || !turnstileToken}>
+            <AuthSubmit loading={submission.method === "link"} disabled={!hydrated || !turnstileToken || submission.busy}>
               Email me a sign-in link
             </AuthSubmit>
           </form>

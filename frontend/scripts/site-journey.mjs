@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
+import { checkPublicPage, checkPublicNavigation, publicRoutes } from '../../scripts/e2e/public-site-journey.mjs';
 
 const base = process.env.APP_URL || 'http://localhost:3000';
 const output = (process.env.E2E_ARTIFACT_DIR || new URL('../../.gstack/qa-reports/website-redesign/', import.meta.url).pathname).replace(/\/?$/, '/');
@@ -20,6 +21,10 @@ async function visit(route) {
   else assert(route.includes('#') && new URL(page.url()).pathname === new URL(base + route).pathname, `Expected a document response or fragment navigation: ${route}`);
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.locator('h1').count(), 1, `One heading on ${route}`);
+  if (publicRoutes.includes(route)) {
+    await checkPublicPage(page, route);
+    assert.doesNotMatch(await page.locator('body').innerText(), /\b(?:pricing|developers|sample)\b|\$7,500|\$149\b/i, route + ' still sells a plan or promotes an example');
+  }
   for (const href of await page.locator('a[href^="mailto:"]').evaluateAll(links => links.map(link => link.getAttribute('href')))) {
     assert.match(href, /^mailto:[^?]+@scalecad\.ai(?:\?|$)/, `Branded contact on ${route}`);
   }
@@ -30,71 +35,89 @@ async function visit(route) {
 }
 try {
   await visit('/');
-  assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'Can you make it?');
-  await page.getByRole('navigation', { name: 'Primary', exact: true }).getByRole('link', { name: 'Pricing', exact: true }).waitFor();
+  await checkPublicNavigation(page);
+  assert.match(await page.locator('meta[property="og:title"]').getAttribute('content'), /Check your part before you make it/);
+  const preview = await context.request.get(base + '/opengraph-image');
+  assert.equal(preview.status(), 200);
+  assert.match(preview.headers()['content-type'], /image\/png/);
+  await writeFile(output + 'social.png', await preview.body());
+  const primary = page.getByRole('button', { name: 'Check my part', exact: true });
+  const verifyEntry = async (width, height) => {
+    await page.setViewportSize({width, height});
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await primary.count(), 1);
+    assert(await primary.evaluate((button) => {
+      const r = button.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight && r.height >= 44
+        && button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }), 'Unobstructed first click at ' + width);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Page fits ' + width);
+    await page.screenshot({path: output + 'entry-' + width + '.png'});
+  };
+  for (const size of [[320,568],[390,844],[768,1024],[1024,768],[1440,900]]) await verifyEntry(...size);
   await page.screenshot({ path: output + 'home-desktop.png', fullPage: true });
-  await page.screenshot({ path: output + 'hero-desktop.png' });
-  const apiRequests = [];
-  page.on('request', request => { if(request.url().includes('/api/proxy/')) apiRequests.push(request.url()); });
-  await page.getByRole('link', { name: 'View sample output', exact: true }).click();
-  await page.getByRole('button', { name: 'What’s wrong with the design?', exact: true }).click();
-  await page.getByRole('heading', { name: 'Two problems. Neither one stops a lathe.' }).waitFor();
-  await page.getByRole('button', { name: 'What will it cost?', exact: true }).click();
-  await page.getByRole('heading', { name: '$14.14 a part. Here’s where it goes.' }).waitFor();
-  await page.getByRole('button', { name: /Hourly machine rate/ }).click();
-  await page.getByText('What the example shop charges per hour for this printer. On your account, it’s your own rate.').waitFor();
-  await page.getByRole('link', { name: 'Sample part', exact: true }).click();
-  await page.waitForURL('**/sample');
-  await page.getByRole('button', { name: 'Design review', exact: true }).click();
-  // The injection-molding row names its blocking finding: "Blocked: <finding>" (a5bc6367).
-  await page.locator('.cv-evidence-rows > div', { has: page.getByText('Injection molding', { exact: true }) }).getByText('Blocked: 1 sidewall < 1.0° draft', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Resource estimate', exact: true }).click();
-  await page.getByText('$14.14', { exact: true }).waitFor();
-  assert.match(await page.locator('.cv-sample-note').innerText(), /No measured outcomes/);
-  await page.locator('.cv-source-details summary').first().click();
-  await page.getByText(/CAD volume 4.63/).waitFor();
-  const downloadEvent = page.waitForEvent('download');
-  await page.getByRole('link', { name: 'Download record' }).click();
-  const download = await downloadEvent;
-  assert.equal(download.suggestedFilename(), 'scalecad-sample.json');
-  await page.screenshot({ path: output + 'sample-desktop.png', fullPage: true });
-  assert.deepEqual(apiRequests, [], 'Public sample requires no backend');
-  await page.getByRole('link', { name: 'Continue with your own part' }).click();
-  await page.waitForURL(url => url.pathname === '/login');
-  assert.match(page.url(), /next=(%2F|\/)(analyze|verify)/);
-  await page.getByRole('link', { name: 'Create an account', exact: true }).click();
+  await page.getByText('Which file do I need?', {exact:true}).click();
+  await page.getByText(/Export one part from your design software/).waitFor();
+  const requests = [];
+  page.on('request', req => { if (req.method() === 'POST' && req.url().includes('/api/')) requests.push(new URL(req.url()).pathname); });
+  await primary.focus();
+  const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+  assert.equal(picker.isMultiple(), false);
+  await picker.setFiles({ name: 'broken.stl', mimeType: 'model/stl', buffer: Buffer.alloc(0) });
+  await page.getByRole('alert').filter({hasText:/file is empty/}).waitFor();
+  const name = 'قطعة-部品-long-name-' + 'x'.repeat(90) + '.STP';
+  await page.locator('main input[type="file"]').setInputFiles({name, mimeType:'application/octet-stream', buffer:Buffer.from('ISO-10303-21;')});
   await page.waitForURL(url => url.pathname === '/signup');
-  assert.match(page.url(), /next=(%2F|\/)(analyze|verify)/);
+  await page.getByText(name, {exact:true}).waitFor();
+  assert.equal(new URL(page.url()).search, '', 'No file data in the URL');
+  assert.deepEqual(requests, [], 'No CAD post before sign in');
+  await page.locator('main').getByRole('link', {name:'Log in', exact:true}).click();
+  await page.waitForURL(url => url.pathname === '/login');
+  await page.getByText(name, {exact:true}).waitFor();
+  await page.locator('main').getByRole('link', { name: 'Create an account', exact: true }).click();
+  await page.waitForURL(url => url.pathname === '/signup');
+  await page.getByText(name, {exact:true}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('next'), '/onboarding');
+  checks.push('File picker is visible without scrolling. The selected file survives sign-up to sign-in and back.');
   // Stub only account requests: never create users or send credentials to a live service.
   await page.route('**/api/auth/signup', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Account service is temporarily unavailable. Please try again shortly.' }) }));
   await page.getByLabel('Full name', { exact: true }).fill('ScaleCad QA User');
   await page.getByLabel('Email', { exact: true }).fill('website-check@example.test');
-  await page.getByLabel('Password', { exact: true }).fill('sample-test-123');
+  await page.getByLabel('Password', { exact: true }).fill('SiteTestPassword123');
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await page.getByText('Account service is temporarily unavailable. Please try again shortly.', { exact: true }).waitFor();
   assert(await page.getByRole('button', { name: 'Create account', exact: true }).isEnabled());
+  await page.getByLabel('Password', {exact:true}).fill('');
   await page.screenshot({ path: output + 'signup-desktop.png', fullPage: true });
-  checks.push('Homepage → sample → all evidence views → source disclosure → download → login → signup; destination retained; retryable outage state');
-  const routes = ['/method','/platform','/teams','/teams/in-house-manufacturing','/teams/design-engineering','/teams/cost-engineering','/teams/sourcing','/teams/shop-owners','/security','/developers','/api-reference','/company','/pilot-report','/status','/privacy','/terms','/dpa','/pricing','/about','/contact','/pilot'];
+  checks.push('Sign-up preserves the file and offers a retry if the service is unavailable');
+  await page.getByText(name, {exact:true}).waitFor();
+  const routes = publicRoutes.filter(route => route !== '/');
   for(const route of routes) await visit(route);
   checks.push(`${routes.length} supporting routes: HTTP 200, one h1, valid anchors, no horizontal overflow`);
   await visit('/about');
   assert.equal(new URL(page.url()).pathname, '/company', 'About resolves to the canonical company page');
   await page.getByRole('heading', { name: 'Nazeem Ahmed · Founder' }).waitFor();
-  await visit('/pricing');
-  await page.getByRole('heading', { name: 'Free to start.' }).waitFor();
-  assert((await page.locator('h1').boundingBox()).y < 500, 'Pricing headline stays above the fold');
-  await page.getByText('One factory, up to 500 parts, 4–6 weeks. Counts toward your first year.').waitFor();
-  await page.getByText('Send us 25 typical parts and we’ll tell you, free.').waitFor();
-  assert.match(await page.locator('main').innerText(), /Use ScaleCAD/);
-  assert.doesNotMatch(await page.locator('main').innerText(), /Contact us/);
-  assert.doesNotMatch(await page.locator('main').innerText(), /\[149\]|\[50\]/);
-  await page.screenshot({ path: output + 'pricing-desktop.png', fullPage: true });
+  await visit('/pilot');
+  assert.match(await page.locator('main').innerText(), /25 .{0,25}parts/i);
+  assert.match(await page.locator('main').innerText(), /500 supported part numbers/);
+  for (const path of ['/pricing', '/plans', '/developers', '/sample?view=design']) {
+    const retired = await context.request.get(base + path, {maxRedirects:0});
+    assert.equal(retired.status(), 308, path);
+    assert.equal(new URL(retired.headers().location, base).pathname, '/');
+  }
+  const cancelled = await context.request.get(base + '/pricing?checkout=cancelled', {maxRedirects:0});
+  assert.equal(cancelled.status(), 307);
+  assert.equal(new URL(cancelled.headers().location, base).pathname, '/history');
+  for (const path of ['/robots.txt', '/sitemap.xml']) {
+    const file = await context.request.get(base + path);
+    assert.equal(file.status(), 200);
+    assert.doesNotMatch(await file.text(), /\/(pricing|developers|sample)\b/);
+  }
   await visit('/contact');
   assert.equal(await page.locator('main a[href="mailto:nazeem@scalecad.ai"]').count(), 2);
   await visit('/security');
   await page.getByRole('link', { name: 'Email the security contact', exact: true }).waitFor();
-  checks.push('Audit regressions: pricing and qualification scope, about redirect, founder attribution, branded contacts');
+  checks.push('Retired public pages and search listings, pilot scope, company redirect, founder and branded contacts');
   // UI fixtures never contact Turnstile or send real reset emails.
   await visit('/login');
   await page.getByRole('link', { name: 'Forgot your password?', exact: true }).click();
@@ -191,20 +214,17 @@ try {
   await page.screenshot({ path: output + 'hero-mobile.png' });
   await page.getByRole('button', { name: 'Open navigation' }).click();
   assert.equal(await page.getByRole('button', { name: 'Close navigation' }).getAttribute('aria-expanded'), 'true');
-  await page.getByRole('navigation', { name: 'Primary', exact: true }).getByRole('link', { name: 'Developers', exact: true }).click();
-  await page.waitForURL('**/developers');
-  await visit('/sample?view=resources');
-  await page.getByText('$14.14', { exact: true }).waitFor();
-  await page.screenshot({ path: output + 'sample-mobile.png', fullPage: true });
-  for(const route of routes) await visit(route);
-  await visit('/pricing');
-  await page.screenshot({ path: output + 'pricing-mobile.png', fullPage: true });
+  const nav = await checkPublicNavigation(page);
+  await nav.getByRole('link', {name: 'Platform', exact: true}).click();
+  await page.waitForURL('**/platform');
+  await page.getByRole('button', { name: 'Open navigation' }).waitFor();
+  for (const route of routes) await visit(route);
   await visit('/pilot');
   await page.screenshot({ path: output + 'pilot-mobile.png', fullPage: true });
   await visit('/company');
   await page.screenshot({ path: output + 'company-mobile.png', fullPage: true });
   await page.setViewportSize({ width: 320, height: 740 });
-  await visit('/'); await visit('/sample');
+  await visit('/');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await visit('/');
   assert.equal(await page.locator('canvas').count(), 0, 'Marketing renders without WebGL');

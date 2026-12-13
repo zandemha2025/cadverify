@@ -17,9 +17,7 @@ test("downstream work proceeds only after routing and DFM returns", () => {
   );
 });
 
-// Regression: QA ISSUE-004 — a slow guided sample cannot reopen itself after the
-// user has gone back or started a newer own-CAD run.
-test("only the latest guided run owns its completion", () => {
+test("only the latest CAD check can publish its result", () => {
   assert.equal(isCurrentRun(4, 4), true);
   assert.equal(isCurrentRun(4, 5), false);
 });

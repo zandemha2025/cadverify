@@ -7,9 +7,9 @@ import Link from "next/link";
 export function SignupDataNote() {
   return (
     <>
-      Creating an account accepts the <Link href="/terms">Terms</Link>. Your name, email and phone go to ScaleCAD’s customer
-      list (Notion) for support and follow-up, whatever your privacy choices. <Link href="/privacy#collect">Privacy</Link> lists
-      every service that gets data.
+      By creating an account you agree to the <Link href="/terms">Terms</Link>. ScaleCAD stores your name, email and any
+      phone number you provide in Notion for support and follow-up, regardless of your analytics choices.{" "}
+      <Link href="/privacy#collect">See how we use your data</Link>.
     </>
   );
 }

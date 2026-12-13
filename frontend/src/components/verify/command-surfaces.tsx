@@ -37,13 +37,11 @@ export function CommandPalette({
   onClose,
   nav,
   onVerify,
-  onSample,
   onShortcuts,
 }: {
   onClose: () => void;
   nav: (s: string) => void;
   onVerify?: () => void;
-  onSample?: () => void;
   onShortcuts?: () => void;
 }) {
   const [q, setQ] = useState("");
@@ -59,7 +57,6 @@ export function CommandPalette({
     const list: PaletteCmd[] = [
       { id: "design-studio", label: "Open Design Studio", hint: "create revisioned CAD", terms: "design create cad plate bracket enclosure scratch scalecad", run: () => { window.location.assign("/designs"); } },
       { id: "verify-part", label: "Verify a part", hint: "open STL, STEP or IGES", terms: "verify part upload drop stl step stp iges igs file measure cost", run: () => { onVerify?.(); onClose(); } },
-      { id: "run-sample-bracket", label: "Run sample · routing bracket", hint: "real engine output", terms: "run play use case real fixture sample bracket walkthrough", run: () => { onClose(); onSample?.(); } },
       { id: "guide-day-zero", label: "Guide · organization setup", hint: "open Day Zero checklist", terms: "guide play use case first run org day zero setup", run: () => { nav("home"); toast("Day Zero guide opened — each step reflects your organization’s real state."); } },
       { id: "home", label: "Go to Home", keys: "H", terms: "home desk start", run: go("home") },
       { id: "verify", label: "Go to Verify", keys: "V", terms: "verify verdict result", run: go("verify") },
@@ -81,7 +78,7 @@ export function CommandPalette({
       list.push({ id: "shortcuts", label: "Keyboard shortcuts", keys: "?", terms: "shortcuts keys help hotkeys", run: () => { onClose(); onShortcuts(); } });
     }
     return list;
-  }, [nav, onClose, onVerify, onSample, onShortcuts, toast]);
+  }, [nav, onClose, onVerify, onShortcuts, toast]);
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -182,7 +179,7 @@ export function CommandPalette({
         </div>
         <div style={{ borderTop: `1px solid ${C.hair}`, padding: "9px 16px", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <CommandPill label="JUMP · ACTION · GUIDE" />
-          <span style={{ fontFamily: MONO, fontSize: 10, color: C.ink45 }}>the sample computes real engine output; guides open real org state</span>
+          <span style={{ fontFamily: MONO, fontSize: 10, color: C.ink45 }}>↑ ↓ to move · Enter to open · Esc to close</span>
         </div>
       </DialogContent>
     </Dialog>

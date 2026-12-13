@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Boxes, ScanLine, Upload, Wrench } from "lucide-react";
+import { ArrowRight, Boxes, Upload, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   Dialog,
@@ -15,14 +15,12 @@ export const WELCOME_STORAGE_KEY = "proofshape_welcome_v2";
 export function WelcomeGuide({
   open,
   onOpenChange,
-  onSample,
   onUpload,
   onDesign,
   onMachines,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSample: () => void;
   onUpload: () => void;
   onDesign: () => void;
   onMachines: () => void;
@@ -81,7 +79,7 @@ export function WelcomeGuide({
 
           <button
             type="button"
-            data-testid="welcome-guided-example"
+            data-testid="welcome-check-file"
             onClick={onUpload}
             style={{
               width: "100%",
@@ -145,52 +143,17 @@ export function WelcomeGuide({
 
           <div className="grid gap-3 sm:grid-cols-2" style={{ marginTop: 12 }}>
             <Choice
-              icon={<ScanLine size={18} />}
-              title="Show me a real example"
-              body="No file needed. Run a sample through the same real engine and see how to read the answer."
-              onClick={onSample}
-            />
-            <Choice
               icon={<Boxes size={18} />}
               title="Create a simple part"
               body="Build a plate, bracket, or enclosure, then verify the generated STEP."
               onClick={onDesign}
             />
-          </div>
-
-          <div
-            style={{
-              marginTop: 18,
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-              flexWrap: "wrap",
-              borderTop: `1px solid ${C.hair2}`,
-              paddingTop: 18,
-            }}
-          >
-            <Wrench aria-hidden size={17} color={C.shop} />
-            <p style={{ margin: 0, flex: 1, minWidth: 220, color: C.ink55, fontSize: 12.5, lineHeight: 1.55 }}>
-              Want estimates based on your own factory? Add machines and hourly rates
-              after you see the first result.
-            </p>
-            <button
-              type="button"
+            <Choice
+              icon={<Wrench size={18} />}
+              title="Set up my shop"
+              body="Add your machines and hourly rates to see estimates for your shop."
               onClick={onMachines}
-              style={{
-                border: `1px solid ${C.hair}`,
-                borderRadius: 999,
-                background: C.panel,
-                color: C.ink,
-                padding: "8px 13px",
-                fontFamily: "inherit",
-                fontSize: 11.5,
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              Set up my shop
-            </button>
+            />
           </div>
         </div>
       </DialogContent>

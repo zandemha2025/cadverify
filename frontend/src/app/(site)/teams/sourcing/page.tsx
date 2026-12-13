@@ -1,31 +1,42 @@
 import type { Metadata } from "next";
 import { DocumentPage } from "@/components/site/document-page";
 
-export const metadata: Metadata = {"title": "Sourcing — ScaleCAD", "description": "Understand what drives the resource estimate so you can have a specific conversation about process, capacity and the assumptions behind a supplier’s price.", "alternates": {"canonical": "/teams/sourcing"}};
+const intro = "Compare the supplier’s quote with your estimate and see which differences in materials, quantities or setup are worth asking about.";
+
+export const metadata: Metadata = {
+  title: "Sourcing — ScaleCAD",
+  description: intro,
+  alternates: { canonical: "/teams/sourcing" },
+};
 
 export default function Page() {
-  return <DocumentPage label="Sourcing" title="Ask a better question about the quote." intro="Understand what drives the resource estimate so you can have a specific conversation about process, capacity and the assumptions behind a supplier’s price." sections={[
-  {
-    "id": "drivers",
-    "title": "Start with the driver that needs explaining.",
-    "body": "Review material, machine time, labor and setup separately. Use the source record to frame your supplier questions.",
-    "href": "/sample?view=resources",
-    "link": "Inspect a cost breakdown"
-  },
-  {
-    "id": "comparison",
-    "title": "Keep the comparison honest.",
-    "body": "Compare the same part, quantity, process and declared context. A cost model is not a supplier offer and does not include every commercial term."
-  },
-  {
-    "id": "handoff",
-    "title": "Share the evidence behind the decision.",
-    "body": "Bring engineering and manufacturing into the review with the same record, including open design findings and missing information."
-  },
-  {
-    "id": "qualification",
-    "title": "Keep supplier qualification in your workflow.",
-    "body": "Commercial negotiation, quality approval, delivery commitments and supplier qualification remain with your team."
-  }
-]} />;
+  return (
+    <DocumentPage
+      label="Sourcing"
+      title="Ask a better question about the quote."
+      intro={intro}
+      sections={[
+        {
+          id: "drivers",
+          title: "Ask what the quote includes.",
+          body: "Check material, machine time, labor and setup separately. If setup stands out, ask how many parts share that cost.",
+        },
+        {
+          id: "comparison",
+          title: "Compare the same order.",
+          body: "Match the part revision, quantity, material and manufacturing process. Ask whether the supplier included inspection, finishing and delivery.",
+        },
+        {
+          id: "handoff",
+          title: "Share the open questions.",
+          body: "Give engineering and manufacturing the same part record. Flag unresolved design issues and any assumptions that the supplier still needs to confirm.",
+        },
+        {
+          id: "qualification",
+          title: "Confirm the supplier’s offer.",
+          body: "A cost estimate can guide the discussion. Your team still qualifies the supplier, agrees on terms and confirms quality and delivery requirements.",
+        },
+      ]}
+    />
+  );
 }

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { publicRoutes } from "./public-site-journey.mjs";
 import {
   captureBuildIdentity,
   validateBuildIdentities,
@@ -41,28 +42,6 @@ const reportSpecs = {
     file: `assembly-visual-fidelity-${runId}.json`,
   },
 };
-
-const publicRoutes = [
-  "/",
-  "/platform",
-  "/developers",
-  "/api-reference",
-  "/docs",
-  "/teams",
-  "/teams/cost-engineering",
-  "/teams/design-engineering",
-  "/teams/sourcing",
-  "/teams/in-house-manufacturing",
-  "/teams/shop-owners",
-  "/method",
-  "/security",
-  "/status",
-  "/company",
-  "/pilot-report",
-  "/privacy",
-  "/terms",
-  "/dpa",
-];
 
 const verifyRailSurfaces = [
   "Home",
@@ -291,9 +270,9 @@ export const requirements = [
     "responsive.public-home-mobile",
     "human",
     "mobile public home loads without non-final copy",
-    "Mobile public evaluator",
+    "Signed-in mobile engineer",
     "Responsive web",
-    "Load the public home surface at mobile width."
+    "Use Open ScaleCAD on the mobile homepage to return to the workspace."
   ),
   req(
     "responsive.verify-mobile-auth",

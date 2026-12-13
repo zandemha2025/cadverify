@@ -13,31 +13,29 @@ const geistSans = localFont({ src: "./fonts/geist.ttf", variable: "--font-geist-
 const geistMono = localFont({ src: "./fonts/geistmono.ttf", variable: "--font-geist-mono", weight: "100 900", display: "swap" });
 const archivo = localFont({ src: "./fonts/archivo.ttf", variable: "--font-archivo", weight: "100 900", display: "swap" });
 
+const title = "ScaleCAD — Check your part before you make it";
+const description = "Upload a 3D model to spot design problems, compare manufacturing methods and see what each might cost.";
+
 export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.NEXT_PUBLIC_SITE_URL || "https://scalecad.ai"
   ),
-  title: "ScaleCAD — Can you make it?",
-  description:
-    "Check manufacturing options, review design findings, and trace the resources behind your next decision. Explore a recorded sample without an account.",
-  alternates: { canonical: "/" },
+  title,
+  description,
   icons: {
     icon: "/icon.svg",
   },
   openGraph: {
-    title: "ScaleCAD — Can you make it?",
-    description:
-      "Makeability verification for real manufacturing decisions.",
-    url: "/",
+    title,
+    description,
     siteName: "ScaleCAD",
     images: [{ url: "/opengraph-image", width: 1200, height: 630 }],
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "ScaleCAD — Can you make it?",
-    description:
-      "Makeability verification for real manufacturing decisions.",
+    title,
+    description,
     images: ["/opengraph-image"],
   },
 };

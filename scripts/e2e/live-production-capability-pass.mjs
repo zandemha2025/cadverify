@@ -284,10 +284,13 @@ async function main() {
   page.on("response", r => { if (r.status() >= 400) badResponses.push({ status: r.status(), url: r.url().slice(0, 160) }); });
 
   /* ── Phase 0: public site ─────────────────────────────────── */
-  await check("pub-home", "marketing home loads clean (headline, whitespace-normalized)", async () => {
+  await check("pub-home", "homepage offers a CAD check", async () => {
     const resp = await page.goto(BASE, { waitUntil: "load" });
     if (!resp.ok()) throw new Error(`home HTTP ${resp.status()}`);
-    await page.waitForFunction(() => /can\s+you\s+make\s+it/i.test((document.body.innerText || "").replace(/\s+/g, " ")), null, { timeout: 30_000 });
+    await page.getByRole("heading", { level: 1, name: "Check your part before you make it.", exact: true })
+      .waitFor({ state: "visible", timeout: 30_000 });
+    await page.getByRole("main").getByRole("button", { name: "Check my part", exact: true }).first()
+      .waitFor({ state: "visible", timeout: 30_000 });
   }, { timeoutMs: 60_000 });
   await check("pub-login-page", "login page renders form", async () => {
     await page.goto(`${BASE}/login`, { waitUntil: "load" });

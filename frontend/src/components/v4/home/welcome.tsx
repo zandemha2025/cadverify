@@ -3,8 +3,7 @@
 /**
  * Get started (board X9): the overlay on Home, opened by `?welcome=1`, by
  * "Start here", and once for a new organization. Options: check a CAD file,
- * run the sample (it runs the real engine and never uses a check: the server
- * knows its exact bytes), make a simple part, set up your shop.
+ * make a simple part, set up your shop.
  */
 import * as React from "react";
 import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
@@ -111,7 +110,7 @@ function CloseX({ onClose, label = "Close" }: { onClose: () => void; label?: str
   );
 }
 
-export function GetStarted({ onClose, onSample }: { onClose: () => void; onSample: () => void }) {
+export function GetStarted({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const { usage } = useShell();
   return (
@@ -154,33 +153,19 @@ export function GetStarted({ onClose, onSample }: { onClose: () => void; onSampl
           </span>
           <span aria-hidden="true">→</span>
         </label>
-        <div className="h-two">
-          <button className="h-opt" type="button" onClick={onSample}>
-            <span className="h-ico">
-              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <path d="M3 13.5 10 17l7-3.5M3 9.5 10 13l7-3.5L10 6 3 9.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-              </svg>
-            </span>
-            <span>
-              <b>Run the sample</b>
-              <small>A 50 × 40 × 6 mm bracket · no check used</small>
-            </span>
-            <span aria-hidden="true">→</span>
-          </button>
-          <Link className="h-opt" href={R.studio} onClick={rememberWelcomeSeen}>
-            <span className="h-ico">
-              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <rect x="3.5" y="3.5" width="13" height="13" rx="2.5" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M7 10h6M10 7v6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </span>
-            <span>
-              <b>Make a simple part</b>
-              <small>Plate, bracket or enclosure · exports STEP</small>
-            </span>
-            <span aria-hidden="true">→</span>
-          </Link>
-        </div>
+        <Link className="h-opt" href={R.studio} onClick={rememberWelcomeSeen}>
+          <span className="h-ico">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <rect x="3.5" y="3.5" width="13" height="13" rx="2.5" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M7 10h6M10 7v6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </span>
+          <span>
+            <b>Make a simple part</b>
+            <small>Plate, bracket or enclosure · exports STEP</small>
+          </span>
+          <span aria-hidden="true">→</span>
+        </Link>
       </div>
       <FileTrustLine style={{ margin: "0 24px 12px", maxWidth: "none", textAlign: "left" }} />
       <div className="h-dfoot">
@@ -201,7 +186,6 @@ export function GetStarted({ onClose, onSample }: { onClose: () => void; onSampl
  * hasn't seen it (Home passes true for a new organization).
  */
 export function useGetStarted(autoOpen: boolean) {
-  const router = useRouter();
   const [open, setOpen] = React.useState<"closed" | "welcome">("closed");
 
   // `?welcome=1` stays in the address while the guide is open (a reload keeps it
@@ -232,14 +216,7 @@ export function useGetStarted(autoOpen: boolean) {
     setOpen("closed");
   }, []);
 
-  /** Run the sample on the check page. It never uses a check, so it runs with none left. */
-  const runSample = React.useCallback(() => {
-    rememberWelcomeSeen();
-    setOpen("closed");
-    router.push(`${R.check}?sample=1`);
-  }, [router]);
+  const overlay = open === "welcome" ? <GetStarted onClose={close} /> : null;
 
-  const overlay = open === "welcome" ? <GetStarted onClose={close} onSample={runSample} /> : null;
-
-  return { overlay, openGuide: () => setOpen("welcome"), runSample, isOpen: open !== "closed" };
+  return { overlay, openGuide: () => setOpen("welcome"), isOpen: open !== "closed" };
 }

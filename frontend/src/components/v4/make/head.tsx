@@ -130,7 +130,7 @@ export function PilotPlanCard({ includes, note = "Pro adds checks only. Pilot to
         <Link className="btn ink" href="/pilot#pilot">
           Request access
         </Link>
-        <Link className="btn" href="/pricing">
+        <Link className="btn" href="/pilot">
           Plan pilot
         </Link>
       </div>

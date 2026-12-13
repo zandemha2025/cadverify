@@ -136,7 +136,7 @@ export function HomeScreen() {
   const retrying = [...failed].some((s) => pending.has(s));
 
   if (first.mode === "first" || first.mode === "back")
-    return <FirstHome mode={first.mode} input={input} failed={failed} pending={pending} retry={retry} openGuide={guide.openGuide} runSample={guide.runSample} overlay={guide.overlay} onDismiss={first.dismiss} />;
+    return <FirstHome mode={first.mode} input={input} failed={failed} pending={pending} retry={retry} openGuide={guide.openGuide} overlay={guide.overlay} onDismiss={first.dismiss} />;
 
   return (
     <Frame label="Home">
@@ -168,12 +168,6 @@ export function HomeScreen() {
           <div className="h-start">
             <DropZone />
             <div className="h-alt">
-              <button type="button" onClick={guide.runSample}>
-                <span>
-                  Run an example<small>Sample bracket, real engine · no check used</small>
-                </span>
-                <i aria-hidden="true">→</i>
-              </button>
               <Link href={R.studio}>
                 <span>
                   Make a simple part<small>Plate, bracket or enclosure</small>

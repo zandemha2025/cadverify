@@ -234,6 +234,7 @@ test("day-zero setup follows achievable dependencies and labels enrichment optio
 
   assert.deepEqual(steps.map((step) => step.key), ["verify", "machines", "program", "truth"]);
   assert.equal(steps[0].state, "needed");
+  assert.equal(steps[0].meta, "upload STEP, STL, or IGES");
   assert.equal(steps[1].state, "needed");
   assert.equal(steps[2].state, "locked");
   assert.match(steps[2].meta, /after your first verified part/i);

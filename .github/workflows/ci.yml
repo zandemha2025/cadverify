@@ -324,7 +324,15 @@ jobs:
         run: npm run build
 
   browser-e2e:
-    name: Browser E2E (human + enterprise)
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Browser E2E (human + enterprise)
+            mode: legacy
+          - label: Website to first part (v4)
+            mode: conversion
     # The browser suite also restores PostgreSQL 16 dumps.
     runs-on: ubuntu-24.04
     # This job builds and migrates its own app. Run it independently for earlier
@@ -353,6 +361,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      NEXT_PUBLIC_UI_V4: ${{ matrix.mode == 'conversion' && '1' || '0' }}
       DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
       REDIS_URL: redis://localhost:6379
       RATE_LIMIT_DISABLED: "1"
@@ -427,6 +436,7 @@ jobs:
         run: npm ci --prefix frontend
 
       - name: Verify supplier release, scenario logic and browser consent
+        if: matrix.mode == 'legacy'
         run: |
           set -euo pipefail
           scripts/enterprise/prove.sh
@@ -451,16 +461,20 @@ jobs:
             fi
             if ! kill -0 "$(cat e2e-app.pid)" 2>/dev/null; then
               echo "Local app exited before becoming ready."
-              tail -300 e2e-app.log || true
+              grep -E '^\[local\] (start|waiting|migrat|init)' e2e-app.log | tail -20 || true
               exit 1
             fi
             sleep 2
           done
           echo "Timed out waiting for local app."
-          tail -300 e2e-app.log || true
           exit 1
 
+      - name: Verify homepage, account and two private part results
+        if: matrix.mode == 'conversion'
+        run: node frontend/scripts/site-conversion.mjs
+
       - name: Run human and enterprise browser journeys
+        if: matrix.mode == 'legacy'
         env:
           E2E_FAIL_ON_UNAVAILABLE: "1"
         run: npm run test:e2e:full --prefix frontend
@@ -469,13 +483,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: browser-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          name: browser-e2e-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
           path: |
             .gstack/qa-reports/*.json
             .gstack/qa-reports/*.md
             .gstack/qa-reports/screenshots/**
             .gstack/qa-reports/website-redesign/**
-            e2e-app.log
           if-no-files-found: warn
           include-hidden-files: true
 

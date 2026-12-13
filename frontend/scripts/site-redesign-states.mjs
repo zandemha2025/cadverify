@@ -89,24 +89,30 @@ try {
   // connection open (Turnstile), so networkidle can never settle and times out
   // intermittently in CI. The actions below auto-wait for their own elements.
   await page.goto(base, {waitUntil:'load'});
-  await page.locator('.cv-upload-choice input').setInputFiles({name:'part.txt',mimeType:'text/plain',buffer:Buffer.from('invalid')});
-  await page.getByRole('alert').filter({hasText:'STEP, STL and IGES'}).waitFor();
-  await page.locator('.cv-upload-choice input').setInputFiles({name:'part.step',mimeType:'application/octet-stream',buffer:Buffer.from('ISO-10303-21;')});
-  await page.getByRole('heading',{name:'Your part is ready.'}).waitFor();
+  await page.locator('main input[type="file"]').setInputFiles({name:'part.txt',mimeType:'text/plain',buffer:Buffer.from('invalid')});
+  await page.getByRole('alert').filter({hasText:'STEP, STL or IGES'}).waitFor();
+  await page.locator('main input[type="file"]').setInputFiles({name:'part.step',mimeType:'application/octet-stream',buffer:Buffer.from('ISO-10303-21;')});
+  await page.getByText('part.step',{exact:true}).waitFor();
   const fileForm = page.locator('.cv-upload-signup');
   await fileForm.getByRole('textbox', {name:'Work email',exact:true}).fill('engineer@factory.example');
   await fileForm.getByRole('button', {name:'Try ScaleCAD free',exact:true}).click();
   await fileForm.getByRole('heading', {name:'Check your inbox.',exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('scalecad-pending-part',1);r.onsuccess=()=>{const db=r.result;const q=db.transaction('parts').objectStore('parts').get('pending');q.onsuccess=()=>{resolve({name:q.result.name,email:q.result.email});db.close();};q.onerror=reject;};r.onerror=reject;})), {name:'part.step',email:'engineer@factory.example'});
   await page.getByRole('button',{name:'Use a different file'}).click();
-  await page.getByRole('heading',{name:'Your part is ready.'}).waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'Check my part',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>new Promise((resolve,reject)=>{
+    const r=indexedDB.open('scalecad-pending-part',1);
+    r.onsuccess=()=>{const db=r.result;const q=db.transaction('parts').objectStore('parts').get('pending');
+      q.onsuccess=()=>{resolve(q.result===undefined);db.close();};q.onerror=reject;};r.onerror=reject;
+  })),true, 'Removing a held file clears its account binding');
+  await page.getByText('part.step',{exact:true}).waitFor({state:'hidden'});
   // With scripts disabled, the first response must already contain the signed-in navigation.
   const signed=await browser.newContext({ignoreHTTPSErrors:true,javaScriptEnabled:false,viewport:{width:1440,height:1000}});
   await signed.addCookies([{name:'dash_session',value:'site-test',url:base}]);
   const authed=await signed.newPage();
   await authed.goto(base);
   await authed.getByText('12 of 15 checks left',{exact:true}).waitFor();
-  assert.equal(await authed.getByRole('link',{name:/Try ScaleCAD free/}).count(),0);
+  assert.equal(await authed.getByRole('link',{name:/Get started|Sign in/}).count(),0);
   assert(await authed.getByRole('link',{name:/Open ScaleCAD/}).count()>0);
   await authed.setViewportSize({width:320,height:740});
   assert(await authed.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1), 'Signed-in header fits 320px');

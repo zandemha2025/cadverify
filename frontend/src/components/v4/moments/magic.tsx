@@ -29,7 +29,6 @@ export function V4MagicVerify() {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [bad, setBad] = React.useState<string | null>(null);
-  const [held, setHeld] = React.useState<{ name: string; email: string } | null>(null);
 
   React.useEffect(() => {
     const fragmentParams = new URLSearchParams(window.location.hash.slice(1));
@@ -44,11 +43,6 @@ export function V4MagicVerify() {
     // Strict Mode may replay this effect after the URL has already been scrubbed.
     setToken((captured) => captured ?? candidate);
     setReady(true);
-    let live = true;
-    void peekPendingPart(browserPendingPartStore()).then((p) => live && setHeld(p));
-    return () => {
-      live = false;
-    };
   }, []);
 
   async function exchange(e: React.FormEvent) {
@@ -114,14 +108,6 @@ export function V4MagicVerify() {
       busy={busy || !ready}
       links={<Link href="/login">Request a new link</Link>}
     >
-      {held ? (
-        <div className="form">
-          <span className="held">
-            <i aria-hidden="true" />
-            {held.name} checks after you continue
-          </span>
-        </div>
-      ) : null}
       <form onSubmit={exchange}>
         <div className="acts">
           <button className="btn ink" type="submit" disabled={!ready || !token || busy} aria-busy={busy}>

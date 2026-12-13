@@ -28,7 +28,8 @@
 .ob .mo-x1 .sent{display:flex;flex-direction:column;gap:12px;padding:6px 22px 18px}
 .ob .mo-x1 .mail{width:52px;height:52px;border-radius:16px;background:#fff;border:1px solid rgba(20,24,31,.1);display:grid;place-items:center;box-shadow:0 6px 18px rgba(20,24,31,.06)}
 .ob .mo-x1 .err,.ob .mo-x2 .err{margin:0;color:var(--bad);font-size:13px}
-.ob .mo-x1 .heldrow,.ob .mo-x12 .heldrow{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;font-size:13px;color:var(--ink2)}
+.ob .mo-x1 .heldrow,.ob .mo-x12 .heldrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 2px 4px 12px;font-size:14px;line-height:1.4;border-radius:12px;background:var(--ground);color:var(--ink2)}
+.ob .mo-x1 .heldrow .btn,.ob .mo-x12 .heldrow .btn{min-height:44px;flex-shrink:0}
 .ob .mo-x1 .heldrow > span,.ob .mo-x12 .heldrow > span{min-width:0;overflow-wrap:anywhere}
 .ob .mo-x1 .heldrow b,.ob .mo-x12 .heldrow b{font-weight:600;color:var(--ink)}
 .ob .mo-x1 .links{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 14px;font-size:13px}

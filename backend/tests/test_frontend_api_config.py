@@ -304,30 +304,19 @@ def test_frontend_uses_nonce_csp_for_sensitive_pages():
 
 
 def test_public_docs_use_live_urls_and_route_shims_exist():
-    # /docs is now a compatibility redirect to /developers (the current
-    # API quickstart). The live-URL contract moved with it — assert the redirect
-    # shim on /docs and the live/absent URLs on its target, /developers.
     docs = read("frontend/src/app/docs/page.tsx")
-    developers = read("frontend/src/app/(site)/developers/page.tsx")
+    reference = read("frontend/src/app/(site)/api-reference/page.tsx")
     scalar_route = read("frontend/src/app/scalar/route.ts")
 
-    assert 'redirect("/developers")' in docs
+    assert 'redirect("/api-reference")' in docs
+    assert "publicApiOrigin()" in reference
+    assert "POST /api/v1/validate" in reference
+    for hardcoded in ("cadvrfy-api.fly.dev", "https://api.cadverify.com", "localhost"):
+        assert hardcoded not in reference
+    for retired in ("pricing", "developers", "sample"):
+        assert not (ROOT / f"frontend/src/app/(site)/{retired}/page.tsx").exists()
+        assert f'"/{retired}"' not in read("frontend/src/app/sitemap.ts")
 
-    assert "backendOrigin()" in developers
-    assert "{apiOrigin}/api/v1/validate" in developers
-    assert "cadvrfy-api.fly.dev" not in developers
-    # The repo URL policy: no hardcoded repo links EXCEPT the Fusion add-in's
-    # release download (deliberate: the add-in's direct-distribution channel
-    # IS the repository's releases page; every other use of the repo URL stays
-    # forbidden).
-    import re as _re
-
-    _repo_uses = _re.findall(r"https://github\.com/zandemha2025/cadverify[^\s\"']*",
-                             developers)
-    assert all(u.startswith("https://github.com/zandemha2025/cadverify/releases")
-               for u in _repo_uses), _repo_uses
-    assert "https://api.cadverify.com" not in developers
-    assert "https://github.com/cadverify/cadverify" not in developers
     # /scalar sends people to the API's own interactive docs at the deployment's
     # public API address, only when the API says it serves them (off by default
     # in a release); otherwise to the in-app API reference, never a dead link.

@@ -1,3 +1,4 @@
+import { FUSION_ADDIN_URL } from "@/lib/fusion-addin";
 import Link from "next/link";
 import { BookOpen, KeyRound, TerminalSquare } from "lucide-react";
 import { RevealOnceModal } from "@/components/RevealOnceModal";
@@ -52,10 +53,13 @@ export default async function DeveloperSettingsPage() {
         <div>
           <h2 className="font-medium text-foreground">Developer resources</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Read the integration guide, then test authenticated requests against the live OpenAPI contract.
+            Download the Fusion 360 add-in or look up how to send requests with your API key.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button asChild variant="secondary">
+            <a href={FUSION_ADDIN_URL} referrerPolicy="no-referrer">Fusion 360 add-in (ZIP)</a>
+          </Button>
           <Button asChild variant="secondary">
             <Link href="/api-reference"><BookOpen aria-hidden />API reference</Link>
           </Button>

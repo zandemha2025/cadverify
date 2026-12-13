@@ -13,7 +13,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { isSupportedCad } from "@/lib/cad-file";
-import { browserPendingPartStore, holdPendingPart, PENDING_PART_MAX_BYTES } from "@/lib/pending-part";
+import { PENDING_PART_MAX_BYTES } from "@/lib/pending-part";
+import { usePartSubmission } from "@/components/auth/use-part-submission";
 import { safeLocalPath } from "@/lib/safe-return-path";
 import { FORM_MAX_MB } from "@/lib/upload-limit";
 import { setPendingFile, takePendingFile } from "../pending-file";
@@ -69,7 +70,8 @@ export function V4SignIn({
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
-  const [busy, setBusy] = React.useState(false);
+  const submission = usePartSubmission();
+  const busy = submission.busy;
   const [token, setToken] = React.useState<string | null>(null);
   const [resetSignal, setResetSignal] = React.useState(0);
   const [part, setPart] = React.useState<File | null>(null);
@@ -95,27 +97,24 @@ export function V4SignIn({
   const tierShort = hint.tone === "warn" ? `${freeChecks.personal}, personal email` : hint.tone === "ok" ? `${freeChecks.work}, work email` : null;
 
   async function signInWithPassword() {
-    setBusy(true);
     try {
-      const res = await fetch("/api/auth/login", {
+      const res = await submission.post("password", part, email, () => fetch("/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, password }),
-      });
+      }));
+      if (!res) return;
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(authErrorMessage(res.status, data, "Invalid email or password."));
         return;
       }
       // A previously selected part checks first, for this account only.
-      const held = part ? await holdPendingPart(browserPendingPartStore(), part, email) : false;
-      const landing = held ? V4_HELD_PART : next;
+      const landing = part ? V4_HELD_PART : next;
       // Two-step sign-in: the password was right; the code comes next.
       window.location.href = data?.two_step ? twoStepHref(landing) : landing;
     } catch {
       setError("Could not reach the server. Please try again.");
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -124,30 +123,34 @@ export function V4SignIn({
       setError("Complete the security check first.");
       return;
     }
-    setBusy(true);
     try {
-      // Hold the part before sending, so the link can never arrive first.
-      const held = part ? await holdPendingPart(browserPendingPartStore(), part, email) : false;
-      const res = await fetch("/api/auth/magic/start", {
+      const res = await submission.post("link", part, email, () => fetch("/api/auth/magic/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, turnstileToken: token, ...(explicitNext ? { next: explicitNext } : {}) }),
-      });
+      }));
+      if (!res) return;
       const data = await res.json().catch(() => ({}));
       setResetSignal((n) => n + 1);
       if (!res.ok) {
         setError(authErrorMessage(res.status, data, "Could not send a sign-in link."));
         return;
       }
-      setHeldSent(held);
+      setHeldSent(!!part);
       setSentTo(typeof data?.sent_to === "string" && data.sent_to ? data.sent_to : null);
       setStep("sent");
     } catch {
       setError("Could not send a sign-in link. Please try again.");
       setResetSignal((n) => n + 1);
-    } finally {
-      setBusy(false);
     }
+  }
+
+  async function returnToEmail(resend: boolean) {
+    if (!await submission.reset()) return;
+    setStep("link");
+    setToken(null);
+    setError(null);
+    setNotice(resend ? "Complete the security check, then send the link again." : null);
   }
 
   function submit(e: React.FormEvent) {
@@ -201,6 +204,12 @@ export function V4SignIn({
               ) : null}
               {canSignIn ? (
                 <>
+                  {part ? (
+                    <div className="heldrow ph-no-capture" data-private>
+                      <span><b dir="auto">{part.name}</b> · checks after sign-in</span>
+                      <button className="btn ghost sm" type="button" disabled={busy} onClick={async () => { if (await submission.reset()) setPart(null); }}>Remove</button>
+                    </div>
+                  ) : null}
                   <label className="field">
                     Email
                     <input
@@ -263,15 +272,9 @@ export function V4SignIn({
                       />
                     </>
                   )}
-                  {part ? (
-                    <div className="heldrow">
-                      <span><b>{part.name}</b> · checks after sign-in</span>
-                      <button className="btn ghost sm" type="button" onClick={() => setPart(null)}>Remove</button>
-                    </div>
-                  ) : null}
-                  {error ? (
+                  {submission.problem || error ? (
                     <p id="signin-error" className="err" role="alert">
-                      {error}
+                      {submission.problem ?? error}
                     </p>
                   ) : notice ? (
                     <p className="smeta" role="status" style={{ margin: 0 }}>
@@ -287,6 +290,7 @@ export function V4SignIn({
                       <button
                         className="btn big"
                         type="button"
+                        disabled={busy}
                         onClick={() => {
                           setStep(step === "password" ? "link" : "password");
                           setError(null);
@@ -298,7 +302,7 @@ export function V4SignIn({
                   ) : null}
                   <span className="links">
                     {/* A previously selected part comes along to sign-up. */}
-                    <Link href={signupHref} onClick={() => part && setPendingFile(part)}>
+                    <Link href={signupHref} onNavigate={() => { if (!busy && part) setPendingFile(part); }}>
                       New here? Create an account
                     </Link>
                   </span>
@@ -343,13 +347,11 @@ export function V4SignIn({
                   </>
                 ) : null}
               </div>
+              {submission.problem && <p role="alert" className="err">{submission.problem}</p>}
               <button
                 className="btn big"
                 type="button"
-                onClick={() => {
-                  setStep("link");
-                  setError(null);
-                }}
+                onClick={() => void returnToEmail(false)}
               >
                 Change email
               </button>
@@ -359,11 +361,7 @@ export function V4SignIn({
                   className="btn ghost sm"
                   type="button"
                   style={{ height: 28, padding: "0 6px" }}
-                  onClick={() => {
-                    setStep("link");
-                    setError(null);
-                    setNotice("Complete the security check, then send the link again.");
-                  }}
+                  onClick={() => void returnToEmail(true)}
                 >
                   Resend
                 </button>
