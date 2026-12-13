@@ -67,6 +67,7 @@ async function home() {
   assert.equal(response.status(), 200);
   assert.equal(response.headers()["x-proofshape-build"], commit);
   await checkPublicPage(page, "/");
+  assert.match(await page.locator("#file-use").innerText(), /Only choose files you’re allowed to upload/);
   await fits();
   const bounds = await button.evaluate(element => {
     const { x, y, width, height, bottom } = element.getBoundingClientRect();
@@ -152,6 +153,11 @@ async function result(file, action) {
   await page.waitForURL(url => url.pathname === "/app/part/" + hash);
   await page.getByText(file.name, { exact: false }).filter({ visible: true }).first().waitFor();
   await page.waitForLoadState("networkidle");
+  const progress = page.getByRole("status", { name: "Checked", exact: true });
+  await progress.getByText("Record saved", { exact: true }).waitFor();
+  const summary = await progress.innerText();
+  assert.doesNotMatch(summary, /Held on this device|same file, same result|not saved/i);
+  assert.match(summary, /Prices depend on material and quantity\./);
   await fits();
   return { id: saved.id, volume: geometry.volume_mm3 };
 }
@@ -212,12 +218,35 @@ try {
   await page.getByRole("link", { name: "Have an account? Sign in" }).tap();
   await page.waitForURL(url => url.pathname === "/login");
   await filename.waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(), /free checks|visible to your team only/i);
+  const access = page.getByRole("link", { name: "Who can see your files?" });
+  assert.equal(await access.getAttribute("href"), "/security#who");
   await fits();
   await page.getByRole("link", { name: /Create an account/ }).tap();
   await page.waitForURL(url => url.pathname === "/signup");
   await filename.waitFor();
+  verified();
+
+  step("Before sign-up a reload forgets the file and offers a fresh choice");
+  await page.reload({ waitUntil: "networkidle" });
+  const recover = page.getByRole("button", { name: "Choose file again", exact: true });
+  await recover.waitFor();
+  assert.equal(await filename.count(), 0);
+  await fits();
+  await frame("recover-320");
+  const pickAgain = async file => {
+    const [picker] = await Promise.all([page.waitForEvent("filechooser"), recover.tap()]);
+    assert.equal(picker.isMultiple(), false);
+    await picker.setFiles(file);
+  };
+  await pickAgain({ name: "empty.step", mimeType: "model/step", buffer: Buffer.alloc(0) });
+  await page.getByRole("alert").filter({ hasText: "This file is empty" }).waitFor();
+  await pickAgain(long);
+  await filename.waitFor();
   await page.getByRole("button", { name: "Remove", exact: true }).tap();
   await filename.waitFor({ state: "hidden" });
+  await page.reload({ waitUntil: "networkidle" });
+  assert.equal(await recover.count(), 0, "Explicit removal must clear the reselect message");
   assert.deepEqual(posts, []);
   verified();
   await page.setViewportSize({ width: 390, height: 844 });

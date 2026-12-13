@@ -17,7 +17,6 @@ export default async function LoginPage() {
     ? (process.env.TURNSTILE_SITE_KEY || "").trim()
     : undefined;
   const nonce = (await headers()).get("x-nonce") || undefined;
-  const { free } = await getPlans();
   if (UI_V4) {
     return (
       <Suspense fallback={null}>
@@ -26,12 +25,12 @@ export default async function LoginPage() {
           nonce={nonce}
           passwordEnabled={passwordEnabled}
           ssoLoginPath={ssoLoginPath}
-          freeChecks={{ work: free.work_checks, personal: free.personal_checks }}
           passwordSignup={publicPasswordSignupEnabled(process.env.PUBLIC_PASSWORD_SIGNUP_ENABLED, process.env.RELEASE)}
         />
       </Suspense>
     );
   }
+  const { free } = await getPlans();
   return (
     <Suspense fallback={null}>
       <LoginForm

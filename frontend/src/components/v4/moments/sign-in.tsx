@@ -12,15 +12,11 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { authErrorMessage } from "@/lib/api-recovery";
-import { isSupportedCad } from "@/lib/cad-file";
-import { PENDING_PART_MAX_BYTES } from "@/lib/pending-part";
 import { usePartSubmission } from "@/components/auth/use-part-submission";
 import { safeLocalPath } from "@/lib/safe-return-path";
-import { FORM_MAX_MB } from "@/lib/upload-limit";
-import { setPendingFile, takePendingFile } from "../pending-file";
-import { Chip } from "../ui";
+import { setPendingFile } from "../pending-file";
+import { AccountPart, useAccountPart } from "./account-part";
 import { adoptTyped } from "./early-typing";
-import { tierHint } from "./email-tier";
 import { V4_HELD_PART, V4_HOME, v4Landing } from "./landing";
 import { twoStepHref } from "@/components/two-step/href";
 import { SecurityCheck } from "./turnstile";
@@ -35,25 +31,16 @@ const MAIL = (
   </svg>
 );
 
-function partProblem(file: File): string | null {
-  if (!isSupportedCad(file.name)) return "Use a STEP, STL or IGES file.";
-  if (!file.size) return "That file is empty.";
-  if (file.size > PENDING_PART_MAX_BYTES) return `Parts up to ${FORM_MAX_MB} MB can wait here. Add it after you sign in.`;
-  return null;
-}
-
 export function V4SignIn({
   turnstileSiteKey,
   nonce,
   passwordEnabled,
   ssoLoginPath,
-  freeChecks,
 }: {
   turnstileSiteKey?: string;
   nonce?: string;
   passwordEnabled: boolean;
   ssoLoginPath?: string;
-  freeChecks: { work: number; personal: number };
   /** Sign-up's own page says whether it takes a password or starts from an email link. */
   passwordSignup?: boolean;
 }) {
@@ -74,11 +61,11 @@ export function V4SignIn({
   const busy = submission.busy;
   const [token, setToken] = React.useState<string | null>(null);
   const [resetSignal, setResetSignal] = React.useState(0);
-  const [part, setPart] = React.useState<File | null>(null);
+  const selectedPart = useAccountPart();
+  const { part } = selectedPart;
   const [heldSent, setHeldSent] = React.useState(false);
   // The address the API mailed the link to (lowercased, "+tag" dropped), never the typed one.
   const [sentTo, setSentTo] = React.useState<string | null>(null);
-  const handed = React.useRef(false);
   const emailRef = React.useRef<HTMLInputElement>(null);
   const passwordRef = React.useRef<HTMLInputElement>(null);
   const formRef = React.useRef<HTMLFormElement>(null);
@@ -87,14 +74,7 @@ export function V4SignIn({
     // Anything typed while the page was still loading stays.
     adoptTyped(formRef.current, { email: setEmail, password: setPassword });
     setHydrated(true);
-    if (handed.current) return;
-    handed.current = true;
-    const file = takePendingFile();
-    if (file && !partProblem(file)) setPart(file);
   }, []);
-
-  const hint = tierHint(email, freeChecks);
-  const tierShort = hint.tone === "warn" ? `${freeChecks.personal}, personal email` : hint.tone === "ok" ? `${freeChecks.work}, work email` : null;
 
   async function signInWithPassword() {
     try {
@@ -196,20 +176,16 @@ export function V4SignIn({
             <form ref={formRef} className="form" onSubmit={submit} noValidate>
               {ssoLoginPath ? (
                 <>
-                  <a className="btn big" href={ssoLoginPath}>
+                  <a className="btn big" href={ssoLoginPath} aria-describedby={part ? "sso-file" : undefined}>
                     Sign in with SSO
                   </a>
+                  {part && <span id="sso-file">Choose the file again after company sign-in.</span>}
                   {canSignIn ? <div className="or">or</div> : null}
                 </>
               ) : null}
               {canSignIn ? (
                 <>
-                  {part ? (
-                    <div className="heldrow ph-no-capture" data-private>
-                      <span><b dir="auto">{part.name}</b> · checks after sign-in</span>
-                      <button className="btn ghost sm" type="button" disabled={busy} onClick={async () => { if (await submission.reset()) setPart(null); }}>Remove</button>
-                    </div>
-                  ) : null}
+                  <AccountPart {...selectedPart} busy={busy} reset={submission.reset} action="checks after sign-in" />
                   <label className="field">
                     Email
                     <input
@@ -230,10 +206,6 @@ export function V4SignIn({
                       }}
                     />
                   </label>
-                  <p className="tier" aria-live="polite">
-                    <Chip tone={hint.tone}>{hint.chip}</Chip>
-                    <span>{hint.text}</span>
-                  </p>
                   {step === "password" ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       <label className="field">
@@ -314,7 +286,7 @@ export function V4SignIn({
               )}
             </form>
             <p className="fine">
-              Work email: {freeChecks.work} free checks. Personal: {freeChecks.personal}. Parts are visible to your team only. <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link>
+              <Link href="/security#who">Who can see your files?</Link> · <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link>
             </p>
           </div>
         ) : (
@@ -338,15 +310,7 @@ export function V4SignIn({
               </p>
             </div>
             <div className="sent">
-              <div className="kv" style={{ padding: 0 }}>
-                {heldSent ? <><span>Part</span><b>Held on this device</b></> : null}
-                {tierShort ? (
-                  <>
-                    <span>Free checks</span>
-                    <b>{tierShort}</b>
-                  </>
-                ) : null}
-              </div>
+              {heldSent && <div className="kv" style={{ padding: 0 }}><span>Part</span><b>Held on this device</b></div>}
               {submission.problem && <p role="alert" className="err">{submission.problem}</p>}
               <button
                 className="btn big"

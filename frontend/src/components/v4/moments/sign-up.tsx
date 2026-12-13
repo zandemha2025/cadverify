@@ -23,12 +23,10 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { apiProblemDetail, authErrorMessage } from "@/lib/api-recovery";
 import { identifyAccount, signupMetadata, track } from "@/lib/analytics";
-import { isSupportedCad } from "@/lib/cad-file";
-import { PENDING_PART_MAX_BYTES } from "@/lib/pending-part";
 import { usePartSubmission } from "@/components/auth/use-part-submission";
 import { safeLocalPath } from "@/lib/safe-return-path";
-import { FORM_MAX_MB } from "@/lib/upload-limit";
-import { setPendingFile, takePendingFile } from "../pending-file";
+import { setPendingFile } from "../pending-file";
+import { AccountPart, useAccountPart } from "./account-part";
 import { Chip } from "../ui";
 import { AuthCard, CardField } from "./auth-card";
 import { SignupDataNote } from "@/components/site/signup-data-note";
@@ -42,13 +40,6 @@ import { R } from "../routes";
 import { PHONE_WHY } from "./phone-gate";
 import { rememberSignupPhone, sessionStore } from "./signup-phone";
 import "./moments.css";
-
-function partProblem(file: File): string | null {
-  if (!isSupportedCad(file.name)) return "Use a STEP, STL or IGES file.";
-  if (!file.size) return "That file is empty.";
-  if (file.size > PENDING_PART_MAX_BYTES) return `Parts up to ${FORM_MAX_MB} MB can wait here. Add it after you sign up.`;
-  return null;
-}
 
 /** Send the code to the number typed at sign-up; what happened goes to the phone check. */
 async function sendSignupCode(phone: string): Promise<"sent" | "failed"> {
@@ -95,20 +86,15 @@ export function V4SignUp({
   const [error, setError] = React.useState<string | null>(null);
   const submission = usePartSubmission();
   const busy = submission.busy;
-  const [part, setPart] = React.useState<File | null>(null);
-  const handed = React.useRef(false);
+  const selectedPart = useAccountPart(!inviteToken);
+  const { part } = selectedPart;
   const formRef = React.useRef<HTMLFormElement>(null);
 
   React.useEffect(() => {
     // Anything typed while the page was still loading stays.
     adoptTyped(formRef.current, { name: setName, email: setEmail, phone: setPhone, password: setPassword });
     setHydrated(true);
-    // A previously selected part comes along (once, even under Strict Mode).
-    if (handed.current) return;
-    handed.current = true;
-    const file = takePendingFile();
-    if (file && !inviteToken && !partProblem(file)) setPart(file);
-  }, [inviteToken]);
+  }, []);
 
   React.useEffect(() => {
     if (!inviteToken) return;
@@ -199,18 +185,18 @@ export function V4SignUp({
       }
       links={
         <>
-          {ssoLoginPath ? <a href={ssoLoginPath}>Sign in with SSO</a> : null}
+          {ssoLoginPath ? (
+            <span>
+              <a href={ssoLoginPath} aria-describedby={part && !inviteToken ? "sso-file" : undefined}>Sign in with SSO</a>
+              {part && !inviteToken && <span id="sso-file"> · Choose the file again after company sign-in.</span>}
+            </span>
+          ) : null}
           <Link href={`/login${explicitNext ? `?next=${encodeURIComponent(explicitNext)}` : ""}`} onNavigate={() => { if (!busy && !inviteToken && part) setPendingFile(part); }}>Have an account? Sign in</Link>
         </>
       }
     >
       <form id="v4-signup" ref={formRef} className="form" onSubmit={submit}>
-        {!inviteToken && part ? (
-          <div className="heldrow ph-no-capture" data-private aria-live="polite">
-            <span><b dir="auto">{part.name}</b> · ready to check after sign-up</span>
-            <button className="btn ghost sm" type="button" disabled={busy} onClick={async () => { if (await submission.reset()) setPart(null); }}>Remove</button>
-          </div>
-        ) : null}
+        {!inviteToken && <AccountPart {...selectedPart} busy={busy} reset={submission.reset} action="ready to check after sign-up" />}
         <CardField id="name" name="name" label="Full name" type="text" autoComplete="name" required maxLength={160} placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
         <CardField
           id="email"
