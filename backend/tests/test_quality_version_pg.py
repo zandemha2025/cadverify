@@ -128,6 +128,31 @@ async def _bind(owner, path, quantity=40, spec="Spec 27 v2"):
     return response.json()
 
 
+async def test_old_acceptance_stays_signed_but_cannot_release_a_later_inspection(lots, monkeypatch):
+    api, _, owner, path, _ = lots
+    usage = await _bind(owner, path)
+    writer = api["owner"]
+    case = await q.u.post(writer, q.BASE, q.start(usage))
+    detail = q.BASE + "/" + case["id"]
+    evidence = q.certificate(1)
+    evidence["certificate"]["inspected"] = q.day(-1)
+    reason = "Inspection date is after the certificate issue date."
+    checks = quality._failures
+    with monkeypatch.context() as legacy:
+        # Recreate an independently accepted record under the earlier date rule.
+        legacy.setattr(quality, "_failures", lambda *args: [r for r in checks(*args) if r != reason])
+        await q.u.post(writer, detail + "/events", evidence)
+        accepted = await q.u.post(api["quality"], detail + "/events", q.command(2, "accept"))
+        assert accepted["eligible"] and not (await _assess(usage))["blocked"]
+
+    receipt = (await writer.get(detail + "/export")).json()
+    assert receipt["decision"] == "accept" and receipt["integrity"] and not receipt["eligible"]
+    assert receipt["snapshot_sha256"] == accepted["snapshot_sha256"] and reason in receipt["reasons"]
+    assert not (await writer.get(q.BASE + "?eligible=true")).json()["cases"]
+    assessed = await _assess(usage)
+    assert assessed["blocked"] and assessed["reason"] == reason
+
+
 async def test_release_requires_exact_declared_lot_and_live_reviewer(lots):
     api, usage, owner, path, grant = lots
     clear = await _assess(usage)

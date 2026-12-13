@@ -103,7 +103,7 @@ def certificate(version):
             "unit": "mm",
             "samples": 2,
             "first_article": "pass",
-            "inspected": day(-1),
+            "inspected": day(-3),
         },
     )
 
@@ -172,6 +172,29 @@ async def test_held_evidence_cannot_be_waived(lots):
     assert (await writer.post(endpoint, json=bad)).status_code == 422
 
 
+async def test_inspection_after_issue_requires_new_evidence_and_retains_history(lots):
+    api, usage, *_ = lots
+    owner, reviewer = api["owner"], api["quality"]
+    case = await u.post(owner, BASE, start(usage))
+    path = BASE + "/" + case["id"]
+    events = path + "/events"
+    early = certificate(1)
+    early["certificate"]["inspected"] = day(-1)
+    held = await u.post(owner, events, early)
+    reason = "Inspection date is after the certificate issue date."
+    assert held["status"] == "held" and reason in held["reasons"]
+    assert (await reviewer.post(events, json=command(2, "accept"))).status_code == 409
+
+    replacement = certificate(2)
+    replacement["certificate"]["inspected"] = replacement["certificate"]["issued"]
+    assert (await u.post(owner, events, replacement))["status"] == "pending"
+    assert (await u.post(reviewer, events, command(3, "accept")))["eligible"]
+    history = (await owner.get(path + "/export?version=2")).json()
+    assert history["historical"] and not history["eligible"] and reason in history["reasons"]
+    assert history["certificate"] == early["certificate"]
+    assert history["snapshot_sha256"] == held["snapshot_sha256"]
+
+
 async def test_bounded_exception_replacement_and_spec_change(lots):
     api, usage, owner, path, _ = lots
     writer = api["owner"]
@@ -219,6 +242,44 @@ async def test_expiry_reopens_record_and_holds_linked_plan(lots, monkeypatch):
     result = (await owner.get(detail)).json()
     assert "Certificate expired." in result["reasons"] and result["status"] == "held"
     assert (await owner.get(planning.SCENARIOS + "/" + plan["id"])).json()["stale"]
+
+
+async def test_qms_samples_must_fit_the_lot_before_independent_acceptance(lots):
+    api, usage, *_ = lots
+    owner, reviewer = api["owner"], api["quality"]
+    case = await u.post(owner, BASE, start(usage))
+    path = BASE + "/" + case["id"]
+    events = path + "/events"
+    data, rows = staging.editable("quality")
+    row = rows[0]
+    row.update(
+        site_id=usage["site"],
+        part_id=usage["design"]["part_number"],
+        drawing=usage["design"]["revision"],
+        lot="LOT-3",
+        usage_id=usage["id"],
+        usage_version="1",
+        sample_count="41",
+    )
+    data.update(allowed_sites=[usage["site"]], expected_rows=1, content=json.dumps([row]))
+    await staging.publish(owner, await staging.stage(owner, data))
+    held = await u.post(owner, events, certificate(1))
+    assert held["status"] == "held" and not held["eligible"]
+    assert "Imported inspection sample count must be between one and the lot quantity." in held["reasons"]
+    assert not held["inspection"]["inspections"][0]["current"]
+    assert (await reviewer.post(events, json=command(2, "accept"))).status_code == 409
+
+    row.update(sample_count="40.0", revision="0002", event_time=data["as_of"])
+    data["content"] = json.dumps([row])
+    await staging.publish(owner, await staging.stage(owner, data))
+    changed = (await reviewer.get(path)).json()
+    assert changed["inspection_changed"] and changed["inspection"]["inspections"][0]["current"]
+    assert changed["status"] == "held" and not changed["can_accept"]
+    assert (await u.post(owner, events, certificate(2)))["status"] == "pending"
+    assert (await u.post(reviewer, events, command(3, "accept")))["eligible"]
+    history = (await owner.get(path + "/export?version=2")).json()
+    assert history["inspection_at_record"]["inspections"][0]["sample_count"] == "41"
+    assert history["snapshot_sha256"] == held["snapshot_sha256"] and not history["eligible"]
 
 
 async def test_qms_failure_overrides_local_acceptance_without_exporting_sibling_lot(lots):

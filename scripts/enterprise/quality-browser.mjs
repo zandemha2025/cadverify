@@ -100,7 +100,7 @@ await checkWorkspace(async (workspace) => {
   const hash = createHash("sha256").update(document).digest("hex");
   const issuer = "Prüfzentrum für Maßkontrolle und Werkstoffnachweise · قسم ضبط الجودة · 有限责任公司";
   const reference = "QUALITY-INSPECTION-REPORT-2026-12-DEMO-00017-PLANT-NORTH-B-".repeat(4).slice(0, 180);
-  const evidence = async (measured) => {
+  const evidence = async (measured, inspected = date(-3)) => {
     await button(p, "Submit evidence").click();
     await put(p, {
       reference,
@@ -108,7 +108,7 @@ await checkWorkspace(async (workspace) => {
       issued: date(-2),
       expires: date(18),
       inspection_plan: "P1",
-      inspected: date(-1),
+      inspected,
       characteristic: "Length",
       samples: "3",
       unit: "mm",
@@ -133,6 +133,14 @@ await checkWorkspace(async (workspace) => {
     }
     return clickFor(p, "Send for review", events, 201);
   };
+  const tooEarly = await evidence("12.1", date(-1));
+  const dateHold = "Inspection date is after the certificate issue date.";
+  rec(
+    "inspection after issue holds the certificate",
+    tooEarly.status === "held" && !tooEarly.eligible && tooEarly.reasons.includes(dateHold),
+  );
+  await check(p, dateHold);
+  await show(p, "inspection-after-issue");
   const failed = await evidence("12.3");
   rec("failed inspection holds lot", failed.status === "held" && !failed.eligible);
   await check(p, "Measurement outside the declared limits.");

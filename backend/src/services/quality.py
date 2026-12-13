@@ -23,6 +23,7 @@ from src.db.models import Membership, User
 from src.db.quality import QualityEvent
 from src.db.usages import PartUsage, UsageGrant
 from src.imports.contracts import effective
+from src.imports.parse import amount
 from src.imports.practice import is_example, local_signing_key
 from src.imports.quality import quality_holds
 from src.imports.reconcile import row_digest
@@ -272,6 +273,16 @@ async def _evidence(session, org, events, *, lock=False):
     return rows, await _grants(session, org, reviewers, lock=lock)
 
 
+def _samples_in_scope(row, quantity):
+    # Different characteristics may use the same pieces from this lot.
+    if row["kind"] != "inspection":
+        return True
+    try:
+        return amount(row.get("sample_count"), whole=True, positive=True) <= quantity
+    except ValueError:
+        return False
+
+
 def _inspection(items, grants, usage, scope):
     training = any(
         is_example(item.cursor, item.training) or is_example(item.event_cursor, item.event_training)
@@ -287,10 +298,15 @@ def _inspection(items, grants, usage, scope):
         quality_holds([item.normalized for item in items], instant, authorized=live and bool(review))
     )
     evidence = []
+    invalid_samples = False
     for item in items:
         row = item.normalized
+        samples_in_scope = _samples_in_scope(row, scope["quantity"])
+        if not samples_in_scope:
+            invalid_samples = True
         current = (
             allowed
+            and samples_in_scope
             and item.digest == row_digest(row)
             and item.as_of >= instant - timedelta(hours=item.hours)
             and int(row["usage_version"]) == usage["version"]
@@ -323,6 +339,7 @@ def _inspection(items, grants, usage, scope):
         )
     return {
         **({"training": True} if training else {}),
+        **({"invalid_samples": True} if invalid_samples else {}),
         "inspections": evidence[:100],
         "held": held or len(evidence) > 100,
         "truncated": len(evidence) > 100,
@@ -334,11 +351,15 @@ def _failures(scope, cert, today):
     for field in ("site", "lot", "specification", "quantity"):
         if cert[field] != scope[field]:
             errors.append("Certificate " + field + " differs from the requested scope.")
-    if date.fromisoformat(cert["issued"]) > today:
+    issued = date.fromisoformat(cert["issued"])
+    inspected = date.fromisoformat(cert["inspected"])
+    if issued > today:
         errors.append("Certificate not yet effective.")
     if date.fromisoformat(cert["expires"]) < today:
         errors.append("Certificate expired.")
-    if date.fromisoformat(cert["inspected"]) > today or cert["samples"] > scope["quantity"]:
+    if inspected > issued:
+        errors.append("Inspection date is after the certificate issue date.")
+    if inspected > today or cert["samples"] > scope["quantity"]:
         errors.append("Check inspection date and sample quantity.")
     if not Decimal(cert["lower"]) <= Decimal(cert["measured"]) <= Decimal(cert["upper"]):
         errors.append("Measurement outside the declared limits.")
@@ -379,6 +400,8 @@ def _describe(ctx, event, usage, evidence):
         )
     if live.get("training") and not local_signing_key():
         errors.append("A practice inspection cannot support a quality decision outside the local sandbox.")
+    elif live.get("invalid_samples"):
+        errors.append("Imported inspection sample count must be between one and the lot quantity.")
     elif live["held"]:
         errors.append(
             "An imported inspection has a hold, changed scope, expired evidence or incomplete coverage."
