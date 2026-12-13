@@ -449,4 +449,40 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, d
     "Restoring the due week returns the 582-minute modeled arrival",
     timely.plan === "review" && !timely.ramp.hold && timely.options[0].calendar.arrival_min === 582,
   );
+  const editTooling = async (change) => {
+    await button(p, "Edit all inputs").click();
+    const editor = p.locator("textarea.plan-json");
+    const inputs = JSON.parse(await editor.inputValue());
+    change(inputs.tooling);
+    await editor.fill(JSON.stringify(inputs));
+    const value = await clickFor(p, "Run scenario", "/planning/preview");
+    await txt(p, "Previous result").waitFor({ state: "hidden" });
+    return value.report.sector;
+  };
+  const noLot = await editTooling((tooling) => {
+    delete tooling.calendar.material_ready;
+  });
+  const lotHold = txt(p, "Material availability is unknown.");
+  await lotHold.waitFor();
+  rec(
+    "Omitting material readiness withholds every arrival",
+    noLot.options.every((row) => row.calendar.arrival_min === null) &&
+      noLot.options[0].calendar.unbooked[0].reason === "material readiness unknown",
+  );
+  await frame(lotHold, "lot-hold");
+  await open("Production calendar");
+  const readyMinute = by(p, "Production material ready minute");
+  rec("The missing ready minute has no invented default", (await readyMinute.inputValue()) === "");
+  await readyMinute.fill("0");
+  const onHand = await clickFor(p, "Run scenario", "/planning/preview");
+  await lotHold.waitFor({ state: "hidden" });
+  rec("Explicit material on hand restores the fit", onHand.report.sector.options[0].calendar.arrival_min === 582);
+  const suspended = await editTooling((tooling) => {
+    tooling.facility.status = "revoked";
+  });
+  rec(
+    "Revoked tooling sites lose the shift assignments and arrival",
+    suspended.facility_status === "denied" &&
+      suspended.options.every((row) => !row.calendar.assignments.length && row.calendar.arrival_min === null),
+  );
 });

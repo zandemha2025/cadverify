@@ -79,6 +79,13 @@ def needs_life_review(case, report):
     )
 
 
+def _calendar_blocked(issues):
+    return any(
+        issue["code"] in {"site", "transfer", "pair", "asset", "ramp", "demand", "process", "chemistry"}
+        for issue in issues
+    )
+
+
 def needs_tooling_review(case, report):
     if needs_life_review(case, report):
         return True
@@ -86,6 +93,15 @@ def needs_tooling_review(case, report):
         _, due = demand(case)
         if report.get("ramp") != ramp(case.get("ramp", []), report["pairs"], due):
             return True
+    if case.get("calendar"):
+        held = _calendar_blocked(report.get("blockers", [])) or case["calendar"].get("material_ready") is None
+        for row in report.get("options", []):
+            window = row.get("calendar") or {}
+            unavailable = held or row.get("cycles_short")
+            if unavailable and window.get("assignments"):
+                return True
+            if (unavailable or window.get("conflicts")) and window.get("arrival_min") is not None:
+                return True
     return False
 
 
@@ -356,7 +372,7 @@ def _option_schedule(case, starts, option, unavailable):
                 "units": quantity,
                 "ready": calendar["ready"],
                 "after": [tasks[-1]["id"]] if tasks else [],
-                "material_ready": calendar.get("material_ready", 0),
+                "material_ready": calendar.get("material_ready"),
                 "skills": calendar.get("required_skills", {}),
                 "due": calendar["due"],
                 "setup_min": case["setup_min_per_size"] + (option["stop_min"] if not tasks else 0),
@@ -404,14 +420,21 @@ def tooling(case: dict) -> dict:
         issues.append(
             blocker("process", "Requires process review.", "Process engineer", "Use a qualified fixture route.")
         )
-    timing_hold = False
+    if case.get("calendar") and case["calendar"].get("material_ready") is None:
+        issues.append(
+            blocker(
+                "material",
+                "Material availability is unknown.",
+                "Planner",
+                "Enter the ready minute in Production calendar. Use zero only for material on hand.",
+            )
+        )
     if extended:
         requested, due = demand(case)
         details.update(requested)
         weekly = ramp(case.get("ramp", []), pairs, due)
         details["ramp"] = weekly
         if weekly and (weekly["hold"] or weekly["planned_starts"] != cycles):
-            timing_hold = True
             message = "Weekly starts or yield do not meet the plan."
             if gap := weekly.get("first_gap"):
                 message = (
@@ -429,7 +452,6 @@ def tooling(case: dict) -> dict:
                 )
             )
         if details["demand_conflicts"]:
-            timing_hold = True
             issues.append(
                 blocker(
                     "demand",
@@ -521,6 +543,7 @@ def tooling(case: dict) -> dict:
             bid_comparable=comparable is not None,
             converted_bid_cents=comparable,
         )
+    calendar_blocked = _calendar_blocked(issues)
     options = []
     for opt in case["options"]:
         mins = runtime + opt["stop_min"]
@@ -545,13 +568,15 @@ def tooling(case: dict) -> dict:
             if life > available and cycles > available:
                 limit = {"rated": tool["rated"], "reserved": reserved, "available": available}
             life = min(life, available)
-        unavailable = timing_hold or details.get("in_transit") or details.get("retired") or limit is not None
-        calendar = _option_schedule(case, starts, opt, unavailable)
+        calendar = _option_schedule(case, starts, opt, calendar_blocked or cycles > life)
         if calendar is not None:
             shipping = sum(case["calendar"].get(k, 0) for k in ("packing_min", "freight_min", "receiving_min"))
             completion = max((row["available"] for row in calendar["assignments"]), default=0)
-            calendar["arrival_min"] = None if calendar["unbooked"] else completion + shipping
-            calendar["late"] = completion + shipping > case["calendar"]["due"]
+            blocked = calendar["unbooked"] or calendar["conflicts"]
+            calendar["arrival_min"] = None if blocked else completion + shipping
+            calendar["late"] = (
+                calendar["arrival_min"] is not None and calendar["arrival_min"] > case["calendar"]["due"]
+            )
         feasible = (
             not issues
             and mins <= free

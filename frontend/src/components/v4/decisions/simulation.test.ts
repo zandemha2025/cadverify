@@ -40,6 +40,16 @@ test("an old calendar requires an explicit physical site without rewriting the s
   assert.equal(editableCalendar(starter), starter);
 });
 
+test("a blank production readiness field stays unknown until the planner supplies a minute", async () => {
+  const { editableCalendar } = await import("./simulation.ts");
+  const saved = { tooling: { calendar: { ready: 0, due: 582 } } };
+  const draft = editableCalendar(saved);
+  assert.deepEqual(draft.tooling, { calendar: { ready: 0, due: 582, material_ready: null } });
+  const changed = applyEdits(draft, [[["tooling", "calendar", "material_ready"], 0]]);
+  assert.deepEqual(changed.tooling, { calendar: { ready: 0, due: 582, material_ready: 0 } });
+  assert.deepEqual(saved.tooling.calendar, { ready: 0, due: 582 });
+});
+
 test("a week with a shutdown or only a shift stays selectable", async () => {
   const { calendarWeeks } = await import("./simulation.ts");
   const base = { assignments: [], unbooked: [] };

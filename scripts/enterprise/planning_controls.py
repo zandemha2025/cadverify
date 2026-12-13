@@ -43,6 +43,14 @@ CONTROLS = {
         "Later production hid a shortfall of 120 pairs in week one",
         "assert 'review' == 'hold'",
     ),
+    "KnownMaterial": (
+        "tooling",
+        '"material_ready": calendar.get("material_ready"),',
+        '"material_ready": calendar.get("material_ready", 0),',
+        "tool_calendar::test_omitted_readiness_cannot_become_material_available_at_minute_zero",
+        "Missing lot supplied an arrival",
+        "assert 582 is None",
+    ),
 }
 
 
@@ -67,7 +75,7 @@ def trial(working, *targets):
 def intact_suite(working):
     result = trial(working, "tests")
     passed = re.search(r"^(\d+) passed in ", result.stdout, re.MULTILINE)
-    if result.returncode or not passed or int(passed[1]) < 21:
+    if result.returncode or not passed or int(passed[1]) < 27:
         raise SystemExit("Intact planning tests failed or were skipped.\n" + result.stdout[-1400:])
     return int(passed[1])
 

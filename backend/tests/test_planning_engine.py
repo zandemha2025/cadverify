@@ -136,6 +136,7 @@ def test_tool_reservation_consumes_time_and_life_and_replay_is_safe():
         "resources": resources,
         "tool": "tool",
         "ready": 0,
+        "material_ready": 0,
         "due": 552,
     }
     assert run(inputs)["status"] == "review"
@@ -367,6 +368,7 @@ def test_unavailable_inspection_and_late_receiving_hold_the_run():
         "resources": resources,
         "tool": "tool",
         "ready": 0,
+        "material_ready": 0,
         "due": 562,
         "required_skills": {"inspector": "FAI"},
     }

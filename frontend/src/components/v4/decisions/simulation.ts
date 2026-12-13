@@ -370,11 +370,13 @@ export function rowsAt(root: unknown, path: Path): Inputs[] {
   return Array.isArray(list) ? list.filter((x) => !!x && typeof x === "object") : [];
 }
 
-/** Show an empty calendar site on older dated exercises without changing their stored inputs. */
+/** Let a planner fill a missing calendar value without changing historical inputs. */
 export function editableCalendar(inputs: Inputs): Inputs {
-  const calendar = readPath(inputs, ["spares", "calendar"]);
-  if (!calendar || typeof calendar !== "object" || Object.hasOwn(calendar, "site")) return inputs;
-  return { ...inputs, spares: { ...(inputs.spares as Inputs), calendar: { ...calendar, site: null } } };
+  const sector = inputs.tooling ? "tooling" : "spares";
+  const field = sector === "tooling" ? "material_ready" : "site";
+  const calendar = readPath(inputs, [sector, "calendar"]);
+  if (!calendar || typeof calendar !== "object" || Object.hasOwn(calendar, field)) return inputs;
+  return { ...inputs, [sector]: { ...(inputs[sector] as Inputs), calendar: { ...calendar, [field]: null } } };
 }
 
 /** Match the values shown to the calculation by identifier. Only the server determines status. */
