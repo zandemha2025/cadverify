@@ -10,8 +10,14 @@ const SECURITY_HEADERS = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
 ];
 
+// next.config env values ship in the bundle. Only embed a complete public
+// commit. An invalid build label must not fall through to a different revision.
+const commit = process.env.RENDER_GIT_COMMIT ?? process.env.NEXT_PUBLIC_BUILD_SHA;
 const nextConfig: NextConfig = {
-  // output: "standalone" is for Docker; Vercel uses its own adapter
+  env: {
+    SCALECAD_WEB_REVISION:
+      commit === undefined ? "" : /^[a-f0-9]{40}$/.test(commit) ? commit : "unknown",
+  },
 
   // `next dev` blocks its own scripts and hot-reload socket for any host other
   // than localhost, so a page opened at http://127.0.0.1:3000 never hydrates
