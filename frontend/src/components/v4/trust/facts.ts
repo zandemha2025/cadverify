@@ -134,12 +134,12 @@ export function hostingSection(d: DeploymentFacts | null): FactSection {
 export const ACCOUNT: FactSection = {
   id: "account",
   title: "Your account details",
-  short: "Name, email and phone go to ScaleCAD’s customer list in Notion, whatever your privacy choices.",
+  short: "Where customer sync is enabled, contact details can go to Notion independently of analytics choices.",
   rows: [
     { k: "At sign-up", v: "Your name, email, password (kept only as a one-way hash), optional phone number and your browser’s timezone." },
     { k: "Phone check", v: "Twilio sends and checks the code; ScaleCAD never stores codes. The verified number stays on your account so one number can’t unlock free checks twice." },
-    { k: "Customer list", v: "Your name, email, phone, timezone, sign-in method, sign-up date and last visit go to ScaleCAD’s customer list in Notion for support and follow-up, whatever your privacy choices. Campaign source and approximate location go too only with product analytics on." },
-    { k: "Deleting your account", v: "The customer-list entry is blanked, keeping only an account number, and moved to Notion’s trash. Notion’s API can’t delete a page outright; Notion empties its trash after 30 days." },
+    { k: "Customer list", v: "When sync is enabled for your account, ScaleCAD sends your name, email, phone, timezone, sign-in method, sign-up date and last visit to Notion for support and follow-up. Campaign source and approximate location require product analytics." },
+    { k: "Deleting your account", v: "Where customer sync is enabled, ScaleCAD requests removal of contact details and a move to Notion’s trash. Ask about any remaining copies during a privacy review." },
   ],
 };
 
@@ -195,12 +195,12 @@ export type Service = { name: string; gets: string; when: string };
 
 /** Every outside service the code sends data to, and what it gets. */
 export const SERVICES: Service[] = [
-  { name: "Cloud storage and database hosting", gets: "Your files, results and account", when: "Always" },
+  { name: "Application, storage and database hosts", gets: "Files, results and account data", when: "As configured for this deployment" },
   { name: "Resend (email)", gets: "Your email address, for sign-in links, password resets and invites", when: "When an email is sent" },
   { name: "Twilio (text messages)", gets: "Your phone number", when: "When a code is sent to it" },
   { name: "Stripe (payments)", gets: "Billing details; card numbers go to Stripe only", when: "If you buy Pro" },
   { name: "Cloudflare Turnstile", gets: "A browser check", when: "At sign-up and sign-in" },
-  { name: "Notion (ScaleCAD’s customer list)", gets: "Name, email, phone, timezone, sign-in method, sign-up date and last visit; campaign source and approximate location only with product analytics on. No files, file names or results", when: "After sign-up, then at most hourly while you use ScaleCAD, whatever your privacy choices. Deleting your account blanks the entry and moves it to Notion’s trash" },
+  { name: "Notion (ScaleCAD’s customer list)", gets: "Name, email, phone, timezone, sign-in method, sign-up date and last visit. Campaign source and approximate location only with product analytics on. No files, file names or results", when: "When enabled for your account, whatever your privacy choices. On deletion, ScaleCAD requests removal of contact details and a move to Notion’s trash" },
   { name: "Sentry (error reports)", gets: "Error details, with sign-in secrets removed", when: "When something fails" },
   { name: "PostHog (product analytics)", gets: "Page and button activity with all text masked", when: "Only with product analytics on" },
   { name: "PostHog (session recordings)", gets: "Recordings of public website pages, text and form fields masked; never inside the app", when: "Only with session recordings on" },

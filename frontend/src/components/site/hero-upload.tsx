@@ -133,7 +133,10 @@ export function HeroUpload() {
               </p>
               <p id="file-use" className={styles.privacy}>
                 <LockKeyhole size={15} aria-hidden />
-                {user ? "Your part will be saved in your workspace." : "Your file stays in this browser until you sign in."}
+                <span>
+                  {user ? "Your part will be saved in your workspace." : "Your file stays in this browser until you sign in."}{" "}
+                  Only choose files you’re allowed to upload.
+                </span>
               </p>
             </>
           )}
