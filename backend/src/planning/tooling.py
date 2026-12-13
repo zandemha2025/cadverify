@@ -452,6 +452,7 @@ def tooling(case: dict) -> dict:
     base = cycles * case["cost_cents_per_start"] + len(orders) * case["setup_cents_per_size"]
     site, tool = case.get("facility", {}), case.get("tool", {})
     extended = bool(tool)
+    reserved = 0
     issues = []
     details = {"process_review": review, "process_gaps": process_gaps(case) if review else []}
     if review:
@@ -524,7 +525,7 @@ def tooling(case: dict) -> dict:
         bid = case.get("bid")
         bid_missing = _missing_bid(bid)
         converted = _bid(bid, site, pairs, tool["revision"], case)
-        if bid_missing:
+        if bid is not None and bid_missing:
             details["bid_missing"] = bid_missing
             # The original starter showed an exchange calculation with neither field present.
             if _recorded_tooling(case) or "uses" in bid or "route" in bid:

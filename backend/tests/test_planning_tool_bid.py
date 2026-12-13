@@ -63,7 +63,11 @@ def test_starter_preserves_currency_arithmetic_but_cannot_rank_an_unscoped_bid()
 
 def test_unpriced_exercise_still_reports_an_independent_fee_limit():
     inputs = preview_body("tooling-ramp")["inputs"]
-    inputs["tooling"]["bid"] = None
+    case = inputs["tooling"]
+    case["bid"] = None
     result = run(inputs)
+    del case["bid"]
+    assert run(inputs) == result
     assert result["plan"] == "review" and not result["bid_comparable"]
+    assert result["converted_bid_cents"] is None and "bid_missing" not in result
     assert result["options"][0]["fee_ceiling_cents"] == 7920
