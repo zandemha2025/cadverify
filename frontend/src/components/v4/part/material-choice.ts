@@ -11,6 +11,11 @@ export function declaredMaterial(cost?: MaterialEvidence | null): string | undef
   return choice?.provenance === "USER" ? cost?.material_class ?? undefined : undefined;
 }
 
+/** The displayed fallback is not evidence that someone chose it. */
+export function selectedMaterial(check: { materialChosen: boolean; materialClass: string }): string | null {
+  return check.materialChosen ? check.materialClass : null;
+}
+
 export function canPickStoredMaterial(phase: StoredPhaseName): boolean {
   return phase === "hashing" || phase === "uploading" || phase === "finishing";
 }

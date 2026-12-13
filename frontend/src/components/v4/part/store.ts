@@ -27,6 +27,7 @@ import { fetchAssemblyAnalysisV4, fetchAssemblyGlbV4, fetchSourceKept, probeAsse
 import type { AssemblyPricing, StillBusyLike } from "./assembly-calls";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { markWorkSeen, registerWork } from "../work/work-bar";
+import { selectedMaterial } from "./material-choice";
 import { startStoredCheck } from "./stored-check";
 import { R } from "../routes";
 import { plainError, ranOutOfTime } from "./plain-errors";
@@ -330,7 +331,7 @@ export function retryAssemblyAnalysis(id: number, pricing?: AssemblyPricing) {
 function handToWorker(id: number, message: string) {
   const s = sessions.get(id);
   if (!s) return;
-  const storedId = startStoredCheck(s.file, { materialClass: s.materialClass, orientation: s.orientation });
+  const storedId = startStoredCheck(s.file, { materialClass: selectedMaterial(s) ?? undefined, orientation: s.orientation });
   patch(id, { status: "failed", finishedAt: Date.now(), opened: true, failure: { kind: "worker", message, storedId } });
 }
 
@@ -434,17 +435,20 @@ async function run(id: number) {
 
   void loadPreview(id);
   let result: VerifyResult;
+  // Keep the request separate from the material the engine inferred. An
+  // explicit choice during the request can have the same displayed name.
+  let submitted: string | null | undefined;
   try {
     result = await runVerification(
-      { file, materialClass: s0.materialClass, orientation: s0.orientation, quantity: s0.quantity },
+      { file, materialClass: selectedMaterial(s0), orientation: s0.orientation, quantity: s0.quantity },
       {
         onValidation: ({ validation }) => {
           if (validation) patch(id, { validation, validatedAt: Date.now() });
         },
         materialClass: () => {
-          const m = sessions.get(id)?.materialClass ?? s0.materialClass;
-          patch(id, { pricedWith: m });
-          return m;
+          submitted = selectedMaterial(sessions.get(id) ?? s0);
+          patch(id, { pricedWith: submitted });
+          return submitted;
         },
         onBusy: (step, w) => setWait(id, step, w),
       },
@@ -476,7 +480,7 @@ async function run(id: number) {
   _syncInferredMaterial(id);
   // The material changed while the first price ran: price again in it.
   const s1 = sessions.get(id);
-  if (!open && s1 && s1.pricedWith != null && s1.materialClass !== s1.pricedWith) void retryPrices(id);
+  if (!open && s1 && submitted !== undefined && selectedMaterial(s1) !== submitted) void retryPrices(id);
 }
 
 /** Start the real check for a file. Returns the session id the pages subscribe to. */
@@ -515,11 +519,7 @@ export function startCheck(file: File, opts: { sample?: boolean; materialClass?:
   return id;
 }
 
-/** The engine may price a defaulted check in a material it INFERRED from the
- * part's own shape (constant-gauge sheet) or drawing (PMI zones) — not the
- * plastic default the request was sent with. Keep the panel's "priced in"
- * line truthful to the price that actually ran, and carry the inference so the
- * UI can badge it. A picked material or a CAD annotation suppresses both. */
+/** The panel shows the priced material even if the request left it blank. */
 function _syncInferredMaterial(id: number) {
   const s = sessions.get(id);
   const cost = s?.result?.cost;
@@ -538,7 +538,7 @@ function _syncInferredMaterial(id: number) {
 export async function retryPrices(id: number) {
   const s = sessions.get(id);
   if (!s?.result?.validation || s.costRetrying) return;
-  const materialClass = s.materialClass;
+  const materialClass = selectedMaterial(s);
   patch(id, { costRetrying: true, pricedWith: materialClass });
   try {
     // Prices that ran out of time on the web request (a busy server meshing a STEP/IGES, me-12) are retried
@@ -561,7 +561,7 @@ export async function retryPrices(id: number) {
   }
   // Picked another material while this price ran: price in that one too.
   const after = sessions.get(id);
-  if (after && after.materialClass !== materialClass) void retryPrices(id);
+  if (after && selectedMaterial(after) !== materialClass) void retryPrices(id);
 }
 
 /**
@@ -575,7 +575,7 @@ export function setCheckMaterial(id: number, materialClass: string) {
   const s = sessions.get(id);
   if (!s || (s.materialClass === materialClass && s.materialChosen)) return;
   patch(id, { materialClass, materialChosen: true });
-  if (s.status === "done" && s.result?.validation && !s.costRetrying && s.pricedWith !== materialClass) void retryPrices(id);
+  if (s.status === "done" && s.result?.validation && !s.costRetrying) void retryPrices(id);
 }
 
 /** The 3D preview for a dropped copy of a saved part. Same bytes only; no check runs. */

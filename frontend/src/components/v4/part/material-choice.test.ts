@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canPickStoredMaterial, declaredMaterial, storedOptions } from "./material-choice.ts";
+import { canPickStoredMaterial, declaredMaterial, selectedMaterial, storedOptions } from "./material-choice.ts";
 
 test("stored uploads omit an unanswered question and preserve an explicit plastic choice", () => {
   assert.deepEqual(storedOptions({ orientation: null }), {});
@@ -27,4 +27,15 @@ test("rechecks carry a recorded declaration, including polymer, without promotin
     assert.equal(declaredMaterial({ material_class }), undefined);
   }
   assert.equal(declaredMaterial(null), undefined);
+});
+
+test("a first check, retry or worker handoff only sends an explicit choice", () => {
+  const initial = { materialClass: "polymer", materialChosen: false };
+  const automatic = selectedMaterial(initial);
+  assert.equal(automatic, null);
+  assert.equal(selectedMaterial({ ...initial, materialClass: "aluminum" }), null);
+  const confirmed = selectedMaterial({ ...initial, materialChosen: true });
+  assert.equal(confirmed, "polymer");
+  assert.notEqual(confirmed, automatic, "Picking the displayed default while pricing must trigger a new request");
+  assert.equal(selectedMaterial({ materialClass: "steel", materialChosen: true }), "steel");
 });
