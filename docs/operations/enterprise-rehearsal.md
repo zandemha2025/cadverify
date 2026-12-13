@@ -4,7 +4,7 @@ Keep the [production acceptance contract](../PRODUCTION_ACCEPTANCE_CONTRACT.md) 
 
 ## Run and verify the complete local exercise
 
-Use the backend Python environment with test dependencies, PostgreSQL tools, Redis, Git and tar. The checkout must include commit `d332c034` and the proposed release at `HEAD`. Run as a user who can start a private PostgreSQL cluster.
+Use the backend Python environment with test dependencies, Node 22, the locked frontend dependencies, PostgreSQL tools, Redis, Git and tar. The checkout must include the baseline `03a881b8` and the proposed release at `HEAD`. Run as a user who can start a private PostgreSQL cluster. The [S11 guide](../enterprise/release-verification.md) covers the two web builds and the order of migrations.
 
 ```sh
 umask 077
@@ -66,23 +66,25 @@ Record each review in a restricted incident log.
 
 ## Investigate recovery, upgrade and rollback separately
 
-Use these individual runners for diagnosis. They leave independent receipts without a combined decision.
+Use these individual runners for diagnosis. They leave independent receipts without a combined decision. Use a fresh release directory for each attempt.
 
 ```sh
 "$python" scripts/enterprise/tenant_recovery.py --output "$out"
-"$python" scripts/enterprise/release_drill.py --output "$out"
+release=$(mktemp -d)
+"$python" scripts/enterprise/release_drill.py --output "$release"
+"$python" scripts/enterprise/release_drill.py --output "$release" --verify --expect "$(git rev-parse HEAD)"
 ```
 
 Review `release-*.json` in the output directory. Keep failed receipts alongside successful reruns. Treat a missing receipt or `completed: false` as a failed exercise.
 
 1. Compare the source revisions, schema heads, dependency locks and local package inventory. Record the deployed image digests and verified build attestations separately. The drill runs archived Python source.
-2. Check that the candidate worker completed the synthetic analysis on the previous schema. The old API and new worker must show a closed traffic gate.
+2. Check that the candidate worker completed the synthetic analysis on intermediate schema 0071. It requires tenant policies missing from the 0065 baseline. Mixed API and worker revisions must block admission. After the remaining migrations, compare `expanded_read` with `prior_result` and check `expanded_write` for a fresh analysis.
 3. Check both HTTP health codes during the outage. Expect 503 and a queue depth of at least one after the diagnostic upload. Only the synthetic probe may cross the closed gate in this exercise.
-4. Check that stale web identity keeps traffic closed even after both health checks recover. Look for a matching release and schema after the restart. Verify the queue reaches zero.
+4. Inspect `stale_worker` and `stale_web` separately. Each must block traffic with both health checks returning 200. Look for a matching release and schema after the restart. Verify the queue reaches zero.
 5. Compare `candidate_result` and `rollback_result`. Require one stored analysis, the same analysis ID and identical CSV hashes. Check that the prior release also completes a fresh upload against the expanded schema.
 6. For an incompatible migration, stop the rollout. Keep the prior schema until you test a compatible expansion. Defer destructive changes to a separate release after the rollback window.
 
-The drill starts a socket-only database, loopback Redis, signed HTTP requests and real ARQ workers. It disables scheduled work, uses a short heartbeat and simulates web identity from Git. A worker startup hook reports the revision to local Redis. The admission decision is local. Check routing, browser behavior and independent service identities again in the target environment. This exercise does not switch live traffic.
+The drill uses a socket-only database, loopback Redis, signed HTTP requests and real ARQ workers. It disables scheduled work and uses a short heartbeat. The collector compares the served login scripts with the archived build and sends a fresh challenge through the worker queue. Check routing, browser behavior and service identities again in the target environment. The rehearsal never switches live traffic.
 
 ## Measure a candidate window
 
