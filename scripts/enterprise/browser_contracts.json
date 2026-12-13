@@ -568,13 +568,15 @@
     ]
   },
   "weldment": {
-    "minimum": 60,
+    "minimum": 62,
     "artifact": "weldment-reviewed.png",
     "required": [
       "The recipient sees the exact graded preview without buyer costs or CAD",
       "A material-only bid cannot enter the comparison",
       "A same-total correction retires the reviewed source",
-      "A replacement rejects the prior manifest and preserves buyer history"
+      "A replacement rejects the prior manifest and preserves buyer history",
+      "The source preview keeps inspection requirements separate from all six lot charges",
+      "The reviewed receipt retains the inspection plan, unit inspection cost and all six lot charges"
     ]
   }
 }

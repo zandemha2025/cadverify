@@ -208,7 +208,18 @@ await checkWorkspace(async (workspace) => {
   });
   await confirm(p, /Private comparison/);
   await confirm(p, /I matched this line/);
-  const draft = await clickFor(p, "Preview source line", "/imports/preview");
+  const [submitted, draft] = await Promise.all([
+    p.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/imports/preview")),
+    clickFor(p, "Preview source line", "/imports/preview"),
+  ]);
+  const [line] = submitted.postDataJSON().rows;
+  rec(
+    "The source preview keeps inspection requirements separate from all six lot charges",
+    line.inspection === "FAI" &&
+      line.weldment.inspection === "FAI" &&
+      line.weldment.inspection_cost === supplied.inspection_cost &&
+      same(line.charges, scope.charges),
+  );
   rec("The exact named fabrication bid is ready for review", draft.counts.ready === 1);
   await confirm(p, /checked the counts/);
   const committed = await clickFor(p, "Import ready lines", "/imports/" + draft.id + "/commit");
@@ -231,6 +242,16 @@ await checkWorkspace(async (workspace) => {
   );
   await reviewer.reload();
   await heading(reviewer, "Fabrication source per assembly").waitFor();
+  const receipt = (await req(reviewer, api + "/register")).data.records.find((row) => row.id === id);
+  rec(
+    "The reviewed receipt retains the inspection plan, unit inspection cost and all six lot charges",
+    receipt?.eligible &&
+      receipt.offer_id === bid.id &&
+      receipt.inspection === "FAI" &&
+      receipt.weldment.inspection === "FAI" &&
+      receipt.weldment.inspection_cost === supplied.inspection_cost &&
+      same(receipt.charges, scope.charges),
+  );
   await view(reviewer, "weldment-reviewed", true);
 
   await button(supplier, "Correct bid").click();

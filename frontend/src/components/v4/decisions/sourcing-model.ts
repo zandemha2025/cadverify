@@ -1,4 +1,4 @@
-import { R } from "../routes";
+import { R } from "../routes.ts";
 import type { Worksheet } from "./domain";
 
 export const supplier = "/supplier-evidence";
@@ -28,6 +28,14 @@ export const charges = {
   inspection: "Inspection",
   minimum: "Minimum order surcharge",
 };
+export const receiptChargeFields = (Object.keys(charges) as (keyof typeof charges)[]).map((key) => ({
+  key,
+  label: charges[key],
+  name: "charge_" + key,
+}));
+export function receiptCharges(data: FormData) {
+  return Object.fromEntries(receiptChargeFields.map(({ key, name }) => [key, textField(data, name)]));
+}
 export type Permission = keyof typeof rights;
 export type Contact = {
   id: string;

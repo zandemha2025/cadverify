@@ -6,7 +6,15 @@ import { Empty, Field, Problem, Save, Waiting } from "./components";
 import { useRead, useOperation } from "./data";
 import { validHash, type Queue, type Usage } from "./domain";
 import { Facts, SourceData } from "./facts";
-import { sentPath, supplier, textField, fields, charges, type RequestDetail } from "./sourcing-model";
+import {
+  sentPath,
+  supplier,
+  textField,
+  fields,
+  receiptChargeFields,
+  receiptCharges,
+  type RequestDetail,
+} from "./sourcing-model";
 import { Price } from "./sourcing-parts";
 import { entryUrl, jobFields, stageFields, type Stage } from "./evidence-model";
 import { PreviewBatch } from "./evidence-stage";
@@ -272,7 +280,7 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
           }
         : {}),
       ...(withLead ? { lead_days: Number(data.get("lead_days")), lead_basis: text("lead_basis") } : {}),
-      ...(allCosts ? { charges: fields(data, Object.keys(charges)) } : {}),
+      ...(allCosts ? { charges: receiptCharges(data) } : {}),
       ...(fab
         ? {
             weldment: {
@@ -472,13 +480,8 @@ function Entry({ row, request, corrects }: { row: Usage; request?: RequestDetail
         </label>
         {allCosts ? (
           <div className="desk-grid">
-            {Object.entries(charges).map(([key, label]) => (
-              <Amount
-                key={key}
-                name={key}
-                label={label}
-                value={offer?.scope?.charges?.[key as keyof typeof charges]}
-              />
+            {receiptChargeFields.map(({ key, label, name }) => (
+              <Amount key={key} name={name} label={label} value={offer?.scope?.charges?.[key]} />
             ))}
           </div>
         ) : (
