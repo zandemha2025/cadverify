@@ -1453,8 +1453,8 @@ async def _extract_assembly_async(data: bytes, filename: str, *, mesh_single_par
 async def _run_assembly_analysis(
     model,
     *,
-    material_class: str,
-    region: str,
+    material_class: str | None,
+    region: str | None,
     assemblies_per_year: Optional[int],
 ) -> dict:
     """Run the P3 per-part DFM + should-cost + interference off the event loop,
@@ -1590,8 +1590,8 @@ async def _validate_assembly_model(request, data, file, fmt, format, material_cl
     if fmt == "analysis":
         return await _run_assembly_analysis(
             model,
-            material_class=material_class or "aluminum",
-            region=region or "US",
+            material_class=material_class,
+            region=region,
             assemblies_per_year=assemblies_per_year,
         )
 

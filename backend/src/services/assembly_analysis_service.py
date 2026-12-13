@@ -96,29 +96,22 @@ _BOUNDARIES = {
         "quantities for an order."
     ),
     "annual_volume": (
-        "USER-DECLARED: annual volume = per-assembly quantity × assemblies_per_year. "
-        "assemblies_per_year is not in the geometry; unset => cost is reported at the "
-        "estimated group quantity unless you supply a yearly build count."
+        "A yearly build count multiplies the matching occurrences in one assembly. "
+        "Without it, the price uses one build."
     ),
     "material_class": (
-        "DEFAULT ASSUMPTION: AP203/AP214 geometry carries no material. The costed "
-        "material_class is a stated default (overridable), not derived from the part. "
-        "A per-part material inference is a future labelled tier."
+        "Pricing uses one material class for made parts. Confirm the grade against the drawing. "
+        "Catalog hardware uses separate reference prices."
     ),
     "interference": (
         "Intersection volume and surface gap come from the positioned meshes. "
         "A threaded fastener can have EXPECTED overlap. Review the nominal geometry, "
         "fit and tolerance before treating a signal as a defect."
     ),
-    "service_world": (
-        "NOT BUILT HERE (future SUGGESTION tier): inferring a part's service world "
-        "(exterior/internal) from its role/position would be a labelled suggestion the "
-        "user confirms, never a fabricated fact."
-    ),
+    "service_world": "A part's position cannot establish its service conditions or operating duty.",
     "interface_dfm_and_gdt": (
-        "GATED TIER (needs AP242 + a B-rep kernel / OCP): which faces MATE with a "
-        "neighbour (interface-DFM) and tolerance STACK-UP are not reconstructable "
-        "from this triangulated extraction and are NOT faked here."
+        "Review the controlled drawings for mating surfaces and tolerance stack-up. "
+        "The mesh alone cannot confirm the fit."
     ),
 }
 
@@ -180,53 +173,18 @@ def _dfm_summary(result, material_class: str, prefer: Optional[list[str]] = None
     constraints, floating a "best: DLP Resin" above a "make-now: CNC Turning".
     """
     from src.matcher.profile_matcher import best_process_for_material
+    from src.services.assembly_pricing import findings
 
     issues = list(result.universal_issues)
     best_pt = best_process_for_material(result, material_class, prefer=prefer)
     best_proc = best_pt.value if best_pt is not None else None
-    # Surface the most severe issues first (error before warning before info).
-    _rank = {"error": 0, "warning": 1, "info": 2}
-    top = sorted(
-        issues,
-        key=lambda i: _rank.get(getattr(i.severity, "value", str(i.severity)), 3),
-    )[:5]
+
     return {
         "verdict": result.overall_verdict,
         "best_process": best_proc,
-        "best_process_basis": (
-            f"most-manufacturable process makeable in the "
-            f"'{material_class}' material class (material-aware DFM)"
-        ),
-        "issue_count": len(issues),
-        "top_issues": [
-            {
-                "code": i.code,
-                "severity": getattr(i.severity, "value", str(i.severity)),
-                "message": i.message,
-            }
-            for i in top
-        ],
+        "best_process_basis": f"highest manufacturability score in the {material_class} material class",
+        **findings(issues),
     }
-
-
-def _compact_estimates(rd: dict) -> list[dict]:
-    """The should-cost numbers, compacted from ``report_to_dict``'s estimates —
-    the real per-quantity unit cost + DFM readiness, kept lean for an 18-part
-    response. The full glass-box engine ran; this is its headline table."""
-    out: list[dict] = []
-    for e in rd.get("estimates") or []:
-        out.append({
-            "process": e.get("process"),
-            "material": e.get("material"),
-            "quantity": e.get("quantity"),
-            "unit_cost_usd": e.get("unit_cost_usd"),
-            "fixed_cost_usd": e.get("fixed_cost_usd"),
-            "variable_cost_usd": e.get("variable_cost_usd"),
-            "est_error_band_pct": e.get("est_error_band_pct"),
-            "dfm_verdict": e.get("dfm_verdict"),
-            "lead_time": e.get("lead_time"),
-        })
-    return out
 
 
 # ── COTS / standard-hardware detection (Fix 3) ──────────────────────────────
@@ -451,8 +409,8 @@ def analyze_one_part(
     *,
     quantity: int,
     cost_quantity: int,
-    material_class: str,
-    region: str,
+    material_class: str | None,
+    region: str | None,
 ) -> dict:
     """Run the EXISTING single-part DFM + should-cost engine on ONE part's mesh.
 
@@ -483,14 +441,16 @@ def analyze_one_part(
         # (not at module load) so this service never creates an import cycle.
         from src.api.routes import _run_cost_engine
         from src.costing import EstimateOptions, estimate_decision, report_to_dict
+        from src.services.assembly_pricing import priced_routes
 
         result, m, features = _run_cost_engine(mesh, f"{part.name}.step")
+        material = material_class or "aluminum"
         options = EstimateOptions(
             quantities=[int(cost_quantity)],
-            material_class=material_class,
-            material_class_is_user=(material_class != "polymer"),
-            region=region,
-            region_is_user=(region != "US"),
+            material_class=material,
+            material_class_is_user=material_class is not None,
+            region=region or "US",
+            region_is_user=region is not None,
         )
         report = estimate_decision(result, m, features, options)
         rd = report_to_dict(report)
@@ -531,7 +491,7 @@ def analyze_one_part(
         routing = rd.get("routing") or {}
         prefer = [p for p in (dec.get("make_now_process"),
                               routing.get("recommended_process")) if p]
-        base["dfm_summary"] = _dfm_summary(result, material_class, prefer=prefer)
+        base["dfm_summary"] = _dfm_summary(result, material, prefer=prefer)
 
         if rd.get("status") == "GEOMETRY_INVALID":
             # A real, honest engine refusal (volume<=0 / non-watertight): surfaced,
@@ -555,15 +515,9 @@ def analyze_one_part(
                 ),
             }
         else:
-            base["should_cost"] = {
-                "status": rd.get("status"),
-                "cost_quantity": int(cost_quantity),
-                "make_now_process": dec.get("make_now_process"),
-                "make_now_material": dec.get("make_now_material"),
-                "crossover_qty": dec.get("crossover_qty"),
-                "recommendation": dec.get("recommendation"),
-                "estimates": _compact_estimates(rd),
-            }
+            base["should_cost"] = priced_routes(
+                rd, result, int(cost_quantity), material, declared=material_class is not None,
+            )
 
         if cots:
             base["cots"] = cots
@@ -817,8 +771,8 @@ def _reconcile_fastener_sizes(selected, reps: dict, shared_by_sig: dict) -> None
 def analyze_assembly_sync(
     model,
     *,
-    material_class: str = "aluminum",
-    region: str = "US",
+    material_class: str | None = None,
+    region: str | None = None,
     assemblies_per_year: Optional[int] = None,
     max_parts: Optional[int] = None,
     time_budget_sec: float = 55.0,
@@ -951,8 +905,10 @@ def analyze_assembly_sync(
         "designs_analyzed": len(shared_by_sig),
         "interference": interference,
         "cost_context": {
-            "material_class": material_class,
-            "region": region,
+            "material_class": material_class or "aluminum",
+            "material_source": "declared" if material_class is not None else "default",
+            "region": region or "US",
+            "region_source": "declared" if region is not None else "default",
             "assemblies_per_year": apy,
             "quantity_basis": (
                 "annual = per-assembly-count × assemblies_per_year"
