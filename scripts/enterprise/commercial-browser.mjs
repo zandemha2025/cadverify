@@ -142,6 +142,39 @@ await checkWorkspace(async (workspace) => {
   await p.getByText("Shop adjustment on hold.", { exact: false }).first().waitFor();
   const held = await req(p, "supplier-evidence/impact");
   rec("An older shop adjustment is held", held.data?.promotion_blockers.includes("unverified_shop_adjustment"));
+  const adjustmentId = held.data.legacy.shop_adjustment.id;
+  const links = p.locator("details").filter({ has: p.getByText("Inspect adjustment links", { exact: true }) });
+  const inspect = async (status, report) => {
+    await links.locator("summary").press("Enter");
+    await links.getByText(adjustmentId, { exact: true }).waitFor();
+    const text = await links.innerText();
+    const decision = report.legacy.decisions.find((d) => d.id === fx.historical);
+    const adjustment = report.legacy.shop_adjustments.find((a) => a.id === adjustmentId);
+    const [route] = decision.calibrated_routes;
+    return (
+      [fx.historical, "cnc_3axis", "250", status, "Withheld"].every((part) => text.includes(part)) &&
+      !text.includes("1.35") &&
+      report.promotion_blockers.includes("unverified_decision_lineage") &&
+      decision.impact === "unknown" &&
+      !decision.quarantined &&
+      route.adjustment_id === adjustmentId &&
+      route.link === "recorded" &&
+      route.quantity === 250 &&
+      !("cost_factor" in route) &&
+      !("factor" in route) &&
+      adjustment.status === status.toLowerCase() &&
+      !adjustment.sources_current &&
+      !Object.keys(adjustment.factors).length
+    );
+  };
+  rec(
+    "A held shop adjustment links to the saved decision without disclosing factors",
+    await inspect("Held", held.data),
+  );
+  await noClip(p, 320, "rtl");
+  await links.scrollIntoViewIfNeeded();
+  await view(p, "adjustment-link-320");
+  await noClip(p, 1280);
   await p.getByRole("link", { name: "Actual costs", exact: true }).first().click();
   await p.getByText("Shop adjustment on hold.", { exact: true }).waitFor();
   await noClip(p, 320);
@@ -181,6 +214,18 @@ await checkWorkspace(async (workspace) => {
     "The hold clears after a fresh read",
     !(await p.getByText("Shop adjustment on hold.", { exact: false }).count()),
   );
+  const stale = await req(p, "supplier-evidence/impact/quarantine", "POST", {
+    fingerprint: held.data.legacy.fingerprint,
+    reason: "Review captured before undo",
+  });
+  rec("A pre-undo impact review cannot quarantine the decision", stale.status === 409);
+  const afterUndo = await req(p, "supplier-evidence/impact");
+  rec(
+    "Retired adjustment links survive undo without clearing unknown impact",
+    await inspect("Undone", afterUndo.data),
+  );
+  await links.scrollIntoViewIfNeeded();
+  await view(p, "adjustment-link-retired");
   await lookup("out of date");
   await by(p, "Reason for quarantine").fill("Unverified synthetic source");
   await p.getByRole("checkbox", { name: /reviewed the affected/ }).check();

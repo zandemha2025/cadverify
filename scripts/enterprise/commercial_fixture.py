@@ -39,6 +39,7 @@ async def prepare():
         from src.auth.hashing import hmac_index, mint_token
         from src.db.engine import dispose_engine, get_session_factory
         from src.db.models import ApiKey, Batch, BatchItem, CostDecision, OrgCalibration
+        from src.services.calibration_service import overlay
         from src.services.usage_access import now
         from tests.test_rfq_supplier_copy_pg import RESULT
 
@@ -49,18 +50,21 @@ async def prepare():
                 "WHERE email_lower=:email AND organizations.name='Workshop · owner'"), {"email": owner})).one()
             db.add(ApiKey(user_id=uid, org_id=org, name="Local Fusion check", prefix=prefix, secret_hash=secret,
                           hmac_index=hmac_index(token), scope="read_write", expires_at=now() + timedelta(minutes=10)))
+            # Before source fingerprints, an applied adjustment could outlive its jobs.
+            adjustment = OrgCalibration(org_id=org, applied_by=uid, status="applied",
+                                        factors={"cnc_3axis": {"cost": 1.35, "cost_parts": 8}}, basis={"parts": 8})
+            db.add(adjustment)
+            await db.flush()
             demo = CostDecision(
                 user_id=uid, org_id=org, mesh_hash=hashlib.sha256(os.urandom(16)).hexdigest(),
                 params_hash="fixture-only", engine_version="fixture", filename="Historical.step", file_type="step",
-                result_json={**RESULT, "estimates": [{**RESULT["estimates"][0], "calibration": {"factor": 1.35}}]},
+                result_json=overlay(RESULT, adjustment.factors, calibration_id=adjustment.ulid,
+                                    applied_at=adjustment.applied_at.isoformat()),
                 approval_status="approved", approved_at=now(), quantities=[250], make_now_process="cnc_3axis",
             )
             batch = Batch(user_id=uid, org_id=org, status="completed", job_type="catalog", input_mode="zip",
                           manifest_json={"catalog": {"quantity": 250, "items": {}}})
             db.add_all([demo, batch])
-            # Before source fingerprints, an applied adjustment could outlive its jobs.
-            db.add(OrgCalibration(org_id=org, applied_by=uid, status="applied",
-                                  factors={"sls": {"cost": 1.2}}, basis={"parts": 8}))
             await db.flush()
             db.add(BatchItem(batch_id=batch.id, org_id=org, filename=demo.filename,
                              status="completed", cost_decision_id=demo.id))

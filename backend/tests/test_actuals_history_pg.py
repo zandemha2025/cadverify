@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from src.api.actuals import router
+from src.api.supplier_evidence import router as evidence_router
 from src.auth.dashboard_session import COOKIE_NAME, sign
 from src.auth.rate_limit import limiter
 from src.db.engine import get_session_factory
@@ -20,6 +21,7 @@ from src.db.models import (
     GroundTruthRecordRow,
     OrgCalibration,
 )
+from src.services.calibration_service import apply_org_calibration
 from src.services.cost_decision_service import CALIBRATION_HOLD
 from src.services.usage_access import now
 
@@ -65,6 +67,7 @@ async def records(tmp_path, monkeypatch):
         app = FastAPI()
         app.state.limiter = limiter
         app.include_router(router)
+        app.include_router(evidence_router, prefix="/evidence")
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
                                cookies={COOKIE_NAME: sign(w["user"])}) as client:
             yield client, w
@@ -157,10 +160,84 @@ async def test_numerous_undos_cannot_hide_the_active_adjustment(records):
             db.add(OrgCalibration(org_id=w["org"], status="undone", applied_by=w["user"],
                                   factors={"cnc_3axis": {"cost": 1.1}}, basis={}))
     state = await get(client, "/calibration")
-    current, = [h for h in state["history"] if h["in_effect"]]
-    assert current == applied and current["factors"]
+    active = [h for h in state["history"] if h["in_effect"]]
+    assert active == [applied]
+    current = active[0]
+    assert current["factors"]
     assert (await get(client, "/accuracy"))["calibration"] == current
     assert (await get(client, "/report"))["calibration"] == current
+
+
+async def test_impact_tracks_a_saved_adjustment_past_undo_and_loss_of_sources(records):
+    client, w = records
+    applied = await apply_fixture(client, w)
+    key = applied["id"]
+    async with get_session_factory()() as db, db.begin():
+        target = (await db.scalars(select(CostDecision).filter_by(ulid=w["single"]))).one()
+        saved = await apply_org_calibration(db, w["org"], _result(4, 40))
+        assert saved["calibration"]["id"] == key
+        target.result_json = saved
+
+    async def review(status, verified):
+        report = await get(client, "/evidence/impact")
+        assert "unverified_decision_lineage" in report["promotion_blockers"]
+        legacy = report["legacy"]
+        decision, = [r for r in legacy["decisions"] if r["id"] == w["single"]]
+        assert decision["impact"] == "unknown" and not decision["quarantined"]
+        assert [(r["quantity"], r["adjustment_id"], r["link"]) for r in decision["calibrated_routes"]] == [
+            (1, key, "recorded"), (100, key, "recorded"),
+        ]
+        trace, = [a for a in legacy["shop_adjustments"] if a["id"] == key]
+        assert trace["status"] == status and trace["sources_current"] is verified
+        if verified:
+            assert trace["factors"]["cnc_3axis"]["cost"] == applied["factors"]["cnc_3axis"]["cost"]
+        else:
+            assert trace["factors"] == {}
+        return legacy["fingerprint"]
+
+    original = await review("active", True)
+    assert (await client.post("/calibration/undo?expected=" + key)).status_code == 200
+    async with get_session_factory()() as db, db.begin():
+        for _ in range(21):
+            db.add(OrgCalibration(org_id=w["org"], status="undone", applied_by=w["user"], factors={}, basis={}))
+    assert key not in {r["id"] for r in (await get(client, "/calibration"))["history"]}
+    retired = await review("undone", True)
+    assert retired != original
+    async with get_session_factory()() as db, db.begin():
+        source = (await db.scalars(select(GroundTruthRecordRow).filter_by(org_id=w["org"], part_id="job-3"))).one()
+        source.actual_unit_cost_usd = 48
+    changed = await review("undone", False)
+    assert changed != retired
+    body = {"fingerprint": retired, "reason": "Prior review"}
+    assert (await client.post("/evidence/impact/quarantine", json=body)).status_code == 409
+    assert await review("undone", False) == changed
+    async with get_session_factory()() as db:
+        target = (await db.scalars(select(CostDecision).filter_by(ulid=w["single"]))).one()
+        assert target.result_json == saved
+
+
+async def test_impact_never_resolves_another_workspaces_adjustment(records):
+    client, w = records
+    other = await _seed()
+    try:
+        async with get_session_factory()() as db, db.begin():
+            foreign = OrgCalibration(org_id=other["org"], applied_by=other["user"], status="applied",
+                                     factors={"cnc_3axis": {"cost": 1.35}}, basis={})
+            db.add(foreign)
+            await db.flush()
+            key = foreign.ulid
+            target = (await db.scalars(select(CostDecision).filter_by(ulid=w["single"]))).one()
+            result = _result(4, 40)
+            result["estimates"][0]["calibration"] = {"id": key, "cost_factor": 1.35}
+            target.result_json = result
+        report = await get(client, "/evidence/impact")
+        assert key not in str(report) and report["legacy"]["shop_adjustments"] == []
+        decision, = [r for r in report["legacy"]["decisions"] if r["id"] == w["single"]]
+        route, = decision["calibrated_routes"]
+        assert decision["impact"] == "unknown" and route["link"] == "unresolved"
+        assert route["adjustment_id"] is None
+    finally:
+        await _cleanup(other)
 
 
 @pytest.mark.parametrize("failure", ["missing", "held", "changed"])
@@ -204,7 +281,9 @@ async def test_two_runs_with_the_same_file_keep_separate_quantity_breaks(records
                                                (newer, "later", "small", 75, 80)]:
         payload = await get(client, "/accuracy?run=" + run)
         values = {r["reference"]: r for r in payload["rows"]}
-        assert values[match]["cost"]["actual"] == observed and values[match]["cost"]["estimate"] == price
+        cost = values[match]["cost"]
+        assert cost is not None, values[match]["note"]
+        assert cost["actual"] == observed and cost["estimate"] == price
         assert values[skip]["cost"] is None and values[skip]["note"]
         assert payload["summary"]["record_basis"] == "run"
 

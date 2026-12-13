@@ -126,15 +126,7 @@ async def active_calibration(session: AsyncSession, org_id: str) -> Optional[Org
     return latest if latest and await _current(session, latest) else None
 
 
-async def shop_status(session: AsyncSession, org_id: str) -> dict:
-    row = await _latest(session, org_id)
-    if not row:
-        return {"status": "absent"}
-    return {"status": "active" if await _current(session, row) else "held", "id": row.ulid,
-            "applied_at": _iso(row.applied_at), "source_sha256": (row.basis or {}).get("source_sha256")}
-
-
-async def history(session: AsyncSession, org_id: str, limit: int = 20) -> list[OrgCalibration]:
+async def history(session: AsyncSession, org_id: str, limit: int | None = 20) -> list[OrgCalibration]:
     return list((await session.execute(
         select(OrgCalibration)
         .where(OrgCalibration.org_id == org_id)
@@ -157,16 +149,43 @@ def _iso(dt) -> Optional[str]:
     return dt.isoformat() if dt else None
 
 
-async def public_history(session: AsyncSession, org_id: str) -> list[dict]:
-    rows = await history(session, org_id)
+async def _reviewed_history(session: AsyncSession, org_id: str, limit: int | None):
+    rows = await history(session, org_id, limit)
     active = next((r for r in rows if r.status == "applied"), None)
-    if active is None and rows:
+    if active is None and limit is not None and len(rows) == limit:
         active = await _latest(session, org_id)
         if active:
             rows.append(active)
-    who = await _emails(session, {r.applied_by for r in rows} | {r.undone_by for r in rows})
     signatures = await _fingerprints(session, org_id, {pair for row in rows for pair in _pairs(row)})
     verified = {row.ulid for row in rows if _matches(row, signatures)}
+    return rows, active, verified
+
+
+async def shop_impact(session: AsyncSession, org_id: str) -> tuple[dict, dict]:
+    """An old decision can refer to a retired application beyond the recent history page."""
+    rows, active, verified = await _reviewed_history(session, org_id, limit=None)
+    current = {"status": "absent"}
+    adjustments = {}
+    for row in rows:
+        valid = row.ulid in verified
+        summary = {"id": row.ulid, "applied_at": _iso(row.applied_at),
+                   "source_sha256": (row.basis or {}).get("source_sha256")}
+        if row is active:
+            status = "active" if valid else "held"
+            current = {**summary, "status": status}
+        else:
+            status = "undone" if row.status == "undone" else "superseded"
+        adjustments[row.ulid] = {
+            **summary, "status": status, "undone_at": _iso(row.undone_at), "sources_current": valid,
+            "factors": {process: {k: f.get(k) for k in ("cost", "hours")}
+                        for process, f in row.factors.items()} if valid else {},
+        }
+    return current, adjustments
+
+
+async def public_history(session: AsyncSession, org_id: str) -> list[dict]:
+    rows, active, verified = await _reviewed_history(session, org_id, limit=20)
+    who = await _emails(session, {r.applied_by for r in rows} | {r.undone_by for r in rows})
     return [
         {
             "id": r.ulid,

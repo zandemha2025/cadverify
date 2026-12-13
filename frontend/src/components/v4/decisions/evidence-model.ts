@@ -77,12 +77,27 @@ export type Fit = {
   history?: Array<{ decision: "approve" | "rollback"; actor: number | null; at: string }>;
   hold_reason?: string | null;
 };
+type Adjustment = {
+  id: string;
+  status: "active" | "held" | "superseded" | "undone";
+  sources_current: boolean;
+  applied_at: string;
+  undone_at: string | null;
+  factors: Record<string, { hours: number | null; cost: number | null }>;
+};
+type AdjustedRoute = {
+  process: string | null;
+  quantity: number | null;
+  link: "recorded" | "conflict" | "unresolved" | "measured" | "summary_only";
+  adjustment_id: string | null;
+};
 export type Impact = {
   promotion_blockers: string[];
   legacy: {
     fingerprint: string;
     bundle: { status: string; costable_jobs?: number; held_out?: number };
     shop_adjustment?: { status: "active" | "held" | "absent" };
+    shop_adjustments?: Adjustment[];
     sources: Record<string, number>;
     decisions: Array<{
       id: string;
@@ -90,6 +105,7 @@ export type Impact = {
       stale: boolean;
       quarantined: boolean;
       pdf_count: number | null;
+      calibrated_routes?: AdjustedRoute[];
     }>;
   };
 };

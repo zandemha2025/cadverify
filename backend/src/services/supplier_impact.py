@@ -15,10 +15,10 @@ from src.db.models import AuditLog, CostDecision, GroundTruthRecordRow
 from src.db.supplier_evidence import CostEvidence, EvidenceFit
 from src.services import usage_access as access
 from src.services.audit_service import append_audit_entry
-from src.services.calibration_service import shop_status
+from src.services.calibration_service import shop_impact
 from src.services.cost_decision_service import CALIBRATION_HOLD, is_quarantined
-from src.services.share_links import close_link
 from src.services.groundtruth_service import PUBLIC_QUOTE_SOURCE, inspect_calibration
+from src.services.share_links import close_link
 from src.services.supplier_evidence import actor, exclusions
 from src.services.supplier_inbox import Digest, Label, StrictBody, digest
 from src.services.supplier_receipts import Receipt
@@ -49,6 +49,50 @@ def _pdf_counts(decisions):
             for key in decisions if key.isalnum()}
 
 
+def _adjustment_conflicts(header: dict, cal: dict, process: str | None, adjustment: dict) -> bool:
+    if header.get("id", cal["id"]) != cal["id"]:
+        return True
+    if "processes" in header and (not isinstance(header["processes"], list) or process not in header["processes"]):
+        return True
+    if any(record.get("applied_at", adjustment["applied_at"]) != adjustment["applied_at"]
+           for record in (cal, header)):
+        return True
+    if not adjustment["sources_current"]:
+        return False
+    factors = adjustment["factors"].get(process)
+    return not factors or any(cal.get(name + "_factor", factor) != factor for name, factor in factors.items())
+
+
+def _calibrated_routes(result: dict, adjustments: dict) -> list[dict]:
+    """Report recorded references only. Even a matching ID cannot clear a historical price."""
+    summary = result.get("calibration")
+    header = summary if isinstance(summary, dict) else {}
+    routes = []
+    for estimate in result.get("estimates") or []:
+        if not isinstance(estimate, dict):
+            continue
+        raw = estimate.get("calibration")
+        cal = raw if isinstance(raw, dict) else {}
+        confidence = estimate.get("confidence")
+        confidence = confidence if isinstance(confidence, dict) else {}
+        method = confidence.get("method")
+        if not (raw or confidence.get("validated") or method == "measured-residual"):
+            continue
+        process = estimate.get("process") if isinstance(estimate.get("process"), str) else None
+        key = cal.get("id")
+        adjustment = adjustments.get(key) if isinstance(key, str) else None
+        link = "unresolved" if raw else "measured"
+        if adjustment:
+            link = "conflict" if _adjustment_conflicts(header, cal, process, adjustment) else "recorded"
+        routes.append({"process": process, "quantity": estimate.get("quantity"), "basis": method,
+                       "link": link, "adjustment_id": key if adjustment else None})
+    # The overlay writes an empty process list when no route used the adjustment.
+    if summary and header.get("processes") != [] and all(r["link"] == "measured" for r in routes):
+        routes.append({"process": None, "quantity": None, "basis": None,
+                       "link": "summary_only", "adjustment_id": None})
+    return routes
+
+
 async def _legacy(session, ctx, *, lock=False):
     receipts = Counter()
     raw = await session.execute(select(GroundTruthRecordRow.source_type, GroundTruthRecordRow.source,
@@ -64,23 +108,17 @@ async def _legacy(session, ctx, *, lock=False):
     records = select(CostDecision).where(CostDecision.org_id == ctx.org_id).order_by(CostDecision.id)
     rows = list(await session.scalars(records.with_for_update() if lock else records))
     pdfs = await asyncio.to_thread(_pdf_counts, [r.ulid for r in rows])
+    current, adjustments = await shop_impact(session, ctx.org_id)
     decisions = []
     for row in rows:
-        routes = []
-        for estimate in (row.result_json or {}).get("estimates", []) or []:
-            cal = estimate.get("calibration") or {}
-            confidence = estimate.get("confidence") or {}
-            if cal or confidence.get("validated"):
-                routes.append({"process": estimate.get("process"), "quantity": estimate.get("quantity"),
-                               "factor": cal.get("factor") if isinstance(cal, dict) else None,
-                               "basis": confidence.get("method")})
+        routes = _calibrated_routes(row.result_json or {}, adjustments)
         decisions.append({"id": row.ulid, "model_version": row.engine_version,
                           "result_sha256": digest(row.result_json), "calibrated_routes": routes,
                           "impact": "unknown" if routes else "no_calibration_recorded",
                           "quarantined": is_quarantined(row),
                           "stale": bool(row.stale_at and row.stale_at <= access.now()), "pdf_count": pdfs.get(row.ulid)})
     data = {"sources": dict(receipts), "bundle": bundle, "decisions": decisions,
-            "shop_adjustment": await shop_status(session, ctx.org_id),
+            "shop_adjustment": current, "shop_adjustments": list(adjustments.values()),
             "pdf_scope": "current_local_cache_only", "downloaded_copies": "unknown"}
     return {**data, "fingerprint": digest(data)}, rows
 

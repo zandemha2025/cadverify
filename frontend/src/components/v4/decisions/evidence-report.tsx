@@ -372,6 +372,59 @@ export function Studies({ records }: { records: Evidence[] }) {
   );
 }
 
+const linkDescription = {
+  recorded: "Saved adjustment ID",
+  conflict: "Saved details conflict with the adjustment record",
+  unresolved: "No matching adjustment in this workspace",
+  measured: "Measured range only",
+  summary_only: "Adjustment recorded without a route",
+};
+
+function AdjustmentLinks({ legacy }: { legacy: Impact["legacy"] }) {
+  const [open, show] = useState(false);
+  const decisions = legacy.decisions.filter((r) => r.calibrated_routes?.length);
+  if (!legacy.shop_adjustments || !decisions.length) return null;
+  const byId = new Map(legacy.shop_adjustments.map((a) => [a.id, a]));
+  return (
+    <details className="desk-fold" onToggle={(e) => show(e.currentTarget.open)}>
+      <summary>Inspect adjustment links</summary>
+      <p>
+        The price impact remains unknown. A saved ID identifies the adjustment. Undo affects future estimates
+        and leaves the original decision unchanged.
+      </p>
+      {open &&
+        decisions.map((decision) => (
+          <div className="desk-event" key={decision.id}>
+            <h3>Decision <bdi>{decision.id}</bdi></h3>
+            {decision.calibrated_routes?.map((route, i) => {
+              const adjustment = route.adjustment_id && byId.get(route.adjustment_id);
+              return (
+                <Facts
+                  key={i}
+                  values={{
+                    process: route.process,
+                    quantity: route.quantity,
+                    reference: linkDescription[route.link],
+                    ...(adjustment && {
+                      adjustment_id: adjustment.id,
+                      status: titleCase(adjustment.status),
+                      applied: stamp(adjustment.applied_at),
+                      ...(adjustment.undone_at && { undone: stamp(adjustment.undone_at) }),
+                      factors:
+                        adjustment.sources_current && route.link === "recorded" && route.process
+                          ? adjustment.factors[route.process]
+                          : "Withheld",
+                    }),
+                  }}
+                />
+              );
+            })}
+          </div>
+        ))}
+    </details>
+  );
+}
+
 export function Lineage() {
   const data = useRead<Impact>(supplier + "/impact");
   const op = useOperation();
@@ -439,6 +492,7 @@ export function Lineage() {
         </p>
         <h3>Historical records by source</h3>
         <Facts values={legacy.sources} />
+        <AdjustmentLinks legacy={legacy} />
         <SourceData label="Inspect all affected decision IDs, versions and hashes" value={legacy} />
       </section>
       {!!unknown.length && (
