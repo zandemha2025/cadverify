@@ -77,6 +77,7 @@ def test_only_quotes_for_the_physical_site_use_the_dated_schedule():
     case["alternatives"].append({**case["alternatives"][-1], "plant": "Y"})
     result = run(inputs)
     assert result["arrival_min"] == 395
+    assert result["alternatives"][-2]["total_cents"] is None, "An unmatched facility borrowed a dated price"
     assert [row["total_cents"] for row in result["alternatives"]] == [10025, 10325, 9625, None, 9625]
     assert result["alternatives"][-2]["reason"] == "calendar belongs to another site"
     case["plants"][1]["name"] = "renamed"

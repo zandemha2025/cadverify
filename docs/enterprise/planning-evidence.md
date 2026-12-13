@@ -114,6 +114,14 @@ cat "$out/results.json"
 
 The [portfolio tests](../../backend/tests/test_planning_portfolio.py) vary each guard independently. The [decision cases](../../backend/tests/test_planning_decisions.py) cover the interactive scheduler and finance totals. The [signed API suite](../../backend/tests/test_planning_api_pg.py) verifies persistence and access.
 
+The [planning controls](../../scripts/enterprise/planning_controls.py) copy the calculation code and focused tests to a private temporary directory. Each broken rule must fail its own assertion. The intact suite must pass before and after each group of changes. Run from the repository root with the backend environment active. No server or database is required.
+
+```sh
+out=$(mktemp -d)
+python -B scripts/enterprise/planning_controls.py "$out"
+cat "$out/planning-controls.json"
+```
+
 | Package and code | Reproduce and check | Remaining boundary |
 | --- | --- | --- |
 | P01 · [Schedule](../../backend/src/planning/schedule.py) | The engine checks 441 small calendar pairs against exhaustive search. Two 180-minute jobs cannot share a 240-minute resource window. A three-unit job split into two batches misses minute 249, frees both windows and fits by minute 250. Moving a job, removing an operator and choosing an alternate show the displaced jobs. A concurrent save returns 409. | Priority, due date and ID determine first feasible placement. The check establishes no general optimum. Unknown outside queues withhold delivery. No real booking occurs. |

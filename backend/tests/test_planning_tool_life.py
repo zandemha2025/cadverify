@@ -46,7 +46,7 @@ def test_a_single_new_reservation_breaks_an_exact_fit_without_counting_life_twic
     case["tool"]["reserved"] = 99
     assert trial(inputs)["options"][0]["plan"] == "review"
     case["tool"]["reserved"] += 1
-    assert trial(inputs)["options"][0]["cycles_short"] == 1
+    assert trial(inputs)["options"][0]["cycles_short"] == 1, "A new reservation did not reduce available life"
     case["tool"]["reserved"] = 0
     case["options"][0]["restored_cycles"] = 40
     assert trial(inputs)["options"][0]["cycles_short"] == 1

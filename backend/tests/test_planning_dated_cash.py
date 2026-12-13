@@ -30,7 +30,8 @@ def run(inputs):
 
 def assert_partial(result):
     assert result["annual_net_cents"] == 100
-    assert result["npv_cents"] is None and result["discounted_schedule"] == []
+    assert result["npv_cents"] is None, "The missing second order kept its dated cash flow"
+    assert result["discounted_schedule"] == []
     assert result["dated_flow_gap"] == {"unassigned": ["order-2"], "uncovered": []}
 
 
