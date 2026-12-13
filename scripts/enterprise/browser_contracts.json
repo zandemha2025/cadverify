@@ -299,10 +299,15 @@
     "artifact": "v4-held.png"
   },
   "coverage": {
-    "minimum": 29,
+    "minimum": 38,
     "required": [
       "Setup and inspection survive a quantity change",
-      "Incomplete routes stay outside finished prices"
+      "Incomplete routes stay outside finished prices",
+      "Choosing Plastic records USER for the same class",
+      "Automatic requests a fresh material decision",
+      "Automatic restores DEFAULT in the saved record",
+      "Reopened Specs shows Automatic with Default Plastic",
+      "Stored material changes send no new file"
     ],
     "artifact": "coverage-320.png"
   },

@@ -567,6 +567,8 @@ jobs:
             ${{ runner.temp }}/decision-proof/footwear/results.json
             ${{ runner.temp }}/decision-proof/progress/stored-*-result.png
             ${{ runner.temp }}/decision-proof/progress/results.json
+            ${{ runner.temp }}/decision-proof/coverage/material-*.png
+            ${{ runner.temp }}/decision-proof/coverage/results.json
             ${{ runner.temp }}/decision-proof/planning/reserved-tool.png
             ${{ runner.temp }}/decision-proof/planning/held-job.png
             ${{ runner.temp }}/decision-proof/planning-portfolio/dated-cash-*.png
