@@ -171,14 +171,16 @@ def test_e2e_undeclared_material_fills_from_cad_with_cad_provenance(client):
     assert a["provenance"] == Provenance.CAD.value
 
 
-def test_e2e_explicit_user_declaration_overrides_cad(client):
+@pytest.mark.parametrize("material", ["polymer", "steel"])
+def test_e2e_explicit_user_declaration_overrides_cad(client, material):
     _skip_if_no_step_support()
-    r = _post(client, _MATERIAL_STEP, qty="50", material_class="steel")
+    r = _post(client, _MATERIAL_STEP, qty="50", material_class=material)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["material_class"] == "steel"
+    assert body["material_class"] == material
+    assert not body.get("material_inference")
     a = _material_assumption(body)
-    assert a["unit"] == "steel"
+    assert a["unit"] == material
     assert a["provenance"] == Provenance.USER.value
 
 
@@ -191,3 +193,35 @@ def test_e2e_no_material_step_stays_default_unchanged(client):
     a = _material_assumption(body)
     assert a["unit"] == "polymer"
     assert a["provenance"] == Provenance.DEFAULT.value
+
+
+@pytest.mark.parametrize("endpoint", ["/api/v1/validate/cost", "/api/v1/validate/cost/demo"])
+@pytest.mark.parametrize("declaration", [None, "polymer"])
+def test_sheet_shape_respects_explicit_plastic(client, stl_bytes_of, endpoint, declaration):
+    import trimesh
+
+    # Same number of solids, dimensions and quantity as the thin calibration tab.
+    tab = stl_bytes_of(trimesh.creation.box(extents=(20, 12, 3)))
+    form = {"qty": "5", "units": "mm"}
+    if declaration is not None:
+        form["material_class"] = declaration
+    response = client.post(
+        endpoint,
+        files={"file": ("tab.stl", tab, "model/stl")},
+        data=form,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    methods = {estimate["process"] for estimate in body["estimates"] if estimate["quantity"] == 5}
+    source = _material_assumption(body)["provenance"]
+    if declaration is None:
+        assert body["material_class"] == "aluminum"
+        assert source == Provenance.DEFAULT.value
+        assert body["material_inference"]["material_class"] == "aluminum"
+        assert "sheet_metal" in methods
+    else:
+        assert body["material_class"] == "polymer"
+        assert source == Provenance.USER.value
+        assert not body.get("material_inference")
+        assert "fdm" in methods
+        assert "sheet_metal" not in methods

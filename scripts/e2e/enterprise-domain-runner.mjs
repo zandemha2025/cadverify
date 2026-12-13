@@ -1733,8 +1733,12 @@ class EnterpriseDomainQA {
       });
       assert(response.status() === 200, `${job.partId} cost HTTP ${response.status()}`);
       const cost = await response.json();
-      assert(cost.saved?.id && cost.estimates.some((e) => e.process === "fdm" && e.quantity === job.quantity),
-        `${job.partId} has no saved FDM estimate for quantity ${job.quantity}`);
+      assert(cost.saved?.id, `${job.partId} did not save a cost decision`);
+      const source = cost.assumptions.find(a => a.name === "material_class")?.provenance;
+      assert(cost.material_class === "polymer" && source === "USER" && !cost.material_inference,
+        `${job.partId} lost the declared polymer before pricing`);
+      assert(cost.estimates.some((e) => e.process === "fdm" && e.quantity === job.quantity),
+        `${job.partId} has no FDM estimate for quantity ${job.quantity}`);
       const saved = await this.expectApiOk(`/cost-decisions/${cost.saved.id}`);
       assert(saved.mesh_hash === sha256 && saved.is_stale === false,
         `${job.partId} did not persist the current CAD source`);

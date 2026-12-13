@@ -98,8 +98,9 @@ async def recheck_stored_part(
     mesh_hash: str,
     qty: Optional[str] = Query(None, description="Comma list of quantities, e.g. 10,1000. "
                                                  "Default: the part's last cost check, else the app's ladder."),
-    material_class: Optional[str] = Query(None, description="polymer|aluminum|steel|stainless|titanium. "
-                                                            "Default: the part's last cost check, else polymer."),
+    material_class: Optional[str] = Query(None, description="auto|polymer|aluminum|steel|stainless|titanium. "
+                                                            "Omit to reuse the most recent declared material. "
+                                                            "Use auto to read the file and infer again."),
     region: Optional[str] = Query(None, description="US|EU|MX|CN|IN|SA (unset => US, or a bound shop's region)"),
     cavities: int = Query(1, description="Formative tooling cavity count"),
     complexity: str = Query("moderate", description="simple|moderate|complex|very_complex"),
@@ -146,8 +147,8 @@ async def recheck_stored_part(
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     if kept.needs_worker(info):
         # Refuse what the worker would refuse, now: a bad option is a clean 400 here.
-        if material_class is not None and material_class not in _MATERIAL_CLASSES:
-            raise HTTPException(status_code=400, detail=f"Unknown material_class '{material_class}'. Use one of {sorted(_MATERIAL_CLASSES)}")
+        if material_class not in (None, "auto") and material_class not in _MATERIAL_CLASSES:
+            raise HTTPException(status_code=400, detail=f"Unknown material_class '{material_class}'. Use auto or one of {sorted(_MATERIAL_CLASSES)}")
         if region is not None and region not in _REGIONS:
             raise HTTPException(status_code=400, detail=f"Unknown region '{region}'. Use one of {sorted(_REGIONS)}")
         if qty is not None:
@@ -244,8 +245,14 @@ async def recheck_kept(
             qty = ",".join(str(q) for q in (saved_q or DEFAULT_QUANTITIES))
             basis["quantities"] = saved_basis
         if material_class is None:
-            material_class = saved_m or "polymer"
-            basis["material_class"] = "saved_cost_check" if saved_basis == "saved_cost_check" else "default"
+            material_class = saved_m
+            basis["material_class"] = "saved_cost_check" if saved_m is not None else "default"
+
+    # Resolve an explicit reset after the saved quantities lookup. Keep the
+    # request distinct from omission all the way through queue deduplication.
+    if material_class == "auto":
+        material_class = None
+        basis["material_class"] = "automatic"
 
     name = await _kept_name(session, org_id, digest, suffix)
     upload = UploadFile(file=io.BytesIO(data), filename=name, size=len(data))
@@ -259,7 +266,8 @@ async def recheck_kept(
     result = dict(result)
     result["recheck"] = {
         "source": "kept", "mesh_hash": digest, "filename": name, "format": suffix.lstrip("."),
-        "bytes": len(data), "qty": qty, "material_class": material_class, "basis": basis,
+        "bytes": len(data), "qty": qty,
+        "material_class": result.get("material_class") or material_class or "polymer", "basis": basis,
         "checks_used": 0,
     }
     return result
@@ -443,8 +451,8 @@ async def check_stored_bodies(
             quantities, basis["quantities"] = saved_q, saved_basis
         if material_class is None:
             material_class = saved_m or "polymer"
-            basis["material_class"] = "saved_cost_check" if saved_basis == "saved_cost_check" else "default"
-            material_is_user = material_class != "polymer"
+            basis["material_class"] = "saved_cost_check" if saved_m is not None else "default"
+            material_is_user = saved_m is not None
     name = await _kept_name(session, org_id, digest, suffix)
     from sqlalchemy import func, select
 

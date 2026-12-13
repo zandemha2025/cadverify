@@ -52,6 +52,7 @@ from src.costing.units import mesh_source_units
 from src.db.engine import get_db_session
 from src.fixes.fix_suggester import get_priority_fixes
 from src.parsers import mesh_cache, parse_pool
+from src.services.material_choice import MATERIAL_CLASSES, check_material
 from src.services.tenant_processors import restricted
 from src.parsers.step_mesher import is_step_supported, step_to_trimesh_from_bytes
 from src.parsers.stl_parser import parse_stl_from_bytes
@@ -637,7 +638,7 @@ def _run_cost_engine(mesh, filename: str):
 
 
 _COMPLEXITY = {"simple", "moderate", "complex", "very_complex"}
-_MATERIAL_CLASSES = {"polymer", "aluminum", "steel", "stainless", "titanium"}
+_MATERIAL_CLASSES = frozenset(MATERIAL_CLASSES)
 _REGIONS = {"US", "EU", "MX", "CN", "IN", "SA"}
 _TOLERANCE_CLASSES = {"standard", "precision", "tight"}
 # Declared CAD source units (B5). STL/mesh vertices carry no unit metadata; the
@@ -1786,7 +1787,7 @@ async def _cost_decision(
     region: Optional[str],
     cavities: int,
     complexity: str,
-    material_class: str,
+    material_class: str | None,
     shop: Optional[str] = None,
     overrides: Optional[str] = None,
     owned_processes: Optional[str] = None,
@@ -1801,8 +1802,7 @@ async def _cost_decision(
     usage_requirements: Optional[dict] = None,
     room: "compute_budget.DeferredHold | None" = None,
 ) -> dict:
-    """Shared should-cost / make-vs-buy compute for the authed and public-demo
-    cost routes.
+    """Shared should-cost calculation for signed-in checks and internal jobs.
 
     ``org_id`` (worker callers: a big file's check, a kept part's re-price, a
     catalog part): the job's own organization. Every org read and every save
@@ -1851,6 +1851,11 @@ async def _cost_decision(
             status_code=400,
             detail=f"Unknown complexity '{complexity}'. Use one of {sorted(_COMPLEXITY)}",
         )
+    # A plastic selection is a declaration even though it matches the fallback.
+    # Capture that distinction before applying the file or geometry defaults.
+    material_class_is_user = material_class is not None or usage_requirements is not None or bool(material_name)
+    if material_class is None:
+        material_class = "polymer"
     if material_class not in _MATERIAL_CLASSES and not (material_name and material_class == "nickel"):
         raise HTTPException(
             status_code=400,
@@ -1907,14 +1912,6 @@ async def _cost_decision(
     owned = _parse_owned_processes(owned_processes)  # 400 on unknown process id
     placed = _parse_orientation_param(orientation)    # 400 on a bad orientation
 
-    # material_class: capture the caller's ORIGINAL declaration BEFORE any CAD
-    # fill below. The existing material_class_is_user heuristic (!= "polymer")
-    # must be computed off this original value — filling a non-polymer class
-    # FROM the CAD file must never get flagged USER (that would misrepresent an
-    # unconfirmed CAD annotation as a buyer declaration).
-    material_class_is_user = usage_requirements is not None or material_class != "polymer" or bool(material_name)
-    material_class_from_cad = False
-
     # Span 1/4 — mesh parse: read the upload, tessellate/parse to a trimesh,
     # and rescale into mm. No-op context when tracing is off.
     with tracing.span("cost.parse_mesh") as _sp_parse:
@@ -1927,27 +1924,9 @@ async def _cost_decision(
                 await analysis_service.release_read_connection(session)
             await room.take_for_data(data, file.filename or "", provisional=True)
 
-        # ── honest "material read from CAD" slice (no-kernel text scan) ──────
-        # Only fill from the CAD file when the caller left material_class at its
-        # DEFAULT ("polymer"). A real user declaration always wins — this never
-        # runs when material_class_is_user is True. Best-effort, never raises;
-        # a STEP with no declared material (or an STL, which never carries one)
-        # simply finds nothing and this is a no-op => byte-identical.
-        if not material_class_is_user:
-            from src.parsers.step_material import material_class_from_step
-
-            cad_class = material_class_from_step(data)
-            # Restrict the fill to the route's already-validated/costed material
-            # classes (_MATERIAL_CLASSES) — MATERIAL_FAMILY carries a few extra
-            # families (nickel/cobalt/zinc/copper, an oil & gas alloy pack) that
-            # this public route does not accept even as an explicit USER value
-            # (see the material_class Query/Form validation above); silently
-            # routing an unvalidated class in through the CAD side door would be
-            # inconsistent with that gate, so those are left unfilled (falls
-            # through to DEFAULT "polymer", unchanged behaviour).
-            if cad_class and cad_class in _MATERIAL_CLASSES:
-                material_class = cad_class
-                material_class_from_cad = True
+        material_class, material_class_from_cad = check_material(
+            material_class if material_class_is_user else None, data, file.filename or ""
+        )
 
         # ── analysed-geometry reuse (re-pricing the same file) ───────────────
         # Pricing depends on the material, quantities, rates and machines; the
@@ -2626,8 +2605,8 @@ async def validate_cost(
     complexity: str = Form(
         "moderate", description="simple|moderate|complex|very_complex"
     ),
-    material_class: str = Form(
-        "polymer", description="polymer|aluminum|steel|stainless|titanium"
+    material_class: str | None = Form(
+        None, description="polymer|aluminum|steel|stainless|titanium. Omit for automatic selection."
     ),
     shop: Optional[str] = Form(
         None,
@@ -2724,8 +2703,8 @@ async def validate_cost_demo(
     complexity: str = Form(
         "moderate", description="simple|moderate|complex|very_complex"
     ),
-    material_class: str = Form(
-        "polymer", description="polymer|aluminum|steel|stainless|titanium"
+    material_class: str | None = Form(
+        None, description="polymer|aluminum|steel|stainless|titanium. Omit for automatic selection."
     ),
     shop: Optional[str] = Form(
         None,

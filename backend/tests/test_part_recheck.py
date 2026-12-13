@@ -122,6 +122,33 @@ def test_recheck_defaults_to_the_parts_last_cost_check_else_the_ladder(store, mo
     assert body["recheck"]["basis"] == {"quantities": "saved_cost_check", "material_class": "saved_cost_check"}
 
 
+@pytest.mark.parametrize("previous", [None, "polymer", "steel"])
+def test_recheck_omission_reuses_a_declaration_but_automatic_clears_it(store, monkeypatch, previous):
+    from src.services import cad_fix_service
+
+    async def saved(*args):
+        return [5], previous, "saved_cost_check"
+
+    def source(body):
+        return next(row["provenance"] for row in body["assumptions"] if row["name"] == "material_class")
+
+    monkeypatch.setattr(cad_fix_service, "_saved_cost_inputs", saved)
+    tab = trimesh.creation.box(extents=[20, 12, 3]).export(file_type="stl")
+    path = f"/api/v1/parts/{_save(ORG_A, 'tab.stl', tab)}/recheck"
+    client = TestClient(_app(1))
+    reused = client.post(path).json()
+    assert reused["material_class"] == (previous or "aluminum")
+    assert source(reused) == ("USER" if previous else "DEFAULT")
+    assert reused["recheck"]["basis"]["material_class"] == ("saved_cost_check" if previous else "default")
+
+    reset = client.post(path + "?material_class=auto").json()
+    assert reset["quantities"] == [5]
+    assert source(reset) == "DEFAULT"
+    assert reset["material_class"] == reset["recheck"]["material_class"] == "aluminum"
+    assert reset["recheck"]["basis"] == {"quantities": "saved_cost_check", "material_class": "automatic"}
+    assert reset["material_inference"]["material_class"] == "aluminum"
+
+
 def test_recheck_with_the_orgs_machines_and_a_bad_option(store):
     digest = _save(ORG_A, "bracket.stl", _cube_stl())
     client = TestClient(_app(1))
