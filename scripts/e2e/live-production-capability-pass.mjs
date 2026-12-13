@@ -34,6 +34,14 @@ import { createRequire } from "node:module";
 import { mkdir, writeFile, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
+import { liveAccount } from "./live-account.mjs";
+
+const CREDS = {
+  pilot: liveAccount("PILOT"),
+  personal: liveAccount("PERSONAL"),
+  work2: liveAccount("WORK2"),
+};
+
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
 const pw = require("playwright-core");
 
@@ -46,11 +54,6 @@ const ONLY = process.env.ONLY ? process.env.ONLY.split(",").map(s => s.trim()).f
 // (upload-extra-1…) for fixture shapes the mandate lists but the core pass
 // does not carry (sheet-metal bends, turned shafts).
 const EXTRA_PARTS = process.env.EXTRA_PARTS ? process.env.EXTRA_PARTS.split(":").map(s => s.trim()).filter(Boolean) : [];
-const CREDS = {
-  pilot: { email: process.env.PILOT_EMAIL || "nazeem.acceptance.20261114@scalecad.ai", pass: process.env.PILOT_PASS || "AcceptancePass2026" },
-  personal: { email: process.env.PERSONAL_EMAIL || "nazeem.acceptance.20261114@gmail.com", pass: process.env.PERSONAL_PASS || "AcceptancePass2026" },
-  work2: { email: process.env.WORK2_EMAIL || "nazeem.acceptance.work2.20261114@scalecad.ai", pass: process.env.WORK2_PASS || "AcceptancePass2026" },
-};
 const ASSETS = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../backend/tests/assets");
 const ART = `/tmp/live-pass-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`;
 
