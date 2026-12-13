@@ -578,8 +578,8 @@ function Model({
       )}
       {saved?.recheck_industrial && (
         <p className="desk-warning">
-          This saved version predates the checks that tie the source and lot to a single drawing and use.
-          Reopen the original exercise with its current sample evidence before comparing prices.
+          Recheck the source, lot and calendar site. Confirm that the shifts cover the proposed plant.
+          Run the assumptions again and save a new version before comparing prices.
         </p>
       )}
       {saved?.recheck_footwear && (

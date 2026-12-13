@@ -300,4 +300,68 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, n
     JSON.stringify({ worksheets, result_sha256: outcome.result_sha256 }, null, 2),
   );
   await frame(sheet.getByText(hash(noPrice)), "five-sheets");
+
+  await load();
+  await button(p, "Edit all inputs").click();
+  const editor = p.locator("textarea.plan-json");
+  const changedSite = JSON.parse(await editor.inputValue());
+  const spare = changedSite.spares;
+  spare.plants.push({
+    ...spare.plants[1],
+    name: "alternate",
+    site: "Z",
+    qualified_site: "Z",
+    qualification: "DEMO-SCOPE-Z",
+  });
+  spare.outage_site = "Y";
+  spare.alternatives.find((row) => row.route === "on_demand").plant = "alternate";
+  await editor.fill(JSON.stringify(changedSite));
+  const calendar = p.getByRole("region", { name: "Delivery calendar" });
+  const run = async () => {
+    const response = await clickFor(p, "Run scenario", "/planning/preview");
+    await p.getByText("Previous result", { exact: true }).waitFor({ state: "hidden" });
+    return response.report.sector;
+  };
+  const movedSite = await run();
+  await calendar.getByText(/does not match an eligible delivery site/).waitFor();
+  await txt(p, "Excluded · calendar belongs to another site").waitFor();
+  const displaced = movedSite.alternatives.find((row) => row.route === "on_demand");
+  rec(
+    "Plant Z cannot use the closed site Y calendar for delivery or an on-demand price",
+    movedSite.eligible_plants.join() === "alternate" &&
+      movedSite.arrival_min === null &&
+      movedSite.supplier_lead_days === null &&
+      movedSite.capacity.assignments.length === 0 &&
+      displaced.total_cents === null &&
+      displaced.ceiling_cents === null &&
+      displaced.estimated_delta_cents === null &&
+      movedSite.alternatives[0].total_cents === 10025,
+  );
+  await frame(calendar, "calendar-mismatch");
+  const changeSite = async (site) => {
+    await open("Capacity and cost");
+    await by(p, "Capacity calendar site").fill(site);
+    await by(p, "Transport minutes").fill("25");
+    return run();
+  };
+  const blank = await changeSite("");
+  await calendar.getByText(/calendar has no physical site/).waitFor();
+  rec("The only eligible site does not become the default calendar", blank.arrival_min === null);
+  const unknownSite = await changeSite(long);
+  await calendar.getByText(long, { exact: false }).waitFor();
+  rec("An unknown multilingual site cannot borrow capacity", unknownSite.arrival_min === null);
+  await noClip(p, 320, "rtl");
+  await frame(calendar, "calendar-mixed-narrow");
+  await noClip(p, 1280);
+  const alternate = await changeSite("Z");
+  await calendar.getByText("Modeled arrival · Day 1 · 06:50").waitFor();
+  rec(
+    "A Z calendar with 25 minutes of transport restores arrival at minute 410 but no lot approval",
+    alternate.arrival_min === 410 &&
+      alternate.supplier_lead_days === 1 &&
+      alternate.alternatives.find((row) => row.route === "on_demand").total_cents === 9625 &&
+      !alternate.lot_reviewed &&
+      !alternate.on_demand_review,
+  );
+  await frame(calendar, "calendar-corrected");
 });

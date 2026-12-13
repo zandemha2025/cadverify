@@ -314,6 +314,7 @@ def test_dated_transport_and_site_eligibility_control_the_comparison():
     free = dict.fromkeys(case["free_minutes"], 500)
     case["free_minutes"] = free
     case["calendar"] = {
+        "site": "X",
         "calendars": {r: [[0, 500]] for r in free},
         "ready": 0,
         "due": 500,

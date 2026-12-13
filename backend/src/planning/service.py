@@ -24,6 +24,7 @@ from .ledger import needs_reconciliation, posting_changes
 from .portfolio import needs_recalculation
 from .samples import TITLES, inputs_for
 from .schedule import reserved_calendar
+from .spares import needs_calendar_review
 from .tooling import needs_life_review
 from .worksheets import exceeds_worksheet_limit, worksheet
 
@@ -242,7 +243,12 @@ def _item(head, revision, basis, *, intact=True):
         )
     )
     recheck_industrial = bool(
-        intact and head.sector == "spares" and "source_issues" not in revision.report["sector"]
+        intact
+        and head.sector == "spares"
+        and (
+            "source_issues" not in revision.report["sector"]
+            or needs_calendar_review(revision.inputs["spares"], revision.report["sector"])
+        )
     )
     recheck_portfolio = False
     if intact:

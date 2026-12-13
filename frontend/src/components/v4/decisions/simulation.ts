@@ -200,6 +200,8 @@ export type SectorResult = {
   scope_eligible?: boolean;
   process_review?: boolean;
   reference_matches?: boolean;
+  calendar_hold?: string;
+  arrival_min?: number | null;
   capacity?: CalendarResult & {
     required_minutes?: Record<string, number>;
     combined_window_min?: number;
@@ -363,6 +365,13 @@ export function readPath(root: unknown, path: Path): unknown {
 export function rowsAt(root: unknown, path: Path): Inputs[] {
   const list = readPath(root, path);
   return Array.isArray(list) ? list.filter((x) => !!x && typeof x === "object") : [];
+}
+
+/** Show an empty calendar site on older dated exercises without changing their stored inputs. */
+export function editableCalendar(inputs: Inputs): Inputs {
+  const calendar = readPath(inputs, ["spares", "calendar"]);
+  if (!calendar || typeof calendar !== "object" || Object.hasOwn(calendar, "site")) return inputs;
+  return { ...inputs, spares: { ...(inputs.spares as Inputs), calendar: { ...calendar, site: null } } };
 }
 
 /** Match the values shown to the calculation by identifier. Only the server determines status. */

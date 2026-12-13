@@ -9,6 +9,7 @@ import { Field, Save } from "./components";
 import { titleCase } from "./domain";
 import {
   applyEdits,
+  editableCalendar,
   applyWindow,
   addStockMovement,
   editOccurrence,
@@ -70,8 +71,12 @@ function controls({ inputs, sector }: Simulation) {
     });
     const capacity = group(
       "Capacity and cost",
-      "Leave the price blank to compare the break-even point without a supplier quote.",
+      readPath(inputs, ["spares", "calendar"])
+        ? "Use the physical site ID for these shifts. Check the windows and transport time before changing sites."
+        : "Leave the price blank to compare the break-even point without a supplier quote.",
     );
+    capacity(["spares", "calendar", "site"], "Capacity calendar site", "text", true);
+    capacity(["spares", "calendar", "transport_min"], "Transport minutes", "count");
     for (const key of Object.keys((readPath(inputs, ["spares", "free_minutes"]) as Inputs) ?? {}))
       capacity(["spares", "free_minutes", key], titleCase(key) + " free minutes", "count", true);
     const currency = String(readPath(inputs, ["spares", "cost", "currency"]) ?? "USD");
@@ -464,7 +469,8 @@ function PagedFields({
 }
 
 export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fieldRef }: Props) {
-  const groups = controls(plan);
+  const editable = editableCalendar(plan.inputs);
+  const groups = controls({ ...plan, inputs: editable });
   const [message, report] = useState("");
   const [raw, toggle] = useState(false);
   const pages = useRef<Array<((field: number) => void) | null>>([]);
@@ -503,10 +509,10 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fie
           if (!data.has(key)) return;
           const value = read(data, key);
           const normalized = formValue(kind, value);
-          if (normalized !== readPath(plan.inputs, path)) edits.push([path, normalized]);
+          if (normalized !== readPath(editable, path)) edits.push([path, normalized]);
         }),
       );
-      const draft = applyEdits(plan.inputs, edits);
+      const draft = applyEdits(editable, edits);
       applyWindow(draft, data);
       addStockMovement(draft, data);
       editOccurrence(draft, data);
@@ -591,7 +597,7 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fie
                 key={group.label}
                 group={group}
                 index={index}
-                inputs={plan.inputs}
+                inputs={editable}
               />
             ))}
             <Trial inputs={plan.inputs} />

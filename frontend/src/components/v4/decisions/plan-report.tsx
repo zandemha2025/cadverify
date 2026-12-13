@@ -53,6 +53,7 @@ function MetricList({ rows, prior }: { rows: Metric[]; prior?: Metric[] }) {
 function Stock({ plan }: { plan: Simulation }) {
   const { sector: r } = plan.report;
   const rows = r.timeline ?? [];
+  const calendar = readPath(plan.inputs, ["spares", "calendar"]) as Inputs | undefined;
   const checks = inspectionComparisons(plan.inputs, r);
   const max = Math.max(1, ...rows.map((m) => Math.abs(m.balance)));
   return (
@@ -133,6 +134,24 @@ function Stock({ plan }: { plan: Simulation }) {
           </li>
         ))}
       </ul>
+      {calendar && (
+        <section aria-label="Delivery calendar">
+          <h3>Delivery calendar</h3>
+          <p>Physical site · {displayValue(calendar.site)}</p>
+          {r.calendar_hold ? (
+            <p className="desk-warning">
+              {r.calendar_hold} Check the site and transport time under Capacity and cost before comparing
+              on-demand delivery.
+            </p>
+          ) : (
+            <p>
+              {r.arrival_min == null || !calendar.site
+                ? "No confirmed arrival"
+                : "Modeled arrival · " + shiftCalendar(r.arrival_min)}
+            </p>
+          )}
+        </section>
+      )}
       {rowsAt(r, ["alternatives"]).length > 0 && (
         <>
           <h3>Comparable supply routes</h3>

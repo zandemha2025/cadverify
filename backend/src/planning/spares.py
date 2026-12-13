@@ -375,7 +375,20 @@ def _economics(case):
     }
 
 
-def _alternatives(case, candidates, calendar, overload, comparable):
+def _calendar_plants(case, candidates, sites):
+    """A dated shift belongs to one physical site, even when plants have aliases."""
+    site = (case.get("calendar") or {}).get("site")
+    offered = {row.get("plant") for row in case.get("alternatives", []) if row["route"] == "on_demand"}
+    return {name for name in candidates if site and sites[name] == site and (not offered or name in offered)}
+
+
+def needs_calendar_review(case, report):
+    """Legacy calendars named no site and could promise another plant's arrival."""
+    timing = case.get("calendar")
+    return bool(timing and not timing.get("site") and "calendar_hold" not in report)
+
+
+def _alternatives(case, candidates, calendar_plants, scheduled, comparable):
     rows = []
     baseline = case["cost"]
     for option in case.get("alternatives", []):
@@ -395,13 +408,13 @@ def _alternatives(case, candidates, calendar, overload, comparable):
             reason = "expired"
         elif option["route"] != "stock" and option.get("plant") not in candidates:
             reason = "site ineligible"
-        elif option["route"] == "on_demand" and (
-            calendar["unbooked"]
-            or calendar["conflicts"]
-            or not case.get("calendar")
-            or not calendar["assignments"]
-            or any(value != 0 for value in overload.values())
-        ):
+        elif option["route"] == "on_demand" and option["plant"] not in calendar_plants:
+            reason = (
+                "calendar belongs to another site"
+                if (case.get("calendar") or {}).get("site")
+                else "delivery unconfirmed"
+            )
+        elif option["route"] == "on_demand" and not scheduled:
             reason = "delivery unconfirmed"
         elif option["unit_cents"] is None or None in extras:
             reason = "costs incomplete"
@@ -430,7 +443,7 @@ def _alternatives(case, candidates, calendar, overload, comparable):
     return rows
 
 
-def _load(case):
+def _load(case, calendar_plants):
     free = case["free_minutes"]
     jobs = case["jobs"]
     overload = {}
@@ -458,6 +471,7 @@ def _load(case):
             operations.append(
                 {
                     "id": key,
+                    "qualified": not timing or bool(calendar_plants),
                     "minutes": end - start,
                     "resources": [r for r, n in job.items() if n >= end],
                     "ready": timing.get("ready", 0),
@@ -531,8 +545,9 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
     if outage:
         holds.update({name: "outage" for name in reviewed if sites[name] == outage})
     candidates = [name for name in reviewed if name not in holds]
-    overload, calendar = _load(case)
-    evidence = _evidence(case, candidates, baseline, allowed)
+    calendar_plants = _calendar_plants(case, candidates, sites)
+    overload, calendar = _load(case, calendar_plants)
+    evidence = _evidence(case, calendar_plants if case.get("calendar") else candidates, baseline, allowed)
     issues = []
 
     def flag(reason, owner, action):
@@ -560,7 +575,15 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
         )
     if not evidence["packet_current"]:
         flag("Independent reviews missing or stale.", "Engineering", "Review the frozen drawing and scope.")
-    if calendar["unbooked"] or calendar["conflicts"] or any(v is None or v > 0 for v in overload.values()):
+    calendar_hold = None
+    if case.get("calendar") and not calendar_plants:
+        calendar_hold = (
+            "The calendar does not match an eligible delivery site."
+            if case["calendar"].get("site")
+            else "The calendar has no physical site."
+        )
+        flag(calendar_hold, "Planner", "Check the site, shifts and transport time for the proposed plant.")
+    elif calendar["unbooked"] or calendar["conflicts"] or any(v is None or v > 0 for v in overload.values()):
         flag(
             "Not enough confirmed capacity.", "Planner", "Check the limiting resource or change the due date."
         )
@@ -590,12 +613,11 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
             "Reconcile demand against receipt dates.",
         )
     scheduled = bool(
-        case.get("calendar")
+        calendar_plants
         and calendar["assignments"]
         and not calendar["unbooked"]
         and not calendar["conflicts"]
         and all(n == 0 for n in overload.values())
-        and candidates
         and allowed
     )
     arrival = max((row["available"] for row in calendar["assignments"]), default=0) if scheduled else None
@@ -614,9 +636,10 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
         "source_issues": discrepancies,
         "plant_holds": holds,
         "eligible_plants": candidates if allowed else [],
-        "alternatives": _alternatives(case, candidates, calendar, overload, not discrepancies)
+        "alternatives": _alternatives(case, candidates, calendar_plants, scheduled, not discrepancies)
         if allowed
         else [],
+        **({"calendar_hold": calendar_hold} if calendar_hold else {}),
         "overload_min": overload,
         "capacity": calendar,
         "blockers": issues,

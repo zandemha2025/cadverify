@@ -175,6 +175,7 @@ def _spares(outage):
     case["movements"] += case["movements"][:1]
     case["free_minutes"] = dict.fromkeys(case["free_minutes"], 480)
     case["calendar"] = {
+        "site": "Y",
         "zone": "Asia/Riyadh",
         "calendars": {r: [[0, 480]] for r in case["free_minutes"]},
         "skills": {"operator": ["cut"]},

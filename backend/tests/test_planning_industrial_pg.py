@@ -132,3 +132,29 @@ async def test_pre_baseline_revision_cannot_use_a_historical_green_result(planni
     old = (await owner.get(path)).json()
     assert old["integrity"] and old["stale"] and old["recheck_industrial"]
     assert (await owner.get(path + "/packet")).status_code == 409
+
+
+async def test_unbound_calendar_keeps_history_but_must_be_rechecked_before_review(planning, plant):
+    owner = planning["owner"]
+    body = preview_body("spares-replay")
+    body["inputs"]["spares"]["calendar"].pop("site")
+    saved = await api.post(owner, api.SCENARIOS, {**body, "title": "Unbound calendar"})
+    path = api.SCENARIOS + "/" + saved["id"]
+    assert not saved["stale"] and saved["report"]["sector"]["calendar_hold"]
+    previous = saved["report"]
+    previous["sector"].pop("calendar_hold")
+    previous["sector"].update(arrival_min=395, supplier_lead_days=1)
+    async with get_session_factory()() as db:
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=plant[0]["org"], scenario_id=saved["id"], version=1)
+            .values(report=previous, result_sha256=digest(previous))
+        )
+        await db.commit()
+    old = (await owner.get(path)).json()
+    assert old["integrity"] and old["stale"] and old["recheck_industrial"]
+    assert (await owner.get(path + "/packet")).status_code == 409
+    saved["inputs"]["spares"]["calendar"]["site"] = "Y"
+    fresh = await api.post(owner, path + "/revisions", {"expected_version": 1, "inputs": saved["inputs"]})
+    assert not fresh["stale"] and fresh["report"]["sector"]["arrival_min"] == 395
+    assert "site" not in (await owner.get(path + "?version=1")).json()["inputs"]["spares"]["calendar"]

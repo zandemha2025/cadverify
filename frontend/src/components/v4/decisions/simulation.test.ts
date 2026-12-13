@@ -27,6 +27,19 @@ test("do not lose a delayed job between revisions or describe a missing amount a
   assert.equal(shiftCalendar(10080), "Day 8 · 00:00");
 });
 
+test("an old calendar requires an explicit physical site without rewriting the saved inputs", async () => {
+  const { editableCalendar } = await import("./simulation.ts");
+  const saved = { spares: { calendar: { transport_min: 10 }, plants: [{ name: "Depot", site: "Y" }] } };
+  const draft = editableCalendar(saved);
+  assert.deepEqual(draft.spares, { ...saved.spares, calendar: { transport_min: 10, site: null } });
+  const changed = applyEdits(draft, [[["spares", "calendar", "site"], "Z"]]);
+  assert.deepEqual(changed.spares, { ...saved.spares, calendar: { transport_min: 10, site: "Z" } });
+  assert.deepEqual(saved.spares.calendar, { transport_min: 10 });
+  assert.equal(editableCalendar(changed), changed);
+  const starter = { spares: { plants: [] } };
+  assert.equal(editableCalendar(starter), starter);
+});
+
 test("a week with a shutdown or only a shift stays selectable", async () => {
   const { calendarWeeks } = await import("./simulation.ts");
   const base = { assignments: [], unbooked: [] };

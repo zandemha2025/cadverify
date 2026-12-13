@@ -428,6 +428,7 @@ class Lot(Input):
 
 
 class SpareSchedule(Calendar):
+    site: Name | None = None
     ready: Count
     due: Positive
     material_ready: Count | None
