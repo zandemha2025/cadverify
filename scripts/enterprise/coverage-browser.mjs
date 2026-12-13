@@ -1,9 +1,10 @@
 // One ordinary slotted desk block through the same upload, material selection
 // and saved-quantity workflow as the Cost sheet. The workspace is loopback-only.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
-await checkWorkspace(async ({ p, by, button, rec, view }) => {
+await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
   const block = execFileSync(
     process.env.PYTHON,
     ["-c", "from tests.test_mechanical_disconnects import _undercut_block; import sys; sys.stdout.buffer.write(_undercut_block().export(file_type='stl'))"],
@@ -30,13 +31,90 @@ await checkWorkspace(async ({ p, by, button, rec, view }) => {
     return report;
   }
 
+  // The original tab still owns the File. A separate tab can only use the saved part.
+  async function storedSpecs(upload) {
+    const tab = await p.context().newPage();
+    const hash = createHash("sha256").update(block).digest("hex");
+    const path = "/app/part/" + hash;
+    const recheck = "/api/proxy/parts/" + hash + "/recheck";
+    const group = tab.getByRole("radiogroup", { name: "Material class" });
+    const plastic = group.getByRole("radio", { name: /^Plastic/ });
+    const automatic = group.getByRole("radio", { name: /^Automatic/ });
+    const badge = tab.locator(".gh").filter({ hasText: "Material class" }).locator(".src");
+    const posts = [];
+    tab.on("request", request => {
+      if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+    });
+    const isPlastic = (report, source) => report?.material_class === "polymer" &&
+      report.assumptions.find(a => a.name === "material_class")?.provenance === source && report.estimates.length > 0;
+    async function persisted(id, source) {
+      const { status, data } = await req(tab, "cost-decisions/" + id);
+      return status === 200 && data.id === id && data.mesh_hash === hash && isPlastic(data.result, source);
+    }
+    async function shown(id, user) {
+      await group.waitFor();
+      const tips = button(tab, "Skip tips");
+      if (await tips.isVisible()) await tips.click();
+      await group.scrollIntoViewIfNeeded();
+      return new URL(tab.url()).searchParams.get("record") === id &&
+        await plastic.isChecked() === user && await automatic.isChecked() !== user &&
+        (await badge.innerText()) === (user ? "Yours" : "Default") &&
+        (user || /Plastic/i.test(await automatic.innerText()));
+    }
+    async function change(prior, user) {
+      await (user ? plastic : automatic).click();
+      const [response] = await Promise.all([
+        tab.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === recheck),
+        button(tab, user ? "Re-check in plastic" : "Re-check automatically").click(),
+      ]);
+      const material = new URL(response.url()).searchParams.get("material_class");
+      rec(user ? "Choosing Plastic requests the retained part" : "Automatic requests a fresh material decision",
+        response.ok() && material === (user ? "polymer" : "auto") && !response.request().postDataBuffer()?.length);
+      const body = await response.json();
+      // The UI follows a queued job and updates ?record= only when its price arrives.
+      await tab.waitForURL(url => url.pathname === path && url.searchParams.has("record") &&
+        url.searchParams.get("record") !== prior, { timeout: 90_000 });
+      const report = response.status() === 202 ? (await req(tab, "checks/" + body.check_id)).data.result : body;
+      const id = report.saved?.id;
+      const source = user ? "USER" : "DEFAULT";
+      rec(user ? "Choosing Plastic records USER for the same class" : "Automatic restores DEFAULT in the saved record",
+        id && id !== prior && report.recheck?.source === "kept" && report.recheck.mesh_hash === hash &&
+        report.recheck.checks_used === 0 && report.recheck.basis.material_class === (user ? "request" : "automatic") &&
+        isPlastic(report, source) && await persisted(id, source));
+      await tab.reload();
+      rec(user ? "Reopened Specs shows Plastic as Yours" : "Reopened Specs shows Automatic with Default Plastic",
+        await shown(id, user));
+      await view(tab, user ? "material-plastic" : "material-automatic");
+      return id;
+    }
+
+    try {
+      const first = upload.saved.id;
+      await tab.goto(path + "?lens=use&record=" + first);
+      rec("Stored Specs starts with automatic Plastic", isPlastic(upload, "DEFAULT") &&
+        await persisted(first, "DEFAULT") && await shown(first, false));
+      await view(tab, "material-default");
+      const chosen = await change(first, true);
+      await change(chosen, false);
+      rec("Changing material leaves both saved choices intact", await persisted(first, "DEFAULT") && await persisted(chosen, "USER"));
+      rec("Stored material changes send no new file", posts.filter(s => s === recheck).length === 2 &&
+        !posts.some(s => /^\/api\/proxy\/(validate|uploads|checks)\b/.test(s)));
+    } catch (error) {
+      await view(tab, "material-failure").catch(() => {});
+      throw error;
+    } finally {
+      await tab.close();
+    }
+  }
+
   await p.goto("/app/check");
   await by(p, "Choose a CAD file to check").setInputFiles({
     name: "Desk organizer — ケーブル受け — Ręczna kontrola — 铝制桌面收纳架.stl",
     mimeType: "model/stl", buffer: block,
   });
-  await check(button(p, "Check it"));
+  const upload = await check(button(p, "Check it"));
   await lens(/^Specs/);
+  await storedSpecs(upload);
   await p.getByRole("radio", { name: /^Aluminum/ }).click();
   const metal = await check(p.getByRole("button", { name: /^Re-check in aluminum/i }));
   await lens(/^Cost/);
