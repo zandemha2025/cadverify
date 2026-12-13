@@ -20,10 +20,10 @@ import { directUploadConnectOrigin } from "./lib/direct-upload-csp";
 
 const SESSION_COOKIE = "dash_session";
 const SERVED_BUILD_ID =
+  process.env.SCALECAD_WEB_REVISION ||
   process.env.PROOFSHAPE_BUILD_ID ||
   process.env.VERCEL_GIT_COMMIT_SHA ||
   process.env.GITHUB_SHA ||
-  process.env.NEXT_PUBLIC_BUILD_SHA ||
   "unknown";
 
 function applySecurityHeaders(response: NextResponse, csp: string): NextResponse {
