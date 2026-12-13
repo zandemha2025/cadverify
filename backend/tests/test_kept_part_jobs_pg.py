@@ -195,6 +195,8 @@ async def test_a_big_kept_part_is_repaired_on_the_worker(world):
     assert done["status"] == "done", done
     result = done["result"]
     assert result["outcome"] in ("repaired", "closed_changed"), result.get("summary")
+    assert result["prices"]["material_class"] == "polymer"
+    assert result["prices"]["material_basis"] == "request"
     fixed = result["repaired"]["mesh_hash"]
     assert done["part_url"] == f"/app/part/{fixed}" and done["summary"].startswith("Repaired")
     assert result["repaired_file_b64"] is None and result["download"]["url"] == f"/api/v1/parts/{fixed}/fixed-file"

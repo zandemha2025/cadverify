@@ -165,6 +165,29 @@ def _blob_patch(data: bytes = b"stl data"):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(("picked", "material", "from_cad"), [
+    (False, "aluminum", True),
+    (True, "polymer", False),
+])
+def test_batch_step_material_cannot_replace_a_declared_polymer(picked, material, from_cad):
+    from src.costing import EstimateOptions
+    from src.jobs.batch_tasks import _compute_cost_report
+
+    options = EstimateOptions(material_class="polymer", material_class_is_user=picked)
+    with (
+        patch("src.parsers.step_material.material_class_from_step", return_value="aluminum") as scan,
+        patch("src.api.routes._parse_mesh", return_value=(object(), ".step")),
+        patch("src.api.routes._run_cost_engine", return_value=(object(), object(), [])),
+        patch("src.costing.estimate_decision") as estimate,
+    ):
+        _compute_cost_report(b"fixture", "sheet.step", options)
+    assert estimate.call_args.args[-1] is options
+    assert options.material_class == material
+    assert options.material_class_is_user is picked
+    assert options.material_class_from_cad is from_cad
+    assert scan.called is from_cad
+
+
 @pytest.mark.asyncio
 @patch("src.jobs.batch_tasks.get_session_factory")
 async def test_cost_item_happy_path_persists_and_links(mock_gsf):

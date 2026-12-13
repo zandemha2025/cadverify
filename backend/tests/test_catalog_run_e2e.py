@@ -171,6 +171,30 @@ async def _usage(uid: int) -> dict:
 
 
 @pytest.mark.asyncio
+async def test_run_material_controls_sheet_inference_for_each_item(world):
+    import src.db.engine as eng
+    from sqlalchemy import select
+    from src.db.models import CostDecision
+
+    app, uid = world["app"], world["users"]["work"]
+    _as(app, uid)
+    files = {"picked.stl": _stl((20, 12, 3)), "auto.stl": _stl((24, 16, 3))}
+    response = await _post(app, files, parts_list="File,Material\npicked.stl,polymer\nauto.stl,\n")
+    assert response.status_code == 202, response.text
+    batch_id = response.json()["batch_id"]
+    await _run_all(batch_id)
+    board = (await _get(app, f"/api/v1/batch/{batch_id}/catalog")).json()
+    ids = {r["filename"]: r["cost_decision_id"] for r in board["rows"]}
+    async with eng.get_session_factory()() as session:
+        for name, choice, origin in [("picked.stl", "polymer", "USER"), ("auto.stl", "aluminum", "DEFAULT")]:
+            report = (await session.execute(select(CostDecision.result_json).where(
+                CostDecision.ulid == ids[name],
+            ))).scalar_one()
+            assert report["material_class"] == choice
+            assert next(a["provenance"] for a in report["assumptions"] if a["name"] == "material_class") == origin
+
+
+@pytest.mark.asyncio
 async def test_catalog_run_sorts_parts_on_the_orgs_machines(world):
     app, uid = world["app"], world["users"]["work"]
     _as(app, uid)

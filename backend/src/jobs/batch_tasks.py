@@ -1510,7 +1510,12 @@ def _compute_cost_report(file_bytes: bytes, filename: str, options):
     the same params. Returns ``(DecisionReport, suffix)``."""
     from src.api.routes import _parse_mesh, _run_cost_engine
     from src.costing import estimate_decision
+    from src.services.material_choice import check_material
 
+    if not options.material_class_is_user:
+        # Scan inside the worker's memory and time budget. Record the resolved
+        # class on the same options the caller hashes for persistence.
+        options.material_class, options.material_class_from_cad = check_material(None, file_bytes, filename)
     mesh, suffix = _parse_mesh(file_bytes, filename)
     result, m, features = _run_cost_engine(mesh, filename)
     return estimate_decision(result, m, features, options), suffix
@@ -1611,17 +1616,16 @@ async def _run_cost_item(session, batch, item) -> dict:
 
     # ---- build EstimateOptions (mirror _run_cost_decision) ------------------
     # is_user is True ONLY for manifest-supplied values (parity rule); missing
-    # values fall back to the engine defaults. quantities default mirrors the
+    # materials can come from a STEP annotation. Quantity default mirrors the
     # route's Form default (50,5000). n_cavities/complexity are not manifest
     # fields, so they stay at the engine defaults (DEFAULT provenance).
     quantities = _parse_item_quantities(item_quantities)
     region = item_region                       # None => unset (DEFAULT US)
-    material_class = item_material_class or "polymer"
     shop_slug = item_shop                       # a validated slug (or None)
 
     options = EstimateOptions(
         quantities=quantities,
-        material_class=material_class,
+        material_class=item_material_class or "polymer",
         material_class_is_user=item_material_class is not None,
         region=region or "US",
         region_is_user=region is not None,
@@ -1711,7 +1715,7 @@ async def _run_cost_item(session, batch, item) -> dict:
         region=region,
         cavities=1,
         complexity="moderate",
-        material_class=material_class,
+        material_class=options.material_class,
         shop=shop_slug,
         overrides={},
     )
@@ -2134,7 +2138,7 @@ async def _check_catalog_part(
                 region=None,
                 cavities=1,
                 complexity="moderate",
-                material_class=item_material_class or "polymer",
+                material_class=item_material_class,
                 owned_processes=owned or None,
                 user=user,
                 session=session,

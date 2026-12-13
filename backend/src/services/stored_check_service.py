@@ -37,11 +37,11 @@ from ulid import ULID
 
 from src.auth.org_context import caller_org_subquery
 from src.db.models import DirectUpload, Job
+from src.services.material_choice import MATERIAL_CLASSES
 
 logger = logging.getLogger("cadverify.stored_check")
 
 JOB_TYPE = "stored_check"
-MATERIAL_CLASSES = ("polymer", "aluminum", "steel", "stainless", "titanium")
 # "repairing": a big kept part's mesh repair (src.services.kept_part_jobs);
 # "fetching": a part imported from a share link (src.services.link_import).
 STAGES = ("queued", "fetching", "verifying", "unpacking", "sizing", "measuring", "pricing", "repairing", "done", "failed")
@@ -270,8 +270,8 @@ def time_budget_sec(part_bytes: int, filename: str = "") -> float:
 # ---------------------------------------------------------------------------
 
 def _validated_options(options: dict[str, Any]) -> dict[str, Any]:
-    material = options.get("material_class") or "polymer"
-    if material not in MATERIAL_CLASSES:
+    material = options.get("material_class")
+    if material is not None and material not in MATERIAL_CLASSES:
         raise StoredCheckError(422, "INVALID_MATERIAL_CLASS", f"material_class must be one of {', '.join(MATERIAL_CLASSES)}.")
     qty = options.get("qty")
     if qty is not None and (not isinstance(qty, str) or not _QTY.fullmatch(qty.replace(" ", ""))):
@@ -289,10 +289,21 @@ def _validated_options(options: dict[str, Any]) -> dict[str, Any]:
             raise StoredCheckError(422, "INVALID_ORIENTATION", str(exc)) from exc
     return {
         "material_class": material,
+        # Older jobs wrote "polymer" even when no material was selected.
+        # Only that value needs a discriminator to survive a rolling upgrade.
+        **({"material_class_is_user": True} if material == "polymer" else {}),
         "qty": qty.replace(" ", "") if isinstance(qty, str) else None,
         "units": units,
         "orientation": orientation,
     }
+
+
+def submitted_material(params: dict[str, Any]) -> str | None:
+    """Return the submission's choice. Kept-part jobs have always stored the raw option."""
+    material = params.get("material_class")
+    if material == "polymer" and params.get("source") != "kept" and not params.get("material_class_is_user"):
+        return None
+    return material
 
 
 # A running check writes a heartbeat every 30 s (stored_check_tasks). One that
@@ -405,7 +416,7 @@ def _status_fields(job: Job, params: dict, result: dict, key: Optional[str]) -> 
         "part_filename": result.get("part_filename"),
         "size_bytes": params.get("size_bytes"),
         "part_bytes": result.get("part_bytes"),
-        "material_class": params.get("material_class"),
+        "material_class": submitted_material(params),
         "mesh_hash": key,
         # What it is: a big file's check ("check", from an upload, or from a
         # share link: "link"), or a kept part's re-price or repair ("recheck" /
@@ -531,8 +542,11 @@ async def start_link_check(
     from src.services import direct_upload_service as uploads
 
     opts = _validated_options(options)
+    # Preserve old retry keys for omitted material. Explicit polymer now has
+    # its own fingerprint thanks to the declaration marker in opts.
     fingerprint = hashlib.sha256(json.dumps(
-        {"purpose": uploads.PURPOSE_LINK, "host": link.host, "path": link.path, "filename": filename or "", **opts},
+        {"purpose": uploads.PURPOSE_LINK, "host": link.host, "path": link.path, "filename": filename or "",
+         **opts, "material_class": opts["material_class"] or "polymer"},
         sort_keys=True, separators=(",", ":"),
     ).encode("utf-8")).hexdigest()
     shown = filename or link.filename_hint

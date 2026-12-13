@@ -104,8 +104,8 @@ async def check_file_bodies(
     if kind not in MULTI_KINDS:
         return None
     weldment = kind == "weldment"
-    mclass, basis = material_class or "polymer", "file"
-    if weldment and mclass == "polymer":
+    mclass, basis = material_class, "file" if material_class is not None else "default"
+    if weldment and material_class is None:
         mclass, basis = "steel", "weldment_default"
     rates = build_rate_card() if weldment else None
     records = {b["id"]: b for b in pt.get("bodies") or []}
@@ -172,8 +172,8 @@ async def check_file_bodies(
         try:
             report = await _run_cost_decision(
                 file=upload, qty=scaled_ladder(quantities, len(members)), region=None, cavities=1,
-                complexity="moderate", material_class=mclass, owned_processes=owned or None,
-                user=user, session=session, material_name=material_name if mclass == material_class else None,
+                complexity="moderate", material_class=material_class, owned_processes=owned or None,
+                user=user, session=session, material_name=material_name,
                 org_id=org_id,
             )
             entry["decision_ulid"] = ((report or {}).get("saved") or {}).get("id")

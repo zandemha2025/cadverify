@@ -588,7 +588,7 @@ async def _check_stored_part(ctx: dict, job_ulid: str, room) -> dict:
                         file=upload_file,
                         qty=params.get("qty") or ",".join(str(q) for q in DEFAULT_QUANTITIES),
                         region=None, cavities=1, complexity="moderate",
-                        material_class=params.get("material_class") or "polymer",
+                        material_class=svc.submitted_material(params),
                         owned_processes=await _owned_processes(session, meta["org_id"]),
                         units=params.get("units"), user=user, session=session,
                         orientation=params.get("orientation"),
