@@ -20,7 +20,9 @@ Open **Decisions → Planning** in a test organization. These two examples use i
 3. Choose **Try the $79.20 fee limit**. The total reaches the $270 target. The option passes to internal review. A shift calculation cannot promise a shipment date.
 4. Choose **Test 80% paired yield**. The same 180 pairs now need 225 starts. The shift falls short by 48 minutes and the fee limit drops to $60. **Clear the refurbish fee** to leave total cost unknown.
 
-If an older saved comparison applied one fee limit across options with separate charges, you can still inspect it. Run the calculation again and save a new version before seeking review or downloading a decision packet.
+To test a competing order, return to the 642-minute shift, 90% yield and $79.20 fee. Set **Reserved cycles** to 150. Even if service restores the tool to its 300-cycle rating, the order falls 51 starts short. Change the reservation to 99 to fit exactly.
+
+An older saved comparison may have applied one fee limit across options with separate charges or counted reserved cycles after refurbishment. You can still inspect it. Run the calculation again and save a new version before seeking review or downloading a decision packet.
 
 ## Inspect and edit a request
 
@@ -90,7 +92,7 @@ See the [tooling engine](../../backend/src/planning/tooling.py), [family calcula
 | --- | --- | --- |
 | N01 | Eight stable uses remain separate across size, side and market. A duplicate ID with changed units holds. Piece demand requires matching sides and explicit conversion by week. | An authorized PLM export must establish real revisions, cavity positions and demand. |
 | N02 | `_facility` checks site, process, market, line, permissions, expiry and suspension at order, transfer and run. Trial permission cannot cover production. | A buyer controls the site list and disclosure policy. These records grant no file access. |
-| N03 | `_cycle_ledger` counts test, scrap, service and reservations. Reuse cannot claim future or refurbishment cycles. Service needs a record. Fees allocate once by starts. | Future service life and book value are assumptions. No cross-scenario physical reservation occurs. |
+| N03 | `_cycle_ledger` counts test, scrap, service and reservations. [Refurbishment tests](../../backend/tests/test_planning_tool_life.py) cap service at rated life less all distinct reservations and withhold arrival if this breaks a fit. Fees allocate once by starts. | Future service life and book value are assumptions. No cross-scenario physical reservation occurs. |
 | N04 | `ramp` balances first-pass output, rework, recovery and scrap by week. `_option_schedule` intersects staffed slots and adds packing, freight and receiving. | The weekly throughput check and elapsed-minute booking are separate constraints. Live calendars need MES data. |
 | N05 | `_chemistry` checks RSL and MRSL separately by scoped lot, process, colorant, formulation, edition, use and facility. Missing reports hold. | Applicability decisions, issuer authenticity and lab results need the quality team. |
 | N06 | Five routes use one target and deadline. `_bid` requires matching revision, site, quantity, unit and dated FX. Included charges count once. The default fee ceiling is $79.20. | The entered bid is illustrative. Real pricing requires an authorized scoped record. |

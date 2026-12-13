@@ -335,6 +335,12 @@ function Tools({ plan }: { plan: Simulation }) {
               {row.required_min} min required · {row.short_min} min short
             </p>
             <p>{row.cycles_short} cycles short</p>
+            {row.cycle_limit && (
+              <p className="desk-warning">
+                Other orders reserve {row.cycle_limit.reserved} of {row.cycle_limit.rated} rated cycles.
+                Even after service, at most {row.cycle_limit.available} cycles remain for this order.
+              </p>
+            )}
             <p>
               {row.over_target_cents == null
                 ? "Target comparison unavailable"

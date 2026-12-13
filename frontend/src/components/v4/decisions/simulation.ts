@@ -229,6 +229,7 @@ export type SectorResult = {
     over_target_cents: number | null;
     plan: string;
     cycles_short: number;
+    cycle_limit?: { rated: number; reserved: number; available: number };
     fee_by_size_cents: Record<string, number> | null;
   }[];
 };

@@ -24,6 +24,7 @@ from .ledger import needs_reconciliation, posting_changes
 from .portfolio import needs_recalculation
 from .samples import TITLES, inputs_for
 from .schedule import reserved_calendar
+from .tooling import needs_life_review
 from .worksheets import exceeds_worksheet_limit, worksheet
 
 SEATS = {"engineering": "engineering", "quality": "quality", "sourcing": "purchasing"}
@@ -180,7 +181,7 @@ async def _snapshot(session, head, version):
     return snapshot
 
 
-async def _forecast(session, ctx, inputs, basis, head=None):
+async def _forecast(session, ctx, inputs, basis, head=None, *, replaying=False):
     """Bind returns to the saved assumptions and actual result, never a client-supplied prediction."""
     file = inputs.get("returns")
     if not file:
@@ -196,6 +197,7 @@ async def _forecast(session, ctx, inputs, basis, head=None):
         not recorded.get("estimate_route")
         or not forecast.get("pairs")
         or "material_review" not in forecast
+        or (not replaying and needs_life_review(recorded, forecast))
         or forecast.get("process_review")
         or not any(r["action"] == recorded["estimate_route"] for r in forecast.get("options", []))
         or anchor.inputs.get("returns")
@@ -234,8 +236,10 @@ def _item(head, revision, basis, *, intact=True):
     recheck_footwear = bool(
         intact
         and head.sector == "tooling"
-        and "facility_status" in revision.report["sector"]
-        and "material_review" not in revision.report["sector"]
+        and (
+            ("facility_status" in revision.report["sector"] and "material_review" not in revision.report["sector"])
+            or needs_life_review(revision.inputs["tooling"], revision.report["sector"])
+        )
     )
     recheck_industrial = bool(
         intact and head.sector == "spares" and "source_issues" not in revision.report["sector"]
@@ -694,7 +698,7 @@ async def replay(session, ctx, sid, version):
     head = await _head(session, ctx, sid)
     current = await _basis(session, ctx, head.usage_id)
     rev = await _snapshot(session, head, version)
-    frozen = await _forecast(session, ctx, rev.inputs, rev.basis, head)
+    frozen = await _forecast(session, ctx, rev.inputs, rev.basis, head, replaying=True)
     data = await _calculate(head.sector, rev.inputs, rev.basis, frozen)
     matches = (
         data["input_sha256"] == rev.input_sha256

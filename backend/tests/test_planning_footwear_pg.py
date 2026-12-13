@@ -119,6 +119,31 @@ async def test_pre_coverage_history_is_read_only_until_recalculated(planning, pl
     assert not fresh["stale"] and fresh["report"]["sector"]["material_review"]["RSL"]["covered"] == 8
 
 
+async def test_prior_refurbishment_overbooking_requires_a_new_revision(planning, plant):
+    owner = planning["owner"]
+    body = preview_body("tooling-ramp")
+    body["inputs"]["tooling"]["tool"]["reserved"] = 150
+    saved = await api.post(owner, api.SCENARIOS, {**body, "title": "Reserved cycles"})
+    path = api.SCENARIOS + "/" + saved["id"]
+    report = saved["report"]
+    old = report["sector"]["options"][0]
+    old.pop("cycle_limit")
+    old.update(cycles_short=0, plan="review")
+    async with get_session_factory()() as db:
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=plant[0]["org"], scenario_id=saved["id"], version=1)
+            .values(report=report, result_sha256=digest(report))
+        )
+        await db.commit()
+    previous = (await owner.get(path)).json()
+    assert previous["integrity"] and previous["stale"] and previous["recheck_footwear"]
+    assert (await owner.get(path + "/packet")).status_code == 409
+    fresh = await api.post(owner, path + "/revisions", {"expected_version": 1, "inputs": saved["inputs"]})
+    assert not fresh["stale"] and fresh["report"]["sector"]["options"][0]["cycles_short"] == 51
+    assert fresh["report"]["sector"]["options"][0]["calendar"]["arrival_min"] is None
+
+
 async def test_untrusted_content_never_changes_identity_or_creates_a_real_claim(planning):
     owner = planning["owner"]
     body = request("uses")

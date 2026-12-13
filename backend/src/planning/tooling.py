@@ -61,6 +61,24 @@ def _facility(site, request=None):
     return "review"
 
 
+def _reservations(tool):
+    rows, conflicts = unique(tool.get("reservations", []))
+    reserved = tool["reserved"] + sum(row["cycles"] for row in rows.values())
+    return reserved, rows.values(), conflicts
+
+
+def needs_life_review(case, report):
+    """Detect saved offers that could only fit by consuming reserved cycles."""
+    if not report.get("cycles") or not case.get("tool"):
+        return False
+    reserved, _, _ = _reservations(case["tool"])
+    limit = max(0, case["tool"]["rated"] - reserved)
+    return any(
+        row["action"] == "refurbish" and row.get("cycles_short", 0) < report["cycles"] - limit
+        for row in report.get("options", [])
+    )
+
+
 def _cycle_ledger(tool, run_day):
     entries, conflicts = unique(tool.get("events", []))
     left = tool["rated"] - tool["counter"]
@@ -94,15 +112,14 @@ def _cycle_ledger(tool, run_day):
             if not transit:
                 conflicts.append(key)
             transit = False
-    reservations, disputed = unique(tool.get("reservations", []))
+    reserved, reservations, disputed = _reservations(tool)
     conflicts.extend(disputed)
-    bookings = sorted(reservations.values(), key=lambda x: x["start"])
     end = 0
-    for b in bookings:
+    for b in sorted(reservations, key=lambda x: x["start"]):
         if b["start"] < end or b["end"] <= b["start"]:
             conflicts.append(b["id"])
         end = max(end, b["end"])
-    free = left - tool["reserved"] - sum(b["cycles"] for b in bookings)
+    free = left - reserved
     if free < 0:
         conflicts.append("over-reserved")
     rating_only = max(0, free - restored)
@@ -121,7 +138,7 @@ def _cycle_ledger(tool, run_day):
         "future_events": future,
         "remaining_book_cents": tool.get("remaining_book_cents"),
         "sunk_cents": tool.get("sunk_cents"),
-    }
+    }, reserved
 
 
 def _uses(case, tool):
@@ -400,7 +417,7 @@ def tooling(case: dict) -> dict:
                 )
             )
         eligibility = _facility(site, facility_request(case))
-        life = _cycle_ledger(tool, site["run_day"])
+        life, reserved = _cycle_ledger(tool, site["run_day"])
         transfer = case["transfer"]
         if transfer.get("state") == "in_transit":
             life.update(
@@ -497,10 +514,17 @@ def tooling(case: dict) -> dict:
             else None
         )
         life = opt["available_cycles"]
+        limit = None
         if extended and opt["action"] in ("reuse", "refurbish"):
             service = opt.get("restored_cycles", 0) if opt["action"] == "refurbish" else 0
             life = min(life, details["available_cycles"] + service)
-        calendar = _option_schedule(case, starts, opt, details.get("in_transit") or details.get("retired"))
+            # Even a full refurbishment cannot reclaim another order's cycles.
+            available = max(0, tool["rated"] - reserved)
+            if life > available and cycles > available:
+                limit = {"rated": tool["rated"], "reserved": reserved, "available": available}
+            life = min(life, available)
+        unavailable = details.get("in_transit") or details.get("retired") or limit is not None
+        calendar = _option_schedule(case, starts, opt, unavailable)
         if calendar is not None:
             shipping = sum(case["calendar"].get(k, 0) for k in ("packing_min", "freight_min", "receiving_min"))
             completion = max((row["available"] for row in calendar["assignments"]), default=0)
@@ -528,6 +552,7 @@ def tooling(case: dict) -> dict:
                 "variance_cents": total - target if total is not None else None,
                 "fee_by_size_cents": allocate(fee, starts) if fee is not None else {},
                 "cycles_short": max(0, cycles - life),
+                **({"cycle_limit": limit} if limit else {}),
                 "calendar": calendar,
                 "plan": "review" if feasible else "hold",
             }
