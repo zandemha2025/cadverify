@@ -1,46 +1,59 @@
 import type { Metadata } from "next";
 import { DocumentPage } from "@/components/site/document-page";
+import { SiteCta } from "@/components/site/site-shell";
 import { PilotForm } from "../company/pilot-form";
-import { getPlans } from "@/lib/plans";
-import { SIGNUP_HREF } from "@/lib/site/navigation";
 
 export const metadata: Metadata = {
   title: "Pilot — ScaleCAD",
-  description: "Qualify with 25 representative parts, then scope a $7,500, 4–6 week evaluation of up to 500 parts against your plant’s equipment and actuals.",
+  description: "Start with up to 25 parts. Compare ScaleCAD’s estimates with work your plant has already done before deciding on a larger pilot.",
   alternates: { canonical: "/pilot" },
 };
 
 export default async function PilotPage({ searchParams }: { searchParams: Promise<{ workflow?: string }> }) {
-  const [{ workflow }, plans] = await Promise.all([searchParams, getPlans()]);
-  const catalog = plans.free.catalog_parts;
-  return <DocumentPage label="Pilot" title="Find out which work belongs on your floor." intro="Start with a free discussion of up to 25 representative parts. Use synthetic examples while data handling is under review." sections={[
-    {
-      id: "self-serve",
-      title: `Or run ${catalog} parts yourself, free.`,
-      body: `With a work email, check up to ${catalog} parts at once (files, a folder or a ZIP, with an optional parts list of quantities and materials). Each one is sorted against the machines you declare: make in-house, buy outside, needs a new machine, or can't be made as drawn, with machine hours and material first. No call needed.`,
-      href: SIGNUP_HREF,
-      link: `Run ${catalog} parts free`,
-    },
-    {
-      id: "inputs",
-      title: "Start with representative inputs.",
-      body: "Agree on data handling before sharing CAD. After approval, choose up to 25 representative STL, STEP or IGES parts and describe the equipment, material, tolerances and volumes. If buy prices are missing, leave them unknown and compare machine hours and material first.",
-      href: "/security#review",
-      link: "Review restricted files before upload",
-    },
-    {
-      id: "scope",
-      title: "Agree on the paid evaluation.",
-      body: "$7,500 covers 4–6 weeks, one plant, agreed process families and up to 500 supported part numbers. The fee is credited toward your first-year annual agreement if you continue. Schedule and success criteria are agreed in the order form after input readiness is checked.",
-      href: "/pricing",
-      link: "Review pricing and scope",
-    },
-    {
-      id: "outcome",
-      title: "Review a decision brief, including the misses.",
-      body: "Review capability gaps and estimates. Compare documented buy prices where available. Measure error only with enough real jobs held out for each method. Confirm the turnaround after intake and ask an engineer to review any proposed equipment change.",
-      href: "/method#evidence",
-      link: "Check which costs qualify",
-    },
-  ]} cta={false}><section id="pilot"><h2>Request a 25-part qualification.</h2><PilotForm initialWorkflow={workflow} /></section></DocumentPage>;
+  const { workflow } = await searchParams;
+  return (
+    <DocumentPage
+      label="Pilot"
+      title="Find out which work belongs on your floor."
+      intro="Choose up to 25 parts that represent your usual work. We’ll review them with you to see whether a larger pilot would answer your question."
+      cta={false}
+      sections={[
+        {
+          id: "self-serve",
+          title: "Check parts on your own.",
+          body: "You can also start in ScaleCAD. Upload files, a folder or a ZIP and add the machines you use. Review which parts might fit your equipment and which need another process or supplier.",
+          action: <SiteCta />,
+        },
+        {
+          id: "inputs",
+          title: "Choose parts for the review.",
+          body: "Agree on data handling before sharing CAD. After approval, choose up to 25 representative STL, STEP or IGES parts. If a supplier price is missing, leave it unknown and compare machine hours and material first.",
+          href: "/security#review",
+          link: "Review restricted files before upload",
+          bullets: [
+            "Materials and the allowed variation in each critical dimension.",
+            "Your equipment list, machine rates and labor rates.",
+            "Quantities, supplier quotes or purchase costs, and recorded time and costs for completed work.",
+          ],
+        },
+        {
+          id: "scope",
+          title: "Agree on the pilot.",
+          body: "If you decide to continue, a paid pilot typically covers one plant and up to 500 supported part numbers over 4–6 weeks. Once we review the available data, we’ll agree on the manufacturing processes, schedule and how to judge the results in the order form.",
+        },
+        {
+          id: "outcome",
+          title: "Compare estimates with completed work.",
+          body: "Review what you could make in-house, where you lack equipment and how the estimates compare with your purchase costs. Check the estimates against jobs set aside for testing. Your engineers still need to confirm any proposed machine change before you buy equipment or move work.",
+          href: "/pilot-report",
+          link: "See what the pilot report covers",
+        },
+      ]}
+    >
+      <section id="pilot">
+        <h2>Request a review of up to 25 parts.</h2>
+        <PilotForm initialWorkflow={workflow} />
+      </section>
+    </DocumentPage>
+  );
 }

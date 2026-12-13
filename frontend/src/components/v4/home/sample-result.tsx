@@ -5,7 +5,7 @@
  * where the sample runs. Mount <SampleFlow> with the check session's status and
  * result: when the sample finishes it opens "Sample result" (Esc, ×, the scrim
  * or "Show full result" close it to the full result), then leaves the sample
- * bar; a stopped sample shows "Sample stopped" with Retry. "Back to start"
+ * bar; a stopped sample offers a new file. "Back to start"
  * reopens Get started on Home; "Check my CAD" opens the file picker.
  */
 import * as React from "react";
@@ -100,7 +100,7 @@ export function SampleResultDialog({ s, onClose, onBack, onCheckMine }: { s: Sam
 }
 
 /** The bar over the stage after the dialog closes ("full") or when the sample stopped. */
-export function SampleBar({ kind, line, onRetry, onBack, onCheckMine }: { kind: "full" | "stopped"; line?: string; onRetry: () => void; onBack: () => void; onCheckMine: () => void }) {
+export function SampleBar({ kind, line, onBack, onCheckMine }: { kind: "full" | "stopped"; line?: string; onBack: () => void; onCheckMine: () => void }) {
   return (
     <div className="h-gbar swap" role="status">
       <span className={kind === "stopped" ? "h-gic warn" : "h-gic"} aria-hidden="true">
@@ -111,15 +111,9 @@ export function SampleBar({ kind, line, onRetry, onBack, onCheckMine }: { kind: 
         <span>{kind === "stopped" ? "No result saved · no check used" : line}</span>
       </span>
       <span className="h-gacts">
-        {kind === "full" ? (
-          <button className="btn ink sm" type="button" onClick={onCheckMine}>
-            Check my CAD
-          </button>
-        ) : (
-          <button className="btn ink sm" type="button" onClick={onRetry}>
-            Retry sample
-          </button>
-        )}
+        <button className="btn ink sm" type="button" onClick={onCheckMine}>
+          Check my CAD
+        </button>
         <button className="btn ghost sm" type="button" onClick={onBack}>
           Back to start
         </button>
@@ -128,40 +122,18 @@ export function SampleBar({ kind, line, onRetry, onBack, onCheckMine }: { kind: 
   );
 }
 
-/** The sheet for a stopped sample: nothing was saved or charged. */
-export function SampleStoppedSheet({ onRetry }: { onRetry: () => void }) {
-  return (
-    <aside className="sheet swap" aria-label="Sample stopped" style={{ bottom: "auto" }}>
-      <div className="top">
-        <h1 className="stitle">Sample stopped</h1>
-        <p className="smeta">No result saved · no check used</p>
-      </div>
-      <div className="empty">
-        <b>No result</b>
-        <span>The check was interrupted before it finished.</span>
-        <button className="btn ink sm" type="button" onClick={onRetry}>
-          Retry sample
-        </button>
-      </div>
-    </aside>
-  );
-}
-
-/**
- * Drop-in for the page running the sample. `status` and `result` come from the
- * check session; `onRetry` restarts the sample run.
- */
-export function SampleFlow({ status, result, onRetry }: { status: "running" | "done" | "failed" | "stopped" | string; result: VerifyResult | null; onRetry: () => void }) {
+/** Keep the results of earlier sample sessions readable. */
+export function SampleFlow({ status, result }: { status: "running" | "done" | "failed" | "stopped" | string; result: VerifyResult | null }) {
   const router = useRouter();
   const { pickFile } = useShell();
   const [open, setOpen] = React.useState(true);
   const summary = React.useMemo(() => (result ? sampleSummary(result as unknown as SampleRunLite) : null), [result]);
   const back = () => router.push(`${R.home}?welcome=1`);
-  if (status === "stopped" || (status === "failed" && !result)) return <SampleBar kind="stopped" onRetry={onRetry} onBack={back} onCheckMine={pickFile} />;
+  if (status === "stopped" || (status === "failed" && !result)) return <SampleBar kind="stopped" onBack={back} onCheckMine={pickFile} />;
   if (status !== "done" || !summary) return null;
   return open ? (
     <SampleResultDialog s={summary} onClose={() => setOpen(false)} onBack={back} onCheckMine={pickFile} />
   ) : (
-    <SampleBar kind="full" line={sampleBarLine(summary)} onRetry={onRetry} onBack={back} onCheckMine={pickFile} />
+    <SampleBar kind="full" line={sampleBarLine(summary)} onBack={back} onCheckMine={pickFile} />
   );
 }

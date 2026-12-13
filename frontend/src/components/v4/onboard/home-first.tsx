@@ -3,14 +3,12 @@
 /**
  * N5: Home before any part, and just after.
  *
- * First visit: three ways to a real answer, side by side: your own file (drop
- * or choose), the sample bracket, or a simple part from Design Studio, with
- * the six setup steps on the right (all optional, most locked until a part is
- * checked).
+ * First visit: upload a file or make a part in Design Studio, with the
+ * six optional setup steps on the right.
  *
  * Back with a part or two: "Pick up where you left off" names the next step
  * that makes the answers about this shop (add machines, re-check, your labor
- * rate), with the recent records and the three ways again. The setup sheet
+ * rate), with the recent records and the ways to start another part. The setup sheet
  * stays until every step is done or it's dismissed; then Home is the usual one.
  */
 import * as React from "react";
@@ -95,7 +93,6 @@ export function FirstHome({
   pending,
   retry,
   openGuide,
-  runSample,
   overlay,
   onDismiss,
 }: {
@@ -105,7 +102,6 @@ export function FirstHome({
   pending: Set<string>;
   retry: () => void;
   openGuide: () => void;
-  runSample: () => void;
   overlay: React.ReactNode;
   onDismiss?: () => void;
 }) {
@@ -169,8 +165,6 @@ export function FirstHome({
   const missing = [...failed].filter((s) => ["records", "parts", "machines", "rates"].includes(s));
   const foot = mode === "first" ? "All optional. Without them, answers use typical machines and rates and say so." : nMachines ? "Picks up here each visit until every step is done or dismissed." : "Skipped steps wait here. Nothing re-checks until you ask.";
   const recent = recentRows(input.records, new Date(), 3);
-  // The server knows the sample's exact bytes and never counts it.
-  const sampleSmall = "No check used";
 
   return (
     <Frame label="Home">
@@ -199,19 +193,6 @@ export function FirstHome({
           <div className="swap nb-first">
             <div className="nb-ways">
               <OwnPartWay lines={lines} />
-              <section className="nb-way" aria-labelledby="nb-w2">
-                <div className="pic">
-                  <SampleArt />
-                </div>
-                <h2 id="nb-w2">The sample bracket</h2>
-                <p>50 × 40 × 6 mm · STL · real engine, same answers as your parts</p>
-                <small>{sampleSmall}</small>
-                <span className="acts">
-                  <button className="btn" type="button" onClick={runSample}>
-                    Run the sample
-                  </button>
-                </span>
-              </section>
               <section className="nb-way" aria-labelledby="nb-w3">
                 <div className="pic">
                   <StudioArt />
@@ -301,12 +282,6 @@ export function FirstHome({
                 <button type="button" onClick={pickFile}>
                   <span>
                     Your own part<small>STEP, STL or IGES</small>
-                  </span>
-                  <i aria-hidden="true">→</i>
-                </button>
-                <button type="button" onClick={runSample}>
-                  <span>
-                    The sample bracket<small>50 × 40 × 6 mm</small>
                   </span>
                   <i aria-hidden="true">→</i>
                 </button>
@@ -483,18 +458,6 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
       </span>
       <small className="nb-batch">{lines.batch ?? `Batch: ${batchEntryNote(batch)}`}</small>
     </section>
-  );
-}
-
-function SampleArt() {
-  return (
-    <svg viewBox="0 0 446 240" role="img" aria-label="The sample routing bracket, an L-shaped plate 50 by 40 by 6 millimetres">
-      <polygon points="209.4,130.2 78.4,205.8 78.4,173.4 209.4,97.8" fill="#C9CDD3" stroke="#8E949C" strokeWidth="1" strokeLinejoin="round" />
-      <polygon points="377.7,227.4 209.4,130.2 209.4,97.8 377.7,195.0" fill="#DADDE2" stroke="#8E949C" strokeWidth="1" strokeLinejoin="round" />
-      <polygon points="78.4,205.8 12.9,168.0 12.9,135.6 78.4,173.4" fill="#DADDE2" stroke="#8E949C" strokeWidth="1" strokeLinejoin="round" />
-      <polygon points="433.8,195.0 377.7,227.4 377.7,195.0 433.8,162.6" fill="#C9CDD3" stroke="#8E949C" strokeWidth="1" strokeLinejoin="round" />
-      <polygon points="200.0,27.6 433.8,162.6 377.7,195.0 209.4,97.8 78.4,173.4 12.9,135.6" fill="#F4F5F7" stroke="#8E949C" strokeWidth="1" strokeLinejoin="round" />
-    </svg>
   );
 }
 

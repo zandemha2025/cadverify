@@ -1,31 +1,42 @@
 import type { Metadata } from "next";
 import { DocumentPage } from "@/components/site/document-page";
 
-export const metadata: Metadata = {"title": "In-house manufacturing — ScaleCAD", "description": "A part needs making. Start with whether your equipment can do the job, what resources it needs and what capability is missing.", "alternates": {"canonical": "/teams/in-house-manufacturing"}};
+const intro = "Check whether a part fits the machines you own and estimate the time and materials the job would take.";
+
+export const metadata: Metadata = {
+  title: "In-house manufacturing — ScaleCAD",
+  description: intro,
+  alternates: { canonical: "/teams/in-house-manufacturing" },
+};
 
 export default function Page() {
-  return <DocumentPage label="In-house manufacturing" title="Know which work belongs on your floor." intro="A part needs making. Start with whether your equipment can do the job, what resources it needs and what capability is missing." sections={[
-  {
-    "id": "equipment",
-    "title": "Start with the equipment you own.",
-    "body": "Declare machine process families, build envelopes, supported materials and rates. Review the part against that context instead of relying on an anonymous shop assumption."
-  },
-  {
-    "id": "fit",
-    "title": "Separate a route from a machine match.",
-    "body": "A geometry-led suggestion is only one part of the decision. Confirm envelope fit, material suitability and the operating requirements before planning production.",
-    "href": "/sample?view=process",
-    "link": "Inspect a suggested process"
-  },
-  {
-    "id": "resources",
-    "title": "Understand the resources you would commit.",
-    "body": "Review the hours, material and declared rates. Owned-equipment resource cost and acquiring new capability are different decisions; keep them separate."
-  },
-  {
-    "id": "review",
-    "title": "Keep the exceptions in view.",
-    "body": "Uncertain inputs and missing capability need a person. Save the decision with its evidence and bring actual outcomes back after the work is done."
-  }
-]} />;
+  return (
+    <DocumentPage
+      label="In-house manufacturing"
+      title="Know which work belongs on your floor."
+      intro={intro}
+      sections={[
+        {
+          id: "equipment",
+          title: "Start with the equipment you own.",
+          body: "List each machine, the work it can do, the largest part it can handle, the materials it supports and its hourly rate.",
+        },
+        {
+          id: "fit",
+          title: "Check the part against the machine.",
+          body: "A part may suit a process like milling and still be too large for your mill. Check its dimensions, material and setup with the person who will run the job.",
+        },
+        {
+          id: "resources",
+          title: "Estimate the work.",
+          body: "Review material, setup, machine time and labor at your shop’s rates. If you would need another machine, consider the purchase separately.",
+        },
+        {
+          id: "review",
+          title: "Flag what’s missing.",
+          body: "Ask your team to confirm any uncertain inputs. Save the decision with the part and compare it with the time and materials used after the job.",
+        },
+      ]}
+    />
+  );
 }

@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkPublicNavigation, checkPublicPage, publicRoutes } from "./public-site-journey.mjs";
 import { captureBuildIdentity } from "./human-sim-release-evidence.mjs";
 import {
   captureVisualStep,
@@ -33,12 +34,6 @@ const requiredIds = [
   "VER-01", "VER-02", "VER-03",
 ];
 
-const publicRoutes = [
-  "/", "/platform", "/developers", "/api-reference", "/docs", "/teams",
-  "/teams/cost-engineering", "/teams/design-engineering", "/teams/sourcing",
-  "/teams/in-house-manufacturing", "/teams/shop-owners", "/method", "/security",
-  "/status", "/company", "/pilot-report", "/privacy", "/terms", "/dpa",
-];
 const protectedRoutes = [
   "/verify", "/designs", "/cost", "/analyze", "/batch", "/cost-decisions",
   "/cost-decisions/compare", "/rfq-packages", "/integrations", "/history",
@@ -46,7 +41,6 @@ const protectedRoutes = [
   "/settings/security", "/notifications",
 ];
 const railSurfaces = ["Home", "Verify", "Parts", "Records", "Programs", "Your machines", "Triage", "Calibration & truth"];
-const canonicalPublicPaths = new Map([["/docs", "/developers"]]);
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -205,23 +199,26 @@ class Matrix {
         const response = await this.page.goto(route, { waitUntil: "domcontentloaded", timeout: 30_000 });
         await this.page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
         assert((response?.status() || 500) < 400, `${route} returned HTTP ${response?.status()}`);
-        const expectedPath = canonicalPublicPaths.get(route) || route;
-        assert(new URL(this.page.url()).pathname === expectedPath, `${route} canonicalized to ${this.page.url()}`);
+        const heading = await checkPublicPage(this.page, route);
         const body = await this.page.locator("body").innerText();
         assert(/ScaleCad/i.test(body), `${route} lost the ScaleCad identity`);
         assert(!/\bCadVerify\b|\bProofShape\b|\bArcus\b|under construction|coming soon|not implemented|\bTODO\b|\bTBD\b/i.test(body), `${route} exposed retired or unfinished copy`);
-        const heading = (await this.page.locator("h1, h2").first().innerText().catch(() => "")).trim();
-        assert(heading.length > 0, `${route} has no visible heading`);
         const overflow = await this.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         assert(overflow <= 1, `${route} overflows desktop by ${overflow}px`);
         observed.push({ route, status: response.status(), heading, overflow });
-        if (route === "/") homeScreenshot = await this.shot("PUB-01", this.page, true);
+        if (route === "/") {
+          await checkPublicNavigation(this.page);
+          homeScreenshot = await this.shot("PUB-01", this.page, true);
+          await this.page.getByRole("banner").getByRole("link", { name: "Get started", exact: true }).click();
+          await this.page.waitForURL((url) => url.pathname === "/signup");
+          await this.page.getByLabel("Email", { exact: true }).waitFor({ state: "visible" });
+        }
       }
       assert(homeScreenshot, "public home screenshot was not captured");
       return {
         persona: "Public evaluator",
         preconditions: ["Signed out in a new browser context.", "Production-mode frontend and backend are running."],
-        actions: ["Open every public, team, developer, legal, company, and status route from the canonical origin.", "Inspect the route heading, identity, overflow, console, and network result."],
+        actions: ["Open the public pages and the API reference through its canonical and legacy paths.", "Check navigation and follow Get started to signup.", "Inspect each heading, identity, overflow, console and network result."],
         observed: {
           url: `${baseUrl}/`,
           visible: [`All ${observed.length} routes showed a route-specific heading and one ScaleCad identity.`],
@@ -242,26 +239,29 @@ class Matrix {
     await this.path("PUB-02", async () => {
       await this.page.setViewportSize({ width: 390, height: 844 });
       await this.page.goto("/", { waitUntil: "domcontentloaded" });
-      const menuButton = this.page.locator('summary[aria-label="Open site navigation"]');
+      const menuButton = this.page.getByRole("button", { name: "Open navigation", exact: true });
       await menuButton.click();
-      const platform = this.page.locator(".st-mobile-panel").getByRole("link", { name: "Platform", exact: true });
-      await platform.waitFor({ state: "visible" });
-      await platform.click();
+      const primary = await checkPublicNavigation(this.page);
+      await primary.getByRole("link", { name: "Platform", exact: true }).click();
       await this.page.waitForURL((url) => url.pathname === "/platform");
-      await this.page.locator('summary[aria-label="Open site navigation"]').click();
+      await checkPublicPage(this.page, "/platform");
+      await menuButton.click();
+      await checkPublicNavigation(this.page);
       const overflow = await this.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      const ctaVisible = await this.page.locator(".st-mobile-panel").getByRole("link", { name: /Request a pilot/i }).isVisible();
       assert(overflow <= 1, `mobile platform overflows by ${overflow}px`);
-      assert(ctaVisible, "mobile pilot CTA is not reachable");
       const screenshot = await this.shot("PUB-02", this.page, true);
+      await this.page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
+      await this.page.waitForURL((url) => url.pathname === "/login");
+      await this.page.getByLabel("Email", { exact: true }).waitFor({ state: "visible" });
+      const destination = new URL(this.page.url()).pathname;
       await this.page.setViewportSize({ width: 1440, height: 960 });
       return {
         persona: "Mobile public evaluator",
         preconditions: ["390 × 844 viewport.", "Signed out on the public home page."],
-        actions: ["Open the mobile navigation.", "Select Platform.", "Confirm the primary pilot CTA remains reachable and the document does not overflow."],
+        actions: ["Open the mobile navigation.", "Select Platform.", "Reopen the menu and follow Sign in to the login form."],
         observed: {
           url: `${baseUrl}/platform`,
-          visible: ["Mobile menu opened, Platform navigated, and Request a pilot remained visible."],
+          visible: ["The menu showed all four destinations and both account links. Sign in opened the login form."],
           persisted: "not-applicable: responsive navigation performs no mutation",
           numeric: { width: 390, height: 844, horizontalOverflowPx: overflow },
           authorization: "public mobile navigation required no session",
@@ -270,7 +270,7 @@ class Matrix {
         screenshot,
         assertions: [
           assertion("horizontal overflow", 0, Math.max(0, overflow)),
-          assertion("pilot CTA visible", true, ctaVisible),
+          assertion("mobile sign-in destination", "/login", destination),
         ],
       };
     });

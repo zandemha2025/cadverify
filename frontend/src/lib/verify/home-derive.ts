@@ -81,7 +81,7 @@ export function buildDayZeroSetup(input: {
           ? "checking records..."
           : input.recordCount > 0
             ? `${input.recordCount} record${input.recordCount === 1 ? "" : "s"}`
-            : "try an example or upload STEP, STL, or IGES",
+            : "upload STEP, STL, or IGES",
       state:
         unavailable.records && input.recordCount == null
           ? "unavailable"

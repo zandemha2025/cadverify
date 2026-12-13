@@ -109,7 +109,6 @@ type Nav = (screen: string) => void;
 interface Props {
   result: VerifyResult | null;
   running: boolean;
-  guided?: boolean;
   fileName: string | null;
   /** Explicitly save the edited service conditions to the part's record. */
   onSaveConditions: (env: ServiceEnvironment) => Promise<{ ok: boolean; error: string | null }>;
@@ -275,7 +274,6 @@ export function VerifyScreen(props: Props) {
       running={running}
       result={result}
       fileName={props.fileName}
-      guided={props.guided}
     />
     </>
   );

@@ -11,7 +11,6 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { fetchRevisions, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
 import { recheckSummary } from "./recheck-words";
 import { recheckMaterial } from "./material-choice";
@@ -44,7 +43,6 @@ const LENS_KEYS: Lens[] = ["make", "cost", "use", "shop", "decide"];
 const MATERIAL_WORD: Record<string, string> = { polymer: "plastic", aluminum: "aluminum", steel: "steel", stainless: "stainless steel", titanium: "titanium" };
 
 export function PartPage({ partKey }: { partKey: string }) {
-  const router = useRouter();
   const session = useSessionForKey(partKey);
   const [saved, setSaved] = React.useState<SavedPart | null>(null);
   const [state, setState] = React.useState<"loading" | "ready" | "error">("loading");
@@ -316,7 +314,7 @@ export function PartPage({ partKey }: { partKey: string }) {
   const quotaMessage = !session || quotaClosed ? null : session.failure?.kind === "quota" ? session.failure.message : isQuotaErrorMessage(session.result?.costError ?? null) ? session.result!.costError! : null;
   const overlay = (
     <>
-      {session?.sample && !running ? <SampleFlow status={session.status} result={session.result} onRetry={() => router.push(`${R.check}?sample=1`)} /> : null}
+      {session?.sample && !running ? <SampleFlow status={session.status} result={session.result} /> : null}
       {/* Busy prices keep the panel (or, hidden, its button above the tab bar) on screen: the one busy state. */}
       {session && (running || (session.panel && !session.sample) || busyView(session)) && session.status !== "failed" ? (
         <ProgressPanel

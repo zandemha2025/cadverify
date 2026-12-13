@@ -17,7 +17,8 @@ test("the upload notice identifies sharing, approval and training before files l
   const review = SECTIONS.find((s) => s.id === "review")!.rows.map((r) => r.v).join(" ");
   assert.match(review, /backups/i);
   assert.match(review, /support/i);
-  assert.match(review, /sample/i);
+  assert.match(review, /synthetic parts/i);
+  assert.doesNotMatch(review, /\bsamples?\b/i);
 });
 
 test("share links say plainly who can see them, that they end after 7 days, what a supplier sees, and who can switch them off", () => {

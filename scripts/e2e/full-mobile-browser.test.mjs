@@ -95,8 +95,11 @@ test("the release matrix is exact, exhaustive, unique, and schema v2", () => {
   assert.equal(REQUIRED_OUTCOME_DEFINITIONS.length, 13);
   assert.equal(new Set(REQUIRED_OUTCOME_IDS).size, REQUIRED_OUTCOME_IDS.length);
   assert.deepEqual(REQUIRED_OUTCOME_IDS, REQUIRED_OUTCOME_DEFINITIONS.map((item) => item.id));
-  assert.deepEqual(PUBLIC_NAV_TARGETS.map((item) => item.label), [
-    "Method", "Platform", "Teams", "Security", "Developers", "Company",
+  assert.deepEqual(PUBLIC_NAV_TARGETS, [
+    { label: "Platform", path: "/platform" },
+    { label: "Teams", path: "/teams" },
+    { label: "Security", path: "/security" },
+    { label: "Company", path: "/company" },
   ]);
   assert.deepEqual(VERIFY_SECTIONS.map((item) => item.label), [
     "Home", "Verify", "Parts", "Records", "Programs", "Your machines", "Triage", "Calibration & truth",
@@ -341,6 +344,9 @@ test("remaining public, Verify, palette, ledger, settings, batch, and reconstruc
   const publicBody = method("runPublicNavigation", "runSignupDayZero");
   assert.match(publicBody, /for \(const viewport of VIEWPORTS\)/);
   assert.match(publicBody, /for \(const target of PUBLIC_NAV_TARGETS\)/);
+  assert.match(publicBody, /checkPublicPage\(this.page, "\/"\)/);
+  assert.match(publicBody, /await this.clickPrimary\(start, "Get started"\)/);
+  assert.match(publicBody, /url.pathname === "\/signup"/);
 
   const signup = method("runSignupDayZero", "navigateVerifySection");
   ordered(signup, [
@@ -363,7 +369,7 @@ test("remaining public, Verify, palette, ledger, settings, batch, and reconstruc
   assert.match(sections, /assertion\("Verify section viewport captures", 24, visualSteps\.length\)/);
 
   const palette = method("runVerifyCommandPalette", "runSupportedCad");
-  ordered(palette, ["Jump to a surface", "Command palette search", 'fillPrimary(search, "triage"', "Go to Triage", "Triage at scale"]);
+  ordered(palette, ["Search every tool and saved record", "Command palette search", "Jump to a surface or action", 'fillPrimary(search, "triage"', "Go to Triage", "Triage at scale"]);
 
   const history = method("runHistory", "runNotifications");
   ordered(history, ["Recent analyses", 'getByRole("heading", { name: "History"', 'getByRole("combobox")']);

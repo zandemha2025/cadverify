@@ -24,10 +24,8 @@ import { isAppPath } from "@/lib/app-routes";
 /**
  * Three separate choices (see lib/privacy-choices): product analytics and
  * session recordings (PostHog), and business visitor identification (RB2B).
- * All off until chosen. The first visit to a public page asks; "Privacy
- * choices" in the site footer or the account menu reopens the same panel,
- * showing what is on now. Supplier share pages (/s/...) load nothing and ask
- * nothing: the supplier isn't ScaleCAD's visitor.
+ * All off until chosen through Privacy choices in the site footer or account
+ * menu. Supplier share pages (/s/...) load none of these tools.
  */
 export function Analytics({ token, nonce, blocked = false }: { token: string; nonce?: string; blocked?: boolean }) {
   const path = usePathname();
@@ -42,7 +40,7 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
     setReady(true);
     const reread = () => setChoices(readChoices());
     const fromStorage = (e: StorageEvent) => {
-      if (e.key === CHOICES_KEY || e.key === LEGACY_KEY) reread();
+      if (e.key === null || e.key === CHOICES_KEY || e.key === LEGACY_KEY) reread();
     };
     window.addEventListener(CHOICES_EVENT, reread);
     window.addEventListener("storage", fromStorage);
@@ -97,7 +95,7 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
   React.useEffect(() => {
     if (!posthog.__loaded || !on.analytics) return;
     const replay = publicReplayAllowed(path, location.search, location.hash);
-    posthog.set_config({ capture_heatmaps: replay && ["/", "/pricing", "/pilot"].includes(path) });
+    posthog.set_config({ capture_heatmaps: replay && ["/", "/pilot"].includes(path) });
     if (replay && on.recordings) posthog.startSessionRecording(); else posthog.stopSessionRecording();
     posthog.register({ surface: publicReplayAllowed(path, "", "") ? "site" : "app" });
     track("$pageview", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: publicReplayAllowed(path, "", "") ? "site" : "app" });
@@ -107,7 +105,9 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
     };
   }, [path, on.analytics, on.recordings, ready]);
 
-  const visitorTracking = ready && !free && rb2bAllowed(
+  const loadedVisitorTool = React.useRef(false);
+  const inApp = isAppPath(path);
+  const visitorTracking = ready && !free && !inApp && rb2bAllowed(
     typeof location === "undefined" ? "" : location.hostname, path,
     typeof location === "undefined" ? "" : location.search,
     typeof location === "undefined" ? "" : location.hash,
@@ -115,8 +115,13 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
   );
 
   React.useEffect(() => {
-    if (!visitorTracking) return;
-    // RB2B has no documented stop API; fresh documents keep it out of app/auth pages.
+    // RB2B has no stop API. Discard the document if another tab withdraws
+    // consent or client-side navigation bypasses the link handler below.
+    if (!visitorTracking) {
+      if (loadedVisitorTool.current && "reb2b" in window) location.reload();
+      return;
+    }
+    loadedVisitorTool.current = true;
     const navigate = (event: MouseEvent) => {
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
       if (!(anchor instanceof HTMLAnchorElement) || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
@@ -145,9 +150,7 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
     setChoices(saved);
     setAsked(false);
     const stop = withdrawn(before, effectiveChoices(saved));
-    // Withdrawn choices stop at once: PostHog in place, RB2B (no stop call) by a reload.
     if (stop.stopRecordings && posthog.__loaded) posthog.stopSessionRecording();
-    if (stop.reload && "reb2b" in window) location.reload();
   }
 
   if (!ready) return null;
@@ -157,13 +160,9 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
       <button className="mt-3 rounded border px-3 py-2" type="button" onClick={() => setAsked(false)}>Close</button>
     </aside>
   ) : null;
-  // Inside the app nothing floats over the work unless asked (account menu, Privacy choices):
-  // every signed-in route, the v4 app under /app and the Verify app's pages alike.
-  const inApp = isAppPath(path);
-  const show = asked || (choices === null && !inApp);
   return <>
     {visitorTracking && <Script id="scalecad-rb2b" nonce={nonce} strategy="afterInteractive">{RB2B_SCRIPT}</Script>}
-    {show ? <ChoicesPanel current={choices} first={choices === null} onSave={choose} onClose={asked ? () => setAsked(false) : null} /> : null}
+    {asked && <ChoicesPanel current={choices} onSave={choose} onClose={() => setAsked(false)} />}
   </>;
 }
 
@@ -173,42 +172,67 @@ const ROWS: { key: keyof PrivacyChoices; title: string; what: string }[] = [
   { key: "visitors", title: "Business visitor identification (RB2B)", what: "Tells ScaleCAD’s sales team which company visited the public website. Never inside the app." },
 ];
 
-function ChoicesPanel({ current, first, onSave, onClose }: { current: PrivacyChoices | null; first: boolean; onSave: (c: PrivacyChoices) => void; onClose: (() => void) | null }) {
+function ChoicesPanel({ current, onSave, onClose }: {
+  current: PrivacyChoices | null;
+  onSave: (choices: PrivacyChoices) => void;
+  onClose: () => void;
+}) {
   const [draft, setDraft] = React.useState<PrivacyChoices>(current ?? NONE);
+  const dialog = React.useRef<HTMLDialogElement>(null);
   const id = React.useId();
+
+  React.useLayoutEffect(() => {
+    const panel = dialog.current;
+    panel?.showModal();
+    return () => panel?.close();
+  }, []);
+
   return (
-    <aside aria-labelledby={`${id}-t`} data-private className="ph-no-capture fixed bottom-3 left-3 right-3 sm:right-auto z-50 max-w-md max-h-[calc(100dvh-24px)] overflow-auto rounded-xl border border-black/15 bg-white px-3.5 py-3 text-[13px] leading-snug text-black shadow-lg">
-      <p id={`${id}-t`} className="font-semibold">Privacy choices</p>
-      <p className="mt-0.5 text-black/65">{first ? "Each is off until you turn it on. Your files and passwords are never included." : "What this browser allows now. Change any of them."}</p>
-      <div className="mt-2 flex flex-col gap-2">
-        {ROWS.map((r) => {
-          const needs = r.key === "recordings" && !draft.analytics;
+    <dialog
+      ref={dialog}
+      onCancel={onClose}
+      aria-labelledby={id}
+      aria-describedby={`${id}-summary`}
+      data-private
+      className="ph-no-capture m-auto w-[calc(100%-24px)] max-w-md max-h-[calc(100dvh-24px)] overflow-auto rounded-xl border border-black/15 bg-white p-5 text-sm leading-snug text-black shadow-lg backdrop:bg-black/35"
+    >
+      <h2 id={id} className="text-lg font-semibold">Privacy choices</h2>
+      <p id={`${id}-summary`} className="mt-1 text-black/70">
+        {current ? "Change your choices for this browser." : "Each setting stays off until you turn it on."} If your browser sends Do Not Track, all three stay off.
+      </p>
+      <div className="my-4 flex flex-col gap-4">
+        {ROWS.map((row) => {
+          const needs = row.key === "recordings" && !draft.analytics;
           return (
-            <label key={r.key} className={`flex gap-2 items-start ${needs ? "opacity-60" : ""}`}>
+            <label key={row.key} className="flex cursor-pointer items-start gap-3">
               <input
                 type="checkbox"
-                className="mt-0.5"
-                checked={draft[r.key] && !needs}
+                className="mt-0.5 size-4 shrink-0"
+                aria-labelledby={`${id}-${row.key}`}
+                aria-describedby={`${id}-${row.key}-note`}
+                checked={draft[row.key] && !needs}
                 disabled={needs}
-                onChange={(e) => setDraft((d) => ({ ...d, [r.key]: e.target.checked }))}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
+                  setDraft((previous) => ({ ...previous, [row.key]: checked }));
+                }}
               />
               <span>
-                <b className="font-medium">{r.title}</b>
-                <span className="block text-black/65">{needs ? "Needs product analytics." : r.what}</span>
+                <b id={`${id}-${row.key}`} className="font-medium">{row.title}</b>
+                <span id={`${id}-${row.key}-note`} className="block text-black/70">
+                  {row.what}{needs && " Turn on product analytics to allow recordings."}
+                </span>
               </span>
             </label>
           );
         })}
       </div>
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => onSave(draft)} className="rounded bg-black px-3 py-1.5 text-white">Save choices</button>
-        {first ? (
-          <button type="button" onClick={() => onSave(NONE)} className="rounded border px-3 py-1.5">Decline all</button>
-        ) : onClose ? (
-          <button type="button" onClick={onClose} className="rounded border px-3 py-1.5">Cancel</button>
-        ) : null}
-        <a href="/privacy#analytics" className="underline">Details</a>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => onSave(draft)} className="min-h-11 rounded bg-black px-3 text-white">Save choices</button>
+        <button type="button" onClick={() => onSave(NONE)} className="min-h-11 rounded border px-3">Decline all</button>
+        <button type="button" onClick={onClose} className="min-h-11 px-2">Cancel</button>
+        <a href="/privacy#analytics" className="inline-flex min-h-11 items-center px-2 underline">Details</a>
       </div>
-    </aside>
+    </dialog>
   );
 }

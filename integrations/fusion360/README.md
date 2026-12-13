@@ -1,6 +1,6 @@
 # ScaleCAD Check for Fusion
 
-**Local experiment only.** There is no public installer or signed distribution. Use a disposable organization, a temporary read-write key and a synthetic sample. Native installation and behavior in specific versions of Fusion remain unverified.
+**Local experiment only.** This revision workflow has no public installer or signed distribution. The v2026.11.18 ZIP predates this experiment. Use a disposable organization, a temporary read-write key and a synthetic sample. Native installation and behavior in specific versions of Fusion remain unverified.
 
 ## What the experiment does
 

@@ -1,4 +1,4 @@
-// Follow the real developer link. The experiment has no public installer.
+// Follow the API reference link. The experiment has no public installer.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import fs from "node:fs";
@@ -27,14 +27,16 @@ try {
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === base ? route.continue() : route.abort(),
   );
-  await page.goto("/developers");
-  const guide = page.getByRole("link", { name: "Read the experiment guide", exact: true });
+  await page.goto("/api-reference#fusion");
+  const section = page.locator("#fusion");
+  const guide = section.getByRole("link", { name: "Read the experiment guide", exact: true });
   await guide.waitFor();
-  await page.getByRole("button", { name: "Decline all", exact: true }).click();
+  check("The reference limits Fusion to a local experiment", /local experiment/i.test(await section.innerText())
+    && await section.locator("a[download],a[href*=releases]").count() === 0);
   await guide.focus();
-  check("The developer link stays on the test site", (await guide.getAttribute("href")) === "/developers/fusion");
+  check("The API guide link stays on the test site", (await guide.getAttribute("href")) === "/api-reference/fusion");
   await page.keyboard.press("Enter");
-  await page.waitForURL("**/developers/fusion");
+  await page.waitForURL(base + "/api-reference/fusion");
   await page.getByRole("heading", { name: "Check a saved Fusion revision", level: 1 }).waitFor();
   const body = await page.locator("article").innerText();
   check(
@@ -70,13 +72,14 @@ try {
     .getByRole("navigation", { name: "On this page" })
     .getByRole("link", { name: "Verify the receipt" })
     .click();
-  await page.waitForURL("**/developers/fusion#receipt");
+  await page.waitForURL(base + "/api-reference/fusion#receipt");
   await page.screenshot({ path: dir + "/receipt.png" });
   await page.locator("#receipt").getByRole("link", { name: "Return to the API guide" }).click();
-  await page.waitForURL("**/developers#fusion");
+  await page.waitForURL(base + "/api-reference#fusion");
+  await guide.waitFor();
   check("Return link opens the Fusion section", await guide.isVisible());
   check("No page errors", errors.length === 0);
-  console.log("Verified", checks.length, "developer guide checks");
+  console.log("Verified", checks.length, "Fusion guide checks");
 } finally {
   fs.writeFileSync(dir + "/results.json", JSON.stringify({ checks, errors }, null, 2));
   await browser.close();

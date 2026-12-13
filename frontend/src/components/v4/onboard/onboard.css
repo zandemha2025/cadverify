@@ -222,7 +222,7 @@
 
 /* ---------- N5: Home before any part, and just after ---------- */
 .ob .nb-first{display:flex;flex-direction:column;gap:12px}
-.ob .nb-ways{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:12px}
+.ob .nb-ways{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px}
 .ob .nb-way{position:relative;display:flex;flex-direction:column;gap:6px;min-height:380px;padding:18px;border-radius:20px;background:rgba(255,255,255,.74);border:1px solid rgba(255,255,255,.85);box-shadow:0 6px 20px rgba(20,24,31,.05)}
 .ob .nb-way.drop{background:rgba(255,255,255,.55);border:2px dashed rgba(20,24,31,.18);box-shadow:none;transition:border-color 150ms ease,background-color 150ms ease}
 .ob .nb-way.drop.over{border-color:var(--file);background:rgba(232,238,251,.75)}
@@ -275,12 +275,10 @@
 .ob .nb-setup .row.lock .t>span:not(.h){color:var(--ink3)}
 .ob .nb-setup .row .gobtn{margin-top:6px;align-self:flex-start}
 .ob .nb-sfoot{margin:6px 14px 0;color:var(--ink3);font-size:12.5px}
-@media (max-width:1180px){.ob .nb-ways{grid-template-columns:1fr 1fr}.ob .nb-ways>.drop{grid-column:1 / -1;min-height:300px}}
 @media (max-width:900px){
 .ob .nb-ways{grid-template-columns:minmax(0,1fr)}
 .ob .nb-way{min-height:0}
 .ob .nb-way .pic{min-height:120px}
-.ob .nb-ways>.drop{min-height:0}
 .ob .nb-resume{grid-template-columns:minmax(0,1fr);padding:8px 14px 14px}
 .ob .nb-resume>.h-th{display:none}
 .ob .nb-resume .acts{flex-direction:row;flex-wrap:wrap}

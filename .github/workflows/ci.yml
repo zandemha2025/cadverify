@@ -339,6 +339,9 @@ jobs:
           - suite: app
             label: Browser E2E (human + enterprise)
             depth: 1
+          - suite: conversion
+            label: Website to first part (v4)
+            depth: 1
           - suite: release
             label: Supplier release and model proofs
             depth: 1
@@ -351,7 +354,7 @@ jobs:
     # Other suites create their own private databases and queues.
     services:
       postgres:
-        image: ${{ matrix.suite == 'app' && 'postgres:16' || '' }}
+        image: ${{ (matrix.suite == 'app' || matrix.suite == 'conversion') && 'postgres:16' || '' }}
         env:
           POSTGRES_USER: cadverify
           POSTGRES_PASSWORD: cadverify_ci
@@ -364,7 +367,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: ${{ matrix.suite == 'app' && 'redis:7' || '' }}
+        image: ${{ (matrix.suite == 'app' || matrix.suite == 'conversion') && 'redis:7' || '' }}
         ports:
           - 6379:6379
         options: >-
@@ -409,7 +412,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1
-        if: matrix.suite == 'app'
+        if: (matrix.suite == 'app' || matrix.suite == 'conversion')
 
       - name: Install backend dependencies
         run: |
@@ -453,7 +456,7 @@ jobs:
         run: npm ci --prefix frontend
 
       - name: Prepare isolated service tools
-        if: matrix.suite != 'app'
+        if: (matrix.suite != 'app' && matrix.suite != 'conversion')
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
@@ -531,7 +534,7 @@ jobs:
 
       # Keep service logs, source files, access links and credential screens private.
       - name: Retain selected synthetic evidence
-        if: always() && matrix.suite != 'app'
+        if: always() && (matrix.suite != 'app' && matrix.suite != 'conversion')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: proof-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -551,6 +554,10 @@ jobs:
             ${{ runner.temp }}/customer-review/results.json
             ${{ runner.temp }}/release-proof/release-*.json
             ${{ runner.temp }}/decision-proof/status.json
+            ${{ runner.temp }}/decision-proof/*/results.json
+            ${{ runner.temp }}/decision-proof/homepage/*.png
+            ${{ runner.temp }}/decision-proof/claims/*.png
+            ${{ runner.temp }}/decision-proof/fusion-guide/*.png
             ${{ runner.temp }}/decision-proof/assembly/*.json
             ${{ runner.temp }}/decision-proof/assembly/*.png
             ${{ runner.temp }}/decision-proof/basis/*.json
@@ -579,8 +586,9 @@ jobs:
             ${{ runner.temp }}/decision-proof/weldment/weldment-*.png
 
       - name: Start full local app
-        if: matrix.suite == 'app'
+        if: matrix.suite == 'app' || matrix.suite == 'conversion'
         env:
+          NEXT_PUBLIC_UI_V4: ${{ matrix.suite == 'conversion' && '1' || '0' }}
           DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
           REDIS_URL: redis://localhost:6379
         run: |
@@ -602,6 +610,13 @@ jobs:
           echo "Timed out waiting for local app."
           exit 1
 
+      - name: Verify homepage, account and two private part results
+        if: matrix.suite == 'conversion'
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+        run: node frontend/scripts/site-conversion.mjs
+
       - name: Run human and enterprise browser journeys
         if: matrix.suite == 'app'
         env:
@@ -611,10 +626,10 @@ jobs:
         run: npm run test:e2e:full --prefix frontend
 
       - name: Upload browser E2E artifacts
-        if: always() && matrix.suite == 'app'
+        if: always() && (matrix.suite == 'app' || matrix.suite == 'conversion')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: browser-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          name: browser-e2e-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             .gstack/qa-reports/*.json
             .gstack/qa-reports/*.md
@@ -625,7 +640,7 @@ jobs:
           include-hidden-files: true
 
       - name: Stop local app
-        if: always() && matrix.suite == 'app'
+        if: always() && (matrix.suite == 'app' || matrix.suite == 'conversion')
         run: |
           if [ -f e2e-app.pid ]; then
             kill "$(cat e2e-app.pid)" 2>/dev/null || true

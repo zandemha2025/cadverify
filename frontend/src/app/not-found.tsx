@@ -1,21 +1,25 @@
 import Link from "next/link";
-import { SiteShell } from "@/components/site/site-shell";
+import { SiteMark } from "@/components/site/site-shell";
 
 export default function NotFound() {
   return (
-    <SiteShell>
-      <section style={{ minHeight: "72vh", display: "grid", placeItems: "center", padding: "120px 24px" }}>
-        <div style={{ maxWidth: 760, textAlign: "center" }}>
-          <p className="st-eyebrow">404</p>
-          <h1 style={{ margin: "18px 0", fontSize: "clamp(52px, 9vw, 108px)", fontWeight: 300, letterSpacing: "-0.06em", lineHeight: 0.92 }}>
-            That record is not here.
-          </h1>
-          <p style={{ margin: "0 auto 28px", maxWidth: 560, color: "rgba(255,255,255,0.62)", fontSize: 18, lineHeight: 1.55 }}>
-            The link may be private, expired, or not issued yet. Public pages stay visible; product records stay behind the session gate.
-          </p>
-          <Link href="/" className="st-pill st-pill-solid">Back to ScaleCAD</Link>
+    <main className="grid min-h-dvh place-items-center bg-[#f4f5f2] px-6 py-16 text-center text-[#0d0f0e]">
+      <div className="max-w-lg">
+        <div className="flex items-center justify-center gap-2 text-xl font-semibold">
+          <SiteMark />ScaleCAD
         </div>
-      </section>
-    </SiteShell>
+        <h1 className="my-6 text-4xl font-semibold tracking-tight sm:text-5xl">We can’t find this page.</h1>
+        <p className="mb-7 text-lg leading-relaxed text-[#39403c]">
+          Check the address or start again from the homepage.
+          If someone shared this link with you, ask them for a new one.
+        </p>
+        <Link
+          href="/"
+          className="inline-flex min-h-12 items-center rounded-full bg-[#ff5b1f] px-6 font-semibold hover:bg-[#ff6d36] focus-visible:outline-2 focus-visible:outline-offset-4"
+        >
+          Back to ScaleCAD
+        </Link>
+      </div>
+    </main>
   );
 }

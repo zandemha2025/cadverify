@@ -18,8 +18,8 @@ test("analytics excludes credentials, CAD identifiers, URL queries and free text
 });
 
 test("replays are restricted to public pages without query strings or fragments", () => {
-  assert.equal(publicReplayAllowed("/pricing", "", ""), true);
-  for (const path of ["/login", "/signup", "/forgot-password", "/reset-password", "/verify", "/s/token"]) {
+  assert.equal(publicReplayAllowed("/pilot", "", ""), true);
+  for (const path of ["/", "/pricing", "/developers", "/sample", "/login", "/signup", "/forgot-password", "/reset-password", "/verify", "/s/token"]) {
     assert.equal(publicReplayAllowed(path, "", ""), false);
   }
   assert.equal(publicReplayAllowed("/", "?token=secret", ""), false);
@@ -35,9 +35,12 @@ test("error telemetry redacts messages and private stack filenames", () => {
 });
 
 test("SDK heatmap coordinates survive only for public pages", () => {
-  const coordinates = { "https://scalecad.ai/pricing": [{ x: 10, y: 20, type: "click" }] };
-  const event = (url: string) => cleanAnalyticsEvent({ event: "$pageleave", properties: { $current_url: url, $heatmap_data: coordinates } });
-  assert.deepEqual(event("https://scalecad.ai/pricing")?.properties.$heatmap_data, coordinates);
+  const coordinates = { "https://scalecad.ai/pilot": [{ x: 10, y: 20, type: "click" }] };
+  const mixed = { ...coordinates, "https://scalecad.ai/": [{ x: 1, y: 4, type: "click" }] };
+  const event = (url: string) => cleanAnalyticsEvent({ event: "$pageleave", properties: { $current_url: url, $heatmap_data: mixed } });
+  assert.deepEqual(event("https://scalecad.ai/pilot")?.properties.$heatmap_data, coordinates);
+  assert.equal(event("https://scalecad.ai/")?.properties.$heatmap_data, undefined);
+  assert.equal(event("https://scalecad.ai/pilot?code=private")?.properties.$heatmap_data, undefined);
   assert.equal(event("https://scalecad.ai/verify")?.properties.$heatmap_data, undefined);
 });
 

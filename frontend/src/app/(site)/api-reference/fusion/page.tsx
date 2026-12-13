@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   title: "Fusion revision checks · Local experiment — ScaleCAD",
   description:
     "Review a synthetic STEP export, confirm its destination and verify the saved revision in a disposable test site.",
-  alternates: { canonical: "/developers/fusion" },
+  alternates: { canonical: "/api-reference/fusion" },
 };
 
 export default function FusionGuide() {
@@ -13,7 +13,7 @@ export default function FusionGuide() {
     <DocumentPage
       label="Local experiment"
       title="Check a saved Fusion revision"
-      intro="There is no public installer. Package signing and native installation still need independent testing. Use a synthetic part and a disposable local site."
+      intro="There is no public installer for this revision check. Package signing and native installation still need independent testing. Use a synthetic part and a disposable local site."
       cta={false}
       sections={[
         {
@@ -22,7 +22,7 @@ export default function FusionGuide() {
           body: "The lab administrator must authorize the exact host version, local API and web address, organization and expiry. The API declines exports by default.",
           bullets: [
             "Bind both services to 127.0.0.1 on the approved ports. Use a temporary read-write key for the test account.",
-            "Start the test add-in manually. Open the latest saved design with no unsaved edits. Keep the sample under 5 MiB.",
+            "Start the test add-in manually. Open the latest saved design with no unsaved edits. Keep the test part under 5 MiB.",
             "Record the operating system and Fusion build. Never put a key in a settings file or screenshot.",
           ],
         },
@@ -44,7 +44,7 @@ export default function FusionGuide() {
             "A newer version closes the earlier handoff. Confirm that the older version and a revoked key are both refused.",
             "The receipt creates no demand, purchase or approval. Remove the add-in, revoke the temporary key and retire the test site.",
           ],
-          href: "/developers#fusion",
+          href: "/api-reference#fusion",
           link: "Return to the API guide",
         },
       ]}

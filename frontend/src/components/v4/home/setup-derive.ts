@@ -48,7 +48,7 @@ export function setupChecklist(i: SetupInput): Step[] {
   if (i.records == null) steps.push({ key: "check", title: "Check your first part", detail: f.records ? "Records not loaded" : "Checking records", chip: "Unknown", tone: f.records ? "bad" : "unk" });
   else if (i.records > 0)
     steps.push({ key: "check", title: "Check your first part", detail: [plural(i.records, "record"), i.parts != null ? plural(i.parts, "part") : null].filter(Boolean).join(" · "), chip: "Done", tone: "done", go: { label: "Open records", href: R.records } });
-  else steps.push({ key: "check", title: "Check your first part", detail: "Run the sample or upload STEP, STL or IGES", chip: "To do", tone: "warn", go: { label: "Check a part", href: `${R.home}?welcome=1` } });
+  else steps.push({ key: "check", title: "Check your first part", detail: "Upload a STEP, STL or IGES file", chip: "To do", tone: "warn", go: { label: "Check a part", href: `${R.home}?welcome=1` } });
 
   const nm = machineCount(i.machines);
   if (nm == null) steps.push({ key: "machines", title: "Add machines and printers", detail: f.machines ? "Machines not loaded" : "Checking machines", chip: "Unknown", tone: f.machines ? "bad" : "unk" });

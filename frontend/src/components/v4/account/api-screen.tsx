@@ -11,6 +11,7 @@
  * action revokes it when no secret came back, and if the action's answer
  * itself is lost, this page finds the key it made and revokes it.
  */
+import { FUSION_ADDIN_URL } from "@/lib/fusion-addin";
 import * as React from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
@@ -440,7 +441,8 @@ export function ApiScreen({ apiOrigin, docsEnabled }: { apiOrigin: string | null
         <Panel
           title="Example request"
           actions={
-            <span style={{ display: "flex", gap: 12 }}>
+            <span style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+              <a href={FUSION_ADDIN_URL} referrerPolicy="no-referrer">Fusion 360 add-in (ZIP)</a>
               <Link href="/api-reference">API reference</Link>
               {docsEnabled ? <a href="/scalar">Open API console</a> : null}
             </span>
@@ -473,7 +475,7 @@ export function ApiScreen({ apiOrigin, docsEnabled }: { apiOrigin: string | null
           <div className="note">
             <b>What a key can do</b>
             <span>
-              What you can do in {orgName}, and no more. A read-only key makes GET requests only; anything else gets 403. A viewer’s key is always read only. An expired key gets 401.
+              What you can do in {orgName}, and no more. A read-only key permits GET, HEAD and OPTIONS. Other methods return 403. A viewer’s key is always read only. An expired key gets 401.
             </span>
           </div>
           <div className="note">

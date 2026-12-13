@@ -31,19 +31,19 @@ const hooks = registerHooks({
     return next(specifier, context);
   },
 });
-const address = new URL("https://example.test/developers");
+const address = new URL("https://example.test/method");
 const dataset = { processors: "on" };
 const sample = "synthetic-drawing-045";
 const evidence = {
   request: {
-    url: "https://example.test/developers?file=" + sample,
+    url: "https://example.test/method?file=" + sample,
     data: { password: sample, note: sample },
     headers: { cookie: sample },
   },
   extra: { file_name: sample, supplier_note: sample },
-  transaction: "/developers",
+  transaction: "/method",
   level: "error",
-  tags: { page: "developers" },
+  tags: { page: "method" },
 };
 test.before(async () => {
   process.env.NEXT_PUBLIC_SENTRY_DSN = "https://fixture@example.invalid/1";
@@ -70,7 +70,7 @@ test("browser diagnostics honor both the current page and a processor change aft
       for (const callback of [client.beforeSend, client.beforeSendTransaction, client.beforeBreadcrumb!])
         assert.equal(callback(evidence), null);
     }
-    address.pathname = "/developers";
+    address.pathname = "/method";
     dataset.processors = "off";
     assert.equal(client.beforeSend(evidence), null);
     assert.equal(client.beforeSendTransaction(evidence), null);
@@ -90,7 +90,7 @@ test("the server excludes share and controlled requests, including transactions"
     for (const path of ["/s/" + sample, "/app/decisions/quality?usage=" + sample, "/api/proxy/usages/" + sample]) {
       assert.equal(callback({ request: { url: "https://example.test" + path } }), null);
     }
-    assert.equal(callback({ request: { url: "https://example.test/developers" }, level: "error" })?.level, "error");
+    assert.equal(callback({ request: { url: "https://example.test/method" }, level: "error" })?.level, "error");
     assert.equal(callback(evidence), null);
   }
 });
@@ -135,10 +135,10 @@ function checkPublic(config: Configuration) {
     const sent = cb(publicEvent);
     assert(sent);
     assert(!JSON.stringify(sent).includes(sample));
-    assert.equal(sent.transaction, "/developers");
+    assert.equal(sent.transaction, "/method");
     assert.equal(sent.timestamp, 1002);
     assert.equal(sent.start_timestamp, 1000);
-    assert.deepEqual(sent.request, { method: "GET", url: "/developers" });
+    assert.deepEqual(sent.request, { method: "GET", url: "/method" });
     const errors = sent.exception as typeof publicEvent.exception;
     assert.equal(errors.values[0].type, "TypeError");
     assert.deepEqual(errors.values[0].stacktrace.frames[0], {
@@ -174,7 +174,7 @@ test("the installed SDK delivers only the allowed report to an in-memory transpo
     Sentry.captureEvent({
       message: sample,
       level: "error",
-      request: { url: "https://example.test/developers?ref=" + sample },
+      request: { url: "https://example.test/method?ref=" + sample },
       extra: { note: sample },
     });
     assert(await Sentry.flush(1500));
@@ -182,7 +182,7 @@ test("the installed SDK delivers only the allowed report to an in-memory transpo
     const wire = JSON.stringify(delivered);
     assert(!wire.includes(sample));
     assert(wire.includes("Application error"));
-    assert(wire.includes("/developers"));
+    assert(wire.includes("/method"));
   } finally {
     await Sentry.close(1500);
   }

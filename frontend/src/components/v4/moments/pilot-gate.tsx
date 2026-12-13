@@ -37,7 +37,7 @@ export const PILOT_INCLUDES = [
 ];
 
 /** Where the pilot is requested and planned (public site pages). */
-export const PILOT_HREF = { request: "/pilot#pilot", plan: "/pricing" } as const;
+export const PILOT_HREF = { request: "/pilot#pilot", plan: "/pilot" } as const;
 
 const LOCK = (
   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">

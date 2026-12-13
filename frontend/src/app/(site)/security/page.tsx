@@ -10,7 +10,7 @@ export const revalidate = 300;
 export default async function Page() {
   const hosting = hostingSection(await getDeploymentFacts());
   return <DocumentPage label="Security" title="Where your CAD files go, and who can see them." intro="Review access, hosting and retention before you upload. These details describe the software and this deployment. Your organization decides which files it can approve." sections={[
-    factSection(REVIEW, { href: "/sample", link: "Explore the sample without uploading" }),
+    factSection(REVIEW),
     { id: "in-short", title: "In short", body: "The answers a security review asks first.", bullets: SECTIONS.filter((s) => s.id !== REVIEW.id && s.short).map((s) => s.short as string) },
     factSection(WHERE),
     factSection(WHO),

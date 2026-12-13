@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkPublicNavigation, checkPublicPage, publicRoutes } from "./public-site-journey.mjs";
 import { captureBuildIdentity, makeReleaseEvidence } from "./human-sim-release-evidence.mjs";
 import { assertWeakPasswordRejection, isExpectedSignupConsoleError } from "./signup-rejection-validation.mjs";
 import { checkPartContextRead, isPartContextRead } from "./part-context-validation.mjs";
@@ -48,28 +49,6 @@ const forbiddenPatterns = [
   /ComingDoor/i,
   /StubScreen/i,
 ];
-
-const expectedSignals = {
-  "/": [/ScaleCad/i, /cost/i],
-  "/platform": [/Platform/i, /verification|decision layer/i],
-  "/developers": [/Developers/i, /api/i],
-  "/api-reference": [/API/i, /validate/i],
-  "/docs": [/API|Docs|ScaleCad/i],
-  "/teams": [/Start with the work you need to move forward/i, /sourcing/i],
-  "/teams/cost-engineering": [/Cost engineering|cost/i],
-  "/teams/design-engineering": [/Design engineering|engineering/i],
-  "/teams/sourcing": [/Sourcing/i, /quote/i],
-  "/teams/in-house-manufacturing": [/manufacturing/i, /equipment/i],
-  "/teams/shop-owners": [/Shop owners|shop/i],
-  "/method": [/Know how the answer was reached/i, /geometry/i],
-  "/security": [/security/i, /CAD/i],
-  "/status": [/status/i],
-  "/company": [/pilot/i, /ScaleCad/i],
-  "/pilot-report": [/pilot/i, /report/i],
-  "/privacy": [/Privacy/i],
-  "/terms": [/Terms/i],
-  "/dpa": [/Data Processing|DPA|processing/i],
-};
 
 const appRoutes = [
   { path: "/designs", signal: /ScaleCad Design Studio|Safe parametric CAD/i },
@@ -298,12 +277,12 @@ class HumanE2E {
   }
 
   async runMarketing() {
-    for (const [pathname, signals] of Object.entries(expectedSignals)) {
+    for (const pathname of publicRoutes) {
       await this.step(`public route ${pathname}`, async () => {
         const text = await this.goto(pathname, pathname, { settleMs: pathname === "/" ? 1200 : 500 });
-        for (const signal of signals) {
-          if (!signal.test(text)) throw new Error(`${pathname} missing expected signal ${signal}`);
-        }
+        assert(/ScaleCAD/i.test(text), pathname + " omitted the ScaleCAD identity");
+        await checkPublicPage(this.page, pathname);
+        if (pathname === "/") await checkPublicNavigation(this.page);
         return { screenshot: await this.shot(`public-${pathname === "/" ? "home" : pathname}`) };
       });
     }
@@ -488,8 +467,20 @@ class HumanE2E {
     await this.step("mobile public home loads without non-final copy", async () => {
       await this.page.setViewportSize({ width: 390, height: 844 });
       await this.goto("/", "mobile-public-home", { settleMs: 1200 });
-      await this.expectText(/ScaleCad|cost/i, "mobile public home");
-      return { screenshot: await this.shot("mobile-public-home", true) };
+      const header = this.page.getByRole("banner");
+      const open = header.getByRole("link", { name: "Open ScaleCAD", exact: true });
+      await open.waitFor({ state: "visible" });
+      assert(["/verify", "/app"].includes(await open.getAttribute("href")), "Open ScaleCAD points outside the workspace");
+      assert(!(await header.getByRole("link", { name: "Get started" }).count()), "Signed-in header offered signup");
+      const screenshot = await this.shot("mobile-public-home", true);
+      await open.click();
+      const destinations = ["/verify", "/app", "/app/check"];
+      await this.page.waitForURL((url) => destinations.includes(url.pathname));
+      await this.page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
+      const destination = new URL(this.page.url()).pathname;
+      assert(destinations.includes(destination), "Open ScaleCAD did not keep the signed-in user in the app");
+      await this.expectText(/ScaleCad|Home|Verify/i, "Open ScaleCAD destination");
+      return { screenshot, evidence: { destination } };
     });
 
     await this.step("mobile Verify shell loads authenticated", async () => {
@@ -664,7 +655,7 @@ class HumanE2E {
 
 ## Coverage
 
-- Public marketing routes: home, platform, developers, teams, method, security, status, company.
+- Public journeys cover the homepage, platform, teams, method, security, status, company, contact, pilot and legal pages. The docs shortcut opens the API reference.
 - Auth routes: gated /verify redirect, weak-password rejection, real signup, canonical first-run Verify setup.
 - Authenticated app: Verify rail surfaces, command palette branch, notifications, batch, cost history, compare, history, reconstruct, label, design system, developer settings.
 - Upload path: real STEP file through the Verify UI using backend/tests/assets/cube.step.

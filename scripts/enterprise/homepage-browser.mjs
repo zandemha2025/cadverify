@@ -1,8 +1,10 @@
-// Verify the actual emitted keyframes and the public process list without a signed-in session.
+// Anonymous entry on a disposable V4 site. Never submit a file or create an account.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import { isLoopbackOrigin } from "../e2e/local-admin-api-key.mjs";
+import { checkPublicNavigation, checkPublicPage } from "../e2e/public-site-journey.mjs";
+
 const { chromium } = createRequire(new URL("../../frontend/package.json", import.meta.url))("playwright-core");
 const { APP_URL: base, E2E_ARTIFACT_DIR: dir } = process.env;
 assert(isLoopbackOrigin(base));
@@ -12,121 +14,170 @@ assert.equal(fs.readdirSync(dir).length, 0);
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({
   baseURL: base,
+  serviceWorkers: "block",
   reducedMotion: "no-preference",
   viewport: { width: 1280, height: 900 },
 });
 page.setDefaultTimeout(9500);
-const errors = [],
-  checks = [];
-page.on("pageerror", (e) => errors.push(e.name));
-await page.route("**/*", (r) => (new URL(r.request().url()).origin === base ? r.continue() : r.abort()));
+const errors = [], checks = [];
+const marker = "fixture-gearbox-27B";
+let writes = 0, exposed = false, tracking = false;
+page.on("pageerror", (error) => errors.push(error.name));
+await page.route("**/*", (route) => {
+  const req = route.request();
+  const url = new URL(req.url());
+  if (url.href.includes(marker) || req.postDataBuffer()?.includes(marker)) exposed = true;
+  if (/posthog|reb2b|sentry/.test(url.hostname)) tracking = true;
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method())) {
+    writes++;
+    return route.abort();
+  }
+  return url.origin === base ? route.continue() : route.abort();
+});
 const record = (name, pass) => {
   checks.push([name, !!pass]);
-  if (!pass) console.log("Failure", name);
+  assert(pass, name);
 };
-const shot = async (label) => await page.screenshot({ path: dir + "/" + label + ".png" });
-const named = (name) => page.getByRole("button", { name, exact: true });
+const shot = (name) => page.screenshot({ path: dir + "/" + name + ".png" });
+const button = (name) => page.getByRole("button", { name, exact: true });
+const activate = async (target) => {
+  await target.focus();
+  await page.keyboard.press("Enter");
+};
+const primary = button("Check my part");
+const reachable = () => primary.evaluate((element) => {
+  const box = element.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return box.height >= 44 && box.top >= 0 && box.bottom <= innerHeight && element.contains(hit)
+    && document.documentElement.scrollWidth <= innerWidth + 1
+    && [...document.querySelectorAll("main h1,main h2,main p,main summary,main button")].every((el) => {
+      const bounds = el.getBoundingClientRect();
+      return !el.clientWidth || (el.scrollWidth <= el.clientWidth + 1 && bounds.left >= -1 && bounds.right <= innerWidth + 1);
+    });
+});
 try {
   await page.goto("/");
-  await named("Decline all").click();
-  await named("Decline all").waitFor({ state: "hidden" });
-  const rail = page.getByRole("region", { name: "Processes ScaleCAD checks" });
-  const list = rail.getByRole("list").first();
-  await rail.scrollIntoViewIfNeeded();
-  await page.mouse.move(10, 10);
+  await checkPublicPage(page, "/");
+  await checkPublicNavigation(page);
   await page.evaluate(() => document.fonts.ready);
-  const frames = async (key) =>
-    page
-      .locator(".precise ." + key)
-      .first()
-      .evaluate((e) => e.getAnimations().map((a) => [a.animationName, a.effect.getKeyframes().length]));
-  for (const key of ["rise", "marquee", "panel-in", "grow", "inview"]) {
-    const clip = await frames(key);
-    record(
-      key + " has real keyframes",
-      clip.some(([name, n]) => name?.startsWith("precise-") && n >= 2),
-    );
+  record("One anonymous file action without public offers", await primary.count() === 1
+    && !/\b(?:pricing|plans|developers|samples?)\b|\$7,500|\$149\b/i.test(await page.locator("body").innerText()));
+  record("Formats and local handling are announced before selection",
+    await primary.getAttribute("aria-describedby") === "file-types file-use"
+      && /STEP, STL or IGES.*100 MB/.test(await page.locator("#file-types").innerText())
+      && /stays in this browser until you sign in/.test(await page.locator("#file-use").innerText()));
+  for (const path of ["/pricing", "/plans", "/developers", "/sample?view=design"]) {
+    const response = await page.request.get(new URL(path, base).href, { maxRedirects: 0 });
+    const target = new URL(response.headers().location, base);
+    record(path + " retires to the local homepage", response.status() === 308 && target.origin === base && target.pathname === "/");
   }
-  const running = await list.evaluate(async (el) => {
-    const start = el.getBoundingClientRect().left;
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    return start !== el.getBoundingClientRect().left;
-  });
-  record("List position changes", running);
-  await shot("desktop-moving");
-  if (await named("Show all").count()) {
-    const showAll = named("Show all");
-    await showAll.focus();
-    await page.keyboard.press("Enter");
-    await named("Resume").waitFor();
-    record("Keyboard stops list", (await frames("marquee")).length === 0);
-    for (const w of [1440, 1280, 768, 390, 320]) {
-      await page.setViewportSize({ width: w, height: w < 400 ? 800 : 900 });
-      await rail.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
-      for (const dir of ["ltr", "rtl"]) {
-        await page.locator("html").evaluate((el, dir) => (el.dir = dir), dir);
-        const r = await rail.evaluate((el) => {
-          const box = el.getBoundingClientRect(),
-            items = [...el.querySelectorAll("li")].filter((i) => i.clientWidth > 0),
-            button = el.querySelector("button").getBoundingClientRect();
-          return {
-            count: items.length,
-            inline:
-              document.documentElement.scrollWidth <= innerWidth &&
-              new Set(items.map((i) => i.textContent)).size === 21 &&
-              items.every((i) => {
-                const b = i.getBoundingClientRect();
-                return (
-                  document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest("li") === i &&
-                  b.left >= box.left &&
-                  b.right <= box.right &&
-                  b.bottom <= box.bottom &&
-                  b.top >= button.bottom &&
-                  i.scrollWidth <= i.clientWidth + 1
-                );
-              }),
-          };
-        });
-        record(w + " " + dir + " fits all 21 unique processes", r.count === 21 && r.inline);
-        if ((w === 320 || w === 1280) && dir === "ltr") await shot("all-" + w);
-      }
+  const cancelled = await page.request.get(base + "/pricing?checkout=cancelled", { maxRedirects: 0 });
+  const billing = new URL(cancelled.headers().location, base);
+  record("A canceled V4 checkout returns to billing", cancelled.status() === 307
+    && billing.origin === base && billing.pathname === "/app/account/billing");
+  for (const [width, height] of [[1440, 900], [1280, 850], [768, 1024], [390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    for (const direction of ["ltr", "rtl"]) {
+      await page.evaluate((dir) => { document.documentElement.dir = dir; window.scrollTo(0, 0); }, direction);
+      record(width + " " + direction + " keeps the picker readable and reachable", await reachable());
+      if (direction === "ltr" && [320, 1280].includes(width)) await shot("entry-" + width);
     }
-    await page.locator("html").evaluate((el) => (el.dir = "ltr"));
-    await named("Resume").focus();
-    await page.keyboard.press("Space");
-    await showAll.waitFor();
-    record("Keyboard resumes list", (await frames("marquee")).length === 1);
-    await page.setViewportSize({ width: 1280, height: 850 });
-    await named("Watch it again").click();
-    await page.locator(".precise .scan").waitFor();
-    record(
-      "Replay scanner has keyframes",
-      (await frames("scan")).some(([name, n]) => name === "precise-scan" && n === 4),
-    );
-    await named("Watch it again").waitFor();
-    record("Replay returns to results", !(await page.locator(".precise .scan").count()));
-  } else record("Keyboard pause and view all control", false);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  for (const width of [1280, 390, 320]) {
-    await page.setViewportSize({ width, height: 840 });
-    await rail.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
-    const still = await rail.evaluate((el) => ({
-      count: [...el.querySelectorAll("li")].filter(
-        (i) =>
-          i.clientWidth > 0 && i.getBoundingClientRect().left >= 0 && i.getBoundingClientRect().right <= innerWidth,
-      ).length,
-      running: el.getAnimations({ subtree: true }).length,
-    }));
-    record(
-      width + " reduced motion stationary and complete",
-      still.running === 0 && still.count === 21 && !(await named("Show all").isVisible()),
-    );
-    record(width + " no inactive replay control", !(await named("Watch it again").isVisible()));
-    if (width === 390) await shot("reduced-motion");
   }
-  assert.equal(errors.length, 0);
-  assert(checks.every((x) => x[1]));
-  console.log("Verified", checks.length, "public animation checks");
+  await page.evaluate(() => { document.documentElement.dir = "ltr"; });
+  const toggle = button("Open navigation");
+  await activate(toggle);
+  const nav = await checkPublicNavigation(page);
+  const security = nav.getByRole("link", { name: "Security", exact: true });
+  record("Narrow navigation opens with the keyboard", await button("Close navigation").getAttribute("aria-expanded") === "true");
+  await security.focus();
+  await page.keyboard.press("Escape");
+  await toggle.waitFor();
+  record("Escape returns focus to the menu button", await nav.isHidden() && await toggle.evaluate((el) => document.activeElement === el));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const [width, height] of [[844, 390], [390, 844], [1280, 850]]) {
+    await page.setViewportSize({ width, height });
+    await primary.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    record(width + " reduced motion keeps the picker usable", await reachable()
+      && await page.locator("main").evaluate((el) => !el.getAnimations({ subtree: true }).some((a) => a.playState === "running")));
+    if (width === 844) await shot("landscape");
+  }
+  for (const [question, detail, href] of [
+    ["Which file do I need?", /Export one part.*STEP, STL or IGES.*sign in first/i],
+    ["What happens to my file?", /sign in before.*server.*workspace.*permission/i, "/security"],
+    ["Is the estimate a quote?", /^No\..*quantity and rates.*assumptions.*supplier/i, "/method"],
+  ]) {
+    const item = page.locator("main details").filter({ hasText: question });
+    await activate(item.locator("summary"));
+    const answer = item.locator("p");
+    await answer.waitFor();
+    record(question + " opens from the keyboard", detail.test(await answer.innerText())
+      && (!href || await item.getByRole("link").getAttribute("href") === href));
+  }
+  const privacy = page.getByRole("dialog", { name: "Privacy choices" });
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("scalecad_privacy_choices_v3")));
+  record("No unsolicited tracking dialog or choice", await privacy.isHidden() && await stored() === null);
+  await activate(button("Privacy choices"));
+  await privacy.waitFor();
+  const analytics = privacy.getByRole("checkbox", { name: /Product analytics/ });
+  const recordings = privacy.getByRole("checkbox", { name: /Session recordings/ });
+  record("Recording depends on explicit analytics consent", await privacy.getByRole("checkbox").count() === 3
+    && await privacy.getByRole("checkbox", { checked: true }).count() === 0 && await recordings.isDisabled());
+  await analytics.check();
+  await recordings.check();
+  await page.keyboard.press("Escape");
+  await privacy.waitFor({ state: "hidden" });
+  record("Escaping the draft does not grant consent", await stored() === null);
+  await activate(button("Privacy choices"));
+  await privacy.getByRole("button", { name: "Decline all" }).click();
+  await privacy.waitFor({ state: "hidden" });
+  const choices = await stored();
+  record("Declining leaves all three processors off", choices?.analytics === false
+    && choices.recordings === false && choices.visitors === false && !tracking);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const choose = async (file) => {
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), activate(primary)]);
+    assert(!chooser.isMultiple());
+    await chooser.setFiles(file);
+  };
+  const issue = page.locator("#file-issue");
+  for (const [name, buffer, expected] of [
+    ["empty.stl", Buffer.alloc(0), /file is empty/],
+    ["drawing.pdf", Buffer.from("local fixture"), /Choose a STEP, STL or IGES file/],
+  ]) {
+    await choose({ name, mimeType: "application/octet-stream", buffer });
+    await issue.filter({ hasText: expected }).waitFor();
+    record(name + " fails locally and permits retry", await primary.isEnabled()
+      && (await primary.getAttribute("aria-describedby")).split(" ").includes("file-issue")
+      && new URL(page.url()).pathname === "/" && writes === 0);
+  }
+  await shot("recoverable-error");
+  const file = "علبة-試験-" + marker + "-Gehäusedeckel-Bearbeitungszentrum-Revision-14.STP";
+  await choose({ name: file, mimeType: "application/octet-stream", buffer: Buffer.from("ISO-10303-21;\n" + marker) });
+  const held = page.getByText(file, { exact: true });
+  const verifyHeld = async (path) => {
+    await page.waitForURL(base + path);
+    await held.waitFor();
+    record(path + " keeps the selected part private and readable", await held.evaluate((el) =>
+      !!el.closest("[data-private]") && document.documentElement.scrollWidth <= innerWidth + 1
+      && el.getBoundingClientRect().right <= innerWidth + 1 && el.getBoundingClientRect().left >= -1));
+  };
+  await verifyHeld("/signup");
+  await shot("held-signup");
+  await activate(page.getByRole("link", { name: "Have an account? Sign in", exact: true }));
+  await verifyHeld("/login");
+  await activate(button("Remove"));
+  await held.waitFor({ state: "hidden" });
+  await activate(page.getByRole("link", { name: "New here? Create an account", exact: true }));
+  await page.waitForURL(base + "/signup");
+  await page.getByRole("button", { name: "Create account", exact: true, disabled: false }).waitFor();
+  record("Removed parts do not reappear on signup", await held.isHidden() && await button("Remove").isHidden());
+  record("No file, account request or telemetry before consent", writes === 0 && !tracking && !exposed);
+  record("No page errors", errors.length === 0);
+  console.log("Verified", checks.length, "anonymous homepage checks");
+} catch (error) {
+  await shot("failure").catch(() => {});
+  throw error;
 } finally {
   fs.writeFileSync(dir + "/results.json", JSON.stringify({ checks, errors }, null, 2));
   await browser.close();

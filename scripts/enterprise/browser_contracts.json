@@ -1,17 +1,30 @@
 {
   "homepage": {
-    "minimum": 26,
+    "minimum": 36,
     "required": [
-      "390 ltr fits all 21 unique processes",
-      "1280 reduced motion stationary and complete"
+      "One anonymous file action without public offers",
+      "/developers retires to the local homepage",
+      "/sample?view=design retires to the local homepage",
+      "/pricing retires to the local homepage",
+      "A canceled V4 checkout returns to billing",
+      "320 rtl keeps the picker readable and reachable",
+      "Escape returns focus to the menu button",
+      "844 reduced motion keeps the picker usable",
+      "Declining leaves all three processors off",
+      "/login keeps the selected part private and readable",
+      "Removed parts do not reappear on signup",
+      "No file, account request or telemetry before consent"
     ],
-    "artifact": "all-1280.png"
+    "artifact": "held-signup.png"
   },
   "fusion-guide": {
-    "minimum": 11,
+    "minimum": 12,
     "required": [
+      "The reference limits Fusion to a local experiment",
+      "The API guide link stays on the test site",
       "The operator can distinguish a canceled preview from retained bytes",
-      "320px overview and headings fit"
+      "320px overview and headings fit",
+      "Return link opens the Fusion section"
     ],
     "artifact": "guide-1280.png"
   },
@@ -312,9 +325,13 @@
     "artifact": "coverage-320.png"
   },
   "claims": {
-    "minimum": 88,
+    "minimum": 100,
     "required": [
-      "Pricing matches API allowances",
+      "Missing supplier prices stay unknown and yield no savings claim",
+      "The report links directly to the pilot form",
+      "Pilot intake leads to data approval without submitting",
+      "The narrow file disclosure reaches Security by keyboard",
+      "Members can reopen the workspace without another signup",
       "Calibration distinguishes supplier, synthetic and unsupported costs",
       "Retry separates provider, region, storage and backups",
       "RTL multilingual hosting at 320 fits the viewport",

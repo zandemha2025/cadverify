@@ -36,6 +36,7 @@ test("current org: done, partly and optional steps from real counts", () => {
 test("new org: to do, typical, locked", () => {
   const s = setupChecklist({ ...BASE, records: 0, parts: 0, machines: [], rates: RATES, posture: null, members: [{ email: "a@x.com", org_role: "admin", is_active: true }] });
   assert.deepEqual(s.map((x) => x.chip), ["To do", "To do", "Typical", "Locked", "Locked", "Optional"]);
+  assert.equal(s[0].detail, "Upload a STEP, STL or IGES file");
   assert.equal(s[0].go?.href, "/app?welcome=1");
   assert.equal(primaryStep(s), "check");
 });

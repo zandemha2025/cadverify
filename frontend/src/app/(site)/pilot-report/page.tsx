@@ -1,33 +1,46 @@
 import type { Metadata } from "next";
 import { DocumentPage } from "@/components/site/document-page";
 
-export const metadata: Metadata = {"title": "Pilot report — ScaleCAD", "description": "A closeout should show where the analysis matched reality, where it missed, and what still needs work. This is the report structure, not a published customer outcome.", "alternates": {"canonical": "/pilot-report"}};
+const intro = "This outline shows what to include in a pilot report. It contains no customer results.";
+
+export const metadata: Metadata = {
+  title: "Pilot report — ScaleCAD",
+  description: intro,
+  alternates: { canonical: "/pilot-report" },
+};
 
 export default function Page() {
-  return <DocumentPage label="Pilot report" title="Leave the pilot with evidence your team can use." intro="A closeout should show where the analysis matched reality, where it missed, and what still needs work. This is the report structure, not a published customer outcome." sections={[
-  {
-    "id": "accuracy",
-    "title": "Held-out accuracy.",
-    "body": "Record which parts were set aside before fitting. Report the count and errors for each method, including the misses. Where the evidence is too thin, label the range as assumed and the accuracy as unknown.",
-    "href": "/method#evidence",
-    "link": "Check which costs qualify"
-  },
-  {
-    "id": "floor",
-    "title": "Shop inputs.",
-    "body": "Document the machines, rates, materials and assumptions used by the analysis. The result is only meaningful in the context of those inputs."
-  },
-  {
-    "id": "decisions",
-    "title": "The decision record.",
-    "body": "Keep the make, buy, acquire or redesign choices with their supporting evidence and the person who reviewed them."
-  },
-  {
-    "id": "next",
-    "title": "The work that remains.",
-    "body": "Call out capability gaps, supplier questions and validation work. Agree on what additional inputs would make the next pass more useful.",
-    "href": "/pilot#pilot",
-    "link": "Plan an evaluation"
-  }
-]} />;
+  return (
+    <DocumentPage
+      label="Pilot report"
+      title="Leave the pilot with evidence your team can use."
+      intro={intro}
+      sections={[
+        {
+          id: "accuracy",
+          title: "How close were the estimates?",
+          body: "List the parts you set aside before fitting the cost model. Report errors for each method, including the biggest misses. When there are too few results, label the range as assumed and the accuracy as unknown.",
+          href: "/method#evidence",
+          link: "Which costs count as evidence?",
+        },
+        {
+          id: "floor",
+          title: "Which equipment and rates did you use?",
+          body: "List the machines, materials and rates you provided. Mark any values that came from defaults so a reader can see where the estimate depends on assumptions.",
+        },
+        {
+          id: "decisions",
+          title: "What did the team decide?",
+          body: "For each part, record whether to make it, buy it, consider new equipment or change the design. Include the reasons and the name of the person who reviewed the decision.",
+        },
+        {
+          id: "next",
+          title: "What still needs checking?",
+          body: "List any missing equipment, open supplier questions and further tests. Agree on what information could change the decision.",
+          href: "/pilot#pilot",
+          link: "Plan an evaluation",
+        },
+      ]}
+    />
+  );
 }

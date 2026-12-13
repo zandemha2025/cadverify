@@ -16,9 +16,9 @@ export const DATA_PAGE = {
 export const REVIEW: FactSection = {
   id: "review",
   title: "Before sharing restricted files",
-  short: "Use the sample until your organization approves the data, recipients and deployment.",
+  short: "Use synthetic parts until your organization approves the data, recipients and deployment.",
   rows: [
-    { k: "Until approval", v: "Use the sample or synthetic parts. Keep restricted CAD, file links and supplier prices out of forms and email." },
+    { k: "Until approval", v: "Use only synthetic parts. Keep restricted CAD, file links and supplier prices out of forms and email." },
     { k: "Locations and access", v: "Ask who can access each copy and where it goes, including temporary storage, processing, support, logs and backups. Check the provider, region and key owner for each." },
     { k: "Approval", v: "Agree on the files, purpose, sites, recipients, retention and deletion owner in writing. Check the dates and review again if the scope or deployment changes. Keep real files out while any destination is unresolved." },
   ],

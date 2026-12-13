@@ -1,9 +1,9 @@
-// Read real public, account and pricing surfaces on the disposable lab. No pilot request is sent.
+// Check pilot evidence and account disclosures in the disposable lab. Never send a pilot request.
+import { checkPublicPage } from "../e2e/public-site-journey.mjs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
 await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom, api }) => {
   const real = await fetch(api + "/api/v1/deployment").then((r) => r.json());
-  const { free, pro } = await fetch(api + "/billing/plans").then((r) => r.json());
   const region = real.declared.data_region;
   rec("Lab declares only a region and local storage", region === "fixture-east" && real.file_storage.kind === "local"
     && real.declared.hosting === null && real.declared.backup_retention_days === null);
@@ -12,12 +12,22 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
     await page.keyboard.press("Enter");
   };
   const center = (locator) => locator.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  let submissions = 0;
   const localOnly = async (page) => {
     page.setDefaultTimeout(8000);
-    await page.context().route("**/*", (route) =>
-      ["localhost", "127.0.0.1", "[::1]"].includes(new URL(route.request().url()).hostname)
-        ? route.continue() : route.abort(),
-    );
+    await page.context().route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/api/pilot/request" && route.request().method() === "POST") {
+        submissions++;
+        return route.abort();
+      }
+      return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ? route.continue() : route.abort();
+    });
+  };
+  const reviewPage = async (page, route) => {
+    await checkPublicPage(page, route);
+    rec(route + " contains no public plans or retired walkthroughs",
+      !/\b(?:compare plans|view plans|pricing|developers|samples?)\b|\$7,500|\$149\b/i.test(await page.locator("main").innerText()));
   };
   const fit = async (page, selector, label) => {
     const result = await page.locator(selector).first().evaluate((section) => {
@@ -45,6 +55,7 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
   await localOnly(p);
   for (const route of ["/security", "/dpa", "/privacy"]) {
     await p.goto(route);
+    await reviewPage(p, route);
     await disclosure(p, route);
     await center(p.locator("#hosting"));
     await view(p, route.slice(1) + "-hosting");
@@ -91,33 +102,37 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
   await press(p, evidence);
   const criteria = p.locator("#evidence");
   await criteria.waitFor();
+  await reviewPage(p, "/method");
   const scope = await criteria.innerText();
   rec("Calibration distinguishes supplier, synthetic and unsupported costs",
     ["synthetic", "USD", "anonymous replies", "unconverted currencies", "weldment", "Hours alone", "8 eligible jobs", "3 held-out results"].every((x) => scope.includes(x)));
-  rec("The sample describes an assumption range with zero measurements",
-    /\$14\.14.*\$8\.49–\$19\.80.*zero measured outcomes/.test(await p.locator("#uncertainty").innerText()));
+  rec("Missing supplier prices stay unknown and yield no savings claim",
+    /supplier prices.*unknown.*no cost comparison or savings/i.test(await p.locator("#sources").innerText()));
+  rec("Held-out parts stay outside fitting and the minimum cannot guarantee accuracy",
+    /stay out of the fit/i.test(scope) && /does not guarantee accuracy/i.test(scope));
   await center(criteria);
   await view(p, "evidence");
   await press(p, link(p, "Review the pilot evidence"));
   await p.locator("#accuracy").getByText(/accuracy as unknown/).waitFor();
-  rec("The pilot report keeps missing evidence visible", new URL(p.url()).pathname === "/pilot-report");
-
-  await p.goto("/pricing");
-  const table = p.getByRole("table");
-  const checks = await table.getByRole("row", { name: /Single-part checks/ }).innerText();
-  rec("Pricing matches API allowances", checks.includes(free.work_checks + " work") && checks.includes(free.personal_checks + " personal")
-    && checks.includes(pro.monthly_checks + " per billing period") && (await table.innerText()).includes(free.catalog_parts + " with work email"));
-  const calibration = table.getByRole("row", { name: /Apply a calibration/ });
-  rec("Free and Pro cannot apply a calibration", (await calibration.getByRole("cell", { name: "No", exact: true }).count()) === 2);
-  rec("No unsupported Pro checkout amount", pro.checkout_available || await link(p, "Ask about Pro").isVisible());
-  await center(table);
-  await view(p, "pricing");
-  const discuss = link(p, "Discuss a pilot");
+  await reviewPage(p, "/pilot-report");
+  const accuracy = await p.locator("#accuracy").innerText();
+  rec("The pilot report keeps missing evidence visible", new URL(p.url()).hash === "#accuracy"
+    && /set aside before fitting.*each method.*misses.*assumed/i.test(accuracy));
+  const discuss = p.locator("#next a[href='/pilot#pilot']");
+  rec("The report links directly to the pilot form", await discuss.isVisible());
   await center(discuss);
   await view(p, "pilot-entry");
   await press(p, discuss);
   const form = p.getByRole("form", { name: "Plan a pilot" });
   await form.waitFor();
+  await reviewPage(p, "/pilot");
+  const inputs = await p.locator("#inputs").innerText();
+  rec("Pilot intake separates approved files from missing buy prices", /before sharing CAD/i.test(inputs)
+    && /25.*STL.*STEP.*IGES/i.test(inputs) && /missing.*unknown/i.test(inputs));
+  const limits = await p.locator("#scope").innerText();
+  rec("Pilot scope identifies the site, part count and duration", /one plant/i.test(limits)
+    && /500 supported part numbers/.test(limits) && /4–6 weeks/.test(limits));
+  rec("Equipment decisions require engineering review", /engineer.*(?:review|confirm).*change/i.test(await p.locator("#outcome").innerText()));
   const question = form.getByRole("textbox", { name: "Your question" });
   rec("Pilot intake says to omit files and confidential prices", await question.getAttribute("aria-describedby") === "pilot-data-notice"
     && /Leave out restricted CAD.*supplier prices/.test(await form.innerText()) && !(await form.locator('input[type=file]').count()));
@@ -127,10 +142,21 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
   await view(p, "intake");
   await press(p, form.getByRole("link", { name: "Review data handling" }));
   await p.locator("#review").getByText(/until your organization approves/).waitFor();
-  rec("Pilot intake leads to data approval without submitting", new URL(p.url()).pathname === "/security");
+  rec("Pilot intake leads to data approval without submitting", new URL(p.url()).pathname === "/security"
+    && new URL(p.url()).hash === "#review" && submissions === 0);
+
+  await p.goto("/");
+  await reviewPage(p, "/");
+  const header = p.getByRole("banner");
+  rec("Members can reopen the workspace without another signup",
+    await link(header, "Open ScaleCAD").getAttribute("href") === "/app"
+      && await link(header, "Get started").count() === 0 && await link(header, "Sign in").count() === 0);
+  rec("Member upload explains workspace storage before selection",
+    /saved in your workspace/.test(await p.locator("#file-use").innerText())
+      && (await button(p, "Check my part").getAttribute("aria-describedby")).split(" ").includes("file-use"));
 
   for (const [route, selector] of [
-    ["/pricing", ".precise-pricing"], ["/pilot", "article"], ["/method", "article"], ["/pilot-report", "article"],
+    ["/", "#main"], ["/pilot", "article"], ["/method", "article"], ["/pilot-report", "article"],
     ["/app/account/data", ".t-page"], ["/app/shop/actuals", "#accuracy"],
   ]) {
     await p.goto(route);
@@ -144,7 +170,7 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
   const reader = await open(team.viewer);
   await localOnly(reader);
   for (const [route, selector] of [
-    ["/pricing", ".precise-pricing"], ["/pilot", "article"], ["/method", "article"], ["/pilot-report", "article"],
+    ["/", "#main"], ["/pilot", "article"], ["/method", "article"], ["/pilot-report", "article"],
     ["/privacy", "article"], ["/dpa", "article"], ["/security", "article"], ["/app/shop/actuals", "#accuracy"], ["/app/account/data", ".t-page"],
   ]) {
     await reader.goto(route);
@@ -157,20 +183,22 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
     for (const width of [320, 390, 768, 1280, 1440]) {
       await reader.setViewportSize({ width, height: 800 });
       await fit(reader, selector, route + " at " + width);
-      if (width === 320 && route === "/pricing") {
-        const comparison = reader.getByRole("region", { name: "Plan comparison" });
-        await comparison.focus();
-        await reader.keyboard.press("ArrowRight");
-        await reader.waitForFunction(() => document.activeElement.scrollLeft > 0);
-        rec("The narrow plan table scrolls by keyboard", await comparison.evaluate((e) => e.scrollLeft > 0));
+      if (width === 320 && route === "/") {
+        const question = reader.locator("main details").filter({ hasText: "What happens to my file?" });
+        await press(reader, question.locator("summary"));
+        await question.getByRole("link").waitFor();
+        await reader.keyboard.press("Tab");
+        rec("The narrow file disclosure reaches Security by keyboard", await question.getByRole("link").evaluate((a) =>
+          document.activeElement === a && a.getAttribute("href") === "/security"));
+        await fit(reader, selector, "Expanded file disclosure at 320");
       }
       if (width === 390) {
         const target = {
-          "/app/account/data": "#review", "/app/shop/actuals": "#accuracy", "/pricing": ".tier.s-dark",
+          "/app/account/data": "#review", "/app/shop/actuals": "#accuracy", "/": "#file-use",
           "/pilot": "#pilot", "/method": "#evidence", "/pilot-report": "#accuracy", "/security": "#review",
         }[route] ?? "#hosting";
         await center(reader.locator(target).first());
-        await view(reader, route.split("/").pop() + "-390");
+        await view(reader, (route.split("/").pop() || "home") + "-390");
       }
     }
   }

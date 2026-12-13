@@ -45,7 +45,7 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!securityReady) {
-      setError("Online intake is still loading. Please try again in a moment.");
+      setError("The form is still loading. Please try again in a moment.");
       return;
     }
     if (siteKey && !turnstileToken) {
@@ -87,7 +87,7 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
       formElement.reset();
       requestId.current = null;
     } catch {
-      setError("Could not reach online intake. Please try again or email us directly.");
+      setError("Could not send your request. Please try again or email us directly.");
       if (siteKey) setTurnstileReset((value) => value + 1);
     } finally {
       setSubmitting(false);
@@ -97,7 +97,7 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
   return (
     <form className="cv-pilot-form" onSubmit={onSubmit} aria-label="Plan a pilot">
       <h3>Tell us what you need to decide.</h3>
-      <p id="pilot-data-notice">Describe the decision in general terms. Leave out restricted CAD, file links and confidential supplier prices. A receipt confirms the request only. <a href="/security#review">Review data handling</a> before sharing files.</p>
+      <p id="pilot-data-notice">Describe the decision in general terms. Leave out restricted CAD, file links and confidential supplier prices. After you send the form, you’ll see a receipt number. <a href="/security#review">Review data handling</a> before sharing files.</p>
       {receipt ? <div role="status" className="cv-form-note">
         <p>Request received and recorded.</p>
         <p>Keep this receipt if you contact us about your request.</p>

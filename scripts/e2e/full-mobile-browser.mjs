@@ -25,6 +25,7 @@ import {
 } from "./golden-path-evidence.mjs";
 import { captureBuildIdentity } from "./human-sim-release-evidence.mjs";
 import { configuredClientIp } from "./run-scoped-client-ip.mjs";
+import { checkPublicNavigation, checkPublicPage, PUBLIC_NAV_TARGETS } from "./public-site-journey.mjs";
 import {
   assertTruthfulTerminalCase,
   dispositionForCost,
@@ -67,14 +68,7 @@ export const REQUIRED_OUTCOME_IDS = Object.freeze(
   REQUIRED_OUTCOME_DEFINITIONS.map((definition) => definition.id),
 );
 
-export const PUBLIC_NAV_TARGETS = Object.freeze([
-  Object.freeze({ label: "Method", path: "/method", signal: /method|geometry/i }),
-  Object.freeze({ label: "Platform", path: "/platform", signal: /platform|verification|decision layer/i }),
-  Object.freeze({ label: "Teams", path: "/teams", signal: /teams|sourcing|engineering/i }),
-  Object.freeze({ label: "Security", path: "/security", signal: /security|CAD/i }),
-  Object.freeze({ label: "Developers", path: "/developers", signal: /developers|API/i }),
-  Object.freeze({ label: "Company", path: "/company", signal: /company|pilot|ScaleCad/i }),
-]);
+export { PUBLIC_NAV_TARGETS };
 
 export const VERIFY_SECTIONS = Object.freeze([
   Object.freeze({ key: "home", label: "Home", requiredVisible: "Good morning.", heading: "Good morning." }),
@@ -725,55 +719,58 @@ class FullMobileBrowserRun {
   }
 
   async clickPublicTarget(target) {
-    const mobileToggle = this.page.getByLabel("Open site navigation");
-    let link;
-    if (await mobileToggle.isVisible().catch(() => false)) {
-      await this.clickPrimary(mobileToggle, `open public navigation for ${target.label}`);
-      link = this.page
-        .getByRole("navigation", { name: "Mobile primary" })
-        .getByRole("link", { name: target.label, exact: true });
-    } else {
-      link = this.page
-        .getByRole("navigation", { name: "Primary" })
-        .getByRole("link", { name: target.label, exact: true });
-    }
+    const mobileToggle = this.page.getByRole("button", { name: "Open navigation", exact: true });
+    await this.clickPrimary(mobileToggle, `open public navigation for ${target.label}`);
+    const close = this.page.getByRole("button", { name: "Close navigation", exact: true });
+    invariant((await close.getAttribute("aria-expanded")) === "true", "Site menu did not expand");
+    const nav = await checkPublicNavigation(this.page);
+    const link = nav.getByRole("link", { name: target.label, exact: true });
     const destination = this.page.waitForURL((url) => url.pathname === target.path, { timeout: this.actionTimeoutMs });
     await this.clickPrimary(link, `public navigation target ${target.label}`);
     await destination;
     await this.waitForSettled(`public ${target.path}`);
-    const text = await this.page.locator("body").innerText();
-    invariant(target.signal.test(text), `${target.path} did not expose ${target.signal}`);
+    invariant((await mobileToggle.getAttribute("aria-expanded")) === "false", "Site menu did not close");
+    return checkPublicPage(this.page, target.path);
   }
 
   async runPublicNavigation(definition) {
     const visualSteps = [];
+    const destinations = [];
     for (const viewport of VIEWPORTS) {
       await this.setViewport(viewport);
       await this.goto("/", `public home ${viewport.key}`);
+      const title = await checkPublicPage(this.page, "/");
+      visualSteps.push(await this.captureStage(definition.id, `${viewport.key}-home`, [title, "Check my part"]));
       for (const target of PUBLIC_NAV_TARGETS) {
-        await this.clickPublicTarget(target);
+        const heading = await this.clickPublicTarget(target);
+        destinations.push(new URL(this.page.url()).pathname);
         visualSteps.push(await this.captureStage(
           definition.id,
           `${viewport.key}-${slug(target.label)}`,
-          [target.label, "ScaleCad"],
+          [heading, "ScaleCAD"],
         ));
       }
+      const start = this.page.getByRole("banner").getByRole("link", { name: "Get started", exact: true });
+      await this.clickPrimary(start, "Get started");
+      await this.page.waitForURL((url) => url.pathname === "/signup", { timeout: this.actionTimeoutMs });
+      await this.page.getByLabel("Email", { exact: true }).waitFor({ state: "visible" });
+      visualSteps.push(await this.captureStage(definition.id, `${viewport.key}-signup`, ["Email", "Password"]));
     }
     return {
       persona: "prospective manufacturing engineer using touch navigation",
       preconditions: ["No authenticated session exists.", "The public site is served by the expected build."],
-      actions: ["Opened the responsive site menu.", "Clicked Method, Platform, Teams, Security, Developers, and Company at every required viewport."],
+      actions: ["Checked the homepage action and responsive menu.", "Opened Platform, Teams, Security and Company, then followed Get started to signup at each width."],
       observed: {
         url: this.page.url(),
         visible: PUBLIC_NAV_TARGETS.map((target) => target.label),
-        persisted: { routes: PUBLIC_NAV_TARGETS.map((target) => target.path) },
+        persisted: { routes: destinations },
         numeric: { routesPerViewport: PUBLIC_NAV_TARGETS.length, viewportCount: VIEWPORTS.length },
         authorization: { public: true, sessionRequired: false },
         recovery: "Each route remained reachable after repeated responsive client-side navigation.",
       },
       visualSteps,
       assertions: [
-        assertion("public route count", PUBLIC_NAV_TARGETS.length, PUBLIC_NAV_TARGETS.length),
+        assertion("public destinations reached across viewports", PUBLIC_NAV_TARGETS.length * VIEWPORTS.length, destinations.length),
         assertion("responsive public viewport count", VIEWPORTS.length, visualViewportKeys(visualSteps).length),
       ],
     };
@@ -913,10 +910,13 @@ class FullMobileBrowserRun {
     await this.goto("/verify", "Verify command palette");
     await this.navigateVerifySection(VERIFY_SECTIONS[0]);
     await this.clickPrimary(
-      this.page.getByRole("button", { name: /Jump to a surface, action, or sample walkthrough/i }),
+      this.page.getByRole("button", { name: /Search every tool and saved record/i }),
       "open Verify command palette",
     );
     const search = this.page.getByRole("textbox", { name: "Command palette search" });
+    invariant((await search.getAttribute("placeholder")) === "Jump to a surface or action…", "Verify command prompt is missing");
+    await this.fillPrimary(search, "sample", "check for retired commands");
+    await this.page.getByText(/^No matches/).waitFor({ state: "visible" });
     await this.fillPrimary(search, "triage", "Verify command palette search");
     await this.clickPrimary(this.page.getByRole("button", { name: /^Go to Triage/ }), "command palette Triage result");
     await this.page.getByRole("heading", { name: "Triage at scale", exact: true }).waitFor({ state: "visible" });

@@ -137,9 +137,9 @@ export function AuthSubmit({
   );
 }
 
-export function AuthTextLink({ href, children }: { href: string; children: ReactNode }) {
+export function AuthTextLink({ href, children, onNavigate }: { href: string; children: ReactNode; onNavigate?: () => void }) {
   return (
-    <Link href={href} style={{ color: "#183d32", textDecoration: "none", borderBottom: "1px solid #183d32" }}>
+    <Link href={href} onNavigate={onNavigate} style={{ color: "#183d32", textDecoration: "none", borderBottom: "1px solid #183d32" }}>
       {children}
     </Link>
   );

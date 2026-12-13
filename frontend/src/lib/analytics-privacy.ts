@@ -1,4 +1,4 @@
-const PUBLIC_PAGES = new Set(["/", "/pricing", "/pilot", "/contact", "/company", "/about", "/method", "/platform", "/security", "/privacy", "/terms", "/developers", "/teams", "/for-in-house-manufacturing", "/for-shop-owners", "/for-sourcing", "/for-design-engineering", "/for-cost-engineering"]);
+const PUBLIC_PAGES = new Set(["/", "/pilot", "/contact", "/company", "/about", "/method", "/platform", "/security", "/privacy", "/terms", "/teams", "/for-in-house-manufacturing", "/for-shop-owners", "/for-sourcing", "/for-design-engineering", "/for-cost-engineering"]);
 const ROUTES = new Set([...PUBLIC_PAGES].flatMap(p => p.split("/")) .concat(["api", "proxy", "auth", "login", "signup", "forgot-password", "reset-password", "verify", "analyze", "analyses", "cost", "cost-decisions", "catalog", "capability-investment", "batch", "history", "onboarding", "settings", "integrations", "notifications", "rfq-packages", "designs", "keys", "reconstruct", "s", "processes", "materials", "machines", "shops", "validate", "validate-quick", "me", "usage", "logout", "pilot-request"]));
 
 export function routeLabel(path: string): string {
@@ -6,7 +6,8 @@ export function routeLabel(path: string): string {
 }
 
 export function publicReplayAllowed(path: string, search: string, hash: string): boolean {
-  return PUBLIC_PAGES.has(path) && !search && !hash;
+  // The homepage is a file picker. Treat it like the other upload screens.
+  return path !== "/" && PUBLIC_PAGES.has(path) && !search && !hash;
 }
 
 function cleanUrl(value: unknown, referrer = false): string {
@@ -31,12 +32,17 @@ export function cleanAnalyticsEvent<T extends { event: string; properties: Recor
     else if (["$pathname", "$prev_pageview_pathname"].includes(key)) properties[key] = routeLabel(String(value));
     else if (key.startsWith("$prev_pageview_") && typeof value === "number" && Number.isFinite(value)) properties[key] = value;
   }
-  // Heatmap coordinates are SDK-generated; preserve them only on public URLs.
-  const heatmapUrl = properties.$current_url;
-  if (event.properties.$heatmap_data && typeof heatmapUrl === "string") {
+  // The SDK can batch points from different pages. Only keep this public
+  // document's points. Check the original URL before removing its query.
+  const heatmap = event.properties.$heatmap_data;
+  const current = event.properties.$current_url;
+  if (heatmap && typeof heatmap === "object" && typeof current === "string") {
     try {
-      const url = new URL(heatmapUrl);
-      if (publicReplayAllowed(url.pathname, "", "")) properties.$heatmap_data = event.properties.$heatmap_data;
+      const url = new URL(current);
+      const points = (heatmap as Record<string, unknown>)[current];
+      if (publicReplayAllowed(url.pathname, url.search, url.hash) && Array.isArray(points)) {
+        properties.$heatmap_data = { [current]: points };
+      }
     } catch { /* Ignore invalid URLs. */ }
   }
   if (event.event === "$exception") {
