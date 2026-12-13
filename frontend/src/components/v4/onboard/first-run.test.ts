@@ -54,6 +54,14 @@ test("an engine-inferred material is badged, not passed off as a choice", () => 
   assert.equal(askCopy(null, "polymer", true, { material_class: "polymer", reason: "x" }).state, "Priced in plastic");
 });
 
+test("CAD annotations, unconfirmed prices and a missing price never say plastic by default", () => {
+  assert.equal(askCopy(null, "steel", true, null, "CAD").state, "Priced in steel (from file)");
+  assert.equal(askCopy(null, "polymer", true, null, "CAD").state, "Priced in plastic (from file)");
+  assert.equal(askCopy(null, "titanium", true, null, null).state, "Priced in titanium");
+  assert.equal(askCopy(null, null, true).state, "No price yet");
+  assert.equal(askCopy("polymer", null, true).state, "No price yet");
+});
+
 test("tips show once: not after they're done, not on a later visit", () => {
   const now = 1_000_000_000;
   assert.equal(tipsDue(parseTips(null), now), true);

@@ -135,7 +135,7 @@ export function Aha({ rc }: { rc: Recheck }) {
           </p>
           <div style={{ display: "flex", gap: 8, padding: "6px 12px" }}>
             {p.canRecheck ? (
-              <button className="btn ink sm" type="button" onClick={() => p.recheck({ materialClass: declaredMaterial(rc.before) })}>
+              <button className="btn ink sm" type="button" onClick={() => p.recheck({ materialClass: declaredMaterial(rc.before) ?? null })}>
                 Re-check again
               </button>
             ) : null}

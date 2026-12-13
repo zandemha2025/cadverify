@@ -43,12 +43,28 @@ export function askCopy(
   pricedWith: string | null,
   done: boolean,
   inferred: { material_class: string; reason: string } | null = null,
+  source: ReturnType<typeof import("../part/material-choice").materialSource> = "DEFAULT",
 ): { state: string; note: string } {
+  if (done && !pricedWith) {
+    return { state: "No price yet", note: "Choose a material or retry the estimate to check the cost." };
+  }
   if (!picked && done) {
+    if (source === "CAD") {
+      return {
+        state: `Priced in ${materialWord(pricedWith)} (from file)`,
+        note: "Check the file’s material against your drawing. You can change it without another check.",
+      };
+    }
     if (inferred && inferred.material_class !== "polymer") {
       return {
         state: `Priced in ${materialWord(inferred.material_class)} (inferred)`,
         note: "Inferred from the part's own shape; not a promise. Pick one to re-price this part without another check.",
+      };
+    }
+    if (pricedWith !== "polymer" || source !== "DEFAULT") {
+      return {
+        state: `Priced in ${materialWord(pricedWith)}`,
+        note: "Confirm the material before using this estimate. You can change it without another check.",
       };
     }
     return { state: "Priced in plastic", note: "Not chosen, so prices use plastic, the default. Pick one to re-price this part without another check." };
@@ -56,7 +72,7 @@ export function askCopy(
   if (!picked) {
     return {
       state: "Not chosen",
-      note: "For a single part, prices use plastic, the default, unless the check infers another material.",
+      note: "We check the file and shape first. Otherwise prices use plastic, the default.",
     };
   }
   const w = materialWord(picked);

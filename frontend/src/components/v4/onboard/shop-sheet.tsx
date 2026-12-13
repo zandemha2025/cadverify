@@ -181,7 +181,7 @@ export function ShopSheet({ onClose, onSkip }: { onClose: () => void; onSkip: ()
     startRecheck({ key, before, sessionId: null, machines: all });
     const materialClass = declaredMaterial(before);
     if (file) startCheck(file, { materialClass });
-    else p.recheck({ materialClass });
+    else p.recheck({ materialClass: materialClass ?? null });
     return true;
   };
 
