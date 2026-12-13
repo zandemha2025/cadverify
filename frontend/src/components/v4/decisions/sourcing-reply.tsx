@@ -138,7 +138,7 @@ export function BidForm({
     );
   }
   return (
-    <form onSubmit={send} className="desk-stack" autoComplete="off">
+    <form onSubmit={send} onInput={() => warn("")} className="desk-stack" autoComplete="off">
       {assembly ? (
         <p dir="auto">
           Quote {line.quantity} completed assemblies in {assembly.grade} · {assembly.shop_process} ·{" "}
