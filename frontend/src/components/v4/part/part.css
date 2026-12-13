@@ -159,8 +159,8 @@
 .ob .pv .stage{height:500px}
 .ob .pv .obj{top:190px;left:calc(50% - 115px);width:230px;height:230px}
 .ob .pv .no3d{left:16px;right:16px;width:auto;top:190px;height:230px;padding:16px}
-/* A first-visit tip sits over the picture, never over the answer below it. */
-.ob .pv .nb-tip{position:absolute;top:250px;bottom:auto}
+/* Keep requested help clear of the controls along the bottom on short displays. */
+.ob .pv .nb-tip{position:fixed;top:auto;bottom:76px;max-height:calc(100dvh - 100px);overflow:auto}
 /* No picture: a compact note, so the answer starts on the first screen. */
 .ob .pv .stage.flat{height:440px}
 .ob .pv .stage.flat .no3d{height:170px;gap:4px;padding:12px}

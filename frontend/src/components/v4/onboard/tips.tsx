@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * N2: three short tips on the first result, each pointing at the part page's
+ * N2: optional tips on a result, each pointing at the part page's
  * real control: the part (drag or arrow keys to turn it), the lit problem pin,
  * and the dial. Shown once per person (remembered in this browser), skippable
  * at any point (Skip tips, Esc), and never on a later visit. Turning the part

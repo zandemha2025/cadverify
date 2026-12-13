@@ -4,13 +4,13 @@
  * The first run on the part page (N2–N4, N6's tip, N7 on a phone): mounted in
  * the part page's overlay, inside the part's context. It shows
  *
- * - the three tips on a person's first result, once (N2), then, if the shop has
+ * - optional tips on a part (N2), then, if the shop has
  *   no machines, the "Your shop" card (Add your machines / Not now);
  * - "Make it about your shop" (N3), from that card, from Home (`?shop=add`) or
  *   the chip after "Not now";
  * - the re-check on your machines and its before/now answer (N4).
  *
- * `?tips=1` shows the tips again (search: "Show the tips again").
+ * `?tips=1` opens the guide (search: "Show part tips").
  */
 import * as React from "react";
 import { useAuth } from "@/components/ui/auth-provider";
@@ -46,12 +46,13 @@ function dropParam(name: string) {
 }
 
 /** Is a dialog open over the page (out of checks, sample result, asking to fix…)? */
-function useModalOpen(): boolean {
+function useModalOpen(enabled: boolean): boolean {
   const [open, setOpen] = React.useState(false);
   React.useEffect(() => {
+    if (!enabled) return;
     const t = window.setInterval(() => setOpen(!!document.querySelector(".ob [aria-modal='true']:not(.nb-ss)")), 400);
     return () => window.clearInterval(t);
-  }, []);
+  }, [enabled]);
   return open;
 }
 
@@ -59,12 +60,13 @@ export function FirstRun() {
   const p = usePart();
   const fx = useFix();
   const { user } = useAuth();
-  const { usage, checkBlocked } = useShell();
+  const { checkBlocked } = useShell();
   const uid = user?.id ?? null;
   const key = p.data.key;
   const rc = useRecheck(key);
   const sheetOpen = useShopSheet(key);
-  const modal = useModalOpen();
+  const [guideRequested, requestGuide] = React.useState(false);
+  const modal = useModalOpen(guideRequested);
   const shopParam = useParam("shop");
   const tipsParam = useParam("tips");
   const [tips, setTips] = React.useState<TipsState | null>(null);
@@ -75,11 +77,10 @@ export function FirstRun() {
   const now = React.useRef(Date.now()).current;
 
   // The person's tips state, once known; ?tips=1 starts them over.
-  const forced = React.useRef(false);
   React.useEffect(() => {
     if (uid == null) return;
     if (tipsParam === "1") {
-      forced.current = true;
+      requestGuide(true);
       const fresh: TipsState = { done: false, shownAt: null, shop: "open" };
       writeTips(uid, fresh);
       setTips(fresh);
@@ -100,7 +101,7 @@ export function FirstRun() {
   // A teammate's machines (N6): the org has machines and more than one member.
   const nMachines = p.data.machines.length;
   React.useEffect(() => {
-    if (!nMachines) return;
+    if (!guideRequested || !nMachines) return;
     let live = true;
     homeApi
       .members()
@@ -109,7 +110,7 @@ export function FirstRun() {
     return () => {
       live = false;
     };
-  }, [nMachines, p.data.machines]);
+  }, [guideRequested, nMachines, p.data.machines]);
 
   const save = React.useCallback(
     (s: TipsState) => {
@@ -121,10 +122,7 @@ export function FirstRun() {
 
   const result = !p.checking && !!p.data.cost && !p.costOff && !p.interrupted;
   const quiet = !result || !!p.session?.sample || !!p.session?.panel || modal || !!fx.view || !!rc || sheetOpen;
-  // Remembered in this browser; on another device the server's count keeps them from
-  // coming back once the person has checked more than one file (pilot plans aren't counted).
-  const pastFirst = !!usage && !usage.unlimited && usage.used > 1;
-  const showTips = !!tips && tipsDue(tips, now) && !quiet && !(pastFirst && tips.shownAt == null && !forced.current);
+  const showTips = guideRequested && !!tips && tipsDue(tips, now) && !quiet;
 
   // The tips start once the 3D view is up (or plainly isn't coming), with the plan fixed then;
   // first shown is remembered, so a later visit doesn't show them again.
@@ -165,20 +163,20 @@ export function FirstRun() {
     return () => window.clearTimeout(t);
   }, [skipped]);
 
-  // Search › "Show the tips again", while a part is open.
+  // Search › "Show part tips", while a part is open.
   const restart = React.useCallback(() => {
-    forced.current = true;
+    requestGuide(true);
     setPlan(null);
     save({ done: false, shownAt: null, shop: nMachines ? "done" : "open" });
   }, [save, nMachines]);
   const palette = React.useMemo<PaletteItem[]>(
-    () => (key && uid != null ? [{ id: "tips-again", group: "This part", label: "Show the tips again", sub: "Three short tips on this part", words: "tips help tour guide first run how", run: restart }] : []),
+    () => (key && uid != null ? [{ id: "tips-again", group: "This part", label: "Show part tips", sub: "Help with the part, process and cost", words: "tips help tour guide first run how", run: restart }] : []),
     [key, uid, restart],
   );
   useRegisterPaletteItems("first-run", palette);
 
   // A viewer can't add the shop's machines, so the card isn't offered to them.
-  const card = !checkBlocked && tips && !quiet && !nMachines && !skipped ? shopCardDue(tips, now) : null;
+  const card = guideRequested && !checkBlocked && tips && !quiet && !nMachines && !skipped ? shopCardDue(tips, now) : null;
 
   return (
     <>

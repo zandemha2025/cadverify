@@ -163,7 +163,7 @@ export function JoinedWelcome() {
           </Link>
         )}
         <p className="nb-fine" style={{ margin: "2px 2px 0" }}>
-          Three short tips show on the first part you open, once.
+          For help with a part, search for “Show part tips” while it’s open.
         </p>
       </div>
     </section>

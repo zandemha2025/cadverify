@@ -160,7 +160,12 @@ async function openCosts(result, mobile) {
   assert(await unobstructed(ready), "Result action must stay visible");
   await ready.tap();
   await panel.waitFor({state: "hidden"});
-  await page.getByRole("navigation", {name:"Questions about this part"}).getByRole("button", {name:/^Cost/}).tap();
+  await page.waitForLoadState("networkidle");
+  const costTab = page.getByRole("navigation", { name: "Questions about this part" }).getByRole("button", { name: /^Cost/ });
+  await frame(mobile ? "opened-320" : "opened-1440");
+  assert.equal(await page.getByRole("button", { name: "Skip tips" }).count(), 0, "Open result must show the answer directly");
+  assert(await unobstructed(costTab), "The Cost tab is covered after opening the result");
+  await costTab.tap();
   const sheet = page.getByRole("complementary", { name: "The answer" });
   const group = sheet.getByText(/^At [\d,]+, cheapest first$/);
   await group.waitFor();
@@ -394,6 +399,18 @@ try {
 
   step("Open the desktop result and check the second part’s unit costs");
   verified(await openCosts(two, false));
+
+  step("Part tips open from search only when requested");
+  await page.keyboard.press("Control+k");
+  const help = page.getByRole("dialog", { name: "Search and commands" });
+  await help.getByRole("combobox").fill("Show part tips");
+  await help.getByText("Show part tips", { exact: true }).click();
+  const skip = page.getByRole("button", { name: "Skip tips", exact: true });
+  await skip.waitFor();
+  await frame("optional-tips");
+  await skip.click();
+  await skip.waitFor({ state: "hidden" });
+  verified();
 
   step("Old walkthrough links and search lead to no sample actions or extra checks");
   for (const where of ["/app?welcome=1", "/app/account/billing", "/app/check?sample=1"]) {
