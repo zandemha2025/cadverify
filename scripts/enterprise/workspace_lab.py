@@ -159,6 +159,28 @@ def result_path(folder, name):
     return folder / name / ("progress.json" if name == "progress" else "results.json")
 
 
+def failure_context(base: Path, folder: Path, name: str) -> dict:
+    """Expose only known source locations and a count. Logs can contain private test links."""
+    details = {}
+    try:
+        trace = (base / (name + ".log")).read_text(errors="replace")[-12000:]
+        locations = []
+        for script, position in re.findall(r"/scripts/enterprise/([a-z0-9_-]+\.mjs):(\d{1,5}:\d{1,4})\b", trace):
+            if Path(__file__).with_name(script).is_file():
+                locations.append(script + ":" + position)
+        if locations:
+            details["locations"] = list(dict.fromkeys(locations))[:5]
+    except OSError:
+        pass
+    try:
+        evidence = json.loads(result_path(folder, name).read_bytes())
+        if isinstance(evidence, dict) and isinstance(evidence.get("checks"), list):
+            details["attempted"] = len(evidence["checks"])
+    except (OSError, ValueError):
+        pass
+    return details
+
+
 def check_revision(manifest, commit, tree):
     if manifest.get("source") != commit or manifest.get("tree") != tree:
         raise ValueError("The evidence does not match the requested Git revision.")
@@ -505,6 +527,7 @@ def main():
                         entry.update(checks=lab.exercise(name), passed=True)
                     except (RuntimeError, subprocess.TimeoutExpired, ValueError, OSError, KeyError) as error:
                         entry["failure"] = type(error).__name__
+                        entry.update(failure_context(lab.base, out, name))
                     entry["seconds"] = round(time.perf_counter() - start, 3)
                     emit(out / "status.json", results)
                     print(name, entry, flush=True)

@@ -14,6 +14,7 @@ from workspace_lab import (
     Lab,
     check_artifact,
     check_revision,
+    failure_context,
     passed,
     signatures,
     validate_bundle,
@@ -32,6 +33,22 @@ class Proof(unittest.TestCase):
 
     def write(self, doc):
         self.path.write_text(json.dumps(doc))
+
+    def test_hosted_failure_identifies_the_source_without_copying_private_output(self):
+        log = self.root / "access.log"
+        log.write_text(
+            "TimeoutError: waiting for test-person@example.test?token=demo\n"
+            "    at file:///tmp/snapshot/scripts/enterprise/access-browser.mjs:54:13\n"
+            "    at file:///tmp/snapshot/scripts/enterprise/a-private-value.mjs:45:1\n"
+            "    at file:///tmp/snapshot/other.mjs:9:3"
+        )
+        self.write({"checks": [["test-person@example.test", True], ["token=demo", False]], "errors": ["demo"]})
+        self.assertEqual(failure_context(self.root, self.root, "access"), {
+            "locations": ["access-browser.mjs:54:13"], "attempted": 2,
+        })
+        self.path.write_text("truncated private data")
+        log.unlink()
+        self.assertEqual(failure_context(self.root, self.root, "access"), {})
 
     def test_requires_real_assertions(self):
         self.assertEqual(passed(self.path), 2)
