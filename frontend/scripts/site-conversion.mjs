@@ -131,6 +131,61 @@ async function pendingCounts() {
   }));
 }
 
+async function unobstructed(locator) {
+  return locator.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight
+      && [0.1, 0.5, 0.9].every(y => el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height * y)));
+  });
+}
+
+async function openCosts(result, mobile) {
+  const panel = page.getByRole("status", { name: "Checked", exact: true });
+  const ready = panel.getByRole("button", { name: "Open result", exact: true });
+  const materials = panel.getByRole("radiogroup", { name: "Material class" });
+  await materials.waitFor();
+  for (const choice of await materials.getByRole("radio").all()) {
+    assert(await unobstructed(choice), "A material choice is covered at the original result size");
+  }
+  if (mobile) {
+    await page.setViewportSize({width: 320, height: 568});
+    await panel.getByRole("button", { name: "Close", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    const plastic = materials.getByRole("radio", { name: "Plastic", exact: true });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert(await plastic.evaluate(button => button === document.activeElement), "Material stays in keyboard order");
+    assert(await unobstructed(plastic), "File actions must not cover the focused choice");
+    await frame("material-320");
+  }
+  assert(await unobstructed(ready), "Result action must stay visible");
+  await ready.tap();
+  await panel.waitFor({state: "hidden"});
+  await page.getByRole("navigation", {name:"Questions about this part"}).getByRole("button", {name:/^Cost/}).tap();
+  const sheet = page.getByRole("complementary", { name: "The answer" });
+  const group = sheet.getByText(/^At [\d,]+, cheapest first$/);
+  await group.waitFor();
+  const quantity = Number((await group.innerText()).match(/[\d,]+/)[0].replaceAll(",", ""));
+  const values = result.estimates.filter(row => row.quantity === quantity)
+    .map(row => row.unit_cost_usd).filter(Number.isFinite).map(value => value.toLocaleString("en-US",
+      { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const ranking = sheet.locator(".rank .mr .c.num");
+  await ranking.first().scrollIntoViewIfNeeded();
+  const displayed = (await ranking.allInnerTexts()).map(v => v.trim());
+  assert(displayed.length > 0, "Expected unit costs");
+  let prior = -1;
+  for (const value of displayed) {
+    const index = values.indexOf(value);
+    assert.notEqual(index, -1, "Displayed unit cost differs from the estimate at the shown quantity");
+    values.splice(index, 1);
+    const amount = Number(value.replace(/[$,]/g, ""));
+    assert(amount >= prior, "The lowest cost must appear first");
+    prior = amount;
+  }
+  await fits();
+  await frame(mobile ? "cost-320" : "cost-1440");
+  return { quantity, displayedCostsMatched: displayed.length };
+}
+
 async function result(file, action) {
   const hash = createHash("sha256").update(file.buffer).digest("hex");
   const afterPost = path => page.waitForResponse(
@@ -141,7 +196,7 @@ async function result(file, action) {
   const { geometry, filename } = await measured.json();
   assert.equal(filename, file.name);
   assert.equal(geometry.is_watertight, true);
-  const { saved } = await priced.json();
+  const { saved, estimates } = await priced.json();
   assert(saved?.id, "Expected a saved decision");
   const stored = await context.request.get(base + "/api/proxy/cost-decisions/" + encodeURIComponent(saved.id));
   assert.equal(stored.status(), 200);
@@ -159,7 +214,7 @@ async function result(file, action) {
   assert.doesNotMatch(summary, /Held on this device|same file, same result|not saved/i);
   assert.match(summary, /Prices depend on material and quantity\./);
   await fits();
-  return { id: saved.id, volume: geometry.volume_mm3 };
+  return { id: saved.id, volume: geometry.volume_mm3, estimates };
 }
 
 try {
@@ -291,6 +346,10 @@ try {
   await frame("result");
   verified({ volumeMm3: one.volume, savedPrivate: true, matchedSha256: true, beforeResponse });
 
+  step("Open the mobile result and check displayed unit costs against the estimate");
+  verified(await openCosts(one, true));
+  await page.setViewportSize({ width: 390, height: 844 });
+
   step("Returning user opens the workspace in one tap");
   await home();
   assert.equal(await page.getByRole("link", { name: /Get started|Sign in/ }).count(), 0);
@@ -332,6 +391,9 @@ try {
   assert(Math.abs(two.volume - 7680) < 0.01);
   await frame("second-result");
   verified({ volumeMm3: two.volume, savedPrivate: true, matchedSha256: true });
+
+  step("Open the desktop result and check the second part’s unit costs");
+  verified(await openCosts(two, false));
 
   step("Old walkthrough links and search lead to no sample actions or extra checks");
   for (const where of ["/app?welcome=1", "/app/account/billing", "/app/check?sample=1"]) {

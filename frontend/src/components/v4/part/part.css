@@ -65,6 +65,9 @@
 /* X10: progress */
 .ob .pv .prog{position:absolute;right:20px;top:20px;width:452px;z-index:7;background:rgba(255,255,255,.985);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);border:1px solid rgba(255,255,255,.7);border-radius:22px;box-shadow:0 18px 50px rgba(20,24,31,.12);transition:opacity 260ms var(--sheet),transform 300ms var(--sheet)}
 @starting-style{.ob .pv .prog{opacity:0;transform:translateY(8px)}}
+/* Give the result action its own row so it never covers the keyboard focus or the material choices. */
+.ob .pv .prog.check-progress{display:grid;grid-template-rows:minmax(0,1fr) auto;align-items:stretch;gap:0;padding:0;overflow:hidden;max-height:calc(100dvh - 100px)}
+.ob .pv .prog .check-detail{overflow:auto;overscroll-behavior:contain;scroll-padding-block:8px;min-width:0}
 .ob .pv .prog .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:20px 22px 12px}
 .ob .pv .btn.x{width:36px;height:36px;padding:0;flex:none}
 .ob .pv .steps{list-style:none;margin:0;padding:4px 14px 10px}
@@ -167,8 +170,8 @@
 .ob .pv .five{position:static;width:auto;margin:8px 16px}
 .ob .pv .dial.preview{position:relative;left:auto;right:auto;bottom:auto;margin:8px 16px 16px;width:auto}
 .ob .pv .prog{position:fixed;left:12px;right:12px;width:auto;top:auto;bottom:76px;max-height:70dvh;overflow:auto;background:#fff;-webkit-backdrop-filter:none;backdrop-filter:none}
-/* The sheet's answer button ("Open result") stays in view above the lens bar; the steps scroll under it. */
-.ob .pv .prog .ft{position:sticky;bottom:0;z-index:1;background:#fff;border-radius:0 0 22px 22px}
+/* Stored jobs use an inline progress sheet on phones. */
+.ob .pv .prog.sc-prog .ft{position:sticky;bottom:0;z-index:1;background:#fff;border-radius:0 0 22px 22px}
 .ob .pv .reopen{position:fixed;right:12px;top:auto;bottom:76px}
 /* Busy with the panel hidden: its button is a bar across the screen above the tab bar, carrying the
    state; the sheet's own copy would sit under the tab bar here, so the bar replaces it (capacity D2). */
