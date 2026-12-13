@@ -44,6 +44,74 @@ def test_shared_window_cannot_take_both_jobs_and_alternate_does_not_consume_orig
     assert exercise(data)["portfolio"]["sequence"] == ["order-1"]
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"setup_min": 20},
+        {"units": 2, "batch_size": 1, "minutes_per_unit": 30, "transfer_min": 10},
+        {"material_ready": 20},
+        {"external": True, "lead_min": 20},
+    ],
+)
+def test_alternate_qualification_covers_the_scheduled_completion_including_delays(changes):
+    data = trial()
+    plan = data["portfolio"]
+    plan["trial"] = {"job_id": "order-1", "route": "alternate"}
+    job = plan["jobs"][0]
+    job.update(minutes=60, due=120, **changes)
+    route = job["alternates"][0]
+    route["valid_until"] = 70
+    result = exercise(data)["portfolio"]
+    reason = "qualification expires before completion"
+    assert result["first_conflict"] == {"id": "order-1", "reason": reason, "alternative_minute": 80}
+    assert result["unbooked"] == [result["first_conflict"]]
+    assert result["comparison"]["routes"][1]["reason"] == reason
+    assert result["assignments"][0]["id"] == "order-2"
+
+    route["valid_until"] = 80
+    eligible = exercise(data)["portfolio"]
+    assert eligible["comparison"]["routes"][1]["available"] == 80
+    assert eligible["sequence"] == ["order-1", "order-2"]
+
+
+def test_alternate_expiry_explains_a_shift_delay_but_never_invents_a_feasible_slot():
+    data = trial()
+    plan = data["portfolio"]
+    plan["trial"] = {
+        "job_id": "order-1",
+        "route": "alternate",
+        "outage": {"resource": "operator", "start": 0, "end": 20},
+    }
+    job = plan["jobs"][0]
+    job.update(minutes=60, due=120)
+    route = job["alternates"][0]
+    route["valid_until"] = 70
+    result = exercise(data)["portfolio"]
+    assert result["first_conflict"]["alternative_minute"] == 80
+    assert result["comparison"]["routes"][1]["reason"] == "qualification expires before completion"
+
+    route["valid_until"] = 30
+    job["due"] = 75
+    late = exercise(data)["portfolio"]
+    assert late["comparison"]["routes"][1]["reason"] == late["first_conflict"]["reason"] == "operator"
+    job["skills"] = {"operator": "milling"}
+    blocked = exercise(data)["portfolio"]
+    assert blocked["first_conflict"]["alternative_minute"] is None
+    assert blocked["comparison"]["routes"][1]["reason"] == "operator lacks milling"
+
+
+def test_equal_priority_jobs_still_use_the_earlier_qualification_deadline():
+    data = trial()
+    plan = data["portfolio"]
+    plan["trial"] = {"job_id": "order-2", "route": "alternate"}
+    first, second = plan["jobs"]
+    first.update(priority=1, due=400)
+    second["alternates"][0]["valid_until"] = 180
+    result = exercise(data)["portfolio"]
+    assert result["sequence"] == ["order-2", "order-1"]
+    assert [entry["available"] for entry in result["assignments"]] == [180, 360]
+
+
 def test_delayed_material_missing_worker_and_unknown_route():
     data = trial()
     plan = data["portfolio"]

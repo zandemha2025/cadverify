@@ -97,6 +97,8 @@ def _book(job, free, prior, earliest, skills):
     end = slots[-1]["end"]
     if earliest > job["due"]:
         return None, binding or "deadline", earliest
+    if "qualified_until" in job and earliest > job["qualified_until"]:
+        return None, "qualification expires before completion", earliest
     for window in slots:
         for resource in require:
             free[resource] = _without(free[resource], window["start"], window["end"])
@@ -229,7 +231,8 @@ def schedule(case, *, outage=None):
 
     def enqueue(key):
         j = jobs[key]
-        heappush(queue, (j.get("priority", 1), j["due"], key))
+        deadline = min(j["due"], j.get("qualified_until", j["due"]))
+        heappush(queue, (j.get("priority", 1), deadline, key))
 
     for key, j in jobs.items():
         requires = set(j.get("after", []))
@@ -287,7 +290,7 @@ def _alternate(job, route):
         "station": replacement if job.get("station") == original else job.get("station"),
         "skills": {replacement if name == original else name: skill for name, skill in skills.items()},
         "qualified_at": max(job.get("qualified_at", 0), route["valid_from"]),
-        "due": min(job["due"], route["valid_until"]),
+        "qualified_until": route["valid_until"],
     }
 
 
@@ -318,13 +321,6 @@ def simulate(case):
         run = schedule({**case, "jobs": options}, outage=outage)
         after = {item["id"]: item["available"] for item in run["assignments"]}
         conflicts = [row["reason"] for row in run["unbooked"] if row["id"] == key]
-        if (
-            route
-            and conflicts
-            and proposed["due"] < job["due"]
-            and proposed["due"] < proposed["ready"] + proposed["minutes"]
-        ):
-            conflicts = ["qualification expires before completion"]
         changed = [
             {"id": name, "was": before.get(name), "now": after.get(name)}
             for name in sorted(before.keys() | after.keys())
