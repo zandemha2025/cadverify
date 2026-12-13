@@ -13,7 +13,21 @@ from urllib.parse import unquote, urlsplit
 
 PRIOR = "03a881b80e3bbc42b548b07c35846c3e5389cfd3"
 PRIOR_SCHEMA = "0065_draft_editor"
-WORKER_SCHEMA = "0071_workload"
+INTERMEDIATE_SCHEMA = "0071_workload"
+WORKER_SCHEMA = "0076_release_monitor"
+
+
+def worker_allowed(schema: str | None) -> bool:
+    """The 0071 tenant tables alone cannot serve the candidate worker's startup schedule."""
+    return schema == WORKER_SCHEMA
+
+
+def sweep_ok(result, expected: int) -> bool:
+    return (
+        isinstance(result, dict)
+        and result == {"checked": expected, "alerted": 0, "failed": 0}
+        and all(type(value) is int for value in result.values())
+    )
 
 
 def archive_revision(path: Path) -> str:

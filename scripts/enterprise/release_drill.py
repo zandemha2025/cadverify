@@ -23,11 +23,14 @@ import httpx
 import redis
 from operations_drill import release_checks
 from release_identity import (
+    INTERMEDIATE_SCHEMA,
     PRIOR,
     PRIOR_SCHEMA,
     WORKER_SCHEMA,
     archive_revision,
+    sweep_ok,
     web_receipt,
+    worker_allowed,
     worker_receipt,
     worker_sources,
 )
@@ -38,12 +41,21 @@ BATCH = "/api/v1/batch"
 ORG = "01J00000000000000000000001"
 # Keep the real startup hook and job handlers. Add a probe on this private queue only.
 WORKER = """
+import os
 from arq.worker import run_worker
 from src.jobs.worker import WorkerSettings
 from release_identity import release_probe
 
 WorkerSettings.functions = [*WorkerSettings.functions, release_probe]
-WorkerSettings.cron_jobs = []
+if os.environ.get("RENDER_GIT_COMMIT"):
+    from src.jobs.release_tasks import sweep_release_alerts
+
+    # Preserve ARQ's actual schedule and retain the first result for inspection.
+    task, = [job for job in WorkerSettings.cron_jobs if job.coroutine is sweep_release_alerts]
+    if not task.run_at_startup:
+        raise RuntimeError("Release sweep missing from startup")
+    task.keep_result_s = 180
+    WorkerSettings.functions.append(sweep_release_alerts)
 WorkerSettings.health_check_interval = 1
 WorkerSettings.poll_delay = 0.1
 run_worker(WorkerSettings)
@@ -94,27 +106,30 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
 
-async def ask_worker(url, proc, manifest):
+async def queued(url, name, *args):
     from arq.connections import RedisSettings, create_pool
 
     queue = await create_pool(RedisSettings.from_dsn(url), job_serializer=lambda v: json.dumps(v).encode(),
                               job_deserializer=json.loads)
     try:
-        challenge = secrets.token_hex(24)
-        job = await queue.enqueue_job("release_probe", challenge)
+        job = await queue.enqueue_job(name, *args)
         check(job is not None, "Worker probe was not queued")
-        answer = await job.result(timeout=120, poll_delay=.15)
-        check(proc.poll() is None, "Worker exited during the challenge")
-        return worker_receipt(answer, challenge, proc.pid, manifest)
+        return await job.result(timeout=120, poll_delay=.15)
     finally:
         await queue.aclose()
 
 
-def web_environment(env):
-    # Every runtime identity override, including NEXT_PUBLIC_BUILD_SHA, stays out of next start.
-    return {**{name: env[name] for name in ("PATH", "LANG", "HOME", "TMPDIR")},
-            "NEXT_TELEMETRY_DISABLED": "1", "NEXT_PUBLIC_UI_V4": "1", "NEXT_PUBLIC_VERIFY_UI": "1",
-            "API_BASE": "http://127.0.0.1:1", "ENTERPRISE_PROCESSORS": "off"}
+def web_environment(env, sha, *, building):
+    clean = {**{name: env[name] for name in ("PATH", "LANG", "HOME", "TMPDIR")},
+             "NEXT_TELEMETRY_DISABLED": "1", "NEXT_PUBLIC_UI_V4": "1", "NEXT_PUBLIC_VERIFY_UI": "1",
+             "API_BASE": "http://127.0.0.1:1", "ENTERPRISE_PROCESSORS": "off"}
+    if building:
+        clean["NEXT_PUBLIC_BUILD_SHA" if sha == PRIOR else "RENDER_GIT_COMMIT"] = sha
+    elif sha != PRIOR:
+        # A runtime relabel must never supersede the commit embedded in the candidate build.
+        for key in ("PROOFSHAPE_BUILD_ID", "RENDER_GIT_COMMIT", "GITHUB_SHA", "NEXT_PUBLIC_BUILD_SHA"):
+            clean[key] = PRIOR
+    return clean
 
 
 class Release:
@@ -147,14 +162,14 @@ class Release:
         # The prior release lacks one direct development declaration but has the same resolved packages.
         dependencies.pop("")
         installed.pop("")
-        env = web_environment(self.env)
+        env = web_environment(self.env, self.sha, building=True)
         if dependencies == installed and (current / "node_modules/next/dist/bin/next").is_file():
             shutil.copytree(current / "node_modules", frontend / "node_modules", symlinks=True)
         else:
             subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], env=env, cwd=frontend,
                            timeout=600, check=True)
         subprocess.run(["node", "node_modules/next/dist/bin/next", "build"],
-                       env={**env, "NEXT_PUBLIC_BUILD_SHA": self.sha}, cwd=frontend, timeout=1200, check=True)
+                       env=env, cwd=frontend, timeout=1200, check=True)
         self.manifest.update(frontend_lock=digest(lock.read_bytes()),
                              web_build_sha256=digest((frontend / ".next/BUILD_ID").read_bytes()),
                              worker_source_sha256=worker_sources(self.cwd))
@@ -164,7 +179,8 @@ class Release:
         frontend = self.cwd.parent / "frontend"
         number = port()
         command = ["node", "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", str(number)]
-        with process(command, frontend, web_environment(self.env)) as proc, httpx.Client(
+        env = web_environment(self.env, self.sha, building=False)
+        with process(command, frontend, env) as proc, httpx.Client(
                 base_url=f"http://127.0.0.1:{number}", timeout=30, trust_env=False) as client:
             def observe():
                 check(proc.poll() is None, "Next exited during the release drill")
@@ -201,12 +217,22 @@ class Release:
             yield client
 
     @contextmanager
-    def worker(self):
+    def worker(self, *, simulate_outage=False):
         env = dict(self.env)
         env.pop("PROOFSHAPE_BUILD_ID")
+        if simulate_outage:
+            env["WORKER_HEARTBEAT_TTL_SECONDS"] = "3"
+        if self.sha != PRIOR:
+            env["RENDER_GIT_COMMIT"] = archive_revision(self.cwd.parent / "backend.tar")
         env["PYTHONPATH"] += os.pathsep + str(Path(__file__).parent.resolve())
         with process([sys.executable, "-c", WORKER], self.cwd, env) as proc:
-            yield lambda: asyncio.run(ask_worker(env["REDIS_URL"], proc, self.manifest))
+            def observe():
+                challenge = secrets.token_hex(24)
+                answer = asyncio.run(queued(env["REDIS_URL"], "release_probe", challenge))
+                check(proc.poll() is None, "Worker exited during the challenge")
+                return worker_receipt(answer, challenge, proc.pid, self.manifest)
+
+            yield observe
 
 
 def upload(client, side):
@@ -243,10 +269,52 @@ def read_result(client, path, sql):
     return {"analysis_id": analysis, "persisted_rows": int(count), "csv_sha256": digest(result.encode())}
 
 
+def seed_watch(sql):
+    """One active synthetic usage with no approval or supplier. Only its due time should move."""
+    sql(f"""
+        BEGIN;
+        INSERT INTO usage_designs
+            (org_id, id, source, part_number, revision, iteration, configuration, lifecycle, evidence, owner, valid_from)
+        VALUES ('{ORG}', 'design', 'fixture', 'sample', 'A', '1', 'sample', 'active', 'fixture', 1, now());
+        INSERT INTO revision_artifacts(org_id, id, design_id, mesh_hash, representation, units)
+        VALUES ('{ORG}', 'artifact', 'design', repeat('a',64), 'step', 'mm');
+        INSERT INTO part_usages
+            (org_id, id, design_id, mesh_hash, representation, program, site, occurrence, duty, variant, owner, version, active)
+        VALUES ('{ORG}', 'use', 'design', repeat('a',64), 'step', 'drill', 'lab', 'one', 'check', 'A', 1, 1, true);
+        INSERT INTO usage_requirements(org_id, usage_id, version, digest, document, author)
+        VALUES ('{ORG}', 'use', 1, '{digest(b"{}")}', '{{}}', 1);
+        INSERT INTO usage_release_watch(org_id, usage_id) VALUES ('{ORG}', 'use');
+        COMMIT;
+    """)
+
+
+def startup_sweep(queue):
+    from arq.constants import result_key_prefix
+    from arq.jobs import deserialize_result
+
+    keys = sorted(queue.scan_iter(match=result_key_prefix + "cron:sweep_release_alerts:*"))
+    if not keys:
+        return None
+    job = deserialize_result(queue.get(keys[0]), deserializer=json.loads)
+    check(job.success and job.function == "cron:sweep_release_alerts" and sweep_ok(job.result, 1),
+          "The scheduled release sweep did not process the due usage")
+    return job.result
+
+
+def verify_sweeps(queue, sql, url):
+    scheduled = wait(lambda: startup_sweep(queue), "No scheduled release sweep", 45)
+    query = f"SELECT due_at FROM usage_release_watch WHERE org_id='{ORG}' AND usage_id='use' AND due_at > now()"
+    due = sql(query)
+    check(due, "Scheduled sweep did not advance the due time")
+    replay = asyncio.run(queued(url, "sweep_release_alerts"))
+    check(sweep_ok(replay, 0) and sql(query) == due, "A direct sweep repeated the scheduled work")
+    return {"startup": scheduled, "direct": replay, "advanced_once": True}
+
+
 def exercise(root, env, queue, report, candidate):
     before = Release(root, env, PRIOR)
     after = Release(root, env, candidate)
-    report.update(prior=before.manifest, candidate=after.manifest, bridge={"schema": WORKER_SCHEMA}, observations={})
+    report.update(prior=before.manifest, candidate=after.manifest, observations={})
     report["dependencies"] = json.loads(after.python("-c", "import importlib.metadata as m, json; "
         "print(json.dumps(sorted((d.name, d.version) for d in m.distributions())))"))
     before.build_web()
@@ -263,6 +331,10 @@ def transitions(root, env, queue, report, before, after, previous_web, candidate
     def schema():
         return sql("SELECT version_num FROM alembic_version")
 
+    def candidate_worker():
+        check(worker_allowed(schema()), "The candidate schedule requires the full release schema")
+        return after.worker()
+
     def observe(label, client, web, worker, desired, revision, *, admit=True):
         healthy = worker is not None
 
@@ -271,7 +343,13 @@ def transitions(root, env, queue, report, before, after, previous_web, candidate
             public = client.get("/health")
             if response.status_code != (200 if healthy else 503) or public.status_code != response.status_code:
                 return None
-            return response.json()["checks"], response.status_code, public
+            checks = response.json()["checks"]
+            if label == "drained" and checks["queue"]["depth"] != 0:
+                return None
+            if (worker_probe and worker_probe["release"] == public.json()["build_id"] == after.sha
+                    and checks["worker"].get("build_id") != after.sha):
+                return None
+            return checks, response.status_code, public
 
         web_probe = web()
         worker_probe = worker() if worker else None
@@ -279,10 +357,16 @@ def transitions(root, env, queue, report, before, after, previous_web, candidate
         observed = {"healthy": public.status_code == 200 and checks["worker"]["state"] == "ok",
                     "api": public.json()["build_id"], "worker": worker_probe["release"] if worker_probe else None,
                     "web": web_probe["release"], "web_probe": web_probe, "worker_probe": worker_probe,
+                    "reported_schema": checks["postgres"].get("schema_revision"),
+                    "heartbeat_release": checks["worker"].get("build_id"),
                     "schema": schema(), "depth": checks["queue"]["depth"], "state": checks["worker"]["state"],
                     "observed_at": datetime.now(UTC).isoformat(),
                     "health_http": public.status_code, "deep_http": deep_status}
         allowed = release_ready(observed, desired.sha, revision)
+        if observed["api"] == after.sha:
+            check(observed["reported_schema"] == observed["schema"], "API disagrees with the active schema")
+            if observed["worker"] == after.sha:
+                check(observed["heartbeat_release"] == after.sha, "Worker heartbeat disagrees with the queue probe")
         report["observations"][label] = dict(observed, admitted=allowed)
         check(healthy == observed["healthy"] and allowed == admit, "Unexpected traffic decision on " + label)
         return report["observations"][label]
@@ -301,22 +385,25 @@ def transitions(root, env, queue, report, before, after, previous_web, candidate
             observe("prior", old, previous_web, prior_worker, before, previous)
             prior_path = upload(old, 14)
             report["prior_result"] = read_result(old, prior_path, sql)
-            # Candidate jobs query tenant policies. Never start them on 0065.
-            after.upgrade(WORKER_SCHEMA)
-            check(schema() == WORKER_SCHEMA, "Missing compatible worker schema")
-        with after.worker() as next_worker:
-            observe("new_worker_prior_schema", old, previous_web, next_worker, after, WORKER_SCHEMA, admit=False)
-            report["compatible_result"] = read_result(old, upload(old, 15), sql)
-        with before.worker() as prior_worker:
-            observe("prior_bridge", old, previous_web, prior_worker, before, WORKER_SCHEMA)
+            after.upgrade(INTERMEDIATE_SCHEMA)
+            intermediate = schema()
+            check(intermediate == INTERMEDIATE_SCHEMA and not worker_allowed(intermediate),
+                  "Candidate worker admitted before the release watch migration")
+            report["bridge"] = {"schema": intermediate, "candidate_allowed": worker_allowed(intermediate)}
+            observe("prior_bridge", old, previous_web, prior_worker, before, intermediate)
             expanded = after.upgrade()
-            check(expanded not in (previous, WORKER_SCHEMA), "The drill requires an expanded schema")
+            check(expanded == WORKER_SCHEMA and schema() == expanded, "Incorrect expanded database schema")
             observe("prior_expanded", old, previous_web, prior_worker, before, expanded)
             report["expanded_read"] = read_result(old, prior_path, sql)
             check(report["expanded_read"] == report["prior_result"], "Migration changed an earlier result")
             report["expanded_write"] = read_result(old, upload(old, 18), sql)
+        seed_watch(sql)
+        with candidate_worker() as next_worker:
+            observe("new_worker_prior_api", old, previous_web, next_worker, after, expanded, admit=False)
+            report["sweeps"] = verify_sweeps(queue, sql, env["REDIS_URL"])
+            report["compatible_result"] = read_result(old, upload(old, 15), sql)
     with after.api() as current:
-        with before.worker() as prior_worker:
+        with before.worker(simulate_outage=True) as prior_worker:
             observe("stale_worker", current, candidate_web, prior_worker, after, expanded, admit=False)
         stopped = observe("stopped", current, candidate_web, None, after, expanded, admit=False)
         minute = datetime.now(UTC).replace(second=0, microsecond=0)
@@ -324,7 +411,7 @@ def transitions(root, env, queue, report, before, after, previous_web, candidate
         path = upload(current, 16)
         blocked = observe("backlog", current, candidate_web, None, after, expanded, admit=False)
         check(blocked["depth"] >= 1, "Stopped worker did not leave a queued job")
-        with after.worker() as next_worker:
+        with candidate_worker() as next_worker:
             observe("stale_web", current, previous_web, next_worker, after, expanded, admit=False)
             observe("aligned", current, candidate_web, next_worker, after, expanded)
             result = read_result(current, path, sql)
@@ -358,7 +445,7 @@ def run(output, *, candidate=None):
         number = port()
         env.update(AUTH_MODE="password", SESSION_SECRET=env["DASHBOARD_SESSION_SECRET"],
                    REDIS_URL=f"redis://127.0.0.1:{number}", PARSE_PROCESS_POOL_DISABLED="1",
-                   ASYNC_STRICT_HEALTH="1", WORKER_STRICT_HEALTH="1", WORKER_HEARTBEAT_TTL_SECONDS="3",
+                   ASYNC_STRICT_HEALTH="1", WORKER_STRICT_HEALTH="1",
                    LANG="en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
         command = ["redis-server", "--bind", "127.0.0.1", "--port", str(number),

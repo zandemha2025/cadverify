@@ -12,14 +12,20 @@ from tempfile import mkdtemp
 
 import incident_review
 from incident_review import encode, recovery_checks
-from release_identity import PRIOR, PRIOR_SCHEMA, WORKER_SCHEMA
+from release_identity import (
+    INTERMEDIATE_SCHEMA,
+    PRIOR,
+    PRIOR_SCHEMA,
+    WORKER_SCHEMA,
+    sweep_ok,
+)
 from release_policy import REQUIRED, ROLES, digest, load, release_ready, utc, window
 
 PHASES = {
     "prior": ("prior", "prior", "prior", "prior"),
-    "new_worker_prior_schema": ("prior", "prior", "candidate", "bridge"),
     "prior_bridge": ("prior", "prior", "prior", "bridge"),
     "prior_expanded": ("prior", "prior", "prior", "candidate"),
+    "new_worker_prior_api": ("prior", "prior", "candidate", "candidate"),
     "stale_worker": ("candidate", "candidate", "prior", "candidate"),
     "stopped": ("candidate", "candidate", None, "candidate"),
     "backlog": ("candidate", "candidate", None, "candidate"),
@@ -58,14 +64,23 @@ def release_checks(receipt, sha):
         or receipt["candidate"]["release"] != sha
         or receipt["prior"]["release"] != PRIOR or sha == PRIOR
         or receipt["prior"]["schema"] != PRIOR_SCHEMA
-        or receipt.get("bridge") != {"schema": WORKER_SCHEMA}
-        or receipt["candidate"]["schema"] in (PRIOR_SCHEMA, WORKER_SCHEMA)
+        or receipt.get("bridge", {}).get("schema") != INTERMEDIATE_SCHEMA
+        or receipt["bridge"].get("candidate_allowed") is not False
+        or receipt["candidate"]["schema"] != WORKER_SCHEMA
         or receipt["missing_external_evidence"] != list(REQUIRED)
         or receipt["pending_reviewers"] != list(ROLES)
         or not receipt["exceptions"]
         or not receipt["dependencies"]
     ):
         issues.append("scope_or_outstanding_approval")
+    sweeps = receipt.get("sweeps")
+    if (
+        not isinstance(sweeps, dict)
+        or not sweep_ok(sweeps.get("startup"), 1)
+        or not sweep_ok(sweeps.get("direct"), 0)
+        or sweeps.get("advanced_once") is not True
+    ):
+        issues.append("release_sweep")
     for key in ("prior", "candidate"):
         manifest = receipt[key]
         web = manifest.get("web_probe") or {}
@@ -98,6 +113,11 @@ def release_checks(receipt, sha):
             issues.append("web_identity:" + phase)
         if "worker_probe" not in obs or not _worker_observed(obs["worker_probe"], receipt.get(worker), seen):
             issues.append("worker_identity:" + phase)
+        if api == "candidate" and (
+            obs.get("reported_schema") != head
+            or (worker == "candidate" and obs.get("heartbeat_release") != expected_workers)
+        ):
+            issues.append("health_identity:" + phase)
         if (
             obs["web"] != receipt[web]["release"]
             or obs["api"] != receipt[api]["release"]

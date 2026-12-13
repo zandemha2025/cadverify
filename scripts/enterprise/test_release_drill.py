@@ -14,13 +14,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from operations_drill import PHASES, release_checks
-from release_drill import verify, web_environment
+from release_drill import startup_sweep, verify, verify_sweeps, web_environment
 from release_identity import (
+    INTERMEDIATE_SCHEMA,
     PRIOR,
     PRIOR_SCHEMA,
     WORKER_SCHEMA,
     release_probe,
     web_receipt,
+    worker_allowed,
     worker_receipt,
     worker_sources,
 )
@@ -50,7 +52,12 @@ def example():
         "exceptions": ["no external proof"],
         "missing_external_evidence": list(REQUIRED),
         "observations": {},
-        "bridge": {"schema": WORKER_SCHEMA},
+        "bridge": {"schema": INTERMEDIATE_SCHEMA, "candidate_allowed": False},
+        "sweeps": {
+            "startup": {"checked": 1, "alerted": 0, "failed": 0},
+            "direct": {"checked": 0, "alerted": 0, "failed": 0},
+            "advanced_once": True,
+        },
         "diagnostic": sample,
         "illustrative_window": window([sample], start + timedelta(minutes=1), 60000),
     }
@@ -81,6 +88,8 @@ def example():
             "web": data[web]["release"],
             "api": data[api]["release"],
             "worker": probe["release"] if probe else None,
+            "reported_schema": HEAD if api == "candidate" else None,
+            "heartbeat_release": SHA if api == worker == "candidate" else None,
             "schema": data[schema]["schema"],
             "observed_at": start.isoformat(),
             "depth": int(phase == "backlog"),
@@ -131,7 +140,10 @@ class ReleaseReviewTests(unittest.TestCase):
             ("aligned", "web_probe", original["prior"]["web_probe"], "web_identity"),
             ("aligned", "worker_probe", original["observations"]["prior"]["worker_probe"], "worker_identity"),
             ("prior_expanded", "schema", PRIOR_SCHEMA, "traffic"),
-            ("new_worker_prior_schema", "schema", PRIOR_SCHEMA, "traffic"),
+            ("new_worker_prior_api", "schema", INTERMEDIATE_SCHEMA, "traffic"),
+            ("stale_worker", "reported_schema", INTERMEDIATE_SCHEMA, "health_identity"),
+            ("aligned", "heartbeat_release", None, "health_identity"),
+            ("drained", "heartbeat_release", PRIOR, "health_identity"),
             (
                 "drained",
                 "worker_probe",
@@ -149,6 +161,33 @@ class ReleaseReviewTests(unittest.TestCase):
                 data = deepcopy(original)
                 data["observations"][phase][field] = replacement
                 self.assertIn(problem + ":" + phase, release_checks(data, SHA))
+
+    def test_only_full_release_schema_allows_candidate_startup(self):
+        self.assertTrue(worker_allowed(HEAD))
+        self.assertEqual(WORKER_SCHEMA, HEAD)
+        for schema in (None, PRIOR_SCHEMA, "0071_workload", "unrecognized"):
+            self.assertFalse(worker_allowed(schema))
+            data = example()
+            data["candidate"]["schema"] = schema
+            self.assertIn("scope_or_outstanding_approval", release_checks(data, SHA))
+        data = example()
+        data["bridge"]["candidate_allowed"] = True
+        self.assertIn("scope_or_outstanding_approval", release_checks(data, SHA))
+
+    def test_health_cannot_substitute_for_executed_sweeps(self):
+        data = example()
+        del data["sweeps"]
+        self.assertIn("release_sweep", release_checks(data, SHA))
+        for job, field, value in [
+            ("startup", "checked", 0),
+            ("startup", "checked", True),
+            ("startup", "failed", 1),
+            ("direct", "checked", 1),
+            ("direct", "alerted", 1),
+        ]:
+            data = example()
+            data["sweeps"][job][field] = value
+            self.assertIn("release_sweep", release_checks(data, SHA))
 
     def test_wrong_baseline_or_changed_persisted_results(self):
         data = example()
@@ -188,7 +227,7 @@ class ObservationsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     web_receipt(client, frontend, SHA)
 
-    def test_next_runtime_cannot_inherit_release_overrides_or_application_secrets(self):
+    def test_web_builds_ignore_overrides_and_candidate_runtime_supplies_conflicting_identity(self):
         safe = dict.fromkeys(["HOME", "TMPDIR", "PATH", "LANG"], "test")
         hidden = dict.fromkeys(
             [
@@ -196,12 +235,56 @@ class ObservationsTests(unittest.TestCase):
                 "NEXT_PUBLIC_BUILD_SHA",
                 "VERCEL_GIT_COMMIT_SHA",
                 "GITHUB_SHA",
+                "RENDER_GIT_COMMIT",
                 "DATABASE_URL",
                 "DASHBOARD_SESSION_SECRET",
             ],
-            SHA,
+            "untrusted",
         )
-        self.assertFalse(set(hidden) & set(web_environment(safe | hidden)))
+        for sha, building, expected in (
+            (PRIOR, True, {"NEXT_PUBLIC_BUILD_SHA": PRIOR}),
+            (PRIOR, False, {}),
+            (SHA, True, {"RENDER_GIT_COMMIT": SHA}),
+            (
+                SHA,
+                False,
+                dict.fromkeys(
+                    ["PROOFSHAPE_BUILD_ID", "NEXT_PUBLIC_BUILD_SHA", "GITHUB_SHA", "RENDER_GIT_COMMIT"], PRIOR
+                ),
+            ),
+        ):
+            actual = web_environment(safe | hidden, sha, building=building)
+            self.assertEqual({k: actual[k] for k in actual.keys() & hidden.keys()}, expected)
+
+    def test_scheduled_job_must_succeed_and_direct_replay_must_preserve_next_due_time(self):
+        expected = example()["sweeps"]
+        name = "cron:sweep_release_alerts"
+        result = {
+            "t": 1,
+            "f": name,
+            "a": [],
+            "k": {},
+            "et": 1000,
+            "s": True,
+            "r": expected["startup"],
+            "st": 1000,
+            "ft": 1100,
+        }
+        queue = SimpleNamespace(
+            scan_iter=lambda *, match: (
+                ["arq:result:" + name + ":1000"] if match == "arq:result:" + name + ":*" else []
+            ),
+            get=lambda key: json.dumps(result),
+        )
+        with patch("release_drill.queued", return_value=expected["direct"]) as replay:
+            self.assertEqual(verify_sweeps(queue, lambda _: "same", "local"), expected)
+            replay.assert_awaited_once_with("local", "sweep_release_alerts")
+            due = iter(["first", "second"])
+            with self.assertRaisesRegex(RuntimeError, "repeated"):
+                verify_sweeps(queue, lambda _: next(due), "local")
+        result["s"] = False
+        with self.assertRaisesRegex(RuntimeError, "scheduled"):
+            startup_sweep(queue)
 
     def test_worker_reports_its_archive_and_source_despite_an_environment_override(self):
         with tempfile.TemporaryDirectory() as root:
