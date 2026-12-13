@@ -119,14 +119,16 @@ def freeze(manifest: bytes) -> Frozen:
     gate._identifier(study.author, "author")
     seen: set[str] = set()
 
-    def identifiers(row):
+    def identifiers(row: Identity):
+        gate._identifier(row.part, "part")
+        gate._identifier(row.group, "group")
         return {"id:" + row.part, "id:" + row.group, "digest:" + row.cad_sha256, "digest:" + row.drawing_sha256}
 
     for source in study.development:
         seen.update(identifiers(source))
     for row in study.predictions:
         family(row.scope.process)
-        for field in ("part", "group", "revision", "site", "material_grade", "terms"):
+        for field in ("revision", "site", "material_grade", "terms"):
             gate._identifier(getattr(row.scope, field), field)
         keys = identifiers(row.scope)
         if keys & seen:

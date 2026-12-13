@@ -134,6 +134,30 @@ def test_placeholders_cannot_prove_permission_or_independence(field):
         study.score(gate.canonical(manifest), gate.canonical(register), register["frozen_sha256"], "a" * 40)
 
 
+@pytest.mark.parametrize("field,placeholder", [("part", "unknown"), ("group", "tbd")])
+@pytest.mark.parametrize("split", ["development", "holdout"])
+def test_both_sides_of_the_split_require_specific_part_and_group_codes(split, field, placeholder):
+    manifest, _ = fixture()
+    source = dict(part="training-part", group="training-family", cad_sha256="e" * 64, drawing_sha256="f" * 64)
+    manifest["development"] = [source]
+    identity = source if split == "development" else manifest["predictions"][0]["scope"]
+    identity[field] = placeholder
+    with pytest.raises(ValueError, match=field + " must not be a placeholder"):
+        study.freeze(gate.canonical(manifest))
+
+
+def test_related_training_parts_can_share_a_group_but_a_new_holdout_shape_cannot():
+    manifest, _ = fixture()
+    manifest["development"] = [
+        dict(part="left", group="training-pair", cad_sha256="a" * 64, drawing_sha256="b" * 64),
+        dict(part="right", group="training-pair", cad_sha256="c" * 64, drawing_sha256="e" * 64),
+    ]
+    assert len(study.freeze(gate.canonical(manifest)).development) == 2
+    manifest["predictions"][0]["scope"]["group"] = "training-pair"
+    with pytest.raises(ValueError, match="overlap with development"):
+        study.freeze(gate.canonical(manifest))
+
+
 def test_no_global_supplier_count_larger_than_the_sum_of_covered_families():
     manifest, register = fixture()
     _, summary = study.score(gate.canonical(manifest), gate.canonical(register), register["frozen_sha256"], "a" * 40)
