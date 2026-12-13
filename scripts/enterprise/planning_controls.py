@@ -35,6 +35,14 @@ CONTROLS = {
         "The missing second order kept its dated cash flow",
         "assert 300 is None",
     ),
+    "WeeklyDemand": (
+        "family",
+        "if accepted < required:",
+        "if False:",
+        "weekly_demand::test_later_production_cannot_erase_the_first_missed_week",
+        "Later production hid a shortfall of 120 pairs in week one",
+        "assert 'review' == 'hold'",
+    ),
 }
 
 
@@ -59,7 +67,7 @@ def trial(working, *targets):
 def intact_suite(working):
     result = trial(working, "tests")
     passed = re.search(r"^(\d+) passed in ", result.stdout, re.MULTILINE)
-    if result.returncode or not passed or int(passed[1]) < 17:
+    if result.returncode or not passed or int(passed[1]) < 21:
         raise SystemExit("Intact planning tests failed or were skipped.\n" + result.stdout[-1400:])
     return int(passed[1])
 

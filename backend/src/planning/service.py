@@ -25,7 +25,7 @@ from .portfolio import needs_recalculation
 from .samples import TITLES, inputs_for
 from .schedule import reserved_calendar
 from .spares import needs_calendar_review
-from .tooling import needs_life_review
+from .tooling import needs_tooling_review
 from .worksheets import exceeds_worksheet_limit, worksheet
 
 SEATS = {"engineering": "engineering", "quality": "quality", "sourcing": "purchasing"}
@@ -198,7 +198,7 @@ async def _forecast(session, ctx, inputs, basis, head=None, *, replaying=False):
         not recorded.get("estimate_route")
         or not forecast.get("pairs")
         or "material_review" not in forecast
-        or (not replaying and needs_life_review(recorded, forecast))
+        or (not replaying and needs_tooling_review(recorded, forecast))
         or forecast.get("process_review")
         or not any(r["action"] == recorded["estimate_route"] for r in forecast.get("options", []))
         or anchor.inputs.get("returns")
@@ -239,7 +239,7 @@ def _item(head, revision, basis, *, intact=True):
         and head.sector == "tooling"
         and (
             ("facility_status" in revision.report["sector"] and "material_review" not in revision.report["sector"])
-            or needs_life_review(revision.inputs["tooling"], revision.report["sector"])
+            or needs_tooling_review(revision.inputs["tooling"], revision.report["sector"])
         )
     )
     recheck_industrial = bool(

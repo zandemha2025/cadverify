@@ -6,8 +6,9 @@ from .common import unique
 
 
 def demand(case):
+    due = Counter()
     if not case.get("demand"):
-        return {"demand_by_size": {}, "demand_conflicts": []}
+        return {"demand_by_size": {}, "demand_conflicts": []}, due
     uses, conflicts = unique(case["uses"])
     rows, duplicates = unique(case.get("demand", ()))
     invalid = set(conflicts + duplicates)
@@ -26,6 +27,7 @@ def demand(case):
             continue
         if row["unit"] == "pair":
             pairs[use["size"]] += row["quantity"]
+            due[row["week"]] += row["quantity"]
         elif use.get("pieces_per_pair") != 2:
             invalid.add(rid)
         else:
@@ -50,14 +52,27 @@ def demand(case):
     for identity, sides in pieces.items():
         if sides["L"] != sides["R"]:
             invalid.add("unmatched pieces")
-        pairs[identity[0]] += min(sides["L"], sides["R"])
+        matched = min(sides["L"], sides["R"])
+        pairs[identity[0]] += matched
+        due[identity[-1]] += matched
     if rows and dict(pairs) != case["accepted_pairs"]:
         invalid.add("demand differs from paired order")
-    return {"demand_by_size": dict(pairs), "demand_conflicts": sorted(invalid)}
+    return {"demand_by_size": dict(pairs), "demand_conflicts": sorted(invalid)}, due
 
 
-def ramp(weeks, target):
-    if not weeks:
+def _first_gap(outputs, due):
+    accepted = required = 0
+    completed = {row["week"]: row["accepted"] for row in outputs}
+    for week in sorted(completed.keys() | due.keys()):
+        accepted += completed.get(week, 0)
+        required += due.get(week, 0)
+        if accepted < required:
+            return {"week": week, "due": required, "accepted": accepted, "short": required - accepted}
+    return None
+
+
+def ramp(weeks, target, due):
+    if not weeks and not due:
         return None
     records, conflicts = unique(weeks, "week")
     outputs = []
@@ -82,12 +97,15 @@ def ramp(weeks, target):
                 "rework": item["rework"],
             }
         )
+    gap = _first_gap(outputs, due)
     return {
         "weeks": outputs,
         "accepted_pairs": accepted,
         "planned_starts": planned,
         "conflicts": conflicts,
-        "hold": bool(conflicts or accepted < target or any(r["short_starts"] for r in outputs)),
+        **({"first_gap": gap} if gap else {}),
+        **({"missing_demand": True} if not due else {}),
+        "hold": bool(not due or gap or conflicts or accepted < target or any(r["short_starts"] for r in outputs)),
     }
 
 

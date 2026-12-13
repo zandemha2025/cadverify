@@ -422,4 +422,31 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, d
       stock.report.sector.end_balance === 0 &&
       stock.report.sector.simulated_delta_cents === null,
   );
+  await load();
+  const dueWeek = async (week) => {
+    await open("Weekly ramp");
+    await by(p, "Due week · M").fill(week);
+    const value = await clickFor(p, "Run scenario", "/planning/preview");
+    await txt(p, "Previous result").waitFor({ state: "hidden" });
+    return value.report.sector;
+  };
+  const early = await dueWeek("1");
+  const shortage = txt(p, "Week 1 is 120 pairs short. By then, 60 pairs are available for 180 due.");
+  await shortage.waitFor();
+  rec(
+    "Week one stays 120 pairs short even though the final total is 180",
+    early.plan === "hold" &&
+      early.ramp.accepted_pairs === 180 &&
+      early.ramp.first_gap.week === 1 &&
+      early.ramp.first_gap.short === 120 &&
+      early.options.every((row) => row.calendar.arrival_min === null),
+  );
+  await noClip(p, 320, "rtl");
+  await frame(shortage, "week-one-gap");
+  await noClip(p, 1280);
+  const timely = await dueWeek("2");
+  rec(
+    "Restoring the due week returns the 582-minute modeled arrival",
+    timely.plan === "review" && !timely.ramp.hold && timely.options[0].calendar.arrival_min === 582,
+  );
 });

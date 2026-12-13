@@ -584,7 +584,7 @@ function Model({
       )}
       {saved?.recheck_footwear && (
         <p className="desk-warning">
-          Recheck paired uses, material coverage and reserved tool life. Run the saved assumptions again
+          Recheck weekly demand, paired uses, material coverage and reserved tool life. Run the assumptions again
           and save a new version before relying on this earlier result.
         </p>
       )}

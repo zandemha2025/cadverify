@@ -253,6 +253,10 @@ function Tools({ plan }: { plan: Simulation }) {
       {!!readPath(result, ["ramp"]) && (
         <details className="desk-fold">
           <summary>Weekly ramp and demand</summary>
+          <p>
+            This check compares total due pairs with accepted pairs across sizes. Confirm the size mix
+            separately before setting a delivery date.
+          </p>
           <Facts
             values={{
               demand_by_size: readPath(result, ["demand_by_size"]),

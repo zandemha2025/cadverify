@@ -114,9 +114,10 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
     });
     const ramp = group(
       "Weekly ramp",
-      "Good pairs need both sides. Set the line limit and actual counts separately.",
+      "Each due week needs enough accepted pairs by then. Later production cannot fill an earlier gap.",
     );
     rowsAt(inputs, ["tooling", "demand"]).forEach((row, i) => {
+      ramp(["tooling", "demand", i, "week"], "Due week · " + row.id);
       ramp(["tooling", "demand", i, "quantity"], "Week " + row.week + " · demand " + row.id);
     });
     rowsAt(inputs, ["tooling", "ramp"]).forEach((row, i) => {

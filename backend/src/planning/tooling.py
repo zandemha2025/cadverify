@@ -79,6 +79,16 @@ def needs_life_review(case, report):
     )
 
 
+def needs_tooling_review(case, report):
+    if needs_life_review(case, report):
+        return True
+    if report.get("pairs") and (case.get("demand") or case.get("ramp")):
+        _, due = demand(case)
+        if report.get("ramp") != ramp(case.get("ramp", []), report["pairs"], due):
+            return True
+    return False
+
+
 def _cycle_ledger(tool, run_day):
     entries, conflicts = unique(tool.get("events", []))
     left = tool["rated"] - tool["counter"]
@@ -394,20 +404,32 @@ def tooling(case: dict) -> dict:
         issues.append(
             blocker("process", "Requires process review.", "Process engineer", "Use a qualified fixture route.")
         )
+    timing_hold = False
     if extended:
-        details.update(demand(case))
-        weekly = ramp(case.get("ramp", []), pairs)
+        requested, due = demand(case)
+        details.update(requested)
+        weekly = ramp(case.get("ramp", []), pairs, due)
         details["ramp"] = weekly
         if weekly and (weekly["hold"] or weekly["planned_starts"] != cycles):
+            timing_hold = True
+            message = "Weekly starts or yield do not meet the plan."
+            if gap := weekly.get("first_gap"):
+                message = (
+                    f"Week {gap['week']} is {gap['short']} pairs short. "
+                    f"By then, {gap['accepted']} pairs are available for {gap['due']} due."
+                )
+            elif weekly.get("missing_demand"):
+                message = "The weekly ramp has no matching demand."
             issues.append(
                 blocker(
                     "ramp",
-                    "Weekly starts or yield do not meet the plan.",
+                    message,
                     "Planner",
-                    "Reconcile production weeks with the requested starts.",
+                    "Check each due week against cumulative accepted pairs.",
                 )
             )
         if details["demand_conflicts"]:
+            timing_hold = True
             issues.append(
                 blocker(
                     "demand",
@@ -523,7 +545,7 @@ def tooling(case: dict) -> dict:
             if life > available and cycles > available:
                 limit = {"rated": tool["rated"], "reserved": reserved, "available": available}
             life = min(life, available)
-        unavailable = details.get("in_transit") or details.get("retired") or limit is not None
+        unavailable = timing_hold or details.get("in_transit") or details.get("retired") or limit is not None
         calendar = _option_schedule(case, starts, opt, unavailable)
         if calendar is not None:
             shipping = sum(case["calendar"].get(k, 0) for k in ("packing_min", "freight_min", "receiving_min"))

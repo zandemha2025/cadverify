@@ -48,6 +48,7 @@ The [verification script](../../scripts/enterprise/planning_verify.sh) needs loc
 | `spares-outage` | Remove `outage_site` | One site returns, three supplier routes regain comparable costs and the transport schedule becomes available. |
 | `tooling-family-100` | Return `tool.revision` from C to B | Affected uses fall from 100 to zero. |
 | `tooling-ramp` | Subtract one minute from `ramp[1].available_minutes` | The exact fit becomes a hold. The initial case requires 201 starts for 180 accepted pairs, arrives at minute 582 and costs $270 for refurbishment. |
+| `tooling-ramp` | Under **Weekly ramp**, change **Due week · M** from 2 to 1. | Only 60 of 180 due pairs are available that week. Later output cannot erase the 120-pair gap. Restore week 2 to recover the date. The [weekly check](../../backend/tests/test_planning_weekly_demand.py) compares cumulative pairs across sizes. The production mix still needs confirmation. |
 | `tooling-actuals` | Change the matched invoice revision to A in both repeated rows | The known $0.01 per-pair overrun becomes unknown. One wrong-revision invoice was already excluded. |
 | `tooling-review` | Supply a passing inspection on the fictional process | Trial data still require process review. Option cost remains unknown. |
 | `portfolio-100` | Remove all shifts from `mill-0` | Jobs on the removed resource leave the feasible set. No second machine may claim the same booked benefit. |
