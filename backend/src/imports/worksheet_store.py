@@ -86,6 +86,7 @@ async def detail(session, ctx, bid):
         "id": batch.id,
         "actor": batch.actor_id,
         "created_at": batch.created_at,
+        "training": worksheet.is_practice(evidence),
         "evidence": evidence,
         "next_id": await _next(session, ctx.org_id, bid),
         "evidence_sha256": batch.settings["evidence_sha256"],
@@ -146,7 +147,7 @@ async def save(session, ctx, body: Check):
         parent, _ = await _report(session, ctx, body.previous)
         if parent.report["worksheet"]["policy"]["kind"] != body.kind:
             raise HTTPException(409, "A correction must use the original worksheet type.")
-        correcting_ordinary = not parent.report["worksheet"]["policy"]["sample"]
+        correcting_ordinary = not worksheet.is_practice(parent.report["worksheet"])
         if not correcting_ordinary:
             body = body.model_copy(update={"sample": True})
         parent_sha = parent.settings["evidence_sha256"]

@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import text
 from src.db.engine import get_session_factory
+from src.imports import worksheet
 from src.imports.contracts import Source
 from src.imports.samples import sample
 from src.services import usage_reviews
@@ -117,6 +118,36 @@ async def test_practice_remains_visible_on_worksheet_history_and_corrections(exc
     assert (await imports.stage(owner, ordinary()))["publishable"]
 
 
+async def test_legacy_marker_is_visible_without_rewriting_the_receipt_or_losing_it_on_correction(
+    exchange, monkeypatch
+):
+    owner = exchange["owner"]
+    text = worksheets.FILE.replace("Comment", "SCALECAD_PRACTICE-ONLY").replace("unused-value", "Yes")
+    # Seed a real v1 receipt through the original calculator rules, including its missed flag.
+    with monkeypatch.context() as original:
+        original.setattr(
+            worksheet, "calculate", lambda content, policy: worksheet._calculate(content, policy, replay_v1=True)
+        )
+        first = await imports.post(owner, worksheets.API, worksheets.request(text))
+    path = worksheets.API + "/" + first["id"]
+    detail = (await owner.get(path)).json()
+    recorded = detail["evidence"]
+    assert recorded["version"] == 1 and recorded["policy"]["sample"] is False
+    assert detail["training"] is True
+    worksheet.verify(recorded, text)
+    digest = detail["evidence_sha256"]
+    assert worksheet.checksum(recorded) == digest
+    corrected = await imports.post(owner, worksheets.API, worksheets.request(previous=first["id"]))
+    latest = (await owner.get(worksheets.API + "/" + corrected["id"])).json()
+    assert latest["training"] and latest["evidence"]["policy"]["sample"]
+    assert latest["evidence"]["policy"]["previous_sha256"] == digest
+    history = (await owner.get(imports.BASE)).json()["imports"]
+    assert {row["id"] for row in history} == {first["id"], corrected["id"]}
+    assert all(row["training"] and not row["publishable"] for row in history)
+    downloaded = await owner.get(path + "/evidence", params={"digest": digest})
+    assert downloaded.status_code == 200 and downloaded.content == worksheet.encoded(recorded)
+
+
 async def test_example_cannot_supersede_an_existing_ordinary_worksheet(exchange):
     owner = exchange["owner"]
     first = await imports.post(owner, worksheets.API, worksheets.request())
@@ -125,6 +156,9 @@ async def test_example_cannot_supersede_an_existing_ordinary_worksheet(exchange)
     exported = worksheets.FILE.replace("Comment", "ScaleCAD practice only").replace("unused-value", "Yes")
     copied = worksheets.request(exported, previous=first["id"])
     assert (await owner.post(worksheets.API, json=copied)).status_code == 409
+    formatted = exported.replace("ScaleCAD practice only", "SCALECAD_Practice-only")
+    replacement = worksheets.request(formatted, previous=first["id"], sample=False)
+    assert (await owner.post(worksheets.API, json=replacement)).status_code == 409
     original = (await owner.get(worksheets.API + "/" + first["id"])).json()
     assert not original["next_id"] and not original["evidence"]["policy"]["sample"]
     accepted = await imports.post(owner, worksheets.API, worksheets.request(previous=first["id"]))

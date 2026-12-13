@@ -8,6 +8,7 @@ import re
 from collections import Counter
 
 DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t"}
+PRACTICE_MARKER = "ScaleCAD practice only"
 ALIASES = {
     "item": {"item", "sku", "item code", "material", "part", "part number", "part no", "style", "style code"},
     "site": {"site", "location", "plant", "warehouse", "facility", "factory"},
@@ -78,8 +79,24 @@ def _read(content, delimiter, header):
     return titles, records, blanks
 
 
+def _column_key(title):
+    return re.sub(r"[_\s-]+", " ", title.casefold())
+
+
 def _matches(titles, field):
-    return [t for t in titles if re.sub(r"[_\s-]+", " ", t.casefold()) in ALIASES[field]]
+    return [t for t in titles if _column_key(t) in ALIASES[field]]
+
+
+def _has_marker(titles):
+    return any(_column_key(t) == PRACTICE_MARKER.casefold() for t in titles)
+
+
+def is_practice(evidence):
+    """Classify old receipts without changing the policy covered by their digest."""
+    policy = evidence["policy"]
+    return bool(
+        policy.get("sample") or _has_marker(evidence["ignored"]) or _has_marker(policy["mapping"].values())
+    )
 
 
 def columns(content, kind, delimiter, header):
@@ -162,9 +179,16 @@ def _check(cells, policy):
 
 
 def calculate(content, policy):
+    return _calculate(content, policy, replay_v1=False)
+
+
+def _calculate(content, policy, *, replay_v1):
     titles, records, blanks = _read(content, policy["delimiter"], policy["header"])
     _validate(titles, policy)
-    if "ScaleCAD practice only" in titles:
+    # Preserve v1 receipt IDs for unchanged ordinary sheets and literal markers.
+    literal = PRACTICE_MARKER in titles
+    reformatted = not replay_v1 and not literal and _has_marker(titles)
+    if literal or reformatted:
         policy = {**policy, "sample": True}
     mapping = policy["mapping"]
     positions = {field: titles.index(title) for field, title in mapping.items()}
@@ -227,7 +251,7 @@ def calculate(content, policy):
                 "short_starts": max(0, starts - policy["capacity"]) if shared else None,
             }
     return {
-        "version": 1,
+        "version": 2 if reformatted else 1,
         "policy": policy,
         "file_sha256": _hash(content),
         "ignored": [t for t in titles if t not in mapping.values()],
@@ -241,7 +265,8 @@ def calculate(content, policy):
 def verify(report, content):
     if not isinstance(report, dict) or not isinstance(report.get("policy"), dict):
         raise TypeError("Missing worksheet policy.")
-    if checksum(calculate(content, report["policy"])) != checksum(report):
+    replay = _calculate(content, report["policy"], replay_v1=report.get("version") == 1)
+    if checksum(replay) != checksum(report):
         raise ValueError("File bytes, mapping, rows or decision do not match.")
 
 
@@ -265,3 +290,5 @@ if __name__ == "__main__":
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError, csv.Error, OSError) as exc:
         parser.exit(1, f"Cannot reproduce worksheet. {exc}\n")
     print("Match. The file, selected fields and calculated result reproduce the recorded worksheet.")
+    if is_practice(receipt):
+        print("Practice worksheet. Keep these figures out of purchasing and production decisions.")

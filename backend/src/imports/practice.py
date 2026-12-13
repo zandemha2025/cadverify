@@ -5,7 +5,9 @@ import re
 
 from src.config.production import is_production
 
-MARKER = "ScaleCAD practice only"
+from . import worksheet
+
+MARKER = worksheet.PRACTICE_MARKER
 
 
 def local_signing_key() -> bytes | None:
@@ -27,7 +29,7 @@ def is_example(cursor: str, training: bool | None) -> bool:
 
 def fictional(batch) -> bool:
     if batch.source == "worksheet":
-        return batch.report["worksheet"]["policy"]["sample"]
+        return worksheet.is_practice(batch.report["worksheet"])
     return is_example(batch.cursor, batch.settings.get("training"))
 
 

@@ -177,8 +177,24 @@ function entries(list: string, section: string) {
   return Object.fromEntries(result);
 }
 
-export function practiceContent(content: string) {
-  return content.includes("ScaleCAD practice only");
+export function isPracticeColumn(title: string) {
+  return title.trim().toLowerCase().replace(/[ _-]+/g, " ") === "scalecad practice only";
+}
+
+export function practiceContent(content: string, header?: number) {
+  // Source exports can also contain JSON. Worksheets have a selected header line.
+  if (header === undefined && content.includes("ScaleCAD practice only")) return true;
+  const line = header ?? 1;
+  if (!Number.isInteger(line) || line < 1 || line > 25) return false;
+  const titles = content.split(/\r\n?|\n/, line)[line - 1];
+  if (!titles) return false;
+  for (const cell of titles.split(/[,;\t]/, 80)) {
+    const title = cell.trim();
+    // Leave quoted separators to the server's CSV reader and check its returned headers.
+    if (title.startsWith('"') !== title.endsWith('"')) return false;
+    if (isPracticeColumn(title.startsWith('"') ? title.slice(1, -1) : title)) return true;
+  }
+  return false;
 }
 
 export function preview(draft: Draft) {

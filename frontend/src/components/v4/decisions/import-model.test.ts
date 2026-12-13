@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blank, pageCount, practice, preview, readContents, resultUnknown, type Sample } from "./import-model.ts";
+import {
+  blank, isPracticeColumn, pageCount, practice, practiceContent, preview, readContents, resultUnknown, type Sample,
+} from "./import-model.ts";
 
 const sample: Sample = {
   source: "sap",
@@ -41,6 +43,20 @@ test("a practice edit stays fictional and a cleared ordinary draft omits the pra
   const normal = { ...corrected, training: false };
   assert.ok(!("training" in preview(normal)));
   assert.equal(preview({ ...normal, content: "part_id,ScaleCAD practice only\n000012,Yes" }).training, true);
+});
+test("reformatted worksheet headers keep their practice warning across export formats", () => {
+  for (const marker of ["SCALECAD PRACTICE ONLY", "ScaleCAD_practice-only", '" Scalecad   Practice Only "']) {
+    for (const separator of [",", "\t", ";"]) {
+      const rows = `SKU${separator}${marker}\r\n000017${separator}Yes`;
+      assert.equal(practiceContent(rows, 1), true);
+      assert.equal(practiceContent("Export\r\n" + rows, 2), true);
+    }
+  }
+  assert.equal(practiceContent("SKU,Notes\n000017,SCALECAD_PRACTICE_ONLY", 1), false);
+  assert.equal(practiceContent("SKU,ScaleCAD practice only notes\n000017,Yes", 1), false);
+  assert.equal(practiceContent('SKU,"Notes, ScaleCAD practice only"\n000017,Yes', 1), false);
+  assert.equal(practiceContent("SKU\tScaleCAD\tPractice\tOnly\n000017\t1\t2\t3", 1), false);
+  assert.equal(isPracticeColumn("ScaleCAD_Practice-Only"), true);
 });
 test("ambiguous controls and local timestamps are never sent", () => {
   const draft = practice(sample);
