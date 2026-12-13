@@ -3,9 +3,6 @@
 /**
  * The first run's client state, in memory and in this browser only:
  *
- * - which files were held on this device through sign-in (so the first check
- *   says "Held from sign-up"), by name, size and modified time, because the
- *   check store copies the File;
  * - the re-check after "Make it about your shop": the part, the answer it was
  *   re-checked from ("before"), and the check that is running ("now");
  * - the tips and shop card, remembered per person in localStorage (a private
@@ -14,22 +11,6 @@
 import * as React from "react";
 import type { CostReport } from "@/lib/api";
 import { parseTips, tipsKey, type TipsState } from "./first-run";
-
-/* ── held from sign-up ─────────────────────────────────────────────────── */
-
-const held = new Set<string>();
-
-function sig(f: File): string {
-  return `${f.name}\u0000${f.size}\u0000${f.lastModified}`;
-}
-
-export function markHeld(file: File): void {
-  held.add(sig(file));
-}
-
-export function isHeld(file: File | null | undefined): boolean {
-  return !!file && held.has(sig(file));
-}
 
 /* ── the re-check on your machines ─────────────────────────────────────── */
 

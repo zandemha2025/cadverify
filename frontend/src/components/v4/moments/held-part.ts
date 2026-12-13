@@ -14,7 +14,6 @@
 import * as React from "react";
 import { useAuth } from "@/components/ui/auth-provider";
 import { browserPendingPartStore, peekPendingPartFor, takePendingPart } from "@/lib/pending-part";
-import { markHeld } from "../onboard/state";
 
 /** undefined while reading, null when this account has no file waiting. */
 export function useWaitingPartName(): string | null | undefined {
@@ -49,7 +48,6 @@ export function useHeldPart(enabled: boolean): { file: File | null; ready: boole
     let live = true;
     void pending.current.result.then((file) => {
       if (!live) return;
-      if (file) markHeld(file);
       setState({ email, file });
     });
     return () => {

@@ -37,19 +37,26 @@ test("the material question says plainly what skipping does", () => {
   assert.match(askCopy(null, null, false).note, /prices use plastic, the default/);
   assert.equal(askCopy("aluminum", null, false).state, "Prices use aluminum");
   assert.match(askCopy("aluminum", "aluminum", true).note, /without another check/);
-  assert.equal(askCopy("steel", "aluminum", true).state, "Re-pricing in steel");
   assert.equal(askCopy(null, "polymer", true).state, "Priced in plastic");
   assert.match(askCopy(null, "polymer", true).note, /plastic, the default/);
+});
+
+test("completed checks describe the returned price, including when it is unavailable", () => {
+  assert.equal(askCopy(null, null, true).state, "Prices unavailable");
+  assert.equal(askCopy("steel", null, true).state, "Prices unavailable");
+  assert.equal(askCopy(null, "steel", true).state, "Priced in steel");
+  assert.equal(askCopy("steel", "aluminum", true).state, "Priced in aluminum");
+  assert.equal(askCopy("steel", "aluminum", true, null, true).state, "Re-pricing in steel");
 });
 
 test("an engine-inferred material is badged, not passed off as a choice", () => {
   const inferred = { material_class: "aluminum", reason: "constant-gauge bent/flat sheet" };
   const c = askCopy(null, "aluminum", true, inferred);
   assert.equal(c.state, "Priced in aluminum (inferred)");
-  assert.match(c.note, /Inferred from the part's own shape/);
+  assert.match(c.note, /inferred the material from the part/);
   assert.match(c.note, /without another check/);
-  // a picked material always wins; the badge disappears
-  assert.equal(askCopy("steel", "aluminum", true, inferred).state, "Re-pricing in steel");
+  assert.equal(askCopy("steel", "aluminum", true, inferred, true).state, "Re-pricing in steel");
+  assert.equal(askCopy(null, "steel", true, inferred).state, "Priced in steel");
   // a polymer inference is not a badge worth showing
   assert.equal(askCopy(null, "polymer", true, { material_class: "polymer", reason: "x" }).state, "Priced in plastic");
 });

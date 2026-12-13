@@ -156,7 +156,7 @@ export function NoticesPage() {
 
 function sampleToasts() {
   return [
-    { id: -1, message: "Check complete · same file, same result every time", duration: 0 },
+    { id: -1, message: "Check complete", duration: 0 },
     { id: -2, message: `Removed ${EXAMPLE_FILE} from the example batch`, duration: 0, undo: () => {} },
     { id: -3, message: "Decision saved to the record", duration: 0 },
   ];
