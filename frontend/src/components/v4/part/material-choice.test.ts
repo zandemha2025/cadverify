@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { canPickStoredMaterial, declaredMaterial, storedOptions } from "./material-choice.ts";
+
+test("stored uploads omit an unanswered question and preserve an explicit plastic choice", () => {
+  assert.deepEqual(storedOptions({ orientation: null }), {});
+  assert.deepEqual(storedOptions({ orientation: null, materialClass: "polymer" }), { material_class: "polymer" });
+  assert.deepEqual(storedOptions({ orientation: "rotation:1", materialClass: "steel" }), {
+    material_class: "steel",
+    orientation: "rotation:1",
+  });
+});
+
+test("the picker closes before the worker request leaves the browser", () => {
+  for (const phase of ["hashing", "uploading", "finishing"] as const) assert.equal(canPickStoredMaterial(phase), true);
+  for (const phase of ["starting", "queued", "fetching", "pricing", "failed", "done"] as const) {
+    assert.equal(canPickStoredMaterial(phase), false);
+  }
+});
+
+test("rechecks carry a recorded declaration, including polymer, without promoting estimates or CAD annotations", () => {
+  for (const material_class of ["polymer", "aluminum"]) {
+    for (const provenance of ["DEFAULT", "CAD", "USER"]) {
+      const assumptions = [{ name: "region", provenance: "USER" }, { name: "material_class", provenance }];
+      assert.equal(declaredMaterial({ material_class, assumptions }), provenance === "USER" ? material_class : undefined);
+    }
+    assert.equal(declaredMaterial({ material_class }), undefined);
+  }
+  assert.equal(declaredMaterial(null), undefined);
+});

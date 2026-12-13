@@ -17,6 +17,7 @@ import { usePart } from "../part/ctx";
 import { money, qtyWord, trimNum } from "../part/model";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { useSession } from "../part/store";
+import { declaredMaterial } from "../part/material-choice";
 import { defaultMethod, useFix } from "./ctx";
 import { draftRules, fixText, ruleOf, type Problem, type ProblemMethod } from "./problems";
 import { blockersByMethod, unlockOf, unlockQty } from "./rank";
@@ -179,7 +180,7 @@ function RepairBody({ P, file, close }: { P: Problem; file: File | null; close: 
   const canHeal = !!heal?.can && heal.fix === "heal_brep";
   const go = () => {
     if (!canGo) return;
-    startRepair(key, P.id, src, { name, qty: p.qs.length ? p.qs : undefined, materialClass: p.data.cost?.material_class ?? null });
+    startRepair(key, P.id, src, { name, qty: p.qs.length ? p.qs : undefined, materialClass: declaredMaterial(p.data.cost) });
   };
   const choose = async (f: File) => {
     setPickErr(null);
@@ -624,7 +625,7 @@ function StudioBody({ P, close }: { P: Problem; close: () => void }) {
               key,
               origin,
               picked.map((c) => ({ problem: c.problem.id, param: c.param, value: val(c.param.key) })),
-              p.data.cost?.material_class ?? "polymer",
+              declaredMaterial(p.data.cost),
             );
           }}
           style={err ? { opacity: 0.45, cursor: "default" } : undefined}
@@ -674,7 +675,7 @@ function ServerBody({ P, close }: { P: Problem; close: () => void }) {
   const qty = p.qs.length ? p.qs : undefined;
   const go = () => {
     if (err || !key) return;
-    startServerFix(key, P.id, fix, fix.param ? v : null, { qty, materialClass: p.data.cost?.material_class ?? null });
+    startServerFix(key, P.id, fix, fix.param ? v : null, { qty, materialClass: declaredMaterial(p.data.cost) });
   };
   const alts = (
     <>

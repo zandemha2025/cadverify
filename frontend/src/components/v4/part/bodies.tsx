@@ -18,6 +18,7 @@ import { methodName, money, plural, qtyWord, trimNum } from "./model";
 import { KIND_TITLE, bodyRows, bodyTitle, designOf, fabricationAt, materialNote, metaLine, priceOf, quantitiesOf, totalOf, weldmentLines } from "./bodies-model";
 import { SheetTop, type FigItem } from "./sheet-bits";
 import { startCheck } from "./store";
+import { declaredMaterial } from "./material-choice";
 import type { PartData } from "./ctx";
 import type { ViewerHighlight } from "./viewer";
 
@@ -51,9 +52,7 @@ export function useBodies(data: PartData, opts: { sourceKept: boolean | null; qs
   const [opening, setOpening] = React.useState<number | null>(null);
   const [openError, setOpenError] = React.useState<string | null>(null);
   const asked = React.useRef<string | null>(null);
-  const cost = data.cost;
-  const defaultPolymer = pt?.kind === "weldment" && cost?.material_class === "polymer" && cost.assumptions?.some((a) => a.name === "material_class" && a.provenance === "DEFAULT");
-  const material = defaultPolymer ? null : cost?.material_class ?? null;
+  const material = declaredMaterial(data.cost);
   const key = data.key;
   const request = React.useMemo(
     () => ({ materialClass: material, qty: opts.qs.slice(0, 6), owned: ownedProcessesFrom(data.machines ?? []) }),
@@ -87,13 +86,14 @@ export function useBodies(data: PartData, opts: { sourceKept: boolean | null; qs
       setOpenError(null);
       bodyAsPart(key, id)
         .then((b) => {
-          startCheck(b.file, { materialClass: check?.material_class ?? material ?? undefined });
+          const materialClass = check?.material_basis === "request" ? check.material_class ?? material : material;
+          startCheck(b.file, { materialClass });
           router.push(R.check);
         })
         .catch((e: unknown) => setOpenError(e instanceof Error ? e.message : "The body didn’t open."))
         .finally(() => setOpening(null));
     },
-    [key, check?.material_class, material, router],
+    [key, check?.material_basis, check?.material_class, material, router],
   );
   if (!multi) return null;
   // Once checked, the body check's own reading (a STEP file's product tree) is the one shown.

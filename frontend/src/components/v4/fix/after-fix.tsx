@@ -18,6 +18,7 @@ import { LENSES, usePart } from "../part/ctx";
 import { buildMethods, cheapestAt, money, priceAt, qtyWord, trimNum, type Method } from "../part/model";
 import { loadSavedPart } from "../part/api";
 import { startCheck, useSession } from "../part/store";
+import { declaredMaterial } from "../part/material-choice";
 import { liveMesh } from "../part/check-page";
 import type { MeshSource } from "../part/part-view";
 import type { ViewerController, ViewerHighlight } from "../part/viewer";
@@ -390,7 +391,7 @@ function RepairAfter({ run, mesh, problem, shell, flash }: { run: Extract<Repair
       return;
     }
     if (saving) return;
-    setSid(startCheck(run.file, { materialClass: p.data.cost?.material_class ?? "polymer" }));
+    setSid(startCheck(run.file, { materialClass: declaredMaterial(p.data.cost) }));
   };
   const label = run.saved
     ? keep === 0
@@ -631,7 +632,7 @@ function StudioAfter({ run, mesh, problem, shell, flash }: { run: StudioRun; mes
             type="button"
             onClick={() => {
               if (!session) return;
-              startCheck(session.file, { materialClass: session.materialClass });
+              startCheck(session.file, { materialClass: session.materialChosen ? session.materialClass : undefined });
               router.push(R.part(newKey));
             }}
           >
