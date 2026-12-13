@@ -584,8 +584,8 @@ function Model({
       )}
       {saved?.recheck_footwear && (
         <p className="desk-warning">
-          Recheck weekly demand, paired uses, material coverage and reserved tool life. Run the assumptions again
-          and save a new version before relying on this earlier result.
+          Recheck weekly demand, material availability, tool reservations and transfer evidence. Verify the
+          bid covers each use. Run the assumptions again and save a new version before using the result.
         </p>
       )}
       {saved?.stale &&

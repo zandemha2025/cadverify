@@ -51,6 +51,14 @@ CONTROLS = {
         "Missing lot supplied an arrival",
         "assert 582 is None",
     ),
+    "TransferRecords": (
+        "tooling",
+        "if not _recorded_tooling(case):",
+        "if True:",
+        "transfer_record::test_removing_receipt_and_authorization_cannot_turn_a_recorded_transfer_into_a_starter",
+        "A transfer lost its receipt and authorization without a hold",
+        "assert 'review' == 'hold'",
+    ),
 }
 
 
@@ -75,7 +83,7 @@ def trial(working, *targets):
 def intact_suite(working):
     result = trial(working, "tests")
     passed = re.search(r"^(\d+) passed in ", result.stdout, re.MULTILINE)
-    if result.returncode or not passed or int(passed[1]) < 27:
+    if result.returncode or not passed or int(passed[1]) < 41:
         raise SystemExit("Intact planning tests failed or were skipped.\n" + result.stdout[-1400:])
     return int(passed[1])
 

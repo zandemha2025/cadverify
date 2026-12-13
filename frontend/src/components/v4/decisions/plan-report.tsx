@@ -322,6 +322,13 @@ function Tools({ plan }: { plan: Simulation }) {
         />
         <p>Service and replacement life are assumptions until a toolmaker supplies supporting records.</p>
         <h4>Transfer review</h4>
+        {!readPath(plan.inputs, ["tooling", "transfer", "receipts"]) &&
+          readPath(result, ["transfer_status"]) === "review" && (
+            <p className="desk-note">
+              The starter assumes receipt. A documented transfer needs the owner’s authorization, a receipt
+              and a receiving inspection.
+            </p>
+          )}
         <Facts values={readPath(plan.inputs, ["tooling", "transfer"]) as object} />
       </details>
       <h3>Alternatives for this order</h3>

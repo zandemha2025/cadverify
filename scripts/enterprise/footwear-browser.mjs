@@ -485,4 +485,36 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, d
     suspended.facility_status === "denied" &&
       suspended.options.every((row) => !row.calendar.assignments.length && row.calendar.arrival_min === null),
   );
+  await load();
+  let originalTransfer;
+  const unsigned = await editTooling(({ transfer }) => {
+    originalTransfer = structuredClone(transfer);
+    delete transfer.receipts;
+    delete transfer.authorized_by;
+  });
+  const incompleteTransfer = txt(p, "Transfer record missing owner authorization, receipt.");
+  await incompleteTransfer.waitFor();
+  rec(
+    "A received flag cannot replace the owner authorization and receipt",
+    unsigned.transfer_status === "hold" &&
+      unsigned.transfer_missing.join() === "owner authorization,receipt" &&
+      unsigned.options.every((row) => row.calendar.arrival_min === null),
+  );
+  await frame(incompleteTransfer, "transfer-record-hold");
+  const received = await editTooling((tooling) => {
+    tooling.transfer = originalTransfer;
+  });
+  rec(
+    "Restored transfer records return the matched fixture to review",
+    received.transfer_status === "review" && received.options[0].calendar.arrival_min === 582,
+  );
+  await open("Bid and transfer");
+  await p.getByRole("combobox", { name: "Transfer inspection", exact: true }).selectOption("");
+  const noInspection = await clickFor(p, "Run scenario", "/planning/preview");
+  await txt(p, "Transfer record missing receiving inspection.").waitFor();
+  rec(
+    "A receipt without a receiving inspection cannot schedule production",
+    noInspection.report.sector.transfer_status === "hold" &&
+      noInspection.report.sector.options[0].calendar.assignments.length === 0,
+  );
 });

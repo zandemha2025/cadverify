@@ -89,6 +89,8 @@ def _calendar_blocked(issues):
 def needs_tooling_review(case, report):
     if needs_life_review(case, report):
         return True
+    if report.get("pairs") and _missing_transfer(case) != report.get("transfer_missing", []):
+        return True
     if report.get("pairs") and (case.get("demand") or case.get("ramp")):
         _, due = demand(case)
         if report.get("ramp") != ramp(case.get("ramp", []), report["pairs"], due):
@@ -225,6 +227,38 @@ def _uses(case, tool):
     }
 
 
+def _recorded_tooling(case):
+    """A named site, asset or shipment keeps the full transfer checks in force."""
+    return (
+        "external_id" in case.get("facility", {})
+        or "fixture" in case.get("tool", {})
+        or any(
+            key in case.get("transfer", {})
+            for key in ("fixture", "from_site", "authorized_by", "receipts", "packing_day", "inspection_plan")
+        )
+    )
+
+
+def _missing_transfer(case):
+    if not _recorded_tooling(case):
+        return []
+    data = case.get("transfer", {})
+    required = {
+        "fixture": "fixture ID",
+        "from_site": "sending site",
+        "authorized_by": "owner authorization",
+        "packing_day": "packing day",
+        "departed_day": "departure day",
+        "received_day": "receipt day",
+        "installed_day": "installation day",
+        "state": "shipment status",
+        "receipts": "receipt",
+        "inspection_plan": "inspection plan",
+        "inspection": "receiving inspection",
+    }
+    return [label for key, label in required.items() if data.get(key) in (None, "", [])]
+
+
 def _transfer(data, site, tool):
     if (
         not data
@@ -240,12 +274,7 @@ def _transfer(data, site, tool):
         return False
     if "receipts" in data:
         receipts, conflicts = unique(data["receipts"])
-        if (
-            conflicts
-            or len(receipts) != 1
-            or not data.get("authorized_by")
-            or not data.get("inspection_plan")
-        ):
+        if conflicts or len(receipts) != 1:
             return False
         receipt = next(iter(receipts.values()))
         if receipt["site"] != site["site"] or receipt["day"] != data.get("received_day"):
@@ -469,8 +498,13 @@ def tooling(case: dict) -> dict:
             )
         uses = _uses(case, tool)
         missing, coverage, findings = material_review(case, site)
+        transfer_missing = _missing_transfer(case)
+        if transfer_missing:
+            details["transfer_missing"] = transfer_missing
         received = (
-            _transfer(case.get("transfer"), site, life) and tool.get("site", site["site"]) == site["site"]
+            not transfer_missing
+            and _transfer(transfer, site, life)
+            and tool.get("site", site["site"]) == site["site"]
         )
         if transfer.get("fixture"):
             received = (
@@ -504,7 +538,9 @@ def tooling(case: dict) -> dict:
             (
                 uses["affected_uses"] or not received,
                 "transfer",
-                "Fixture transfer needs review.",
+                "Transfer record missing " + ", ".join(transfer_missing) + "."
+                if transfer_missing
+                else "Fixture transfer needs review.",
                 "Manufacturing",
                 "Check revisions, receipt and first article.",
             ),
