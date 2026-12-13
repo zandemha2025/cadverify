@@ -124,12 +124,16 @@ export function LoginForm({
       }
     >
       {ssoLoginPath && (
-        <a
-          href={ssoLoginPath}
-          style={{ display: "block", width: "100%", borderRadius: 999, background: "#f5f5f7", color: "#050506", padding: "13px 18px", textAlign: "center", textDecoration: "none", fontSize: 14, fontWeight: 500 }}
-        >
-          Continue with enterprise SSO
-        </a>
+        <>
+          <a
+            href={ssoLoginPath}
+            aria-describedby={pendingPart ? "sso-file" : undefined}
+            style={{ display: "block", width: "100%", borderRadius: 999, background: "#f5f5f7", color: "#050506", padding: "13px 18px", textAlign: "center", textDecoration: "none", fontSize: 14, fontWeight: 500 }}
+          >
+            Continue with enterprise SSO
+          </a>
+          {pendingPart && <span id="sso-file">Choose the file again after company sign-in.</span>}
+        </>
       )}
 
       {ssoLoginPath && passwordEnabled && (

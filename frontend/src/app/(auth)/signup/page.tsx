@@ -17,7 +17,15 @@ export default async function SignupPage() {
   );
   const magicEnabled = process.env.MAGIC_LINK_UI_ENABLED === "1";
   const ssoLoginPath = (process.env.SSO_LOGIN_PATH || "").trim();
-  if (magicEnabled && !publicPasswordSignup) return <SiteShell><section className="cv-signup-page cv-wrap"><h1>Try ScaleCAD free.</h1><p>Enter your email and we’ll send you a link to sign in. No password needed. Then upload a part and see the answer.</p><SignupEmailForm /></section></SiteShell>;
+  if (magicEnabled && !publicPasswordSignup) return (
+    <SiteShell>
+      <section className="cv-signup-page cv-wrap">
+        <h1>Try ScaleCAD free.</h1>
+        <p>Enter your email and we’ll send you a link to sign in. No password needed.</p>
+        <SignupEmailForm />
+      </section>
+    </SiteShell>
+  );
   if (UI_V4) {
     if (publicPasswordSignup) {
       const { free } = await getPlans();

@@ -14,6 +14,8 @@ let sendStatus = 503;
 let logoutStatus = 503;
 let receivedEmail;
 let receivedNext;
+let confirmedEmail;
+let magicRequests=0;
 const backend = createServer(async (req, res) => {
   res.setHeader('content-type', 'application/json');
   if (req.url === '/auth/me') {
@@ -22,11 +24,12 @@ const backend = createServer(async (req, res) => {
   } else if (req.url === '/auth/me/usage') res.end(JSON.stringify({ cap: 15, remaining: 12 }));
   else if (req.url === '/auth/logout-all') { res.statusCode=logoutStatus; res.end('{}'); }
   else if (req.url === '/auth/magic/start') {
-    let body=''; for await (const chunk of req) body+=chunk;
-    receivedEmail=body;
-    receivedNext=(await new Response(body,{headers:{"content-type":req.headers["content-type"]}}).formData()).get("next");
+    magicRequests++;
+    const data=await new Response(req,{headers:{"content-type":req.headers["content-type"]}}).formData();
+    receivedEmail=data.get('email');
+    receivedNext=data.get('next');
     res.statusCode=sendStatus;
-    res.end(sendStatus===200 ? '{"ok":true}' : '{"detail":{"message":"Email delivery is temporarily unavailable."}}');
+    res.end(sendStatus===200 ? JSON.stringify({status:'sent',sent_to:confirmedEmail}) : '{"detail":{"message":"Email delivery is temporarily unavailable."}}');
   } else { res.statusCode=404;res.end('{}'); }
 });
 backend.listen(0,'127.0.0.1'); await once(backend,'listening');
@@ -46,12 +49,45 @@ https.listen(0,'127.0.0.1'); await once(https,'listening');
 const base=`https://localhost:${https.address().port}`;
 const app=spawn(process.execPath,['node_modules/next/dist/bin/next','start','--port',String(port)],{
   cwd:new URL('..',import.meta.url),
-  env:{...process.env,API_BASE:`http://127.0.0.1:${backend.address().port}`,MAGIC_LINK_UI_ENABLED:'1',TURNSTILE_SITE_KEY:'1x00000000000000000000AA',PUBLIC_PASSWORD_SIGNUP_ENABLED:'0',AUTH_PROXY_SECRET:Buffer.from('site-ui-test-secret-not-a-real-secret-0000').toString('base64')},
+  env:{...process.env,API_BASE:`http://127.0.0.1:${backend.address().port}`,MAGIC_LINK_UI_ENABLED:'1',TURNSTILE_SITE_KEY:'1x00000000000000000000AA',PUBLIC_PASSWORD_SIGNUP_ENABLED:'0',SSO_LOGIN_PATH:'/test-company-login',AUTH_PROXY_SECRET:Buffer.from('site-ui-test-secret-not-a-real-secret-0000').toString('base64')},
   stdio:['ignore','pipe','pipe'],
 });
 let logs='';app.stdout.on('data',chunk=>logs+=chunk);app.stderr.on('data',chunk=>logs+=chunk);
 let browser;
 let page;
+async function pendingPart() {
+  return page.evaluate(async () => {
+    const part=await new Promise((resolve,reject)=>{
+      const request=indexedDB.open('scalecad-pending-part',1);
+      request.onsuccess=()=>{
+        const db=request.result;
+        const parts=db.transaction('parts').objectStore('parts');
+        const count=parts.count();
+        const read=parts.get('pending');
+        read.onsuccess=()=>{
+          if (count.result!==(read.result ? 1 : 0)) reject(new Error('Unexpected staged files in the isolated browser'));
+          else resolve(read.result);
+        };
+        read.onerror=()=>reject(read.error);
+        db.close();
+      };
+      request.onerror=()=>reject(request.error);
+    });
+    if (!part) return null;
+    return {name:part.name,email:part.email,fixtureMatches:await part.file.text()==='ISO-10303-21;'};
+  });
+}
+
+async function checkCompanyWarning(form) {
+  const link=form.getByRole('link',{name:'Sign in with your company account',exact:true});
+  const warning=form.getByText('With company sign-in, you’ll need to choose your file again.',{exact:true});
+  await warning.waitFor();
+  assert.equal(await link.getAttribute('href'),'/test-company-login');
+  const id=await warning.getAttribute('id');
+  assert(id);
+  assert.equal(await link.getAttribute('aria-describedby'),id);
+}
+
 try {
   for(let i=0;i<100;i++) {
     if(app.exitCode!==null) throw new Error(logs);
@@ -68,23 +104,30 @@ try {
   await page.route('https://challenges.cloudflare.com/**',r=>r.fulfill({contentType:'application/javascript',body:`window.turnstile={render(el,opts){window.__token=opts;queueMicrotask(()=>opts.callback('ui-test-token'));return 'test'},reset(){queueMicrotask(()=>window.__token.callback('ui-test-token'))},remove(){}};`}));
   await page.goto(base+'/signup?next=%2Fapp%2Fmany%3Fnew%3D1');
   const email=page.getByRole('textbox',{name:'Work email',exact:true});
-  await page.getByText('Work emails get 15 free checks. Personal emails get 3.',{exact:true}).waitFor();
+  await page.getByText('New accounts start with 15 free checks for work email or 3 for personal email.',{exact:true}).waitFor();
   await email.fill('person@gmail.com');
-  await page.getByText('Personal email: 3 free checks.',{exact:true}).waitFor();
-  await email.fill('engineer@factory.example');
-  await page.getByText('Work email: 15 free checks.',{exact:true}).waitFor();
+  await page.getByText('New personal accounts start with 3 free checks.',{exact:true}).waitFor();
+  await email.fill('Engineer+cell@factory.example');
+  await page.getByText('New work accounts start with 15 free checks.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Try ScaleCAD free',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'Email delivery is temporarily unavailable.'}).waitFor();
-  assert.match(receivedEmail,/engineer@factory\.example/);
+  assert.equal(receivedEmail,'Engineer+cell@factory.example');
   assert.equal(receivedNext, '/app/many?new=1');
   sendStatus=200;
+  confirmedEmail='engineer@factory.example';
   await page.getByRole('button',{name:'Try ScaleCAD free',exact:true}).click();
   await page.getByRole('heading',{name:'Check your inbox.',exact:true}).waitFor();
+  const sent=page.getByRole('status').filter({hasText:'Check your inbox.'});
+  await sent.getByText(confirmedEmail,{exact:true}).waitFor();
+  assert.doesNotMatch(await sent.innerText(),/\+cell|free checks/i);
   await page.getByRole('button',{name:'Use a different email'}).click();
   assert.equal(await email.inputValue(),'');
+  confirmedEmail=undefined;
   await email.fill('person@gmail.com');
   await page.getByRole('button',{name:'Try ScaleCAD free',exact:true}).click();
-  await page.getByRole('status').filter({hasText:'with 3 free checks'}).waitFor();
+  await sent.waitFor();
+  assert.doesNotMatch(await sent.innerText(),/@|free checks/i,'Without a confirmed recipient, never guess the address or remaining checks');
+  confirmedEmail='engineer@factory.example';
   // Wait for 'load', not 'networkidle': the marketing page keeps a long-lived
   // connection open (Turnstile), so networkidle can never settle and times out
   // intermittently in CI. The actions below auto-wait for their own elements.
@@ -94,18 +137,48 @@ try {
   await page.locator('main input[type="file"]').setInputFiles({name:'part.step',mimeType:'application/octet-stream',buffer:Buffer.from('ISO-10303-21;')});
   await page.getByText('part.step',{exact:true}).waitFor();
   const fileForm = page.locator('.cv-upload-signup');
+  await checkCompanyWarning(fileForm);
   await fileForm.getByRole('textbox', {name:'Work email',exact:true}).fill('engineer@factory.example');
   await fileForm.getByRole('button', {name:'Try ScaleCAD free',exact:true}).click();
   await fileForm.getByRole('heading', {name:'Check your inbox.',exact:true}).waitFor();
-  assert.deepEqual(await page.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('scalecad-pending-part',1);r.onsuccess=()=>{const db=r.result;const q=db.transaction('parts').objectStore('parts').get('pending');q.onsuccess=()=>{resolve({name:q.result.name,email:q.result.email});db.close();};q.onerror=reject;};r.onerror=reject;})), {name:'part.step',email:'engineer@factory.example'});
+  assert.deepEqual(await pendingPart(),{name:'part.step',email:confirmedEmail,fixtureMatches:true});
   await page.getByRole('button',{name:'Use a different file'}).click();
   await page.getByRole('button',{name:'Check my part',exact:true}).waitFor();
-  assert.equal(await page.evaluate(()=>new Promise((resolve,reject)=>{
-    const r=indexedDB.open('scalecad-pending-part',1);
-    r.onsuccess=()=>{const db=r.result;const q=db.transaction('parts').objectStore('parts').get('pending');
-      q.onsuccess=()=>{resolve(q.result===undefined);db.close();};q.onerror=reject;};r.onerror=reject;
-  })),true, 'Removing a held file clears its account binding');
+  assert.equal(await pendingPart(),null,'Removing a held file clears its account binding');
   await page.getByText('part.step',{exact:true}).waitFor({state:'hidden'});
+  // A visitor can switch between sign-in and sign-up before submitting an email.
+  const returnedFile='弁-حامل-'+'x'.repeat(72)+'.step';
+  const requestsBeforeSwitch=magicRequests;
+  await page.locator('main input[type="file"]').setInputFiles({name:returnedFile,mimeType:'application/octet-stream',buffer:Buffer.from('ISO-10303-21;')});
+  await fileForm.getByRole('link',{name:'Sign in',exact:true}).click();
+  await page.waitForURL(url=>url.pathname==='/login');
+  await page.getByText(returnedFile,{exact:true}).first().waitFor();
+  const company = page.getByRole('link', {name:/Continue with enterprise SSO|Sign in with SSO/});
+  assert.equal(await company.getAttribute('aria-describedby'), 'sso-file');
+  assert.equal(await page.locator('#sso-file').innerText(), 'Choose the file again after company sign-in.');
+  await page.getByRole('link',{name:/Create an account/i}).click();
+  await page.waitForURL(url=>url.pathname==='/signup');
+  const returned=page.locator('.cv-signup-page .cv-signup-card');
+  await returned.getByText(returnedFile,{exact:true}).waitFor();
+  await checkCompanyWarning(returned);
+  assert.equal(magicRequests,requestsBeforeSwitch);
+  assert.equal(await pendingPart(),null,'No file stored before submitting an email');
+  assert(!decodeURIComponent(page.url()).includes(returnedFile));
+  await page.setViewportSize({width:320,height:740});
+  assert(await returned.getByText(returnedFile,{exact:true}).evaluate(el=>{
+    const box=el.getBoundingClientRect();
+    return box.left>=-1 && box.right<=innerWidth+1;
+  }),'Long file name fits 320px');
+  await email.fill('Engineer+cell@factory.example');
+  await returned.getByRole('button',{name:'Try ScaleCAD free',exact:true}).click();
+  await sent.getByText(confirmedEmail,{exact:true}).waitFor();
+  assert.equal(magicRequests,requestsBeforeSwitch+1);
+  assert.equal(receivedNext,null,'A held file checks first');
+  assert.deepEqual(await pendingPart(),{name:returnedFile,email:confirmedEmail,fixtureMatches:true});
+  await returned.getByRole('button',{name:'Remove file',exact:true}).click();
+  await returned.getByText(returnedFile,{exact:true}).waitFor({state:'hidden'});
+  assert.equal(await pendingPart(),null);
+  await page.setViewportSize({width:1280,height:850});
   // With scripts disabled, the first response must already contain the signed-in navigation.
   const signed=await browser.newContext({ignoreHTTPSErrors:true,javaScriptEnabled:false,viewport:{width:1440,height:1000}});
   await signed.addCookies([{name:'dash_session',value:'site-test',url:base}]);
@@ -134,7 +207,7 @@ try {
   await page.getByRole('button', {name:'Log out',exact:true}).click();
   await page.locator('header[data-signed-in="false"]').waitFor();
 
-  console.log('PASS: email tiers, real proxy errors/retry/success, reset, local CAD handoff, server-rendered signed-in navigation, and logout success/failure');
+  console.log('PASS: new-account tiers, proxy errors and confirmed recipients, CAD handoff across sign-in and signup, SSO warning, file removal, signed-in navigation and logout');
 } catch (error) {
   console.error(logs);
   if (page && !page.isClosed()) console.error(await page.locator("header").innerText().catch(()=>"Header unavailable"));
