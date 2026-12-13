@@ -233,6 +233,7 @@ function Stock({ plan }: { plan: Simulation }) {
 
 function Tools({ plan }: { plan: Simulation }) {
   const result = plan.report.sector;
+  const unscoped = !!readPath(result, ["bid_missing"]) && readPath(result, ["converted_bid_cents"]) != null;
   return (
     <>
       <h3>Pairs and tool life</h3>
@@ -269,10 +270,18 @@ function Tools({ plan }: { plan: Simulation }) {
       {!!readPath(plan.inputs, ["tooling", "bid"]) && (
         <details className="desk-fold">
           <summary>Bid, invoices and rejected pieces</summary>
+          {unscoped && (
+            <p className="desk-warning">
+              This starter shows currency conversion only. Confirm the process route and every covered use
+              before comparing the bid.
+            </p>
+          )}
           <Facts
             values={{
               bid_comparable: readPath(result, ["bid_comparable"]),
-              converted_bid: moneyOutput(readPath(result, ["converted_bid_cents"])),
+              [unscoped ? "illustrative_conversion" : "converted_bid"]: moneyOutput(
+                readPath(result, ["converted_bid_cents"]),
+              ),
               invoice_total: moneyOutput(readPath(result, ["invoice_cents"])),
               ...Object.fromEntries(
                 [

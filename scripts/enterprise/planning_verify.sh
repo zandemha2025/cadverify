@@ -34,6 +34,8 @@ run -m alembic downgrade 0072_fusion_exports >>"$out/migrate.log" 2>&1
 run -m alembic upgrade head >>"$out/migrate.log" 2>&1
 run -m pytest -q -s tests/test_planning_api_pg.py tests/test_planning_integrity_pg.py tests/test_planning_engine.py tests/test_planning_starters.py tests/test_planning_acceptance.py tests/test_planning_decisions.py tests/test_planning_industry.py tests/test_planning_portfolio.py tests/test_planning_exchange_pg.py \
     tests/test_planning_dated_cash.py tests/test_planning_calendar_site.py tests/test_planning_tool_life.py \
+    tests/test_planning_weekly_demand.py tests/test_planning_tool_calendar.py \
+    tests/test_planning_transfer_record.py tests/test_planning_tool_bid.py \
     tests/test_planning_industrial.py tests/test_planning_industrial_pg.py \
     tests/test_planning_footwear.py tests/test_planning_footwear_pg.py \
     tests/test_planning_pilot.py tests/test_planning_pilot_pg.py tests/test_planning_pilot_sources.py \

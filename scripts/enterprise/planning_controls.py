@@ -59,6 +59,14 @@ CONTROLS = {
         "A transfer lost its receipt and authorization without a hold",
         "assert 'review' == 'hold'",
     ),
+    "BidCoverage": (
+        "tooling",
+        "if _recorded_tooling(case) or \"uses\" in bid or \"route\" in bid:",
+        "if False:",
+        "tool_bid::test_omission_of_a_scoped_route_withholds_the_converted_bid",
+        "A route-free bid kept its full matched amount",
+        "assert 27000 is None",
+    ),
 }
 
 
@@ -83,7 +91,7 @@ def trial(working, *targets):
 def intact_suite(working):
     result = trial(working, "tests")
     passed = re.search(r"^(\d+) passed in ", result.stdout, re.MULTILINE)
-    if result.returncode or not passed or int(passed[1]) < 41:
+    if result.returncode or not passed or int(passed[1]) < 46:
         raise SystemExit("Intact planning tests failed or were skipped.\n" + result.stdout[-1400:])
     return int(passed[1])
 

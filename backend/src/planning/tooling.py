@@ -91,6 +91,8 @@ def needs_tooling_review(case, report):
         return True
     if report.get("pairs") and _missing_transfer(case) != report.get("transfer_missing", []):
         return True
+    if report.get("pairs") and _missing_bid(case.get("bid")) != report.get("bid_missing", []):
+        return True
     if report.get("pairs") and (case.get("demand") or case.get("ramp")):
         _, due = demand(case)
         if report.get("ramp") != ramp(case.get("ramp", []), report["pairs"], due):
@@ -290,6 +292,13 @@ def _transfer(data, site, tool):
         return False
     sample, production = data.get("sample", {}), data.get("production", {})
     return sample == production or bool(data.get("change_reason") and data.get("change_reviewed"))
+
+
+def _missing_bid(bid):
+    if not bid:
+        return []
+    fields = {"route": "process route", "uses": "covered use IDs"}
+    return [label for key, label in fields.items() if not bid.get(key)]
 
 
 def _bid(bid, site, quantity, revision, case):
@@ -512,7 +521,15 @@ def tooling(case: dict) -> dict:
                 and transfer["fixture"] == tool.get("fixture")
                 and any(row["fixture"] == transfer["fixture"] for row in case["uses"])
             )
-        comparable = _bid(case.get("bid"), site, pairs, tool["revision"], case)
+        bid = case.get("bid")
+        bid_missing = _missing_bid(bid)
+        converted = _bid(bid, site, pairs, tool["revision"], case)
+        if bid_missing:
+            details["bid_missing"] = bid_missing
+            # The original starter showed an exchange calculation with neither field present.
+            if _recorded_tooling(case) or "uses" in bid or "route" in bid:
+                converted = None
+        comparable = converted is not None and not bid_missing
         for held, code, message, owner, action in (
             (
                 eligibility != "review",
@@ -552,9 +569,9 @@ def tooling(case: dict) -> dict:
                 "Check material lot and edition.",
             ),
             (
-                case.get("bid") and comparable is None,
+                bid and not comparable,
                 "bid",
-                "Bid terms differ.",
+                "Bid missing " + ", ".join(bid_missing) + "." if bid_missing else "Bid terms differ.",
                 "Buyer",
                 "Match scope and dated currency conversion.",
             ),
@@ -576,8 +593,8 @@ def tooling(case: dict) -> dict:
                 | set(case.get("transfer", {}).get("production", {}))
                 if case["transfer"].get("sample", {}).get(k) != case["transfer"].get("production", {}).get(k)
             ),
-            bid_comparable=comparable is not None,
-            converted_bid_cents=comparable,
+            bid_comparable=comparable,
+            converted_bid_cents=converted,
         )
     calendar_blocked = _calendar_blocked(issues)
     options = []

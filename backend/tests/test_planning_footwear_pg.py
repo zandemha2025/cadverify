@@ -3,6 +3,7 @@
 import hashlib
 from copy import deepcopy
 
+import pytest
 from sqlalchemy import update
 from src.db.engine import get_session_factory
 from src.db.planning import Scenario, ScenarioRevision
@@ -11,6 +12,7 @@ from src.planning.examples import preview_body
 from src.planning.samples import inputs_for
 
 from tests import test_planning_api_pg as api
+from tests.test_planning_pilot import document, forecast, invoice
 
 plant, planning, pytestmark = api.plant, api.planning, api.pytestmark
 WORKSHEET = api.BASE + "/worksheet"
@@ -142,6 +144,49 @@ async def test_prior_refurbishment_overbooking_requires_a_new_revision(planning,
     fresh = await api.post(owner, path + "/revisions", {"expected_version": 1, "inputs": saved["inputs"]})
     assert not fresh["stale"] and fresh["report"]["sector"]["options"][0]["cycles_short"] == 51
     assert fresh["report"]["sector"]["options"][0]["calendar"]["arrival_min"] is None
+
+
+@pytest.mark.parametrize("change", ["week", "material", "receipt", "bid"])
+async def test_prior_tooling_claims_are_readable_but_cannot_anchor_new_returns(planning, plant, change):
+    owner = planning["owner"]
+    body = {"sector": "tooling", "inputs": forecast()}
+    prior = await api.post(owner, api.BASE + "/preview", body, 200)
+    case = body["inputs"]["tooling"]
+    if change == "week":
+        case["demand"][1]["week"] = 1
+    elif change == "material":
+        case["calendar"].pop("material_ready")
+    elif change == "receipt":
+        case["transfer"].pop("receipts")
+    else:
+        case["bid"].pop("uses")
+    saved = await api.post(owner, api.SCENARIOS, {**body, "title": "Historic tooling estimate"})
+    assert not saved["stale"] and saved["report"]["sector"]["plan"] == "hold"
+    path = api.SCENARIOS + "/" + saved["id"]
+    # Recreate an intact old snapshot with a claim predating this guard.
+    async with get_session_factory()() as db:
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=plant[0]["org"], scenario_id=saved["id"], version=1)
+            .values(report=prior["report"], result_sha256=prior["result_sha256"])
+        )
+        await db.commit()
+    old = (await owner.get(path)).json()
+    assert old["integrity"] and old["stale"] and old["recheck_footwear"]
+    assert old["report"] == prior["report"] and (await owner.get(path + "/packet")).status_code == 409
+    replay = (await owner.post(path + "/replay?version=1")).json()
+    assert not replay["matches"] and replay["report"] == saved["report"]
+    returns = {
+        **document(invoice(use_id=saved["id"])),
+        "scenario_id": saved["id"],
+        "version": 1,
+        "result_sha256": old["result_sha256"],
+        "input_sha256": old["input_sha256"],
+    }
+    request = {"sector": "tooling", "inputs": {**body["inputs"], "returns": returns}}
+    assert (await owner.post(api.BASE + "/preview", json=request)).status_code == 409
+    fresh = await api.post(owner, path + "/revisions", {"expected_version": 1, "inputs": saved["inputs"]})
+    assert not fresh["stale"] and fresh["report"] == saved["report"]
 
 
 async def test_untrusted_content_never_changes_identity_or_creates_a_real_claim(planning):

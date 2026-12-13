@@ -517,4 +517,37 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, d
     noInspection.report.sector.transfer_status === "hold" &&
       noInspection.report.sector.options[0].calendar.assignments.length === 0,
   );
+  await load();
+  let originalBid;
+  const noRoute = await editTooling(({ bid }) => {
+    originalBid = structuredClone(bid);
+    delete bid.route;
+  });
+  await txt(p, "Bid missing process route.").waitFor();
+  rec(
+    "Removing the bid route withholds the converted price",
+    noRoute.plan === "hold" && !noRoute.bid_comparable && noRoute.converted_bid_cents === null,
+  );
+  const noUses = await editTooling((tooling) => {
+    tooling.bid = structuredClone(originalBid);
+    delete tooling.bid.uses;
+  });
+  const unscoped = txt(p, "Bid missing covered use IDs.");
+  await unscoped.waitFor();
+  rec(
+    "Deleting covered uses cannot turn the bid into a generic price",
+    !noUses.bid_comparable && noUses.converted_bid_cents === null && noUses.options[0].fee_ceiling_cents === 7920,
+  );
+  await frame(unscoped, "unscoped-bid");
+  const matchedBid = await editTooling((tooling) => {
+    tooling.bid = originalBid;
+  });
+  await open("Bid, invoices");
+  const bidPanel = section(p, "Bid, invoices").locator("..");
+  await bidPanel.getByText("$270.00", { exact: true }).waitFor();
+  rec(
+    "Restoring the route and all eight uses recovers the 270 dollar bid",
+    matchedBid.bid_comparable && matchedBid.converted_bid_cents === 27000 && matchedBid.plan === "review",
+  );
+  await frame(bidPanel, "scoped-bid");
 });
