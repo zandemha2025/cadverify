@@ -1,3 +1,4 @@
+import { verifyDirectoryReport } from "./scim-evidence.mjs";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -400,10 +401,7 @@ async function main() {
         "raw_stored=False"
       );
       contains(samlService, "resolve_saml_group_assignment", "SamlGroupMappingAmbiguousError");
-      assert(["PASS", "SKIPPED"].includes(scim.status), `SCIM lifecycle status ${scim.status}`);
-      if (scim.status === "SKIPPED") {
-        assert(/Requires CADVERIFY/.test(scim.boundary || ""), "SCIM skip boundary is not explicit");
-      }
+      verifyDirectoryReport(scim);
       assert(connector.status === "PASS", `connector fixture status ${connector.status}`);
       assert(
         ["PASS", "SKIPPED"].includes(connector.apiLifecycle?.status),

@@ -468,7 +468,10 @@ def test_pre_human_real_cad_and_ops_gates_are_in_full_e2e_chain():
     assert "NIST-PMI-STEP-Files.zip" in real_cad
     assert "NIST-MTC-Assembly.zip" in real_cad
     assert "block_network_sockets" in real_cad
-    assert "SCIM protocol lifecycle simulation" in scim_idp
+    assert 'mode: "simulated-directory"' in scim_idp
+    assert "vendorCertified: false" in scim_idp
+    assert "verifyDirectoryReport(scim)" in readiness
+    assert "scripts/e2e/scim-local.py" in read(".github/workflows/ci.yml")
     assert "CADVERIFY_SCIM_TOKEN" in scim_idp
     assert "sap_s4hana_product_bom_readonly" in connector_replay
     assert "windchill_part_bom_readonly" in connector_replay

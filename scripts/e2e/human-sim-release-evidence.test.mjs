@@ -1,3 +1,4 @@
+import { verifyDirectoryReport } from "./scim-evidence.mjs";
 import { assertWeakPasswordRejection, isExpectedSignupConsoleError } from "./signup-rejection-validation.mjs";
 import { assertNoDeclaredPartContext, checkPartContextRead, isExpectedNoContextConsoleError } from "./part-context-validation.mjs";
 import assert from "node:assert/strict";
@@ -319,4 +320,32 @@ test("a context read sets aside only its own verified 404 console error", async 
   await assert.rejects(checkPartContextRead(response(500, {}), { consoleErrors, expectedConsoleErrors, consoleStart: 0 }));
   await assert.rejects(checkPartContextRead(response(404, { code: "NOT_FOUND", message: "Not Found" }), { consoleErrors, expectedConsoleErrors, consoleStart: 0 }));
   assert.equal(consoleErrors.length, 3);
+});
+
+test("a directory simulation requires both full lifecycles and cannot certify a vendor", () => {
+  const providers = ["Okta-sim", "Entra-sim"].map(provider => ({
+    provider, status: "PASS", failed: [],
+    steps: ["service discovery", "provision user", "filter user by userName", "group mover to member", "deactivate user"]
+      .map(stage => ({ name: provider + ": " + stage, status: "PASS" })),
+  }));
+  const passing = { status: "PASS", mode: "simulated-directory", vendorCertified: false, providers, failed: [] };
+  verifyDirectoryReport(passing);
+  for (const breakReport of [
+    d => { d.vendorCertified = true; },
+    d => { delete d.mode; },
+    d => { d.providers[0].steps.pop(); },
+    d => { d.providers[1].steps[3].status = "FAIL"; },
+    d => { d.providers[0].steps[0] = d.providers[0].steps[4]; },
+    d => { d.providers[0] = d.providers[1]; },
+    d => { d.failed.push("interrupted"); },
+    d => { d.status = "SKIPPED"; },
+  ]) {
+    const report = structuredClone(passing);
+    breakReport(report);
+    assert.throws(() => verifyDirectoryReport(report));
+  }
+  const skipped = { status: "SKIPPED", providers: [], boundary: "Requires CADVERIFY_SCIM_TOKEN" };
+  verifyDirectoryReport(skipped);
+  assert.throws(() => verifyDirectoryReport({ ...skipped, boundary: "" }));
+  assert.throws(() => verifyDirectoryReport({ ...skipped, status: "PASS" }));
 });

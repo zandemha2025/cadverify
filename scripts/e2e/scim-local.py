@@ -81,7 +81,8 @@ async def run_fixture(out, env):
             providers = [row["provider"] for row in protocol["providers"]
                          if row["status"] == "PASS" and len(row["steps"]) == 5
                          and all(step["status"] == "PASS" for step in row["steps"])]
-            if protocol["status"] != "PASS" or providers != ["Okta-sim", "Entra-sim"]:
+            if (protocol["status"] != "PASS" or providers != ["Okta-sim", "Entra-sim"]
+                    or protocol.get("mode") != "simulated-directory" or protocol.get("vendorCertified") is not False):
                 raise RuntimeError("Both local directory simulations must pass all five steps")
             simulated = {int(row["userId"]) for row in protocol["providers"]}
             async with get_session_factory()() as db:
