@@ -4,7 +4,7 @@ Q03 asks whether a price covers the exact assembly that the buyer approved. The 
 
 ## Trace one assembly
 
-Use the [disposable test setup](commercial-verification.md#reproduce-the-checks) and a fresh checkout of the revision under review. Set `PYTHON` to the absolute path of the backend interpreter. The API runner starts a socket-only PostgreSQL instance. The browser lab starts a separate application with synthetic accounts. Both remove their services on exit.
+Use the [disposable test setup](commercial-verification.md#reproduce-the-checks) on a GitHub-hosted runner with a fresh checkout of the revision under review. Set `PYTHON` to the absolute path of the backend interpreter. The API runner starts a socket-only PostgreSQL instance. The browser lab starts a separate application with synthetic accounts. Both remove their services on exit.
 
 ```sh
 out=$(mktemp -d)

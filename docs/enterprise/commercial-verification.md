@@ -4,7 +4,7 @@ Use a disposable organization with fictional buyers, suppliers, jobs and approva
 
 ## Reproduce the checks
 
-Follow the [local setup](../../.cursor/skills/verify-scalecad/SKILL.md). From the repository root, point `DATABASE_URL` at an empty loopback PostgreSQL cluster migrated to head. Set `PYTHON` to the absolute path of the backend environment's interpreter. Use a private blob directory, disabled external services and test credentials.
+Use the [hosted verification setup](../../.cursor/skills/verify-scalecad/SKILL.md). On the disposable runner, point `DATABASE_URL` at an empty loopback PostgreSQL cluster migrated to head. Set `PYTHON` to the absolute path of the backend environment's interpreter. Use a private blob directory, disabled external services and test credentials. Run the commands from the repository root.
 
 ```sh
 (cd backend && PYTHONPATH=. "$PYTHON" -m pytest -q \
