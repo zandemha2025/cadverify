@@ -102,7 +102,6 @@
 .ob .h-opt.main .h-ico{background:rgba(255,255,255,.12)}
 .ob .h-opt input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 @media (hover:hover) and (pointer:fine){.ob .h-opt:hover{background:#F6F7F8;color:var(--ink)}.ob .h-opt.main:hover{background:#2A2A2A;color:#fff}}
-.ob .h-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .ob .h-dfoot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 26px 20px;border-top:1px solid rgba(20,24,31,.08);margin-top:10px}
 .ob .h-dfoot>span{color:var(--ink3);font-size:12.5px}
 .ob .h-dfoot .h-r{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
@@ -217,7 +216,6 @@
 .ob .h-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
 .ob .h-shelf{grid-template-columns:repeat(2,minmax(0,1fr))}
 .ob .h-involved{grid-template-columns:repeat(2,minmax(0,1fr))}
-.ob .h-two{grid-template-columns:minmax(0,1fr)}
 .ob .h-ctl input[type=search]{width:100%}
 .ob .h-ctl .h-cnt{margin-left:0}
 .ob .h-wrap{position:relative;inset:auto;padding:16px}

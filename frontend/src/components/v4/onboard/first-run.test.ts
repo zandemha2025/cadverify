@@ -210,6 +210,7 @@ test("setup steps before the first part: check is next, and machines can be adde
   const i: FirstStepsInput = { records: 0, parts: 0, part: null, machines: [], rates: { using_governed: false, source: "default_rate_card_v0" }, yours: null, labor: null, programs: null, actuals: null, members: 1, failed: {}, hrefs };
   const s = firstSteps(i);
   assert.deepEqual(s.map((x) => x.chip), ["To do", "To do", "Typical", "Locked", "Locked", "Optional"]);
+  assert.equal(s[0].detail, "Upload a CAD file or make a part in Design Studio");
   assert.equal(s[0].next, true);
   assert.equal(s[2].detail, "Default rate card v0 · every input typical");
 });

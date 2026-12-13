@@ -1,14 +1,13 @@
 "use client";
 
 /**
- * /app/check: takes the picked or dropped file (or the sample), runs the real
+ * /app/check: takes the picked or dropped file, runs the real
  * check, shows its progress, and hands over to the part page as soon as the
  * first answer lands. Where a check stops early (out of checks, phone, a file
  * that can't be read, an open shell, an assembly), it says so here.
  */
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { sampleBracketFile } from "@/lib/verify/sample-cad";
 import { takePendingFile, takePendingLink } from "../pending-file";
 import { noteRevision, takePendingRevision } from "./revision-link";
 import { R } from "../routes";
@@ -83,11 +82,6 @@ export function CheckPage() {
     setStored(startLinkCheck(url, { materialClass: carriedRef.current.material ?? undefined }));
   }, []);
 
-  // The sample never uses a check: the server knows its exact bytes, so it runs with none left.
-  const beginSample = React.useCallback(() => {
-    begin(sampleBracketFile(), { sample: true });
-  }, [begin]);
-
   React.useEffect(() => {
     if (started.current) return;
     started.current = true;
@@ -122,16 +116,11 @@ export function CheckPage() {
       setStored(followServerCheck(job));
       return;
     }
-    if (new URLSearchParams(search).get("sample") === "1") {
-      window.history.replaceState(window.history.state, "", R.check);
-      beginSample();
-      return;
-    }
     // Back on this page with no new file: the check that was left (still running, or
     // finished and not yet looked at) carries on here, rather than a blank start.
     const resume = resumableSession();
     if (resume != null) setSid(resume);
-  }, [begin, beginLink, beginSample]);
+  }, [begin, beginLink]);
 
   // Too heavy for the web process: the same file went to the worker's check; show that one.
   React.useEffect(() => {
@@ -175,7 +164,7 @@ export function CheckPage() {
   if (stored != null) return <StoredCheckView id={stored} onPick={(file) => begin(file)} onRetried={setStored} />;
   const designBanner = design ? <DesignImportBanner state={design.state} name={design.name} revision={design.revision} detail={design.detail} onDismiss={design.state === "done" ? () => setDesign(null) : undefined} /> : null;
   if (!session) {
-    return <StartScreen file={picked} onFile={setPicked} onClear={() => setPicked(null)} onCheck={() => picked && begin(picked)} onSample={beginSample} onLink={beginLink} notice={designBanner} carried={carried} />;
+    return <StartScreen file={picked} onFile={setPicked} onClear={() => setPicked(null)} onCheck={() => picked && begin(picked)} onLink={beginLink} notice={designBanner} carried={carried} />;
   }
   const f = session.failure;
   if (session.status === "assembly" && session.assembly) return <AssemblyView session={session} onPick={(file) => begin(file)} />;
@@ -183,7 +172,7 @@ export function CheckPage() {
     return (
       <>
         {/* The refused file stays picked here and waits on this device; it checks after an upgrade. */}
-        <StartScreen file={picked ?? session.file} onFile={(file) => setPicked(file)} onClear={() => setPicked(null)} onCheck={() => begin(picked ?? session.file)} onSample={beginSample} onLink={beginLink} carried={carried} />
+        <StartScreen file={picked ?? session.file} onFile={(file) => setPicked(file)} onClear={() => setPicked(null)} onCheck={() => begin(picked ?? session.file)} onLink={beginLink} carried={carried} />
         <OutOfChecks message={f.message} file={session.sample ? null : session.file} />
       </>
     );
@@ -236,7 +225,7 @@ export function CheckPage() {
             <ProgressPanel session={session} open={session.panel} onOpenChange={(o) => setPanel(session.id, o)} onRetryCheck={() => begin(session.file, { sample: session.sample })} />
           </>
         ) : session.sample ? (
-          <SampleFlow status={session.status} result={session.result} onRetry={beginSample} />
+          <SampleFlow status={session.status} result={session.result} />
         ) : null
       }
     />

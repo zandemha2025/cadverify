@@ -165,9 +165,6 @@ export function BillingScreen({ plans }: { plans: Plans }) {
                 <i aria-hidden="true">✓</i>Fixes ScaleCAD makes, mesh repair, Design Studio, Fit in assembly: no check used
               </li>
             </ul>
-            <div className="a-act">
-              <span className="a-fh">Sample part: no check used</span>
-            </div>
           </section>
           <section className={`panel a-plan${pro ? " cur" : ""}`} aria-label="Pro">
             <h2>

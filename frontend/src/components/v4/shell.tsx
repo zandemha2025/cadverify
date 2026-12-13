@@ -440,7 +440,7 @@ function AccountMenu({
                 <span style={{ display: "block", width: `${pct}%`, height: "100%", background: "#141414", borderRadius: 999 }} />
               </span>
               <span style={{ display: "flex", justifyContent: "space-between", color: "var(--ink3)", fontSize: 12.5 }}>
-                <span>{pro ? "Resets monthly" : usage.tier === "work" ? "Work email · the sample is free" : "Personal email · the sample is free"}</span>
+                <span>{pro ? "Resets monthly" : usage.tier === "work" ? "Work email" : "Personal email"}</span>
                 <Link href={R.billing} onClick={() => setOpen(false)}>
                   {pro ? "Manage" : "Upgrade"}
                 </Link>

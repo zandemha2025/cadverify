@@ -1,6 +1,6 @@
 "use client";
 
-/** O1: check a part. Drop or choose a file, paste a share link, or run the sample. */
+/** O1: check a part. Drop or choose a file, or paste a share link. */
 import * as React from "react";
 import Link from "next/link";
 import { listMachines } from "@/lib/verify/machine-api";
@@ -34,7 +34,6 @@ export function StartScreen({
   onFile,
   onClear,
   onCheck,
-  onSample,
   onLink,
   notice,
   carried,
@@ -43,7 +42,6 @@ export function StartScreen({
   onFile: (f: File) => void;
   onClear: () => void;
   onCheck: () => void;
-  onSample: () => void;
   /** A pasted share link: the server fetches the file and checks it. */
   onLink?: (url: string) => void;
   notice?: React.ReactNode;
@@ -61,7 +59,7 @@ export function StartScreen({
   const [linking, setLinking] = React.useState(false);
   // Over the API's limit: say so now instead of after the upload.
   const tooBig = !!file && overCadLimit(file.size);
-  // A file checked before doesn't use another check (a check means a part). The sample never uses one.
+  // A file checked before doesn't use another check (a check means a part).
   const [seen, setSeen] = React.useState<{ file: File; checked: boolean | null } | null>(null);
   React.useEffect(() => {
     // A big or compressed file isn't read here: its fingerprint is taken on the worker.
@@ -89,7 +87,7 @@ export function StartScreen({
   const before = file && seen?.file === file && seen.checked === true;
   const uses = before ? " · checked before, so it doesn’t use another check" : usage && !usage.unlimited ? ` · uses 1 of ${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} checks` : " · uses 1 check";
   const steps: [string, string, boolean | null, string | null][] = [
-    ["First part", "The sample or your own file.", checked == null ? null : checked > 0, null],
+    ["First part", "A STEP, STL or IGES file.", checked == null ? null : checked > 0, null],
     ["Service conditions", "Rules out materials that won't survive heat, pressure or chemicals.", null, R.setup],
     ["Machines and printers", "Answers name the machine and use your rates.", machines == null ? null : machines > 0, R.shop],
     ["Actual costs", "A process’s range turns measured with 3 held-out jobs; recalibration needs 8.", null, R.actuals],
@@ -166,22 +164,16 @@ export function StartScreen({
           ) : linking && onLink ? (
             <LinkForm onSubmit={(url) => onLink(url)} onCancel={() => setLinking(false)} />
           ) : (
-            <>
-              <span style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", justifyContent: "center" }}>
-                <button className="btn ink" type="button" onClick={() => input.current?.click()}>
-                  Choose a file
+            <span style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", justifyContent: "center" }}>
+              <button className="btn ink" type="button" onClick={() => input.current?.click()}>
+                Choose a file
+              </button>
+              {linkOn ? (
+                <button className="btn" type="button" onClick={() => setLinking(true)}>
+                  Paste a link
                 </button>
-                {linkOn ? (
-                  <button className="btn" type="button" onClick={() => setLinking(true)}>
-                    Paste a link
-                  </button>
-                ) : null}
-                <button className="btn" type="button" onClick={onSample}>
-                  Try a sample part
-                </button>
-              </span>
-              <span>The sample doesn’t use a check.</span>
-            </>
+              ) : null}
+            </span>
           )}
           {carried?.issue ? (
             <span className="carried-issue" role="note">
