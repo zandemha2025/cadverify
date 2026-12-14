@@ -13,7 +13,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/ui/auth-provider";
 import { BILLING_CHANGED, SALES_MAILTO, type Plans } from "@/lib/billing";
 import { API_BASE } from "@/lib/api-base";
-import { accountHeaders } from "@/lib/workspace-binding";
+import { accountHeaders, workspaceFetchRequired } from "@/lib/workspace-binding";
 import { Chip, Content } from "../ui";
 import { AccountFrame, AccountHead, Banner } from "./frame";
 import * as api from "./api";
@@ -45,10 +45,10 @@ function AccountBilling({ userId, plans }: { userId: number; plans: Plans }) {
       if (response.status === 409) setBlocked(BILLING_CHANGED);
       return response.ok ? response.json() : null;
     }
-    fetch(`${API_BASE}/catalog?page_size=1`, { cache: "no-store", headers })
+    workspaceFetchRequired(`${API_BASE}/catalog?page_size=1`, { cache: "no-store", headers })
       .then(read)
       .then((c) => setPartsChecked(typeof c?.pagination?.total === "number" ? c.pagination.total : null), () => setPartsChecked(null));
-    fetch("/api/auth/me/usage", { cache: "no-store", headers })
+    workspaceFetchRequired("/api/auth/me/usage", { cache: "no-store", headers })
       .then(read)
       .then((u) => setUsage(u), () => setUsage(null))
       .finally(() => setUsageLoaded(true));

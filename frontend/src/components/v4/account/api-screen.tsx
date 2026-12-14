@@ -15,11 +15,13 @@ import { FUSION_ADDIN_URL } from "@/lib/fusion-addin";
 import * as React from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
+import { browserWorkspace } from "@/lib/workspace-binding";
 import { Chip, Content, KV, Loading, Panel, Sheet, Failed } from "../ui";
 import { R } from "../routes";
 import { AccountFrame, AccountHead, Confirm, CopyButton } from "./frame";
 import * as api from "./api";
 import { mintKey } from "./actions";
+import { inWorkspace, workspaceChanged } from "./action-workspace";
 import type { MintOp } from "./key-mint";
 import {
   dateLabel,
@@ -140,18 +142,20 @@ export function ApiScreen({ apiOrigin, docsEnabled }: { apiOrigin: string | null
 
   async function mint(op: MintOp, keyName: string, lead: string, back: HTMLElement | null): Promise<Outcome> {
     const before = new Set((keysRef.current ?? []).map((k) => k.id));
-    let r: Awaited<ReturnType<typeof mintKey>>;
+    let r: Awaited<ReturnType<typeof mintKey>> | typeof workspaceChanged;
     try {
-      r = await mintKey(op);
+      r = await inWorkspace(expected => mintKey(op, expected));
     } catch {
       return recoverLost(before, keyName, op.kind === "rotate" ? op.id : null);
     }
     if (!r.ok) {
+      if ("workspaceChanged" in r) return { changed: false, error: r.error };
       if (r.status === 503 && !r.made) return recoverLost(before, keyName, op.kind === "rotate" ? op.id : null);
       if (r.made) await reload();
       return { changed: !!r.made, error: r.error };
     }
     await reload();
+    if (!browserWorkspace.identity()) return { changed: true, error: workspaceChanged.error };
     const k = r.key;
     const facts = [k.effectiveScope === "read" ? "Read only" : "Read and write", k.expiresAt ? `expires ${dateLabel(k.expiresAt)}` : "never expires"].join(", ");
     setReveal({ secret: k.secret, lead, facts, back });

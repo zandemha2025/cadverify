@@ -10,6 +10,7 @@
  * (e.g. last-admin protection, duplicate SAML mapping) honestly instead of
  * crashing the route.
  */
+import { actionHeaders, workspaceChanged, type ActionWorkspace } from "@/components/v4/account/action-workspace";
 import { getSessionToken } from "@/lib/session";
 import { revalidatePath } from "next/cache";
 import { backendUrl, backendOrigin } from "@/lib/api-base";
@@ -21,24 +22,27 @@ export type { OrganizationAccess, OrganizationSummary } from "@/lib/organization
 
 const ORG_SETTINGS_PATH = "/settings/organization";
 
-async function authed(path: string, init?: RequestInit) {
+async function authed(path: string, init?: RequestInit, expected?: ActionWorkspace) {
+  // Legacy settings have no V4 shell. A supplied binding must never be silently omitted.
+  const identity = expected === undefined ? {} : actionHeaders(expected);
+  if (!identity) return new Response(null, { status: 409, headers: { "x-scalecad-workspace-changed": "1" } });
   const dash = await getSessionToken();
   if (!dash) return new Response(null, { status: 401 });
   return fetch(backendUrl(path), {
     ...init,
-    headers: { ...(init?.headers || {}), Cookie: `dash_session=${dash}` },
+    headers: { ...(init?.headers || {}), ...identity, Cookie: `dash_session=${dash}` },
     cache: "no-store",
   });
 }
 
 /** Pull a human-readable message out of a FastAPI error body (detail may be a
  *  string or a structured `{ message }` object). */
-async function errorFrom(res: Response, fallback: string): Promise<string> {
+async function failure(res: Response, fallback: string) {
+  if (res.status === 409 && res.headers.get("x-scalecad-workspace-changed") === "1") return workspaceChanged;
   const body = await res.json().catch(() => null);
   const detail = body?.detail ?? body?.message ?? null;
-  if (typeof detail === "string") return detail;
-  if (detail && typeof detail.message === "string") return detail.message;
-  return `${fallback} (${res.status})`;
+  const error = typeof detail === "string" ? detail : typeof detail?.message === "string" ? detail.message : `${fallback} (${res.status})`;
+  return { ok: false, error } as const;
 }
 
 // ── types ─────────────────────────────────────────────────────────────────────
@@ -117,7 +121,7 @@ export type SsoStatus = {
 
 export type ActionResult<T = unknown> =
   | { ok: true; data?: T }
-  | { ok: false; error: string };
+  | { ok: false; error: string; workspaceChanged?: true };
 
 // ── reads ──────────────────────────────────────────────────────────────────────
 export async function getOrganizationAccess(): Promise<OrganizationAccess | null> {
@@ -224,13 +228,13 @@ export async function getSsoStatus(): Promise<SsoStatus> {
 }
 
 // ── mutations ────────────────────────────────────────────────────────────────
-export async function switchOrganization(orgId: string): Promise<ActionResult<{ orgId: string }>> {
+export async function switchOrganization(orgId: string, expected?: ActionWorkspace): Promise<ActionResult<{ orgId: string }>> {
   const r = await authed("/api/v1/orgs/switch", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ org_id: orgId }),
-  });
-  if (!r.ok) return { ok: false, error: await errorFrom(r, "Could not switch organization") };
+  }, expected);
+  if (!r.ok) return failure(r, "Could not switch organization");
   const body = await r.json().catch(() => ({}));
   if (body?.org_id !== orgId) {
     return { ok: false, error: "The server did not confirm the selected organization." };
@@ -242,14 +246,15 @@ export async function switchOrganization(orgId: string): Promise<ActionResult<{ 
 
 export async function createInvite(
   email: string,
-  role: OrgRole
+  role: OrgRole,
+  expected?: ActionWorkspace
 ): Promise<ActionResult<{ accept_link: string; emailed: boolean }>> {
   const r = await authed("/api/v1/orgs/invites", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ email, role }),
-  });
-  if (!r.ok) return { ok: false, error: await errorFrom(r, "Could not create invite") };
+  }, expected);
+  if (!r.ok) return failure(r, "Could not create invite");
   const body = await r.json().catch(() => ({}));
   revalidatePath(ORG_SETTINGS_PATH);
   return {
@@ -258,16 +263,16 @@ export async function createInvite(
   };
 }
 
-export async function revokeInvite(inviteId: number): Promise<ActionResult> {
-  const r = await authed(`/api/v1/orgs/invites/${inviteId}`, { method: "DELETE" });
-  if (!r.ok) return { ok: false, error: await errorFrom(r, "Could not revoke invite") };
+export async function revokeInvite(inviteId: number, expected?: ActionWorkspace): Promise<ActionResult> {
+  const r = await authed(`/api/v1/orgs/invites/${inviteId}`, { method: "DELETE" }, expected);
+  if (!r.ok) return failure(r, "Could not revoke invite");
   revalidatePath(ORG_SETTINGS_PATH);
   return { ok: true };
 }
 
-export async function removeMember(userId: number): Promise<ActionResult> {
-  const r = await authed(`/api/v1/orgs/members/${userId}`, { method: "DELETE" });
-  if (!r.ok) return { ok: false, error: await errorFrom(r, "Could not remove member") };
+export async function removeMember(userId: number, expected?: ActionWorkspace): Promise<ActionResult> {
+  const r = await authed(`/api/v1/orgs/members/${userId}`, { method: "DELETE" }, expected);
+  if (!r.ok) return failure(r, "Could not remove member");
   revalidatePath(ORG_SETTINGS_PATH);
   return { ok: true };
 }
@@ -275,7 +280,8 @@ export async function removeMember(userId: number): Promise<ActionResult> {
 export async function createSamlMapping(
   attributeName: string,
   groupValue: string,
-  orgRole: OrgRole
+  orgRole: OrgRole,
+  expected?: ActionWorkspace
 ): Promise<ActionResult> {
   const r = await authed("/api/v1/orgs/saml/group-mappings", {
     method: "POST",
@@ -285,17 +291,17 @@ export async function createSamlMapping(
       group_value: groupValue,
       org_role: orgRole,
     }),
-  });
-  if (!r.ok) return { ok: false, error: await errorFrom(r, "Could not add mapping") };
+  }, expected);
+  if (!r.ok) return failure(r, "Could not add mapping");
   revalidatePath(ORG_SETTINGS_PATH);
   return { ok: true };
 }
 
-export async function deleteSamlMapping(mappingId: number): Promise<ActionResult> {
+export async function deleteSamlMapping(mappingId: number, expected?: ActionWorkspace): Promise<ActionResult> {
   const r = await authed(`/api/v1/orgs/saml/group-mappings/${mappingId}`, {
     method: "DELETE",
-  });
-  if (!r.ok) return { ok: false, error: await errorFrom(r, "Could not delete mapping") };
+  }, expected);
+  if (!r.ok) return failure(r, "Could not delete mapping");
   revalidatePath(ORG_SETTINGS_PATH);
   return { ok: true };
 }

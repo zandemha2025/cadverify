@@ -7,7 +7,7 @@
  */
 import { API_BASE } from "@/lib/api-base";
 import { requestBillingLink, type BillingStatus } from "@/lib/billing";
-import { accountHeaders } from "@/lib/workspace-binding";
+import { accountHeaders, workspaceFetchRequired } from "@/lib/workspace-binding";
 import type { OrgRole } from "./derive";
 
 export class HttpError extends Error {
@@ -39,7 +39,7 @@ export function isGated(e: unknown): boolean {
 }
 
 async function call<T>(path: string, init?: { method?: string; body?: unknown; headers?: Record<string, string> }): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await workspaceFetchRequired(`${API_BASE}${path}`, {
     method: init?.method ?? "GET",
     cache: "no-store",
     headers: init?.body !== undefined ? { ...init.headers, "content-type": "application/json" } : init?.headers,
@@ -168,7 +168,7 @@ export function getAuditPage(range: { start: string; end: string }, cursor: stri
 /** The audit log as CSV for a range (a real download the page saves). */
 export async function downloadAuditCsv(range: { start: string; end: string }): Promise<Blob> {
   const q = new URLSearchParams({ start: range.start, end: range.end, format: "csv" });
-  const res = await fetch(`${API_BASE}/admin/audit-log?${q.toString()}`, { cache: "no-store" });
+  const res = await workspaceFetchRequired(`${API_BASE}/admin/audit-log?${q.toString()}`, { cache: "no-store" });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw new HttpError(messageFrom(body) ?? `Export failed (${res.status})`, res.status);
@@ -179,4 +179,5 @@ export async function downloadAuditCsv(range: { start: string; end: string }): P
 // ── billing ────────────────────────────────────────────────────────────────
 export type { BillingStatus };
 export const getBilling = (userId: number) => call<BillingStatus>("/billing", { headers: accountHeaders(userId) });
-export const billingLink = (kind: "checkout" | "portal", userId: number) => requestBillingLink(kind, userId, "app");
+export const billingLink = (kind: "checkout" | "portal", userId: number) =>
+  requestBillingLink(kind, userId, "app", (path, init) => workspaceFetchRequired(String(path), init));

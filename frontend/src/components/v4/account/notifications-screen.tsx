@@ -11,6 +11,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, workspaceFetchRequired } from "@/lib/workspace-binding";
 import {
   dismissNotification,
   markAllNotificationsRead,
@@ -28,7 +29,7 @@ type View = "all" | "unread" | "dismissed";
 
 async function readRows(dismissed: boolean): Promise<NotificationRow[]> {
   const q = new URLSearchParams({ status: "open", unread: "false", dismissed: String(dismissed), limit: "100" });
-  const res = await fetch(`${API_BASE}/notifications?${q.toString()}`, { cache: "no-store" });
+  const res = await workspaceFetchRequired(`${API_BASE}/notifications?${q.toString()}`, { cache: "no-store" });
   if (!res.ok) throw new Error(messageFrom(await res.json().catch(() => null)) ?? `Request failed (${res.status})`);
   const body = (await res.json()) as { notifications?: NotificationRow[] };
   return body.notifications ?? [];
@@ -160,7 +161,7 @@ export function NotificationsScreen() {
     if (busy) return;
     setBusy(`open:${row.id}`);
     if (!row.is_read && !row.is_dismissed) await markNotificationRead(row.id).catch(() => undefined);
-    router.push(href);
+    if (browserWorkspace.identity()) router.push(href);
   }
 
   const filters: [View, string, number | null][] = [

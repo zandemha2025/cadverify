@@ -28,11 +28,13 @@ const hooks = registerHooks({
     if (specifier === "@/lib/auth-proxy") return next(lib("auth-proxy.ts"), context);
     if (specifier === "@/lib/same-origin-request") return next(lib("same-origin-request.ts"), context);
     if (specifier === "@/lib/auth-landing") return next(lib("auth-landing.ts"), context);
+    if (specifier === "@/lib/workspace-binding") return next(lib("workspace-binding.ts"), context);
     if (specifier === "./auth-proxy-ip") return next(lib("auth-proxy-ip.ts"), context);
     return next(specifier, context);
   },
 });
 const twoStep = await import("./[action]/route.ts");
+const password = await import("../password/initialize/route.ts");
 const login = await import("../login/route.ts");
 const exchange = await import("../magic/exchange/route.ts");
 const session = await import(sessionStub);
@@ -188,6 +190,58 @@ test("a cross-site page can't drive the two-step actions", async () => {
   } finally {
     fetchMock.mock.restore();
   }
+});
+
+test("a refused account or workspace change cannot rotate a session", async t => {
+  session.jar.session = null;
+  const calls: Headers[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    calls.push(new Headers(init.headers));
+    return Response.json({ code: "workspace_changed", session: SESSION, challenge: CHALLENGE }, {
+      status: 409, headers: { "X-ScaleCAD-Workspace-Changed": "1" },
+    });
+  });
+  for (const [action, method] of [["status", "GET"], ["org", "PUT"], ["enrol", "POST"],
+    ["enrol-confirm", "POST"], ["disable", "POST"], ["recovery-codes", "POST"],
+    ["sign-out-others", "POST"], ["password", "POST"]] as const) {
+    const request = req(action === "password" ? "/api/auth/password/initialize" : "/api/auth/two-step/" + action, method);
+    request.headers.set("X-ScaleCAD-Account-ID", "42");
+    request.headers.set("X-ScaleCAD-Workspace-ID", "plant-a");
+    request.headers.set("X-Other", "untrusted");
+    const response = action === "password"
+      ? await password.POST(request)
+      : await twoStep[method](request, { params: Promise.resolve({ action }) });
+    assert.equal(calls.at(-1)?.get("X-ScaleCAD-Account-ID"), "42");
+    assert.equal(calls.at(-1)?.get("X-ScaleCAD-Workspace-ID"), "plant-a");
+    assert.equal(calls.at(-1)?.has("X-Other"), false);
+    assert.equal(response.status, 409);
+    assert.equal(response.headers.get("X-ScaleCAD-Workspace-Changed"), "1");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const body = await response.json();
+    assert.equal(body.code, "workspace_changed");
+    assert(!("session" in body || "challenge" in body));
+    assert.equal(session.jar.session, null);
+  }
+  assert.equal(calls.length, 8);
+});
+
+test("sign-in challenges and invite step-up never forward workspace hints", async t => {
+  challenge.jar.challenge = CHALLENGE;
+  const calls: Headers[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    calls.push(new Headers(init.headers));
+    return Response.json({ code: "fixture" }, { status: 400 });
+  });
+  for (const action of ["state", "setup", "setup-confirm", "verify", "step-up"]) {
+    const request = req("/api/auth/two-step/" + action);
+    request.headers.set("X-ScaleCAD-Account-ID", "42");
+    request.headers.set("X-ScaleCAD-Workspace-ID", "plant-a");
+    assert.equal((await twoStep.POST(request, { params: Promise.resolve({ action }) })).status, 400);
+    assert.equal(calls.at(-1)?.has("X-ScaleCAD-Account-ID"), false);
+    assert.equal(calls.at(-1)?.has("X-ScaleCAD-Workspace-ID"), false);
+  }
+  challenge.jar.challenge = null;
+  assert.equal(calls.length, 5);
 });
 
 test("step-up: joining an org that requires two-step swaps the session for a setup challenge", async () => {

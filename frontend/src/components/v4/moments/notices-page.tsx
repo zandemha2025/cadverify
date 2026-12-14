@@ -7,6 +7,7 @@
  * need a running check (Retry upload, Retry cost, …) say so instead of acting.
  */
 import * as React from "react";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { useAuth } from "@/components/ui/auth-provider";
 import { API_BASE } from "@/lib/api-base";
 import { useShell } from "../shell";
@@ -50,7 +51,7 @@ export function NoticesPage() {
 
   React.useEffect(() => {
     let live = true;
-    fetch(`${API_BASE}/orgs`, { cache: "no-store" })
+    workspaceFetchRequired(`${API_BASE}/orgs`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((b: { active_org_id?: string; organizations?: Org[] } | null) => {
         if (!live || !b) return;

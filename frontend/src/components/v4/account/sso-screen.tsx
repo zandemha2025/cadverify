@@ -15,6 +15,7 @@ import { Chip, Content, KV, Loading, Sheet } from "../ui";
 import { R } from "../routes";
 import { AccountFrame, AccountHead, AdminsOnly, Banner, Confirm, CopyButton } from "./frame";
 import * as api from "./api";
+import { inWorkspace } from "./action-workspace";
 import { roleName, signIn, type OrgRole } from "./derive";
 import { SUPPORT_MAILTO } from "../moments/landing";
 
@@ -87,7 +88,7 @@ export function SsoScreen({ sso, authMode, magicLink }: { sso: SsoStatus; authMo
     }
     setAdding(true);
     setAddErr(null);
-    const r = await createSamlMapping(a, v, role);
+    const r = await inWorkspace(expected => createSamlMapping(a, v, role, expected));
     setAdding(false);
     if (!r.ok) {
       setAddErr(/already exists|duplicate/i.test(r.error) ? "That mapping already exists." : r.error);
@@ -100,7 +101,7 @@ export function SsoScreen({ sso, authMode, magicLink }: { sso: SsoStatus; authMo
   async function del(id: number) {
     setDeleting(true);
     setDelErr(null);
-    const r = await deleteSamlMapping(id);
+    const r = await inWorkspace(expected => deleteSamlMapping(id, expected));
     setDeleting(false);
     if (!r.ok) {
       setDelErr(r.error);

@@ -8,6 +8,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { twoStepError } from "@/components/two-step/parts";
 import { personLabel } from "@/lib/person-label";
 import { Chip, Panel } from "../ui";
@@ -26,7 +27,7 @@ type Rule = {
 };
 
 async function call(method: "GET" | "PUT", body?: unknown) {
-  const res = await fetch("/api/auth/two-step/org", {
+  const res = await workspaceFetchRequired("/api/auth/two-step/org", {
     method,
     headers: body ? { "content-type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,

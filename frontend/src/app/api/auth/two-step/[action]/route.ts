@@ -12,6 +12,7 @@ import { NextResponse } from "next/server";
 import { backendUrl } from "@/lib/api-base";
 import { signedAuthProxyHeaders } from "@/lib/auth-proxy";
 import { crossSiteRefusal } from "@/lib/same-origin-request";
+import { ACCOUNT_HEADER, WORKSPACE_HEADER } from "@/lib/workspace-binding";
 import { clearSession, getSessionToken, setSession } from "@/lib/session";
 import { clearTwoStepChallenge, getTwoStepChallenge, isChallenge, setTwoStepChallenge } from "@/lib/two-step-cookie";
 
@@ -77,6 +78,12 @@ async function handle(req: Request, ctx: { params: Promise<{ action: string }> }
     const token = await getSessionToken();
     if (!token) return fail(401, "Dashboard session required.", "dashboard_auth_required");
     headers.Cookie = `dash_session=${token}`;
+    if (action !== "step-up") {
+      for (const name of [ACCOUNT_HEADER, WORKSPACE_HEADER]) {
+        const value = req.headers.get(name);
+        if (value !== null) headers[name] = value;
+      }
+    }
   }
 
   let res: Response;
@@ -93,13 +100,21 @@ async function handle(req: Request, ctx: { params: Promise<{ action: string }> }
   }
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
+    if (spec.auth === "session" && action !== "step-up" && data && typeof data === "object") {
+      delete data.session;
+      delete data.challenge;
+    }
     // A challenge the backend no longer accepts is spent: drop the cookie.
     // The API flattens errors to { code, message }; tolerate the wrapped shape too.
     const code = (data?.detail as { code?: unknown } | undefined)?.code ?? data?.code;
     if (spec.auth === "challenge" && (code === "two_step_challenge_invalid" || res.status === 403)) {
       await clearTwoStepChallenge();
     }
-    return NextResponse.json(data, { status: res.status, headers: NO_STORE });
+    const changed = res.status === 409 && res.headers.get("x-scalecad-workspace-changed") === "1";
+    return NextResponse.json(data, {
+      status: res.status,
+      headers: changed ? { ...NO_STORE, "x-scalecad-workspace-changed": "1" } : NO_STORE,
+    });
   }
   if (typeof data.session === "string") {
     if (data.session.length < 32 || data.session.length > 4096) return fail(502, "Could not establish a secure session.");

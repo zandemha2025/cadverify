@@ -10,6 +10,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
+import { workspaceFetch } from "@/lib/workspace-binding";
 import { API_BASE } from "@/lib/api-base";
 import { apiProblemDetail } from "@/lib/api-recovery";
 import { R } from "../routes";
@@ -22,7 +23,7 @@ import "./onboard.css";
 /** Make the joined organization the active one. */
 export async function switchTo(orgId: string): Promise<{ ok: true; name: string | null } | { ok: false; message: string }> {
   try {
-    const res = await fetch(`${API_BASE}/orgs/switch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ org_id: orgId }) });
+    const res = await workspaceFetch(`${API_BASE}/orgs/switch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ org_id: orgId }) });
     const body = await res.json().catch(() => null);
     if (!res.ok) return { ok: false, message: apiProblemDetail(body) ?? `The server answered ${res.status}` };
     return { ok: true, name: (body as { name?: string | null } | null)?.name ?? null };
