@@ -136,6 +136,20 @@ def display_decision(result: dict) -> dict | None:
     return out
 
 
+def saved_detail(result: dict) -> dict:
+    """Keep private diagnostics, with the same price holds as the comparison."""
+    view = dict(result)
+    if "decision" in result:
+        view["decision"] = display_decision(result)
+    if isinstance(result.get("estimates"), list):
+        rows = scoped_estimates(result)
+        for i, row in enumerate(rows):
+            if missing := omissions(row):
+                rows[i] = {**row, "route_complete": False, "missing_operations": missing}
+        view["estimates"] = rows
+    return view
+
+
 def priced_result(result: dict) -> dict:
     """Keep exclusion reasons alongside the remaining comparable prices."""
     rows = scoped_estimates(result)

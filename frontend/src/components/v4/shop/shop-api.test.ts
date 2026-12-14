@@ -4,42 +4,42 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { runInNewContext } from "node:vm";
-import ts from "typescript";
+import { registerHooks } from "node:module";
+import { browserWorkspace } from "../../../lib/workspace-binding.ts";
 
-const requirePackage = createRequire(import.meta.url);
+const hooks = registerHooks({ resolve(name, ctx, next) {
+  if (name.startsWith("@/lib/")) return next(new URL(`../../../${name.slice(2)}.ts`, import.meta.url).href, ctx);
+  return next(name, ctx);
+} });
+const api = await import("./shop-api.ts");
+hooks.deregister();
 
-function loadShopApi(fetchImpl: (url: string, init?: RequestInit) => Promise<Response>) {
-  const file = new URL("./shop-api.ts", import.meta.url);
-  const output = ts.transpileModule(readFileSync(file, "utf8"), {
-    fileName: file.pathname,
-    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-  }).outputText;
-  const module = { exports: {} as Record<string, unknown> };
-  runInNewContext(output, {
-    module,
-    exports: module.exports,
-    fetch: fetchImpl,
-    URL,
-    URLSearchParams,
-    require: (name: string) => (name === "@/lib/api-base" ? { API_BASE: "/api/proxy" } : requirePackage(name)),
-  });
-  return module.exports as {
-    getLatestPerPart: (n?: number) => Promise<{ parts: unknown[]; details: unknown[] }>;
-  };
-}
-
-test("the screens' records come from one latest-per-part request", async () => {
+test("the screens' records come from one latest-per-part request bound to the signed-in workspace", async t => {
   const calls: string[] = [];
-  const api = loadShopApi(async (url) => {
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
     calls.push(url);
     return new Response(JSON.stringify({ parts: [{ id: "a" }], total_parts: 1, has_more: false, details: [{ id: "a", result: null }] }), { status: 200 });
   });
+  await assert.rejects(api.approveChange(1), { status: 409 });
+  assert.equal(calls.length, 0);
+  assert(browserWorkspace.bind(6, "a"));
   const body = await api.getLatestPerPart(12);
   assert.deepEqual(calls, ["/api/proxy/cost-decisions/latest-per-part?detail_limit=12"]);
   assert.equal(body.parts.length, 1);
   assert.equal(body.details.length, 1);
+  const headers = new Headers(fetch.mock.calls[0].arguments[1]?.headers);
+  assert.equal(headers.get("x-scalecad-account-id"), "6");
+  assert.equal(headers.get("x-scalecad-workspace-id"), "a");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
+  t.after(() => Reflect.deleteProperty(globalThis, "window"));
+  fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 409, headers: { "x-scalecad-workspace-changed": "1" } }));
+  await assert.rejects(api.approveChange(1), { status: 409 });
+  const approval = fetch.mock.calls[1].arguments[1]!;
+  assert.equal(approval.method, "POST");
+  assert.equal(new Headers(approval.headers).get("x-scalecad-workspace-id"), "a");
+  await assert.rejects(api.discardRateDraft(9), { status: 409 });
+  assert.equal(calls.length, 1);
+  assert.equal(fetch.mock.callCount(), 2);
 });
 
 test("Rates, Actual costs, Changes and Machines make no per-record reads on load", () => {

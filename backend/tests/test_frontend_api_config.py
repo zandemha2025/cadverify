@@ -50,7 +50,8 @@ def test_frontend_uses_runtime_server_origin_and_same_origin_browser_routes():
     assert "TURNSTILE_SITE_KEY" in login_page
     assert 'fetch("/api/auth/magic/start"' in login_form
     assert "TurnstileWidget" in login_form
-    assert "safeLocalPath(params.get(\"next\")" in login_form
+    assert 'authLanding(params.get("next"))' in login_form
+    assert "safeLocalPath(next, AUTH_HOME)" in read("frontend/src/lib/auth-landing.ts")
     assert "parsed.origin !== base.origin" in safe_return_path
     # Both the raw value and the URL parser's result must be a plain local path,
     # so a dot-segment like "/.//evil.example" can't become "//evil.example".
@@ -204,7 +205,8 @@ def test_first_party_auth_proxy_and_magic_exchange_are_production_gated():
     assert 'decoded.toString("base64") !== raw' in auth_proxy
     assert 'decoded.toString("base64") !== raw' in read("frontend/instrumentation.ts")
     assert "await setSession(data.session)" in magic_exchange
-    assert "await setRevealOnce(data.mint_once)" in magic_exchange
+    assert "mint_once" not in magic_exchange
+    assert "/settings/developer" not in magic_exchange
     assert "session: data.session" not in magic_exchange
     assert "/magic/verify#token=" in magic_backend
     assert "/magic/verify?token=" not in magic_backend

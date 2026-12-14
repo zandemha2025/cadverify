@@ -3,17 +3,17 @@
 import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
-import { safeLocalPath } from "@/lib/safe-return-path";
+import { authLanding } from "@/lib/auth-landing";
 import { AuthField, AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
 import { SignupDataNote } from "@/components/site/signup-data-note";
+import { freeCheckLimits } from "@/components/v4/moments/email-tier";
+import type { SignupLimits } from "@/lib/plans";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { identifyAccount, signupMetadata, track } from "@/lib/analytics";
 
-export function SignupForm({ freeChecks }: { freeChecks?: { work: number; personal: number } }) {
-  const next = safeLocalPath(useSearchParams().get("next"), "/verify");
+export function SignupForm({ freeChecks }: { freeChecks: SignupLimits }) {
+  const next = authLanding(useSearchParams().get("next"));
   const [hydrated, setHydrated] = React.useState(false);
-  const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const submission = useAuthSubmission();
 
@@ -21,8 +21,12 @@ export function SignupForm({ freeChecks }: { freeChecks?: { work: number; person
     setHydrated(true);
   }, []);
 
-  async function onSubmit(e: React.FormEvent) {
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // The browser may have filled these fields before React started.
+    const fields = new FormData(e.currentTarget);
+    const email = fields.get("email");
+    const password = fields.get("password");
     setError(null);
     try {
       const res = await submission.post("password", () => fetch("/api/auth/signup", {
@@ -48,15 +52,15 @@ export function SignupForm({ freeChecks }: { freeChecks?: { work: number; person
 
   return (
     <AuthFrame
-      eyebrow="Free account"
+      eyebrow="Sign up"
       title="Create your account"
-      body={`Start with ${freeChecks?.work ?? 15} checks with a work email, ${freeChecks?.personal ?? 3} with a personal one. No credit card.`}
+      body={`${freeCheckLimits(freeChecks)} No credit card.`}
       footer={<>Already have an account? <AuthTextLink href={`/login?next=${encodeURIComponent(next)}`}>Log in</AuthTextLink><span style={{ display: "block", marginTop: 10, fontSize: 12, lineHeight: 1.5 }}><SignupDataNote /></span></>}
     >
-      <form onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        <AuthField id="email" name="email" label="Email" type="email" autoComplete="email" required placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+      <form method="post" onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <AuthField id="email" name="email" label="Email" type="email" autoComplete="email" required placeholder="you@company.com" />
         {/* HTML counts UTF-16 units; allow two per server-validated code point. */}
-        <AuthField id="password" name="password" label="Password" type="password" autoComplete="new-password" required maxLength={256} placeholder="Create a password" value={password} error={error} hint="8–128 characters, with a letter and a digit." onChange={(e) => setPassword(e.target.value)} />
+        <AuthField id="password" name="password" label="Password" type="password" autoComplete="new-password" required maxLength={256} placeholder="Create a password" error={error} hint="8–128 characters, with a letter and a digit." />
         <AuthSubmit loading={submission.busy} disabled={!hydrated}>Create account</AuthSubmit>
       </form>
     </AuthFrame>

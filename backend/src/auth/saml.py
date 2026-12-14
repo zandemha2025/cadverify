@@ -22,6 +22,7 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
+from src.auth import session_return
 from src.auth.dashboard_session import clear_session_cookie, set_session_cookie
 from src.auth.provisioning import (
     FederatedIdentity,
@@ -309,7 +310,7 @@ async def _saml_provision_login(
     *,
     issuer: str,
 ) -> ProvisionedLogin:
-    """Provision, group-map, key, and audit a SAML login atomically.
+    """Provision a SAML login, map its groups and record the audit entry atomically.
 
     The sign-in is bound to its IdP identity (issuer + NameID) in
     ``auth_identities``, like OIDC: it reaches only an account already bound to
@@ -334,7 +335,6 @@ async def _saml_provision_login(
     login = await provision_authenticated_login(
         email=email,
         provider="saml",
-        key_name="SAML Default",
         default_role="viewer",
         # The NameID is the IdP-asserted email of a signed assertion; it is the
         # subject, compared case-insensitively like an email.
@@ -429,6 +429,9 @@ async def saml_acs(request: Request):
             },
         )
 
+    if not session_return.reaches_workspace(request):
+        return session_return.unavailable()
+
     saml_attributes = _extract_saml_attributes(auth)
     try:
         login = await _saml_provision_login(
@@ -451,7 +454,7 @@ async def saml_acs(request: Request):
         ) from exc
 
     dashboard_url = dashboard_origin()
-    resp = RedirectResponse(url=f"{dashboard_url}/dashboard", status_code=303)
+    resp = RedirectResponse(url=f"{dashboard_url}/login/complete", status_code=303)
     set_session_cookie(
         resp,
         login.user_id,

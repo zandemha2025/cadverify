@@ -245,6 +245,10 @@ await checkWorkspace(async ({ p, rec, button, by, link, txt, view, clickFor, sec
       (await amount("Annual net")) === "-$321.50" && (await amount("Net present value")) === "—",
   );
   await noClip(p, 320, "rtl");
+  rec("The dated estimate warning reads left to right inside the right-to-left layout",
+    await overview.locator(".desk-warning p").evaluateAll((lines) =>
+      document.documentElement.dir === "rtl" && lines.length >= 3 &&
+      lines.every((line) => getComputedStyle(line).direction === "ltr")));
   await show(overview, "dated-route-hold");
   await noClip(p, 1280);
   await expand("Dated cash estimate");

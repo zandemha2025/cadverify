@@ -15,5 +15,10 @@ For each worst-case width, the browser enters nonnumeric text, attempts to send 
 ## Signed-in browser
 Run `scripts/enterprise/progress-browser.mjs` with a disposable database. On the saved tube, Chromium denies clipboard access. The toolbar must offer a selectable link and explain how to copy it. Closing the dialog must leave no copy confirmation. Decision → Share a link must warn before replacing the active link. Cancel, switch it off and check the saved status.
 
+## A saved check becomes a draft package
+In the hosted website journey, `frontend/scripts/first-worker.mjs` opens Decision on the worker's saved price. Build a draft at 320 pixels with the default choices. At 1440 pixels request CAD for that record and build another draft. Check the request and receipt against the package, including the record ID. The CAD box resets after creation. The estimate stays private. Neither action starts a download or contacts a supplier. A direct attempt to fetch the draft ZIP must return 409.
+
+The saved CAD indicator describes the build. At download the server checks the source again. Run `tests/test_rfq_cad_limits.py` for missing, unreadable, oversized and changed sources. Open the ZIP and compare its contents, omissions and warnings with the brief and manifest. Check an organization boundary and a legacy batch source. An individual link cannot borrow a file that is available only through a package.
+
 ## Gotchas
 The temporary route does not exist in production. It cannot prove real session access, clipboard behavior or replacement. Check who may replace a link in `test_share_replace_pg.py`. The warning shows the state when the dialog opened. Another tab can change it later.

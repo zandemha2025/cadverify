@@ -123,6 +123,12 @@ def test_priced_process_still_requires_operations_when_stored_register_is_incomp
     lost = dict(result, operation_scope=dict(scope, required=fields[:-1], included=fields[:-1]),
                 line_items=dict.fromkeys(fields[:-1], 4.5))
     assert not complete(lost)
+
+    from src.costing.price_scope import saved_detail
+    original = {"estimates": [{**lost, "quantity": 40, "route_complete": True, "missing_operations": []}]}
+    opened = saved_detail(original)["estimates"][0]
+    assert opened["route_complete"] is False and opened["missing_operations"] == ["tooling"]
+    assert original["estimates"][0]["route_complete"] and not original["estimates"][0]["missing_operations"]
     assert not complete(dict(result, operation_scope=dict(scope, output="near_net_blank")))
 
 

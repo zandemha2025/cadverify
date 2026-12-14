@@ -17,7 +17,12 @@ export type SummaryResult = { ok: true; summary: InviteSummary } | { ok: false; 
 
 export async function fetchInviteSummary(token: string, f: typeof fetch = fetch): Promise<SummaryResult> {
   try {
-    const res = await f("/api/auth/invite", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) });
+    const res = await f("/api/auth/invite", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token }),
+      signal: AbortSignal.timeout(15_000),
+    });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (res.ok && typeof data.email === "string" && typeof data.role === "string") {
       return {

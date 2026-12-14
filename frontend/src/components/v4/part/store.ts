@@ -6,6 +6,7 @@
  * page can hand over to the part page mid-run and the part page can show the
  * result without fetching it back. These previews live only in this tab.
  */
+import { browserWorkspace, UNCONFIRMED_WORKSPACE } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import type { ValidationResult } from "@/lib/api";
 import { isSupportedCad, unsupportedCadGuidance } from "@/lib/cad-file";
@@ -27,6 +28,7 @@ import { fetchAssemblyAnalysisV4, fetchAssemblyGlbV4, fetchSourceKept, probeAsse
 import type { AssemblyPricing, StillBusyLike } from "./assembly-calls";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { forgetPartWork, markWorkSeen, registerWork, removeWork } from "../work/work-bar";
+import { invalidateSavedParts } from "../home/cache";
 import { forgetStoredChecks, startStoredCheck } from "./stored-check";
 import { selectedMaterial } from "./material-choice";
 import { R } from "../routes";
@@ -147,6 +149,8 @@ function patch(id: number, p: Partial<CheckSession> | ((s: CheckSession) => Part
   const next = { ...s, ...(typeof p === "function" ? p(s) : p) };
   sessions.set(id, next);
   if (next.key) byKey.set(next.key, id);
+  const receipt = next.result?.cost?.saved;
+  if (!next.sample && receipt?.id && receipt !== s.result?.cost?.saved) invalidateSavedParts();
   if (next.status !== s.status || next.key !== s.key || !!next.validation !== !!s.validation) syncWork(next);
   emit();
 }
@@ -363,6 +367,10 @@ async function run(id: number) {
       patch(id, { status: "failed", finishedAt: Date.now(), failure: { kind: "unreadable", title: "We couldn’t read this STL", detail: "The file ended before its declared triangle data was complete. Re-export the part as a clean STL and upload that.", problem: "unreadable", retry: false } });
       return;
     }
+  }
+  if (!await browserWorkspace.confirmUpload()) {
+    if (sessions.has(id)) patch(id, { status: "failed", finishedAt: Date.now(), failure: { kind: "interrupted", message: UNCONFIRMED_WORKSPACE } });
+    return;
   }
   const key = await computeMeshHash(file).catch(() => null);
   if (!sessions.has(id)) return;

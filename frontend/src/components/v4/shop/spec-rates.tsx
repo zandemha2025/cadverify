@@ -9,6 +9,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { R } from "../routes";
 import { Loading, Panel, Src } from "../ui";
 import { Banner, isOrgAdmin, type useOrg } from "./common";
@@ -75,7 +76,7 @@ export function SpecRates({ org, baseVersion, inEffectName, onSent }: { org: Ret
   React.useEffect(() => {
     let live = true;
     setErr(null);
-    fetch(`${API_BASE}/rate-library/spec-defaults`, { cache: "no-store" })
+    workspaceFetchRequired(`${API_BASE}/rate-library/spec-defaults`, { cache: "no-store" })
       .then(async (r) => (r.ok ? ((await r.json()) as { ops: SpecOp[] }) : Promise.reject(new Error(`(${r.status})`))))
       .then((b) => live && setOps(b.ops), (e: Error) => live && setErr(e.message));
     return () => {

@@ -16,9 +16,11 @@
  * and exhaust the frontend process before the backend could reject the upload.
  */
 import { type NextRequest } from "next/server";
+import { uploadPlanOrigin } from "@/lib/direct-upload-csp";
 import { backendUrl } from "@/lib/api-base";
 import { getSessionToken } from "@/lib/session";
 import { prepareProxyRequestBody } from "@/lib/proxy-request-body";
+import { ACCOUNT_HEADER, WORKSPACE_HEADER } from "@/lib/workspace-binding";
 import { e2eFaultHeaders } from "@/lib/e2e-fault-headers";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +30,7 @@ const RELAY_HEADERS = [
   "content-disposition",
   "content-length",
   "cache-control",
+  "x-scalecad-workspace-changed",
   "x-ratelimit-limit",
   "x-ratelimit-remaining",
   "x-ratelimit-reset",
@@ -88,14 +91,45 @@ async function handle(
       { status: 401, headers: { "cache-control": "no-store" } },
     );
   }
-  const target = backendUrl(`/api/v1/${path.join("/")}${req.nextUrl.search}`);
+  const endpoint = path.join("/");
+  const target = backendUrl(`/api/v1/${endpoint}${req.nextUrl.search}`);
 
   const method = req.method;
   const hasBody = method !== "GET" && method !== "HEAD";
 
+  // A tab left open across the upgrade has the *current* cookie but no
+  // expected workspace. Reject the dashboard's check requests before reading
+  // the file or forwarding its name. The classic batch client uses browser-.
+  const dashboardCheck = method === "POST" && (
+    (path[0] === "validate" && (path[1] === "fit" || path[1] === "repair" || req.headers.has("x-part-check-id"))) ||
+    (path[0] === "uploads" && path.length === 2 && (
+      path[1] === "from-link" ||
+      (path[1] === "multipart" && req.headers.get("idempotency-key")?.startsWith("part-"))
+    )) ||
+    path[0] === "catalog-runs" ||
+    endpoint === "identity/library/onboard" ||
+    endpoint === "manifest/import" ||
+    // Earlier package forms attached CAD by default. Require the updated UI.
+    (path[0] === "rfq-packages" && path.length === 1)
+  );
+  if (dashboardCheck && (!req.headers.get(ACCOUNT_HEADER)?.trim() || !req.headers.get(WORKSPACE_HEADER)?.trim())) {
+    return Response.json({
+      detail: {
+        code: "workspace_changed",
+        message: "Reload this page and check your account and workspace before continuing.",
+      },
+    }, { status: 409, headers: { "x-scalecad-workspace-changed": "1", "cache-control": "no-store" } });
+  }
+
   const headers: Record<string, string> = {
     Cookie: `dash_session=${token}`,
   };
+  // These are preconditions from the open tab. The API derives both
+  // identities from the verified session and membership, never these values.
+  for (const name of [ACCOUNT_HEADER, WORKSPACE_HEADER]) {
+    const value = req.headers.get(name);
+    if (value !== null) headers[name] = value;
+  }
   if (method === "POST" && path[0] === "validate") {
     const checkId = req.headers.get("x-part-check-id");
     if (checkId) headers["x-part-check-id"] = checkId;
@@ -143,12 +177,27 @@ async function handle(
   const res = await fetch(target, init);
 
   const relayed = new Headers();
+  const origin = uploadPlanOrigin(method, path, res.status, process.env.DIRECT_UPLOAD_ORIGIN, process.env.RELEASE);
+  if (origin) relayed.set("X-ScaleCAD-Upload-Origin", origin);
   for (const h of RELAY_HEADERS) {
     // Fetch decodes compression, so its original byte count no longer frames
     // the response body. Preserve lengths for unencoded downloads only.
     if (h === "content-length" && res.headers.has("content-encoding")) continue;
     const v = res.headers.get(h);
     if (v) relayed.set(h, v);
+  }
+  // The standalone recovery form bypasses page middleware. If its policy
+  // changes, keep the form usable without allowing scripts or inline styles.
+  if (
+    (method === "GET" || method === "POST") &&
+    path.join("/") === "tenant-controls/recovery" &&
+    /^text\/html(?:;|$)/i.test(res.headers.get("content-type") ?? "")
+  ) {
+    const policy = res.headers.get("content-security-policy") ?? "";
+    const expected = /^default-src 'none'; style-src 'nonce-[\w-]{32}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'$/;
+    relayed.set("content-security-policy", expected.test(policy)
+      ? policy
+      : "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
   }
   // API-key create/rotate returns a short-lived, path-scoped reveal cookie.
   // Relay only that named cookie on the key-management route; never forward

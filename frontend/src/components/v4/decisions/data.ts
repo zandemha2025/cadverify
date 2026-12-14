@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, workspaceFetchRequired } from "@/lib/workspace-binding";
 import { useAuth } from "@/components/ui/auth-provider";
 import { explain } from "./domain";
 import { useShell } from "../shell";
@@ -15,14 +16,38 @@ export class RequestProblem extends Error {
   }
 }
 
-async function readJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
-  const res = await fetch(url, {
+// Another request can close the workspace while this body is still arriving.
+function requireWorkspace() {
+  if (!browserWorkspace.identity())
+    throw new RequestProblem(409, "Your workspace changed. Reopen Home before continuing.");
+}
+
+export async function requestResource(url: string, timeoutMs: number, opts: RequestInit = {}) {
+  const response = await workspaceFetchRequired(url, {
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(timeoutMs),
     ...opts,
   });
+  requireWorkspace();
+  return response;
+}
+
+export async function readBlob(response: Response) {
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    requireWorkspace();
+    throw new RequestProblem(response.status, explain(response.status, error));
+  }
+  const blob = await response.blob();
+  requireWorkspace();
+  return blob;
+}
+
+async function readJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
+  const res = await requestResource(url, 120_000, opts);
   const result = res.status === 204 ? null : await res.json().catch(() => null);
+  requireWorkspace();
   if (!res.ok) throw new RequestProblem(res.status, explain(res.status, result));
   if (result === null && res.status !== 204) throw new Error("Missing response");
   return result as T;
@@ -128,6 +153,7 @@ export function useOperation() {
     try {
       const result = await action();
       if (token === generation.current) {
+        requireWorkspace();
         complete(result);
         last.current = null;
       }

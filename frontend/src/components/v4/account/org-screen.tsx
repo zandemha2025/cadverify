@@ -31,6 +31,7 @@ import { SignoffPanel } from "./signoff-panel";
 import { TwoStepRulePanel } from "./two-step-org";
 import { AccountFrame, AccountHead, Banner, Confirm, CopyButton } from "./frame";
 import * as api from "./api";
+import { inWorkspace } from "./action-workspace";
 import {
   ORG_ROLES,
   ORG_ROLE_DOES,
@@ -171,7 +172,7 @@ export function OrgScreen({ authMode, magicLink }: { authMode: string; magicLink
         const self = ask.userId === me;
         const wait = self && switchBlockReason();
         if (wait) return setAskErr(wait);
-        const r = await removeMember(ask.userId);
+        const r = await inWorkspace(expected => removeMember(ask.userId, expected));
         if (!r.ok) {
           setAskErr(/last admin/i.test(r.error) ? "You’re the only admin. Make another member admin first." : r.error);
           return;
@@ -184,7 +185,7 @@ export function OrgScreen({ authMode, magicLink }: { authMode: string; magicLink
         setDone("Member removed.");
         await load();
       } else if (ask.kind === "revoke") {
-        const r = await revokeInvite(ask.inviteId);
+        const r = await inWorkspace(expected => revokeInvite(ask.inviteId, expected));
         if (!r.ok) {
           setAskErr(r.error);
           return;
@@ -414,7 +415,7 @@ function SwitchPanel({ orgs, activeId }: { orgs: api.OrgList; activeId: string }
             setBusy(true);
             setErr(null);
             try {
-              const r = await switchOrganization(pick);
+              const r = await inWorkspace(expected => switchOrganization(pick, expected));
               if (!r.ok) return setErr(r.error);
               window.location.replace(R.home);
             } catch {
@@ -678,7 +679,7 @@ function InvitePanel({ onInvited, domain }: { onInvited: () => void; domain: str
           setBusy(true);
           setErr(null);
           setLink(null);
-          const r = await createInvite(to, role);
+          const r = await inWorkspace(expected => createInvite(to, role, expected));
           setBusy(false);
           if (!r.ok) {
             setErr(r.error);

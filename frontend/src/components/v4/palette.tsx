@@ -10,6 +10,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/ui/auth-provider";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { R } from "./routes";
 import { cx } from "./ui";
 import { useFocusTrap } from "./moments/focus";
@@ -125,7 +126,7 @@ export function Palette({ onPickFile, onShortcuts, singleKeys, checkBlocked = nu
       return;
     }
     const request = new AbortController();
-    fetch(`${API_BASE}/cost-decisions?limit=50`, { cache: "no-store", signal: request.signal })
+    workspaceFetchRequired(`${API_BASE}/cost-decisions?limit=50`, { cache: "no-store", signal: request.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((b) => { if (!request.signal.aborted) setRecs(b?.cost_decisions ?? []); })
       .catch(() => { if (!request.signal.aborted) setRecs([]); });
@@ -135,18 +136,18 @@ export function Palette({ onPickFile, onShortcuts, singleKeys, checkBlocked = nu
   React.useEffect(() => {
     if (!open) return;
     if (machines == null)
-      fetch(`${API_BASE}/machine-inventory`, { cache: "no-store" })
+      workspaceFetchRequired(`${API_BASE}/machine-inventory`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((b) => setMachines(Array.isArray(b) ? b : (b?.machines ?? b?.items ?? [])))
         .catch(() => setMachines([]));
     if (pkgs == null)
-      fetch(`${API_BASE}/rfq-packages?limit=50`, { cache: "no-store" })
+      workspaceFetchRequired(`${API_BASE}/rfq-packages?limit=50`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((b) => setPkgs(b?.packages ?? []))
         .catch(() => setPkgs([]));
     // Parts by file name, program and declared specs (GET /part-context).
     if (parts == null)
-      fetch(`${API_BASE}/part-context?limit=300`, { cache: "no-store" })
+      workspaceFetchRequired(`${API_BASE}/part-context?limit=300`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((b) => setParts(b?.parts ?? []))
         .catch(() => setParts([]));

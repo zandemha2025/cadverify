@@ -28,8 +28,10 @@ import { Content, ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
 import { startCheck } from "./store";
 import { declaredMaterial, recheckMaterial } from "./material-choice";
 import { loadPartMesh, recheckStored } from "./api";
+import { completedCheck, readPartPrice } from "./checked-record";
+import { invalidateSavedParts } from "../home/cache";
 import { listMachines, ownedProcessesFrom } from "@/lib/verify/machine-api";
-import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, qtyWord, savedMeasures, shortId, trimNum } from "./model";
+import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, openingQty, qtyWord, savedMeasures, shortId, trimNum } from "./model";
 import type { ViewerController } from "./viewer";
 import "./part.css";
 
@@ -56,7 +58,7 @@ function rowTitle(row: CatalogRowApi): string {
 }
 
 /** The latest record's headline: which route, what it costs, and how sure. */
-function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null) {
+function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null, yearly: number | null) {
   const previous = d && priorStatus(d);
   if (previous) {
     return {
@@ -82,7 +84,7 @@ function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null) {
   }
   const r = d.result;
   const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
-  const q = qs.includes(10) ? 10 : qs[0];
+  const q = openingQty(qs, yearly);
   const rec = r.decision?.recommendation?.[String(q)] ?? null;
   const est = rec && recommendedEstimate(r.estimates, q, rec);
   const v = readVerification(r);
@@ -144,8 +146,12 @@ export function HistoryPage({ partKey }: { partKey: string }) {
       setRow(mine);
       setCtx(context.context);
       const id = list.cost_decisions[0]?.id ?? mine?.cost_decision?.id ?? null;
-      const [d, a] = await Promise.all([id ? fetchCostDecision(id).catch(() => null) : Promise.resolve(null), mine?.analysis?.id ? fetchAnalysis(mine.analysis.id).then((x) => x.result_json).catch(() => null) : Promise.resolve(null)]);
+      const [{ latest: d, latestError }, a] = await Promise.all([
+        readPartPrice(partKey, id, [], fetchCostDecision),
+        mine?.analysis?.id ? fetchAnalysis(mine.analysis.id).then((x) => x.result_json).catch(() => null) : Promise.resolve(null),
+      ]);
       if (!live) return;
+      if (latestError) throw new Error(latestError);
       setLatest(d);
       setValidation(a);
       setState("ready");
@@ -189,7 +195,9 @@ export function HistoryPage({ partKey }: { partKey: string }) {
   const file = latest?.filename ?? row?.filename ?? validation?.filename ?? "Part";
   const g = validation?.geometry;
   const cg = latest?.result.geometry;
-  const st = standingOf(latest, row);
+  const yearly = ctx?.resolved_annual_volume ?? ctx?.annual_volume ?? null;
+  const st = standingOf(latest, row, yearly);
+  const partHref = R.part(partKey, latest?.id);
   const measures = savedMeasures(g, cg);
   // The kept file: re-check from it, nothing to pick and no check used (POST /parts/{hash}/recheck).
   const recheckKept = async () => {
@@ -197,8 +205,11 @@ export function HistoryPage({ partKey }: { partKey: string }) {
     setRechecking(true);
     try {
       const machines = await listMachines().then((x) => x.machines).catch(() => []);
-      await recheckStored(partKey, { materialClass: recheckMaterial(undefined, null, latest?.result), qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
-      router.push(R.part(partKey));
+      const { cost } = await recheckStored(partKey, { materialClass: recheckMaterial(undefined, null, latest?.result), qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
+      const { priceHref } = completedCheck({ mesh_hash: partKey, cost_decision_id: cost.saved?.id });
+      if (!priceHref) throw new Error("We couldn’t confirm a saved price. The result on this page hasn’t changed.");
+      invalidateSavedParts();
+      router.push(priceHref);
     } catch (e) {
       setRecheckErr(e instanceof Error ? e.message : "The re-check didn’t finish.");
       setRechecking(false);
@@ -271,7 +282,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                     </b>
                   </div>
                   <span style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-                    <Link className="btn ink sm" href={R.part(partKey)}>
+                    <Link className="btn ink sm" href={partHref}>
                       Open the part
                     </Link>
                     <button className="btn sm" type="button" disabled={rechecking} onClick={() => (kept ? void recheckKept() : picker.current?.click())}>
@@ -298,8 +309,8 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                   </span>
                   <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>
                     {kept
-                      ? "Re-check prices this part again with today’s machines and rates, from the file kept with the record · nothing to pick · no check used"
-                      : "Re-check runs this part again with today’s machines and rates · choose its file · the same file doesn’t use another check"}
+                      ? "We’ll use the saved file with today’s machines and rates. This won’t use another check."
+                      : "Choose the original file to use today’s machines and rates. Checking the same file won’t use another check."}
                   </span>
                   {recheckErr ? (
                     <span role="alert" style={{ color: "var(--bad)", fontSize: 12.5 }}>
@@ -336,7 +347,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                   <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     {latest ? (
                       <>
-                        <Link className="btn sm ink" href={st.verdict === "Ruled out" ? `${R.part(partKey)}?lens=use` : R.part(partKey)}>
+                        <Link className="btn sm ink" href={R.part(partKey, latest.id, st.verdict === "Ruled out" ? { lens: "use" } : undefined)}>
                           {st.verdict === "Ruled out" ? "Change the conditions or material" : "Open the part"}
                         </Link>
                         <Link className="btn sm" href={R.record(latest.id)}>
@@ -355,7 +366,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
           )}
         </Content>
       </section>
-      <HistorySheet partKey={partKey} />
+      <HistorySheet partKey={partKey} yearly={yearly} />
     </main>
   );
 }
@@ -512,7 +523,7 @@ function WhereUsed({ partKey, file, ctx, onCtx }: { partKey: string; file: strin
   );
 }
 
-function HistorySheet({ partKey }: { partKey: string }) {
+function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | null }) {
   const [rows, setRows] = React.useState<CostDecisionSummary[]>([]);
   const [cursor, setCursor] = React.useState<string | null>(null);
   const [more, setMore] = React.useState(false);
@@ -541,10 +552,12 @@ function HistorySheet({ partKey }: { partKey: string }) {
   }, [load, n]);
   React.useEffect(() => {
     if (!open || details[open]) return;
-    fetchCostDecision(open)
-      .then((d) => setDetails((x) => ({ ...x, [open]: d })))
-      .catch(() => setDetails((x) => ({ ...x, [open]: "error" })));
-  }, [open, details]);
+    let current = true;
+    void readPartPrice(partKey, open, [], fetchCostDecision).then(({ latest }) => {
+      if (current) setDetails((x) => ({ ...x, [open]: latest ?? "error" }));
+    });
+    return () => { current = false; };
+  }, [open, details, partKey]);
   const outcomes = rows.filter((r) => r.user_disposition).length;
   return (
     <aside className="sheet" aria-label="Decision history">
@@ -587,7 +600,7 @@ function HistorySheet({ partKey }: { partKey: string }) {
                 const det = d && d !== "error" ? d : null;
                 const crossover = det && toolingCrossover(det.result);
                 const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
-                const q = qs.includes(10) ? 10 : qs[0];
+                const q = openingQty(qs, yearly);
                 const previous = (det && priorStatus(det)) || priorStatus(r);
                 const pick = previous ? null : det?.result.decision?.recommendation?.[String(q)];
                 const est = pick && det ? recommendedEstimate(det.result.estimates, q, pick) : null;
@@ -600,7 +613,7 @@ function HistorySheet({ partKey }: { partKey: string }) {
                       <span>
                         <b>{when(r.created_at)}</b>
                         <small>
-                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, r.make_now_process ? methodName(r.make_now_process) : "no route priced", qs.length ? `${qtyWord(qs[0])}–${qtyWord(qs[qs.length - 1])}` : null, previous].filter(Boolean).join(" · ")}
+                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, rec ? methodName(rec.process) : det ? "no route priced" : null, qs.length ? `At ${qtyWord(q)}` : null, previous].filter(Boolean).join(" · ")}
                         </small>
                       </span>
                       <span className={`chip ${previous ? "c-warn" : r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>

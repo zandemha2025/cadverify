@@ -1,4 +1,5 @@
 import { partCheckHeaders } from "./check-id.ts";
+import { workspaceFetch } from "../workspace-binding.ts";
 /**
  * Assembly client for the Verify stage.
  *
@@ -337,7 +338,7 @@ async function postAssembly(file: File, format: "json" | "glb" | "analysis"): Pr
   const form = new FormData();
   form.append("file", file);
   try {
-    return await fetch(`${API_BASE}/validate/assembly?format=${format}`, {
+    return await workspaceFetch(`${API_BASE}/validate/assembly?format=${format}`, {
       method: "POST",
       headers: partCheckHeaders(file),
       body: form,

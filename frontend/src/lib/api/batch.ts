@@ -1,12 +1,13 @@
 /**
  * Batch API client -- create, progress, items, CSV export, cancel, list.
  *
- * Reuses the centralized apiClient from @/lib/api for auth headers,
- * rate-limit extraction, retries, and error handling.
+ * Shared by the legacy batch screens and the workspace-bound v4 shell.
  */
 
 import { API_BASE } from "../api-base";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch, workspaceFetchRequired } from "../workspace-binding";
 import {
+  apiProblemDetail,
   apiRecoveryMessage,
   networkRecoveryMessage,
 } from "../api-recovery";
@@ -138,10 +139,11 @@ export interface BatchListResponse {
 async function apiFetch(
   url: string,
   options: RequestInit = {},
+  send = workspaceFetch,
 ): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(url, options);
+    res = await send(url, options);
   } catch {
     throw new Error(networkRecoveryMessage("batch"));
   }
@@ -156,6 +158,9 @@ async function apiFetch(
     };
     const detail = body.detail;
     const code = detail && typeof detail === "object" ? detail.code : body.code;
+    if (res.status === 409 && code === "batch_options_changed") {
+      throw new BatchApiError(apiProblemDetail(payload) ?? "Check Batches for the original job before choosing the ZIP again.", res.status, code);
+    }
     const acceptedBatch = acceptedBatchFromErrorPayload(payload);
     throw new BatchApiError(
       apiRecoveryMessage({
@@ -176,8 +181,9 @@ async function apiFetch(
 async function apiFetchJson<T>(
   url: string,
   options: RequestInit = {},
+  send = workspaceFetch,
 ): Promise<T> {
-  const res = await apiFetch(url, options);
+  const res = await apiFetch(url, options, send);
   return res.json() as Promise<T>;
 }
 
@@ -190,6 +196,8 @@ async function apiFetchJson<T>(
  * Uses FormData -- browser sets Content-Type with boundary automatically.
  */
 export interface CreateBatchOptions {
+  /** A v4 caller must never fall back to a legacy upload before binding. */
+  requireWorkspace?: boolean;
   webhookUrl?: string;
   webhookSecret?: string;
   manifest?: File;
@@ -224,14 +232,35 @@ export async function createBatch(
   // Fail closed when capability discovery itself is unavailable (including
   // rollout 404/501). Only an explicit direct_upload:false response authorizes
   // the legacy multi-GB proxied FormData path.
-  const capabilities = await getUploadCapabilities();
+  const bound = options?.requireWorkspace || browserWorkspace.identity() !== null;
+  const send = bound ? workspaceFetchRequired : workspaceFetch;
+  const capabilities = await getUploadCapabilities((url, init) => send(String(url), init));
 
   const formData = new FormData();
+  let finishUpload: (() => void) | undefined;
   if (capabilities.direct_upload) {
-    const directUploadId = await uploadBatchZipDirect(file, {
-      onProgress: options?.onUploadProgress,
-    });
-    formData.append("direct_upload_id", directUploadId);
+    if (bound) {
+      // The native uploader confirms membership before hashing, scopes resume
+      // records to the workspace and validates the destination and receipt.
+      const { uploadPart, forgetResume } = await import("./part-upload");
+      const uploaded = await uploadPart(file, ({ phase, done, total }) => {
+        reportUploadProgress(options, {
+          stage: phase === "finishing" ? "completing" : phase,
+          percent: total ? Math.floor(100 * done / total) : null,
+          uploadedBytes: phase === "hashing" ? 0 : done,
+          totalBytes: total,
+        });
+      }, undefined, "batch_zip", {
+        kind: "batch", manifest: options?.manifest,
+        concurrencyLimit: options?.concurrencyLimit, webhook: !!options?.webhookUrl,
+      });
+      formData.append("direct_upload_id", uploaded.uploadId);
+      finishUpload = () => forgetResume(uploaded.resumeKey);
+    } else {
+      const id = await uploadBatchZipDirect(file, { onProgress: options?.onUploadProgress });
+      formData.append("direct_upload_id", id);
+      finishUpload = () => finalizeDirectUploadAttempt(file);
+    }
     reportUploadProgress(options, {
       stage: "creating",
       percent: 100,
@@ -259,12 +288,25 @@ export async function createBatch(
     formData.append("concurrency_limit", String(options.concurrencyLimit));
   }
 
-  const result = await apiFetchJson<BatchCreateResponse>(`${API_BASE}/batch`, {
-    method: "POST",
-    body: formData,
-  });
-  if (capabilities.direct_upload) finalizeDirectUploadAttempt(file);
-  return result;
+  if (bound && (!capabilities.direct_upload || options?.manifest) && !(await browserWorkspace.confirmUpload())) {
+    const message = capabilities.direct_upload
+      ? "The ZIP uploaded, but we couldn’t confirm your workspace. The manifest wasn’t sent. Reopen Home and try again."
+      : UNCONFIRMED_WORKSPACE;
+    throw new BatchApiError(message, 409, "access_unconfirmed");
+  }
+  try {
+    const result = await apiFetchJson<BatchCreateResponse>(`${API_BASE}/batch`, {
+      method: "POST",
+      body: formData,
+    }, send);
+    finishUpload?.();
+    return result;
+  } catch (error) {
+    // The server confirmed this upload belongs to a different job. Network
+    // errors and ordinary conflicts still need the original key for recovery.
+    if (error instanceof BatchApiError && error.status === 409 && error.code === "batch_options_changed") finishUpload?.();
+    throw error;
+  }
 }
 
 /**

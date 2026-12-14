@@ -141,12 +141,56 @@ def test_production_saml_login_records_one_time_request_state(
 
 @patch("src.auth.saml._saml_provision_login", new_callable=AsyncMock)
 @patch("src.auth.saml._build_auth")
+def test_saml_acs_returns_to_the_same_host_workspace(mock_build_auth, mock_provision, monkeypatch):
+    from fastapi import FastAPI
+
+    from src.auth.dashboard_session import unsign
+    from src.auth.saml import router
+
+    monkeypatch.setenv("DASHBOARD_ORIGIN", "https://workspace.example/")
+    monkeypatch.delenv("SESSION_COOKIE_DOMAIN", raising=False)
+    mock_build_auth.return_value = _mock_saml_auth()
+    mock_provision.return_value = _login_result(42)
+    app = FastAPI()
+    app.include_router(router, prefix="/auth")
+    client = TestClient(app, base_url="https://workspace.example", follow_redirects=False)
+    resp = client.post("/auth/saml/acs", data={"SAMLResponse": "base64data"})
+
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "https://workspace.example/login/complete"
+    assert "cv_mint_once" not in resp.headers.get("set-cookie", "")
+    assert unsign(client.cookies["dash_session"]) == 42
+    for url in (resp.headers["location"], "https://workspace.example/app"):
+        assert "dash_session=" in client.build_request("GET", url).headers.get("cookie", "")
+
+
+@patch("src.auth.saml._saml_provision_login", new_callable=AsyncMock)
+@patch("src.auth.saml._build_auth")
+def test_saml_acs_split_host_fails_before_provisioning(mock_build_auth, mock_provision, monkeypatch):
+    from fastapi import FastAPI
+    from src.auth.saml import router
+
+    monkeypatch.setenv("DASHBOARD_ORIGIN", "https://workspace.example")
+    monkeypatch.delenv("SESSION_COOKIE_DOMAIN", raising=False)
+    mock_build_auth.return_value = _mock_saml_auth()
+    mock_provision.return_value = _login_result(42)
+    app = FastAPI()
+    app.include_router(router, prefix="/auth")
+    client = TestClient(app, base_url="https://login.workspace.example", follow_redirects=False)
+    resp = client.post("/auth/saml/acs", data={"SAMLResponse": "base64data"})
+    assert resp.status_code == 503
+    assert "location" not in resp.headers and "dash_session=" not in resp.headers.get("set-cookie", "")
+    mock_provision.assert_not_awaited()
+
+
+@patch("src.auth.saml._saml_provision_login", new_callable=AsyncMock)
+@patch("src.auth.saml._build_auth")
 def test_saml_acs_provisions_user(mock_build_auth, mock_provision):
     """POST /auth/saml/acs provisions user and sets session cookie."""
     mock_build_auth.return_value = _mock_saml_auth()
     mock_provision.return_value = _login_result(42)
     app = _make_app("saml")
-    client = TestClient(app, follow_redirects=False)
+    client = TestClient(app, base_url="https://cadverify.com", follow_redirects=False)
 
     resp = client.post("/auth/saml/acs", data={"SAMLResponse": "base64data"})
     assert resp.status_code == 303
@@ -168,7 +212,7 @@ def test_production_saml_acs_correlates_and_consumes_request_once(
     mock_provision.return_value = _login_result(42)
     mock_consume.return_value = "saml-request-123"
     app = _make_app("saml")
-    client = TestClient(app, follow_redirects=False)
+    client = TestClient(app, base_url="https://cadverify.com", follow_redirects=False)
     relay_state = "A" * 43
 
     with patch.dict(os.environ, {"RELEASE": "prod-sha"}):
@@ -191,7 +235,7 @@ def test_production_saml_acs_rejects_missing_expired_or_replayed_state(
     mock_build_auth.return_value = mock_auth
     mock_consume.return_value = None
     app = _make_app("saml")
-    client = TestClient(app, follow_redirects=False)
+    client = TestClient(app, base_url="https://cadverify.com", follow_redirects=False)
 
     with patch.dict(os.environ, {"RELEASE": "prod-sha"}):
         resp = client.post(
@@ -221,7 +265,7 @@ def test_saml_acs_applies_group_assignment(
     )
     mock_provision.return_value = _login_result(42, assignment)
     app = _make_app("saml")
-    client = TestClient(app, follow_redirects=False)
+    client = TestClient(app, base_url="https://cadverify.com", follow_redirects=False)
 
     resp = client.post("/auth/saml/acs", data={"SAMLResponse": "base64data"})
 
@@ -249,7 +293,7 @@ def test_saml_acs_ambiguous_group_mapping_blocks_session(
         ["org-one", "org-two"]
     )
     app = _make_app("saml")
-    client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+    client = TestClient(app, base_url="https://cadverify.com", follow_redirects=False, raise_server_exceptions=False)
 
     resp = client.post("/auth/saml/acs", data={"SAMLResponse": "base64data"})
 
@@ -545,7 +589,6 @@ async def test_saml_provision_delegates_one_atomic_login(mock_provision):
     mock_provision.assert_awaited_once_with(
         email="User@Example.com",
         provider="saml",
-        key_name="SAML Default",
         default_role="viewer",
         identity=FederatedIdentity(
             provider="saml",

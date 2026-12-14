@@ -33,10 +33,11 @@ export const WHERE: FactSection = {
   title: "Where your files are kept",
   short: "ScaleCAD processes uploads on its servers and saves files and results for your organization.",
   rows: [
+    { k: "Incoming files", v: "Your browser can send large CAD files and batch ZIPs to temporary storage before a check. This can be in a different region from your saved files. Check both locations below." },
     { k: "Saved parts", v: "A check can save the original CAD file and a copy in millimetres for costing. Repairs create a new part and leave the original unchanged." },
     { k: "3D views", v: "The workspace loads saved parts from the server and can keep previews in memory. For large files ScaleCAD can also save a 3D preview in GLB format alongside the part." },
     { k: "Failed checks", v: "A failed check can leave a file name, error details or files already saved. Temporary uploads can remain until cleanup succeeds." },
-    { k: "In this browser", v: "During verification or billing, this browser can store a small file with your account email. ScaleCAD stops using that copy after 2 hours." },
+    { k: "In this browser", v: "If you run out of checks, this browser can save a file with your account and workspace IDs. ScaleCAD can reopen it for up to 2 hours. Expired copies and older files linked by email can remain until the next successful lookup or save." },
     { k: "Large uploads", v: "To resume an upload, the browser stores the file name, size, modification time and fingerprint. Resume details expire after 23 hours. Expired data can remain on the device until cleared." },
     { k: "Older previews", v: "Older versions saved file names and 3D previews in this browser. The workspace tries to remove that cache when you open it. Other tabs can delay removal." },
   ],
@@ -96,9 +97,12 @@ export const TRANSIT: FactSection = {
   ],
 };
 
-/** This deployment's own configuration, from GET /api/v1/deployment (null when it couldn't be read). */
+type StorageFacts = { kind: "local" | "s3"; region: string | null; encryption: "sse-kms" | null; s3_compatible: boolean };
+
+/** Older versions of GET /api/v1/deployment describe saved files only. */
 export type DeploymentFacts = {
-  file_storage: { kind: "local" | "s3"; region: string | null; encryption: "sse-kms" | null; s3_compatible: boolean };
+  file_storage: StorageFacts;
+  direct_upload_storage?: StorageFacts | null;
   declared: { hosting: string | null; data_region: string | null; encryption_at_rest: string | null; backup_retention_days: number | null };
 };
 
@@ -109,11 +113,11 @@ function declaration(text: string | null | undefined) {
   return value ? `${value}.` : NOT_STATED;
 }
 
-function fileStorage(store: DeploymentFacts["file_storage"] | undefined) {
+function fileStorage(store: StorageFacts | null | undefined) {
   if (store?.kind === "local") return "On the server’s own disk.";
   if (store?.kind !== "s3" || typeof store.s3_compatible !== "boolean") return NOT_STATED;
   const service = store.s3_compatible ? "S3-compatible object store" : "Amazon S3";
-  const region = typeof store.region === "string" && store.region.trim() ? store.region.trim() : "not stated";
+  const region = !store.s3_compatible && typeof store.region === "string" && store.region.trim() ? store.region.trim() : "not stated";
   const kms = store.encryption === "sse-kms" ? " ScaleCAD requests SSE-KMS when writing to this store." : "";
   return `${service}, region ${region}.${kms}`;
 }
@@ -126,7 +130,8 @@ export function hostingSection(d: DeploymentFacts | null): FactSection {
     title: "Hosting",
     note: "File storage comes from the application settings. The operator supplies the other details. A storage region alone cannot tell you where every copy lives.",
     rows: [
-      { k: "File storage", v: fileStorage(d?.file_storage) },
+      { k: "Saved files", v: fileStorage(d?.file_storage) },
+      { k: "Temporary uploads", v: fileStorage(d?.direct_upload_storage) },
       { k: "Hosting provider", v: declaration(declared?.hosting) },
       { k: "Data region", v: declaration(declared?.data_region) },
       { k: "Encryption at rest", v: declaration(declared?.encryption_at_rest) },
@@ -136,7 +141,8 @@ export function hostingSection(d: DeploymentFacts | null): FactSection {
     ],
   };
 }
-// sync in services/customer_sync.py runs independently of browser analytics.
+
+// Account sync in services/customer_sync.py runs independently of browser analytics.
 export const ACCOUNT: FactSection = {
   id: "account",
   title: "Your account details",
@@ -168,7 +174,7 @@ export const ACCESS: FactSection = {
   title: "Sign-in and access",
   short: "Organizations can assign roles, require two-step sign-in and manage API keys.",
   rows: [
-    { k: "Sign-in", v: "Options include a password of 8 to 128 characters, a single-use email link and Google. ScaleCAD stores passwords as Argon2id hashes. Single sign-on through SAML or OIDC is set up with ScaleCAD support for your organization." },
+    { k: "Sign-in", v: "Open Sign in to see the methods available on this site. These can include a password or a single-use email link. ScaleCAD stores passwords of 8 to 128 characters as Argon2id hashes. Single sign-on through SAML or OIDC is set up with ScaleCAD support for your organization." },
     { k: "Two-step sign-in", v: "An admin can require it for members. Use an authenticator app or one of ten single-use recovery codes. After five wrong codes, entry pauses for at least 15 minutes. Single sign-on uses the identity provider’s checks." },
     { k: "Sessions", v: "A signed session cookie lasts up to 30 days. Use Security to sign out other browsers or every browser." },
     { k: "Roles", v: "Admins manage the organization. Members can check parts and edit records. Viewers can read records." },
@@ -211,7 +217,7 @@ export const SERVICES: Service[] = [
   { name: "Stripe (payments)", gets: "Billing and payment details", when: "When you use paid services" },
   { name: "Cloudflare Turnstile", gets: "Browser verification details", when: "When enabled for account or pilot forms" },
   { name: "Google or your organization’s sign-in provider", gets: "The sign-in request and account identifiers", when: "When you sign in through that provider" },
-  { name: "Notion (ScaleCAD’s customer list)", gets: "Account ID, email, phone and name if supplied, time zone, sign-in method, registration date and last visit. Saved campaign and location details if available. No CAD files, file names or results", when: "When enabled for your account, independent of analytics" },
+  { name: "Notion (ScaleCAD’s customer list)", gets: "Account ID, email, contact phone and name if supplied, time zone, sign-in method, registration date and last visit. Saved campaign and location details if available. No CAD files, file names or results", when: "When enabled for your account, independent of analytics" },
   { name: "Replicate (Photo to 3D)", gets: "Processed images from your photos", when: "Only for remote processing with your consent" },
   { name: "Webhook recipients", gets: "Event details configured for delivery", when: "When an organization connects an endpoint and the event occurs" },
   { name: "Trace collector", gets: "Request and organization identifiers, timing and size information", when: "When the operator enables trace export" },

@@ -96,3 +96,16 @@ test("one uploaded part shares its allowance ID across DFM, cost and preview", a
     assert.notEqual(partCheckHeaders(recheck)["x-part-check-id"], id);
   } finally { fetchMock.mock.restore(); }
 });
+
+test("an unconfirmed workspace receives no photographs", async (t) => {
+  const { browserWorkspace, UNCONFIRMED_WORKSPACE } = await import("./workspace-binding.ts");
+  browserWorkspace.bind(7, "shop");
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    calls.push(path);
+    return new Response(null, { status: 503 });
+  });
+  const file = new File(["private"], "private.png");
+  await assert.rejects(api.submitReconstruction([file]), { message: UNCONFIRMED_WORKSPACE });
+  assert.deepEqual(calls, ["/api/proxy/orgs"]);
+});

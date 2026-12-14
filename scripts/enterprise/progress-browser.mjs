@@ -26,6 +26,7 @@ async def setup():
     try:
         data = await f["seed"](secrets.token_hex(6), pw)
         print(json.dumps(dict(user=data["owner"]["email"], pw=pw,
+            account=data["owner"]["id"], org=data["org"]["id"],
             ids=[data["decisions"][key]["id"] for key in ("A","B")],
             frame=base64.b64encode(welded_frame()).decode(),
             panel=base64.b64encode(trimesh.creation.box(extents=[20, 12, 3]).export(file_type="stl")).decode(),
@@ -57,13 +58,13 @@ page.on("console", (message) => {
   errors.push(resource ? "resource error" : "console error");
 });
 
-async function post(route, data) {
-  const result = await page.evaluate(async ({ route, data }) => {
+async function post(route, data, headers = {}) {
+  const result = await page.evaluate(async ({ route, data, headers }) => {
     const res = await fetch(route, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+      method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(data),
     });
     return { code: res.status, pkg: route.endsWith("rfq-packages") ? (await res.json()).package : null };
-  }, { route, data });
+  }, { route, data, headers });
   assert(result.code >= 200 && result.code < 300, route + " failed HTTP " + result.code);
   return result.pkg;
 }
@@ -72,6 +73,8 @@ async function packages(held) {
   const title = held ? "Held sourcing check" : "Eligible sourcing check";
   const pkg = await post("/api/proxy/rfq-packages", {
     title, decision_ids: held ? fixture.ids : fixture.ids.slice(0, 1),
+  }, {
+    "X-ScaleCAD-Account-ID": String(fixture.account), "X-ScaleCAD-Workspace-ID": fixture.org,
   });
   assert.equal(pkg.release_ready, !held);
   for (const v4 of [true, false]) {
@@ -268,7 +271,7 @@ async function storedPanel(pickPlastic) {
   check(name + " submits expected choice", pickPlastic
     ? payload.material_class === "polymer" && job.material_class === "polymer"
     : !Object.hasOwn(payload, "material_class") && job.material_class === null);
-  await page.waitForURL(url => /^\/app\/part\/[a-f0-9]{64}$/.test(url.pathname), { timeout: 120_000 });
+  await page.waitForURL(url => /^\/app\/part\/[a-f0-9]{64}$/.test(url.pathname) && url.searchParams.has("record"), { timeout: 120_000 });
   await page.getByRole("navigation", { name: "Questions about this part" }).waitFor();
   const { completed, decision } = await page.evaluate(async checkId => {
     const read = async route => {
@@ -281,9 +284,12 @@ async function storedPanel(pickPlastic) {
     const decision = await read("cost-decisions/" + encodeURIComponent(completed.cost_decision_id));
     return { completed, decision };
   }, job.check_id);
+  const opened = new URL(page.url());
   check(name + " checks uploaded file", completed.status === "done" && completed.source === "upload" &&
-    completed.mesh_hash === decision.mesh_hash && completed.part_url === new URL(page.url()).pathname &&
-    completed.cost_decision_id === decision.id && completed.timings_ms?.pricing >= 0);
+    completed.mesh_hash === decision.mesh_hash && opened.pathname === "/app/part/" + completed.mesh_hash &&
+    completed.cost_decision_id === decision.id && completed.part_url === opened.pathname + "?record=" + decision.id &&
+    opened.searchParams.getAll("record").length === 1 && opened.searchParams.get("record") === decision.id &&
+    completed.timings_ms?.pricing >= 0);
   const result = decision.result;
   const origin = result.assumptions.find(a => a.name === "material_class")?.provenance;
   const sheet = result.estimates.some(e => e.process === "sheet_metal");

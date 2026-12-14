@@ -259,24 +259,24 @@ export function Finance({ plan }: { plan: Simulation }) {
             : "No origin records for this scenario"
         }
       >
-        <p>
+        <p dir="auto">
           Each local amount needs its own source line. Repeated and expired references are excluded.
           This simulation produces no official local content score.
         </p>
         <ul className="desk-list">
           {stock?.origins.map((row, i) => (
             <li key={i}>
-              <b>
-                {displayValue(row.origin)} · {amount(row.amount, stock.currency)}
+              <b dir="auto">
+                {displayValue(row.origin)} · <bdi dir="ltr">{amount(row.amount, stock.currency)}</bdi>
               </b>
-              <p>
-                {row.reference ?? "No origin record"} · {row.reason ?? "Included"}
+              <p dir="auto">
+                <bdi>{row.reference ?? "No origin record"}</bdi> · {row.reason ?? "Included"}
                 {row.valid_through != null && <> · Valid through day {row.valid_through}</>}
               </p>
             </li>
           ))}
         </ul>
-        {stock && <p>Excluded or unattributed · {amount(stock.excluded_origin_cents, stock.currency)}</p>}
+        {stock && <p dir="auto">Excluded or unattributed · {amount(stock.excluded_origin_cents, stock.currency)}</p>}
       </Breakdown>
     </>
   );

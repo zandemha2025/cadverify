@@ -530,6 +530,7 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/lab.log"
           backend/.venv/bin/python scripts/enterprise/package_receipts.py collect lab \
             "$RUNNER_TEMP/lab.log" "$RUNNER_TEMP/lab.json" --revision "$GITHUB_SHA"
+          backend/.venv/bin/python -m pytest -q scripts/ci/tests/test_deploy_prod.py
           scripts/enterprise/verify.sh "$RUNNER_TEMP/supplier-proof"
 
       - name: Save lab case matches
@@ -626,6 +627,7 @@ jobs:
             ${{ runner.temp }}/model-proof/*-chart/chart.mmd
             ${{ runner.temp }}/identity-proof/result.json
             ${{ runner.temp }}/supplier-proof/base.txt
+            ${{ runner.temp }}/supplier-proof/control.log
             ${{ runner.temp }}/supplier-proof/weldment-controls.json
             ${{ runner.temp }}/supplier-proof/planning-controls.json
             ${{ runner.temp }}/supplier-proof/fusion/results.json
@@ -678,6 +680,13 @@ jobs:
             ${{ runner.temp }}/decision-proof/weldment/results.json
             ${{ runner.temp }}/decision-proof/weldment/weldment-*.png
 
+      - name: Create a temporary email-link secret for the disposable app
+        if: matrix.suite == 'conversion'
+        run: |
+          secret="$(openssl rand -base64 32)"
+          printf '::add-mask::%s\n' "$secret"
+          printf 'MAGIC_LINK_SECRET=%s\n' "$secret" >> "$GITHUB_ENV"
+
       - name: Start full local app
         id: enterprise_app
         if: matrix.suite == 'app' || matrix.suite == 'conversion'
@@ -715,6 +724,7 @@ jobs:
       - name: Verify homepage, account and two private part results
         if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
         id: first_part
+        timeout-minutes: 8
         env:
           NEXT_PUBLIC_UI_V4: "1"
           DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
@@ -723,14 +733,25 @@ jobs:
 
       - name: Verify email signup after a client-side sign-in transition
         if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.first_part.outcome != 'skipped' }}
+        timeout-minutes: 8
         env:
           NEXT_PUBLIC_UI_V4: "1"
           DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
           REDIS_URL: redis://localhost:6379
         run: node frontend/scripts/site-redesign-states.mjs
 
+      - name: Check passwordless workspace entry, one-time use and account records
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        timeout-minutes: 8
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
+        run: node frontend/scripts/account-landing.mjs
+
       - name: Keep private previews scoped to a workspace and test deletion
         if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        timeout-minutes: 8
         env:
           NEXT_PUBLIC_UI_V4: "1"
           DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify

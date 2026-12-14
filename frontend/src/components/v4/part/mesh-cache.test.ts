@@ -1,6 +1,9 @@
+import { browserWorkspace } from "../../../lib/workspace-binding.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { forgetPreviews, loadStoredPreview, retireLegacyPreviews, type MeshResult } from "./mesh-cache.ts";
+
+browserWorkspace.bind(7, "workshop");
 
 const key = "a".repeat(64);
 const allowed = () => Response.json({ mesh_hash: key, kept: true });
@@ -58,6 +61,9 @@ test("every saved view checks its workspace, coalesces concurrent builds, then d
   for (const { arguments: [url, options] } of status.mock.calls) {
     assert.equal(url, `/api/proxy/parts/${key}/source-status`);
     assert.equal(options?.cache, "no-store");
+    const headers = new Headers(options?.headers);
+    assert.equal(headers.get("X-ScaleCAD-Account-ID"), "7");
+    assert.equal(headers.get("X-ScaleCAD-Workspace-ID"), "workshop");
   }
 });
 

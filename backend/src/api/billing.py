@@ -25,7 +25,7 @@ from src.auth.catalog_allowance import free_catalog_parts
 from src.auth.email_tiers import personal_checks, work_checks
 from src.auth.rate_limit import limiter
 from src.auth.require_api_key import AuthedUser, require_api_key
-from src.auth.validation_caps import PRO_ACTIVE_STATUSES, pro_monthly_checks
+from src.auth.validation_caps import PRO_ACTIVE_STATUSES, pro_monthly_checks, sms_verification_required
 from src.billing.stripe_client import (
     StripeError,
     billing_enabled,
@@ -62,7 +62,7 @@ class ReturnBody(BaseModel):
 
 
 _RETURN_PATHS = {
-    "verify": {"success": "/verify?upgraded=1", "cancel": "/pricing?checkout=cancelled", "portal": "/history"},
+    "verify": {"success": "/verify?upgraded=1", "cancel": "/history?checkout=cancelled", "portal": "/history"},
     "app": {"success": "/app?upgraded=1", "cancel": "/app/account/billing?checkout=cancelled", "portal": "/app/account/billing"},
 }
 
@@ -112,11 +112,11 @@ async def _pro_price() -> dict | None:
 
 @webhook_router.get("/plans")
 async def public_plans() -> dict:
-    """Public plan facts for the pricing and sign-up pages."""
+    """Public plan facts for account entry and billing."""
     enabled = billing_enabled()
     return {
         "free": {"work_checks": work_checks(), "personal_checks": personal_checks(),
-                 "catalog_parts": free_catalog_parts()},
+                 "catalog_parts": free_catalog_parts(), "phone_verification_required": sms_verification_required()},
         "pro": {
             "checkout_available": enabled,
             "monthly_checks": pro_monthly_checks(),

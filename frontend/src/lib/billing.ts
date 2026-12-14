@@ -4,9 +4,14 @@
  * and entitlement; these helpers only follow the URL it returns.
  */
 
+import { UI_V4 } from "./ui-v4-flag.ts";
+import { accountHeaders } from "./workspace-binding.ts";
+
 type Fetcher = typeof fetch;
 
-export const PRO_SIGN_IN_HREF = "/login?next=%2Fpricing%3Fplan%3Dpro#magic-link";
+const APP_SIGN_IN = "/login?next=%2Fapp%2Faccount%2Fbilling";
+export const PRO_SIGN_IN_HREF = UI_V4 ? APP_SIGN_IN : "/login?next=%2Fhistory";
+export const BILLING_CHANGED = "The signed-in account changed. Reload and check which account is open before continuing.";
 export const SALES_MAILTO = "mailto:nazeem@scalecad.ai?subject=ScaleCAD%20Pro";
 
 export type BillingStatus = {
@@ -22,6 +27,7 @@ export type BillingOutcome =
   | { kind: "redirect"; url: string }
   | { kind: "sign_in"; href: string }
   | { kind: "manage" }
+  | { kind: "changed"; message: string }
   | { kind: "error"; message: string };
 
 const STRIPE_HOSTS = new Set(["checkout.stripe.com", "billing.stripe.com"]);
@@ -37,16 +43,6 @@ export function isStripeUrl(value: unknown): value is string {
   }
 }
 
-async function post(path: string, fetcher: Fetcher): Promise<{ status: number; body: unknown }> {
-  const res = await fetcher(path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: "{}",
-  });
-  return { status: res.status, body: await res.json().catch(() => null) };
-}
-
-// Self-contained (no project imports) so any test loader can render it.
 function problemMessage(body: unknown): string | null {
   if (!body || typeof body !== "object") return null;
   const detail = (body as { detail?: unknown }).detail;
@@ -61,39 +57,55 @@ function code(body: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-export async function requestCheckout(fetcher: Fetcher = fetch): Promise<BillingOutcome> {
+/** A link is for the user who chose it, even if a different account signs in on another tab. */
+export async function requestBillingLink(
+  kind: "checkout" | "portal",
+  userId: number,
+  returnTo: "app" | "verify",
+  fetcher: Fetcher = fetch,
+): Promise<BillingOutcome> {
+  const failed = kind === "checkout" ? "Checkout didn’t open." : "Billing didn’t open.";
   try {
-    const { status, body } = await post("/api/proxy/billing/checkout", fetcher);
-    if (status === 401) return { kind: "sign_in", href: PRO_SIGN_IN_HREF };
-    if (status === 409 && code(body) === "already_pro") return { kind: "manage" };
-    const url = (body as { url?: unknown } | null)?.url;
-    if (status === 200 && isStripeUrl(url)) return { kind: "redirect", url };
-    return { kind: "error", message: problemMessage(body) ?? "Checkout didn't open. Try again, or email us and we'll set it up." };
+    const res = await fetcher(`/api/proxy/billing/${kind}`, {
+      method: "POST",
+      headers: { ...accountHeaders(userId), "content-type": "application/json" },
+      body: JSON.stringify({ return_to: returnTo }),
+      redirect: "error",
+    });
+    const body = await res.json().catch(() => null);
+    if (res.status === 401) return { kind: "sign_in", href: returnTo === "app" ? APP_SIGN_IN : "/login?next=%2Fhistory" };
+    if (res.status === 409) {
+      if (code(body) === "workspace_changed" || res.headers.get("x-scalecad-workspace-changed") === "1") {
+        return { kind: "changed", message: BILLING_CHANGED };
+      }
+      if (kind === "checkout" && code(body) === "already_pro") return { kind: "manage" };
+    }
+    if (res.status === 200 && isStripeUrl(body?.url)) return { kind: "redirect", url: body.url };
+    return { kind: "error", message: problemMessage(body) ?? failed };
   } catch {
-    return { kind: "error", message: "Checkout didn't open. Check your connection and try again." };
+    return { kind: "error", message: failed + " Check your connection and try again." };
   }
 }
 
-export async function requestPortal(fetcher: Fetcher = fetch): Promise<BillingOutcome> {
-  try {
-    const { status, body } = await post("/api/proxy/billing/portal", fetcher);
-    if (status === 401) return { kind: "sign_in", href: "/login?next=%2Fhistory" };
-    const url = (body as { url?: unknown } | null)?.url;
-    if (status === 200 && isStripeUrl(url)) return { kind: "redirect", url };
-    return { kind: "error", message: problemMessage(body) ?? "Billing didn't open. Try again shortly." };
-  } catch {
-    return { kind: "error", message: "Billing didn't open. Check your connection and try again." };
-  }
+export function requestCheckout(userId: number, fetcher: Fetcher = fetch): Promise<BillingOutcome> {
+  return requestBillingLink("checkout", userId, UI_V4 ? "app" : "verify", fetcher);
 }
 
-let cachedStatus: Promise<BillingStatus | null> | null = null;
+export function requestPortal(userId: number, fetcher: Fetcher = fetch): Promise<BillingOutcome> {
+  return requestBillingLink("portal", userId, UI_V4 ? "app" : "verify", fetcher);
+}
 
-/** One status read per page load; null when signed out or unavailable. */
-export function billingStatus(fetcher: Fetcher = fetch): Promise<BillingStatus | null> {
-  cachedStatus ??= fetcher("/api/proxy/billing", { cache: "no-store" })
-    .then((res) => (res.ok ? res.json() : null))
+type BillingRead = BillingStatus | "changed" | null;
+let cachedStatus: { userId: number; value: Promise<BillingRead> } | null = null;
+
+/** Repeated controls on the same page share a lookup for the same user only. */
+export async function billingStatus(userId: number, fetcher: Fetcher = fetch): Promise<BillingRead> {
+  if (cachedStatus && cachedStatus.userId === userId) return cachedStatus.value;
+  const value = fetcher("/api/proxy/billing", { headers: accountHeaders(userId), cache: "no-store" })
+    .then((res) => res.status === 409 ? "changed" : res.ok ? res.json() : null)
     .catch(() => null);
-  return cachedStatus;
+  cachedStatus = { userId, value };
+  return value;
 }
 
 export function resetBillingStatusCache(): void {

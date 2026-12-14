@@ -83,8 +83,9 @@
     ]
   },
   "decision": {
-    "minimum": 74,
+    "minimum": 75,
     "required": [
+      "A tracking-free decision changes consent only on explicit withdrawal",
       "old snapshot and all four signatures remain",
       "Re-run is distinct, independent review required",
       "Offline retry sends a new read and stays recoverable",

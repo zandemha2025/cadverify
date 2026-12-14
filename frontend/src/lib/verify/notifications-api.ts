@@ -4,6 +4,7 @@
  * Notifications are now first-class backend rows emitted beside domain
  * mutations. Audit remains the compliance record; this inbox is workflow state.
  */
+import { workspaceFetch } from "@/lib/workspace-binding";
 import { API_BASE } from "@/lib/api-base";
 import { notificationHref, type NotificationDestination } from "./notification-dest";
 
@@ -58,7 +59,7 @@ interface NotificationsPage {
 }
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await workspaceFetch(`${API_BASE}${path}`, {
     cache: "no-store",
     ...init,
     headers: {

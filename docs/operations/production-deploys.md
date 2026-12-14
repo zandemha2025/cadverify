@@ -44,6 +44,12 @@ The command leaves maintenance mode enabled. Review the recorded revisions, the 
 scripts/deploy_prod.sh --verify-only "$SHA"
 ```
 
+## Verify file checks
+
+With an authorized test account, read `GET /api/proxy/uploads/capabilities?purpose=part` on the website. Check `check_limits.web` and `check_limits.worker` for each file type. The worker limit reflects recent reports and can miss other workers. A null worker limit leaves large uncompressed files on hold. Archives still need a size check after unpacking.
+
+Run `python3 -m pytest -q scripts/ci/tests/test_deploy_prod.py` and `python3 -m unittest discover -s scripts/enterprise -p test_release_render.py` to exercise the operator commands against a fake provider. The tests check the migration first, the worker heartbeat second and the web revision last.
+
 ## Recover or hold
 
 If a check fails during a full release, keep both entry points closed. Save the last confirmed revisions and the failing step. Identify which migration and which workers actually ran. Use the tested recovery build for the retained schema or fix forward. Do not run the original 0065 API startup on a database that has reached 0076. A [service rollback](https://render.com/docs/rollbacks) cannot undo database writes. The tool never downgrades a database, selects a fallback or reopens traffic.

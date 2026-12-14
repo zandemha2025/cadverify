@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
-import posthog from "posthog-js";
-import { identifyAccount, signupMetadata, track } from "@/lib/analytics";
+import { bindAccountAnalytics, resetAccountAnalytics } from "@/lib/analytics";
+import { accountLogout, type LogoutNotice } from "@/lib/account-logout";
+import { clearSignupPhone } from "@/components/v4/moments/signup-phone";
 
 /**
  * Client auth context. The authoritative session is server-side (the (app)
@@ -35,39 +36,38 @@ export function AuthProvider({
   user: SessionUser | null;
   children: React.ReactNode;
 }) {
+  const [leaving, setLeaving] = React.useState(false);
+  const [notice, setNotice] = React.useState<LogoutNotice | null>(null);
   React.useEffect(() => {
-    if (!user) return;
-    const sync = () => {
-      identifyAccount(user.id);
-      // Profile context is first-party account data; analytics consent travels separately.
-      void fetch("/api/auth/profile", { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify(signupMetadata()) }).then(async response => {
-        await response.arrayBuffer();
-        if (response.ok) track("account_context_synced");
-      }).catch(() => {});
-    };
-    sync();
-    window.addEventListener("scalecad-analytics-ready", sync);
-    return () => window.removeEventListener("scalecad-analytics-ready", sync);
-  }, [user]);
+    if (!leaving) return bindAccountAnalytics(user?.id, "app");
+  }, [user?.id, leaving]);
   const signOut = React.useCallback(async () => {
-    try {
-      const response = await fetch("/api/auth/logout", { method: "POST" });
-      // Consume the small response before hard navigation. Navigating as soon as
-      // headers arrive aborts the response stream and makes a successful logout
-      // appear as a failed browser request.
-      await response.arrayBuffer();
-    } finally {
-      if (posthog.__loaded) posthog.reset();
-      // Hard navigation so the server re-evaluates the (cleared) session.
-      window.location.href = "/login";
-    }
-  }, []);
+    if (leaving) return;
+    setLeaving(true);
+    clearSignupPhone();
+    resetAccountAnalytics();
+    const outcome = await accountLogout(user?.id);
+    if (outcome) setNotice(outcome);
+    else window.location.replace("/login");
+  }, [leaving, user?.id]);
 
   const value = React.useMemo<AuthState>(
     () => ({ user, signOut }),
     [user, signOut]
   );
 
+  // Even if revocation failed, never leave private workspace contents on screen.
+  if (leaving) return (
+    <main data-private className="ph-no-capture mx-auto max-w-lg px-6 py-16 text-base [overflow-wrap:anywhere]">
+      {notice ? <>
+        <h1 className="mb-3 text-xl font-semibold">{notice.localOnly ? "Signed out of this browser" : "Sign-out unconfirmed"}</h1>
+        <p role={notice.localOnly ? "status" : "alert"}>{notice.message}</p>
+        <button type="button" className="mt-5 min-h-11 underline" onClick={() => window.location.replace(notice.localOnly ? "/login" : "/")}>
+          {notice.localOnly ? "Go to sign in" : "Check account status"}
+        </button>
+      </> : <p role="status">Signing out…</p>}
+    </main>
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

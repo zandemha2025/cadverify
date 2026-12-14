@@ -121,7 +121,7 @@ async def test_checkout_creates_one_customer_and_a_subscription_session(db):
     assert form["line_items[0][price]"] == [PRICE]
     assert form["line_items[0][quantity]"] == ["1"]
     assert form["success_url"] == ["https://app.example.test/verify?upgraded=1"]
-    assert form["cancel_url"] == ["https://app.example.test/pricing?checkout=cancelled"]
+    assert form["cancel_url"] == ["https://app.example.test/history?checkout=cancelled"]
     assert status.json()["checkout_available"] is True and status.json()["manage_available"] is True
 
 
@@ -146,7 +146,7 @@ async def test_checkout_and_portal_return_to_the_v4_app_only_when_asked(db):
     assert first["cancel_url"] == ["https://app.example.test/app/account/billing?checkout=cancelled"]
     second = parse_qs(sessions.calls[1].request.content.decode())
     assert second["success_url"] == ["https://app.example.test/verify?upgraded=1"]
-    assert second["cancel_url"] == ["https://app.example.test/pricing?checkout=cancelled"]
+    assert second["cancel_url"] == ["https://app.example.test/history?checkout=cancelled"]
     assert sessions.call_count == 2
     assert portal_v4.status_code == 200 and portal_legacy.status_code == 200
     assert parse_qs(portal.calls[0].request.content.decode())["return_url"] == ["https://app.example.test/app/account/billing"]
@@ -299,6 +299,15 @@ def test_mock_api_base_is_refused_in_released_builds(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("setting,required", [("on", True), ("0", False)])
+async def test_signup_discloses_the_same_phone_rule_as_free_validation(monkeypatch, setting, required):
+    monkeypatch.setenv("SMS_VERIFICATION_REQUIRED", setting)
+    monkeypatch.setattr(billing, "billing_enabled", lambda: False)
+    plans = await billing.public_plans()
+    assert plans["free"]["phone_verification_required"] is required
+
+
+@pytest.mark.asyncio
 @respx.mock
 async def test_public_plans_report_the_stripe_price_and_tier_sizes(db, monkeypatch):
     billing._PRICE_CACHE.clear()
@@ -307,12 +316,14 @@ async def test_public_plans_report_the_stripe_price_and_tier_sizes(db, monkeypat
     monkeypatch.setenv("PRO_MONTHLY_CHECKS", "50")
     monkeypatch.setenv("FREE_CHECKS_WORK", "15")
     monkeypatch.setenv("FREE_CHECKS_PERSONAL", "3")
+    monkeypatch.setenv("SMS_VERIFICATION_REQUIRED", "1")
     async with _client(_session_user()) as client:
         first = (await client.get("/billing/plans")).json()
         await client.get("/billing/plans")
         monkeypatch.delenv("STRIPE_SECRET_KEY")
         off = (await client.get("/billing/plans")).json()
-    assert first == {"free": {"work_checks": 15, "personal_checks": 3, "catalog_parts": 50}, "pro": {
+    assert first == {"free": {"work_checks": 15, "personal_checks": 3, "catalog_parts": 50,
+                              "phone_verification_required": True}, "pro": {
         "checkout_available": True, "monthly_checks": 50,
         "price": {"unit_amount": 14900, "currency": "usd", "interval": "month"}}}
     assert price.call_count == 1  # cached

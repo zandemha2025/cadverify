@@ -103,3 +103,17 @@ test("the workflow label cannot substitute for an empty question", async () => {
     assert.equal(pilotSubmission(data, null), null);
   }
 });
+
+test("a hidden autofill value cannot create or confirm a pilot receipt", async () => {
+  const { pilotSubmission } = await import("./public-signup.ts");
+  const data = pilotFields();
+  const first = pilotSubmission(data, null);
+  assert.ok(first);
+  for (const url of ["https://factory.example", " ", "工場.example"]) {
+    data.set("website", url);
+    assert.equal(pilotSubmission(data, null), null);
+    assert.equal(pilotSubmission(data, first), null);
+  }
+  data.set("website", "");
+  assert.equal(pilotSubmission(data, first), first);
+});

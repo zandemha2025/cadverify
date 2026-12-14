@@ -6,11 +6,11 @@ import { useSearchParams } from "next/navigation";
 import { AuthField, AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
 import { ManualKey, QrCode, RecoveryCodes, SUPPORT_EMAIL, cleanCode } from "@/components/two-step/parts";
 import { useTwoStepSignIn } from "@/components/two-step/use-two-step-sign-in";
-import { safeLocalPath } from "@/lib/safe-return-path";
+import { authLanding } from "@/lib/auth-landing";
 
 export function LegacyTwoStep() {
   const params = useSearchParams();
-  const next = safeLocalPath(params.get("next"), "/verify");
+  const next = authLanding(params.get("next"));
   const flow = useTwoStepSignIn({
     onDone: (used) => {
       window.location.href = used === "recovery" ? "/settings/security?recovery=used" : next;

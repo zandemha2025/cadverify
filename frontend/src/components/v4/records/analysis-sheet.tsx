@@ -16,6 +16,7 @@ import RepairComparison from "@/components/RepairComparison";
 import { repairFailedReason } from "../part/repair";
 import type { Issue, ProcessScore, RepairResult, ValidationResult } from "@/lib/api";
 import { R } from "../routes";
+import { useShell } from "../shell";
 import { setPendingFile } from "../pending-file";
 import { Chip, cx } from "../ui";
 import { analysisPdf, errorText, repairFile, repairedFile, saveBlob, shareAnalysis, unshareAnalysis, useAnalysis, usePartKeyForAnalysis, useRecordList } from "./api";
@@ -69,7 +70,8 @@ export function sortWays(ps: ProcessScore[]): ProcessScore[] {
 function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void }) {
   const router = useRouter();
   const { user } = useAuth();
-  const canEdit = canMutateWorkspace(user?.role);
+  const { checkBlocked } = useShell();
+  const canEdit = canMutateWorkspace(user?.role) && !checkBlocked;
   const r = detail.result;
   const ways = sortWays(r?.process_scores ?? []);
   const can = ways.filter((p) => p.verdict !== "fail").length;
@@ -215,7 +217,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                     </span>
                   ) : (
                     <span className="r">
-                      <span>Analysts and admins can repair a copy.</span>
+                      <span>{checkBlocked ?? "Analysts and admins can repair a copy."}</span>
                     </span>
                   )}
                   {repairErr ? (

@@ -1,3 +1,4 @@
+import { firstVerifyCheck, withStepPreview } from "./verify-ready.mjs";
 import { createRequire } from "node:module";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -386,6 +387,7 @@ class HumanE2E {
       await this.page.getByLabel("Password", { exact: true }).fill(password);
       await this.page.getByRole("button", { name: /^Create account$/ }).click();
       await this.page.waitForURL(/\/verify(?:\?|$)/, { timeout: 20_000 });
+      await firstVerifyCheck(this.page);
       await this.expectText(/MAKE THE ESTIMATES YOURS/i, "first-run Verify setup");
       await this.scanVisibleText("first-run Verify setup");
       return { screenshot: await this.shot("first-run-verify-setup") };
@@ -506,9 +508,11 @@ class HumanE2E {
         { timeout: cadUploadTimeoutMs },
       );
       const consoleStart = this.consoleErrors.length;
-      await input.setInputFiles(fixturePath);
-      await this.page.waitForTimeout(3000);
-      await this.shot("verify-upload-after-3s");
+      await withStepPreview(this.page, cadUploadTimeoutMs, async () => {
+        await input.setInputFiles(fixturePath);
+        await this.page.waitForTimeout(3000);
+        await this.shot("verify-upload-after-3s");
+      });
       await this.page
         .waitForFunction(() => {
           const text = document.body.innerText;

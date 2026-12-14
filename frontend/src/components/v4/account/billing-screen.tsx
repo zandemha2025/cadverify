@@ -10,8 +10,10 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { SALES_MAILTO, type Plans } from "@/lib/billing";
+import { useAuth } from "@/components/ui/auth-provider";
+import { BILLING_CHANGED, SALES_MAILTO, type Plans } from "@/lib/billing";
 import { API_BASE } from "@/lib/api-base";
+import { accountHeaders, workspaceFetchRequired } from "@/lib/workspace-binding";
 import { Chip, Content } from "../ui";
 import { AccountFrame, AccountHead, Banner } from "./frame";
 import * as api from "./api";
@@ -20,7 +22,14 @@ import { allowanceLine, dayLabel, planName, proPrice, type Usage } from "./deriv
 const PILOT_HREF = "/pilot#pilot";
 
 export function BillingScreen({ plans }: { plans: Plans }) {
+  const { user } = useAuth();
+  if (!user) return <p role="alert">Sign in again to manage billing.</p>;
+  return <AccountBilling key={user.id} userId={user.id} plans={plans} />;
+}
+
+function AccountBilling({ userId, plans }: { userId: number; plans: Plans }) {
   const router = useRouter();
+  const [blocked, setBlocked] = React.useState<string | null>(null);
   const [usage, setUsage] = React.useState<Usage | null>(null);
   const [usageLoaded, setUsageLoaded] = React.useState(false);
   const [billing, setBilling] = React.useState<api.BillingStatus | null>(null);
@@ -31,14 +40,22 @@ export function BillingScreen({ plans }: { plans: Plans }) {
   const [partsChecked, setPartsChecked] = React.useState<number | null>(null);
 
   React.useEffect(() => {
-    fetch(`${API_BASE}/catalog?page_size=1`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
+    const headers = accountHeaders(userId);
+    function read(response: Response) {
+      if (response.status === 409) setBlocked(BILLING_CHANGED);
+      return response.ok ? response.json() : null;
+    }
+    workspaceFetchRequired(`${API_BASE}/catalog?page_size=1`, { cache: "no-store", headers })
+      .then(read)
       .then((c) => setPartsChecked(typeof c?.pagination?.total === "number" ? c.pagination.total : null), () => setPartsChecked(null));
-    fetch("/api/auth/me/usage", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
+    workspaceFetchRequired("/api/auth/me/usage", { cache: "no-store", headers })
+      .then(read)
       .then((u) => setUsage(u), () => setUsage(null))
       .finally(() => setUsageLoaded(true));
-    api.getBilling().then(setBilling, () => setBilling(null));
+    api.getBilling(userId).then(setBilling, (error) => {
+      if (error instanceof api.HttpError && error.status === 409) setBlocked(BILLING_CHANGED);
+      else setBlocked(current => current ?? "We couldn’t confirm your plan. Reload to try again.");
+    });
     const params = new URLSearchParams(window.location.search);
     if (params.get("checkout") === "cancelled") {
       setCancelled(true);
@@ -46,9 +63,23 @@ export function BillingScreen({ plans }: { plans: Plans }) {
       const rest = params.toString();
       window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
     }
-  }, []);
+  }, [userId]);
 
-  const plan = billing?.plan ?? usage?.plan ?? null;
+  if (blocked) {
+    return (
+      <AccountFrame label="Plan and billing">
+        <AccountHead title="Plan and billing" />
+        <Content full>
+          <Banner title="Check your account." actions={<button type="button" className="btn sm" onClick={() => window.location.reload()}>Reload billing</button>}>
+            {blocked}
+          </Banner>
+        </Content>
+      </AccountFrame>
+    );
+  }
+
+  const plan = usage?.plan ?? billing?.plan ?? null;
+  const review = !!(usage && billing && usage.plan !== billing.plan);
   const pro = plan === "pro";
   const pilot = plan === "pilot" || !!usage?.unlimited;
   const free = !!plan && !pro && !pilot;
@@ -61,17 +92,18 @@ export function BillingScreen({ plans }: { plans: Plans }) {
   async function open(kind: "checkout" | "portal") {
     setErr(null);
     setGoing(kind);
-    const out = await api.billingLink(kind);
+    const out = await api.billingLink(kind, userId);
+    if (out.kind === "changed") return setBlocked(out.message);
     if (out.kind === "redirect") {
       window.location.assign(out.url);
       return;
     }
     if (out.kind === "sign_in") {
-      router.push("/login?next=%2Fapp%2Faccount%2Fbilling");
+      router.push(out.href);
       return;
     }
     if (out.kind === "manage") {
-      await open("portal");
+      setBlocked("You’re already on Pro. Reload to review or manage your subscription.");
       return;
     }
     setErr({ kind, message: out.message });
@@ -81,12 +113,12 @@ export function BillingScreen({ plans }: { plans: Plans }) {
   const upLabel = going === "checkout" ? "Opening checkout…" : "Upgrade to Pro";
   const manageLabel = going === "portal" ? "Opening billing…" : "Manage billing";
   const upgradeButton = (cls: string) => (
-    <button className={cls} type="button" onClick={() => void open("checkout")} disabled={going != null} aria-busy={going === "checkout"}>
+    <button className={cls} type="button" onClick={() => void open("checkout")} disabled={!billing || !usageLoaded || going != null} aria-busy={going === "checkout"}>
       {upLabel}
     </button>
   );
   const manageButton = (cls: string) => (
-    <button className={cls} type="button" onClick={() => void open("portal")} disabled={going != null} aria-busy={going === "portal"}>
+    <button className={cls} type="button" onClick={() => void open("portal")} disabled={!billing || going != null} aria-busy={going === "portal"}>
       {manageLabel}
     </button>
   );
@@ -116,14 +148,19 @@ export function BillingScreen({ plans }: { plans: Plans }) {
         <div className="a-strip" role="status">
           <span>{allowanceLine(usage, usageLoaded)}</span>
           <span className="a-bx">
-            {free && usage && !checkoutOff ? upgradeButton("btn go sm") : null}
-            {free && checkoutOff ? mailButton("btn sm") : null}
-            {pro ? manageButton("btn sm") : null}
+            {free && usage && !review && !checkoutOff ? upgradeButton("btn go sm") : null}
+            {free && !review && checkoutOff ? mailButton("btn sm") : null}
+            {(pro || review) && manageable ? manageButton("btn sm") : null}
           </span>
         </div>
+        {review ? (
+          <Banner title="Review your subscription.">
+            Billing lists a different plan from your current allowance. Check your subscription before making a change.
+          </Banner>
+        ) : null}
         {cancelled ? (
-          <Banner tone="plain" alert={false} title="Checkout cancelled." actions={<button className="btn sm" type="button" onClick={() => setCancelled(false)}>Dismiss</button>}>
-            Nothing was charged.
+          <Banner tone="plain" alert={false} title="Back from checkout." actions={<button className="btn sm" type="button" onClick={() => setCancelled(false)}>Dismiss</button>}>
+            Check the plan shown here before trying again.
           </Banner>
         ) : null}
         {err ? (
@@ -193,12 +230,12 @@ export function BillingScreen({ plans }: { plans: Plans }) {
               </li>
             </ul>
             <div className="a-act">
-              {pro ? (
+              {pro || review ? (
                 <>
-                  {manageButton("btn")}
+                  {manageable ? manageButton("btn") : <a className="btn" href={SALES_MAILTO}>Email us about billing</a>}
                   <span className="a-fh">
-                    Change card, see invoices or cancel.
-                    {billing?.current_period_end ? ` Renews ${dayLabel(billing.current_period_end)}.` : ""}
+                    {manageable ? "Change card, see invoices or cancel." : "Online billing is unavailable."}
+                    {!review && billing?.current_period_end ? ` Current period ends ${dayLabel(billing.current_period_end)}.` : ""}
                   </span>
                 </>
               ) : pilot ? (
@@ -211,7 +248,7 @@ export function BillingScreen({ plans }: { plans: Plans }) {
               ) : (
                 <>
                   {upgradeButton("btn go")}
-                  <span className="a-fh">Stripe Checkout. Saved results stay.</span>
+                  <span className="a-fh">Review the recurring price in Stripe before subscribing. Your saved results stay.</span>
                 </>
               )}
             </div>
@@ -290,7 +327,7 @@ export function BillingScreen({ plans }: { plans: Plans }) {
               <span>Card, invoices, cancellation</span>
               <b>Stripe portal</b>
               <span>Available</span>
-              <b>{manageable ? "Now" : pilot ? "Not used on a pilot" : "On Pro"}</b>
+              <b>{manageable ? "Now" : pilot ? "Not used on a pilot" : pro || review ? "Unavailable" : "On Pro"}</b>
             </div>
             <div style={{ padding: "0 16px 14px" }}>
               {manageable ? (
@@ -302,7 +339,7 @@ export function BillingScreen({ plans }: { plans: Plans }) {
               )}
               {manageable ? null : (
                 <span className="a-fh" id="a-portal-h" style={{ marginLeft: 8 }}>
-                  {pilot ? "Pilot plans don’t use the Stripe portal." : "Opens once you’re on Pro."}
+                  {pilot ? "Pilot plans don’t use the Stripe portal." : pro || review ? "Email us about billing." : "Opens once you’re on Pro."}
                 </span>
               )}
             </div>

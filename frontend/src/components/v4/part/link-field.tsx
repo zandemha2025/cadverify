@@ -10,6 +10,7 @@
  * link plainly can't be imported (the server applies the real rules). Shown
  * only where the server has link import on (GET /uploads/from-link).
  */
+import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import { API_BASE } from "@/lib/api-base";
 import { readLink } from "@/lib/link-import";
@@ -19,7 +20,7 @@ import "./link-field.css";
 let enabledOnce: Promise<boolean> | null = null;
 
 function fetchEnabled(): Promise<boolean> {
-  enabledOnce ??= fetch(`${API_BASE}/uploads/from-link`, { cache: "no-store", signal: AbortSignal.timeout(10_000) })
+  enabledOnce ??= workspaceFetchRequired(`${API_BASE}/uploads/from-link`, { cache: "no-store", signal: AbortSignal.timeout(10_000) })
     .then((r) => (r.ok ? r.json() : null))
     .then((b: { enabled?: boolean } | null) => b?.enabled === true)
     .catch(() => {

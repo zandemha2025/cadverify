@@ -32,7 +32,9 @@ run() {
 git rev-parse HEAD >"$out/base.txt"
 cd backend
 run -m alembic upgrade head >"$out/migrate.log" 2>&1
-run -m pytest -q tests/test_rfq_release_pg.py tests/test_rfq_supplier_copy_pg.py tests/test_supplier_links_pg.py \
+run -B ../scripts/enterprise/check_release_guard.py "$scratch" | tee "$out/control.log"
+run -m pytest -q tests/test_rfq_cad_limits.py tests/test_rfq_package_service.py \
+    tests/test_rfq_release_pg.py tests/test_rfq_supplier_copy_pg.py tests/test_supplier_links_pg.py \
     tests/test_rfq_packages_api.py tests/test_stored_weldment_quotes.py tests/test_weldment_bids_pg.py \
     tests/test_import_quality_reviews.py tests/test_usage_price_scope.py \
     tests/test_release_programs_pg.py tests/test_release_quality_pg.py tests/test_release_watch_pg.py \

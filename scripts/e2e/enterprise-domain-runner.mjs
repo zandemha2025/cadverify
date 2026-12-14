@@ -1,3 +1,4 @@
+import { firstVerifyCheck, withStepPreview } from "./verify-ready.mjs";
 import { grantLocalPaidAccess } from "./local-admin-api-key.mjs";
 import { postCalibrationCost } from "./calibration-cost.mjs";
 import { createRequire } from "node:module";
@@ -483,6 +484,7 @@ class EnterpriseDomainQA {
       await this.page.getByLabel("Password", { exact: true }).fill(password);
       await this.page.getByRole("button", { name: /^Create account$/ }).click();
       await this.page.waitForURL(/\/verify(?:\?|$)/, { timeout: 20_000 });
+      await firstVerifyCheck(this.page);
       await this.expectText(/MAKE THE ESTIMATES YOURS/i, "first-run Verify setup");
       await grantLocalPaidAccess(email);
       const members = await this.expectApiOk("/admin/users");
@@ -848,9 +850,11 @@ class EnterpriseDomainQA {
         { timeout: cadUploadTimeoutMs },
       );
       const input = this.page.locator('input[type="file"][accept*=".stl"]').first();
-      await input.setInputFiles(cubePath);
-      await this.page.waitForTimeout(3000);
-      await this.shot("cad-upload-after-3s");
+      await withStepPreview(this.page, cadUploadTimeoutMs, async () => {
+        await input.setInputFiles(cubePath);
+        await this.page.waitForTimeout(3000);
+        await this.shot("cad-upload-after-3s");
+      });
       const [excludedCostResponse, excludedValidationResponse] = await Promise.all([
         excludedCostPromise,
         excludedValidationPromise,
@@ -910,7 +914,8 @@ class EnterpriseDomainQA {
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === "/api/proxy/validate"
       , { timeout: cadUploadTimeoutMs });
-      await this.page.getByRole("radio", { name: /^Stainless$/i }).click();
+      await withStepPreview(this.page, cadUploadTimeoutMs,
+        () => this.page.getByRole("radio", { name: /^Stainless$/i }).click());
       const [costResponse, validationResponse] = await Promise.all([costPromise, validationPromise]);
       const [cost, validation] = await Promise.all([
         costResponse.json(),
@@ -1007,11 +1012,14 @@ class EnterpriseDomainQA {
         responseObservedAt = Date.now();
         return response;
       });
-      await this.page.locator('input[type="file"][accept*=".stl"]').first().setInputFiles(cubePath);
-      await costRequest;
-      const navigationStartedAt = Date.now();
-      assert(responseObservedAt == null, "cost response completed before the navigation-away branch began");
-      await this.clickRail("Records");
+      const navigationStartedAt = await withStepPreview(this.page, cadUploadTimeoutMs, async () => {
+        await this.page.locator('input[type="file"][accept*=".stl"]').first().setInputFiles(cubePath);
+        await costRequest;
+        const start = Date.now();
+        assert(responseObservedAt == null, "cost response completed before the navigation-away branch began");
+        await this.clickRail("Records");
+        return start;
+      });
       const repeatedResponse = await costResponse;
       const repeatedCost = await repeatedResponse.json();
       assert(repeatedResponse.status() === 200, `repeated verification HTTP ${repeatedResponse.status()}`);
@@ -1484,7 +1492,7 @@ class EnterpriseDomainQA {
         new URL(response.url()).pathname === "/api/proxy/validate"
       , { timeout: cadUploadTimeoutMs });
       const input = this.page.locator('input[type="file"][accept*=".stl"]').first();
-      await input.setInputFiles(cubePath);
+      await withStepPreview(this.page, cadUploadTimeoutMs, () => input.setInputFiles(cubePath));
       await this.page
         .waitForFunction(() => {
           const text = document.body.innerText;
@@ -1852,7 +1860,8 @@ class EnterpriseDomainQA {
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === "/api/proxy/validate/cost"
       , { timeout: cadUploadTimeoutMs });
-      await this.page.locator('input[type="file"][accept*=".stl"]').first().setInputFiles(cubePath);
+      await withStepPreview(this.page, cadUploadTimeoutMs,
+        () => this.page.locator('input[type="file"][accept*=".stl"]').first().setInputFiles(cubePath));
       const servedCostResponse = await servedCostPromise;
       const servedCost = await servedCostResponse.json();
       assert(servedCostResponse.status() === 200, `post-calibration should-cost HTTP ${servedCostResponse.status()}`);

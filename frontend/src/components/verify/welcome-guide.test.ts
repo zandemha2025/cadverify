@@ -23,7 +23,7 @@ const onboardingSource = await readFile(
 );
 
 test("new accounts go directly to the workspace and can request the guide", () => {
-  assert.match(signupSource, /safeLocalPath\(useSearchParams\(\)\.get\("next"\), "\/verify"\)/);
+  assert.match(signupSource, /authLanding\(useSearchParams\(\)\.get\("next"\)\)/);
   assert.match(signupSource, /window\.location\.href = next/);
   assert.match(onboardingSource, /redirect\("\/verify\?welcome=1"\)/);
   assert.match(appSource, /params\.get\("welcome"\) === "1"/);

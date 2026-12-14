@@ -13,9 +13,6 @@ const read = (p: string) => readFileSync(new URL(p, src), "utf8");
 
 const CONSUMERS = [
   "components/site/signup-email-form.tsx",
-  "app/(auth)/login/login-form.tsx",
-  "app/(auth)/signup/signup-form.tsx",
-  "app/(auth)/login/two-step/legacy-two-step.tsx",
   "app/(auth)/magic/verify/magic-verify-client.tsx",
   "components/v4/moments/sign-in.tsx",
   "components/v4/moments/sign-up.tsx",
@@ -24,6 +21,29 @@ const CONSUMERS = [
   "components/v4/moments/phone-page.tsx",
   "components/v4/moments/invite-next.ts",
 ];
+
+test("the configured workspace uses the shared safeLocalPath check", () => {
+  const helper = read("lib/auth-landing.ts");
+  assert.match(helper, /import \{ safeLocalPath \} from "\.\/safe-return-path\.ts"/);
+  assert.match(helper, /safeLocalPath\(next, AUTH_HOME\)/);
+  assert.doesNotMatch(helper, /function safeLocalPath\s*\(/);
+});
+
+for (const file of ["login/login-form", "signup/signup-form", "login/two-step/legacy-two-step"]) {
+  test(`${file} uses the configured workspace and validates explicit destinations`, () => {
+    const text = read(`app/(auth)/${file}.tsx`);
+    assert.match(text, /import \{[^}]*\bauthLanding\b[^}]*\} from "@\/lib\/auth-landing"/);
+    assert.match(text, /const next = authLanding\((?:params|useSearchParams\(\))\.get\("next"\)\)/);
+    assert.doesNotMatch(text, /function (?:safeLocalPath|authLanding)\s*\(/);
+  });
+}
+
+test("the invitation opens the configured workspace after a member joins", () => {
+  const text = read("app/(auth)/orgs/accept/page.tsx");
+  assert.match(text, /import \{ AUTH_HOME as HOME \} from "@\/lib\/auth-landing"/);
+  assert.match(text, /<PrimaryLink href=\{HOME\}>Open ScaleCAD<\/PrimaryLink>/);
+  assert.match(text, /encodeURIComponent\(here\)/);
+});
 
 for (const file of CONSUMERS) {
   test(`${file} checks its return path with the shared safeLocalPath`, () => {

@@ -433,7 +433,7 @@ async def test_signed_oidc_mfa_and_separate_local_recovery(workplace, plant, oid
         holder = {}
         with respx.mock(assert_all_called=False) as router:
             _wire_idp(router, idp, id_token_holder=holder)
-            async with client(login) as browser:
+            async with AsyncClient(transport=ASGITransport(app=login), base_url="https://api.cadverify.com") as browser:
                 start = await browser.get("/auth/oidc/login")
                 params = parse_qs(urlsplit(start.headers["location"]).query)
                 holder["id_token"] = idp.mint(nonce=params["nonce"][0], claims={
@@ -442,6 +442,7 @@ async def test_signed_oidc_mfa_and_separate_local_recovery(workplace, plant, oid
                 response = await browser.get("/auth/oidc/callback", params={
                     "code": "local-directory-code", "state": params["state"][0]})
                 assert response.status_code == 303
+                assert response.headers["location"] == "https://cadverify.com/login/complete"
                 return response.cookies[COOKIE_NAME]
 
     single = await sign_in(["pwd"])

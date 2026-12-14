@@ -17,9 +17,11 @@ import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedP
 import { recheckSummary } from "./recheck-words";
 import { recheckMaterial } from "./material-choice";
 import { setStoredRecheck } from "./recheck-state";
+import { takeStoredArrival } from "./stored-check";
 import { keptToastLine } from "./kept-job-model";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
-import { type CheckSession, markCheckOpened, previewFromFile, retryPreview, retryPrices, setPanel, startCheck, useSessionForKey } from "./store";
+import { invalidateSavedParts } from "../home/cache";
+import { type CheckSession, markCheckOpened, previewFromFile, retryPreview, retryPrices, setPanel, startCheck, useSession, useSessionForKey } from "./store";
 import { liveData, savedData } from "./data";
 import { openingQty, qtyWord, quantitiesOf, withQuantity } from "./model";
 import { urlSlot, type UrlSlot } from "./mesh-url";
@@ -48,19 +50,26 @@ const recordSavedResult = openedSavedResult(track);
 
 // Mount inside PriceAccess. A pending or refused record has no answer to
 // focus and must not count as an opened result.
-function OpenedAnswer({ session, onOpened }: { session: CheckSession; onOpened: () => void }) {
+function OpenedAnswer({ session, onOpened }: { session: CheckSession | null; onOpened: () => void }) {
   React.useEffect(() => showPartAnswer(() => {
-    recordSavedResult(session);
+    if (session) recordSavedResult(session);
+    else track("saved_part_result_opened");
     onOpened();
   }), [session, onOpened]);
   return null;
 }
 
-export function PartPage({ partKey }: { partKey: string }) {
-  const session = useSessionForKey(partKey);
-  const [opening, setOpening] = React.useState<number | null>(null);
+export function PartPage({ partKey, initialRecordId }: { partKey: string; initialRecordId: string | null }) {
+  const [recordId, setRecordId] = React.useState(initialRecordId);
+  // An explicit price or a recheck on this page takes precedence over another check of the same file.
+  const [recheckId, setRecheckId] = React.useState<number | null>(null);
+  const local = useSession(recheckId);
+  const current = useSessionForKey(recordId === null && recheckId === null ? partKey : null);
+  const session = local ?? current;
+  const [loaded, setLoaded] = React.useState<{ record: string | null; part: SavedPart } | null>(null);
+  const saved = loaded?.record === recordId ? loaded.part : null;
+  const [opening, setOpening] = React.useState<number | string | null>(null);
   const opened = React.useCallback(() => setOpening(null), []);
-  const [saved, setSaved] = React.useState<SavedPart | null>(null);
   const [state, setState] = React.useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = React.useState<string | null>(null);
   const [cache, setCache] = React.useState<{ url: string; faceHash: string | null; faceSpace: "analysis" | "preview"; origin: "stored" } | null | undefined>(undefined);
@@ -71,10 +80,6 @@ export function PartPage({ partKey }: { partKey: string }) {
   const [dropped, setDropped] = React.useState<File | null>(null);
   const [lens, setLens] = React.useState<Lens | null>(null);
   const [askedQty, setAskedQty] = React.useState<number | null>(null);
-  // The record shown: ?record= (a re-check's answer, kept across a reload), else the newest.
-  const [recordId, setRecordId] = React.useState<string | null>(() =>
-    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("record"),
-  );
   const [quotaClosed, setQuotaClosed] = React.useState(false);
   const [reload, setReload] = React.useState(0);
   const recheckLanding = React.useRef(false);
@@ -108,7 +113,10 @@ export function PartPage({ partKey }: { partKey: string }) {
     loadSavedPart(partKey, recordId)
       .then((p) => {
         if (!live) return;
-        setSaved(p);
+        setLoaded({ record: recordId, part: p });
+        // Keep the one-time intent until PriceAccess mounts the exact saved answer.
+        if (takeStoredArrival(partKey, recordId) && p.latest?.result &&
+            p.latest.id === recordId && p.latest.mesh_hash === partKey) setOpening(recordId);
         setState("ready");
         // A finished re-check's button reads "Re-checking…" until its record is on the page.
         if (recheckLanding.current) {
@@ -122,6 +130,7 @@ export function PartPage({ partKey }: { partKey: string }) {
           recheckLanding.current = false;
           setStoredRecheck(null);
         }
+        takeStoredArrival(partKey, recordId);
         setError(e instanceof Error ? e.message : "This part didn't load.");
         setState("error");
       });
@@ -182,10 +191,7 @@ export function PartPage({ partKey }: { partKey: string }) {
 
   // A re-check that stopped before any answer (out of checks) leaves the saved answers in place.
   const stoppedEarly = !!session && session.status === "failed" && !session.validation && session.failure?.kind === "quota" && !!saved;
-  // An explicit record from a stored recheck takes precedence over the
-  // original upload once its own price and access decision can be loaded.
-  const selectedRecord = sessionDone && recordId != null && saved?.latest?.id === recordId;
-  const activeCheck = stoppedEarly || selectedRecord ? null : session;
+  const activeCheck = stoppedEarly ? null : session;
   const data = React.useMemo(
     () => (activeCheck ? liveData(activeCheck, saved) : saved ? savedData(partKey, saved) : null),
     [activeCheck, saved, partKey],
@@ -218,11 +224,12 @@ export function PartPage({ partKey }: { partKey: string }) {
   const storedRunning = stored?.s === "running";
   // Show one record and keep it in the URL (?record=), so a reload shows it too.
   const showRecord = React.useCallback((id: string | null) => {
+    setRecheckId(null);
     setRecordId(id);
     try {
       const u = new URL(window.location.href);
-      if (id) u.searchParams.set("record", id);
-      else u.searchParams.delete("record");
+      if (id === null) u.searchParams.delete("record");
+      else u.searchParams.set("record", id);
       window.history.replaceState(window.history.state, "", `${u.pathname}${u.search}${u.hash}`);
     } catch {
       /* the page still shows it */
@@ -242,14 +249,15 @@ export function PartPage({ partKey }: { partKey: string }) {
       };
       if (file && !(qty && kept === true)) {
         setQuotaClosed(false);
-        if (recordId) showRecord(null);
+        showRecord(null);
         openPrice();
-        startCheck(file, {
+        const id = startCheck(file, {
           materialClass: materialClass ?? undefined,
           quantity: opts?.qty,
           sample: session?.sample,
           orientation: opts?.orientation !== undefined ? opts.orientation : shownOrientation,
         });
+        setRecheckId(id);
         return;
       }
       // No file in this browser: price it again from the kept file. The decision is saved like an
@@ -261,7 +269,7 @@ export function PartPage({ partKey }: { partKey: string }) {
         : "with your machines and conditions";
       // What the page shows now, to say what the re-check changed against it.
       const before = data?.cost ?? null;
-      // The records the page knew when pressed: one that appears later was saved meanwhile.
+      // An unchanged estimate can return a record already on the page.
       const knownIds = new Set((saved?.decisions ?? []).map((d) => d.id));
       const pageQty = opts?.qty ?? askedQty ?? openingQty(quantitiesOf(before), saved?.context?.resolved_annual_volume ?? saved?.context?.annual_volume ?? null);
       setStored({ s: "running", what });
@@ -274,31 +282,28 @@ export function PartPage({ partKey }: { partKey: string }) {
       };
       void recheckStored(partKey, { materialClass, qty: qty ?? data?.cost?.quantities, owned: ownedProcessesFrom(saved?.machines ?? []), orientation: shownOrientation, onWorker })
         .then((r) => {
+          const answered = r.cost.saved?.id;
+          if (!answered) {
+            setStoredRecheck(null);
+            setStored({ s: "error", msg: "We couldn’t confirm a saved price. The result on this page hasn’t changed.", detail: null, limit: false });
+            return;
+          }
+          invalidateSavedParts();
           recheckLanding.current = true;
-          // The page moves to the new record (reloaded below) and says what moved.
-          const answered = r.cost.saved?.id ?? null;
-          setStored({ s: "done", text: recheckSummary(before, r.cost, pageQty, answered, answered != null && knownIds.has(answered)) });
+          setStored({ s: "done", text: recheckSummary(before, r.cost, pageQty, answered, knownIds.has(answered)) });
           openPrice();
           // Show the record the re-check answered with, also when it matches an older one (not the newest).
-          if (answered) showRecord(answered);
+          showRecord(answered);
           setReload((n) => n + 1);
         })
         .catch(async (e: unknown) => {
           setStoredRecheck(null);
           const err = e instanceof RecheckError ? e : null;
-          let msg = e instanceof Error ? e.message : "The re-check didn’t finish.";
-          // An earlier press can still save its record after this page stopped waiting for it (the page was
-          // reloaded mid re-check): read the part again, and say so when a newer record is now shown.
-          const fresh = await loadSavedPart(partKey).catch(() => null);
-          const appeared = fresh?.decisions.find((d) => !knownIds.has(d.id)) ?? null;
-          if (appeared) {
-            showRecord(appeared.id);
-            msg = `${msg.replace(" Nothing was saved; the record on this page is unchanged.", " This press saved nothing.")} A newer record, #${appeared.id.slice(-6)} from an earlier re-check, is shown now.`;
-          }
+          const msg = e instanceof Error ? e.message : "The re-check didn’t finish.";
           setStored({ s: "error", msg, detail: err?.detail ?? null, limit: !!err?.limit });
         });
     },
-    [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, recordId, activeCheck, session?.sample, data?.cost, askedQty, shownOrientation],
+    [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, activeCheck, session?.sample, data?.cost, askedQty, shownOrientation],
   );
 
   if (!lens) return null;
@@ -327,13 +332,25 @@ export function PartPage({ partKey }: { partKey: string }) {
       </main>
     );
   }
-  if (!session && saved && !saved.latest && !saved.validation && !saved.decisions.length) {
+  if (recordId === null && !session && saved && !saved.latest && !saved.validation && !saved.decisions.length) {
     return <PartUses hash={partKey} />;
+  }
+  if (recordId !== null && saved?.latestError) {
+    return (
+      <main className="world pv" aria-label="Part">
+        <div className="pagehead wide"><h1 className="ptitle">Saved price unavailable</h1></div>
+        <div className="content full">
+          <Failed title="This record didn’t load" detail={saved.latestError} onRetry={() => setReload(n => n + 1)} />
+          <Link className="btn sm" href={R.records}>Open Records</Link>
+        </div>
+      </main>
+    );
   }
   const running = session?.status === "running";
   const quotaMessage = !session || quotaClosed ? null : session.failure?.kind === "quota" ? session.failure.message : isQuotaErrorMessage(session.result?.costError ?? null) ? session.result!.costError! : null;
   const overlay = (
     <>
+      {!session && typeof opening === "string" && data.decisionId === opening ? <OpenedAnswer session={null} onOpened={opened} /> : null}
       {session && session.id === opening && !session.panel && !running ? <OpenedAnswer session={session} onOpened={opened} /> : null}
       {session?.sample && !running ? <SampleFlow status={session.status} result={session.result} /> : null}
       {/* Busy prices keep the panel (or, hidden, its button above the tab bar) on screen: the one busy state. */}

@@ -1,6 +1,8 @@
 # Use ScaleCAD in a browser
 
-Open [ScaleCAD](https://scalecad.ai/) or [sign in](https://scalecad.ai/login). You can also [explore a sample part](https://scalecad.ai/sample) without uploading a file. The hosted web app, analysis worker and database run independently of your computer. Docker Desktop can stay closed.
+Open [ScaleCAD](https://scalecad.ai/) in your browser. The site, analysis worker and database run on hosted services. Docker Desktop can stay closed.
+
+[See how ScaleCAD checks a part](https://scalecad.ai/#how-it-works) without an account or a file. To check your own design, [create an account](https://scalecad.ai/signup) or [sign in](https://scalecad.ai/login). Choose a file inside your workspace.
 
 A local installation keeps its own accounts, CAD and analyses. Opening the hosted site leaves them in place. Only upload files you have permission to share with the hosted service.
 

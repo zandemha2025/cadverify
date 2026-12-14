@@ -12,12 +12,13 @@ import { keyAccessLabel, keyExpiryLabel, keyStatus, scopeChoices, scopeName, KEY
 
 const SECRET = "cv_live_AbCd1234_0123456789abcdefghijABCDEFGHIJ01";
 
-type Call = { url: string; method: string; body: unknown; cookie: string | null };
+const owner = { userId: 42, orgId: "plant-a" };
+type Call = { headers: Headers; url: string; method: string; body: unknown; cookie: string | null };
 function backend(answers: Array<Response | Error>): { b: Backend; calls: Call[] } {
   const calls: Call[] = [];
   const f = (async (url: string, init?: RequestInit) => {
     const h = new Headers(init?.headers);
-    calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null, cookie: h.get("cookie") });
+    calls.push({ headers: h, url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null, cookie: h.get("cookie") });
     const next = answers.shift();
     if (!next) throw new Error("unexpected call");
     if (next instanceof Error) throw next;
@@ -30,7 +31,7 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 
 test("create sends name, access and expiry, and returns the secret from the body", async () => {
   const { b, calls } = backend([json(200, { id: 7, prefix: "AbCd1234", name: "PLM", scope: "read", effective_scope: "read", expires_at: "2027-01-20T00:00:00+00:00", secret: SECRET })]);
-  const r = await mintWith(b, "sess", { kind: "create", name: "  PLM  ", scope: "read", expiresInDays: 90 });
+  const r = await mintWith(b, "sess", { kind: "create", name: "  PLM  ", scope: "read", expiresInDays: 90 }, owner);
   assert.equal(r.ok, true);
   assert.ok(r.ok && r.key.secret === SECRET && r.key.id === 7 && r.key.expiresAt === "2027-01-20T00:00:00+00:00");
   assert.deepEqual(calls[0].body, { name: "PLM", scope: "read", expires_in_days: 90 });
@@ -39,39 +40,43 @@ test("create sends name, access and expiry, and returns the secret from the body
 
 test("a key made without its secret is revoked at once, and the message says so", async () => {
   const { b, calls } = backend([json(200, { id: 9, prefix: "Zz9yXx8w" }), new Response(null, { status: 204 })]);
-  const r = await mintWith(b, "sess", { kind: "create", name: "x", scope: "read", expiresInDays: null });
+  const r = await mintWith(b, "sess", { kind: "create", name: "x", scope: "read", expiresInDays: null }, owner);
   assert.equal(r.ok, false);
   assert.ok(!r.ok && r.made?.revoked === true && r.made.id === 9);
   assert.equal(calls[1].method, "DELETE");
+  for (const call of calls) {
+    assert.equal(call.headers.get("x-scalecad-account-id"), "42");
+    assert.equal(call.headers.get("x-scalecad-workspace-id"), "plant-a");
+  }
   assert.equal(calls[1].url, "http://api.test/api/v1/keys/9");
   assert.ok(!r.ok && /revoked the key \(cv_live_Zz9yXx8w_…\)/.test(r.error), !r.ok ? r.error : "");
 });
 
 test("if that revoke fails too, the message names the key to revoke", async () => {
   const { b } = backend([json(200, { id: 9, prefix: "Zz9yXx8w" }), new Error("down")]);
-  const r = await mintWith(b, "sess", { kind: "rotate", id: 3 });
+  const r = await mintWith(b, "sess", { kind: "rotate", id: 3 }, owner);
   assert.ok(!r.ok && r.made?.revoked === false);
   assert.ok(!r.ok && r.error.includes("revoking it failed. Revoke cv_live_Zz9yXx8w_… below."));
 });
 
 test("an older backend's reveal cookie still works server-side", async () => {
   const { b } = backend([json(200, { id: 4, prefix: "AbCd1234" }, { "set-cookie": `cv_mint_once=${SECRET}; Path=/settings/developer; Max-Age=60` })]);
-  const r = await mintWith(b, "sess", { kind: "rotate", id: 3 });
+  const r = await mintWith(b, "sess", { kind: "rotate", id: 3 }, owner);
   assert.ok(r.ok && r.key.secret === SECRET);
 });
 
 test("a refusal changes nothing and gives the server's words", async () => {
   const { b, calls } = backend([json(403, { detail: { code: "api_key_scope_not_allowed", message: "Viewers can make read-only keys only." } })]);
-  const r = await mintWith(b, "sess", { kind: "create", name: "x", scope: "read_write", expiresInDays: 30 });
+  const r = await mintWith(b, "sess", { kind: "create", name: "x", scope: "read_write", expiresInDays: 30 }, owner);
   assert.ok(!r.ok && r.made === null && r.error === "Viewers can make read-only keys only.");
   assert.equal(calls.length, 1);
 });
 
 test("no answer from ScaleCAD reads as unreachable (the page then looks for a key it made)", async () => {
   const { b } = backend([new Error("reset")]);
-  const r = await mintWith(b, "sess", { kind: "create", name: "x", scope: "read", expiresInDays: null });
+  const r = await mintWith(b, "sess", { kind: "create", name: "x", scope: "read", expiresInDays: null }, owner);
   assert.ok(!r.ok && r.status === 503 && r.made === null);
-  assert.ok(!r.ok && (await mintWith(b, null, { kind: "rotate", id: 1 })).status === 401);
+  assert.ok(!r.ok && (await mintWith(b, null, { kind: "rotate", id: 1 }, owner)).status === 401);
 });
 
 test("the secret never travels in a cookie the browser can read", () => {

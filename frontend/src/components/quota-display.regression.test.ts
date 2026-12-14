@@ -13,6 +13,7 @@ import ts from "typescript";
 
 const requirePackage = createRequire(import.meta.url);
 const modules = new Map<string, { exports: Record<string, unknown> }>();
+let currentUser: { id: number } | null = { id: 42 };
 function loadProjectModule(file: URL): Record<string, unknown> {
   const cached = modules.get(file.href);
   if (cached) return cached.exports;
@@ -23,8 +24,10 @@ function loadProjectModule(file: URL): Record<string, unknown> {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText;
   runInNewContext(output, {
-    module, exports: module.exports,
+    module, exports: module.exports, process: { env: {} },
     require: (name: string) => {
+      if (name === "@/components/ui/auth-provider") return { useAuth: () => ({ user: currentUser }) };
+      if (name.startsWith(".")) return loadProjectModule(new URL(name, file));
       if (!name.startsWith("@/")) return requirePackage(name);
       const target = new URL(`../${name.slice(2)}`, import.meta.url);
       const found = [".tsx", ".ts"].map(suffix => new URL(target.href + suffix)).find(existsSync);
@@ -65,4 +68,16 @@ test("Pro shows this month's checks, the reset date and billing management", () 
   assert.match(html, /You&#x27;ve used this month&#x27;s 50 Pro checks/);
   assert.match(html, /Manage billing/);
   assert.doesNotMatch(html, /Upgrade to Pro/);
+});
+
+test("a stale quota card without an authenticated user cannot launch checkout or the portal", t => {
+  currentUser = null;
+  t.after(() => { currentUser = { id: 42 }; });
+  for (const plan of ["trial", "pro"]) {
+    const html = renderToStaticMarkup(createElement(QuotaDisplay, {
+      usage: { plan, unlimited: false, used: 3, cap: 3, remaining: 0 },
+    }));
+    assert.match(html, /Sign in for billing/);
+    assert.doesNotMatch(html, /Upgrade to Pro|Manage billing|pricing/);
+  }
 });

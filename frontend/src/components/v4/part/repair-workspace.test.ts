@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import * as binding from "../../../lib/workspace-binding.ts";
+import * as recovery from "../../../lib/api-recovery.ts";
+import * as outcome from "../fix/repair-outcome.ts";
+import * as jobs from "./kept-job-model.ts";
+
+const ts = createRequire(import.meta.url)("typescript");
+const file = new File(["synthetic"], "piece.stl");
+const hash = "a".repeat(64);
+const stored = `/api/proxy/parts/${hash}/repair`;
+const local = "/api/proxy/validate/repair";
+const orgs = "/api/proxy/orgs";
+const missing = () => Response.json({}, { status: 404 });
+const changed = () => Response.json({ code: "workspace_changed" }, {
+  status: 409, headers: { "x-scalecad-workspace-changed": "1" },
+});
+const role = (org_role = "member") => Response.json({
+  active_org_id: "first", organizations: [{ is_active: true, org_id: "first", org_role }],
+});
+const repaired = () => Response.json({ repair_applied: true, repaired_file_b64: btoa("repaired") });
+const queued = { check_id: "test", source: "kept", action: "repair", stage: "queued", status: "queued" };
+
+// Exercise the actual Part and Records request paths without mounting React or starting a worker.
+const compiled = new Map<string, string>();
+function session(reply: (url: string, init: RequestInit) => Response) {
+  const calls: string[] = [];
+  const headers: string[][] = [];
+  const work: string[] = [];
+  let timers = 0;
+  const send = async (url: string, init: RequestInit = {}) => {
+    const h = new Headers(init.headers);
+    headers.push([h.get(binding.ACCOUNT_HEADER) ?? "", h.get(binding.WORKSPACE_HEADER) ?? ""]);
+    calls.push(url);
+    return reply(url, init);
+  };
+  const tab = binding.workspaceBinding(() => {}, send);
+  assert(tab.bind(12, "first"));
+  const lib: Record<string, unknown> = {
+    "@/lib/workspace-binding": { ...binding, browserWorkspace: tab, workspaceFetchRequired: tab.required },
+    "@/lib/api-base": { API_BASE: "/api/proxy" },
+    "@/lib/api-recovery": recovery,
+    "../fix/repair-outcome": outcome,
+    "./kept-job-model": jobs,
+    "../work/work-bar": {
+      registerWork: ({ state }: { state: string }) => work.push(state),
+      removeWork: () => work.push("removed"),
+    },
+    "next/dynamic": () => null,
+    react: { useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(), useEffect: (run: () => void) => run() },
+  };
+  function load(path: string) {
+    if (!compiled.has(path)) compiled.set(path, ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
+      fileName: path, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+    }).outputText);
+    const exports = {};
+    runInNewContext(compiled.get(path)!, {
+      exports, require: (key: string) => lib[key] ?? {}, fetch: send, Error, atob, File, Blob, URL, URLSearchParams, FormData, AbortSignal,
+      setTimeout(done: () => void) {
+        if (++timers > 4) throw new Error("Still polling after losing access");
+        done();
+      },
+    });
+    return exports;
+  }
+  lib["./kept-job"] = load("./kept-job.ts");
+  const fixes = load("../fix/server.ts") as typeof import("../fix/server");
+  lib["../fix/server"] = fixes;
+  const part = load("./repair.tsx") as typeof import("./repair");
+  const records = load("../records/api.ts") as typeof import("../records/api");
+  return { part, records, fixes, calls, work, assertBound: () => assert.deepEqual(headers, calls.map(() => ["12", "first"])) };
+}
+
+test("a missing stored file cannot send CAD to a switched workspace, even on re-selection", async () => {
+  const s = session(url => url === stored ? missing() : url === orgs ? changed() : repaired());
+  const initial = await s.part.repairPart(hash, null);
+  assert(initial.s === "error" && initial.notKept);
+  const retry = await s.part.repairPart(hash, file);
+  assert.equal(retry.s, "error");
+  assert.equal((await s.part.repairPart(null, file)).s, "error");
+  await assert.rejects(s.records.repairFile(file), /workspace/i);
+  assert.deepEqual(s.calls, [stored, stored, orgs]);
+  s.assertBound();
+});
+
+test("a conflict on the stored copy never falls back to a file upload", async () => {
+  const s = session(() => changed());
+  const result = await s.part.repairPart(hash, file);
+  assert(result.s === "error" && !result.notKept && /workspace/i.test(result.msg));
+  assert.deepEqual(s.calls, [stored]);
+  s.assertBound();
+});
+
+test("a workspace change between repair and retrieval does not produce a usable saved file", async () => {
+  const s = session(url => url === stored ? Response.json({
+    repair_applied: true, repaired: { filename: "fixed.stl", mesh_hash: "fixed" },
+  }) : changed());
+  const result = await s.part.repairPart(hash, file);
+  assert(result.s === "error" && !result.notKept && /workspace/i.test(result.msg));
+  assert.deepEqual(s.calls, [stored, "/api/proxy/parts/fixed/fixed-file"]);
+  s.assertBound();
+});
+
+test("a stale tab cannot apply a stored fix to the same hash in another workspace", async () => {
+  const path = `/api/proxy/parts/${hash}/fixes`;
+  const s = session((url, init) => url === path ? Response.json({ available: true })
+    : new Headers(init.headers).has(binding.WORKSPACE_HEADER) ? changed() : Response.json({ applied: true }));
+  assert(await s.fixes.loadServerOptions(hash));
+  const result = await s.fixes.applyServerFix(hash, "heal_brep", { qty: [2] });
+  assert(result.s === "error" && /workspace/i.test(result.msg));
+  assert.deepEqual(s.calls, [path, path + "/heal_brep?qty=2"]);
+  s.assertBound();
+});
+
+test("a new viewer role or a failed confirmation prevents either repair upload", async () => {
+  for (const response of [() => role("viewer"), () => Response.json({}, { status: 503 })]) {
+    for (const screen of ["records", "part"]) {
+      const s = session(url => url === orgs ? response() : repaired());
+      if (screen === "records") await assert.rejects(s.records.repairFile(file), /workspace/i);
+      else assert.equal((await s.part.runRepair(file)).s, "error");
+      assert.deepEqual(s.calls, [orgs]);
+      s.assertBound();
+    }
+  }
+});
+
+test("a member can repair the selected file from Part and Records after a genuine 404", async () => {
+  const uploaded: File[] = [];
+  const s = session((url, init) => {
+    if (url === orgs) return role();
+    if (url === stored) return missing();
+    uploaded.push((init.body as FormData).get("file") as File);
+    return repaired();
+  });
+  const result = await s.part.repairPart(hash, file);
+  assert(result.s === "fixed");
+  assert.equal(await result.file.text(), "repaired");
+  URL.revokeObjectURL(result.url);
+  assert((await s.records.repairFile(file)).repair_applied);
+  assert.deepEqual(s.calls, [stored, orgs, local, orgs, local]);
+  assert.deepEqual(uploaded, [file, file]);
+  s.assertBound();
+});
+
+test("a worker access refusal ends the wait without resubmitting CAD or retrying forever", async () => {
+  for (const status of [401, 403, 404, 409]) {
+    const s = session(url => url === stored ? Response.json(queued, { status: 202 })
+      : status === 409 ? changed() : Response.json({}, { status }));
+    const result = await s.part.repairPart(hash, file);
+    assert(result.s === "error" && !result.notKept && /workspace|sign in|access/i.test(result.msg));
+    assert.deepEqual(s.calls, [stored, "/api/proxy/checks/test"]);
+    assert.notEqual(s.work.at(-1), "running");
+    s.assertBound();
+  }
+});
+
+test("a dropped worker poll recovers and fetches the repaired copy in the same workspace", async () => {
+  let reads = 0;
+  const s = session(url => {
+    if (url === stored + "?qty=2%2C5&material_class=polymer") return Response.json(queued, { status: 202 });
+    if (url.endsWith("/fixed-file")) return new Response("repaired");
+    return ++reads === 1 ? Response.json({}, { status: 503 }) : Response.json({
+      ...queued, status: "done", result: { repair_applied: true, repaired: { filename: "fixed.stl", mesh_hash: "fixed" } },
+    });
+  });
+  const result = await s.part.repairPart(hash, file, { qty: [2, 5], materialClass: "polymer" });
+  assert(result.s === "fixed" && result.saved?.hash === "fixed");
+  assert.equal(await result.file.text(), "repaired");
+  URL.revokeObjectURL(result.url);
+  assert.equal(reads, 2);
+  assert(!s.calls.includes(local));
+  s.assertBound();
+});
+
+test("another worker job cannot supply the requested repair", async () => {
+  const s = session(url => url === stored ? Response.json(queued, { status: 202 }) : Response.json({
+    ...queued, check_id: "other", status: "done",
+    result: { repair_applied: true, repaired_file_b64: btoa("other"), repaired: { filename: "different.stl", mesh_hash: "other" } },
+  }));
+  const result = await s.part.repairPart(hash, file);
+  assert(result.s === "error" && !result.notKept);
+  assert.deepEqual(s.calls, [stored, "/api/proxy/checks/test"]);
+});
+
+test("Compare refuses records from a changed account and blocks a subsequent approval", async () => {
+  const s = session((_url, init) => new Headers(init.headers).has(binding.ACCOUNT_HEADER) ? changed() : Response.json({ id: "other" }));
+  s.records.useRecords(["one", "two"]);
+  await new Promise(resolve => setImmediate(resolve));
+  const rows = s.records.useRecords(["one", "two"]);
+  assert(rows.every(row => row.detail === null && /workspace/i.test(row.error ?? "")));
+  await assert.rejects(s.records.approve("one", "approve"), { status: 409 });
+  assert.deepEqual(s.calls, ["/api/proxy/cost-decisions/one", "/api/proxy/cost-decisions/two"]);
+  s.assertBound();
+});

@@ -123,7 +123,9 @@ async def test_legacy_magic_verify_never_sets_a_session_for_an_account_that_owes
                 return False
 
             monkeypatch.setattr(ml, "_owes_two_step", stale_precheck)
-            r = await ac.get("/auth/magic/verify", params={"token": token}, follow_redirects=False)
+            r = await ac.get(
+                "https://cadverify.com/auth/magic/verify", params={"token": token}, follow_redirects=False
+            )
             assert r.status_code == 303
             assert r.headers["location"].endswith("/login"), r.headers["location"]
             assert "dash_session" not in r.headers.get("set-cookie", ""), "a session without the code"

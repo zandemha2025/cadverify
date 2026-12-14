@@ -66,7 +66,10 @@ class ScenarioTests(unittest.TestCase):
                 lab.tooling(dict(self.case["tooling"], paired_yield_percent=y))
 
     def test_replay(self):
-        self.assertEqual(lab.run(self.case), lab.run(self.case))
+        expected = Path(lab.__file__).resolve().parents[2] / "docs/enterprise/scenario-results.json"
+        self.assertEqual(json.dumps(lab.run(self.case), indent=2, sort_keys=True) + "\n", expected.read_text())
+        self.assertNotIn("portfolio", lab.run(self.case))
+        self.assertIn("portfolio", lab.run(dict(self.case, portfolio={})))
         self.case["purpose"] = "real"
         with self.assertRaises(ValueError):
             lab.run(self.case)

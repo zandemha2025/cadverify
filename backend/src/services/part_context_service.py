@@ -163,16 +163,21 @@ def normalize_buy_price(value, *, source: str, run_id: Optional[str] = None) -> 
     each = value.get("usd_each")
     for name, v in (("price_usd", price), ("usd_each", each)):
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
-                              or not (0 < float(v) <= MAX_BUY_PRICE_USD)):
+                              or not (0 < v <= MAX_BUY_PRICE_USD)):
             raise ValueError(f"buy_price.{name} must be more than $0 and at most ${MAX_BUY_PRICE_USD:,}")
     if price is None:
         if each is None:
             raise ValueError("buy_price needs usd_each or price_usd")
         price = float(each) * per
-    usd_each = round(float(price) / per, 6)
+    # Catalog unit prices and their lot totals must survive validation again on upsert.
+    if price > MAX_BUY_PRICE_USD:
+        raise ValueError(f"buy_price.price_usd must be at most ${MAX_BUY_PRICE_USD:,}")
+    if price / per < 0.000001:
+        raise ValueError("The smallest price we can save is $0.000001 per part.")
+    usd_each = round(price / per, 6)
     if source not in BUY_PRICE_SOURCES:
         raise ValueError(f"buy_price source must be one of {BUY_PRICE_SOURCES}")
-    return {"usd_each": usd_each, "price_usd": round(float(price), 4), "per": per, "source": source,
+    return {"usd_each": usd_each, "price_usd": round(float(price), 6), "per": per, "source": source,
             "run_id": run_id, "updated_at": datetime.now(timezone.utc).isoformat()}
 
 

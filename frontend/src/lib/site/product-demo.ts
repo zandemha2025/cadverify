@@ -13,6 +13,22 @@ export const quantityViews: QuantityView[] = [
   { units: 10000, unitCents: 1242, buyCents: 1414, redesignCents: 366 },
 ];
 
+// Rounded from the saved housing check. record-product.mjs compares both
+// measurements and cycle time with the generated part on every hosted run.
+export const workshop = {
+  printer: [256, 256, 256],
+  housing: [95, 85, 28],
+  units: 100,
+  runHours: 113,
+} as const;
+
+export function availableTime(hours: number) {
+  const difference = hours - workshop.runHours;
+  if (difference === 0) return "The run would use all available time.";
+  const remaining = Math.abs(difference);
+  return "About " + remaining + (remaining === 1 ? " hour" : " hours") + (difference > 0 ? " left." : " short.");
+}
+
 export function usd(cents: number) {
   return "$" + (cents / 100).toFixed(2);
 }

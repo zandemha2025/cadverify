@@ -11,6 +11,7 @@
  * card or the hardcoded default (RATE_CARD_V0). When the org has none, it says so.
  */
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetch } from "../workspace-binding.ts";
 
 const BASE = `${API_BASE}/rate-library`;
 
@@ -53,14 +54,14 @@ async function toError(res: Response): Promise<Error> {
 
 /** All authored rate-card versions for the caller's org, newest first. */
 export async function listRateVersions(): Promise<RateVersionsPage> {
-  const res = await fetch(BASE, { cache: "no-store" });
+  const res = await workspaceFetch(BASE, { cache: "no-store" });
   if (!res.ok) throw await toError(res);
   return res.json();
 }
 
 /** The card the engine is using right now (governed published card, or v0). */
 export async function effectiveRateCard(): Promise<EffectiveRateCard> {
-  const res = await fetch(`${BASE}/effective`, { cache: "no-store" });
+  const res = await workspaceFetch(`${BASE}/effective`, { cache: "no-store" });
   if (!res.ok) throw await toError(res);
   return res.json();
 }

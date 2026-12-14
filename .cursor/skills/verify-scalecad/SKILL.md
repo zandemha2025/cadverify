@@ -7,7 +7,7 @@ description: Verify ScaleCAD quotes, sharing and RFQ releases on a disposable ru
 
 ## Hosted verification
 
-Prefer the GitHub-hosted **CI / Build Proof** workflow on an authorized branch. Check the run's head against the intended commit. Pull requests test GitHub's merge commit, so also record the tested SHA and tree from the signed browser evidence. Match the relevant journeys, named checks and frames to the change. A passing build alone tells you nothing about those actions. Keep failures with the run ID and report any path without proof.
+Use the GitHub-hosted **CI / Build Proof** workflow on an authorized branch. Match the run’s head to the intended commit. For a pull request, check GitHub’s merge commit in the browser evidence and compare its tree to the change. Inspect each relevant action and its outcome in the captured frames. Record the run ID, any failures and any path without proof.
 
 Keep Docker Desktop, local product services and full builds off the operator's laptop unless the user requests a local run. Use a small unit test there to reproduce a logic error. Run the commands below on the disposable runner for integration proof. Never upload raw logs, real CAD, session data or secrets.
 
@@ -32,7 +32,7 @@ Follow the [journey map](features/README.md). `scripts/enterprise/browser.mjs` u
 
 ## Signed-in browser
 
-Use a separate disposable local app with V4 enabled at build time (`NEXT_PUBLIC_UI_V4=1`), the API, worker, Redis, retained file storage and a freshly migrated PostgreSQL database. Install the test dependencies in `backend/.venv`. Set `APP_URL`, `API_URL` and `DATABASE_URL` to the matching loopback services. Use a plain PostgreSQL URL. This test creates its own synthetic pilot and records.
+On the hosted runner, use a disposable app with V4 enabled at build time (`NEXT_PUBLIC_UI_V4=1`), the API, worker, Redis, retained file storage and a freshly migrated PostgreSQL database. Install the test dependencies in `backend/.venv`. Set `APP_URL`, `API_URL` and `DATABASE_URL` to the matching loopback services. Use a plain PostgreSQL URL. This test creates its own synthetic pilot and records.
 
 ```sh
 export E2E_ARTIFACT_DIR=$(mktemp -d /tmp/scalecad-signed.XXXXXX)

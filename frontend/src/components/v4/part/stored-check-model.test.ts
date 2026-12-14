@@ -29,7 +29,7 @@ test("a compressed part gets an unpack step and says what was inside", () => {
 
 test("the worker's stages move the steps along, and done is done", () => {
   assert.deepEqual(states({ ...base, phase: "measuring", checkId: "C" }), ["upload:done", "verify:done", "size:done", "measure:now", "price:wait"]);
-  const done = { ...base, phase: "done" as const, checkId: "C", memory: { need_bytes: 0.9 * GB, budget_bytes: 1.2 * GB } };
+  const done = { ...base, priceSaved: true, phase: "done" as const, checkId: "C", memory: { need_bytes: 0.9 * GB, budget_bytes: 1.2 * GB } };
   assert.deepEqual(states(done), ["upload:done", "verify:done", "size:done", "measure:done", "price:done"]);
   // Plain words in the step; the worker's memory and the fingerprint only under Details.
   assert.equal(storedSteps(done)[2].d, "It fits");
@@ -37,6 +37,9 @@ test("the worker's stages move the steps along, and done is done", () => {
   assert.equal(storedSteps(done)[1].t, "Upload checked");
   assert.match(storedSteps(done)[1].tech ?? "", /SHA-256/);
   assert.ok(storedSteps(done).every((x) => !/SHA-256|worker has|memory/i.test(`${x.t} ${x.d}`)));
+  const noPrice = storedSteps({ ...done, priceSaved: false }).at(-1)!;
+  assert.equal(noPrice.state, "bad");
+  assert.doesNotMatch(noPrice.d, /Priced at/);
   const open = { ...done, geometryInvalid: "the mesh has 12 open edges" };
   assert.equal(storedSteps(open)[4].state, "skip");
 });

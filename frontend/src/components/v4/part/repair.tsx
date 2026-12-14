@@ -11,6 +11,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetchRequired } from "@/lib/workspace-binding";
 import { isKeptJob, keptToastLine } from "./kept-job-model";
 import { waitForKeptJob } from "./kept-job";
 import type { RepairResult, StoredRepairResult } from "@/lib/api";
@@ -25,6 +26,7 @@ import type { CheckSession } from "./store";
 import type { ViewerController } from "./viewer";
 import { nextSteps, openingsNote, outcomeOf, repairHead, repairRefusal, signedPct, type NextStep } from "../fix/repair-outcome";
 import { fixedFileUrl, loadServerOptions } from "../fix/server";
+import { saveBlob } from "../records/api";
 import "./part.css";
 
 const PartViewer = dynamic(() => import("./viewer"), { ssr: false });
@@ -60,11 +62,13 @@ async function refusal(res: Response): Promise<RepairOutcome> {
 
 /** POST /validate/repair on a copy of the file: on every plan; it doesn't use a check. */
 export async function runRepair(file: File): Promise<RepairOutcome> {
+  // A stored-copy miss is not authorization to upload the browser's copy.
+  if (!(await browserWorkspace.confirmUpload())) return { s: "error", msg: UNCONFIRMED_WORKSPACE };
   const form = new FormData();
   form.append("file", file);
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/validate/repair`, { method: "POST", body: form });
+    res = await workspaceFetchRequired(`${API_BASE}/validate/repair`, { method: "POST", body: form });
   } catch {
     return { s: "error", msg: "The repair couldn't reach the server. Try again." };
   }
@@ -93,7 +97,7 @@ export async function runStoredRepair(key: string, opts: { qty?: number[]; mater
   if (opts.materialClass) q.set("material_class", opts.materialClass);
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/repair${q.toString() ? `?${q}` : ""}`, { method: "POST" });
+    res = await workspaceFetchRequired(`${API_BASE}/parts/${encodeURIComponent(key)}/repair${q.toString() ? `?${q}` : ""}`, { method: "POST" });
   } catch {
     return { s: "error", msg: "The repair couldn't reach the server. Try again." };
   }
@@ -112,9 +116,17 @@ export async function runStoredRepair(key: string, opts: { qty?: number[]; mater
   const name = r.repaired.filename;
   let blob: Blob | null = null;
   if (r.repaired_file_b64) blob = new Blob([b64ToBytes(r.repaired_file_b64).buffer as ArrayBuffer], { type: "model/stl" });
-  else blob = await fetch(fixedFileUrl(r.repaired.mesh_hash), { cache: "no-store" }).then((x) => (x.ok ? x.blob() : null)).catch(() => null);
+  else {
+    const copy = await fetchCopy(r.repaired.mesh_hash);
+    if (copy && [401, 403, 409].includes(copy.status)) return refusal(copy);
+    if (copy?.ok) blob = await copy.blob().catch(() => null);
+  }
   const file = new File(blob ? [blob] : [], name, { type: "model/stl" });
   return { s: "fixed", r, file, url: blob ? URL.createObjectURL(file) : "", saved: { hash: r.repaired.mesh_hash, filename: name } };
+}
+
+function fetchCopy(hash: string) {
+  return workspaceFetchRequired(fixedFileUrl(hash), { cache: "no-store" }).catch(() => null);
 }
 
 /** The kept file first; the file in this browser when the organization doesn't keep it. */
@@ -154,6 +166,7 @@ function mm3(x: number | null | undefined): string {
 
 export function RepairView({ session, onPick, onBack }: { session: CheckSession; onPick: (f: File) => void; onBack: () => void }) {
   const [out, setOut] = React.useState<Out>({ s: "ready" });
+  const [download, setDownload] = React.useState<"ready" | "busy" | "failed">("ready");
   const [picked, setPicked] = React.useState<File | null>(null);
   const input = React.useRef<HTMLInputElement>(null);
   const c1 = React.useRef(null) as ViewerController;
@@ -168,9 +181,18 @@ export function RepairView({ session, onPick, onBack }: { session: CheckSession;
   }, [url]);
 
   const run = async () => {
+    setDownload("ready");
     setOut({ s: "running" });
     const onWorker = (stage: string) => setOut((cur) => (cur.s === "running" ? { s: "running", worker: stage } : cur));
     setOut(await repairPart(session.key, session.file, { materialClass: session.materialChosen ? session.materialClass : undefined, onWorker }));
+  };
+
+  const retryDownload = async (saved: SavedCopy) => {
+    setDownload("busy");
+    const res = await fetchCopy(saved.hash);
+    const blob = res?.ok ? await res.blob().catch(() => null) : null;
+    if (blob) saveBlob(blob, saved.filename);
+    setDownload(blob ? "ready" : "failed");
   };
 
   const fixed = out.s === "fixed" ? out : null;
@@ -361,10 +383,11 @@ export function RepairView({ session, onPick, onBack }: { session: CheckSession;
                     Download the repaired STL
                   </a>
                 ) : fixed.saved ? (
-                  <a className="btn sm" href={fixedFileUrl(fixed.saved.hash)} download={fixed.saved.filename}>
+                  <button type="button" className="btn sm" disabled={download === "busy"} onClick={() => fixed.saved && void retryDownload(fixed.saved)}>
                     Download the repaired STL
-                  </a>
+                  </button>
                 ) : null}
+                {download === "failed" && <span role="alert">The file couldn’t be downloaded. Check access to the saved copy and try again.</span>}
               </div>
               <p style={{ margin: "6px 12px 0", color: "var(--ink3)", fontSize: 12.5 }}>
                 {fixed.saved ? `${fixed.saved.filename} is in Parts, linked to your file. Opening it doesn’t use a check.` : "Checking it saves it as a new part, separate from this file · uses 1 check."}
@@ -412,7 +435,7 @@ export function RepairView({ session, onPick, onBack }: { session: CheckSession;
                   Upload a fixed file
                 </button>
               ) : null}
-              <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{picked ? `${picked.name} · checking, uses 1 check` : `A fixed file: STEP, STL or IGES · ${CAD_LIMIT} · uses 1 check`}</span>
+              <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{picked ? `${picked.name} · checking, uses 1 check` : `A fixed STEP, STL or IGES file uses 1 check. CAD ${CAD_LIMIT}`}</span>
             </div>
           ) : null}
           <input

@@ -8,6 +8,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { effectiveRateCard, listRateVersions, type EffectiveRateCard, type RateVersionsPage } from "@/lib/verify/rate-api";
 import { World, cx } from "../ui";
 import { rateCardView, type RateCardView } from "./shop-derive";
@@ -476,7 +477,7 @@ export function useOrg(): OrgInfo {
   const [org, setOrg] = React.useState<OrgInfo>(null);
   React.useEffect(() => {
     let live = true;
-    fetch(`${API_BASE}/orgs`, { cache: "no-store" })
+    workspaceFetchRequired(`${API_BASE}/orgs`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((b: { active_org_id?: string; organizations?: { org_id: string; name: string; org_role: string; is_active?: boolean }[] } | null) => {
         if (!live) return;

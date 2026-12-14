@@ -7,6 +7,8 @@
  * key is revoked at once and the result says so, so a key nobody received
  * never stays live.
  */
+import { actionHeaders, workspaceChanged, type ActionWorkspace } from "./action-workspace.ts";
+
 export type KeyScope = "read" | "read_write";
 export type KeyExpiry = number | null;
 
@@ -25,7 +27,7 @@ export type MintedKey = {
 /** `made` is set when the backend did make (or rotate to) a key: it says whether that key was revoked again. */
 export type MintResult =
   | { ok: true; key: MintedKey }
-  | { ok: false; status: number; error: string; made: { id: number; prefix: string; revoked: boolean } | null };
+  | { ok: false; status: number; error: string; made: { id: number; prefix: string; revoked: boolean } | null; workspaceChanged?: true };
 
 const SECRET = /^cv_live_[A-Za-z0-9]+_[A-Za-z0-9]+$/;
 
@@ -54,9 +56,11 @@ function scopeOf(v: unknown, fallback: KeyScope): KeyScope {
 
 export type Backend = { url: (path: string) => string; fetch: typeof fetch };
 
-export async function mintWith(backend: Backend, session: string | null | undefined, op: MintOp): Promise<MintResult> {
+export async function mintWith(backend: Backend, session: string | null | undefined, op: MintOp, expected: ActionWorkspace): Promise<MintResult> {
   if (!session) return { ok: false, status: 401, error: "Sign in again to manage keys.", made: null };
-  const auth = { Cookie: `dash_session=${session}` };
+  const binding = actionHeaders(expected);
+  if (!binding) return { ...workspaceChanged, status: 409, made: null };
+  const auth = { ...binding, Cookie: `dash_session=${session}` };
 
   let path: string;
   let body: string | undefined;
@@ -86,6 +90,9 @@ export async function mintWith(backend: Backend, session: string | null | undefi
   } catch {
     // No answer: the page checks its key list for a key this request made.
     return { ok: false, status: 503, error: "Couldn’t reach ScaleCAD.", made: null };
+  }
+  if (res.status === 409 && res.headers.get("x-scalecad-workspace-changed") === "1") {
+    return { ...workspaceChanged, status: 409, made: null };
   }
   const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (!res.ok) {

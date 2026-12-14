@@ -43,6 +43,8 @@ export type PilotSubmission = { requestId: string; email: string; company: strin
 
 /** The server treats a request ID as a receipt, even when the response was lost. */
 export function pilotSubmission(form: FormData, previous: PilotSubmission | null): PilotSubmission | null {
+  // The API silently discards a filled trap. Never show a receipt for that path.
+  if (form.get("website")) return null;
   const value = (name: string) => String(form.get(name) ?? "").trim();
   const email = value("email");
   const company = value("company");

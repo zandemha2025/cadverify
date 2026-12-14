@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import shutil
@@ -158,7 +159,10 @@ async def test_raw_cad_payload_only_reads_same_org_completed_batch_blob(tmp_path
     file_path.write_bytes(b"STEPDATA")
     monkeypatch.setenv("BATCH_BLOB_DIR", str(blob_root))
 
-    decision = _decision(id=99, org_id="org_1")
+    monkeypatch.setenv("OBJECT_STORE_BACKEND", "local")
+    monkeypatch.delenv("OBJECT_STORE_LOCAL_ROOT", raising=False)
+    monkeypatch.setenv("SOURCE_ARTIFACT_BLOB_DIR", str(tmp_path / "sources"))
+    decision = _decision(id=99, org_id="org_1", mesh_hash=hashlib.sha256(b"STEPDATA").hexdigest())
     item = SimpleNamespace(filename="VALVE-100.step")
     batch = SimpleNamespace(ulid="batch-1")
     session = AsyncMock()

@@ -32,6 +32,69 @@ def test_crm_payload_allowlists_fields_and_preserves_status_on_update():
     assert "SECRET" not in str(properties) and "HASH" not in str(properties)
 
 
+def _crm(metadata):
+    from src.services.customer_sync import notion_properties
+    return notion_properties({
+        "id": 42, "email": "person@example.test", "full_name": "A Person", "phone": "+15550100",
+        "auth_provider": "password", "created_at": None, "last_seen_at": None, "signup_metadata": metadata,
+    })
+
+
+@pytest.mark.parametrize("consent", [False, "true", 1, None])
+def test_signup_and_historical_projection_require_boolean_opt_in(consent):
+    from src.auth.password import SignupIn
+    from src.services.customer_sync import profile_metadata
+    fields = {"timezone": "UTC", "utm_source": "first", "utm_campaign": "launch", "utm_medium": "email"}
+    if consent is not None:
+        fields["analytics_consent"] = consent
+    body = SignupIn(email="person@example.test", password="Password1", **fields)
+    assert profile_metadata(body) == {"timezone": "UTC"}
+    projected = _crm({**fields, "country": "US", "region": "MI", "city": "Troy"})
+    for name in ("Source", "Campaign", "Country", "Region", "City"):
+        assert projected[name] == {"rich_text": []}
+    assert projected["Timezone"]["rich_text"][0]["text"]["content"] == "UTC"
+    assert projected["Phone"]["phone_number"] == "+15550100"
+    assert projected["Company"]["title"][0]["text"]["content"] == "A Person"
+
+
+def test_invalid_optional_labels_never_block_signup_or_leak_into_sync():
+    from src.auth.password import SignupIn
+    from src.services.customer_sync import profile_metadata
+    for bad in (None, 42, {"code": "a"}, "https://example.test", "person@example.test", "example.test",
+                "Bearer demo", "sk_demo", "api-key-test", "cv_live_test", "abc123" * 4, "𐐀" * 51):
+        fields = {"analytics_consent": True, "utm_source": bad, "utm_campaign": " 測定具 ", "utm_medium": "Größe"}
+        body = SignupIn(email="person@example.test", password="Password1", **fields)
+        assert profile_metadata(body) == {"analytics_consent": True, "utm_campaign": "測定具", "utm_medium": "Größe"}
+        projected = _crm({**fields, "city": bad, "timezone": bad, "country": "Côte d’Ivoire"})
+        assert projected["Source"] == projected["City"] == projected["Timezone"] == {"rich_text": []}
+        assert projected["Campaign"]["rich_text"][0]["text"]["content"] == "測定具"
+        assert projected["Country"]["rich_text"][0]["text"]["content"] == "Côte d’Ivoire"
+
+
+def test_profile_preserves_first_campaign_only_during_continuous_consent():
+    from src.auth.password import ProfileContextIn
+    from src.services.customer_sync import merge_profile
+    independent = {"timezone": "UTC", "company": "Company"}
+    old = {**independent, "analytics_consent": True, "utm_source": "first", "city": "Boston"}
+    assert merge_profile(old, ProfileContextIn(
+        analytics_consent=True, utm_source="other", utm_campaign="unrelated",
+    )) == old
+    revoked = merge_profile(old, ProfileContextIn(utm_source="ignored"))
+    assert revoked == {**independent, "analytics_consent": False}
+    renewed = ProfileContextIn(analytics_consent=True)
+    assert merge_profile(revoked, renewed) == {**independent, "analytics_consent": True}
+    replay = ProfileContextIn(analytics_consent=True, utm_source="first")
+    assert merge_profile({}, replay) == {"analytics_consent": True, "utm_source": "first"}
+    reopted = merge_profile(revoked, replay)
+    assert reopted == {**independent, "analytics_consent": True}
+    assert merge_profile(reopted, replay) == reopted
+    assert merge_profile({"utm_source": "first"}, replay) == {"analytics_consent": True}
+    for previous in [False, "true", None]:
+        assert merge_profile({**old, "analytics_consent": previous}, renewed) == {
+            **independent, "analytics_consent": True,
+        }
+
+
 def test_crm_location_payload_is_bounded_and_excludes_other_account_data():
     from src.auth.password import CrmLocationIn
     assert CrmLocationIn(account_id="scalecad-user-42", city=" Boston ").city == "Boston"
@@ -39,6 +102,8 @@ def test_crm_location_payload_is_bounded_and_excludes_other_account_data():
         {"account_id": "42"},
         {"account_id": "scalecad-user-42", "city": "x" * 101},
         {"account_id": "scalecad-user-42", "country": "US\n"},
+        {"account_id": "scalecad-user-42", "city": "local@example.test"},
+        {"account_id": "scalecad-user-42", "country": "https://example.test"},
         {"account_id": "scalecad-user-42", "ip": "192.0.2.1"},
     ):
         with pytest.raises(ValidationError):
@@ -66,6 +131,7 @@ async def test_crm_location_webhook_auth_consent_and_durable_sync(monkeypatch):
             response = await client.post("/auth/signup", json={"email": f"geo-{uuid.uuid4().hex}@example.com", "password": "Password123"})
             assert response.status_code == 200, response.text
             uid = response.json()["user"]["id"]
+            account = {"cookie": f"dash_session={response.json()['session']}", "X-ScaleCAD-Account-ID": str(uid)}
             body = {"account_id": f"scalecad-user-{uid}", "country": "United States", "region": "Massachusetts", "city": "Boston"}
             assert (await client.post("/auth/crm/location", json=body)).status_code == 503
             monkeypatch.setenv("POSTHOG_CRM_WEBHOOK_TOKEN", token)
@@ -76,6 +142,14 @@ async def test_crm_location_webhook_auth_consent_and_durable_sync(monkeypatch):
             assert (await client.post("/auth/crm/location", json=body, headers=headers)).status_code == 200
             async with get_session_factory()() as db:
                 assert (await db.scalar(text("SELECT signup_metadata FROM users WHERE id=:id"), {"id": uid})) == {}
+                await db.execute(text(
+                    "UPDATE users SET signup_metadata=jsonb_build_object('analytics_consent', 'true'::text), "
+                    "crm_sync_after='infinity' WHERE id=:id"
+                ), {"id": uid})
+                await db.commit()
+            assert (await client.post("/auth/crm/location", json=body, headers=headers)).status_code == 200
+            async with get_session_factory()() as db:
+                assert (await db.scalar(text("SELECT signup_metadata FROM users WHERE id=:id"), {"id": uid})) == {"analytics_consent": "true"}
                 await db.execute(text("UPDATE users SET signup_metadata=CAST(:metadata AS jsonb), crm_sync_after='infinity' WHERE id=:id"), {"id": uid, "metadata": '{"analytics_consent":true,"timezone":"America/New_York"}'})
                 await db.commit()
             assert (await client.post("/auth/crm/location", json=body, headers=headers)).status_code == 200
@@ -89,6 +163,20 @@ async def test_crm_location_webhook_auth_consent_and_durable_sync(monkeypatch):
             assert (await client.post("/auth/crm/location", json=body, headers=headers)).status_code == 200
             async with get_session_factory()() as db:
                 assert await db.scalar(text("SELECT crm_sync_after='infinity' FROM users WHERE id=:id"), {"id": uid})
+                await db.execute(text(
+                    "UPDATE users SET signup_metadata=signup_metadata || jsonb_build_object('utm_source', 'first'::text), "
+                    "last_seen_at=now() WHERE id=:id"
+                ), {"id": uid})
+                await db.commit()
+            stale = {**account, "X-ScaleCAD-Account-ID": str(uid + 1)}
+            withdraw = {"analytics_consent": False}
+            denied = await client.post("/auth/me/profile", json=withdraw, headers=stale)
+            assert denied.status_code == 409
+            error = denied.json()
+            assert error.get("detail", error)["code"] == "workspace_changed"
+            async with get_session_factory()() as db:
+                assert await db.scalar(text("SELECT crm_sync_after='infinity' FROM users WHERE id=:id"), {"id": uid})
+                assert await db.scalar(text("SELECT signup_metadata->>'city' FROM users WHERE id=:id"), {"id": uid}) == "Boston"
                 await db.execute(text("UPDATE users SET signup_metadata=signup_metadata || jsonb_build_object('analytics_consent', false) WHERE id=:id"), {"id": uid})
                 await db.commit()
             body["city"] = "Elsewhere"
@@ -96,6 +184,18 @@ async def test_crm_location_webhook_auth_consent_and_durable_sync(monkeypatch):
             async with get_session_factory()() as db:
                 row = (await db.execute(text("SELECT signup_metadata->>'city', crm_sync_after='infinity' FROM users WHERE id=:id"), {"id": uid})).first()
                 assert row == ("Boston", True)
+            # Clean an older denial even within the hour. A fresh opt-in must
+            # not restore either the location or the original campaign.
+            for consent in (False, True):
+                update = await client.post("/auth/me/profile", json={"analytics_consent": consent}, headers=account)
+                assert update.status_code == 200
+                async with get_session_factory()() as db:
+                    row = (await db.execute(text(
+                        "SELECT signup_metadata, crm_sync_after <= now() FROM users WHERE id=:id"
+                    ), {"id": uid})).first()
+                    assert row == ({"analytics_consent": consent, "timezone": "America/New_York"}, True)
+                    await db.execute(text("UPDATE users SET crm_sync_after='infinity' WHERE id=:id"), {"id": uid})
+                    await db.commit()
     finally:
         if uid:
             async with get_session_factory()() as db:
@@ -108,6 +208,7 @@ async def test_crm_location_webhook_auth_consent_and_durable_sync(monkeypatch):
 @pytest.mark.asyncio
 async def test_notion_retry_recovers_created_page_without_duplicates():
     from datetime import datetime, timezone
+    import json
     import httpx
     from src.services.customer_sync import sync_notion_user
     page_id = "01234567-89ab-4def-8123-456789abcdef"
@@ -119,8 +220,11 @@ async def test_notion_retry_recovers_created_page_without_duplicates():
         assert request.method == "PATCH"
         assert "Status" not in request.content.decode()
         assert "Company" not in request.content.decode()
+        props = json.loads(request.content)["properties"]
+        for key in ("Source", "Campaign", "Country", "Region", "City"):
+            assert props[key] == {"rich_text": []}
         return httpx.Response(200, json={"id": page_id})
-    user = {"id": 42, "email": "lead@example.com", "full_name": None, "phone": None, "created_at": datetime.now(timezone.utc), "last_seen_at": None, "auth_provider": "oidc", "signup_metadata": {}}
+    user = {"id": 42, "email": "lead@example.com", "full_name": None, "phone": None, "created_at": datetime.now(timezone.utc), "last_seen_at": None, "auth_provider": "oidc", "signup_metadata": {"analytics_consent": False, "utm_source": "withdrawn", "city": "Troy"}}
     async with httpx.AsyncClient(base_url="https://api.notion.com", transport=httpx.MockTransport(handle)) as client:
         assert await sync_notion_user(client, user, page_id) == page_id
     assert len(calls) == 2

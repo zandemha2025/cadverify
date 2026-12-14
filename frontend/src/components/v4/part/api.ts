@@ -4,7 +4,9 @@
  * that keeps the product tree when the 3D view is a pilot tool) live here.
  * Every call goes through the same-origin authed proxy.
  */
+import { workspaceFetch } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "@/lib/api-base";
+import { readPartPrice } from "./checked-record";
 import { isKeptJob } from "./kept-job-model";
 import { waitForKeptJob } from "./kept-job";
 import {
@@ -46,10 +48,6 @@ export interface SavedPart {
   machines: OwnedMachine[];
 }
 
-function msg(e: unknown, fallback: string): string {
-  return e instanceof Error && e.message ? e.message : fallback;
-}
-
 /**
  * Everything saved about one part (by mesh hash): its records, the analysis, its context.
  * `recordId`: the record to show (a re-check's answer, ?record= in the URL), else the newest.
@@ -66,26 +64,10 @@ export async function loadSavedPart(key: string, recordId: string | null = null)
   const decisions = page.cost_decisions ?? [];
   const analysisId = catalog?.analysis?.id ?? null;
   // The record and the analysis load side by side, not one after the other (phone load time).
-  const record = async (): Promise<{ latest: CostDecisionDetail | null; latestError: string | null }> => {
-    let latest: CostDecisionDetail | null = null;
-    if (recordId) {
-      // Only a record of this part: another part's id in the URL is ignored.
-      latest = await fetchCostDecision(recordId).then((d) => (d.mesh_hash === key ? d : null)).catch(() => null);
-    }
-    // The part's current price: its newest record that isn't a what-if (ce-17).
-    const current = decisions.find((d) => !(d as { what_if?: string | null }).what_if) ?? decisions[0];
-    if (!latest && current) {
-      try {
-        latest = await fetchCostDecision(current.id);
-      } catch (e) {
-        return { latest: null, latestError: msg(e, "The saved record didn't load.") };
-      }
-    }
-    return { latest, latestError: null };
-  };
+  const record = readPartPrice(key, recordId, decisions, fetchCostDecision);
   const analysis = (): Promise<ValidationResult | null> =>
     analysisId ? fetchAnalysis(analysisId).then((a) => a.result_json).catch(() => null) : Promise.resolve(null);
-  const [{ latest, latestError }, validation] = await Promise.all([record(), analysis()]);
+  const [{ latest, latestError }, validation] = await Promise.all([record, analysis()]);
   return { decisions, hasMore: !!page.has_more, latest, latestError, catalog, validation, analysisId, context, machines };
 }
 
@@ -103,7 +85,7 @@ export async function putDisposition(
     payload.process = body.process;
     if (body.material) payload.material = body.material;
   }
-  const res = await fetch(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/disposition`, {
+  const res = await workspaceFetch(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/disposition`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -173,7 +155,7 @@ export async function recheckStored(
   let res: Response;
   const finish = beginLocalWork();
   try {
-    res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/recheck${q.toString() ? `?${q}` : ""}`, { method: "POST" });
+    res = await workspaceFetch(`${API_BASE}/parts/${encodeURIComponent(key)}/recheck${q.toString() ? `?${q}` : ""}`, { method: "POST" });
   } catch {
     throw new RecheckError("The re-check couldn’t reach the server. Try again.", 0, false);
   } finally {
@@ -226,12 +208,12 @@ function wait(ms: number): Promise<void> {
 async function fetchStoredMesh(key: string): Promise<MeshResult> {
   const kept = true;
   try {
-    let res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/preview.glb?units=mm`, { cache: "no-store" });
+    let res = await workspaceFetch(`${API_BASE}/parts/${encodeURIComponent(key)}/preview.glb?units=mm`, { cache: "no-store" });
     // Busy (the organization's or the server's analysis slots are full): wait as the server asks, then try again.
     for (let i = 0; res.status === 429 && i < BUSY_RETRIES; i++) {
       const after = Number(res.headers.get("retry-after"));
       await wait(Math.min(Number.isFinite(after) && after > 0 ? after : 5, 30) * 1000);
-      res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/preview.glb?units=mm`, { cache: "no-store" });
+      res = await workspaceFetch(`${API_BASE}/parts/${encodeURIComponent(key)}/preview.glb?units=mm`, { cache: "no-store" });
     }
     if (!res.ok) {
       const body = await res.json().catch(() => null);
@@ -262,7 +244,7 @@ async function post(file: File, format: "json" | "glb" | "analysis", pricing?: A
   const form = new FormData();
   form.append("file", file);
   try {
-    return await fetch(`${API_BASE}/validate/assembly?${assemblyQuery(format, pricing)}`, { method: "POST", headers: partCheckHeaders(file), body: form });
+    return await workspaceFetch(`${API_BASE}/validate/assembly?${assemblyQuery(format, pricing)}`, { method: "POST", headers: partCheckHeaders(file), body: form });
   } catch {
     return null;
   }
@@ -308,7 +290,7 @@ export function fetchAssemblyAnalysisV4(file: File, opts: AssemblyWaitOptions = 
 /** This part's revision links (GET /parts/{key}/revisions); null when unavailable. */
 export async function fetchRevisions(key: string): Promise<import("./revision-link").Revisions | null> {
   try {
-    const res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/revisions`, { cache: "no-store" });
+    const res = await workspaceFetch(`${API_BASE}/parts/${encodeURIComponent(key)}/revisions`, { cache: "no-store" });
     return res.ok ? await res.json() : null;
   } catch {
     return null;
@@ -318,7 +300,7 @@ export async function fetchRevisions(key: string): Promise<import("./revision-li
 /** Record `key` as the next revision of `from` (PUT /parts/{key}/revision-of). */
 export async function linkRevision(key: string, from: { key: string; problem: string | null }): Promise<import("./revision-link").Revisions | null> {
   try {
-    const res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/revision-of`, {
+    const res = await workspaceFetch(`${API_BASE}/parts/${encodeURIComponent(key)}/revision-of`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ from_mesh_hash: from.key, problem: from.problem }),

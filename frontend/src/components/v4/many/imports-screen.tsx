@@ -9,6 +9,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import {
   createIntegrationRun,
   listConnectorCredentials,
@@ -90,7 +91,7 @@ export function ImportsScreen() {
 
   const loadOrg = React.useCallback(() => {
     setOrgErr(false);
-    fetch(`${API_BASE}/orgs`, { cache: "no-store" })
+    workspaceFetchRequired(`${API_BASE}/orgs`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((b: { active_org_id?: string; organizations?: { org_id: string; org_role: string }[] }) => {
         const org = b.organizations?.find((o) => o.org_id === b.active_org_id);
@@ -377,7 +378,7 @@ function CsvSheet({ connector, onRun, toast }: { connector: IntegrationConnector
     if (!connector.template_endpoint || tplBusy) return;
     setTplBusy(true);
     try {
-      const res = await fetch(`${API_BASE}${connector.template_endpoint.replace(/^\/api\/v1/, "")}`, { cache: "no-store" });
+      const res = await workspaceFetchRequired(`${API_BASE}${connector.template_endpoint.replace(/^\/api\/v1/, "")}`, { cache: "no-store" });
       if (!res.ok) throw new Error(`The template didn’t download (${res.status}).`);
       const name = /filename="?([^";]+)"?/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? `${connector.id}-template.csv`;
       saveBlob(await res.blob(), name);
@@ -399,7 +400,7 @@ function CsvSheet({ connector, onRun, toast }: { connector: IntegrationConnector
     setRunning(true);
     setResult(null);
     try {
-      const r = await createIntegrationRun({ connectorId: connector.id, mode, file });
+      const r = await createIntegrationRun({ connectorId: connector.id, mode, file, requireWorkspace: true });
       onRun(r);
       const ok = r.status !== "failed";
       setResult({ ok, text: `${r.status === "passed" ? "Passed" : r.status === "partial" ? "Partly passed" : "Failed"}. ${runSummary(r)}${r.errors.length ? ` ${r.errors.length} ${r.errors.length === 1 ? "error" : "errors"} by line in Runs.` : ""}` });

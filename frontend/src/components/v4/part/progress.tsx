@@ -1,6 +1,7 @@
 "use client";
 
 /** X10: the check's progress, stage by stage, from the real responses as they land. */
+import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import { dimsText, plural, progressSteps, type Step } from "./model";
 import { chosenLine } from "./pick-words";
@@ -22,7 +23,7 @@ function useCheckTiming(running: boolean, sessionId: number): CheckTiming | null
     if (!running) return;
     let live = true;
     const read = () =>
-      fetch(`${API_BASE}/checks/timing`, { cache: "no-store" })
+      workspaceFetchRequired(`${API_BASE}/checks/timing`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((b) => live && b && setT(b as CheckTiming))
         .catch(() => undefined);

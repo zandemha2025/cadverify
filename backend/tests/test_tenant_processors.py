@@ -46,3 +46,14 @@ async def test_restricted_processor_block_and_allowed_capture(monkeypatch):
         assert phone_verify.sms_configured() and tracing.tracing_enabled()
         await customer_sync.sync_notion_user(client, person, str(uuid4()))
         assert len(captured) == 1 and canary not in json.dumps(captured)
+
+
+@pytest.mark.parametrize("setting,value", [("ENTERPRISE_RESTRICTED", "1"), ("ENTERPRISE_PROCESSORS", "off")])
+def test_disabled_processor_does_not_preserve_or_restore_attribution(monkeypatch, setting, value):
+    from src.auth.password import ProfileContextIn
+
+    monkeypatch.setenv(setting, value)
+    old = {"company": "Workshop", "analytics_consent": True, "country": "Canada", "utm_source": "first"}
+    update = ProfileContextIn(analytics_consent=True, timezone="UTC", utm_source="second")
+    assert customer_sync.profile_metadata(update) == {}
+    assert customer_sync.merge_profile(old, update) == {"company": "Workshop", "analytics_consent": False}

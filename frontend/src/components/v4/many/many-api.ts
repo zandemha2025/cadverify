@@ -7,6 +7,7 @@
  * All same-origin through the authed proxy.
  */
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import type { CostReport } from "@/lib/api";
 import type { Machine, MakeRow } from "./makeability";
 
@@ -24,7 +25,7 @@ export class ManyApiError extends Error {
 async function getJson<T>(path: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
+    res = await workspaceFetchRequired(`${API_BASE}${path}`, { cache: "no-store" });
   } catch {
     throw new ManyApiError("The server couldn’t be reached. Check your connection and try again.", 0);
   }

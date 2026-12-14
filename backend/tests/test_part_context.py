@@ -20,6 +20,20 @@ from src.db.models import PartContext
 from src.services import part_context_service as svc
 
 
+def test_supplier_price_precision_survives_a_second_validation():
+    for value in ({"usd_each": 0.000001}, {"price_usd": 0.0001, "per": 100}, {"usd_each": 0.000001, "per": 2}):
+        stored = svc.normalize_buy_price(value, source="parts_list")
+        assert stored["usd_each"] == 0.000001
+        assert stored["price_usd"] == pytest.approx(0.000001 * stored["per"], rel=1e-9)
+        svc.validate_context({"buy_price": stored})
+
+
+def test_supplier_price_smaller_than_the_unit_precision_is_rejected():
+    for value in ({"price_usd": 0.0001, "per": 10_000_000}, {"usd_each": 0.0000007}):
+        with pytest.raises(ValueError, match="per part"):
+            svc.normalize_buy_price(value, source="you")
+
+
 def test_declared_counts_reject_coercion_and_database_overflow():
     from src.api.part_context import DeclareContextBody
 

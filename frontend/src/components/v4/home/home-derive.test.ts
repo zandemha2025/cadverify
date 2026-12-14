@@ -110,7 +110,7 @@ test("recent rows say what was picked and where the record stands, and open the 
   const rows = recentRows([rec({ user_disposition_label: "Make in-house", make_now_process: "cnc_3axis" }), rec({ id: "R2", mesh_hash: "n".repeat(64), make_now_process: null, is_stale: true })], now);
   assert.equal(rows[0].sub, "3-axis milling · decided: make in-house");
   assert.equal(rows[1].sub, "No price · out of date");
-  assert.equal(rows[0].href, `/app/part/${"m".repeat(64)}`, "one click to the part, not only its record");
+  assert.equal(rows[0].href, `/app/part/${"m".repeat(64)}?record=R1`, "open this exact price on the part");
 });
 
 test("a part checked again shows once, at its latest record; a record without a part opens the record", () => {

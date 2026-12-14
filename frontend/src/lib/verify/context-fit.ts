@@ -1,4 +1,5 @@
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch } from "../workspace-binding.ts";
 
 export type FitUnits = { part: "mm" | "inch"; context: "mm" | "inch" };
 
@@ -12,11 +13,12 @@ export interface FitResult {
 }
 
 export async function measureContextFit(part: File, context: File, seating: "shared_frame" | "auto", nudge: [number, number, number], units: FitUnits): Promise<FitResult> {
+  if (browserWorkspace.identity() && !(await browserWorkspace.confirmUpload())) throw new Error(UNCONFIRMED_WORKSPACE);
   const form = new FormData();
   form.append("part_a", part);
   form.append("part_b", context);
   const query = new URLSearchParams({ seating, part_a_units: units.part, part_b_units: units.context, nudge_x_mm: String(nudge[0]), nudge_y_mm: String(nudge[1]), nudge_z_mm: String(nudge[2]) });
-  const response = await fetch(`${API_BASE}/validate/fit?${query}`, { method: "POST", body: form });
+  const response = await workspaceFetch(`${API_BASE}/validate/fit?${query}`, { method: "POST", body: form });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     const detail = body?.detail ?? body;

@@ -176,13 +176,13 @@ export function OrderReconciliation({ plan, edit }: { plan: Simulation; edit?: E
 export function CashWarning({ gap, route }: { gap?: DatedFlowGap; route?: DatedCandidateGap }) {
   if (!gap && !route) return null;
   return (
-    <div className="desk-warning">
+    <div className="desk-warning" dir="auto">
       <p>Net present value withheld.</p>
       {route && <p>{route.expected
-        ? <>The dated estimate covers {route.expected}. It cannot price {route.actual ?? "a mix of routes"}.</>
+        ? <>The dated estimate covers <bdi>{route.expected}</bdi>. It cannot price <bdi>{route.actual ?? "a mix of routes"}</bdi>.</>
         : "Choose the route covered by the dated estimate."}</p>}
-      {!!gap?.unassigned.length && <p>In the estimate but unassigned · {gap.unassigned.join(", ")}</p>}
-      {!!gap?.uncovered.length && <p>Assigned but outside the estimate · {gap.uncovered.join(", ")}</p>}
+      {!!gap?.unassigned.length && <p>In the estimate but unassigned · <bdi>{gap.unassigned.join(", ")}</bdi></p>}
+      {!!gap?.uncovered.length && <p>Assigned but outside the estimate · <bdi>{gap.uncovered.join(", ")}</bdi></p>}
       <p>Review the route, assigned orders and amounts under Dated cash estimate.</p>
     </div>
   );

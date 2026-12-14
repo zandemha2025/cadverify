@@ -81,7 +81,6 @@ async def test_oidc_subject_binding_is_immutable_and_audit_atomic(monkeypatch):
         first = await provision_authenticated_login(
             email=email,
             provider="oidc",
-            key_name="OIDC Default",
             default_role="viewer",
             identity=identity,
             group_detail_key="oidc_group_assignment",
@@ -89,15 +88,13 @@ async def test_oidc_subject_binding_is_immutable_and_audit_atomic(monkeypatch):
         second = await provision_authenticated_login(
             email=email,
             provider="oidc",
-            key_name="OIDC Default",
             default_role="viewer",
             identity=identity,
             group_detail_key="oidc_group_assignment",
         )
 
-        # An SSO sign-in mints no API key (nowhere to show its secret).
-        assert first.created is True and first.key_token is None
-        assert second.created is False and second.key_token is None
+        assert first.created is True
+        assert second.created is False
         assert first.user_id == second.user_id
 
         identity_rows = await _fetch(
@@ -122,7 +119,6 @@ async def test_oidc_subject_binding_is_immutable_and_audit_atomic(monkeypatch):
             await provision_authenticated_login(
                 email=email,
                 provider="oidc",
-                key_name="OIDC Default",
                 default_role="viewer",
                 identity=FederatedIdentity(
                     "oidc", issuer, f"different-subject-{tag}", True
@@ -134,7 +130,6 @@ async def test_oidc_subject_binding_is_immutable_and_audit_atomic(monkeypatch):
             await provision_authenticated_login(
                 email=f"reassigned-{tag}@example.com",
                 provider="oidc",
-                key_name="OIDC Default",
                 default_role="viewer",
                 identity=identity,
             )
@@ -162,7 +157,6 @@ async def test_oidc_first_link_requires_verified_email_and_audit_failure_rolls_b
             await provision_authenticated_login(
                 email=unverified_email,
                 provider="oidc",
-                key_name="OIDC Default",
                 default_role="viewer",
                 identity=FederatedIdentity(
                     "oidc", issuer, f"unverified-{tag}", False
@@ -183,7 +177,6 @@ async def test_oidc_first_link_requires_verified_email_and_audit_failure_rolls_b
             await provision_authenticated_login(
                 email=rollback_email,
                 provider="oidc",
-                key_name="OIDC Default",
                 default_role="viewer",
                 identity=FederatedIdentity(
                     "oidc", issuer, f"rollback-{tag}", True
@@ -227,12 +220,10 @@ async def test_sso_sign_in_mints_no_key_and_keys_made_later_follow_the_active_or
         first = await provision_authenticated_login(
             email=email,
             provider="oidc",
-            key_name="OIDC Default",
             default_role="viewer",
             identity=identity,
             group_detail_key="oidc_group_assignment",
         )
-        assert first.key_id is None and first.key_token is None
         assert await _fetch("SELECT 1 FROM api_keys WHERE user_id=$1", first.user_id) == []
         personal_org_row = await _fetch(
             "SELECT current_org_id FROM users WHERE id=$1", first.user_id
@@ -258,13 +249,12 @@ async def test_sso_sign_in_mints_no_key_and_keys_made_later_follow_the_active_or
         second = await provision_authenticated_login(
             email=email,
             provider="oidc",
-            key_name="OIDC Default",
             default_role="viewer",
             identity=identity,
             group_attributes={"groups": [group_value]},
             group_detail_key="oidc_group_assignment",
         )
-        assert second.key_id is None
+        assert len(await _fetch("SELECT 1 FROM api_keys WHERE user_id=$1", second.user_id)) == 1
         assert second.group_assignment.org_id == mapped_org_id
         current = await _fetch(
             "SELECT current_org_id FROM users WHERE id=$1", first.user_id
@@ -292,24 +282,43 @@ async def test_sso_sign_in_mints_no_key_and_keys_made_later_follow_the_active_or
 
 
 @pytest.mark.asyncio
-async def test_email_link_sign_in_mints_one_read_only_key_that_expires(monkeypatch):
+async def test_magic_link_neither_issues_nor_replaces_a_users_explicit_key(monkeypatch):
+    from src.auth.keys_api import CreateIn, create_key, revoke_key
+
     monkeypatch.setenv("API_KEY_PEPPER", base64.b64encode(b"m" * 32).decode())
     email = f"magic-key-{uuid.uuid4().hex[:12]}@example.com"
     _reset_engine()
+
+    async def sign_in():
+        return await provision_authenticated_login(email=email, provider="magic_link", default_role="analyst")
+
     try:
-        first = await provision_authenticated_login(
-            email=email, provider="magic_link", key_name="Default", default_role="analyst"
+        user = await sign_in()
+        assert user.created
+        assert not (await sign_in()).created
+        assert await _fetch("SELECT 1 FROM api_keys WHERE user_id=$1", user.user_id) == []
+        assert await _fetch(
+            "SELECT 1 FROM audit_log WHERE user_id=$1 AND action='api_key.created'", user.user_id
+        ) == []
+        key = await create_key(
+            CreateIn(name="By request", scope="read", expires_in_days=90), Response(), user_id=user.user_id
         )
-        assert first.key_id is not None and first.key_token.startswith("cv_live_")
+        assert (await sign_in()).user_id == user.user_id
         rows = await _fetch(
-            "SELECT scope, expires_at - created_at AS life FROM api_keys WHERE id=$1",
-            first.key_id,
+            "SELECT id, scope, expires_at - created_at AS life, revoked_at FROM api_keys WHERE user_id=$1",
+            user.user_id,
         )
-        assert rows[0]["scope"] == "read" and rows[0]["life"].days == 90
-        again = await provision_authenticated_login(
-            email=email, provider="magic_link", key_name="Default", default_role="analyst"
-        )
-        assert again.key_id is None
+        assert len(rows) == 1 and rows[0]["id"] == key["id"] and rows[0]["revoked_at"] is None
+        assert rows[0]["scope"] == "read"
+        assert round(rows[0]["life"].total_seconds() / 86400) == 90
+        await revoke_key(key["id"], user_id=user.user_id)
+        await sign_in()
+        assert await _fetch(
+            "SELECT 1 FROM api_keys WHERE user_id=$1 AND revoked_at IS NULL", user.user_id
+        ) == []
+        assert len(await _fetch(
+            "SELECT 1 FROM audit_log WHERE user_id=$1 AND action='api_key.created'", user.user_id
+        )) == 1
     finally:
         _reset_engine()
         await _cleanup(email.lower())

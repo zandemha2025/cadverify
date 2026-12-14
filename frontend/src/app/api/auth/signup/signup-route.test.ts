@@ -69,6 +69,23 @@ function signUpFromInvite() {
 
 const made = () => Response.json({ user: { id: 7, email: "late@kestrel.example" }, session: SESSION });
 
+test("an older web form's verification number never becomes a signup contact", async () => {
+  const profile = { email: "late@kestrel.example", password: "Passw0rd-1", timezone: "UTC", analytics_consent: false };
+  const { calls, restore } = backend({ "/auth/signup": made });
+  try {
+    const res = await signup.POST(new Request("http://localhost/api/auth/signup", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...profile, phone: "+16165550142" }),
+    }));
+    assert.equal(res.status, 200);
+    assert.deepEqual(calls, [{ path: "/auth/signup", body: profile }]);
+    assert.equal(session.jar.session, SESSION);
+  } finally {
+    restore();
+  }
+});
+
 test("signing up from an invite asks to make the org active, and keeps the session when no code is owed", async () => {
   session.jar.session = null;
   session.jar.cleared = 0;

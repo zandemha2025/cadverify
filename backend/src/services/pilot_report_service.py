@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, cast
@@ -30,6 +31,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.costing.price_scope import display_decision
 from src.services import accuracy_service as acc
 
 logger = logging.getLogger("cadverify.pilot_report")
@@ -52,14 +54,20 @@ class ReportNotFound(LookupError):
 
 
 def _num(v) -> Optional[float]:
+    if isinstance(v, bool):
+        return None
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    return f
+    return f if math.isfinite(f) else None
 
 
-def wins(rows: list[dict], records: dict[str, dict]) -> list[dict]:
+# One mesh can have several materials and runs. Keep each row with its exact decision.
+Reports = dict[tuple[str, str], dict]
+
+
+def wins(rows: list[dict], records: Reports) -> list[dict]:
     """In-house parts that cost less to make than to buy, largest saving first.
 
     Against what you pay today where the part has a current price (the run's own
@@ -68,37 +76,49 @@ def wins(rows: list[dict], records: dict[str, dict]) -> list[dict]:
     quantity (decision.options, ``vs`` "model"). A part recorded as bought is
     never a win; a part without both sides is never counted.
     """
-    from src.services.catalog_run_service import is_decided_buy
+    from src.services.catalog_run_service import is_decided_buy, purchase_saving
 
     out = []
     for r in rows:
-        if r.get("bucket") != "in_house" or is_decided_buy(r):
+        if r.get("bucket") != "in_house" or r.get("tie") or is_decided_buy(r):
             continue
-        qty = int(r.get("quantity") or 1)
+        qty = r.get("quantity")
+        if isinstance(qty, bool) or not isinstance(qty, int) or qty <= 0:
+            continue
         make = m if isinstance(m := r.get("make"), dict) else {}
         saving = r.get("saving") if isinstance(r.get("saving"), dict) else None
         price = r.get("current_price") if isinstance(r.get("current_price"), dict) else None
-        if saving is not None and price is not None and _num(make.get("unit_cost_usd")) is not None:
-            if _num(saving.get("total")) is None or saving["total"] <= 0:
+        if r.get("current_price") is not None:
+            if price is None or saving is None:
+                continue
+            inside = _num(make.get("unit_cost_usd"))
+            outside = _num(price.get("usd_each"))
+            total = _num(saving.get("total"))
+            if inside is None or outside is None or inside < 0 or outside <= inside:
+                continue
+            _, expected = purchase_saving(inside, outside, qty)
+            if total is None or expected <= 0 or round(total, 2) != expected:
                 continue
             out.append({
                 "file_name": r.get("filename"), "part_number": r.get("part_number"), "part_key": r.get("part_key"),
                 "quantity": qty, "process": make.get("process"),
                 "machine": (r.get("route") or {}).get("machine") or make.get("machine"),
-                "in_house_each": round(float(make["unit_cost_usd"]), 2),
-                "outside_each": round(float(price["usd_each"]), 2), "outside_process": None,
+                "in_house_each": round(inside, 2),
+                "outside_each": round(outside, 2), "outside_process": None,
                 "vs": saving.get("vs") or price.get("source"),
-                "saving_total": round(float(saving["total"]), 2), "hours_total": r.get("hours_total"),
+                "saving_total": expected, "hours_total": r.get("hours_total"),
             })
             continue
-        rec = records.get(r.get("part_key") or "") or {}
-        options = ((rec.get("result_json") or {}).get("decision") or {}).get("options") or {}
+        report = records.get((r.get("part_key") or "", r.get("cost_decision_id") or ""))
+        if not report:
+            continue
+        options = (display_decision(report) or {}).get("options") or {}
         opt = options.get(str(r.get("quantity"))) or options.get(r.get("quantity"))
         if not opt:
             continue
         ins, outs = opt.get("in_house") or {}, opt.get("outside") or {}
         a, b = _num(ins.get("unit_cost_usd")), _num(outs.get("unit_cost_usd"))
-        if a is None or b is None or b <= a:
+        if a is None or b is None or a < 0 or b <= a or not math.isfinite((b - a) * qty):
             continue
         out.append({
             "file_name": r.get("filename"),
@@ -556,7 +576,7 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
         # The capability parts lack: machines you'd need (none fits) and processes you don't own.
         "missing": (breakdown.get("new_machine") or {}).get("missing", []),
         "outside": (breakdown.get("outside") or {}).get("machines", []),
-        "wins": wins(scoped, records),
+        "wins": wins(scoped, {(key, rec["id"]): rec["result_json"] or {} for key, rec in records.items()}),
         "decisions": (decisions := await _decisions(
             session, org_id, keys, names, {r["id"] for r in records.values()} if run_id else None)),
         "signoffs": {

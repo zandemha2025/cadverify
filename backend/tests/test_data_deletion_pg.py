@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -376,6 +376,129 @@ async def test_deleting_a_part_removes_everything_it_owns_and_nothing_else(store
         assert not _obj(root, "meshes", f"{C['hash']}.bin").exists()
         assert (root / "objects" / "source-artifacts" / A / Q["hash"]).exists()
         assert _obj(root, "cost-pdf", f"cost-{Q['decision']}-abcdef12.pdf").exists()
+    finally:
+        await _cleanup(w)
+
+
+async def test_deleted_part_retires_worker_and_link_results_but_not_sibling_or_batch_uploads(stores):
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import select, update
+    from ulid import ULID
+
+    import src.db.engine as eng
+    from src.api import checks, uploads
+    from src.db.models import AuditLog, DirectUpload, Job
+    from src.services import direct_upload_service as direct
+
+    w = await _world(stores)
+    app = _app()
+    app.include_router(checks.router)
+    app.include_router(uploads.router)
+    owner = w.users["owner"]
+    part = w.parts["P"]
+    now = datetime.now(timezone.utc)
+    ids = {}
+
+    def seed(session, label, target, purpose, *, pending=False):
+        org, uid = target["org"], (owner if target["org"] == part["org"] else w.users["outsider"])
+        upload, job = str(ULID()), str(ULID())
+        # An archive is named and hashed differently from the part it contains.
+        filename = target["name"] if purpose == "link" else "one-part.zip"
+        session.add(DirectUpload(
+            ulid=upload, org_id=org, user_id=uid, purpose=purpose, filename=filename,
+            status="consumed", content_type=direct.part_content_type(filename),
+            object_key=direct._object_key(org, upload, purpose, filename), multipart_upload_id=upload,
+            idempotency_key_hash=direct._validate_idempotency_key(upload), request_fingerprint="f" * 64,
+            expected_size_bytes=777, expected_checksum_sha256=target["hash"] if purpose == "link" else "c" * 64,
+            checksum_verified_at=now, part_size_bytes=8 * 1024**2, part_count=1,
+            storage_cleaned_at=None if pending else now, expires_at=now + timedelta(hours=1),
+            batch_id=target["batch"] if purpose == "batch_zip" else None,
+        ))
+        ids[label] = upload, job
+        if purpose == "batch_zip":
+            return
+        params = {"direct_upload_id": upload, "filename": filename}
+        if purpose == "link":
+            params["source"] = "link"
+        session.add(Job(
+            ulid=job, org_id=org, user_id=uid, job_type="stored_check", status="done",
+            params_json=params, result_json={
+                "part_filename": target["name"], "mesh_hash": target["hash"],
+                "analysis_id": target["analysis"], "cost_decision_id": target["decision"],
+            },
+        ))
+        session.add(AuditLog(user_id=uid, org_id=org, user_email="x", action="stored_check.started",
+                             resource_type="job", resource_id=job, detail_json=params))
+
+    try:
+        active = str(ULID())
+        async with eng.get_session_factory()() as session:
+            seed(session, "zip", part, "part", pending=True)
+            seed(session, "link", part, "link")
+            seed(session, "other", w.parts["Q"], "part")
+            seed(session, "batch", part, "batch_zip")
+            seed(session, "tenant", w.parts["BP"], "part")
+            session.add(Job(
+                ulid=active, user_id=owner, org_id=part["org"], job_type="stored_check", status="running",
+                params_json={"source": "kept", "mesh_hash": part["hash"]}, started_at=now,
+                result_json={"heartbeat_at": now.isoformat()},
+            ))
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+            _act(app, owner)
+            path = f"/api/v1/parts/{part['hash']}"
+            assert (await client.get(f"{path}/deletion-preview")).json()["can_delete"] is False
+            held = await client.delete(path)
+            assert held.status_code == 409 and held.json()["detail"]["code"] == "part_check_running"
+            for label in ("zip", "link"):
+                upload, job = ids[label]
+                before = await client.get(f"/api/v1/checks/{job}")
+                assert before.status_code == 200 and before.json()["mesh_hash"] == part["hash"]
+                assert (await client.get(f"/api/v1/uploads/{upload}")).status_code == 200
+
+            # Public status already treats a lost heartbeat as interrupted.
+            async with eng.get_session_factory()() as session:
+                await session.execute(update(Job).where(Job.ulid == active).values(
+                    result_json={"heartbeat_at": (now - timedelta(hours=1)).isoformat()},
+                ))
+                await session.commit()
+            result = await client.delete(path)
+            assert result.status_code == 200 and result.json()["removed"]["uploads_redacted"] == 2
+            assert (await client.delete(path)).json()["id"] == result.json()["id"]
+            for label in ("zip", "link"):
+                upload, job = ids[label]
+                assert (await client.get(f"/api/v1/checks/{job}")).status_code == 404
+                assert (await client.get(f"/api/v1/uploads/{upload}")).status_code == 404
+            recent = (await client.get("/api/v1/checks")).json()["checks"]
+            assert [row["check_id"] for row in recent] == [ids["other"][1]]
+            assert (await client.get(f"/api/v1/checks/{active}")).status_code == 404
+            for label in ("batch", "other"):
+                untouched = await client.get(f"/api/v1/uploads/{ids[label][0]}")
+                assert untouched.status_code == 200 and untouched.json()["checksum_sha256"] == "c" * 64
+            _act(app, w.users["outsider"])
+            upload, job = ids["tenant"]
+            assert (await client.get(f"/api/v1/uploads/{upload}")).status_code == 200
+            assert (await client.get(f"/api/v1/checks/{job}")).json()["mesh_hash"] == part["hash"]
+
+        assert await _count(
+            "SELECT count(*) FROM audit_log WHERE resource_id=:j AND detail_json->>'redacted'='part_deleted'",
+            j=ids["zip"][1],
+        ) == 1
+        async with eng.get_session_factory()() as session:
+            pending = (await session.execute(
+                select(DirectUpload).where(DirectUpload.ulid == ids["zip"][0])
+            )).scalar_one()
+            direct.validate_owned_object_key(pending)
+            assert pending.filename != "one-part.zip" and pending.expected_checksum_sha256 != "c" * 64
+            assert pending.storage_cleaned_at is None and pending.expected_size_bytes == 777
+            kw = dict(user_id=owner, org_id=part["org"], filename=part["name"], request_fingerprint="f" * 64)
+            with pytest.raises(direct.DirectUploadError) as rejected:
+                await direct.reserve_link_upload(session, idempotency_key=ids["link"][0], **kw)
+            assert rejected.value.status_code == 410
+            fresh, replayed = await direct.reserve_link_upload(session, idempotency_key=str(ULID()), **kw)
+            assert not replayed and fresh.ulid != ids["link"][0]
+            await session.rollback()
     finally:
         await _cleanup(w)
 

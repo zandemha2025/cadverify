@@ -481,7 +481,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             Log actual cost
           </Link>
           {detail.mesh_hash ? (
-            <Link className="btn sm ink" href={R.part(detail.mesh_hash)}>
+            <Link className="btn sm ink" href={R.part(detail.mesh_hash, detail.id)}>
               Open part
             </Link>
           ) : null}

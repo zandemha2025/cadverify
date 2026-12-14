@@ -1,19 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Menu, UserRound, X } from "lucide-react";
 import { SITE_TAGLINE, SITE_NAV, accountEntry, SIGNUP_HREF } from "@/lib/site/navigation";
 import { UI_V4 } from "@/lib/ui-v4-flag";
+import type { SignupLimits } from "@/lib/plans";
 import { R } from "@/components/v4/routes";
-import { authErrorMessage } from "@/lib/api-recovery";
-import { ANALYTICS_PREFERENCES_EVENT, track } from "@/lib/analytics";
+import { accountLogout, type LogoutNotice } from "@/lib/account-logout";
+import { ANALYTICS_PREFERENCES_EVENT, bindAccountAnalytics, resetAccountAnalytics } from "@/lib/analytics";
+import { clearSignupPhone } from "@/components/v4/moments/signup-phone";
 export { SITE_TAGLINE, SITE_NAV, PILOT_HREF } from "@/lib/site/navigation";
 
-export type SiteSession = { user: { email: string } | null; usage: { cap: number; remaining: number } | null; siteKey: string; passwordSignup: boolean; nonce?: string; ssoLoginPath: string; freeChecks: { work: number; personal: number } };
-const SiteSessionContext = createContext<SiteSession>({ user: null, usage: null, siteKey: "", passwordSignup: false, ssoLoginPath: "", freeChecks: { work: 15, personal: 3 } });
-export const SiteSessionProvider = SiteSessionContext.Provider;
+export type SiteSession = { user: { id: number; email: string } | null; usage: { cap: number; remaining: number } | null; siteKey: string; passwordSignup: boolean; nonce?: string; ssoLoginPath: string; freeChecks: SignupLimits };
+const SiteSessionContext = createContext<SiteSession>({ user: null, usage: null, siteKey: "", passwordSignup: false, ssoLoginPath: "", freeChecks: { work: null, personal: null } });
+export function SiteSessionProvider({ value, children }: { value: SiteSession; children: React.ReactNode }) {
+  useEffect(() => bindAccountAnalytics(value.user?.id, "site"), [value.user?.id]);
+  return <SiteSessionContext.Provider value={value}>{children}</SiteSessionContext.Provider>;
+}
 export const useSiteSession = () => useContext(SiteSessionContext);
 
 export function SiteMark() {
@@ -24,9 +29,7 @@ export function SiteCta({ className = "cv-button", children }: { className?: str
   const { user, passwordSignup, siteKey } = useSiteSession();
   const { href, label } = accountEntry(!!user, passwordSignup, !!siteKey, UI_V4);
   return (
-    <Link className={className} href={href} onClick={() => {
-      if (href === SIGNUP_HREF) track("site_create_account_clicked");
-    }}>
+    <Link className={className} href={href} data-site-signup={href === SIGNUP_HREF || undefined}>
       {href === SIGNUP_HREF && children ? children : <>{label} <ArrowRight size={16} aria-hidden="true" /></>}
     </Link>
   );
@@ -38,8 +41,8 @@ export function SiteNav({ activeHref }: SiteNavProps) {
   const { user, usage, siteKey, passwordSignup } = useSiteSession();
   const canJoin = passwordSignup || !!siteKey;
   const [open, setOpen] = useState(false);
-  const router = useRouter();
-  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [notice, setNotice] = useState<LogoutNotice | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const links = useRef<HTMLElement>(null);
   const focusAfterResize = useRef<string | null>(null);
@@ -83,13 +86,13 @@ export function SiteNav({ activeHref }: SiteNavProps) {
   }, [open]);
 
   async function logout() {
-    setLogoutError(null);
-    try {
-      const res = await fetch("/api/auth/logout", { method: "POST" });
-      if (!res.ok) throw new Error(authErrorMessage(res.status, await res.json().catch(() => ({})), "Could not log out. Please try again."));
-      router.push("/");
-      router.refresh();
-    } catch (error) { setLogoutError(error instanceof Error ? error.message : "Could not log out. Please try again."); }
+    if (loggingOut) return;
+    setLoggingOut(true);
+    clearSignupPhone();
+    resetAccountAnalytics();
+    const outcome = await accountLogout(user?.id);
+    if (outcome) setNotice(outcome);
+    else window.location.replace("/");
   }
   // Keep one list in native tab order, immediately after the toggle when expanded.
   const navigation = (
@@ -105,7 +108,18 @@ export function SiteNav({ activeHref }: SiteNavProps) {
       {user ? <>
         {usage && <span className="cv-checks">{usage.remaining} of {usage.cap} checks left</span>}
         <SiteCta className="cv-button cv-button-small cv-button-ink" />
-        <details className="cv-account"><summary aria-label="Account"><UserRound size={18} aria-hidden="true" /></summary><div><span>{user.email}</span><Link href={UI_V4 ? R.org : "/settings"}>Account settings</Link><button type="button" onClick={logout}>Log out</button>{logoutError && <p role="alert">{logoutError}</p>}</div></details>
+        <details className="cv-account">
+          <summary aria-label="Account"><UserRound size={18} aria-hidden="true" /></summary>
+          <div>{notice ? <>
+            <p role={notice.localOnly ? "status" : "alert"}>{notice.message}</p>
+            <button type="button" onClick={() => window.location.replace(notice.localOnly ? "/login" : "/")}>
+              {notice.localOnly ? "Go to sign in" : "Check account status"}
+            </button>
+          </> : <>
+            <span>{user.email}</span><Link href={UI_V4 ? R.org : "/settings"}>Account settings</Link>
+            <button type="button" disabled={loggingOut} onClick={logout}>{loggingOut ? "Logging out…" : "Log out"}</button>
+          </>}</div>
+        </details>
       </> : <>{canJoin && <Link href="/login" className="cv-login-link">Sign in</Link>}<SiteCta className="cv-button cv-button-small cv-button-ink">Get started <ArrowRight size={16} aria-hidden="true" /></SiteCta></>}
       <button ref={toggle} className="cv-menu-toggle" type="button" aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} aria-controls="site-navigation" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
     </div>

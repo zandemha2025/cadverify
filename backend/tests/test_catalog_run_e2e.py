@@ -424,6 +424,7 @@ async def test_a_large_zip_comes_from_a_direct_upload(world, monkeypatch, tmp_pa
     reserves the free allowance with the items, or ends the run with the
     refusal kept on it.
     """
+    import asyncio
     import hashlib
     import io as _io
 
@@ -431,6 +432,7 @@ async def test_a_large_zip_comes_from_a_direct_upload(world, monkeypatch, tmp_pa
     from sqlalchemy import text
 
     import src.db.engine as eng
+    from src.auth.catalog_allowance import free_catalog_concurrency
     from src.jobs.batch_tasks import prepare_direct_upload_batch
     from src.services import direct_upload_service as uploads
 
@@ -460,9 +462,11 @@ async def test_a_large_zip_comes_from_a_direct_upload(world, monkeypatch, tmp_pa
             await uploads.complete(s, user_id=uid, upload_ulid=up.ulid, parts=[{"part_number": 1, "etag": etag}])
             return up.ulid
 
-    async def _post_upload(upload_id: str):
+    async def _post_upload(upload_id: str, **settings):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-            return await ac.post("/api/v1/catalog-runs", data={"direct_upload_id": upload_id, "quantity": "10"})
+            return await ac.post("/api/v1/catalog-runs", data={
+                "direct_upload_id": upload_id, "quantity": "10", **settings,
+            })
 
     async def _prepare(upload_id: str) -> None:
         await prepare_direct_upload_batch({"job_try": 1, "redis": pool}, upload_id)
@@ -494,6 +498,10 @@ async def test_a_large_zip_comes_from_a_direct_upload(world, monkeypatch, tmp_pa
         # Posting the same upload again is the same run.
         again = await _post_upload(upload_id)
         assert again.status_code == 202 and again.json()["batch_id"] == run["batch_id"]
+        queued = list(pool.jobs)
+        changed = await _post_upload(upload_id, quantity="11")
+        assert changed.status_code == 409 and changed.json()["detail"]["code"] == "batch_options_changed"
+        assert pool.jobs == queued
 
         await _prepare(upload_id)
         board = (await _get(app, f"/api/v1/batch/{run['batch_id']}/catalog")).json()
@@ -510,6 +518,34 @@ async def test_a_large_zip_comes_from_a_direct_upload(world, monkeypatch, tmp_pa
                 "SELECT status, storage_cleaned_at IS NOT NULL FROM direct_uploads WHERE ulid = :u"), {"u": upload_id})).one()
         assert quantities and all(q and q.split(";")[0] == "1" for q in quantities)
         assert (status, cleaned) == ("consumed", True)
+
+        # Cleanup and computed board fields leave the submission evidence intact.
+        queued = list(pool.jobs)
+        finished = await _post_upload(upload_id)
+        assert finished.status_code == 202 and finished.json()["batch_id"] == run["batch_id"]
+        assert finished.json()["preparing"] is False
+        _as(app, world["users"]["pilot"])
+        colleague = await _post_upload(upload_id, concurrency_limit=str(free_catalog_concurrency()))
+        assert colleague.status_code == 409 and colleague.json()["detail"]["code"] == "batch_options_changed"
+        assert run["batch_id"] not in colleague.text and pool.jobs == queued
+
+        # A teammate may attach a fresh org ZIP. Concurrent posts cannot both
+        # claim it for different quantities, even if both preflights passed.
+        fresh = await _upload(hashlib.sha256(data).hexdigest())
+        submissions = await asyncio.gather(*(_post_upload(fresh, quantity=q) for q in ("10", "11")))
+        assert sorted(res.status_code for res in submissions) == [202, 409]
+        accepted = next(res for res in submissions if res.status_code == 202)
+        refused = next(res for res in submissions if res.status_code == 409)
+        assert refused.json()["detail"]["code"] == "batch_options_changed"
+        assert pool.jobs.count(("prepare_direct_upload_batch", (fresh,))) == 1
+        async with eng.get_session_factory()() as s:
+            recorded = (await s.execute(text(
+                "SELECT b.ulid, b.user_id, b.manifest_json->'catalog_run'->>'quantity' "
+                "FROM batches b JOIN direct_uploads u ON u.batch_id=b.id WHERE u.ulid=:u"
+            ), {"u": fresh})).one()
+        assert tuple(recorded) == (
+            accepted.json()["batch_id"], world["users"]["pilot"], "10" if submissions[0] is accepted else "11",
+        )
     finally:
         async with eng.get_session_factory()() as s:
             await s.execute(text("DELETE FROM direct_uploads WHERE user_id = :u"), {"u": uid})

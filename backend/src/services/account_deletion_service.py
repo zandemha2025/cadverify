@@ -312,7 +312,10 @@ def _are_escape(value: str) -> str:
 def _email_pattern(emails: set[str]) -> str:
     """The emails as whole addresses (not inside a longer one), case-insensitive."""
     alts = "|".join(sorted({_are_escape(e) for e in emails if e}))
-    return f"(^|[^A-Za-z0-9._%+-])({alts})(?=[^A-Za-z0-9.-]|$)"
+    # Allow a sentence-ending period before whitespace, punctuation or a JSON
+    # escape. Look ahead so neither the period nor an escaped quote is consumed.
+    end = r"""(?=$|[^A-Za-z0-9.-]|\.(?:$|[\s"'\\),;:!?]))"""
+    return f"(^|[^A-Za-z0-9._%+-])({alts}){end}"
 
 
 async def _redact_person(session: AsyncSession, user_id: int, emails: set[str], org_ids: list[str]) -> int:
@@ -323,9 +326,12 @@ async def _redact_person(session: AsyncSession, user_id: int, emails: set[str], 
         .execution_options(synchronize_session=False)
     )
     pattern = _email_pattern(emails)
-    # Rows that can name them: their own, their organizations' (invites, role
-    # changes), and pilot requests sent from the public form with their email.
-    scope = [AuditLog.user_id == user_id, AuditLog.action == "pilot.requested"]
+    # Public pilot events have no user or organization. Match the email on each
+    # event independently, including duplicates retained by migration 0038.
+    scope = [
+        AuditLog.user_id == user_id,
+        AuditLog.action.in_(("pilot.requested", "pilot.requested.duplicate", "pilot.notification_sent")),
+    ]
     if org_ids:
         scope.append(AuditLog.org_id.in_(org_ids))
     detail_text = cast(AuditLog.detail_json, Text)

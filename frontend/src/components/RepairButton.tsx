@@ -7,6 +7,7 @@ import { repairAnalysis } from "@/lib/api";
 import { CAD_ACCEPT } from "@/lib/cad-file";
 import type { RepairResult, Issue } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { CheckBoundary } from "@/components/ui/check-boundary";
 
 const REPAIRABLE_CODES = new Set([
   "NON_WATERTIGHT",
@@ -65,7 +66,7 @@ export default function RepairButton({
   };
 
   return (
-    <>
+    <CheckBoundary inline>
       <Button
         variant="secondary"
         size="sm"
@@ -84,6 +85,6 @@ export default function RepairButton({
         className="hidden"
         onChange={handleFileChange}
       />
-    </>
+    </CheckBoundary>
   );
 }

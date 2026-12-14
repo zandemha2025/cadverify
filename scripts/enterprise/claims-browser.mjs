@@ -5,7 +5,7 @@ import { checkWorkspace } from "./workspace-browser.mjs";
 await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom, api }) => {
   const real = await fetch(api + "/api/v1/deployment").then((r) => r.json());
   const region = real.declared.data_region;
-  rec("Lab declares only a region and local storage", region === "fixture-east" && real.file_storage.kind === "local"
+  rec("Lab declares only a region and local storage", region === "fixture-east" && real.file_storage.kind === "local" && real.direct_upload_storage?.kind === "local"
     && real.declared.hosting === null && real.declared.backup_retention_days === null);
   const press = async (page, target) => {
     await target.focus();
@@ -45,7 +45,8 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
   const disclosure = async (page, route) => {
     const text = await page.locator("#hosting").innerText();
     rec(route + " separates provider, region, storage and backups",
-      text.includes("server’s own disk") && /Hosting provider\W+Not stated/.test(text)
+      /Saved files\W+On the server’s own disk/.test(text) && /Temporary uploads\W+On the server’s own disk/.test(text)
+      && /Hosting provider\W+Not stated/.test(text)
       && text.includes(region) && /Backups\W+Not stated/.test(text));
     const body = await page.locator("main").first().innerText();
     rec(route + " discloses holds and conditional processors", body.includes("active hold")
@@ -212,8 +213,11 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
   await reader.route(settings, (r) => r.fulfill({ status: 503, json: {} }), { times: 1 });
   await reader.reload();
   await button(reader, "Try again").waitFor();
+  const fields = ["Saved files", "Temporary uploads", "Hosting provider", "Data region", "Encryption at rest", "Backups"];
+  const entries = await hosting.locator("dt").allTextContents();
   rec("Unavailable deployment never displays stale provider claims", !(await hosting.innerText()).includes(region)
-    && (await hosting.getByText("Not stated for this deployment.").count()) === 5);
+    && entries.length === fields.length && fields.every(key => entries.includes(key))
+    && (await hosting.locator("dd").filter({ hasText: /^Not stated for this deployment\.$/ }).count()) === fields.length);
   await center(hosting);
   await view(reader, "no-deployment");
   await press(reader, button(reader, "Try again"));

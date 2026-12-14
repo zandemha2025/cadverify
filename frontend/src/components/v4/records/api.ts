@@ -13,6 +13,7 @@
  */
 import * as React from "react";
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetchRequired } from "@/lib/workspace-binding";
 import type {
   CostDecisionDetail,
   CostDecisionGovernance,
@@ -63,7 +64,7 @@ function detailText(body: unknown, status: number): string {
 async function send(path: string, init?: RequestInit): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { cache: "no-store", ...init });
+    res = await workspaceFetchRequired(`${API_BASE}${path}`, { cache: "no-store", ...init });
   } catch {
     throw new ApiError("The server couldn't be reached. Check your connection and retry.", 0);
   }
@@ -533,7 +534,8 @@ export async function analysisPdf(id: string, filename: string): Promise<string>
 }
 
 /** Repair a copy of the file the user picks (the server re-checks the copy). */
-export function repairFile(file: File): Promise<RepairResult> {
+export async function repairFile(file: File): Promise<RepairResult> {
+  if (!(await browserWorkspace.confirmUpload())) throw new ApiError(UNCONFIRMED_WORKSPACE, 0);
   const fd = new FormData();
   fd.append("file", file);
   return json<RepairResult>(`/validate/repair`, { method: "POST", body: fd });
@@ -648,9 +650,11 @@ export interface PackagePreviewItem {
   specs: string[];
   /** Our price and the engine's pick at that quantity, for the buyer (null when that quantity wasn't priced). */
   price: { quantity: number; unit_cost_usd: number; process: string | null; dfm_ready: boolean | null; basis?: "asked" | "part_page" } | null;
-  /** null when not looked at (cad: false). */
+  /** Eligibility for the package. False can mean a saved file over the cap. Null skips the check. */
   cad_kept: boolean | null;
   cad_too_large: boolean;
+  cad_unavailable_reason?: "not_kept" | "too_large" | "unreadable" | "mismatch" | null;
+  cad_package_only?: boolean;
 }
 
 export interface Requester {
@@ -665,18 +669,21 @@ export async function previewPackage(ids: string[], cad = true): Promise<{ items
   return { items: b.items ?? [], requested_by: b.requested_by ?? null };
 }
 
-/** A record's facts for the Share dialog: the quantity it would ask for, its specs, whether its CAD is kept. */
+/** A record's quantity, specs and CAD availability for the Share dialog. */
 export async function partFacts(id: string) {
   const [preview, link] = await Promise.all([
     previewPackage([id]),
     json<ShareLinkFields>(`/cost-decisions/${encodeURIComponent(id)}`),
   ]);
-  const [x] = preview.items;
+  const x = preview.items.find(item => item.id === id);
   return x ? {
     quantity: x.quantity,
     process: x.process,
     specs: x.specs,
-    cadKept: x.cad_kept === true,
+    cadKept: x.cad_kept,
+    cadTooLarge: x.cad_too_large,
+    cadUnavailableReason: x.cad_unavailable_reason,
+    cadPackageOnly: x.cad_package_only,
     currentLink: link.share_status === "active" ? { expiresAt: link.share_expires_at } : null,
   } : null;
 }

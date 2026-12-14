@@ -118,3 +118,9 @@ In an isolated archive disable one guard at a time. Require the indicated test t
 | CheckBinding | Three approvals, revoke, reassign, release | Ignore grant equality in `_imports_held`. The same service test must detect the reissued assignment, and the regranted PostgreSQL case must refuse the old package. |
 
 As a separate HTTP control, omit the last `_public_package` call in `package_zip`. `test_expiry_during_public_file_preparation_never_returns_bytes[package]` must catch the 200 response.
+
+## File checks outside the model
+
+After authorization, rfq_package_service.py checks each requested source. supplier_links.py also serves individual files. Exercise both paths with `backend/tests/test_rfq_cad_limits.py`. The package can omit a missing or changed file even when a preview showed it was available. Read the resulting ZIP and its manifest. The review model says nothing about file integrity, file size or CAD consent.
+
+`scripts/enterprise/verify.sh` runs check_release_guard.py on a disposable copy. It removes the require_release call from create_package_link. The HTTP test must fail at 200 versus 409 on the draft link, then pass on the intact source. Read control.log and api.log together.

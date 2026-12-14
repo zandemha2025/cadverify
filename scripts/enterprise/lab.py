@@ -58,12 +58,14 @@ def run(case):
     tools = case["tooling"]
     if "tool" in tools and "revision" not in tools["tool"]:
         tools = {**tools, "tool": {**tools["tool"], "revision": tools["transfer"]["insert"]}}
-    return {
+    result = {
         "purpose": case["purpose"],
         "spares": spares(case["spares"]),
         "tooling": tooling(tools),
-        "portfolio": portfolio(case.get("portfolio", {}), require_booking=False),
     }
+    if "portfolio" in case:
+        result["portfolio"] = portfolio(case["portfolio"], require_booking=False)
+    return result
 
 
 if __name__ == "__main__":

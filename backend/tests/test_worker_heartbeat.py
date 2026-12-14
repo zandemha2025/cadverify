@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
@@ -14,7 +14,8 @@ async def test_write_heartbeat_sets_key_with_ttl(monkeypatch):
     monkeypatch.setenv("PROOFSHAPE_BUILD_ID", "developer-workspace")
     monkeypatch.setenv("WORKER_HEARTBEAT_KEY", "test:hb")
     monkeypatch.setenv("WORKER_HEARTBEAT_TTL_SECONDS", "42")
-    redis = AsyncMock()
+    redis = Mock(set=AsyncMock())
+    redis.pipeline.return_value.execute = AsyncMock(side_effect=ConnectionError())
     now = datetime(2026, 7, 8, 12, 0, 0, tzinfo=timezone.utc)
     value = await heartbeat.write_heartbeat(redis, now=now)
     assert value == now.isoformat()
@@ -88,7 +89,8 @@ def test_classify_worker_states():
 @pytest.mark.asyncio
 async def test_worker_heartbeat_cron_writes(monkeypatch):
     monkeypatch.setenv("PROOFSHAPE_BUILD_ID", "unknown")
-    redis = AsyncMock()
+    redis = Mock(set=AsyncMock())
+    redis.pipeline.return_value.execute = AsyncMock()
     await heartbeat.worker_heartbeat({"redis": redis})
     redis.set.assert_awaited_once()
 
@@ -106,13 +108,16 @@ async def test_worker_revision_belongs_to_the_matching_heartbeat(monkeypatch):
     monkeypatch.delenv("PROOFSHAPE_BUILD_ID", raising=False)
     sha = "1b2e" * 10
     monkeypatch.setenv("RENDER_GIT_COMMIT", sha)
-    redis = AsyncMock()
+    redis = Mock(set=AsyncMock(), get=AsyncMock())
+    redis.pipeline.return_value.execute = AsyncMock()
     now = datetime(2026, 7, 8, 12, 0, 0, tzinfo=timezone.utc)
     stamp = await heartbeat.write_heartbeat(redis, now=now)
     assert redis.set.await_args_list == [
         call("test:worker", stamp, ex=42),
         call("test:worker:build", f"{stamp}|{sha}", ex=42),
     ]
+
+    redis.pipeline.return_value.execute.assert_awaited_once()
 
     # A new API must read the worker's identity from Redis, even during a split rollout.
     monkeypatch.setenv("PROOFSHAPE_BUILD_ID", "2" * 40)

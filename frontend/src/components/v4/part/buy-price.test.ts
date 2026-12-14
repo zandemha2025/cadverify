@@ -1,11 +1,19 @@
+import { browserWorkspace } from "../../../lib/workspace-binding.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice } from "./buy-price.ts";
+import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price.ts";
 
 test("what you pay today reads with where it came from (oo-21)", () => {
   assert.equal(buyPriceText({ usd_each: 12.4, source: "you" }), "$12.40 each · you entered it");
   assert.equal(buyPriceText({ usd_each: 12.5, price_usd: 1250, per: 100, source: "parts_list" }), "$1,250.00 per 100 ($12.50 each) · from your parts list");
   assert.equal(buyPriceText(null), null);
+});
+
+test("a positive supplier price stays visible even at the per-part precision limit", () => {
+  assert.equal(buyPriceText({ usd_each: 0.000001, price_usd: 0, per: 1, source: "parts_list" }),
+    "$0.000001 each · from your parts list");
+  assert.match(String(readTypedPrice("0.0001", "10000000")), /0\.000001 per part/);
+  assert.deepEqual(readTypedPrice("0.0001", "100"), { price_usd: 0.0001, per: 100 });
 });
 
 test("making against what you pay: the saving a year, or how many times the price", () => {
@@ -25,6 +33,49 @@ test("a typed price is read in dollars with an optional per count", () => {
   assert.match(String(readTypedPrice("3", "1.5")), /how many parts/);
 });
 
+test("a comma or pasted foreign amount cannot silently change the supplier price", () => {
+  for (const value of ["12,40", "12,400", "$12,40", "1.234,56", "1,2,3", "1 234", "1\u202f234,56",
+    "١٢٫٤٠", "１２.４０", "12，40", "1e3", "0x10", "1$2", "1USD2", "USD $10", "0", "10000001", "0.12345"]) {
+    const error = readTypedPrice(value, "1");
+    assert.equal(typeof error, "string", value);
+    assert.match(String(error), /US dollars.*12\.40/, value);
+  }
+  assert.deepEqual(readTypedPrice("  $1,250.00  ", "100"), { price_usd: 1250, per: 100 });
+  assert.deepEqual(readTypedPrice("1,250.00", "100"), { price_usd: 1250, per: 100 });
+  assert.deepEqual(readTypedPrice("USD 0.0124", "2"), { price_usd: 0.0124, per: 2 });
+  assert.deepEqual(readTypedPrice("10000000 USD", "10000000"), { price_usd: 10000000, per: 10000000 });
+  assert.equal(readTypedPrice("  ", "1"), null);
+});
+
+test("the per count must be a whole number of parts, without locale substitutions", () => {
+  for (const count of ["1,5", "1.5", "1e2", "12 34", "１２", "零", "1\u00a0000", "0", "10000001"]) {
+    const error = readTypedPrice("1250", count);
+    assert.equal(typeof error, "string", count);
+    assert.match(String(error), /how many parts/, count);
+  }
+});
+
+test("the stored amount and unit price keep sub-cent precision", () => {
+  assert.equal(buyPriceText({ usd_each: 0.000124, price_usd: 0.0124, per: 100, source: "you" }),
+    "$0.0124 per 100 ($0.000124 each) · you entered it");
+});
+
+test("a tie shows both prices once, without a competing annual saving or a cheaper-buy claim", () => {
+  for (const [usd, paid] of [[32.60, 33.05], [33.50, 33.05], [50, 50], [49, 50], [51, 50], [0.01, 0.02]]) {
+    const make = { usd, machine: "Machine A" };
+    assert.equal(makeOrBuy(make, paid), "buy");
+    const reason = keepBuyingWhy(make, paid);
+    assert.match(reason, /no saving/);
+    assert.ok(reason.includes("$" + usd.toFixed(2)));
+    assert.ok(reason.includes("$" + paid.toFixed(2)));
+    if (paid === 0.02) assert.match(reason, /one cent/);
+    assert.equal(buyCompareText({ usd_each: paid, source: "you" }, make, 500), null);
+  }
+  const price = { usd_each: 50, source: "you" } as const;
+  assert.match(buyCompareText(price, { usd: 48.99, machine: "A" }, 500) ?? "", /saves \$1\.01 each.*\$505\.00 a year/);
+  assert.match(buyCompareText(price, { usd: 51.01, machine: "A" }, 500) ?? "", /buying it is cheaper/);
+});
+
 test("make or buy against what you pay follows the run's rule (op-08)", () => {
   // RFS-21039 at 500 a year: make $26.17 against $33.05 paid; at 100 the make price is $33.92.
   assert.equal(makeOrBuy({ usd: 26.17, low: 22.0 }, 33.05), "make");
@@ -41,4 +92,21 @@ test("make or buy against what you pay follows the run's rule (op-08)", () => {
   assert.equal(makeOrBuy({ usd: 10 }, null), null);
   assert.equal(keepBuyingWhy({ usd: 33.92, low: 34.0, high: 40.1, machine: "Haas VF-2" }, 33.05),
     "What you pay today, $33.05 each, is below making it on your Haas VF-2 ($33.92 each, $34.00–$40.10).");
+});
+
+test("saving a supplier price requires the account and workspace shown on this tab", async (t) => {
+  const price = { price_usd: 31, per: 2 };
+  const save = t.mock.method(globalThis, "fetch", async () => Response.json({ buy_price: price }));
+  await assert.rejects(saveBuyPrice("part", price), /wasn’t saved/);
+  assert.equal(save.mock.callCount(), 0);
+  browserWorkspace.bind(7, "workshop");
+  assert.deepEqual(await saveBuyPrice("part", price), price);
+  assert.equal(save.mock.callCount(), 1);
+  const [url, init] = save.mock.calls[0].arguments;
+  assert.equal(url, "/api/proxy/part-context/part");
+  const headers = new Headers(init?.headers);
+  assert.equal(headers.get("X-ScaleCAD-Account-ID"), "7");
+  assert.equal(headers.get("X-ScaleCAD-Workspace-ID"), "workshop");
+  assert.equal(headers.get("content-type"), "application/json");
+  assert.deepEqual(JSON.parse(String(init?.body)), { buy_price: price });
 });

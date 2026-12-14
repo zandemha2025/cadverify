@@ -7,23 +7,22 @@
  * ("relay", PUT through the same-origin proxy). Up to three parts go at once,
  * each retried with backoff; a dropped connection only re-sends that part.
  *
- * Resume: the upload is remembered in this browser (localStorage, keyed by the
- * file's name, size and modified time) with its Idempotency-Key. Picking the
- * same file again, after a reload or on a flaky connection, re-initiates with
- * the same key (the server returns the same upload), asks which parts arrived
+ * Resume: after a fresh hash, a matching file, workspace, account and purpose
+ * can reuse this browser's Idempotency-Key. Picking the same file again
+ * after a reload re-initiates with that key, asks which parts arrived
  * (GET /uploads/{id}/parts) and sends only the rest. The server checks the
  * SHA-256 of the whole file on the worker before anything is checked.
  */
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, WORKSPACE_CHANGED, workspaceFetchRequired } from "../workspace-binding.ts";
 import { createSHA256 } from "hash-wasm";
 import { API_BASE } from "@/lib/api-base";
-import { RESUME_PREFIX, backoffMs, freshRecord, partRange, partTarget as target, resumeKey, retryableStatus, type ResumeRecord } from "./part-upload-plan";
+import { LEGACY_RESUME_PREFIX, RESUME_PREFIX, backoffMs, freshRecord, partRange, partTarget, resumeKey, resumeScope, retryableStatus, type ResumeRecord, type UploadDestination, type UploadPurpose, type ZipIntent } from "./part-upload-plan";
 
 export { resumeKey, type ResumeRecord } from "./part-upload-plan";
 
 export const HASH_CHUNK_BYTES = 8 * 1024 * 1024;
 const PARALLEL = 3;
 const TRIES = 5;
-const partTarget = (url: string) => target(url, API_BASE);
 
 export type UploadPhase = "hashing" | "uploading" | "finishing";
 
@@ -59,10 +58,13 @@ export class PartUploadError extends Error {
 /*  Resume records                                                   */
 /* ---------------------------------------------------------------- */
 
-export function readResume(key: string): ResumeRecord | null {
+function readResume(key: string): ResumeRecord | null {
   try {
     const raw = window.localStorage.getItem(key);
-    return freshRecord(raw ? (JSON.parse(raw) as ResumeRecord) : null);
+    const r = freshRecord(raw ? (JSON.parse(raw) as ResumeRecord) : null);
+    if (!r || r.key !== key || !/^part-[a-f0-9-]{36}$/.test(r.idem)) return null;
+    if (r.uploadId !== null && !/^[a-zA-Z0-9_-]{1,128}$/.test(r.uploadId)) return null;
+    return r;
   } catch {
     return null;
   }
@@ -87,40 +89,20 @@ export function forgetResume(key: string): void {
 /** Uploads this browser started and hasn't finished (for "pick it again to finish"). */
 export function pendingUploads(): ResumeRecord[] {
   const out: ResumeRecord[] = [];
+  const owner = browserWorkspace.identity();
   try {
-    for (let i = 0; i < window.localStorage.length; i++) {
+    // V1 had no owner. Never reopen it, even for a file with matching metadata.
+    for (let i = window.localStorage.length - 1; i >= 0; i--) {
       const k = window.localStorage.key(i);
-      if (!k || !k.startsWith(RESUME_PREFIX)) continue;
+      if (!k || !(k.startsWith(RESUME_PREFIX) || k.startsWith(LEGACY_RESUME_PREFIX))) continue;
       const r = readResume(k);
-      if (r?.uploadId) out.push(r);
-      else if (!r) window.localStorage.removeItem(k);
+      if (!r) window.localStorage.removeItem(k);
+      else if (owner && k.startsWith(resumeScope(owner)) && r.uploadId) out.push(r);
     }
   } catch {
     /* none */
   }
   return out;
-}
-
-/**
- * Abort the uploads this browser started and left unfinished (a closed tab, a
- * refused run), except ``keep``: each holds one of the organization's upload
- * slots until it expires. Returns how many were aborted.
- */
-export async function abandonOwnUploads(keep: string): Promise<number> {
-  let n = 0;
-  for (const r of pendingUploads()) {
-    if (r.key === keep || !r.uploadId) continue;
-    try {
-      const res = await fetch(`${API_BASE}/uploads/${encodeURIComponent(r.uploadId)}/abort`, { method: "POST" });
-      if (res.ok || res.status === 404 || res.status === 409) {
-        forgetResume(r.key);
-        if (res.ok) n += 1;
-      }
-    } catch {
-      /* leave it to expire */
-    }
-  }
-  return n;
 }
 
 /* ---------------------------------------------------------------- */
@@ -163,83 +145,103 @@ export async function hashFile(file: Blob, onBytes?: (n: number) => void, signal
   return h.digest("hex");
 }
 
-interface Initiated {
-  upload_id: string;
+/** No webhook URL, secret or manifest contents belong in the resume record. */
+async function zipFingerprint(job: ZipIntent, signal?: AbortSignal): Promise<string | undefined> {
+  if (job.kind === "batch" && job.webhook !== false) return undefined;
+  const manifest = job.manifest ? [job.manifest.name, await hashFile(job.manifest, undefined, signal)] : null;
+  const settings = job.kind === "batch" ? [job.concurrencyLimit] : [job.quantity, job.materialClass];
+  return hashFile(new Blob([JSON.stringify([job.kind, settings, manifest])]), undefined, signal);
+}
+
+interface Receipt {
+  direct_upload_id: string;
+  purpose: UploadPurpose;
+  filename: string;
+  size_bytes: number;
+  checksum_sha256: string;
   status: string;
+}
+
+interface Initiated extends Receipt {
+  upload_id: string;
   transport: "s3" | "relay" | null;
   part_size_bytes: number;
   part_count: number;
   parts: { part_number: number; url: string }[];
-  complete_url: string;
+  part_urls_complete: boolean;
+  idempotent_replay: boolean;
 }
 
-function putPart(url: string, body: Blob, onBytes: (n: number) => void, signal?: AbortSignal): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", partTarget(url));
-    xhr.upload.onprogress = (e) => onBytes(e.loaded);
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        let etag = xhr.getResponseHeader("ETag");
-        if (!etag) {
-          try {
-            etag = (JSON.parse(xhr.responseText) as { etag?: string }).etag ?? null;
-          } catch {
-            etag = null;
-          }
-        }
-        if (etag) resolve(etag);
-        else reject(new PartUploadError("Storage didn't confirm a part of the upload.", xhr.status, "NO_ETAG", false));
-        return;
-      }
-      let message = `A part of the upload was refused (${xhr.status}).`;
-      let code: string | null = null;
-      try {
-        const d = (JSON.parse(xhr.responseText) as { detail?: { message?: string; code?: string } }).detail;
-        if (d?.message) message = d.message;
-        if (d?.code) code = d.code;
-      } catch {
-        /* S3 answers XML */
-      }
-      reject(new PartUploadError(message, xhr.status, code, retryableStatus(xhr.status) || xhr.status === 403));
-    };
-    xhr.onerror = () => reject(new PartUploadError("The connection dropped during the upload.", 0, "network", true));
-    xhr.ontimeout = () => reject(new PartUploadError("A part of the upload timed out.", 0, "timeout", true));
-    signal?.addEventListener("abort", () => xhr.abort(), { once: true });
-    xhr.onabort = () => reject(new DOMException("aborted", "AbortError"));
-    xhr.send(body);
-  });
+function mismatch(): never {
+  throw new PartUploadError("The server’s upload details don’t match this file. Reopen Home and choose the file again.", 409, "UPLOAD_MISMATCH", false);
 }
 
-async function freshUrl(uploadId: string, partNumber: number): Promise<string> {
-  const res = await fetch(`${API_BASE}/uploads/${encodeURIComponent(uploadId)}/parts`, {
+function checkReceipt(r: Receipt, file: File, purpose: UploadPurpose, sha256: string, uploadId: string) {
+  if (!r || r.direct_upload_id !== uploadId || r.purpose !== purpose || r.filename !== file.name ||
+    r.size_bytes !== file.size || r.checksum_sha256 !== sha256) mismatch();
+}
+
+async function putPart(url: string, body: Blob, relay: boolean, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
+  if (!browserWorkspace.identity()) throw new PartUploadError("Your workspace changed. Reopen Home.", 409, "workspace_changed", false);
+  // Refuse redirects so the browser can't forward a CAD chunk to a new origin.
+  const init: RequestInit = { method: "PUT", body, signal, redirect: "error" };
+  let res: Response;
+  try {
+    res = relay
+      ? await workspaceFetchRequired(url, init)
+      : await fetch(url, { ...init, credentials: "omit", referrerPolicy: "no-referrer" });
+  } catch {
+    signal.throwIfAborted();
+    throw new PartUploadError("The connection dropped during the upload.", 0, "network", true);
+  }
+  if (!res.ok) {
+    if (relay) throw await problem(res, "A part of the upload was refused.");
+    throw new PartUploadError("Storage refused part of the upload.", res.status, null, retryableStatus(res.status) || res.status === 403);
+  }
+  const etag = res.headers.get("ETag") || (relay && (await res.json().catch(() => null))?.etag);
+  if (typeof etag !== "string" || !etag) throw new PartUploadError("Storage didn't confirm a part of the upload.", res.status, "NO_ETAG", false);
+  return etag;
+}
+
+async function freshUrl(uploadId: string, partNumber: number, signal: AbortSignal): Promise<string> {
+  const res = await workspaceFetchRequired(`${API_BASE}/uploads/${uploadId}/parts`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ part_numbers: [partNumber] }),
+    signal,
   });
   if (!res.ok) throw await problem(res, "The upload's part links couldn't be renewed.");
-  const body = (await res.json()) as { parts: { part_number: number; url: string }[] };
+  const body = await res.json();
+  if (body?.direct_upload_id !== uploadId || body.parts?.length !== 1 || body.parts[0]?.part_number !== partNumber) mismatch();
   return body.parts[0].url;
 }
 
 /**
- * Upload ``file`` as one part for a check. Resolves when storage holds the whole
- * file (status "completed"); the caller then starts the check with ``uploadId``.
+ * Upload a part or ZIP. Return its ID for the initial submission or for
+ * recovering the same check or batch after the earlier reply was lost.
  */
 export async function uploadPart(
   file: File,
   onProgress?: (p: UploadProgress) => void,
   signal?: AbortSignal,
-  purpose: "part" | "batch_zip" = "part",
+  purpose: UploadPurpose = "part",
+  job?: ZipIntent,
 ): Promise<UploadedPart> {
-  const key = resumeKey(file) + (purpose === "part" ? "" : `\u0000${purpose}`);
+  if (purpose === "batch_zip" ? !job || !["batch", "catalog"].includes(job.kind) : !!job) mismatch();
+  if (!(await browserWorkspace.confirmUpload())) throw new PartUploadError(UNCONFIRMED_WORKSPACE, 409, "access_unconfirmed", true);
+  const sha256 = await hashFile(file, (n) => onProgress?.({ phase: "hashing", done: n, total: file.size }), signal);
+  const intent = job ? await zipFingerprint(job, signal) : undefined;
+  const owner = browserWorkspace.identity();
+  if (!owner) throw new PartUploadError(UNCONFIRMED_WORKSPACE, 409, "workspace_changed", false);
+  const key = resumeKey(file, owner, purpose, sha256, job?.kind);
   let record = readResume(key);
-  if (!record) {
-    const sha256 = await hashFile(file, (n) => onProgress?.({ phase: "hashing", done: n, total: file.size }), signal);
+  if (!record || record.sha256 !== sha256) {
     record = {
       key,
       idem: `part-${crypto.randomUUID()}`,
       sha256,
+      intent,
       uploadId: null,
       name: file.name,
       size: file.size,
@@ -249,99 +251,141 @@ export async function uploadPart(
   }
   onProgress?.({ phase: "uploading", done: 0, total: file.size });
 
-  const initiate = () =>
-    fetch(`${API_BASE}/uploads/multipart`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "Idempotency-Key": record!.idem },
-      body: JSON.stringify({
-        purpose,
-        filename: file.name,
-        content_type: purpose === "batch_zip" ? "application/zip" : file.type || "",
-        size_bytes: file.size,
-        checksum_sha256: record!.sha256,
-      }),
-      signal,
-    });
-  let init = await initiate();
-  if (init.status === 429 && (await abandonOwnUploads(key)) > 0) {
-    // This browser's own unfinished uploads held the organization's slots: they're gone; try once more.
-    init = await initiate();
-  }
+  const init = await workspaceFetchRequired(`${API_BASE}/uploads/multipart`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "Idempotency-Key": record.idem },
+    body: JSON.stringify({
+      purpose,
+      filename: file.name,
+      content_type: purpose === "batch_zip" ? "application/zip" : file.type || "",
+      size_bytes: file.size,
+      checksum_sha256: sha256,
+    }),
+    signal,
+  });
+
   if (!init.ok) {
     const err = await problem(init, "The upload didn't start.");
-    // A reused key the server no longer recognises (expired, or other parameters): start clean next time.
-    if (init.status === 409 || init.status === 410) forgetResume(key);
+    // A quota refusal doesn't identify abandoned uploads. Other tabs can still need them.
+    if ((init.status === 409 && err.code !== "workspace_changed") || init.status === 410) forgetResume(key);
     throw err;
   }
   const up = (await init.json()) as Initiated;
-  record = { ...record, uploadId: up.upload_id, savedAt: Date.now() };
-  writeResume(record);
-  if (up.status === "completed") return { uploadId: up.upload_id, sha256: record.sha256, resumeKey: key };
-
-  const etags = new Map<number, string>();
-  try {
-    const got = await fetch(`${API_BASE}/uploads/${encodeURIComponent(up.upload_id)}/parts`, { cache: "no-store", signal });
-    if (got.ok) {
-      const body = (await got.json()) as { parts: { part_number: number; etag: string; size_bytes: number }[] };
-      for (const p of body.parts) {
-        const [a, b] = partRange(p.part_number, up.part_size_bytes, file.size);
-        if (p.size_bytes === b - a && p.etag) etags.set(p.part_number, p.etag);
-      }
+  if (typeof up?.upload_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(up.upload_id)) mismatch();
+  if (record.uploadId && up.upload_id !== record.uploadId) mismatch();
+  checkReceipt(up, file, purpose, sha256, up.upload_id);
+  const result = { uploadId: up.upload_id, sha256, resumeKey: key };
+  const replay = up.idempotent_replay === true && record.uploadId === up.upload_id;
+  if (job && ["attached", "preparing", "prepared", "consumed", "failed"].includes(up.status)) {
+    if (replay && intent && record.intent === intent && up.status !== "failed") return result;
+    forgetResume(key);
+    throw new PartUploadError("We couldn’t confirm the earlier job. Open Batches or Catalog runs to review it before choosing the ZIP again.", 409, "BATCH_UPLOAD_UNCONFIRMED", false);
+  }
+  if (up.status === "completed") {
+    writeResume({ ...record, intent, uploadId: up.upload_id, savedAt: Date.now() });
+    return result;
+  }
+  // POST /checks verifies the original actor and material settings on replay.
+  if (purpose === "part" && replay &&
+    (up.status === "attached" || up.status === "consumed" || up.status === "failed")) return result;
+  if (up.status !== "initiated") {
+    if (up.status !== "completing") forgetResume(key);
+    throw new PartUploadError("The upload isn’t ready to continue. Check its status and try again.", 409, "UPLOAD_UNAVAILABLE", true);
+  }
+  if (!Number.isSafeInteger(up.part_size_bytes) || up.part_size_bytes <= 0 ||
+    up.part_count !== Math.ceil(file.size / up.part_size_bytes) || !up.part_urls_complete ||
+    !Array.isArray(up.parts) || up.parts.length !== up.part_count) mismatch();
+  const dest: UploadDestination = {
+    uploadId: up.upload_id, transport: up.transport, apiBase: API_BASE, appOrigin: window.location.origin,
+    storageOrigin: init.headers.get("X-ScaleCAD-Upload-Origin"), orgId: owner.orgId, purpose, filename: file.name,
+  };
+  let providerObject: string | null = null;
+  function target(raw: string, n: number) {
+    const url = partTarget(raw, n, dest);
+    if (!url) mismatch();
+    if (dest.transport === "s3") {
+      const parsed = new URL(url);
+      const object = JSON.stringify([parsed.pathname, parsed.searchParams.get("uploadId")]);
+      if (providerObject && providerObject !== object) mismatch();
+      providerObject = object;
     }
-  } catch {
-    /* send them all */
+    return url;
+  }
+  const queue = up.parts.map((part, i) => {
+    if (part?.part_number !== i + 1) mismatch();
+    return { n: i + 1, url: target(part.url, i + 1) };
+  });
+  writeResume({ ...record, intent, uploadId: up.upload_id, savedAt: Date.now() });
+
+  const got = await workspaceFetchRequired(`${API_BASE}/uploads/${up.upload_id}/parts`, { cache: "no-store", signal });
+  if (!got.ok) throw await problem(got, "The upload’s received parts couldn’t be confirmed. Try again.");
+  const body = await got.json();
+  if (body?.direct_upload_id !== up.upload_id || body.status !== "initiated" || body.part_count !== up.part_count ||
+    body.part_size_bytes !== up.part_size_bytes || !Array.isArray(body.parts)) mismatch();
+  const etags = new Map<number, string>();
+  let done = 0;
+  for (const p of body.parts) {
+    const n = p?.part_number;
+    if (!Number.isInteger(n) || n < 1 || n > up.part_count || etags.has(n) || typeof p.etag !== "string" || !p.etag) mismatch();
+    const [a, b] = partRange(n, up.part_size_bytes, file.size);
+    if (p.size_bytes !== b - a) mismatch();
+    etags.set(n, p.etag);
+    done += b - a;
   }
   const resumed = etags.size;
-  const sent = new Map<number, number>();
-  for (const n of etags.keys()) {
-    const [a, b] = partRange(n, up.part_size_bytes, file.size);
-    sent.set(n, b - a);
-  }
-  const report = () => onProgress?.({ phase: "uploading", done: [...sent.values()].reduce((x, y) => x + y, 0), total: file.size, resumed });
+  const report = () => onProgress?.({ phase: "uploading", done, total: file.size, resumed });
   report();
 
-  const queue = up.parts.filter((p) => !etags.has(p.part_number));
+  const cancel = new AbortController();
+  const transfer = signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal;
+  const stop = () => cancel.abort(new PartUploadError("Your workspace changed. Reopen Home.", 409, "workspace_changed", false));
   const worker = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
-      const n = next.part_number;
+      const { n } = next;
+      if (etags.has(n)) continue;
       const [a, b] = partRange(n, up.part_size_bytes, file.size);
       let url = next.url;
       for (let attempt = 1; ; attempt++) {
         try {
-          const etag = await putPart(url, file.slice(a, b), (x) => {
-            sent.set(n, x);
-            report();
-          }, signal);
+          const etag = await putPart(url, file.slice(a, b), up.transport === "relay", transfer);
           etags.set(n, etag);
-          sent.set(n, b - a);
+          done += b - a;
           report();
           break;
         } catch (e) {
-          sent.set(n, 0);
-          if (e instanceof DOMException && e.name === "AbortError") throw e;
           if (!(e instanceof PartUploadError) || !e.retryable || attempt >= TRIES) throw e;
-          await sleep(backoffMs(attempt), signal);
-          // An expired presigned URL answers 403: ask for a fresh one.
-          if (e.status === 403 && up.transport === "s3") url = await freshUrl(up.upload_id, n);
+          await sleep(backoffMs(attempt), transfer);
+          if (e.status === 403 && up.transport === "s3") url = target(await freshUrl(up.upload_id, n, transfer), n);
         }
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, Math.max(1, queue.length)) }, worker));
+  window.addEventListener(WORKSPACE_CHANGED, stop);
+  try {
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, worker));
+    transfer.throwIfAborted();
+  } finally {
+    window.removeEventListener(WORKSPACE_CHANGED, stop);
+    cancel.abort();
+  }
 
   onProgress?.({ phase: "finishing", done: file.size, total: file.size, resumed });
   const parts = [...etags.entries()].sort((x, y) => x[0] - y[0]).map(([part_number, etag]) => ({ part_number, etag }));
   for (let attempt = 1; ; attempt++) {
-    const res = await fetch(`${API_BASE}/uploads/${encodeURIComponent(up.upload_id)}/complete`, {
+    const res = await workspaceFetchRequired(`${API_BASE}/uploads/${encodeURIComponent(up.upload_id)}/complete`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ parts }),
       signal,
     });
-    if (res.ok) break;
+    if (res.ok) {
+      const receipt = await res.json();
+      checkReceipt(receipt, file, purpose, sha256, up.upload_id);
+      if (receipt.status !== "completed") mismatch();
+      return result;
+    }
     const err = await problem(res, "The upload didn't finish.");
     if (!err.retryable || attempt >= TRIES) throw err;
     await sleep(backoffMs(attempt), signal);
   }
-  return { uploadId: up.upload_id, sha256: record.sha256, resumeKey: key };
 }

@@ -19,8 +19,8 @@ import { isAppPath } from "./lib/app-routes";
 import { directUploadConnectOrigin } from "./lib/direct-upload-csp";
 import { allowDestinations } from "./lib/processors";
 import { trackingFreePath } from "./lib/privacy-choices";
+import { conflictingSessions, SESSION_CONFLICT, SESSION_COOKIE } from "./lib/session-cookie";
 
-const SESSION_COOKIE = "dash_session";
 const SERVED_BUILD_ID =
   process.env.SCALECAD_WEB_REVISION ||
   process.env.PROOFSHAPE_BUILD_ID ||
@@ -90,6 +90,12 @@ export default function proxy(req: NextRequest) {
   requestHeaders.set("x-proofshape-request-path", requestedPath);
 
   const gated = isAppPath(pathname);
+  if (gated && conflictingSessions(req.headers.get("cookie"))) {
+    return applySecurityHeaders(new NextResponse(SESSION_CONFLICT, {
+      status: 409,
+      headers: { "Cache-Control": "no-store" },
+    }), csp);
+  }
   if (gated && !hasSession) {
     const url = new URL("/login", req.nextUrl);
     url.searchParams.set("next", requestedPath);

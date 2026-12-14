@@ -1,17 +1,10 @@
 "use client";
 
-/**
- * /app/phone: verify a phone before the free checks start (board X2), with the
- * account's saved part waiting on the stage when there is one.
- * Once verified, "Open part" hands the part to Check a
- * part. When this account doesn't need a phone check, a waiting part goes
- * straight to the check.
- *
- * `?next=/app/...` sends "Continue" there instead (local paths only).
- */
+/** A held file opens for review. Only "Check it" can submit the file. */
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { safeLocalPath } from "@/lib/safe-return-path";
 import { R } from "../routes";
 import { useShell } from "../shell";
@@ -36,7 +29,7 @@ export function PhonePage() {
 
   React.useEffect(() => {
     let live = true;
-    fetch("/api/auth/me/usage", { cache: "no-store" })
+    workspaceFetchRequired("/api/auth/me/usage", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((u: CheckUsage) => live && setUsage(u))
       .catch(() => live && setUsage("failed"));
@@ -92,7 +85,7 @@ export function PhonePage() {
                 </>
               }
             >
-              Your checks don&apos;t wait on a phone number: it&apos;s verified already, or your plan doesn&apos;t use one.
+              Your number is already verified or your plan doesn’t need one.
             </Empty>
           </div>
         </div>
@@ -103,7 +96,7 @@ export function PhonePage() {
       fileName={fileName}
       onVerified={() => {}}
       onContinue={openPart}
-      continueLabel={fileName ? "Open part" : next ? "Continue" : "Check a part"}
+      continueLabel={fileName ? "Review part" : next ? "Continue" : "Check a part"}
     />
   );
 }

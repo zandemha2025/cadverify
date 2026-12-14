@@ -1,3 +1,4 @@
+import { workspaceFetch } from "../workspace-binding.ts";
 import { partCheckHeaders } from "./check-id.ts";
 /**
  * The Verify pipeline — the request lifecycle behind the walk. It calls the REAL
@@ -176,7 +177,7 @@ async function postCost(
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/validate/cost`, { method: "POST", body: form, headers: partCheckHeaders(input.file) });
+    res = await workspaceFetch(`${API_BASE}/validate/cost`, { method: "POST", body: form, headers: partCheckHeaders(input.file) });
   } catch (e) {
     return { cost: null, invalid: null, error: e instanceof Error ? e.message : "Network error", status: 0 };
   }
@@ -277,7 +278,7 @@ async function validateOriented(file: File, orientation: string, partCheckId?: s
   form.append("file", file);
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/validate?orientation=${encodeURIComponent(orientation)}`, {
+    res = await workspaceFetch(`${API_BASE}/validate?orientation=${encodeURIComponent(orientation)}`, {
       method: "POST",
       body: form,
       headers: partCheckId ? { "x-part-check-id": partCheckId } : undefined,

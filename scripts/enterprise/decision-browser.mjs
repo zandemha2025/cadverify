@@ -8,6 +8,34 @@ await checkWorkspace(async (workspace) => {
   {
     const a = await findUse(p);
     const cid = a.id;
+    // The document suppresses analytics. Only a deliberate withdrawal can change the account.
+    const profiles = [];
+    const isProfile = (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/auth/profile";
+    const observe = (r) => {
+      if (isProfile(r)) profiles.push(r.postDataJSON());
+    };
+    await p.evaluate(() => {
+      localStorage.setItem("scalecad_privacy_choices_v3",
+        JSON.stringify({ analytics: true, recordings: false, visitors: false }));
+    });
+    p.on("request", observe);
+    await ready(p, cid);
+    const disabled = await p.locator("html").getAttribute("data-processors");
+    const initialWrites = profiles.length;
+    const [withdrawal] = await Promise.all([
+      p.waitForResponse((r) => isProfile(r.request())),
+      p.evaluate(() => {
+        const choices = { analytics: false, recordings: false, visitors: false };
+        localStorage.setItem("scalecad_privacy_choices_v3", JSON.stringify(choices));
+        window.dispatchEvent(new CustomEvent("scalecad:privacy-choices", { detail: choices }));
+      }),
+    ]);
+    p.off("request", observe);
+    rec(
+      "A tracking-free decision changes consent only on explicit withdrawal",
+      disabled === "off" && initialWrites === 0 && withdrawal.ok() && profiles.length === 1 &&
+        profiles[0].analytics_consent === false && Object.keys(profiles[0]).length === 1,
+    );
     const q = await open(team.quality);
     await ready(q, cid);
     await summary(q, "Withdraw my review").click();

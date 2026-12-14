@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { browserWorkspace } from "../workspace-binding.ts";
 import {
   isAssemblyCandidate,
   looksLikeFastener,
@@ -67,6 +69,38 @@ test("defaultPartOfInterest falls back to largest when all are fasteners", () =>
 
 test("defaultPartOfInterest returns null for empty", () => {
   assert.equal(defaultPartOfInterest([]), null);
+});
+
+test("assembly structure, preview and analysis share one account, workspace and check", async t => {
+  const { fetchAssemblyAnalysis, probeAssembly } = await import("./assembly.ts");
+  const hooks = registerHooks({ resolve(name, ctx, next) {
+    if (name === "@/lib/api-base") return next(new URL("../api-base.ts", import.meta.url).href, ctx);
+    return next(name, ctx);
+  } });
+  t.after(() => hooks.deregister());
+  const file = new File(["fixture"], "test.step");
+  const calls: { format: string; headers: Headers; file: FormDataEntryValue | null }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const format = url.split("format=")[1];
+    calls.push({ format, headers: new Headers(init.headers), file: (init.body as FormData).get("file") });
+    if (format === "json") return Response.json({ kind: "assembly", part_count: 2, parts: [] });
+    if (format === "glb") return new Response("fixture");
+    return Response.json({ analysis: {} });
+  });
+  assert(browserWorkspace.bind(27, "tooling"));
+  const outcome = await probeAssembly(file);
+  assert.equal(outcome.kind, "assembly");
+  if (outcome.kind === "assembly") outcome.render.revoke();
+  await fetchAssemblyAnalysis(file);
+  assert.deepEqual(calls.map(c => c.format), ["json", "glb", "analysis"]);
+  const checkId = calls[0].headers.get("x-part-check-id");
+  assert(checkId);
+  for (const call of calls) {
+    assert.equal(call.file, file);
+    assert.equal(call.headers.get("x-part-check-id"), checkId);
+    assert.equal(call.headers.get("x-scalecad-account-id"), "27");
+    assert.equal(call.headers.get("x-scalecad-workspace-id"), "tooling");
+  }
 });
 
 test("probeAssembly refuses a backend assembly parse error instead of falling back", async () => {

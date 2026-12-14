@@ -14,21 +14,19 @@
 import * as React from "react";
 import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { fetchCostDecision, type CostDecisionDetail } from "@/lib/api";
 import { useAuth } from "@/components/ui/auth-provider";
-import { setPendingFile } from "../pending-file";
 import { R } from "../routes";
 import { CAD_LIMIT } from "@/lib/upload-limit";
 import { FileTrustLine } from "../trust/file-line";
 import { UploadAccessNotice, useShell } from "../shell";
 import { accessNotice, allowanceNote } from "../upload-access";
-import { BatchEntryButton, BatchEntryRow, batchEntryNote, useBatchAccess, useHandOffBatch } from "../many/catalog-entry";
+import { BatchEntryButton, BatchEntryRow, batchEntryNote, useBatchAccess } from "../many/catalog-entry";
 import { cx } from "../ui";
 import { Frame, Column, Head } from "../home/frame";
 import { PartialAlert, Skeleton } from "../home/states";
 import { PartThumb } from "../home/thumb";
-import { classifyDrop } from "../home/drop";
+import { useHomeDrop } from "../home/drop";
 import { priorStatus } from "../records/standing";
 import { recentRows, yoursOf, type HomeInput } from "../home/home-derive";
 import * as api from "../home/data";
@@ -110,14 +108,15 @@ export function FirstHome({
   const headRef = React.useRef<HTMLDivElement>(null);
   const x = useExtra(input, mode);
 
-  const latest = x.latest;
-  const current = latest ?? input.records?.[0];
-  const previous = current && priorStatus(current);
+  const newest = input.records?.[0];
+  const latest = newest && x.latest?.id === newest.id && (!newest.mesh_hash || newest.mesh_hash === x.latest.mesh_hash) ? x.latest : null;
+  const previous = (latest && priorStatus(latest)) ?? (newest && priorStatus(newest));
   const cost = previous ? null : latest?.result ?? null;
-  const key = latest?.mesh_hash ?? input.records?.[0]?.mesh_hash ?? null;
-  const file = latest?.filename ?? input.records?.[0]?.filename ?? null;
-  const partHref = key ? R.part(key) : R.parts;
-  const addHref = key ? `${R.part(key)}?shop=add` : `${R.shop}?add=1`;
+  const key = latest?.mesh_hash ?? newest?.mesh_hash ?? null;
+  const file = latest?.filename ?? newest?.filename ?? null;
+  const partHref = key ? R.part(key, newest?.id) : R.parts;
+  const query = newest && key ? "&" : "?";
+  const addHref = key ? `${partHref}${query}shop=add` : `${R.shop}?add=1`;
   const onMachines = ranOnMachines(cost);
   const nMachines = input.machines ? input.machines.reduce((n, m) => n + (m.count ?? 1), 0) : null;
   const labor = cost?.assumptions?.find((a) => a.name === "labor_rate")?.value ?? null;
@@ -139,7 +138,7 @@ export function FirstHome({
   const done = steps.filter((s) => s.tone === "done").length;
   const checkedAt = latest?.created_at ? Date.parse(latest.created_at) : NaN;
   const addedAfter = input.machines && Number.isFinite(checkedAt) ? input.machines.some((m) => !!m.created_at && Date.parse(m.created_at) > checkedAt) : null;
-  const resume = mode === "back" && file && key ? resumeCard({ file, partHref, previous: previous && current ? { status: previous, href: R.record(current.id) } : undefined, cost, machines: nMachines, onMachines, addedAfter, hrefs: { addMachines: addHref, rates: R.rates, recheck: `${partHref}?lens=shop` } }) : null;
+  const resume = mode === "back" && file && key ? resumeCard({ file, partHref, previous: previous && newest ? { status: previous, href: R.record(newest.id) } : undefined, cost, machines: nMachines, onMachines, addedAfter, hrefs: { addMachines: addHref, rates: R.rates, recheck: `${partHref}${query}lens=shop` } }) : null;
 
   const left = usage ? (usage.unlimited ? null : usage.remaining) : null;
   const checksFact = checkBlocked || !usage ? null : usage.unlimited ? "Pilot plan · checks aren’t counted" : `${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} ${usage.remaining === 1 ? "check" : "checks"}${mode === "back" ? " left" : ""}`;
@@ -382,36 +381,8 @@ function SetupSheet({ steps, done, foot, onDismiss }: { steps: FirstStep[]; done
 
 /** "Your own part": drop or choose one file; it checks right away and opens on its own page. */
 function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: string | null } }) {
-  const router = useRouter();
-  const [drag, setDrag] = React.useState(false);
-  const [msg, setMsg] = React.useState<{ kind: "bad" | "many" | "ok"; text: string } | null>(null);
-  const [many, setMany] = React.useState<File[]>([]);
-  const handOff = useHandOffBatch();
-  const batch = useBatchAccess();
+  const { drag, setDrag, take, over, drop, batch, review, message } = useHomeDrop();
   const { uploadAccess, checkBlocked, usage } = useShell();
-  const take = async (files: FileList | null | undefined) => {
-    setDrag(false);
-    if (!files || !files.length) return;
-    if (files.length > 1) {
-      setMany(Array.from(files));
-      return setMsg({ kind: "many", text: `${files.length} files dropped. Check them together as a batch.` });
-    }
-    const f = files[0];
-    const kind = await classifyDrop(f);
-    if (typeof kind === "object") return setMsg({ kind: "bad", text: kind.error });
-    if (kind === "parts") {
-      setMany([f]);
-      return setMsg({ kind: "many", text: `${f.name} has several parts. Check them together as a batch.` });
-    }
-    setMsg({ kind: "ok", text: `${f.name} · checking now` });
-    setPendingFile(f);
-    router.push(R.check);
-  };
-  const over = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-    if (!drag) setDrag(true);
-  };
   if (accessNotice[uploadAccess]) return (
     <section className="nb-way" aria-labelledby="nb-w1">
       <h2 id="nb-w1">Upload a 3D model</h2>
@@ -453,14 +424,14 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
             </svg>
           </span>
           <span>{drag ? "Drop to check it" : lines.drop}</span>
-          {msg ? (
-            <span className={msg.kind === "ok" ? "nb-ok" : "nb-msg"} role={msg.kind === "bad" ? "alert" : "status"}>
-              {msg.text}
-              {msg.kind === "many" ? (
+          {drop ? (
+            <span className={drop.kind === "ok" ? "nb-ok" : "nb-msg"} role={drop.kind === "bad" ? "alert" : "status"}>
+              {message}
+              {review ? (
                 <>
                   {" "}
-                  <button className="h-link" type="button" onClick={() => handOff(many)}>
-                    Check {many.length} as a batch
+                  <button className="h-link" type="button" onClick={review}>
+                    Review batch
                   </button>
                 </>
               ) : null}

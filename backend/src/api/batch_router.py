@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.catalog_allowance import (
     CatalogAccess,
+    file_identity,
     free_catalog_concurrency,
     free_catalog_max_zip_bytes,
     require_catalog_access,
@@ -54,7 +55,7 @@ from src.auth.rbac import Role, require_org_writer, require_role
 from src.auth.require_api_key import AuthedUser, require_api_key
 from src.db.engine import get_db_session
 from src.db.models import Analysis, Batch, BatchItem, DirectUpload
-from src.services import batch_service, catalog_run_service, direct_upload_service
+from src.services import batch_replay, batch_service, catalog_run_service, direct_upload_service, webhook_service
 from src.services.batch_service import (
     BATCH_MAX_ZIP_BYTES,
     MAX_BATCH_CONCURRENCY,
@@ -374,6 +375,12 @@ async def create_batch(
 
     batch: Batch | None = None
     direct_upload: DirectUpload | None = None
+    direct_metadata: dict[str, Any] = {}
+    if input_mode == "direct_upload" and manifest_bytes is not None:
+        # Bind the chosen list, including columns the parser doesn't use.
+        direct_metadata[batch_replay.MANIFEST_DIGEST] = file_identity(
+            getattr(manifest, "filename", None) or "", manifest_bytes,
+        )
     recovered_attachment = False
     catalog_reservation = None
     try:
@@ -383,6 +390,37 @@ async def create_batch(
                 user_id=user.user_id,
                 upload_ulid=direct_upload_id or "",
             )
+            if direct_upload.purpose != direct_upload_service.PURPOSE_BATCH_ZIP:
+                raise HTTPException(status_code=409, detail={
+                    "code": "DIRECT_UPLOAD_WRONG_PURPOSE",
+                    "message": "Choose a ZIP upload to start a batch or catalog run.",
+                })
+            if direct_manifest_items is not None:
+                direct_metadata["direct_upload_manifest"] = direct_manifest_items
+            if catalog_run is not None:
+                direct_metadata[catalog_run_service.PENDING_KEY] = catalog_run_service.pending_options(
+                    free=catalog_run.access.free, material_class=catalog_run.material_class,
+                    quantity=catalog_run.quantity, parts_list=parts_list,
+                    list_name=getattr(manifest, "filename", None),
+                    zip_name=direct_upload.filename,
+                )
+            if release_test_fault:
+                direct_metadata["release_test_fault"] = release_test_fault
+            # Recheck under the attachment lock. Another request may have won
+            # between /catalog-runs preflight and this transaction.
+            if batch is not None and not batch_replay.matches(
+                batch, upload=direct_upload, user_id=user.user_id, job_type=job_type, concurrency_limit=concurrency_limit,
+                metadata=direct_metadata, catalog_key=catalog_run_service.PENDING_KEY,
+                webhook_url=webhook_url, webhook_secret=webhook_secret,
+                open_secret=webhook_service.open_webhook_secret,
+            ):
+                raise HTTPException(status_code=409, detail={
+                    "code": "batch_options_changed",
+                    "message": (
+                        "This upload already has a job. Check Batches or Catalog runs for the original, "
+                        "or select the ZIP again to start a different job."
+                    ),
+                })
             recovered_attachment = batch is not None
 
         # Create batch row
@@ -401,27 +439,19 @@ async def create_batch(
             raise RuntimeError("batch was not created or recovered")
 
         if input_mode == "direct_upload" and not recovered_attachment:
-            if direct_manifest_items is not None:
-                manifest_json = dict(batch.manifest_json or {})
-                manifest_json["direct_upload_manifest"] = direct_manifest_items
-                batch.manifest_json = manifest_json
             if catalog_run is not None:
                 # Unpacked on the worker: the run's options go with the batch, and it
                 # counts as the account's free run from now (one at a time).
-                manifest_json = dict(batch.manifest_json or {})
-                manifest_json[catalog_run_service.PENDING_KEY] = catalog_run_service.pending_options(
-                    free=catalog_run.access.free, material_class=catalog_run.material_class,
-                    quantity=catalog_run.quantity, parts_list=parts_list,
-                    list_name=getattr(manifest, "filename", None),
-                    zip_name=getattr(direct_upload, "filename", None),
-                )
-                manifest_json["catalog"] = {"name": catalog_run_service.run_name(
-                                                getattr(direct_upload, "filename", None),
-                                                getattr(manifest, "filename", None)),
-                                            "free": catalog_run.access.free,
-                                            "material_class": catalog_run.material_class,
-                                            "quantity": catalog_run.quantity}
-                batch.manifest_json = manifest_json
+                direct_metadata["catalog"] = {
+                    "name": catalog_run_service.run_name(
+                        getattr(direct_upload, "filename", None), getattr(manifest, "filename", None),
+                    ),
+                    "free": catalog_run.access.free,
+                    "material_class": catalog_run.material_class,
+                    "quantity": catalog_run.quantity,
+                }
+            if direct_metadata:
+                batch.manifest_json = {**(batch.manifest_json or {}), **direct_metadata}
             if direct_upload is None:  # defensive: lock branch must set it
                 raise RuntimeError("completed direct upload was not locked")
             await direct_upload_service.attach_to_batch(
@@ -503,7 +533,7 @@ async def create_batch(
                 catalog_reservation = await _reserve_catalog_run(
                     session, user.user_id, batch, catalog_run
                 )
-        if release_test_fault and not recovered_attachment:
+        if release_test_fault and input_mode != "direct_upload":
             manifest_json = dict(batch.manifest_json or {})
             manifest_json["release_test_fault"] = release_test_fault
             batch.manifest_json = manifest_json

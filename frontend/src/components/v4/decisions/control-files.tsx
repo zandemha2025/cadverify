@@ -2,8 +2,8 @@
 
 import { useState, type FormEvent } from "react";
 import { Problem, Save, Waiting, Field } from "./components";
-import { useOperation, useRead, RequestProblem } from "./data";
-import { stamp, titleCase, explain } from "./domain";
+import { readBlob, requestResource, useOperation, useRead, RequestProblem } from "./data";
+import { stamp, titleCase } from "./domain";
 import { days, type Context, type Page, type Hold } from "./control-model";
 
 function HoldForm({ ctx, hold }: { ctx: Context; hold?: Hold }) {
@@ -167,15 +167,7 @@ export function Retention(ctx: Context) {
 }
 
 export async function bytes(path: string, opts: RequestInit = {}) {
-  const result = await fetch(path, {
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(30000),
-    ...opts,
-  });
-  if (!result.ok)
-    throw new RequestProblem(result.status, explain(result.status, await result.json().catch(() => null)));
-  return result.blob();
+  return readBlob(await requestResource(path, 30_000, opts));
 }
 
 export function download(blob: Blob, filename: string) {

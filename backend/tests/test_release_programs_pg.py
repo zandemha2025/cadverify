@@ -14,7 +14,7 @@ from src.auth.dashboard_session import COOKIE_NAME, sign
 from src.db.engine import get_session_factory
 from src.db.models import Analysis, CostDecision, RfqPackage
 from src.db.tenant_controls import PolicyChange
-from src.services import part_context_service, rfq_package_service, share_links, share_service, source_artifact_service
+from src.services import part_context_service, rfq_package_service, share_links, share_service
 from tests.test_rfq_supplier_copy_pg import PLATE, SINGLE, _cleanup, _seed
 from tests.test_supplier_links_pg import _app, kept  # noqa: F401
 from tests.test_tenant_controls_pg import ROOT, put
@@ -143,7 +143,7 @@ async def test_expiry_during_public_file_preparation_never_returns_bytes(program
     w, owner, public = program_lab
     _, _, record, package = await make_links(w, owner)
     module, name, url = {
-        "record": (source_artifact_service, "read_source_artifact", record + "/cad"),
+        "record": (rfq_package_service, "_raw_cad_payload", record + "/cad"),
         "package": (rfq_package_service, "build_zip", package + "/download.zip"),
         "line": (rfq_package_service, "part_cad", package + "/cad/1"),
     }[kind]
@@ -154,6 +154,8 @@ async def test_expiry_during_public_file_preparation_never_returns_bytes(program
     async def prepare(*args, **kwargs):
         data = await original(*args, **kwargs)
         assert data
+        if kind == "record":
+            assert data[1] == SINGLE
         prepared.append(True)
         monkeypatch.setattr(share_links, "now_utc", lambda: future)
         return data

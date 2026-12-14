@@ -8,7 +8,7 @@ import { useAuth } from "@/components/ui/auth-provider";
 import { R, TABS } from "../routes";
 import { useShell } from "../shell";
 import { titleCase, type State } from "./domain";
-import { useRequests, type RequestProblem } from "./data";
+import { readBlob, requestResource, useRequests, RequestProblem } from "./data";
 import "./workspace.css";
 
 export function Workspace({ children }: { children: ReactNode }) {
@@ -174,11 +174,7 @@ export function DownloadFile({
     setBusy(true);
     setIssue("");
     try {
-      const r = await fetch(resource(path), {
-        cache: "no-store",
-        redirect: "error",
-        signal: AbortSignal.timeout(60_000),
-      });
+      const r = await requestResource(resource(path), 60_000);
       if (!r.ok) {
         if (onAccessDenied && [401, 403, 404].includes(r.status)) {
           onAccessDenied();
@@ -192,14 +188,16 @@ export function DownloadFile({
         return;
       }
       const filename = r.headers.get("content-disposition")?.match(/filename="?([a-zA-Z0-9._-]+)/)?.[1];
-      const url = URL.createObjectURL(await r.blob());
+      const url = URL.createObjectURL(await readBlob(r));
       const anchor = document.createElement("a");
       anchor.href = url;
       anchor.download = filename || "download";
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
-    } catch {
-      setIssue("Couldn’t download the file. Check the connection before retrying.");
+    } catch (error) {
+      setIssue(error instanceof RequestProblem
+        ? error.message
+        : "Couldn’t download the file. Check the connection before retrying.");
     } finally {
       setBusy(false);
     }

@@ -8,17 +8,15 @@
  * person presses Continue (POST /api/auth/magic/exchange). Service failures are
  * never reported as a bad link.
  *
- * Landing: a part held on this device checks first (the phone check comes
- * before it when the account needs one); then the link's own return path; then
- * the server's path, with today's /verify default becoming Home.
+ * Use the link's local return path or the workspace default. Account-scoped
+ * recovery of an interrupted check belongs inside the signed-in workspace.
  */
 import * as React from "react";
 import Link from "next/link";
 import { authErrorMessage } from "@/lib/api-recovery";
-import { browserPendingPartStore, peekPendingPart } from "@/lib/pending-part";
 import { safeLocalPath } from "@/lib/safe-return-path";
 import { AuthCard } from "./auth-card";
-import { V4_HELD_PART, V4_HOME, v4Landing } from "./landing";
+import { V4_HOME, v4Landing } from "./landing";
 import { twoStepHref } from "@/components/two-step/href";
 import "./moments.css";
 
@@ -28,7 +26,7 @@ export function V4MagicVerify() {
   const [ready, setReady] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [bad, setBad] = React.useState<string | null>(null);
+  const [bad, setBad] = React.useState<{ message: string; refused: boolean } | null>(null);
 
   React.useEffect(() => {
     const fragmentParams = new URLSearchParams(window.location.hash.slice(1));
@@ -62,14 +60,12 @@ export function V4MagicVerify() {
         // A refused link is spent; a failing service is not the link's fault.
         if (res.status >= 400 && res.status < 500 && res.status !== 429) {
           setToken(null);
-          setBad(message);
+          setBad({ message, refused: res.status === 403 });
         } else setError(message);
         return;
       }
-      // A part held from sign-in checks itself first; then the page they came from.
-      const heldPart = await peekPendingPart(browserPendingPartStore());
       const serverPath = typeof data?.redirect === "string" ? safeLocalPath(data.redirect, V4_HOME) : V4_HOME;
-      const redirect = heldPart ? V4_HELD_PART : next ?? v4Landing(data?.two_step ? V4_HOME : serverPath);
+      const redirect = next ?? v4Landing(data?.two_step ? V4_HOME : serverPath);
       window.history.replaceState(null, "", "/magic/verify");
       // Two-step sign-in: the link was right; the code comes next.
       window.location.href = data?.two_step ? twoStepHref(redirect) : redirect;
@@ -80,6 +76,18 @@ export function V4MagicVerify() {
     }
   }
 
+  if (bad?.refused) {
+    return (
+      <AuthCard
+        label="Email sign-in unavailable"
+        title="Email sign-in unavailable"
+        icon={{ tone: "bad", mark: "!" }}
+        meta={[bad.message]}
+        actions={<Link className="btn ink" href="/login">Back to sign in</Link>}
+      />
+    );
+  }
+
   if (ready && (!token || bad))
     return (
       <AuthCard
@@ -88,7 +96,7 @@ export function V4MagicVerify() {
         title={token || bad ? "Link expired or used" : "Link not valid"}
         meta={
           bad
-            ? [...(/invalid or expired/i.test(bad) ? [] : [bad]), "Email links work once, for 15 min"]
+            ? [...(/invalid or expired/i.test(bad.message) ? [] : [bad.message]), "Email links work once, for 15 min"]
             : ["This sign-in link is missing or malformed", "Email links work once, for 15 min"]
         }
         actions={
@@ -127,15 +135,14 @@ const MAIL = (
 );
 
 /** /magic/sent: reached from older sign-in links; today's v4 sign-in shows this in place. */
-export function V4MagicSent({ heldPart }: { heldPart: boolean }) {
+export function V4MagicSent() {
   return (
     <AuthCard
       label="Link sent"
       icon={{ tone: "wait", mark: MAIL }}
       title="Link sent"
       meta={["Single use", "Expires in 15 min"]}
-      info={[["Part", heldPart ? "Held on this device" : "None"]]}
-      note={`If that address can sign in, the link is on its way. Open it on this device.${heldPart ? " Your part checks after sign-in." : ""} Not there? Check spam.`}
+      note="If that address can sign in, the link is on its way. Check your spam folder if you can’t find it."
       actions={
         <Link className="btn" href="/login">
           Change email

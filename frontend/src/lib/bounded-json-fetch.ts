@@ -1,3 +1,5 @@
+import { workspaceFetch } from "./workspace-binding.ts";
+
 export class BoundedJsonHttpError extends Error {
   readonly response: Response;
 
@@ -26,7 +28,7 @@ export async function boundedJsonFetch<T>(
     callerSignal?.addEventListener("abort", abortFromCaller, { once: true });
     if (callerSignal?.aborted) controller.abort();
     try {
-      const response = await fetch(url, { ...init, signal: controller.signal });
+      const response = await workspaceFetch(url, { ...init, signal: controller.signal });
       if (!response.ok) throw new BoundedJsonHttpError(response);
       return (await response.json()) as T;
     } catch (error) {

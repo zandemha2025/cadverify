@@ -111,15 +111,8 @@ def _interp(points, x: float) -> float:
     return y1 + (y1 - y0) * (x - x1) / (x1 - x0)
 
 
-def _inverse(points, y: float) -> float:
-    """The largest x the (increasing) curve keeps at or under y."""
-    if y <= points[0][1]:
-        return 0.0
-    for (x0, y0), (x1, y1) in zip(points, points[1:]):
-        if y <= y1:
-            return x0 + (x1 - x0) * (y - y0) / (y1 - y0)
-    (x0, y0), (x1, y1) = points[-2], points[-1]
-    return x1 + (x1 - x0) * (y - y1) / (y1 - y0)
+def _required_bytes(points, x: float) -> int:
+    return int(_interp(points, x) * MEMORY_HEADROOM * 1024**2)
 
 
 def _container_memory_bytes() -> Optional[int]:
@@ -206,11 +199,11 @@ def _estimate(size: int, filename: str, stl_triangles) -> tuple[int, dict[str, A
             triangles = max(1, size // ASCII_STL_BYTES_PER_TRIANGLE)
             basis["format"] = kind
         basis["triangles"] = triangles
-        need_mb = _interp(STL_MEMORY_POINTS, triangles)
+        need = _required_bytes(STL_MEMORY_POINTS, triangles)
     else:
-        need_mb = _interp(MEMORY_MODEL[kind], size / 1024**2)
+        need = _required_bytes(MEMORY_MODEL[kind], size / 1024**2)
     basis["headroom"] = MEMORY_HEADROOM
-    return int(need_mb * MEMORY_HEADROOM * 1024**2), basis
+    return need, basis
 
 
 def sized_format(filename: str) -> bool:
@@ -219,13 +212,30 @@ def sized_format(filename: str) -> bool:
 
 
 def largest_checkable_bytes(kind: str, budget: Optional[int] = None) -> int:
-    """The largest file of a format one check fits in ``budget`` (the inverse of the model)."""
+    """Largest nonempty, uncompressed file fitting the memory model, or zero."""
     budget = check_memory_budget_bytes() if budget is None else budget
-    room_mb = budget / 1024**2 / MEMORY_HEADROOM
-    if kind in ("stl", "stl_ascii"):
-        triangles = _inverse(STL_MEMORY_POINTS, room_mb)
-        return int(84 + 50 * triangles) if kind == "stl" else int(triangles * ASCII_STL_BYTES_PER_TRIANGLE)
-    return int(_inverse(MEMORY_MODEL[kind], room_mb) * 1024**2)
+    mesh = kind in ("stl", "stl_ascii")
+    points = STL_MEMORY_POINTS if mesh else MEMORY_MODEL[kind]
+    # Search whole triangles or file bytes against the same rounded cost as
+    # the check. A continuous inverse misses plateaus and partial ASCII facets.
+    low, high = 0, budget
+    if kind == "stl":
+        high = min(high, 2**32 - 1)  # binary STL's 4-byte triangle count
+    while low < high:
+        mid = (low + high + 1) // 2
+        if _required_bytes(points, mid if mesh else mid / 1024**2) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    if low and kind == "stl":
+        return 84 + 50 * low
+    if low and kind == "stl_ascii":
+        return (low + 1) * ASCII_STL_BYTES_PER_TRIANGLE - 1
+    return low
+
+
+def check_size_limits(budget: int) -> dict[str, int]:
+    return {kind: largest_checkable_bytes(kind, budget) for kind in _FORMAT_WORD}
 
 
 def _size_words(n: float) -> str:
@@ -239,6 +249,11 @@ def too_heavy_message(need: int, basis: dict[str, Any], budget: Optional[int] = 
     kind = basis.get("format", "step")
     word = _FORMAT_WORD.get(kind, "CAD")
     largest = largest_checkable_bytes(kind, budget)
+    if not largest:
+        return (
+            f"This file needs about {_size_words(need)} of memory to check. "
+            f"No {word} file fits the current memory budget. Nothing was charged."
+        )
     return (
         f"This file needs about {_size_words(need)} of memory to check; the largest {word} file "
         f"ScaleCAD checks today is about {_size_words(largest)}. Nothing was charged."
@@ -406,7 +421,28 @@ def without_sealed_link(params: Optional[dict]) -> Optional[dict]:
     return {k: v for k, v in params.items() if k != LINK_SEALED_PARAM}
 
 
+def _completed_answer(job: Job, params: dict, result: dict, key: Optional[str]) -> tuple[str | None, str | None]:
+    """A mesh can have many prices. Keep the exact receipt even when the list is newer."""
+    if job.status != "done" or not key:
+        return None, None
+    kept = params.get("source") == "kept"
+    if kept and params.get("action") == "repair":
+        return None, f"/app/part/{result.get('open_hash') or key}"
+    record = result.get("cost_decision_id")
+    if kept:
+        report = result.get("result")
+        saved = report.get("saved") if isinstance(report, dict) else None
+        record = saved.get("id") if isinstance(saved, dict) else None
+    if (
+        result.get("cost_error") is not None or result.get("geometry_invalid") is not None
+        or not isinstance(record, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", record)
+    ):
+        return None, None if kept else f"/app/check?job={job.ulid}"
+    return record, f"/app/part/{key}?record={record}"
+
+
 def _status_fields(job: Job, params: dict, result: dict, key: Optional[str]) -> dict[str, Any]:
+    record, href = _completed_answer(job, params, result, key)
     return {
         "check_id": job.ulid,
         "status": job.status,
@@ -427,9 +463,9 @@ def _status_fields(job: Job, params: dict, result: dict, key: Optional[str]) -> 
         "fetched_bytes": result.get("fetched_bytes"),
         "action": params.get("action") or "check",
         "summary": result.get("summary"),
-        "part_url": (f"/app/part/{result.get('open_hash') or key}" if key and job.status == "done" else None),
+        "part_url": href,
         "analysis_id": result.get("analysis_id"),
-        "cost_decision_id": result.get("cost_decision_id"),
+        "cost_decision_id": record,
         "memory": result.get("memory"),
         # Waiting for the worker's compute budget (stored_check_tasks sets it
         # around room.take, and on a requeue for room): the app says so rather
@@ -448,6 +484,19 @@ def _status_fields(job: Job, params: dict, result: dict, key: Optional[str]) -> 
     }
 
 
+def _check_retry(job: Job, user_id: int, options: dict[str, Any] | None = None) -> None:
+    # An upload ID alone recovers a lost response. Explicit inputs describe
+    # the whole command, including defaults on omitted fields.
+    if job.user_id != user_id or (
+        options is not None and any((job.params_json or {}).get(k) != v for k, v in options.items())
+    ):
+        raise StoredCheckError(
+            409,
+            "stored_check_options_changed",
+            "That upload already has a check. Open it from Records or pick the file again to use different settings.",
+        )
+
+
 async def start_check(
     session: AsyncSession,
     *,
@@ -458,8 +507,8 @@ async def start_check(
 ) -> tuple[Job, bool]:
     """Create the check's job and take the upload for it, in one transaction.
 
-    Returns ``(job, created)``. Starting again on the same upload returns the
-    check already started (idempotent), whatever its state.
+    Returns ``(job, created)``. Repeating the original command returns the
+    same job, whatever its state.
     """
     from src.services import direct_upload_service as uploads
 
@@ -468,6 +517,8 @@ async def start_check(
         upload = await uploads.lock_completed_part_for_check(session, user_id=user_id, upload_ulid=upload_ulid)
     except uploads.DirectUploadError as exc:
         raise StoredCheckError(exc.status_code, exc.code, exc.message) from exc
+    if upload.org_id != org_id:
+        raise StoredCheckError(404, "DIRECT_UPLOAD_NOT_FOUND", "Direct upload not found.")
     existing = (await session.execute(
         select(Job).where(
             Job.org_id == upload.org_id,
@@ -476,6 +527,7 @@ async def start_check(
         ).limit(1)
     )).scalars().first()
     if existing is not None:
+        _check_retry(existing, user_id, opts if any(v is not None for v in options.values()) else None)
         return existing, False
     if upload.status != "completed":
         raise StoredCheckError(
@@ -562,8 +614,10 @@ async def start_link_check(
                 Job.params_json["direct_upload_id"].astext == upload.ulid,
             ).limit(1)
         )).scalars().first()
-        await session.commit()
         if existing is not None:
+            # reserve_link_upload already checked the request fingerprint.
+            _check_retry(existing, user_id)
+            await session.commit()
             return existing, upload, False
         raise StoredCheckError(409, "DIRECT_UPLOAD_NOT_AVAILABLE", "That link's check is no longer available. Paste the link again.")
     job = Job(

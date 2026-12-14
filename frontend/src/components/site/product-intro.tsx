@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Box, Play, Rotate3D, ShieldCheck, X } from "lucide-react";
 import { track } from "@/lib/analytics";
+import { offersFreeChecks } from "@/components/v4/moments/email-tier";
 import { dragToFrame, framePosition, turn } from "@/lib/site/product-demo";
 import { SiteCta, useSiteSession } from "./site-shell";
 import styles from "./product-demo.module.css";
@@ -166,11 +167,13 @@ export function WatchDemo() {
 }
 
 export function EntryNote() {
-  const { user, passwordSignup, siteKey } = useSiteSession();
+  const { user, passwordSignup, siteKey, freeChecks } = useSiteSession();
   if (user) return null;
   return (
     <div className={styles.note}>
-      {passwordSignup || siteKey ? <span>Free to start. No credit card required.</span> : <span>Sign in with an existing account.</span>}
+      {passwordSignup || siteKey
+        ? <span>{offersFreeChecks(freeChecks) ? "Free to start. " : ""}No credit card required.</span>
+        : <span>Sign in with an existing account.</span>}
       <Link href="/security"><ShieldCheck aria-hidden="true" size={16} /> How your files are handled</Link>
     </div>
   );

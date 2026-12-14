@@ -460,18 +460,22 @@ def _side(result: dict, data: bytes, suffix: str, mesh_hash: str) -> dict:
 
 
 def _cheapest(report: dict | None) -> list[dict] | None:
-    """Lowest DFM-ready unit price per quantity from a cost report dict."""
+    """Lowest DFM-ready price for a finished part at each quantity."""
+    from src.costing.price_scope import eligible, scoped_estimates
+
     if not report or report.get("status") == "GEOMETRY_INVALID":
         return None
+    estimates = [e for e in scoped_estimates(report) if eligible(e)]
     out = []
     for q in report.get("quantities") or []:
         best = None
-        for e in report.get("estimates") or []:
+        for e in estimates:
             if e.get("quantity") != q or not e.get("dfm_ready") or e.get("dfm_verdict") == "fail":
                 continue
-            if e.get("unit_cost_usd") is None:
+            amount = e.get("unit_cost_usd")
+            if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not 0 <= amount < math.inf:
                 continue
-            if best is None or e["unit_cost_usd"] < best["unit_cost_usd"]:
+            if best is None or amount < best["unit_cost_usd"]:
                 best = e
         out.append({
             "qty": q,

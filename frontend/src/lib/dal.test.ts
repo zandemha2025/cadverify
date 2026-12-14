@@ -4,9 +4,11 @@ import { test, mock } from "node:test";
 
 const headersModule = `data:text/javascript,${encodeURIComponent(`
   let token = "qa-session";
+  let raw = "";
+  export const setRaw = value => { raw = value; };
   export const setToken = value => { token = value; };
   export const cookies = async () => ({ get: () => token ? { value: token } : undefined });
-  export const headers = async () => new Headers({ "x-proofshape-request-path": "/cost-decisions/compare?audit=1" });
+  export const headers = async () => new Headers({ cookie: raw, "x-proofshape-request-path": "/cost-decisions/compare?audit=1" });
 `)}`;
 const navigationModule = `data:text/javascript,${encodeURIComponent(`
   export const redirect = url => { throw new Error("redirect:" + url); };
@@ -20,7 +22,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { getUser, verifySession } = await import("./dal.ts");
-const { setToken } = await import(headersModule);
+const { setToken, setRaw } = await import(headersModule);
 hooks.deregister();
 
 test("session gate distinguishes rejected credentials from unavailable verification", async () => {
@@ -40,6 +42,10 @@ test("session gate distinguishes rejected credentials from unavailable verificat
     await assert.rejects(verifySession(), login);
     assert.equal(fetchMock.mock.callCount(), 0, "No cookie must make no upstream request");
     setToken("qa-session");
+    setRaw("dash_session=one; lang=en; dash_session=two");
+    assert.equal(await getUser(), null);
+    assert.equal(fetchMock.mock.callCount(), 0, "Conflicting sessions must never select an account");
+    setRaw("dash_session=qa-session");
     for (const status of [401, 403]) {
       reply = async () => Response.json({ detail: "Rejected" }, { status });
       assert.equal(await getUser(), null);

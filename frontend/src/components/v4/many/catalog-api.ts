@@ -2,12 +2,12 @@
 
 /**
  * The catalog run's calls, same-origin through the authed proxy:
- * POST /catalog-runs (with upload progress), the board and its CSV, and the
- * account's usage (the catalog allowance rides on GET /auth/me/usage).
+ * POST /catalog-runs (with upload progress), the board and its CSV.
  */
 import { API_BASE } from "@/lib/api-base";
 import { forgetResume, PartUploadError, uploadPart } from "@/lib/api/part-upload";
 import { STORED_CHECK_FROM_BYTES } from "@/lib/upload-limit";
+import { ACCOUNT_HEADER, WORKSPACE_HEADER, WORKSPACE_CHANGED, UNCONFIRMED_WORKSPACE, browserWorkspace, workspaceFetchRequired } from "@/lib/workspace-binding";
 import { pausedUploadKey, removeWork } from "../work/work-bar";
 import type { Board, RunError } from "./catalog-model";
 
@@ -48,7 +48,7 @@ export async function waitUntilUnpacked(run: RunCreated, onTick?: () => void): P
       b = (await fetchBoard(run.batch_id, 15_000)) as unknown as Preparation;
       misses = 0;
     } catch (e) {
-      if (e instanceof CatalogRunError && e.status === 404) throw e;
+      if (e instanceof CatalogRunError && (e.status === 404 || e.code === "workspace_changed")) throw e;
       misses += 1;
       continue;
     }
@@ -129,11 +129,12 @@ export interface ListCheck {
 
 /** Read a picked parts list without uploading the ZIP: every problem in it, at once. */
 export async function checkPartsList(list: Blob, name: string): Promise<ListCheck> {
+  if (!(await browserWorkspace.confirmUpload())) throw new CatalogRunError(UNCONFIRMED_WORKSPACE, 409, "access_unconfirmed", null);
   const form = new FormData();
   form.append("manifest", list, name);
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/catalog-runs/parts-list`, { method: "POST", body: form, signal: timedSignal(30_000) });
+    res = await workspaceFetchRequired(`${API_BASE}/catalog-runs/parts-list`, { method: "POST", body: form, signal: timedSignal(30_000) });
   } catch {
     throw new CatalogRunError("The parts list couldn’t be checked: ScaleCAD wasn’t reached. It is checked again when the run starts.", 0, "network", null);
   }
@@ -158,22 +159,41 @@ export interface StartInput {
  */
 export async function startCatalogRun(input: StartInput, onProgress?: (fraction: number | null) => void): Promise<RunCreated> {
   if (input.zip.size < STORED_CHECK_FROM_BYTES) return postCatalogRun(input, null, onProgress);
-  const file = input.zip instanceof File ? input.zip : new File([input.zip], input.zipName, { type: "application/zip", lastModified: Date.now() });
+  // Generated archives have no source timestamp. Keep the resume key stable.
+  const file = input.zip instanceof File ? input.zip : new File([input.zip], input.zipName, { type: "application/zip", lastModified: 0 });
   let uploaded;
   try {
-    uploaded = await uploadPart(file, (p) => onProgress?.(p.total ? (p.phase === "hashing" ? 0 : p.done / p.total) : null), undefined, "batch_zip");
+    uploaded = await uploadPart(file, (p) => onProgress?.(p.total ? (p.phase === "hashing" ? 0 : p.done / p.total) : null), undefined, "batch_zip", {
+      kind: "catalog", manifest: input.list, materialClass: input.materialClass, quantity: input.quantity,
+    });
   } catch (e) {
     if (e instanceof PartUploadError) throw new CatalogRunError(e.message, e.status, e.code, null);
     throw new CatalogRunError("The upload didn’t reach ScaleCAD. Check your connection and try again; nothing was started.", 0, "network", null);
   }
   // The upload finished: a "paused" note about it from before a reload goes.
   removeWork(pausedUploadKey(uploaded.uploadId));
-  const run = await postCatalogRun(input, uploaded.uploadId, onProgress);
-  forgetResume(uploaded.resumeKey);
-  return run;
+  try {
+    const run = await postCatalogRun(input, uploaded.uploadId, onProgress);
+    forgetResume(uploaded.resumeKey);
+    return run;
+  } catch (error) {
+    if (error instanceof CatalogRunError && error.status === 409 && error.code === "batch_options_changed") forgetResume(uploaded.resumeKey);
+    throw error;
+  }
 }
 
-function postCatalogRun(input: StartInput, directUploadId: string | null, onProgress?: (fraction: number | null) => void): Promise<RunCreated> {
+async function postCatalogRun(input: StartInput, directUploadId: string | null, onProgress?: (fraction: number | null) => void): Promise<RunCreated> {
+  // Storage confirmed the ZIP separately. A parts list is a new file even
+  // when it passed validation earlier in this same tab.
+  if ((!directUploadId || input.list) && !(await browserWorkspace.confirmUpload())) {
+    const message = directUploadId
+      ? "The ZIP uploaded, but we couldn’t confirm your workspace. The parts list wasn’t sent. Reopen Home and try again."
+      : UNCONFIRMED_WORKSPACE;
+    throw new CatalogRunError(message, 409, "access_unconfirmed", null);
+  }
+  const changed = () => new CatalogRunError("Your workspace changed. Reopen Home and check your account.", 409, "workspace_changed", null);
+  const owner = browserWorkspace.identity();
+  if (!owner) throw changed();
   return new Promise((resolve, reject) => {
     const form = new FormData();
     if (directUploadId) form.append("direct_upload_id", directUploadId);
@@ -183,9 +203,16 @@ function postCatalogRun(input: StartInput, directUploadId: string | null, onProg
     if (input.quantity != null) form.append("quantity", String(input.quantity));
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_BASE}/catalog-runs`);
+    xhr.setRequestHeader(ACCOUNT_HEADER, String(owner.userId));
+    xhr.setRequestHeader(WORKSPACE_HEADER, owner.orgId);
     xhr.responseType = "json";
+    const stop = () => { xhr.abort(); reject(changed()); };
+    window.addEventListener(WORKSPACE_CHANGED, stop);
+    xhr.onloadend = () => window.removeEventListener(WORKSPACE_CHANGED, stop);
     xhr.upload.onprogress = (e) => onProgress?.(e.lengthComputable && e.total ? e.loaded / e.total : null);
     xhr.onload = () => {
+      if (xhr.status === 409 && xhr.getResponseHeader("x-scalecad-workspace-changed") === "1") browserWorkspace.stop();
+      if (!browserWorkspace.identity()) return reject(changed());
       const body = xhr.response ?? (() => {
         try {
           return JSON.parse(xhr.responseText);
@@ -196,9 +223,14 @@ function postCatalogRun(input: StartInput, directUploadId: string | null, onProg
       if (xhr.status >= 200 && xhr.status < 300 && body) resolve(body as RunCreated);
       else reject(problem(xhr.status, body, `The run didn’t start (${xhr.status}).`));
     };
-    // A file changed on disk after it was picked fails the same way as a dropped connection (op-05), so say both.
-    xhr.onerror = () => reject(new CatalogRunError("The upload stopped before it reached ScaleCAD; nothing was started. If you changed a file after picking it, pick it again. Otherwise check your connection and try again.", 0, "network", null));
-    xhr.send(form);
+    // The server might already have accepted the run when the reply is lost.
+    xhr.onerror = () => reject(new CatalogRunError("Check Batches before retrying to avoid a duplicate. If you changed a file after picking it, pick it again.", 0, "BATCH_UPLOAD_UNCONFIRMED", null));
+    try {
+      xhr.send(form);
+    } catch (error) {
+      window.removeEventListener(WORKSPACE_CHANGED, stop);
+      reject(error);
+    }
   });
 }
 
@@ -213,7 +245,7 @@ export function timedSignal(ms: number): AbortSignal {
 export async function fetchBoard(batchId: string, timeoutMs = 25_000): Promise<Board> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/batch/${encodeURIComponent(batchId)}/catalog`, { cache: "no-store", signal: timedSignal(timeoutMs) });
+    res = await workspaceFetchRequired(`${API_BASE}/batch/${encodeURIComponent(batchId)}/catalog`, { cache: "no-store", signal: timedSignal(timeoutMs) });
   } catch {
     throw new CatalogRunError("The server couldn’t be reached. Check your connection and try again.", 0, "network", null);
   }
@@ -222,22 +254,16 @@ export async function fetchBoard(batchId: string, timeoutMs = 25_000): Promise<B
 }
 
 export async function downloadBoardCsv(batchId: string): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/batch/${encodeURIComponent(batchId)}/catalog.csv`, { cache: "no-store" });
+  const res = await workspaceFetchRequired(`${API_BASE}/batch/${encodeURIComponent(batchId)}/catalog.csv`, { cache: "no-store" });
   if (!res.ok) throw problem(res.status, await res.json().catch(() => null), "The CSV didn’t download.");
   return res.blob();
-}
-
-export async function fetchUsage(): Promise<unknown> {
-  const res = await fetch("/api/auth/me/usage", { cache: "no-store" });
-  if (!res.ok) throw new Error(`usage ${res.status}`);
-  return res.json();
 }
 
 /** Check a run's parts again in the run: the ones named, or every part not checked. */
 export async function recheckParts(batchId: string, itemIds?: string[]): Promise<{ batch_id: string; rechecking: string[]; files_gone?: string[]; status: string }> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/batch/${encodeURIComponent(batchId)}/catalog/recheck`, {
+    res = await workspaceFetchRequired(`${API_BASE}/batch/${encodeURIComponent(batchId)}/catalog/recheck`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(itemIds?.length ? { item_ids: itemIds } : {}),
@@ -256,7 +282,7 @@ export async function recheckParts(batchId: string, itemIds?: string[]): Promise
 export async function inviteToRun(batchId: string, email: string): Promise<{ emailed: boolean; accept_link: string }> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/orgs/invites`, {
+    res = await workspaceFetchRequired(`${API_BASE}/orgs/invites`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email, role: "viewer", next: `/app/many/${batchId}` }),

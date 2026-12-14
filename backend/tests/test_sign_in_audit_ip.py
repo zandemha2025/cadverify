@@ -163,7 +163,7 @@ async def test_a_google_sign_in_writes_a_row_with_the_ip_and_browser_and_no_goog
             mock_oauth.google.authorize_access_token = AsyncMock(return_value=google)
             # Google returns the browser to the API directly: the peer is the client.
             async with await _client(_app(oauth_router), peer=("198.51.100.23", 50123)) as c:
-                r = await c.get("/auth/google/callback", headers={"user-agent": BROWSER})
+                r = await c.get("https://cadverify.com/auth/google/callback", headers={"user-agent": BROWSER})
         assert r.status_code == 303, r.text
         rows = await _login_rows(email)
         assert len(rows) == 1

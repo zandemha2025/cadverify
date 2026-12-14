@@ -28,7 +28,12 @@ test("only a kept-part job is taken for one; an answer or an upload check is not
 test("a re-price reads as re-pricing, then re-priced, linking to the part", () => {
   const running = keptWorkLine(JOB);
   assert.deepEqual(running, { state: "running", label: "Re-pricing housing.step", detail: "Pricing", href: `/app/part/${"a".repeat(64)}`, progress: null });
-  const done = keptWorkLine({ ...JOB, status: "done", stage: "done", summary: "Re-priced", part_url: `/app/part/${"a".repeat(64)}` });
+  const done = keptWorkLine({ ...JOB, status: "done", stage: "done", summary: "Re-priced", cost_decision_id: "FIRST", part_url: `/app/part/${"a".repeat(64)}` });
+  assert.equal(done.href, `/app/part/${"a".repeat(64)}?record=FIRST`);
+  const unpriced = keptWorkLine({ ...JOB, status: "done", part_url: `/app/part/${"a".repeat(64)}` });
+  assert.equal(unpriced.state, "stopped");
+  assert.equal(unpriced.href, "/app/parts/records");
+  assert.doesNotMatch(unpriced.detail, /Ready/);
   assert.equal(done.label, "Re-priced housing.step");
   assert.equal(done.detail, "Ready", "not the label twice");
   assert.equal(done.state, "done");

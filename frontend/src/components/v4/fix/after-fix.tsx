@@ -29,6 +29,7 @@ import { methodLabel, rankProblems } from "./rank";
 import { whoFixes, type FixOrigin } from "./capabilities";
 import { clearRun, useFixRun, type RepairRun, type ServerRun, type StudioRun } from "./runs";
 import { fixedFileUrl } from "./server";
+import { WorkspaceDownload } from "../make/workspace-download";
 import { loadPartMesh } from "../part/api";
 import { methodName } from "../part/model";
 import { forgetStudioOrigin } from "./origin";
@@ -368,7 +369,6 @@ function RepairAfter({ run, mesh, problem, shell, flash }: { run: Extract<Repair
   ];
   const savedAlready = !!saved && !!hash;
   const saving = session?.status === "running";
-  const downloadUrl = run.url || (run.saved ? fixedFileUrl(run.saved.hash) : "");
   const doSave = () => {
     if (run.saved) {
       if (keep === 0) {
@@ -457,10 +457,14 @@ function RepairAfter({ run, mesh, problem, shell, flash }: { run: Extract<Repair
         <button className="btn ink" type="button" onClick={doSave} aria-disabled={saving} style={saving ? { opacity: 0.6 } : undefined}>
           {label}
         </button>
-        {downloadUrl ? (
-          <a className="btn" href={downloadUrl} download={run.file.name}>
+        {run.url ? (
+          <a className="btn" href={run.url} download={run.file.name}>
             Download the repaired STL
           </a>
+        ) : run.saved ? (
+          <WorkspaceDownload url={fixedFileUrl(run.saved.hash)} filename={run.file.name}>
+            Download the repaired STL
+          </WorkspaceDownload>
         ) : null}
         <small>
           {run.saved
@@ -795,9 +799,9 @@ function ServerAfter({ run, mesh, problem, shell }: { run: Extract<ServerRun, { 
         <button className="btn ink" type="button" onClick={done}>
           {keep === 0 ? "Open the fixed copy" : "Back to my file"}
         </button>
-        <a className="btn" href={fixedFileUrl(fixed.mesh_hash)} download={fixed.filename ?? undefined}>
+        <WorkspaceDownload url={fixedFileUrl(fixed.mesh_hash)} filename={fixed.filename || `fixed.${fixed.format}`}>
           Download the fixed {fixed.format.toUpperCase()}
-        </a>
+        </WorkspaceDownload>
         <small>
           Your file is unchanged. The copy was checked in the same request{r.verification?.checks_used === 0 ? " and didn’t use a check" : ""}.{" "}
           <button className="btn sm ghost" type="button" style={{ height: 22, padding: "0 4px" }} onClick={() => (fx.setAfter(false), fx.openAsk(run.problem, "upload"))}>

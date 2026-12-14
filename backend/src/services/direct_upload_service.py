@@ -103,6 +103,9 @@ _SAFE_SCOPE_COMPONENT = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
 _SHA256_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
 _ACTIVE_BEFORE_ATTACH = frozenset({"initiated", "completing", "completed"})
+# A retired request can never match a real SHA-256. Unlike error_code, this
+# field is not rewritten by an in-flight finalizer or the cleanup sweep.
+_RETIRED_REQUEST = "-" * 64
 _ABORTABLE_STATUSES = frozenset({"initiated", "completed"})
 _TERMINAL_STATUSES = frozenset({"consumed", "aborted", "expired", "failed"})
 
@@ -696,7 +699,7 @@ async def _idempotent_upload(
     org_id: str,
     idempotency_key_hash: str,
 ) -> DirectUpload | None:
-    return (
+    upload = (
         await session.execute(
             select(DirectUpload)
             .where(
@@ -706,6 +709,9 @@ async def _idempotent_upload(
             .with_for_update()
         )
     ).scalars().first()
+    if upload is not None and upload.request_fingerprint == _RETIRED_REQUEST:
+        raise _error(410, "DIRECT_UPLOAD_REMOVED", "This part was deleted. Select the file again to start a new upload.")
+    return upload
 
 
 async def _enforce_upload_admission(
@@ -953,7 +959,7 @@ async def _get_owned_upload(
     if for_update:
         stmt = stmt.with_for_update()
     upload = (await session.execute(stmt)).scalars().first()
-    if upload is None:
+    if upload is None or upload.request_fingerprint == _RETIRED_REQUEST:
         # 404 for both absence and cross-org access.
         raise _error(404, "DIRECT_UPLOAD_NOT_FOUND", "Direct upload not found.")
     return upload
@@ -1771,6 +1777,26 @@ async def finish_part_upload(
 
 
 LINK_PLACEHOLDER_SHA256 = "0" * 64
+
+
+def redact_checked_part(upload: DirectUpload) -> None:
+    """Retire a deleted check's locked input without losing its cleanup or quota.
+
+    The sweep needs the original key and the canonical part suffix to verify
+    ownership. Never release reserved bytes until provider cleanup succeeds.
+    """
+    if upload.purpose not in (PURPOSE_PART, PURPOSE_LINK) or upload.batch_id is not None:
+        raise ValueError("Only a single checked part can be retired.")
+    upload.filename = "deleted" + (part_suffix(upload.filename) or "")
+    upload.expected_checksum_sha256 = LINK_PLACEHOLDER_SHA256
+    upload.request_fingerprint = _RETIRED_REQUEST
+    upload.object_etag = None
+    upload.error_message = None
+    if upload.status in ("attached", "preparing"):
+        # A queued or interrupted check will no longer reach its finalizer.
+        upload.status = "failed"
+        upload.terminal_at = _now()
+        upload.error_code = "DIRECT_UPLOAD_REMOVED"
 
 
 async def reserve_link_upload(

@@ -5,6 +5,7 @@ import { CashWarning, OrderReconciliation, InvestmentCases, Replenishment } from
 import { Disruption } from "./plan-disruption";
 import { IndustrialScope, SupplyTerms, TrialPrice } from "./plan-industrial";
 import { MaterialReview } from "./plan-material";
+import { orderTarget, planMetric } from "./plan-target";
 import { Finance, ReviewTrail } from "./plan-finance";
 import { Capacity } from "./plan-resources";
 import { Badge, Field } from "./components";
@@ -18,7 +19,7 @@ import {
   calendarWeeks,
   type Inputs,
   type EditField,
-  metricText,
+  type PlanReport,
   moneyOutput,
   readPath,
   rowsAt,
@@ -28,21 +29,25 @@ import {
   type Simulation,
 } from "./simulation";
 
-function MetricList({ rows, prior }: { rows: Metric[]; prior?: Metric[] }) {
+function MetricList({ rows, report, prior }: { rows: Metric[]; report: PlanReport; prior?: PlanReport }) {
   return (
     <dl className="plan-metrics">
       {rows.map((m) => {
-        const old = prior?.find((r) => r.label === m.label && r.unit === m.unit);
+        const old = prior?.metrics.find((r) => r.label === m.label && r.unit === m.unit);
+        const current = planMetric(m, report.sector.options);
+        const previous = old && planMetric(old, prior?.sector.options);
         return (
-          <div key={m.label} data-metric={m.label}>
-            <dt>{m.label}</dt>
+          <div key={m.label} data-metric={m.label} dir="auto">
+            <dt>{current.label}</dt>
             <dd>
-              <strong>{metricText(m)}</strong>
-              {old && old.value !== m.value && <small>Previously {metricText(old)}</small>}
-              {m.reason && <p>{m.reason}</p>}
+              <strong dir="ltr">{current.amount}</strong>
+              {previous && previous.label === current.label && previous.amount !== current.amount && (
+                <small>Previously <bdi dir="ltr">{previous.amount}</bdi></small>
+              )}
+              {m.reason && <p dir="auto">{m.reason}</p>}
               <small>
-                {m.source} · {m.scope}
-                {m.denominator && " · " + m.denominator}
+                {current.source} · <bdi>{m.scope}</bdi>
+                {m.denominator && <> · <bdi>{m.denominator}</bdi></>}
               </small>
             </dd>
           </div>
@@ -367,10 +372,8 @@ function Tools({ plan, invoice }: { plan: Simulation; invoice: ReturnType<typeof
             {row.fee_ceiling_cents !== undefined && (
               <p>Maximum separate fee · {moneyOutput(row.fee_ceiling_cents)}</p>
             )}
-            <p>
-              {moneyOutput(row.rounded_pair_cents)} per accepted pair · {moneyOutput(row.variance_cents)}{" "}
-              versus target
-            </p>
+            <p>{moneyOutput(row.rounded_pair_cents)} per accepted pair</p>
+            <p dir="auto">{orderTarget(row)?.text ?? "Target comparison unavailable"}</p>
             {row.calendar ? (
               <details className="desk-fold">
                 <summary>{titleCase(row.action)} calendar</summary>
@@ -395,11 +398,6 @@ function Tools({ plan, invoice }: { plan: Simulation; invoice: ReturnType<typeof
                 Even after service, at most {row.cycle_limit.available} cycles remain for this order.
               </p>
             )}
-            <p>
-              {row.over_target_cents == null
-                ? "Target comparison unavailable"
-                : moneyOutput(row.over_target_cents) + " over target"}
-            </p>
             {row.fee_by_size_cents && (
               <details className="desk-fold">
                 <summary>Fee by size</summary>
@@ -674,7 +672,7 @@ export function PlanReportView({
       {plan !== recorded && r.sector.carrying_hold && (
         <p className="desk-warning">{r.sector.carrying_hold}</p>
       )}
-      {tab === "Result" && <MetricList rows={main} prior={prior?.report.metrics} />}
+      {tab === "Result" && <MetricList rows={main} report={r} prior={prior?.report} />}
       {tab === "Result" && plan.sector === "spares" && <TrialPrice plan={plan} />}
       <nav className="desk-selector" aria-label="Planning results">
         {["Result", "Schedule", "Finance", "Sources"].map((k) => (
@@ -687,10 +685,10 @@ export function PlanReportView({
         <>
           {!!r.blockers.length && (
             <section className="desk-warning">
-              <b>Needs attention · {r.blockers.length}</b>
+              <b dir="auto">Needs attention · {r.blockers.length}</b>
               {r.blockers.map((b, i) => (
-                <p key={i}>
-                  <b>{b.message}</b> {b.owner} · {b.action}
+                <p key={i} dir="auto">
+                  <b>{b.message}</b> <bdi>{b.owner}</bdi> · {b.action}
                 </p>
               ))}
             </section>
@@ -698,7 +696,7 @@ export function PlanReportView({
           {plan.sector === "spares" ? <Stock plan={plan} /> : <Tools plan={plan} invoice={invoice} />}
           <details className="desk-fold">
             <summary>All measurements and denominators</summary>
-            <MetricList rows={r.metrics} prior={prior?.report.metrics} />
+            <MetricList rows={r.metrics} report={r} prior={prior?.report} />
           </details>
         </>
       )}

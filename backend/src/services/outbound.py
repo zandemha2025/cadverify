@@ -702,7 +702,7 @@ def _names_route(note: str, routes: set) -> bool:
     return any(re.search(rf"\b{re.escape(p)}\b", note) for p in routes)
 
 
-def cost_record(result_json: Any, *, terms: Iterable[str] = ()) -> dict:
+def cost_record(result_json: Any, *, terms: Iterable[str] = (), for_rfq: bool = False) -> dict:
     """The parts of a saved should-cost that may leave (see the module doc)."""
     r = result_json if isinstance(result_json, dict) else {}
     t = _Terms(set(terms) | private_names(r))
@@ -712,7 +712,8 @@ def cost_record(result_json: Any, *, terms: Iterable[str] = ()) -> dict:
     kept: list = []
     excluded: list = []
     calibrated: set = set()
-    for e in scoped_estimates(r):
+    rows = scoped_estimates(r)
+    for index, e in enumerate(rows):
         if _priced_in_house(e, dropped):
             continue
         if not eligible(e):
@@ -723,14 +724,28 @@ def cost_record(result_json: Any, *, terms: Iterable[str] = ()) -> dict:
                     "environment_exclusion_reason", "spec_exclusion_reason", "spec_findings", "dfm_blockers",
                 )))
             continue
+        # Older RFQ copies stripped finish_machining_excluded. These families
+        # were priced as blanks unless the record shows finishing was included.
+        needs_finish = for_rfq and _family(e.get("process")) in ("casting", "forging")
+        if needs_finish and not (
+            e.get("route_complete") is True
+            or _obj(e.get("operation_scope")).get("output") == "finished_part"
+            or (_num(_obj(e.get("line_items")).get("finish_machining")) or 0) > 0
+        ):
+            rows[index] = {**e, "finish_machining_excluded": True}
+            continue
         plain = _uncalibrate(e)
         if plain is None:
             continue
         if e.get("calibration") is not None:
             calibrated.add((e.get("process"), e.get("quantity")))
-        kept.append(_estimate(plain, t))
-    decision = display_decision(r)
-    if decision is not r.get("decision"):
+        copy_row = _estimate(plain, t)
+        if needs_finish:
+            copy_row["route_complete"] = True
+        kept.append(copy_row)
+    decision = display_decision({**r, "estimates": rows} if for_rfq else r)
+    # A frozen RFQ cannot silently switch to a different process or price.
+    if not for_rfq and decision is not r.get("decision"):
         # The supplier copy can choose another priced route at this exact lot.
         # An empty pick triggers the existing same-quantity rerank without using
         # any commercial fields from the excluded recommendation.
@@ -866,7 +881,7 @@ def rfq_item(item: Any, *, terms: Iterable[str] = ()) -> dict:
     """One record in an RFQ package, as the supplier receives it."""
     item = item if isinstance(item, dict) else {}
     meta = item.get("decision") if isinstance(item.get("decision"), dict) else {}
-    cost = cost_record(item.get("cost_decision") or {}, terms=terms)
+    cost = cost_record(item.get("cost_decision") or {}, terms=terms, for_rfq=True)
     dec = cost.get("decision") or {}
     requested = meta.get("requested") if "requested" in meta else requested_route(
         meta.get("user_disposition"), meta.get("disposition_basis"))

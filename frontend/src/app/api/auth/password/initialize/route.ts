@@ -4,6 +4,7 @@ import { backendUrl } from "@/lib/api-base";
 import { getSessionToken, setSession } from "@/lib/session";
 import { signedAuthProxyHeaders } from "@/lib/auth-proxy";
 import { crossSiteRefusal } from "@/lib/same-origin-request";
+import { ACCOUNT_HEADER, WORKSPACE_HEADER } from "@/lib/workspace-binding";
 
 export const dynamic = "force-dynamic";
 
@@ -19,25 +20,36 @@ export async function POST(req: Request) {
   }
   const body = await req.json().catch(() => ({}));
   try {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      Cookie: `dash_session=${session}`,
+      ...signedAuthProxyHeaders(req, "/auth/password/initialize"),
+    };
+    for (const name of [ACCOUNT_HEADER, WORKSPACE_HEADER]) {
+      const value = req.headers.get(name);
+      if (value !== null) headers[name] = value;
+    }
     const res = await fetch(backendUrl("/auth/password/initialize"), {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        Cookie: `dash_session=${session}`,
-        ...signedAuthProxyHeaders(req, "/auth/password/initialize"),
-      },
+      headers,
       body: JSON.stringify(body),
       cache: "no-store",
       signal: AbortSignal.timeout(55_000),
     });
     const data = (await res.json().catch(() => ({}))) as {
       session?: unknown;
+      challenge?: unknown;
       detail?: unknown;
     };
     if (!res.ok) {
+      if (data && typeof data === "object") {
+        delete data.session;
+        delete data.challenge;
+      }
+      const changed = res.status === 409 && res.headers.get("x-scalecad-workspace-changed") === "1";
       return NextResponse.json(data, {
         status: res.status,
-        headers: { "cache-control": "no-store" },
+        headers: { "cache-control": "no-store", ...(changed ? { "x-scalecad-workspace-changed": "1" } : {}) },
       });
     }
     if (typeof data.session !== "string" || data.session.length < 32) {

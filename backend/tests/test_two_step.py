@@ -707,7 +707,9 @@ async def test_email_link_and_google_ask_for_the_code(env, clock, monkeypatch):
             assert ts.read_challenge(body["challenge"]).method == "email_link"
             # The legacy GET link doesn't spend itself or set a cookie: it goes to the code flow.
             fake_redis.getdel.reset_mock()
-            r = await ac.get("/auth/magic/verify", params={"token": token}, follow_redirects=False)
+            r = await ac.get(
+                "https://cadverify.com/auth/magic/verify", params={"token": token}, follow_redirects=False
+            )
             assert r.status_code == 303 and "/magic/verify#token=" in r.headers["location"]
             assert "dash_session" not in r.headers.get("set-cookie", "")
             fake_redis.getdel.assert_not_awaited()
@@ -716,15 +718,15 @@ async def test_email_link_and_google_ask_for_the_code(env, clock, monkeypatch):
 
         gapp = FastAPI()
         gapp.include_router(oauth_router, prefix="/auth")
-        with patch("src.auth.oauth.oauth") as mock_oauth, patch("src.auth.oauth.create_api_key", new_callable=AsyncMock) as mint:
+        with patch("src.auth.oauth.oauth") as mock_oauth:
             mock_oauth.google.authorize_access_token = AsyncMock(
                 return_value={"userinfo": {"email": email, "sub": f"g-{w.tag}", "email_verified": True}}
             )
-            resp = TestClient(gapp, follow_redirects=False).get("/auth/google/callback")
+            resp = TestClient(gapp, base_url="https://cadverify.com", follow_redirects=False).get("/auth/google/callback")
         assert resp.status_code == 303 and resp.headers["location"].endswith("/login/two-step")
         cookies = resp.headers.get("set-cookie", "")
         assert "cv_two_step=" in cookies and "dash_session" not in cookies and "HttpOnly" in cookies
-        mint.assert_not_awaited()
+        assert "cv_mint_once" not in cookies
     finally:
         await _cleanup(w)
 
@@ -772,7 +774,7 @@ def test_organization_sso_is_exempt(oidc_env, monkeypatch):
         holder: dict = {}
         with respx.mock(assert_all_called=False) as router:
             _wire_idp(router, idp, id_token_holder=holder)
-            client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+            client = TestClient(app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False)
             state, nonce = _start_login(client)
             holder["id_token"] = idp.mint(nonce=nonce, claims=OKTA_CLAIMS)
             resp = client.get(f"/auth/oidc/callback?code=authz-code-1&state={state}")

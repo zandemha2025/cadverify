@@ -288,7 +288,8 @@ async def test_a_dropbox_link_is_fetched_on_the_worker_and_checked(world):
     material = next(a for a in decision.result_json["assumptions"] if a["name"] == "material_class")
     assert material["provenance"] == "USER"
     key = hashlib.sha256(data).hexdigest()
-    assert done["mesh_hash"] == key and done["part_url"] == f"/app/part/{key}"
+    assert done["mesh_hash"] == key and done["cost_decision_id"]
+    assert done["part_url"] == f"/app/part/{key}?record={done['cost_decision_id']}"
     assert done["fetched_bytes"] == len(data) and done["filename"] == "bracket.stl"
     assert set(done["timings_ms"]) >= {"fetching", "sizing", "measuring", "pricing"}
     assert "verifying" not in done["timings_ms"]

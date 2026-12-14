@@ -17,8 +17,8 @@ group-assignment model that SAML already uses:
 
 Identity binding is immutable: ``(issuer, sub)`` maps through
 ``auth_identities`` and verified email can bootstrap only a brand-new account;
-it cannot silently attach a new subject to an existing email. User/org/key
-state, group→role assignment, and audit evidence commit in one transaction
+it cannot silently attach a new subject to an existing email. The user,
+organization, assigned roles and audit evidence commit in one transaction
 before the session is signed. The per-org ``SamlGroupMapping`` rows still govern
 OIDC groups exactly as they govern SAML.
 
@@ -52,6 +52,7 @@ from joserfc.errors import JoseError
 from joserfc.jwk import KeySetSerialization
 from joserfc.jwt import JWTClaimsRegistry
 
+from src.auth import session_return
 from src.auth.dashboard_session import set_session_cookie
 from src.auth.provisioning import (
     FederatedIdentity,
@@ -518,6 +519,9 @@ async def oidc_callback(request: Request):
             if needs_group_fallback:
                 groups = _claim_groups(userinfo, cfg.groups_claim)
 
+    if not session_return.reaches_workspace(request):
+        return session_return.unavailable()
+
     try:
         login = await _oidc_provision_login(
             email=email,
@@ -543,7 +547,7 @@ async def oidc_callback(request: Request):
         ) from exc
 
     dashboard_url = dashboard_origin()
-    resp = RedirectResponse(url=f"{dashboard_url}/dashboard", status_code=303)
+    resp = RedirectResponse(url=f"{dashboard_url}/login/complete", status_code=303)
     methods = claims.get("amr")
     if isinstance(methods, list) and "mfa" in methods:
         set_session_cookie(resp, login.user_id, session_version=login.session_version, proof="oidc_mfa")
@@ -682,11 +686,10 @@ async def _oidc_provision_login(
     subject: str,
     groups: dict[str, list[str]] | None,
 ) -> ProvisionedLogin:
-    """Single transaction for immutable identity binding, key, groups, and audit."""
+    """Single transaction for identity binding, group assignment and audit."""
     return await provision_authenticated_login(
         email=email,
         provider="oidc",
-        key_name="OIDC Default",
         default_role="viewer",
         identity=FederatedIdentity(
             provider="oidc",

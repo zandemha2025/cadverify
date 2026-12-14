@@ -21,6 +21,7 @@
  * below the floor it is REFUSED (422) and the band stays hatched.
  */
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch } from "../workspace-binding.ts";
 // Reuse the frozen rate-library read client (do not re-implement its reads).
 export {
   listRateVersions,
@@ -53,7 +54,7 @@ async function toError(res: Response): Promise<ApiError> {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
+  const res = await workspaceFetch(`${API_BASE}${path}`, { cache: "no-store" });
   if (!res.ok) throw await toError(res);
   return res.json() as Promise<T>;
 }
@@ -63,7 +64,7 @@ async function sendJson<T>(
   method: "POST" | "PATCH",
   body?: unknown
 ): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await workspaceFetch(`${API_BASE}${path}`, {
     method,
     headers: { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -199,9 +200,10 @@ export interface GroundTruthImportSummary {
 export async function importGroundTruthCsv(
   file: File
 ): Promise<GroundTruthImportSummary> {
+  if (browserWorkspace.identity() && !(await browserWorkspace.confirmUpload())) throw new ApiError(UNCONFIRMED_WORKSPACE, 409, null);
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${API_BASE}/ground-truth/import`, {
+  const res = await workspaceFetch(`${API_BASE}/ground-truth/import`, {
     method: "POST",
     body: form,
     cache: "no-store",
@@ -212,7 +214,7 @@ export async function importGroundTruthCsv(
 
 /** The exact CSV header a customer produces for a ground-truth import. */
 export async function groundTruthTemplate(): Promise<string> {
-  const res = await fetch(`${API_BASE}/ground-truth/import/template`, {
+  const res = await workspaceFetch(`${API_BASE}/ground-truth/import/template`, {
     cache: "no-store",
   });
   if (!res.ok) throw await toError(res);

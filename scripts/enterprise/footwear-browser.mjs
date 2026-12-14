@@ -455,6 +455,20 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, d
       early.options.every((row) => row.calendar.arrival_min === null),
   );
   await noClip(p, 320, "rtl");
+  const repair = early.options.find((row) => row.action === "refurbish");
+  const costGap = p.locator('.plan-report > .plan-metrics [data-metric="Refurbish over target"]');
+  const option = p.locator(".plan-choice").filter({ hasText: "Refurbish" }).first();
+  rec(
+    "The weekly hold leaves the 270 dollar refurbishment order on target",
+    repair.total_cents === 27000 && early.target_cents === 27000 && repair.variance_cents === 0 &&
+      (await costGap.locator("dt").innerText()) === "Refurbish · target gap" &&
+      (await costGap.locator("strong").innerText()) === "$0.00" &&
+      (await costGap.innerText()).includes("On target · Order total $270.00") &&
+      (await option.innerText()).includes("Order cost matches the target.") &&
+      !(await option.innerText()).includes("$0.00 over target"),
+  );
+  rec("Week one stays readable in a right-to-left layout", await shortage.evaluate((el) =>
+    document.documentElement.dir === "rtl" && getComputedStyle(el.closest("p")).direction === "ltr"));
   await frame(shortage, "week-one-gap");
   await noClip(p, 1280);
   const timely = await dueWeek("2");

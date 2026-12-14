@@ -12,10 +12,11 @@ import pytest
 import pytest_asyncio
 from fastapi import FastAPI, Response
 from httpx import ASGITransport, AsyncClient
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from ulid import ULID
 
 from src.auth import keys_api
+from src.auth.org_binding import bind_gate_org, release_gate_org
 from src.auth.dashboard_session import require_dashboard_session
 
 _PG = os.environ.get("DATABASE_URL", "").startswith("postgresql")
@@ -293,3 +294,80 @@ async def test_rotate_audit_failure_never_commits_revocation(monkeypatch):
         await keys_api.rotate_key(7, Response(), user_id=1)
 
     session.commit.assert_not_awaited()
+
+
+_ENDPOINTS = (
+    ("GET", "", None),
+    ("GET", "/org", None),
+    ("GET", "/policy", None),
+    ("POST", "", {"name": "New connection"}),
+    ("POST", "/7/rotate", None),
+    ("PATCH", "/7", {"name": "Changed"}),
+    ("DELETE", "/7", None),
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,path,body", _ENDPOINTS)
+@pytest.mark.parametrize("changed_after_admission", [False, True])
+async def test_key_settings_refuse_a_stale_workspace_before_any_write(
+    monkeypatch, method, path, body, changed_after_admission,
+):
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    row = MagicMock()
+    row.first.return_value = ("current", "admin")
+    row.all.return_value = []
+    session.execute.return_value = row
+    session.scalar.return_value = "Current workshop"
+    monkeypatch.setattr(keys_api, "_max_key_days", AsyncMock(return_value=5))
+    monkeypatch.setattr(keys_api, "_session", lambda: lambda: session)
+    token = bind_gate_org(1, "previous") if changed_after_admission else None
+    headers = {} if changed_after_admission else {"X-ScaleCAD-Workspace-ID": "previous"}
+    try:
+        async with _client(1) as client:
+            r = await client.request(method, "/api/v1/keys" + path, json=body, headers=headers)
+    finally:
+        release_gate_org(token)
+    assert r.status_code == 409
+    assert r.headers["X-ScaleCAD-Workspace-Changed"] == "1"
+    assert r.json()["detail"]["code"] == "workspace_changed"
+    session.commit.assert_not_awaited()
+    assert all(str(c.args[0]).lstrip().startswith("SELECT") for c in session.execute.await_args_list)
+
+
+@_requires_pg
+@pytest.mark.asyncio
+async def test_stale_key_actions_leave_the_current_workspace_unchanged(org):
+    async with _client(org.users["admin"]) as client:
+        path = "/api/v1/keys"
+        current = {"X-ScaleCAD-Workspace-ID": org.id}
+        created = await client.post(path, headers=current, json={"name": "Workshop"})
+        assert created.status_code == 200
+        key_id = created.json()["id"]
+        stale = {"X-ScaleCAD-Workspace-ID": org.other_id}
+        for method, suffix, body in _ENDPOINTS:
+            url = path + suffix.replace("/7", f"/{key_id}")
+            refused = await client.request(method, url, headers=stale, json=body)
+            assert refused.status_code == 409 and refused.headers["X-ScaleCAD-Workspace-Changed"] == "1"
+        listed = (await client.get(path, headers=current)).json()
+        assert [(k["id"], k["name"], k["revoked_at"]) for k in listed] == [(key_id, "Workshop", None)]
+
+
+@pytest.mark.asyncio
+async def test_key_read_pins_the_verified_membership_and_rejects_multiple_hints(monkeypatch):
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    member, keys = MagicMock(), MagicMock()
+    member.first.return_value = ("shop", "member")
+    keys.all.return_value = []
+    session.execute.side_effect = [member, keys]
+    monkeypatch.setattr(keys_api, "_session", lambda: lambda: session)
+    expected = ("X-ScaleCAD-Workspace-ID", "shop")
+    async with _client(1) as client:
+        response = await client.get("/api/v1/keys", headers=[expected, expected])
+        assert response.status_code == 409
+        session.execute.assert_not_called()
+        response = await client.get("/api/v1/keys", headers=[expected])
+        assert response.status_code == 200 and response.json() == []
+    assert session.execute.await_args_list[1].args[1] == {"o": "shop", "u": 1}

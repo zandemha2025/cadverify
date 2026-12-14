@@ -4,6 +4,7 @@
  * (what it would change, apply, undo) and the pilot report.
  */
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetchRequired } from "@/lib/workspace-binding";
 import type { BreakdownMachine, BreakdownMaterial, BreakdownMissing, BucketBreakdown } from "../many/catalog-model";
 
 export class ActualsApiError extends Error {
@@ -31,9 +32,12 @@ function messageOf(body: unknown, status: number): { msg: string; code: string |
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (init.body instanceof FormData && !(await browserWorkspace.confirmUpload())) {
+    throw new ActualsApiError(UNCONFIRMED_WORKSPACE, 409, "access_unconfirmed");
+  }
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { cache: "no-store", ...init });
+    res = await workspaceFetchRequired(`${API_BASE}${path}`, { cache: "no-store", ...init });
   } catch {
     throw new ActualsApiError("ScaleCAD couldn’t be reached. Check your connection and try again.", 0, "network");
   }

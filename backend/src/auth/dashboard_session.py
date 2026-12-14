@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException, Request, Response
 from sqlalchemy.exc import TimeoutError as DBPoolTimeout
 
+from src.auth.workspace_binding import changed, check_account, require_expected
 from src.config.production import is_production
 
 COOKIE_NAME = "dash_session"
@@ -175,19 +176,24 @@ def bind_boundary(request: Request, row: object, org: str | None) -> None:
     current = (org, getattr(row, "restricted", False), getattr(row, "incident_hold", False))
     initial = getattr(state, "tenant_boundary", None)
     if isinstance(initial, tuple) and current != initial:
-        raise HTTPException(409, "The organization or access policy changed. Reload before continuing.")
+        if org != initial[0]:
+            raise changed()
+        raise HTTPException(409, "The access policy changed. Reload before continuing.")
     state.tenant_boundary = current
 
 
 def check_identity_policy(request: Request, payload: SessionPayload, row: object) -> None:
     """A binding to an SSO account is not evidence about the current browser session."""
-    bind_boundary(request, row, getattr(row, "policy_org_id", None))
+    check_account(request, payload.user_id, COOKIE_NAME)
+    org = getattr(row, "policy_org_id", None)
+    require_expected(request, "x-scalecad-workspace-id", org)
+    bind_boundary(request, row, org)
     if getattr(row, "strict_oidc", False) is not True:
         return
     from src.auth.sso_org import sso_org_id
 
     issuer_owner = sso_org_id()
-    if payload.proof == "oidc_mfa" and issuer_owner and getattr(row, "policy_org_id", None) == issuer_owner:
+    if payload.proof == "oidc_mfa" and issuer_owner and org == issuer_owner:
         return
     path = request.scope.get("path", "")
     if (payload.proof == "local_mfa" and getattr(row, "recovery_admin", False) is True

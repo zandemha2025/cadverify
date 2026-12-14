@@ -24,7 +24,7 @@ import { CantReadView } from "./cant-read";
 import { RepairView } from "./repair";
 import { AssemblyView } from "./assembly";
 import { SampleFlow } from "../home/sample-result";
-import { needsStoredCheck } from "@/lib/upload-limit";
+import { checkDestination, type CheckDestination } from "@/lib/check-capacity";
 import { followServerCheck, startLinkCheck, startStoredCheck } from "./stored-check";
 import { StoredCheckView } from "./stored-check-view";
 import { checkContext, handoverHref, type CheckContext } from "./check-context";
@@ -59,7 +59,7 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
 
   // A Studio download or a phone check can finish while access is refreshing.
   // Keep the request in this workspace until both answers allow it.
-  const [request, setRequest] = React.useState<{ file: File; sample?: boolean } | { url: string } | null>(null);
+  const [request, setRequest] = React.useState<{ file: File; sample?: boolean; destination?: CheckDestination } | { url: string } | null>(null);
   const begin = React.useCallback((file: File, opts: { sample?: boolean } = {}) => {
     setDesign(null);
     setRequest({ file, ...opts });
@@ -71,6 +71,16 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
 
   React.useEffect(() => {
     if (!request || !canCheck) return;
+    if ("file" in request && !request.sample) {
+      if (!request.destination) {
+        const controller = new AbortController();
+        void checkDestination(request.file, controller.signal).then(destination => {
+          if (!controller.signal.aborted) setRequest(current => current === request ? { ...request, destination } : current);
+        });
+        return () => controller.abort();
+      }
+      if (request.destination.kind === "hold") return;
+    }
     setRequest(null);
     setPicked(null);
     if ("url" in request) {
@@ -83,7 +93,7 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
     // The sample is the sample: it never takes the carried material or quantity.
     const c = sample ? null : carriedRef.current;
     const materialClass = c?.material ?? undefined;
-    if (!sample && needsStoredCheck(f)) {
+    if (request.destination?.kind === "worker") {
       setSid(null);
       setStored(startStoredCheck(f, { materialClass }));
       return;
@@ -113,7 +123,7 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
     started.current = true;
     if (recoverHeld) {
       window.history.replaceState(window.history.state, "", R.check);
-      if (held.file) begin(held.file);
+      if (held.file) setPicked(held.file);
       return;
     }
     const ctx = checkContext(search);
@@ -193,6 +203,19 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
     return <PhoneGateView fileName={file?.name} onVerified={() => undefined} />;
   }
   if (request && !canCheck) return <StartScreen file={null} onFile={setPicked} onClear={() => setPicked(null)} onCheck={() => picked && begin(picked)} />;
+  if (request && "file" in request && !request.sample) {
+    const hold = request.destination?.kind === "hold" ? request.destination : null;
+    return (
+      <StartScreen
+        file={request.file}
+        checkingSize={!hold}
+        sizeRefusal={hold}
+        onFile={file => { setRequest(null); setStored(null); setSid(null); setPicked(file); }}
+        onClear={() => { setRequest(null); setStored(null); setSid(null); setPicked(null); }}
+        onCheck={() => begin(request.file)}
+      />
+    );
+  }
   if (stored != null) return <StoredCheckView id={stored} onPick={(file) => begin(file)} onRetried={setStored} />;
   const designBanner = design ? <DesignImportBanner state={design.state} name={design.name} revision={design.revision} detail={design.detail} onDismiss={design.state === "done" ? () => setDesign(null) : undefined} /> : null;
   if (!session) {
@@ -206,7 +229,7 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
   if (f?.kind === "quota")
     return (
       <>
-        {/* The refused file stays picked here and waits on this device; it checks after an upgrade. */}
+        {/* A file held on this device still needs confirmation after checkout. */}
         <StartScreen file={picked ?? session.file} onFile={(file) => setPicked(file)} onClear={() => setPicked(null)} onCheck={() => begin(picked ?? session.file)} onLink={beginLink} carried={carried} />
         <OutOfChecks message={f.message} file={session.sample ? null : session.file} />
       </>

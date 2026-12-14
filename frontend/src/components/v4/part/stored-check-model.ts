@@ -33,6 +33,7 @@ export interface StoredStateIn {
   partBytes: number | null;
   memory: { need_bytes: number; budget_bytes: number } | null;
   geometryInvalid: string | null;
+  priceSaved?: boolean;
   failure: { title: string; detail: string; code: string | null } | null;
   /** A part imported from a share link: where from ("Dropbox"), and the bytes fetched. */
   linkLabel?: string | null;
@@ -110,7 +111,8 @@ export function storedSteps(c0: StoredStateIn): StoredStep[] {
   const at = keys.indexOf(atKey);
   const stateOf = (k: StoredStep["key"]): StepState => {
     const i = keys.indexOf(k);
-    if (c.phase === "done") return k === "price" && c.geometryInvalid ? "skip" : "done";
+    if (c.phase === "done" && k === "price") return c.geometryInvalid ? "skip" : c.priceSaved ? "done" : "bad";
+    if (c.phase === "done") return "done";
     if (failed) return i < at ? "done" : i === at ? "bad" : "wait";
     return i < at ? "done" : i === at ? "now" : "wait";
   };
@@ -186,7 +188,9 @@ export function storedSteps(c0: StoredStateIn): StoredStep[] {
   st(
     "price",
     "Price",
-    p === "skip" ? `Not a closed solid, so nothing was priced: ${c.geometryInvalid}` : p === "done" ? "Priced at your quantities on your machines" : "Cost at your quantities, on your machines",
+    p === "skip" ? `Pricing needs a closed solid. ${c.geometryInvalid}`
+      : p === "bad" ? "No price was confirmed for this check."
+        : p === "done" ? "Price saved for this check" : "Cost at your quantities, on your machines",
   );
   return steps;
 }

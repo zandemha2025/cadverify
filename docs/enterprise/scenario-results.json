@@ -1,23 +1,229 @@
 {
   "purpose": "synthetic workflow rehearsal",
   "spares": {
+    "alternatives": [],
+    "arrival_min": null,
+    "baseline_sha256": "e62f9ab37080a14d6edc59d75ce9af5e3827d6d8314f883c718ec28e5d0b4682",
+    "blockers": [
+      {
+        "action": "Confirm scope and criticality.",
+        "code": "spares",
+        "message": "Intended use is outside the noncritical trial.",
+        "owner": "Asset owner"
+      },
+      {
+        "action": "Check identity, units, duplicates and opening balance.",
+        "code": "spares",
+        "message": "Source records do not reconcile.",
+        "owner": "Data owner"
+      },
+      {
+        "action": "Review site-specific approvals and dates.",
+        "code": "spares",
+        "message": "No eligible facility.",
+        "owner": "Supplier quality"
+      },
+      {
+        "action": "Match the certificate to this lot and inspection.",
+        "code": "spares",
+        "message": "Lot and inspection evidence incomplete.",
+        "owner": "Quality"
+      },
+      {
+        "action": "Review the frozen drawing and scope.",
+        "code": "spares",
+        "message": "Independent reviews missing or stale.",
+        "owner": "Engineering"
+      },
+      {
+        "action": "Check the limiting resource or change the due date.",
+        "code": "spares",
+        "message": "Not enough confirmed capacity.",
+        "owner": "Planner"
+      },
+      {
+        "action": "Reconcile demand against receipt dates.",
+        "code": "spares",
+        "message": "Inventory falls below the service floor.",
+        "owner": "Inventory planner"
+      }
+    ],
+    "break_even_each_cents": null,
+    "capacity": {
+      "assignments": [
+        {
+          "available": 20,
+          "batches": [
+            {
+              "end": 20,
+              "start": 0,
+              "units": 1
+            }
+          ],
+          "end": 20,
+          "id": "order-1-20",
+          "resources": [
+            "inspection",
+            "mill",
+            "operator"
+          ],
+          "setup_min": 0,
+          "start": 0
+        },
+        {
+          "available": 160,
+          "batches": [
+            {
+              "end": 160,
+              "start": 20,
+              "units": 1
+            }
+          ],
+          "end": 160,
+          "id": "order-1-160",
+          "resources": [
+            "mill",
+            "operator"
+          ],
+          "setup_min": 0,
+          "start": 20
+        },
+        {
+          "available": 180,
+          "batches": [
+            {
+              "end": 180,
+              "start": 160,
+              "units": 1
+            }
+          ],
+          "end": 180,
+          "id": "order-1-180",
+          "resources": [
+            "mill"
+          ],
+          "setup_min": 0,
+          "start": 160
+        }
+      ],
+      "booked_count": 3,
+      "combined_window_min": 360,
+      "conflict_keys": [],
+      "conflicts": 0,
+      "first_conflict": {
+        "alternative_minute": null,
+        "id": "order-2-20",
+        "reason": "inspection"
+      },
+      "required_minutes": {
+        "inspection": 40,
+        "mill": 360,
+        "operator": 320
+      },
+      "sequence": [
+        "order-1-20",
+        "order-1-160",
+        "order-1-180"
+      ],
+      "unbooked": [
+        {
+          "alternative_minute": null,
+          "id": "order-2-20",
+          "reason": "inspection"
+        },
+        {
+          "alternative_minute": null,
+          "id": "order-2-160",
+          "reason": "predecessor unavailable"
+        },
+        {
+          "alternative_minute": null,
+          "id": "order-2-180",
+          "reason": "predecessor unavailable"
+        }
+      ],
+      "window_conflict": null,
+      "zone": "UTC"
+    },
+    "carrying_cents": null,
+    "conflict_ids": [],
+    "conflicts": 0,
+    "downtime_cents": null,
+    "eligible_plants": [],
     "end_balance": 0,
+    "expedite_cents": null,
     "first_shortage": {
       "day": 10,
       "units": 1
     },
+    "ignored_unconfirmed": [],
+    "imported_cents": null,
+    "late_deliveries": [],
+    "lead_samples": 0,
+    "local_cents": null,
+    "location_conflicts": [],
+    "lot_issues": [
+      "No lot certificate supplied."
+    ],
+    "lot_reviewed": false,
+    "median_lead_days": null,
+    "missing_periods": [],
+    "movement_count": 0,
+    "official_score": null,
+    "on_demand_review": false,
+    "open_reservations": {},
+    "opening": 4,
     "overload_min": {
       "inspection": 0,
       "mill": 120,
       "operator": 20
     },
+    "packet_current": false,
+    "packet_sha256": "12d2051277231c0fabb0ecd1457ee88cbf15a895b16ea3e32c7e00813b4ad83b",
     "plan": "hold",
     "plant_holds": {
       "X": "expired",
       "Y": "wrong commodity"
     },
     "realized_savings": null,
-    "reason": "No independent qualification, cost evidence or release in this rehearsal",
+    "reconciled": false,
+    "replenishment_scenarios": [],
+    "review_plants": [],
+    "scope_eligible": false,
+    "selected_use": null,
+    "shortage_days": 2,
+    "shortage_open": false,
+    "simulated_delta_cents": null,
+    "single_source": false,
+    "source_accepted": false,
+    "source_issues": [
+      "The source unit or quantity differs."
+    ],
+    "source_writes": 0,
+    "stock_change_authorized": false,
+    "supplier_lead_days": null,
+    "timeline": [
+      {
+        "balance": 4,
+        "change": 0,
+        "day": 0,
+        "gap": 0
+      },
+      {
+        "balance": -1,
+        "change": -5,
+        "day": 10,
+        "gap": 1
+      },
+      {
+        "balance": 0,
+        "change": 1,
+        "day": 12,
+        "gap": 0
+      }
+    ],
+    "unallocated_cents": null,
+    "use_sha256": null,
     "uses": [
       {
         "geometry": "holder01",
@@ -26,7 +232,11 @@
           "Tag-A",
           "B",
           "A",
-          "indoor"
+          "indoor",
+          null,
+          null,
+          null,
+          null
         ],
         "status": "review"
       },
@@ -37,34 +247,70 @@
           "Tag-B",
           "B",
           "B",
-          "outdoor"
+          "outdoor",
+          null,
+          null,
+          null,
+          null
         ],
         "status": "hold"
       }
     ]
   },
   "tooling": {
+    "affordable_fee_cents": 7920,
+    "base_cents": 19080,
+    "blockers": [],
     "cycles": 201,
     "free_min": 390,
     "options": [
       {
         "action": "refurbish",
+        "calendar": null,
         "cycles_short": 0,
+        "each_pair_cents": 156.0,
+        "fee_by_size_cents": {
+          "M": 6000,
+          "S": 3000
+        },
+        "fee_ceiling_cents": 7920,
         "over_target_cents": 1080,
         "plan": "hold",
         "required_min": 552,
+        "rounded_pair_cents": 156,
+        "shift_needed_min": 642,
         "short_min": 162,
-        "total_cents": 28080
+        "total_cents": 28080,
+        "variance_cents": 1080
       },
       {
         "action": "replace",
+        "calendar": null,
         "cycles_short": 0,
+        "each_pair_cents": 272.6666666666667,
+        "fee_by_size_cents": {
+          "M": 20000,
+          "S": 10000
+        },
+        "fee_ceiling_cents": 7920,
         "over_target_cents": 22080,
         "plan": "hold",
         "required_min": 432,
+        "rounded_pair_cents": 273,
+        "shift_needed_min": 522,
         "short_min": 42,
-        "total_cents": 49080
+        "total_cents": 49080,
+        "variance_cents": 22080
       }
-    ]
+    ],
+    "pairs": 180,
+    "plan": "hold",
+    "process_gaps": [],
+    "process_review": false,
+    "starts": {
+      "M": 134,
+      "S": 67
+    },
+    "target_cents": 27000
   }
 }
