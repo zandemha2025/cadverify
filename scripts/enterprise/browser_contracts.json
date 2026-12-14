@@ -212,7 +212,7 @@
     "artifact": "inspection-history.png"
   },
   "planning": {
-    "minimum": 151,
+    "minimum": 160,
     "required": [
       "Qualified opportunities = $300.00",
       "One cent difference quarantines the duplicate",
@@ -223,7 +223,11 @@
       "A member sees the shortage after reservations without supplying a price",
       "Missing capacity stays unknown after rounding up starts",
       "Explicit capacity exposes the three missing starts",
-      "Switching quantities preserves unfinished stock without reusing a result"
+      "Switching quantities preserves unfinished stock without reusing a result",
+      "An unselected invoice route keeps the invoice total and withholds the error",
+      "The selected refurbishment route restores the one cent error per pair",
+      "Missing observations stay unknown independently of the invoice total",
+      "Measured zero rejects and on-time shipments remain zero"
     ],
     "artifact": "held-job.png"
   },

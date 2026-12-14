@@ -78,6 +78,12 @@ The [verification script](../../scripts/enterprise/planning_verify.sh) needs loc
 | `portfolio-100` | Remove all shifts from `mill-0` | Jobs on the removed resource leave the feasible set. No second machine may claim the same booked benefit. |
 | `portfolio-exception` | Remove `outage_site` | Six of ten units return through one shared mill. The open exception remains overdue until the owner addresses it. |
 
+## Compare invoice totals with a production route
+
+For the footwear exercise, select **Invoice comparison route** to identify what the invoice covers. When there are several options and the route is missing, keep the billed total and target gap but withhold the error per pair. Changing the order of the options must leave the result unchanged. A single option identifies the route without another selection.
+
+In **Invoice observations**, leave any unknown quantity or date blank. An aggregate is unknown when a matched invoice lacks that measurement. Enter zero for a measured zero. The [browser steps](../../.cursor/skills/verify-scalecad/features/quantities.md#reconcile-a-tooling-invoice) cover the same invoice with a missing date and a confirmed on-time shipment. Older unsupported figures remain historical. Recheck the inputs before preparing a new review packet.
+
 ## Reopen a reviewed version
 
 **Previous version** keeps the recorded inputs and reviewers visible after a change. **Calculation and review fingerprints** shows the input, result and review hashes for a linked usage. **Review packet** requests the version and review hash visible on screen. A concurrent review causes a conflict so the reader can reload. A draft can be downloaded for internal review while decisions are pending. A rejection, expired assignment, expired review or stale source blocks the packet. Resolve the issue and save a new version. A preparer cannot review their own scenario. Each reviewer may fill only one seat per version.

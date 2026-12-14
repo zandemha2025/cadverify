@@ -185,6 +185,14 @@ type PortfolioResult = CalendarResult & {
   stale_exception?: boolean;
 };
 export type SectorResult = {
+  error_each_cents?: number | null;
+  invoice_comparison_hold?: string;
+  rejected_pieces?: { L: number | null; R: number | null };
+  late_starts?: number | null;
+  late_shipments?: number | null;
+  discarded_cycles?: number | null;
+  downtime_minutes?: number | null;
+  rework_minutes?: number | null;
   baseline_sha256?: string;
   selected_use?: Record<string, string | null> | null;
   lot_issues?: string[];
@@ -391,6 +399,54 @@ export function rowsAt(root: unknown, path: Path): Inputs[] {
   return Array.isArray(list) ? list.filter((x) => !!x && typeof x === "object") : [];
 }
 
+export function invoiceRoutes(inputs: Inputs) {
+  if (!rowsAt(inputs, ["tooling", "invoices"]).length) return [];
+  return rowsAt(inputs, ["tooling", "options"]).map((row) => String(row.action)).sort();
+}
+
+export const invoiceObservations = {
+  rejected_left: "Rejected left",
+  rejected_right: "Rejected right",
+  scrap: "Discarded cycles",
+  rework_min: "Rework minutes",
+  downtime_min: "Downtime minutes",
+  scheduled_start: "Scheduled start day",
+  actual_start: "Actual start day",
+  due: "Due day",
+  shipped: "Shipped day",
+};
+
+/** Mask unsupported claims in older receipts without rewriting the saved result or its hash. */
+export function invoiceComparison(inputs: Inputs, sector: SectorResult) {
+  const routes = invoiceRoutes(inputs);
+  if (!routes.length) return null;
+  const selected = readPath(inputs, ["tooling", "invoice_route"]);
+  const route = selected == null && routes.length === 1 ? routes[0] : routes.find((r) => r === selected) ?? null;
+  const hold = sector.invoice_comparison_hold ??
+    (route ? null : "Choose the invoice comparison route in Invoice reconciliation to see the error per pair.");
+  const masked: SectorResult = {};
+  if (hold && sector.error_each_cents != null) {
+    masked.error_each_cents = null;
+    masked.invoice_comparison_hold = hold;
+  }
+  const excluded = new Set(rowsAt(sector, ["excluded_invoices"]).map((row) => row.id));
+  const matched = rowsAt(inputs, ["tooling", "invoices"]).filter((row) => !excluded.has(row.id));
+  const missing = (...keys: (keyof typeof invoiceObservations)[]) =>
+    !matched.length || matched.some((row) => keys.some((key) => row[key] == null));
+  const rejects = sector.rejected_pieces;
+  if (rejects) {
+    const L = missing("rejected_left") ? null : rejects.L;
+    const R = missing("rejected_right") ? null : rejects.R;
+    if (L !== rejects.L || R !== rejects.R) masked.rejected_pieces = { L, R };
+  }
+  if (sector.late_starts != null && missing("scheduled_start", "actual_start")) masked.late_starts = null;
+  if (sector.late_shipments != null && missing("due", "shipped")) masked.late_shipments = null;
+  if (sector.discarded_cycles != null && missing("scrap")) masked.discarded_cycles = null;
+  if (sector.downtime_minutes != null && missing("downtime_min")) masked.downtime_minutes = null;
+  if (sector.rework_minutes != null && missing("rework_min")) masked.rework_minutes = null;
+  return { route, hold, sector: Object.keys(masked).length ? { ...sector, ...masked } : sector };
+}
+
 /** Only the draft gains unanswered fields. Replays retain the exact saved inputs and sheet bytes. */
 function blankFields(inputs: Inputs) {
   let draft = inputs;
@@ -425,7 +481,11 @@ export function editableConfirmations(inputs: Inputs): Inputs {
         expose([...uses, i], { match: null, fixture_revision: null, approved_fixtures: [] });
     });
     const invoices = ["tooling", "invoices"];
-    rowsAt(inputs, invoices).forEach((_, i) => expose([...invoices, i], { disputed: null, cancelled: null }));
+    if (invoiceRoutes(inputs).length > 1) expose(["tooling"], { invoice_route: null });
+    const observations = Object.fromEntries(Object.keys(invoiceObservations).map((key) => [key, null]));
+    rowsAt(inputs, invoices).forEach((_, i) =>
+      expose([...invoices, i], { disputed: null, cancelled: null, ...observations }),
+    );
     if (readPath(inputs, ["tooling", "transfer", "received"])) expose(["tooling", "transfer"], { state: null });
   }
   return result();

@@ -920,7 +920,7 @@
   "N08": {
     "title": "Pilot outcomes and reconciliation",
     "source": "docs/enterprise/nike.md#L120",
-    "shows": "The simulated pilot ignores a duplicate invoice, excludes the wrong revision and reports a one-cent error per pair.",
+    "shows": "The pilot rejects conflicting invoices. Missing observations stay unknown. Only the selected route supports the one-cent comparison.",
     "browser": [
       {
         "journey": "pilot",
@@ -929,11 +929,32 @@
       {
         "journey": "pilot",
         "label": "Per pair error is exactly one cent"
+      },
+      {
+        "journey": "planning",
+        "label": "An unselected invoice route keeps the invoice total and withholds the error"
+      },
+      {
+        "journey": "planning",
+        "label": "The selected refurbishment route restores the one cent error per pair"
+      },
+      {
+        "journey": "planning",
+        "label": "Missing observations stay unknown independently of the invoice total"
+      },
+      {
+        "journey": "planning",
+        "label": "Measured zero rejects and on-time shipments remain zero"
       }
     ],
     "tests": [
       "backend/tests/test_planning_acceptance.py::test_invoice_includes_matched_quality_and_production_only",
-      "backend/tests/test_planning_entered.py::test_unknown_invoice_amount_never_counts_as_paid_zero_or_a_priced_comparison"
+      "backend/tests/test_planning_entered.py::test_unknown_invoice_amount_never_counts_as_paid_zero_or_a_priced_comparison",
+      "backend/tests/test_planning_pilot.py::test_multi_option_invoices_need_a_route_before_comparing_cost_per_pair",
+      "backend/tests/test_planning_pilot.py::test_invoice_observations_distinguish_missing_measurements_from_measured_zero",
+      "backend/tests/test_planning_pilot.py::test_missing_observations_withhold_partial_totals_only_across_matched_rows",
+      "backend/tests/test_planning_footwear_pg.py::test_unsupported_invoice_figures_stay_in_history_but_cannot_enter_a_new_packet",
+      "frontend/src/components/v4/decisions/simulation.test.ts::invoice reconciliation leaves the route unknown until selected and preserves the saved receipt"
     ],
     "gap": "Reconcile actual production and invoice outcomes against a frozen baseline before claiming savings."
   },

@@ -453,15 +453,90 @@ await checkWorkspace(async (workspace) => {
   await section(p, "Weekly ramp and demand").click();
   await view(p, "weekly-ramp");
   await choose("Reconcile duplicate invoices and rejects");
+  const invoicePanel = section(p, "Bid, invoices").locator("..");
+  const invoiceFact = (label) => txt(invoicePanel, label).locator("..").locator("dd");
+  const runInvoice = async () => {
+    const result = await roll();
+    if (!(await invoicePanel.evaluate((panel) => panel.open))) await section(p, "Bid, invoices").click();
+    await invoiceFact("Invoice total").waitFor();
+    return result.report.sector;
+  };
+  const route = p.getByRole("combobox", { name: "Invoice comparison route", exact: true });
+  const routeHold = txt(
+    p,
+    "Choose the invoice comparison route in Invoice reconciliation to see the error per pair.",
+  );
+  const errorPerPair = invoiceFact("Error per pair (US cents)");
+  const rejects = invoiceFact("Rejected pieces");
+  const late = invoiceFact("Late shipments");
+  await section(p, "Invoice reconciliation").click();
+  await route.selectOption("");
+  const unbound = await runInvoice();
+  await routeHold.waitFor();
+  rec(
+    "An unselected invoice route keeps the invoice total and withholds the error",
+    unbound.invoice_cents === 27180 && unbound.error_each_cents === null &&
+      (await invoiceFact("Invoice total").innerText()) === "$271.80" &&
+      (await invoiceFact("Invoice comparison route").innerText()) === "Unknown" &&
+      (await errorPerPair.innerText()) === "Unknown",
+  );
+  await routeHold.evaluate((node) => node.scrollIntoView({ block: "center" }));
+  await view(p, "invoice-no-route");
+
+  const observations = async (value, day) => {
+    await section(p, "Invoice observations").click();
+    // Change both copies of the same invoice. A mismatch must still quarantine the row.
+    for (const i of [1, 2]) {
+      const id = "Row " + i + " · 00019 · ";
+      await by(p, id + "Rejected left").fill(value);
+      await by(p, id + "Rework minutes").fill(value);
+      await by(p, id + "Shipped day").fill(day);
+    }
+  };
+  await section(p, "Invoice reconciliation").click();
+  await route.selectOption("refurbish");
+  await observations("", "");
+  const missing = await runInvoice();
+  rec(
+    "The selected refurbishment route restores the one cent error per pair",
+    missing.error_each_cents === 1 && (await routeHold.count()) === 0 &&
+      (await invoiceFact("Invoice comparison route").innerText()) === "Refurbish" &&
+      (await errorPerPair.innerText()) === "1",
+  );
+  await noClip(p, 320, "rtl");
+  await rejects.waitFor();
+  rec(
+    "Missing observations stay unknown independently of the invoice total",
+    missing.matched_count === 1 && missing.invoice_cents === 27180 &&
+      missing.rejected_pieces.L === null && missing.rejected_pieces.R === 3 &&
+      missing.rework_minutes === null && missing.late_shipments === null &&
+      (await rejects.innerText()) === "L Unknown · R 3" &&
+      (await invoiceFact("Rework minutes").innerText()) === "Unknown" && (await late.innerText()) === "Unknown",
+  );
+  await rejects.evaluate((node) => node.scrollIntoView({ block: "center" }));
+  await view(p, "invoice-missing-rtl");
+  await noClip(p, 1280);
+  await observations("0", "10");
+  const measured = await runInvoice();
+  rec(
+    "Measured zero rejects and on-time shipments remain zero",
+    measured.rejected_pieces.L === 0 && measured.rejected_pieces.R === 3 &&
+      measured.rework_minutes === 0 && measured.late_shipments === 0 &&
+      (await rejects.innerText()) === "L 0 · R 3" &&
+      (await invoiceFact("Rework minutes").innerText()) === "0" && (await late.innerText()) === "0",
+  );
+  await rejects.evaluate((node) => node.scrollIntoView({ block: "center" }));
+  await view(p, "invoice-measured");
   await section(p, "Invoice reconciliation").click();
   await by(p, "Row 2 · 00019 · USD").fill("271.81");
-  const invoice = await roll();
+  const invoice = await runInvoice();
   rec(
     "One cent difference quarantines the duplicate",
-    invoice.report.sector.invoice_conflicts.includes("00019") &&
-      invoice.report.sector.invoice_cents === null,
+    invoice.invoice_conflicts.includes("00019") && invoice.invoice_cents === null &&
+      invoice.matched_count === 0 && invoice.late_shipments === null &&
+      (await invoiceFact("Invoice total").innerText()) === "—" && (await late.innerText()) === "Unknown",
   );
-  await section(p, "Bid, invoices").click();
+  await invoiceFact("Invoice conflicts").evaluate((node) => node.scrollIntoView({ block: "center" }));
   await view(p, "invoice-dispute");
   await choose("Hold an unsupported process");
   await section(p, "Process evidence").click();

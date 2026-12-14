@@ -5,9 +5,12 @@ import hashlib
 import io
 
 import pytest
+from src.planning.assumptions import require_confirmations
+from src.planning.contracts import Preview
 from src.planning.evaluate import evaluate
 from src.planning.examples import preview_body
 from src.planning.pilot import FIELDS, score
+from src.planning.tooling import needs_tooling_review
 
 
 def forecast(route="refurbish"):
@@ -161,6 +164,97 @@ def test_illustrative_overrun_is_bound_to_route_not_array_position():
     case = preview_body("tooling-actuals")
     case["inputs"]["tooling"]["options"].reverse()
     assert evaluate(**case)["sector"]["error_each_cents"] == 1
+
+
+def _invoice_result(body):
+    inputs = Preview.model_validate(body).inputs.model_dump(exclude_unset=True)
+    require_confirmations(inputs)
+    return evaluate("tooling", inputs)["sector"]
+
+
+@pytest.mark.parametrize("blank", [False, True])
+def test_multi_option_invoices_need_a_route_before_comparing_cost_per_pair(blank):
+    body = preview_body("tooling-actuals")
+    case = body["inputs"]["tooling"]
+
+    priced = _invoice_result(body)
+    assert not needs_tooling_review(case, priced)
+    if blank:
+        case["invoice_route"] = None
+    else:
+        del case["invoice_route"]
+    assert needs_tooling_review(case, priced)
+    assert needs_tooling_review(case, {**priced, "error_each_cents": 0})
+    for _ in range(len(case["options"])):
+        held = _invoice_result(body)
+        assert held["error_each_cents"] is None
+        assert "invoice comparison route" in held["invoice_comparison_hold"]
+        assert held["invoice_cents"] == 27180 and held["accepted_actual"] == 180
+        assert held["target_gap_cents"] == 180 and held["validation_samples"] == 0
+        assert held["realized_cents"] is None and not needs_tooling_review(case, held)
+        case["options"].append(case["options"].pop(0))
+    case["options"].reverse()
+    case["invoice_route"] = "refurbish"
+    restored = _invoice_result(body)
+    assert restored["error_each_cents"] == 1 and "invoice_comparison_hold" not in restored
+    case["invoice_route"] = "replace"
+    assert _invoice_result(body)["error_each_cents"] == pytest.approx((27180 - 49080) / 180)
+    case["invoice_route"] = "outsource"
+    assert _invoice_result(body)["error_each_cents"] is None
+    case["options"] = [row for row in case["options"] if row["action"] == "refurbish"]
+    del case["invoice_route"]
+    assert _invoice_result(body)["error_each_cents"] == 1
+
+
+@pytest.mark.parametrize("blank", [False, True])
+def test_invoice_observations_distinguish_missing_measurements_from_measured_zero(blank):
+    body = preview_body("tooling-actuals")
+    case = body["inputs"]["tooling"]
+    row, _, excluded = case["invoices"]
+    fields = ("rejected_left", "rework_min", "downtime_min", "scrap", "shipped", "actual_start")
+    counts = ("rework_minutes", "downtime_minutes", "discarded_cycles", "late_shipments", "late_starts")
+    for key in fields:
+        row[key] = 0
+        del excluded[key]
+    case["invoices"] = [row, row, excluded]
+    measured = _invoice_result(body)
+    assert measured["rejected_pieces"] == {"L": 0, "R": 3}
+    assert all(measured[key] == 0 for key in counts) and not needs_tooling_review(case, measured)
+    for key in fields:
+        if blank:
+            row[key] = None
+        else:
+            del row[key]
+    unknown = _invoice_result(body)
+    assert unknown["rejected_pieces"] == {"L": None, "R": 3}
+    assert all(unknown[key] is None for key in counts)
+    assert unknown["invoice_cents"] == 27180 and unknown["error_each_cents"] == 1
+    assert not needs_tooling_review(case, unknown) and needs_tooling_review(case, measured)
+    assert needs_tooling_review(case, {**unknown, "late_starts": 0})
+    assert needs_tooling_review(case, {**unknown, "rejected_pieces": {"L": 0, "R": 3}})
+
+
+def test_missing_observations_withhold_partial_totals_only_across_matched_rows():
+    body = preview_body("tooling-actuals")
+    case = body["inputs"]["tooling"]
+    first, _, excluded = case["invoices"]
+    first.update(accepted=90, cents=13590)
+    second = {**first, "id": "00021"}
+    for key in ("rejected_right", "due", "scheduled_start", "rework_min"):
+        del second[key]
+    case["invoices"] = [second, first, first, excluded]
+    result = _invoice_result(body)
+    assert result["matched_count"] == 2 and result["rejected_pieces"] == {"L": 4, "R": None}
+    assert result["late_shipments"] is result["late_starts"] is result["rework_minutes"] is None
+    assert result["downtime_minutes"] == 26 and result["error_each_cents"] == 1
+    assert not needs_tooling_review(case, result)
+    case["invoices"].reverse()
+    assert _invoice_result(body) == result
+    case["invoices"] = [excluded]
+    no_match = _invoice_result(body)
+    assert no_match["matched_count"] == 0 and no_match["rejected_pieces"] == {"L": None, "R": None}
+    assert no_match["late_shipments"] is no_match["rework_minutes"] is None
+    assert not needs_tooling_review(case, no_match)
 
 
 def test_missing_and_conflicting_records_cannot_count_against_an_order():

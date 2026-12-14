@@ -13,6 +13,7 @@ import { titleCase } from "./domain";
 import {
   describeImpact,
   inspectionComparisons,
+  invoiceComparison,
   calendarWeeks,
   type Inputs,
   type EditField,
@@ -231,8 +232,9 @@ function Stock({ plan }: { plan: Simulation }) {
   );
 }
 
-function Tools({ plan }: { plan: Simulation }) {
-  const result = plan.report.sector;
+function Tools({ plan, invoice }: { plan: Simulation; invoice: ReturnType<typeof invoiceComparison> }) {
+  const result = invoice?.sector ?? plan.report.sector;
+  const hasBid = !!readPath(plan.inputs, ["tooling", "bid"]);
   const unscoped = !!readPath(result, ["bid_missing"]) && readPath(result, ["converted_bid_cents"]) != null;
   return (
     <>
@@ -267,9 +269,10 @@ function Tools({ plan }: { plan: Simulation }) {
           <Facts values={readPath(result, ["ramp"]) as object} />
         </details>
       )}
-      {!!readPath(plan.inputs, ["tooling", "bid"]) && (
+      {invoice?.hold && <p className="desk-warning">{invoice.hold}</p>}
+      {(hasBid || invoice) && (
         <details className="desk-fold">
-          <summary>Bid, invoices and rejected pieces</summary>
+          <summary>{hasBid ? "Bid, invoices and rejected pieces" : "Invoices and rejected pieces"}</summary>
           {unscoped && (
             <p className="desk-warning">
               This bid shows currency conversion only. Confirm the process route and every covered use
@@ -278,33 +281,40 @@ function Tools({ plan }: { plan: Simulation }) {
           )}
           <Facts
             values={{
-              bid_comparable: readPath(result, ["bid_comparable"]),
-              [unscoped ? "illustrative_conversion" : "converted_bid"]: moneyOutput(
-                readPath(result, ["converted_bid_cents"]),
-              ),
-              invoice_total: moneyOutput(readPath(result, ["invoice_cents"])),
-              ...Object.fromEntries(
-                [
-                  "matched_count",
-                  "excluded_count",
-                  "invoice_conflicts",
-                  "duplicate_invoices",
-                  "excluded_invoices",
-                  "error_each_cents",
-                  "validation_samples",
-                  "rejected_pieces",
-                  "accepted_actual",
-                  "downtime_minutes",
-                  "rework_minutes",
-                  "late_shipments",
-                ].map((k) => [k, readPath(result, [k])]),
-              ),
+              ...(hasBid && {
+                bid_comparable: readPath(result, ["bid_comparable"]),
+                [unscoped ? "illustrative_conversion" : "converted_bid"]: moneyOutput(
+                  readPath(result, ["converted_bid_cents"]),
+                ),
+              }),
+              ...(invoice && {
+                invoice_total: moneyOutput(readPath(result, ["invoice_cents"])),
+                invoice_comparison_route: invoice.route && titleCase(invoice.route),
+                "Error per pair (US cents)": result.error_each_cents,
+                matched_count: readPath(result, ["matched_count"]),
+                excluded_count: readPath(result, ["excluded_count"]),
+                invoice_conflicts: readPath(result, ["invoice_conflicts"]),
+                duplicate_invoices: readPath(result, ["duplicate_invoices"]),
+                excluded_invoices: readPath(result, ["excluded_invoices"]),
+                validation_samples: readPath(result, ["validation_samples"]),
+                accepted_actual: readPath(result, ["accepted_actual"]),
+                rejected_pieces: result.rejected_pieces,
+                discarded_cycles: result.discarded_cycles,
+                downtime_minutes: result.downtime_minutes,
+                rework_minutes: result.rework_minutes,
+                late_starts: result.late_starts,
+                late_shipments: result.late_shipments,
+              }),
             }}
           />
-          <p>
-            Only one copy of each matched invoice counts. Reversed, disputed or mismatched lines cannot
-            confirm a saving.
-          </p>
+          {invoice ? (
+            <p>
+              Each matched invoice counts once. A total stays unknown until every matched invoice includes
+              that measurement. These figures do not confirm a saving.
+            </p>
+          ) : (
+            <p>No invoices were supplied.</p>
+          )}
         </details>
       )}
       {result.process_review && (
@@ -619,6 +629,8 @@ export function PlanReportView({
 }) {
   const [tab, select] = useState("Result");
   const r = plan.report;
+  const invoice = invoiceComparison(plan.inputs, r.sector);
+  const filtered = invoice && invoice.sector !== r.sector ? { ...r, sector: invoice.sector } : null;
   const heading =
     tab === "Schedule"
       ? "Shift and reservation review"
@@ -671,7 +683,7 @@ export function PlanReportView({
               ))}
             </section>
           )}
-          {plan.sector === "spares" ? <Stock plan={plan} /> : <Tools plan={plan} />}
+          {plan.sector === "spares" ? <Stock plan={plan} /> : <Tools plan={plan} invoice={invoice} />}
           <details className="desk-fold">
             <summary>All measurements and denominators</summary>
             <MetricList rows={r.metrics} prior={prior?.report.metrics} />
@@ -727,7 +739,16 @@ export function PlanReportView({
             Result SHA-256 <code>{plan.result_sha256}</code>
           </div>
           <SourceData value={plan.inputs} />
-          <SourceData label="Full calculation" value={r} />
+          {filtered && (
+            <p className="desk-warning">
+              This view hides invoice figures that the recorded inputs cannot support. The result hash
+              still identifies the original saved calculation.
+            </p>
+          )}
+          <SourceData
+            label={filtered ? "Calculation with unsupported invoice figures hidden" : "Full calculation"}
+            value={filtered ?? r}
+          />
         </>
       )}
     </section>

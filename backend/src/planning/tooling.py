@@ -87,6 +87,13 @@ def _calendar_blocked(issues):
 
 
 def needs_tooling_review(case, report):
+    if report.get("error_each_cents") is not None and _invoice_route(case) is None:
+        return True
+    if case.get("invoices") and report.get("pairs"):
+        matched, _, _ = _match_invoices(case)
+        observations = _invoice_observations(matched, True)
+        if any(report.get(key) != value for key, value in observations.items()):
+            return True
     if needs_life_review(case, report):
         return True
     if report.get("pairs") and _missing_transfer(case) != report.get("transfer_missing", []):
@@ -331,7 +338,17 @@ def _bid(bid, site, quantity, revision, case):
     return (total * rate["numerator"] + rate["denominator"] // 2) // rate["denominator"]
 
 
-def _actuals(case, revision, site, total, estimate):
+def _invoice_route(case):
+    """An invoice can imply the route only when there is a single option."""
+    routes = [row["action"] for row in case.get("options", [])]
+    selected = case.get("invoice_route")
+    if selected:
+        return selected if selected in routes else None
+    return routes[0] if len(routes) == 1 else None
+
+
+def _match_invoices(case):
+    revision, site = case["tool"]["revision"], case["facility"]["site"]
     rows, conflicts = unique(case.get("invoices", []))
     uses = {row["id"] for row in case.get("uses", [])} if rows else set()
     accepted = []
@@ -351,7 +368,11 @@ def _actuals(case, revision, site, total, estimate):
             reason = "facility or fixture differs"
         elif row.get("use_id") and row["use_id"] not in uses:
             reason = "unknown use"
-        elif row.get("received") is not None and row["received"] < row.get("shipped", 0):
+        elif (
+            row.get("received") is not None
+            and row.get("shipped") is not None
+            and row["received"] < row["shipped"]
+        ):
             reason = "receipt precedes shipment"
         elif row.get("currency", "USD") != "USD":
             reason = "currency differs"
@@ -361,6 +382,36 @@ def _actuals(case, revision, site, total, estimate):
             excluded.append({"id": key, "reason": reason})
         else:
             accepted.append(row)
+    return accepted, excluded, conflicts
+
+
+def _invoice_observations(matched, has_invoices):
+    """Keep empty ledgers stable. Once an invoice exists, never present partial totals as observed."""
+
+    def complete(*keys):
+        if has_invoices and not matched:
+            return False
+        return all(row.get(key) is not None for row in matched for key in keys)
+
+    def count(key):
+        return sum(row[key] for row in matched) if complete(key) else None
+
+    def late(actual, planned):
+        return sum(row[actual] > row[planned] for row in matched) if complete(actual, planned) else None
+
+    return {
+        "rejected_pieces": {"L": count("rejected_left"), "R": count("rejected_right")},
+        "rework_minutes": count("rework_min"),
+        "downtime_minutes": count("downtime_min"),
+        "late_starts": late("actual_start", "scheduled_start"),
+        "late_shipments": late("shipped", "due"),
+        "discarded_cycles": count("scrap"),
+    }
+
+
+def _actuals(case, total, estimate):
+    accepted, excluded, conflicts = _match_invoices(case)
+    invoices = case.get("invoices", [])
     priced = bool(accepted) and all(row["cents"] is not None for row in accepted)
     amount = sum(row["cents"] for row in accepted) if priced else None
     units = (
@@ -371,30 +422,18 @@ def _actuals(case, revision, site, total, estimate):
     return {
         "matched_count": len(accepted),
         "excluded_invoices": excluded,
-        "duplicate_invoices": len(case.get("invoices", [])) - len(rows),
-        "excluded_count": len(rows) - len(accepted),
+        "duplicate_invoices": len(invoices) - len(accepted) - len(excluded),
+        "excluded_count": len(excluded),
         "invoice_conflicts": conflicts,
         "invoice_cents": amount,
         "target_gap_cents": amount - total * case["target_cents_per_pair"]
         if units == total and amount is not None and case["target_cents_per_pair"] is not None
         else None,
-        "rejected_pieces": {
-            side: sum(row.get("rejected_" + key, 0) for row in accepted)
-            for side, key in (("L", "left"), ("R", "right"))
-        },
-        "rework_minutes": sum(row.get("rework_min", 0) for row in accepted),
-        "downtime_minutes": sum(row.get("downtime_min", 0) for row in accepted),
-        "late_starts": sum(
-            row["actual_start"] > row["scheduled_start"]
-            for row in accepted
-            if row.get("actual_start") is not None and row.get("scheduled_start") is not None
-        ),
+        **_invoice_observations(accepted, bool(invoices)),
         "accepted_actual": units,
         "error_each_cents": (amount - estimate) / total
         if units == total and amount is not None and estimate is not None
         else None,
-        "late_shipments": sum(r["shipped"] > r["due"] for r in accepted if "shipped" in r and "due" in r),
-        "discarded_cycles": sum(r.get("scrap", 0) for r in accepted),
         "validation_samples": 0,
         "realized_cents": None,
     }
@@ -675,10 +714,13 @@ def tooling(case: dict) -> dict:
             }
         )
     if extended:
-        # Preserve the original convention for saved exercises that predate named routes.
-        reference = case.get("invoice_route") or options[0]["action"]
+        reference = _invoice_route(case)
+        if case.get("invoices") and reference is None:
+            details["invoice_comparison_hold"] = (
+                "Choose the invoice comparison route in Invoice reconciliation to see the error per pair."
+            )
         amount = next((row["total_cents"] for row in options if row["action"] == reference), None)
-        details.update(_actuals(case, tool["revision"], site["site"], pairs, amount))
+        details.update(_actuals(case, pairs, amount))
     ceilings = {option["fee_ceiling_cents"] for option in options}
     return {
         **details,

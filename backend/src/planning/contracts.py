@@ -675,10 +675,10 @@ class Invoice(Input):
     event_day: Count | None = None
     scheduled_start: Count | None = None
     actual_start: Count | None = None
-    rejected_left: Count = 0
-    rejected_right: Count = 0
-    rework_min: Count = 0
-    downtime_min: Count = 0
+    rejected_left: Count | None = None
+    rejected_right: Count | None = None
+    rework_min: Count | None = None
+    downtime_min: Count | None = None
     received: Count | None = None
     id: Name
     revision: Name
@@ -689,9 +689,9 @@ class Invoice(Input):
     accepted: Count
     cancelled: bool = False
     disputed: bool = False
-    shipped: Count = 0
-    due: Count = 0
-    scrap: Count = 0
+    shipped: Count | None = None
+    due: Count | None = None
+    scrap: Count | None = None
 
 
 class PairCount(Input):

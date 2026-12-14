@@ -142,6 +142,74 @@ test("an unpriced invoice and an unreviewed insert can stay unknown during other
   assert.deepEqual(fields.get("tooling.invoices.0.cents"), ["amount", true, null]);
   assert.deepEqual(fields.get("tooling.transfer.reviewed_insert"), ["text", true, null]);
   assert.deepEqual(fields.get("tooling.invoices.0.accepted"), ["count", false, null]);
+  for (const key of [
+    "rejected_left", "rejected_right", "scrap", "rework_min", "downtime_min",
+    "due", "shipped", "scheduled_start", "actual_start",
+  ])
+    assert.deepEqual(fields.get("tooling.invoices.0." + key), ["count", true, null]);
+});
+
+test("invoice reconciliation leaves the route unknown until selected and preserves the saved receipt", async () => {
+  const { editableConfirmations, invoiceComparison, readPath } = await import("./simulation.ts");
+  const { exercises, fieldEdits } = await import("./plan-exercises.ts");
+  const options = [{ action: "replace" }, { action: "refurbish" }];
+  for (const order of [options, [...options].reverse()]) {
+    const original = { tooling: { invoices: [{ id: "A", disputed: false, cancelled: false }], options: order } };
+    const saved = { error_each_cents: 1 };
+    const old = invoiceComparison(original, saved);
+    assert.equal(old?.route, null);
+    assert.equal(old?.sector.error_each_cents, null);
+    assert.match(old?.hold ?? "", /invoice comparison route/i);
+    assert.equal(saved.error_each_cents, 1);
+    const draft = editableConfirmations(original);
+    const path = ["tooling", "invoice_route"];
+    assert.equal(readPath(draft, path), null);
+    assert.equal(readPath(original, path), undefined);
+    const fields: import("./plan-exercises.ts").Control[] = [];
+    exercises(draft, () => (p, label, kind = "count", allowUnknown = false, choices) => {
+      if (p.join(".") === path.join(".")) fields.push({ path: p, label, kind, allowUnknown, options: choices });
+    });
+    assert.deepEqual(fields, [{
+      path, label: "Invoice comparison route", kind: "choice", allowUnknown: true, options: ["refurbish", "replace"],
+    }]);
+    const submit = (inputs: import("./simulation.ts").Inputs, value: string) => {
+      const data = new FormData();
+      data.set("plan_0_0", value);
+      const changes = fieldEdits([{ label: "Invoice reconciliation", fields }], inputs, data, () => assert.fail());
+      return applyEdits(inputs, changes);
+    };
+    const chosen = submit(draft, "refurbish");
+    assert.deepEqual(invoiceComparison(chosen, saved), { route: "refurbish", sector: saved, hold: null });
+    assert.equal(invoiceComparison(submit(chosen, ""), { error_each_cents: 0 })?.sector.error_each_cents, null);
+  }
+  assert.equal(invoiceComparison({ tooling: { options, invoices: [] } }, {}), null);
+  const single = { tooling: { options: [options[0]], invoices: [{ id: "A" }] } };
+  assert.equal(invoiceComparison(single, { error_each_cents: 0 })?.sector.error_each_cents, 0);
+});
+
+test("invoice facts suppress only unobserved counts from the saved calculation", async () => {
+  const { invoiceComparison } = await import("./simulation.ts");
+  const row = {
+    id: "A", rejected_left: 0, rejected_right: 3, scrap: 0, due: 11, shipped: 11, scheduled_start: 9,
+    actual_start: 9, rework_min: 10, downtime_min: 0,
+  };
+  const saved = {
+    error_each_cents: 1, excluded_invoices: [{ id: "X", reason: "disputed" }], rejected_pieces: { L: 0, R: 3 },
+    late_starts: 0, late_shipments: 0, discarded_cycles: 0, downtime_minutes: 0, rework_minutes: 10,
+  };
+  const frozen = structuredClone(saved);
+  const check = (invoices: object[]) =>
+    invoiceComparison({ tooling: { options: [{ action: "refurbish" }], invoices } }, saved)?.sector;
+  assert.equal(check([row, row, { id: "X" }]), saved);
+  const partial = { id: "B", rejected_left: null, rejected_right: 0, scheduled_start: 10, shipped: 11 };
+  const withheld = check([row, partial, { id: "X" }]);
+  assert.deepEqual(withheld, {
+    ...saved, rejected_pieces: { L: null, R: 3 }, late_starts: null, late_shipments: null,
+    discarded_cycles: null, downtime_minutes: null, rework_minutes: null,
+  });
+  assert.deepEqual(check([partial, row]), withheld);
+  assert.deepEqual(check([{ id: "X" }])?.rejected_pieces, { L: null, R: null });
+  assert.deepEqual(saved, frozen);
 });
 
 test("spare origin and stock amounts use the declared currency and distinguish unknown from zero", async () => {
@@ -315,7 +383,11 @@ test("editing an old simulation asks for missing confirmations and preserves the
   assert.deepEqual(editableConfirmations(tooling), {
     tooling: {
       uses: [{ id: "x", match: null, fixture_revision: null, approved_fixtures: [] }],
-      invoices: [{ id: "bill", cancelled: null, disputed: null }], transfer: { received: true, state: null },
+      invoices: [{
+        id: "bill", cancelled: null, disputed: null, rejected_left: null, rejected_right: null,
+        scrap: null, rework_min: null, downtime_min: null, due: null, shipped: null,
+        scheduled_start: null, actual_start: null,
+      }], transfer: { received: true, state: null },
     },
   });
 });

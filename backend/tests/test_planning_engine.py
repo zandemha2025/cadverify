@@ -173,6 +173,7 @@ def test_invoice_matching_terms_fx_and_allocation():
     inputs = fit()
     case = inputs["tooling"]
     case["order"] = "0001"
+    case["invoice_route"] = "refurbish"
     invoice = {
         "order": "0001",
         "id": "0007",

@@ -1,5 +1,14 @@
 import { titleCase } from "./domain.ts";
-import { minor, readPath, rowsAt, type Change, type Inputs, type Path } from "./simulation.ts";
+import {
+  invoiceObservations,
+  invoiceRoutes,
+  minor,
+  readPath,
+  rowsAt,
+  type Change,
+  type Inputs,
+  type Path,
+} from "./simulation.ts";
 
 export type Kind = "count" | "integer" | "amount" | "text" | "choice" | "boolean";
 export type Control = { path: Path; label: string; kind: Kind; allowUnknown: boolean; options?: string[] };
@@ -190,15 +199,24 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
       "Invoice reconciliation",
       "An exact repeat counts once. A conflicting duplicate stays out of the comparison.",
     );
+    const routes = invoiceRoutes(inputs);
+    if (routes.length > 1)
+      actual(["tooling", "invoice_route"], "Invoice comparison route", "choice", true, routes);
     const invoice = group("Invoice status");
+    const observations = group(
+      "Invoice observations",
+      "Leave missing counts and days blank. Enter zero only when the record confirms it.",
+      3 * Object.keys(invoiceObservations).length,
+    );
     rowsAt(inputs, ["tooling", "invoices"]).forEach((row, i) => {
       const id = "Row " + (i + 1) + " · " + row.id + " · ";
       invoice(["tooling", "invoices", i, "disputed"], id + "disputed", "boolean");
       invoice(["tooling", "invoices", i, "cancelled"], id + "cancelled", "boolean");
       actual(["tooling", "invoices", i, "revision"], id + "revision", "text");
       actual(["tooling", "invoices", i, "cents"], id + row.currency, "amount", true);
-      for (const field of ["accepted", "rejected_left", "rejected_right", "downtime_min"])
-        actual(["tooling", "invoices", i, field], id + titleCase(field));
+      actual(["tooling", "invoices", i, "accepted"], id + "Accepted");
+      for (const [field, label] of Object.entries(invoiceObservations))
+        observations(["tooling", "invoices", i, field], id + label, "count", true);
     });
     const trial = group(
       "Process evidence",

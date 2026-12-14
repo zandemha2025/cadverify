@@ -121,6 +121,61 @@ async def test_pre_coverage_history_is_read_only_until_recalculated(planning, pl
     assert not fresh["stale"] and fresh["report"]["sector"]["material_review"]["RSL"]["covered"] == 8
 
 
+@pytest.mark.parametrize("missing", ["invoice_route", "rejected_left"])
+async def test_unsupported_invoice_figures_stay_in_history_but_cannot_enter_a_new_packet(
+    planning, plant, missing
+):
+    owner = planning["owner"]
+    body = preview_body("tooling-actuals")
+    case = body["inputs"]["tooling"]
+    if missing == "rejected_left":
+        for row in case["invoices"]:
+            row["rejected_left"] = 0
+    priced = await api.post(owner, api.BASE + "/preview", body, 200)
+    assert priced["report"]["sector"]["error_each_cents"] == 1
+    if missing == "invoice_route":
+        del case["invoice_route"]
+    else:
+        for row in case["invoices"]:
+            row.pop("rejected_left", None)
+    saved = await api.post(owner, api.SCENARIOS, {**body, "title": "Invoice comparison"})
+    path = api.SCENARIOS + "/" + saved["id"]
+    assert not saved["stale"]
+    if missing == "invoice_route":
+        assert saved["report"]["sector"]["error_each_cents"] is None
+        assert saved["report"]["sector"]["invoice_comparison_hold"]
+    else:
+        assert saved["report"]["sector"]["rejected_pieces"] == {"L": None, "R": 3}
+        assert saved["report"]["sector"]["error_each_cents"] == 1
+    # Recreate the intact pre-fix result with an inferred route or a missing count treated as zero.
+    async with get_session_factory()() as db:
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=plant[0]["org"], scenario_id=saved["id"], version=1)
+            .values(report=priced["report"], result_sha256=priced["result_sha256"])
+        )
+        await db.commit()
+    old = (await owner.get(path)).json()
+    assert old["integrity"] and old["stale"] and old["recheck_footwear"]
+    assert (await owner.get(path + "/packet")).status_code == 409
+    replay = (await owner.post(path + "/replay?version=1")).json()
+    assert not replay["matches"] and replay["report"] == saved["report"]
+    corrected = deepcopy(saved["inputs"])
+    corrected["tooling"]["options"].reverse()
+    corrected["tooling"]["invoice_route"] = "refurbish"
+    if missing == "rejected_left":
+        for row in corrected["tooling"]["invoices"]:
+            row["rejected_left"] = 0
+    fresh = await api.post(owner, path + "/revisions", {"expected_version": 1, "inputs": corrected})
+    assert not fresh["stale"] and fresh["report"]["sector"]["error_each_cents"] == 1
+    if missing == "rejected_left":
+        assert fresh["report"]["sector"]["rejected_pieces"] == {"L": 0, "R": 3}
+    assert (await owner.get(path + "/packet")).status_code == 200
+    history = (await owner.get(path + "?version=1")).json()
+    assert history["inputs"] == saved["inputs"] and history["input_sha256"] == saved["input_sha256"]
+    assert history["report"] == priced["report"] and history["result_sha256"] == priced["result_sha256"]
+
+
 async def test_prior_refurbishment_overbooking_requires_a_new_revision(planning, plant):
     owner = planning["owner"]
     body = preview_body("tooling-ramp")
