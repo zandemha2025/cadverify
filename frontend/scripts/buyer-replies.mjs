@@ -148,9 +148,15 @@ async function pageThroughReplies(page, base, frame, fits) {
     const quantity = await last.locator(".num p").innerText();
     const part = await last.locator("summary bdi").innerText();
     assert.equal(part, "Part ID aaaaaaaa…bbbbbbbb");
+    const search = panel.getByRole("searchbox");
+    await search.fill("2 parts");
+    await panel.getByText("Showing 1 of 1 · Newest first", { exact: true }).waitFor();
+    assert.equal(await panel.getByRole("article").locator(".num p").innerText(), "2 parts");
+    await fits();
+    await frame("reply-quantity-390");
     const terms = [quantity.split(" ")[0], quantity, part];
     for (const term of terms) {
-      await panel.getByRole("searchbox").fill(term);
+      await search.fill(term);
       await panel.getByText("Showing 1 of 1 · Newest first", { exact: true }).waitFor();
       assert.equal(await panel.getByRole("article").count(), 1, term);
       assert.equal(await last.locator("summary bdi").innerText(), part);

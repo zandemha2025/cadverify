@@ -49,10 +49,16 @@ export function replyQuantity(quantity: number): string {
 /** Search the complete reply list, newest first. Never infer a reply from free text. */
 export function supplierReplies<T extends GtRecord>(rows: T[], query: string): T[] {
   const needle = query.trim().normalize().toLowerCase();
-  return rows.filter((row) => row.unverified_quote === true && (!needle ||
-    [row.shop, row.part_id, replyPartLabel(row), String(row.quantity), replyQuantity(row.quantity)].some(
+  const quantity = /^(\d+|\d{1,3}(?:,\d{3})+)(?:\s+parts?)?$/.exec(needle)?.[1].replaceAll(",", "");
+  return rows.filter((row) => {
+    if (row.unverified_quote !== true) return false;
+    if (!needle || String(row.quantity) === quantity) return true;
+    // A formatted count or unit is explicit. Bare digits might also be part of a shop name or ID.
+    if (quantity && needle !== quantity) return false;
+    return [row.shop, row.part_id, replyPartLabel(row)].some(
       (value) => value?.normalize().toLowerCase().includes(needle),
-    )));
+    );
+  });
 }
 
 export function replyPartLabel({ part_number, part_id }: Pick<GtRecord, "part_number" | "part_id">): string {
