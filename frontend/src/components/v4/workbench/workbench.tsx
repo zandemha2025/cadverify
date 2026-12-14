@@ -16,9 +16,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { R } from "../routes";
 import { usePalette, useRegisterPaletteItems } from "../palette";
 import { Empty, Failed, Loading } from "../ui";
-import { displayQty, type LocalQuantity } from "./derive";
+import { breakdownQuantity, costedQtys, displayQty } from "./derive";
 import { problemHref, repricedHref, wbRecord, wbTabHref } from "./cost-url";
-import { getWb, loadSaved, matchesLocal, onRepriced, useWb } from "./session";
+import { loadSaved, matchesLocal, onRepriced, useWb } from "./session";
 import { WbHead, WbProviders, WbQtyCtx, lastTab, rememberTab, tabOf, useWbNav, wbHref, WB_TABS, type WbTab } from "./chrome";
 import { familyOf } from "../fix/problems";
 import { DecisionTab } from "./decision";
@@ -30,7 +30,6 @@ import "./workbench.css";
 export interface TabProps {
   part: string;
   qty: number | null;
-  setQty: (q: number) => void;
 }
 
 function Frame({ children, label }: { children: React.ReactNode; label: string }) {
@@ -86,13 +85,13 @@ function Inner({ part }: { part: string }) {
     if (asked) rememberTab(asked);
   }, [asked]);
 
-  // The order quantity is shared by Decision, Routing, Compare and History.
-  const [qty, setQtyState] = React.useState<LocalQuantity | null>(null);
   const lostLocal = local !== null && !matchesLocal(s, part, decisionId, local);
   const current = !lostLocal && s.key === part && (decisionId === null || s.decision?.id === decisionId);
   const report = current ? s.report : null;
-  const q = report ? displayQty(report, qParam, qty) : null;
-  const setQty = React.useCallback((n: number) => setQtyState({ report: getWb().report, param: qParam, q: n }), [qParam]);
+  const requested = report ? displayQty(report, qParam) : null;
+  const q = report && asked === "glass" && qParam === null
+    ? breakdownQuantity(costedQtys(report), null, requested)
+    : requested;
 
   const filename = current ? s.filename : null;
   const record = current ? wbRecord(s) : { decision: decisionId ?? undefined, local: local ?? undefined };
@@ -162,7 +161,7 @@ function Inner({ part }: { part: string }) {
       </Frame>
     );
   }
-  const props: TabProps = { part, qty: q, setQty };
+  const props: TabProps = { part, qty: q };
   const label = WB_TABS.find((t) => t.tab === tab)?.label ?? "Cost breakdown";
   return (
     <Frame label={label}>

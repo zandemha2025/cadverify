@@ -333,36 +333,31 @@ test("pickEstimate returns null (never a fabricated estimate) for an uncosted pr
   assert.equal(pickEstimate(r, "die_casting"), null);
 });
 
-/* ---- estimateHalfWidth: prefer confidence, then error band, then 0 - */
-
-test("estimateHalfWidth prefers the confidence band over the legacy error band", () => {
-  const e = est({
-    process: "cnc_milling",
-    quantity: 50,
-    unit_cost_usd: 10,
-    est_error_band_pct: 25,
-    confidence: {
-      low_usd: 8,
-      high_usd: 12,
-      point_usd: 10,
-      level: 0.8,
-      method: "assumption-band",
-      validated: false,
-      n_samples: 0,
-      half_width_pct: 14.7,
-      basis: "assumption",
-      label: "assumption-based, not yet validated",
-    },
-  });
-  assert.equal(estimateHalfWidth(e), 15, "rounds the confidence half-width, not the legacy band");
+test("compare cells preserve measured endpoints and never turn asymmetric ranges into a ± label", () => {
+  const confidence = {
+    low_usd: 9, high_usd: 14, point_usd: 10, level: 0.8, method: "measured-residual" as const,
+    validated: false, n_samples: 8, half_width_pct: 40, basis: "synthetic", label: "±40%",
+  };
+  const a = est({ process: "cnc_milling", quantity: 50, unit_cost_usd: 10, confidence });
+  const b = est({ process: a.process, quantity: 100, unit_cost_usd: 8, est_error_band_pct: 12.4 });
+  const [comparison] = buildCompareRows(report({ estimates: [a, b] }), 50, 100);
+  assert.equal(comparison.a.halfWidthPct, null);
+  assert.equal(comparison.a.range, "$9.00–$14.00 · Based on synthetic data");
+  assert.equal(comparison.b.halfWidthPct, 12.4);
+  assert.equal(comparison.b.range, null);
+  assert.equal(estimateHalfWidth({ ...a, confidence: { ...confidence, validated: true } }), null);
 });
 
-test("estimateHalfWidth falls back to the legacy error band, then 0, when confidence is absent", () => {
-  const withBand = est({ process: "p", quantity: 1, unit_cost_usd: 1, est_error_band_pct: 12.4 });
-  assert.equal(estimateHalfWidth(withBand), 12);
-
-  const noBandEstimate: CostEstimate = { ...withBand, est_error_band_pct: undefined as unknown as number };
-  assert.equal(estimateHalfWidth(noBandEstimate), 0);
+test("a percentage needs matching endpoints or an explicit legacy band", () => {
+  const e = est({ process: "cnc_milling", quantity: 50, unit_cost_usd: 10, est_error_band_pct: 25 });
+  const confidence = {
+    low_usd: 8, high_usd: 12, point_usd: 10, level: 0.8, method: "assumption-band" as const,
+    validated: false, n_samples: 0, half_width_pct: 20, basis: "assumption", label: "assumption",
+  };
+  assert.equal(estimateHalfWidth({ ...e, confidence }), 20);
+  assert.equal(estimateHalfWidth({ ...e, confidence: { ...confidence, half_width_pct: 14.7 } }), null);
+  assert.equal(estimateHalfWidth({ ...e, confidence: { ...confidence, high_usd: NaN } }), null);
+  assert.equal(estimateHalfWidth({ ...e, est_error_band_pct: undefined as unknown as number }), null);
 });
 
 /* ---- (e) parseCalibration: never invent a shop name --------------- */

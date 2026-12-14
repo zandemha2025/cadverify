@@ -96,6 +96,10 @@ test("headline estimate is the decision's pick at 10, else the first quantity", 
   const h = headlineEstimate(d);
   assert.equal(h?.process, "cnc_3axis");
   assert.equal(h?.quantity, 10);
+  assert.equal(headlineEstimate({ ...d, result: { ...d.result, estimates: [est({ material: "ABS" })] } }), null);
+  const legacy = { ...d, result: { decision: { make_now_process: "cnc_3axis" }, estimates: [est()] } };
+  assert.equal(headlineEstimate(legacy)?.material, "PEEK");
+  assert.equal(headlineEstimate({ ...legacy, result: { ...legacy.result, estimates: [est(), est({ material: "ABS" })] } }), null);
 });
 
 test("only labor-paid lines at the recorded labor rate scale", () => {

@@ -20,6 +20,7 @@ import { assignContext } from "@/lib/verify/program-api";
 import { bomAnnualVolume, fetchBomAncestry, type BomAncestry } from "@/lib/verify/bom";
 import { readVerification } from "@/lib/verify/verification";
 import { computeMeshHash } from "@/lib/verify/part-context";
+import { estimateInterval } from "@/lib/cost-range";
 import { CAD_ACCEPT } from "../pending-file";
 import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "./operation-coverage";
 import { R } from "../routes";
@@ -80,7 +81,7 @@ function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null, yea
     return { chip: "c-bad", verdict: excluded ? "Ruled out" : "Not priced", title: excluded ? "No route survives the declared conditions" : "No route was priced", line: excluded ? "Price withheld. The declared service conditions rule out every priced route." : r.reason ?? "The record has no recommendation.", rows: strikes.slice(0, 4), kicker };
   }
   if (!est) return { chip: "c-warn", verdict: "Not priced", title: "No finished price", line: "Recheck the part before using this recommendation.", rows: [], kicker };
-  const c = est.confidence;
+  const range = estimateInterval(est);
   const crossover = toolingCrossover(r);
   const rows: [string, string][] = [];
   const inHouse = v?.best_machine ? r.estimates.find((e) => e.quantity === q && v.per_route?.[e.process]?.best_machine === v.best_machine && hasFinishedPrice(e)) : null;
@@ -92,7 +93,7 @@ function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null, yea
     chip: rec.dfm_verdict === "fail" ? "c-bad" : "c-ok",
     verdict: rec.dfm_verdict === "fail" ? "Can't as drawn" : "Can make",
     title: `${methodName(rec.process)}, ${rec.material}`,
-    line: `${money(rec.unit_cost_usd)} each at ${qtyWord(q)}${c ? ` · ${money(c.low_usd)}–${money(c.high_usd)}, a ±${trimNum(c.half_width_pct, 0)}% ${c.validated ? "measured band" : "assumption band, not yet checked against your jobs"}` : ""} · ${crossover ? `tooling crossover ≈ ${qtyWord(Math.round(crossover))}` : "no tooling crossover"}`,
+    line: `${money(rec.unit_cost_usd)} each at ${qtyWord(q)}${range.basis ? ` · ${money(range.lo)}–${money(range.hi)} · ${range.basis}` : ""} · ${crossover ? `tooling crossover ≈ ${qtyWord(Math.round(crossover))}` : "no tooling crossover"}`,
     rows,
     kicker,
   };

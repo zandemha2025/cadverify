@@ -45,8 +45,19 @@ test("prices, ways, range and crossover come from the payload", () => {
   assert.equal(w[0].name, "3-axis milling · 6061-T6 Aluminum");
   assert.equal(w[0].note, "7–13 days");
   assert.equal(w[1].note, "Only after a design change: 5460 sidewall faces below 3.0° draft · 20–36 days");
-  assert.equal(pickRange(COST, 10), "3-axis milling at 10: $59.37–$178.11 (±50%, no real costs yet)");
+  assert.equal(pickRange(COST, 10), "3-axis milling · 6061-T6 Aluminum at 10: $59.37–$178.11 (±50% · No verified job data)");
   assert.equal(crossoverLine(COST), "Sand casting costs less from about 146 parts, after a design change");
+});
+
+test("a shared range names the chosen material and distinguishes synthetic data", () => {
+  const confidence = { low_usd: 9, high_usd: 14, point_usd: 10, half_width_pct: 40, method: "measured-residual", validated: false, n_samples: 8 };
+  const chosen = { ...COST.estimates[0], unit_cost_usd: 10, confidence };
+  const decision = { recommendation: { "10": chosen } };
+  const report = { ...COST, decision, estimates: [{ ...COST.estimates[0], material: "7075" }, chosen] };
+  assert.equal(pickRange(report, 10), "3-axis milling · 6061-T6 Aluminum at 10: $9.00–$14.00 (Based on synthetic data)");
+  assert.equal(pickRange({ ...report, estimates: [{ ...chosen, unit_cost_usd: 15 }] }, 10), null);
+  assert.equal(pickRange({ ...report, estimates: [chosen, chosen] }, 10), null);
+  assert.equal(pickRange({ ...report, estimates: [{ ...chosen, confidence: { ...confidence, low_usd: -1 } }] }, 10), null);
 });
 
 test("a requested supplier lot cannot borrow another quantity's prices", () => {

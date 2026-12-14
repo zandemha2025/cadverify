@@ -37,7 +37,7 @@ import {
   GhostButton,
   EmptyState,
   Spinner,
-  ConfidenceBand,
+  EstimateRange,
 } from "./primitives";
 import { useToast } from "./toast";
 
@@ -202,7 +202,6 @@ function RecordDetail({ id, onClose }: { id: string; onClose: () => void }) {
 
   const est = detail?.result ? makeNowEstimate(detail.result) : null;
   const drivers = driverViews(est);
-  const conf = est?.confidence ?? null;
   const verdictModel = detail
     ? recordVerdictModel(detail.result, {
         hasCostedRoute: Boolean(detail.make_now_process && est),
@@ -215,11 +214,6 @@ function RecordDetail({ id, onClose }: { id: string; onClose: () => void }) {
     ? { ...verdictModel, color: VERDICT_COLOR[verdictModel.tone] }
     : { text: "", kicker: "", tone: "neutral" as Tone, color: C.ink };
   const material = est?.material ?? detail?.result?.decision?.make_now_material ?? null;
-
-  const pf =
-    conf && conf.high_usd > conf.low_usd
-      ? (conf.point_usd - conf.low_usd) / (conf.high_usd - conf.low_usd)
-      : 0.5;
 
   const filename = detail?.filename ?? "record";
   const fullShareUrl =
@@ -364,19 +358,7 @@ function RecordDetail({ id, onClose }: { id: string; onClose: () => void }) {
                   <span style={{ color: C.ink55 }}>Σ line items = unit resource cost</span>
                   <span style={{ color: v.color }}>{USD(est.unit_cost_usd)}{v.tone === "pass" ? " ✓" : ""}</span>
                 </div>
-                <div style={{ marginTop: 12 }}>
-                  <ConfidenceBand validated={conf?.validated ?? false} pointFraction={pf} />
-                </div>
-                <p style={{ margin: "7px 0 0", fontFamily: MONO, fontSize: 10 }}>
-                  {conf ? (
-                    <span style={{ color: conf.validated ? C.pass : C.cond }}>
-                      {USD(conf.low_usd)} – {USD(conf.high_usd)} · ±{Math.round(conf.half_width_pct)}%{" "}
-                      {conf.validated ? `· validated · n=${conf.n_samples}` : `[assumption, not shop-validated] · n=${conf.n_samples}`}
-                    </span>
-                  ) : (
-                    <span style={{ color: C.cond }}>±{Math.round(est.est_error_band_pct)}% assumption band</span>
-                  )}
-                </p>
+                <EstimateRange estimate={est} />
               </>
             )}
 

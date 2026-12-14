@@ -23,6 +23,7 @@ import {
   cheapestWorkableAt,
   inHouseAt,
   rangeOf,
+  rangesOverlap,
   recordFacts,
   sharedQuantities,
   summaryLines,
@@ -147,16 +148,7 @@ export function CompareScreen() {
   const ratio = sa.rec && sb.rec && sa.rec.usd > 0 ? sb.rec.usd / sa.rec.usd : null;
   const rA = rangeOf(sa.rec?.est);
   const rB = rangeOf(sb.rec?.est);
-  const lohi = (r: ReturnType<typeof rangeOf>, usd: number) => {
-    const p = (r?.pct ?? 0) / 100;
-    return [usd * (1 - p), usd * (1 + p)];
-  };
-  const overlap = (() => {
-    if (!sa.rec || !sb.rec) return false;
-    const [a0, a1] = lohi(rA, sa.rec.usd);
-    const [b0, b1] = lohi(rB, sb.rec.usd);
-    return b0 <= a1 && a0 <= b1;
-  })();
+  const overlap = rangesOverlap(rA, rB);
 
   const table = ready && qv != null ? wayTable(ra, rb, qv) : [];
 
@@ -167,7 +159,7 @@ export function CompareScreen() {
     const c = waysCount(r, qv);
     return `${c.ok}${c.redesign ? `, plus ${c.redesign} after a redesign` : ""}`;
   };
-  const pickText = (s: typeof sa, r: ReturnType<typeof rangeOf>) => (s.rec ? `${s.cost}, ${wayLower(s.rec.process)}${r ? `, range ${r.text}` : ""}` : "no pick");
+  const pickText = (s: typeof sa, r: ReturnType<typeof rangeOf>) => (s.rec ? `${s.cost}, ${wayLower(s.rec.process)}${r ? `, range ${r.text} (${r.basis})` : ""}` : "no pick");
   const mineText = (s: typeof sa, f: RecordFacts) => (s.ih ? `${s.ih.machine ?? "your machine"}, ${wayLower(s.ih.process)}, ${money(s.ih.usd)}` : f.verdict && VERDICT[f.verdict] ? VERDICT[f.verdict][0].toLowerCase() : "not checked");
   const lead = (s: typeof sa) => (s.rec && s.rec.leadLo != null && s.rec.leadHi != null ? `${Math.round(s.rec.leadLo)}–${Math.round(s.rec.leadHi)} days` : "—");
   const diffs = ready
@@ -454,7 +446,7 @@ function Cell({ c }: { c: ReturnType<typeof wayTable>[number]["a"] }) {
     <span role="cell">
       <b className={cx(c.state === "redesign" && "w")}>{money(c.usd)}</b>
       <small>
-        {c.band != null ? `±${c.band}%` : "no range"}
+        {c.band ?? "no range"}
         {c.state === "redesign" ? " · needs redesign" : ""}
       </small>
     </span>

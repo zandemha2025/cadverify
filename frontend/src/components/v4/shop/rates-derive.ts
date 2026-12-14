@@ -6,6 +6,7 @@
  * API data; a value that isn't there isn't shown.
  */
 import type { Assumption, CostLine, EstimateRow, RecordDetail } from "./shop-api";
+import { hasFinishedPrice } from "../part/operation-coverage.ts";
 
 export type Prov = "yours" | "file" | "typ";
 
@@ -149,11 +150,9 @@ export function headlineEstimate(d: RecordDetail): EstimateRow | null {
   const rec = r.decision?.recommendation?.[String(qty)];
   const proc = rec?.process ?? r.decision?.make_now_process ?? d.make_now_process;
   const mat = rec?.material ?? r.decision?.make_now_material ?? null;
-  return (
-    r.estimates.find((e) => e.quantity === qty && e.process === proc && (mat == null || e.material === mat)) ??
-    r.estimates.find((e) => e.quantity === qty && e.process === proc) ??
-    null
-  );
+  const matches = r.estimates.filter((e) => e.quantity === qty && e.process === proc
+    && (mat == null || e.material === mat) && hasFinishedPrice(e));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 const LINE_NAMES: Record<string, string> = {

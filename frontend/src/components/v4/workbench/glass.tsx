@@ -12,6 +12,8 @@ import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import type { CostDriver, CostEstimate, CostOptions } from "@/lib/api";
 import { canOverrideDriver, costOverrideError, driverOverrideKey, driverRateLabel, driverRateUnit, parseDriverRate } from "@/lib/cost-views";
+import { estimateInterval, rangeBasis } from "@/lib/cost-range";
+import { RangeTrack } from "./range-track";
 import { deriveBreakeven } from "@/lib/breakeven";
 import { Empty, cx } from "../ui";
 import { sourceSummary } from "../part/model";
@@ -20,7 +22,6 @@ import {
   assumptionDraft,
   assumptionEdit,
   assumptionKey,
-  bandPct,
   costedQtys,
   decisionAt,
   driverValue,
@@ -99,22 +100,15 @@ function Editor({ edit, setEdit, apply }: { edit: Edit; setEdit: (e: Edit | null
   );
 }
 
-function bandTitle(conf: CostEstimate["confidence"] | null, band: number | null): string {
-  if (conf?.method === "measured-residual") return conf.validated ? "Range from past jobs" : "Range from synthetic data";
-  return band != null ? `Assumed range ±${band}%` : "Range";
-}
-
 function bandSub(conf: CostEstimate["confidence"] | null): string {
   if (!conf) return "No measured range for this estimate";
-  if (conf.method === "measured-residual") {
-    return conf.validated ? `Based on ${conf.n_samples} real job${conf.n_samples === 1 ? "" : "s"}` : "This range uses synthetic records.";
-  }
+  if (conf.method !== "assumption-band") return rangeBasis(conf);
   return /root-sum-square/.test(conf.basis ?? "")
     ? "Calculated from the assumed range on each cost line."
     : "Uses the stated range for this process family.";
 }
 
-export function GlassTab({ part, qty, setQty }: TabProps) {
+export function GlassTab({ part, qty }: TabProps) {
   const s = useWb();
   const sp = useSearchParams();
   const nav = useWbNav();
@@ -162,13 +156,7 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
   const pick = (process: string | null, material: string | null, quantity: number) => {
     setEdit(null);
     nav(wbHref("glass", part, { ...wbRecord(getWb()), proc: process, material, q: quantity }), true);
-    setQty(quantity);
   };
-  // The quantity read here is the breakdown's quantity: Summary opens at it, never at 10,000 by itself (ce-19).
-  React.useEffect(() => {
-    if (q != null && q !== qty) setQty(q);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q]);
 
   const runWith = (next: CostOptions, done: string) => {
     need("re-cost with this change", async () => {
@@ -255,10 +243,9 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
   const openRow = open === undefined ? drivers.find((d) => canOverrideDriver(d.name))?.name ?? null : open;
   const lines = lineRows(exact);
   const sum = sumCheck(exact);
-  const conf = exact.confidence ?? null;
-  const band = bandPct(exact);
-  const lo = conf?.low_usd ?? (band != null ? exact.unit_cost_usd * (1 - band / 100) : null);
-  const hi = conf?.high_usd ?? (band != null ? exact.unit_cost_usd * (1 + band / 100) : null);
+  const { lo, hi, band, basis } = estimateInterval(exact);
+  const conf = basis ? exact.confidence ?? null : null;
+  const bandTitle = band != null ? `Assumed range ±${band}%` : (basis === "Assumed range" ? basis : "Range");
   const delta = baseEst && ovKeys.length ? exact.unit_cost_usd - baseEst.unit_cost_usd : null;
   const gov = governance(drivers);
   const procLabel = chosen.name;
@@ -318,7 +305,7 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
             {lo != null && hi != null ? (
               <span className="num">
                 {money(lo)} to {money(hi)}
-                {conf?.method === "measured-residual" ? (conf.validated ? " · past jobs" : " · synthetic data") : " · assumed range"}
+                {` · ${basis}`}
               </span>
             ) : null}
             <span className={cx("src", delta != null && Math.abs(delta) >= 0.005 ? "s-yours" : "s-typ")}>
@@ -403,21 +390,11 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
             </section>
             <section className="panel" aria-labelledby="gb-conf">
               <div className="ph">
-                <h2 id="gb-conf">{bandTitle(conf, band)}</h2>
+                <h2 id="gb-conf">{bandTitle}</h2>
                 <span>{bandSub(conf)}</span>
               </div>
-              {lo != null && hi != null ? (
-                <>
-                  <div className="bandl num gbandl">
-                    <span>{money(lo)}</span>
-                    <span>{unit}</span>
-                    <span>{money(hi)}</span>
-                  </div>
-                  <div className={cx("band gband", conf?.validated && "val")} role="img" aria-label={`Range ${money(lo)} to ${money(hi)}, point ${unit}`}>
-                    <i />
-                  </div>
-                </>
-              ) : null}
+              {lo != null && hi != null &&
+                <RangeTrack low={lo} high={hi} price={exact.unit_cost_usd} verified={conf?.validated} inset />}
               <p style={{ margin: "6px 16px 14px", color: "var(--ink3)", fontSize: 12.5 }}>
                 {conf?.basis ?? (band != null ? `±${band}% stated error band on the point estimate.` : "No band stated.")}
               </p>
@@ -663,18 +640,15 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
                   ))}
                 </div>
                 <div className="gh">
-                  <span>{bandTitle(conf, band)}</span>
+                  <span>{bandTitle}</span>
                   <span>{lo != null && hi != null ? `${money(lo)}–${money(hi)}` : "—"}</span>
-                </div>
-                <div className={cx("band", conf?.validated && "val")} style={{ margin: "6px 12px 4px" }} aria-hidden="true">
-                  <i />
                 </div>
                 <p style={{ margin: "4px 12px 8px", color: "var(--ink2)", fontSize: 13 }}>
                   {bandSub(conf)}
                 </p>
                 <div className="note">
                   <b>Your file</b>
-                  <span>Your uploaded file and its analysis are kept for your organization.</span>
+                  <span>Your uploaded file and its analysis are kept in your workspace.</span>
                 </div>
               </div>
             ) : null}

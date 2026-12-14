@@ -6,7 +6,8 @@
  * number, and nothing here re-derives it.
  */
 import { money, wayName, findingName, SEVERITY } from "./words.ts";
-import { hasFinishedPrice, recommendedEstimate, toolingCrossover, type RoutePrice } from "../part/operation-coverage.ts";
+import { estimateRange, type RangeEstimate } from "./parts-derive.ts";
+import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "../part/operation-coverage.ts";
 
 export interface SharedAssumption {
   name: string;
@@ -16,15 +17,12 @@ export interface SharedAssumption {
   source: string;
 }
 
-export interface SharedEstimate extends RoutePrice {
+export interface SharedEstimate extends RangeEstimate {
   dfm_verdict?: string;
-  process: string;
   material: string;
-  quantity: number;
   dfm_ready: boolean;
   dfm_blockers?: string[];
   lead_time?: { low_days?: number; high_days?: number } | null;
-  confidence?: { low_usd: number; high_usd: number; half_width_pct: number; validated: boolean } | null;
 }
 
 export interface SharedCostLite {
@@ -170,10 +168,9 @@ export function pickRange(d: SharedCostLite, qty: number | null): string | null 
   if (qty == null) return null;
   const r = d.decision?.recommendation?.[String(qty)];
   if (!r) return null;
-  const e = recommendedEstimate(d.estimates, qty, r);
-  const c = e?.confidence;
-  if (!c || !Number.isFinite(c.low_usd) || !Number.isFinite(c.high_usd)) return null;
-  return `${wayName(r.process)} at ${qty.toLocaleString("en-US")}: ${money(c.low_usd)}–${money(c.high_usd)} (±${Math.round(c.half_width_pct)}%${c.validated ? ", from real costs" : ", no real costs yet"})`;
+  const range = estimateRange(d.estimates, qty, r);
+  if (!range) return null;
+  return `${wayName(r.process)} · ${r.material} at ${qty.toLocaleString("en-US")}: ${range.text} (${range.basis})`;
 }
 
 export function crossoverLine(d: SharedCostLite): string | null {

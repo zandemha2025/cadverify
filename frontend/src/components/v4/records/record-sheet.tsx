@@ -179,7 +179,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             <>
               <Fig k={`In-house at ${num(q)}`} v={money(mine.usd)} tone="ok" s={`${mine.machine ?? "Your machine"} · ${mine.material}`} />
               <Fig k={`Cheapest at ${num(q)}`} v={ch ? money(ch.usd) : "—"} s={ch ? way(ch.process) : `Not priced at ${num(q)}`} />
-              <Fig small k={`Range at ${num(q)}`} v={mineRange?.text ?? "—"} s={mineRange ? (mineRange.validated ? "In-house, from real costs" : "In-house, typical") : "No range"} />
+              <Fig small k={`Range at ${num(q)}`} v={mineRange?.text ?? "—"} s={mineRange ? `In-house · ${mineRange.basis}` : "No range"} />
             </>
           ) : (
             <>
@@ -498,7 +498,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               <span>Range at {num(q)}</span>
               <b className="num">
                 {range.text}
-                {range.pct != null ? ` · ±${range.pct}%` : ""}, {range.validated ? `from ${range.n} actual costs` : "no real costs yet"}
+                {range.pct != null ? ` · ±${range.pct}%` : ""} · {range.basis}
               </b>
             </>
           ) : null}

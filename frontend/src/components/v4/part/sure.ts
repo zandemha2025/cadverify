@@ -9,6 +9,7 @@ import type { CostEstimate, CostReport, ValidationResult } from "@/lib/api";
 import type { OwnedMachine } from "@/lib/verify/machine-api";
 import type { ServiceEnvironment } from "@/lib/verify/part-context";
 import { MATERIAL_CLASS_LABEL, costLines, dimsText, methodName, methodShort, money, plural, qtyWord, sourceSummary, trimNum } from "./model.ts";
+import { rangeBasis, usableInterval } from "../../../lib/cost-range.ts";
 import { hasFinishedPrice } from "./operation-coverage.ts";
 
 export type SureKind = "file" | "yours" | "typ";
@@ -73,11 +74,11 @@ export function estimateRange(e: CostEstimate) {
   if (!hasFinishedPrice(e)) return null;
   const c = e.confidence;
   if (!c && (!Number.isFinite(e.est_error_band_pct) || e.est_error_band_pct <= 0)) return null;
-  if (c && (!Number.isFinite(c.low_usd) || !Number.isFinite(c.high_usd) || c.high_usd < c.low_usd)) return null;
+  if (c && !usableInterval(c)) return null;
   const range = c ? `${money(c.low_usd)}–${money(c.high_usd)}` : `±${trimNum(e.est_error_band_pct)}%`;
   const assumed = !c || c.method === "assumption-band";
   if (assumed) return { range, basis: "Assumed range", assumed, validated: false };
-  const basis = c.validated ? `Based on ${plural(c.n_samples, "real job")}` : "Based on synthetic data";
+  const basis = rangeBasis(c);
   return { range, basis, assumed, validated: c.validated };
 }
 

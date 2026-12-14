@@ -23,6 +23,7 @@ import type {
 } from "@/lib/api";
 import { deriveBreakeven, readyAt, recommendAt, unitCostAt, type Breakeven, type ProcessCurve } from "../../../lib/breakeven.ts";
 import { flattenIssues, issueProcesses } from "../../../lib/dfm-scope.ts";
+import { estimateInterval } from "../../../lib/cost-range.ts";
 import { parseCalibration } from "../../../lib/cost-views.ts";
 import { finishedRows, gradeKey, hasFinishedPrice, readyToMake, recommendedEstimate, toolingCrossover } from "../part/operation-coverage.ts";
 import { openingQty } from "../part/model.ts";
@@ -163,7 +164,6 @@ export function decadeTicks(max: number): number[] {
   return out;
 }
 
-/** The quantity the Decision opens on: the engine's crossover, else the largest costed quantity. */
 /**
  * The quantity the breakdown opens at: the part page's own (part/model.ts openingQty: 10, else the
  * first priced quantity of 10 or more, else the largest), never the crossover or 10,000 by itself (ce-19).
@@ -173,10 +173,8 @@ export function defaultQty(report: CostReport): number {
   return openingQty(qs, null);
 }
 
-export type LocalQuantity = { report: CostReport | null; param: string | null; q: number };
-
-export function displayQty(report: CostReport, param: string | null, moved: LocalQuantity | null) {
-  if (moved?.report === report && moved.param === param) return moved.q;
+/** All tabs read the same committed selection, including after Back and Forward. */
+export function displayQty(report: CostReport, param: string | null) {
   const requested = Number(param);
   return Number.isSafeInteger(requested) && requested > 0 ? requested : defaultQty(report);
 }
@@ -215,10 +213,15 @@ export function estimateFor(report: CostReport, process: string, qty: number, ma
   return atNear.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a), atNear[0]);
 }
 
-export function bandPct(e: CostEstimate | null | undefined): number | null {
-  if (!e) return null;
-  const v = e.confidence?.half_width_pct ?? e.est_error_band_pct;
-  return v == null || !Number.isFinite(v) ? null : Math.round(v * 10) / 10;
+export function compactRange(e: CostEstimate | null) {
+  const { band, lo, hi } = estimateInterval(e);
+  if (lo == null || hi == null) return null;
+  return band != null ? `±${band}%` : `${money(lo)}–${money(hi)}`;
+}
+
+export function rangePosition(lo: number, hi: number, price: number) {
+  if (hi <= lo || price < lo || price > hi) return null;
+  return `${100 * (price - lo) / (hi - lo)}%`;
 }
 
 export interface CostAtRow {
@@ -262,6 +265,7 @@ export interface DecisionAt {
   exact: boolean;
   estimate: CostEstimate | null;
   band: number | null;
+  basis: string | null;
   lo: number | null;
   hi: number | null;
   leadLo: number | null;
@@ -282,10 +286,6 @@ export function decisionAt(report: CostReport, be: Breakeven, q: number, grade?:
   if (!rec) return null;
   const estimate = estimateFor(report, rec.curve.process, q, rec.curve.material);
   const exact = estimate?.quantity === q && estimate.unit_cost_usd === rec.unitCost;
-  const band = bandPct(estimate);
-  const conf = exact ? estimate?.confidence : null;
-  const lo = conf ? conf.low_usd : band != null ? rec.unitCost * (1 - band / 100) : null;
-  const hi = conf ? conf.high_usd : band != null ? rec.unitCost * (1 + band / 100) : null;
   return {
     curve: rec.curve,
     name: methodName(rec.curve.process),
@@ -293,9 +293,7 @@ export function decisionAt(report: CostReport, be: Breakeven, q: number, grade?:
     unit: rec.unitCost,
     exact,
     estimate,
-    band,
-    lo,
-    hi,
+    ...estimateInterval(estimate, rec.unitCost, exact),
     leadLo: estimate?.lead_time?.low_days ?? null,
     leadHi: estimate?.lead_time?.high_days ?? null,
   };
@@ -845,7 +843,7 @@ export interface CompareCell {
   qty: number;
   run: string;
   unit: number | null;
-  band: number | null;
+  range: string | null;
 }
 
 export interface CompareRow {
@@ -874,7 +872,7 @@ function compareRows(columns: Column[], byQuantity: boolean): CompareRow[] {
   const rows = [...grades].map(([key, { process, material }]) => {
     const cells = columns.map(({ run, qty }, i) => {
       const estimate = prices[i].get(key) ?? null;
-      return { process, qty, run, estimate, unit: estimate?.unit_cost_usd ?? null, band: bandPct(estimate) };
+      return { process, qty, run, estimate, unit: estimate?.unit_cost_usd ?? null, range: compactRange(estimate) };
     });
     const start = cells[0]?.estimate, end = cells[cells.length - 1]?.estimate;
     const change = byQuantity && start && end && readyToMake(start) === readyToMake(end) && start.unit_cost_usd > 0

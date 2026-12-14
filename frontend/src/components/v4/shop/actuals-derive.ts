@@ -5,6 +5,7 @@
  * costing/groundtruth.MIN_RESIDUALS (a test reads both from the Python source).
  */
 import { supplierDollars } from "../part/buy-price.ts";
+import { rangeBasis, symmetricPercent, usableInterval } from "../../../lib/cost-range.ts";
 import type { EstimateRow, GroundTruthIn } from "./shop-api";
 
 /** Real (non-stand-in) records an organization needs before recalibration runs. */
@@ -239,13 +240,17 @@ export function parseJob(f: JobForm): { ok: true; body: GroundTruthIn } | { ok: 
 /*  The range on one part                                               */
 /* ------------------------------------------------------------------ */
 
-export type PartRange = { point: number; low: number; high: number; pct: number | null; measured: boolean; n: number };
+export type PartRange = { point: number; low: number; high: number; pct: number | null; measured: boolean; basis: string };
 
 export function rangeOf(e: EstimateRow | null): PartRange | null {
   const c = e?.confidence;
-  if (!e || !c || typeof c.low_usd !== "number" || typeof c.high_usd !== "number") return null;
-  const point = typeof c.point_usd === "number" ? c.point_usd : e.unit_cost_usd;
-  return { point, low: c.low_usd, high: c.high_usd, pct: typeof c.half_width_pct === "number" ? c.half_width_pct : null, measured: !!c.validated, n: c.n_samples ?? 0 };
+  if (!e || !usableInterval(c)) return null;
+  const point = c.point_usd ?? e.unit_cost_usd;
+  if (!Number.isFinite(point) || point < c.low_usd || point > c.high_usd) return null;
+  return {
+    point, low: c.low_usd, high: c.high_usd, pct: symmetricPercent(c, e.unit_cost_usd),
+    measured: c.validated === true && c.method !== "assumption-band", basis: rangeBasis(c),
+  };
 }
 
 /** Where a value sits on the band's 6%–94% track. */

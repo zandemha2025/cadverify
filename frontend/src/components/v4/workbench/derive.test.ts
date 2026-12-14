@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CostEstimate, CostReport, ValidationResult } from "@/lib/api";
+import { selectedGrade, wbHref } from "./cost-url.ts";
 import { deriveBreakeven } from "../../../lib/breakeven.ts";
 import {
   DEFAULT_FORM,
@@ -17,6 +18,8 @@ import {
   chartModel,
   compareByQty,
   compareByRates,
+  compactRange,
+  rangePosition,
   costedQtys,
   costsAt,
   crossText,
@@ -513,16 +516,61 @@ test("Lines keeps two grades of a process separate, including a saved choice out
   assert.deepEqual(costedQtys(r), [100]);
 });
 
-test("A newly opened order size overrides the old slider on the same saved price", () => {
-  const r = report();
-  const moved = { report: r, param: "10", q: 75 };
-  assert.equal(displayQty(r, "10", moved), 75);
-  assert.equal(displayQty(r, "1000", moved), 1000);
-  assert.equal(displayQty(report(), "10", moved), 10);
-  assert.equal(displayQty(r, null, null), defaultQty(r));
-  for (const bad of ["", "Infinity", "-5", "0.2", "12.5", "NaN"]) {
-    assert.equal(displayQty(r, bad, null), defaultQty(r));
+test("Back restores the material and order whose price was ready to copy", () => {
+  const reportPA = report({
+    quantities: [10, 100, 1000],
+    estimates: [
+      est("cnc_3axis", 10, 20, { material: "PA12" }),
+      est("cnc_3axis", 100, 10, { material: "PA12" }),
+      est("cnc_3axis", 1000, 8, { material: "PA12" }),
+      est("cnc_3axis", 10, 15, { material: "PP" }),
+    ],
+  });
+  const read = (path: string) => {
+    const params = new URL(path, "https://example.test").searchParams;
+    return decisionSummary(reportPA, null, displayQty(reportPA, params.get("q")), selectedGrade(params));
+  };
+  const first = wbHref("history", "a", { decision: "saved", proc: "cnc_3axis", material: "PA12", q: 100 });
+  const second = wbHref("compare", "a", { decision: "saved", proc: "cnc_3axis", material: "PP", q: 10 });
+  for (const [path, expected] of [[first, "PA12 at quantity 100 · $10.00"], [second, "PP at quantity 10 · $15.00"],
+    [first, "PA12 at quantity 100 · $10.00"], [second, "PP at quantity 10 · $15.00"]]) {
+    assert(read(path).includes(expected));
   }
+});
+
+test("missing or invalid quantities default to the opening size", () => {
+  const r = report();
+  for (const bad of [null, "", "Infinity", "-5", "0.2", "12.5", "NaN"]) {
+    assert.equal(displayQty(r, bad), defaultQty(r));
+  }
+});
+
+test("Summary and Compare keep measured endpoints without mirroring the longer side", () => {
+  for (const validated of [true, false]) {
+    const c = { low_usd: 9, high_usd: 14, point_usd: 10, level: 0.8, method: "measured-residual" as const,
+      validated, n_samples: 8, half_width_pct: 40, basis: "", label: "" };
+    const e = est("cnc_3axis", 100, 10, { material: "PA12", confidence: c });
+    const r = report({ quantities: [100, 1000], estimates: [e, { ...e, quantity: 1000 }] });
+    const be = deriveBreakeven(r)!;
+    const at = decisionAt(r, be, 100, e)!;
+    assert.deepEqual([at.lo, at.hi, at.band], [9, 14, null]);
+    assert.equal(at.basis, validated ? "Based on 8 real cost records" : "Based on synthetic data");
+    const middle = decisionAt(r, be, 200, e)!;
+    assert.deepEqual([middle.lo, middle.hi, middle.band], [null, null, null]);
+    assert.equal(compareByQty(r, 100).rows[0].cells[0].range, "$9.00–$14.00");
+    assert.equal(rangePosition(9, 14, 10), "20%");
+    assert.equal(rangePosition(9, 14, 8), null);
+    assert.equal(rangePosition(9, 9, 9), null);
+  }
+});
+
+test("invalid endpoints cannot fall back to a different assumed range", () => {
+  const r = report();
+  const row = r.estimates.find(e => e.confidence)!;
+  row.confidence!.high_usd = NaN;
+  const at = decisionAt(r, deriveBreakeven(r)!, row.quantity, row)!;
+  assert.deepEqual([at.lo, at.hi, at.band], [null, null, null]);
+  assert.equal(compactRange(row), null);
 });
 
 test("a link names an exact quantity even before material links existed", () => {

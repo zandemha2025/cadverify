@@ -20,6 +20,7 @@ import type {
 } from "@/lib/api";
 import type { MakeabilityLattice } from "./verification";
 import { readVerification, verificationForRoute } from "./verification.ts";
+import { matchingPrice, priceRange } from "./price-range.ts";
 import { hasFinishedPrice, toolingCrossover } from "../../components/v4/part/operation-coverage.ts";
 
 /** Check the quoted lot first, even if only a different lot has a finished price. */
@@ -95,11 +96,9 @@ export interface PartStanding {
   unitCostUsd: number | null;
   costQty: number | null;
   withheld: boolean;
-  /** confidence.validated on the make-now estimate (false for every assumption
-   *  band today — no ground truth yet → the band renders HATCHED, n=0). */
   validated: boolean;
-  /** the honest band label, VERBATIM from the engine's confidence object, or null. */
   bandLabel: string | null;
+  bandFraction: number | null;
   /** confidence.n_samples on the make-now estimate, VERBATIM from the payload —
    *  null when the record carries no confidence object. NOT derived from
    *  `validated`: a STAND-IN calibration can be validated=false with n>0. */
@@ -136,7 +135,16 @@ export function deriveStanding(
     ? toolingCrossover(detail.result)
     : detail?.crossover_qty ?? null;
   const kind = detailWithheld ? "blocked" : standingKind(row);
-  const conf = est?.confidence;
+  const saved = detail?.id === row.cost_decision?.id ? detail?.result : null;
+  const process = row.recommended_route?.process ?? detail?.make_now_process ?? null;
+  const material = row.recommended_route?.material ??
+    (saved?.decision && saved.decision.make_now_process === process ? saved.decision.make_now_material : null);
+  const unitCostUsd = withheld ? null : row.unit_cost?.usd ?? est?.unit_cost_usd ?? null;
+  const costQty = row.unit_cost?.qty ?? est?.quantity ?? null;
+  const match = saved && costQty != null
+    ? matchingPrice(saved.estimates, process, costQty, unitCostUsd, material) : null;
+  const conf = match?.confidence;
+  const range = priceRange(conf);
   const rawMakeability = verificationForRoute(
     readVerification(detail?.result), row.recommended_route?.process ?? detail?.make_now_process,
   )?.verdict;
@@ -146,15 +154,16 @@ export function deriveStanding(
       : null;
   return {
     kind,
-    process: row.recommended_route?.process ?? detail?.make_now_process ?? null,
+    process,
     routeSource: row.recommended_route?.source ?? null,
-    material: row.recommended_route?.material ?? est?.material ?? null,
-    unitCostUsd: withheld ? null : row.unit_cost?.usd ?? est?.unit_cost_usd ?? null,
-    costQty: row.unit_cost?.qty ?? est?.quantity ?? null,
+    material: material ?? match?.material ?? null,
+    unitCostUsd,
+    costQty,
     withheld,
     // Prefer the record's own confidence flag; fall back to the row's.
     validated: !withheld && (conf?.validated ?? row.unit_cost?.validated ?? false),
-    bandLabel: withheld ? null : conf?.label ?? null,
+    bandLabel: range?.text ?? null,
+    bandFraction: range?.fraction ?? null,
     nSamples: withheld ? null : conf?.n_samples ?? null,
     crossoverQty: withheld ? null : crossover,
     recordId: row.cost_decision?.id ?? null,

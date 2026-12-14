@@ -3,18 +3,10 @@
 /**
  * COMPARE — two saved decisions and their route options.
  * Real GET /api/v1/cost-decisions/compare?ids=a,b (engine-computed structured
- * diff) for the deltas + crossover, plus each decision's /cost-decisions/{id}
- * detail for the honest confidence band on every figure (the compare endpoint
- * carries the numbers but not the bands, and DESIGN-DECISIONS is binding: a
- * figure is never presented fake-exact).
- *
- * NO fixtures: the two decisions are the user's own saved records, picked here.
- * Fewer than two records → the honest empty state, never invented rows. Every
- * ± band is read VERBATIM from the engine's per-estimate error band / confidence
- * (hatched = assumption n=0, solid = validated); a withheld band is stated, not
- * faked to an exact number.
+ * diff) for the deltas and crossover. Price ranges come from the matching
+ * saved record, when exactly one finished estimate supports the price.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   fetchCostDecisions,
   fetchCostDecision,
@@ -22,45 +14,15 @@ import {
   type CostDecisionSummary,
   type CostDecisionDetail,
   type CostComparison,
+  type CostEstimate,
 } from "@/lib/api";
 import { C, MONO, USD, NUM, procLabel, normProv } from "@/lib/verify/tokens";
 import { fractionToQty, qtyToFraction, nearestQty, makeNowEstimate } from "@/lib/verify/derive";
 import { crossoverSummary } from "@/lib/cost-decision";
 import { hasFinishedPrice, makeForComparison, toolingCrossover } from "@/components/v4/part/operation-coverage";
+import { matchingPrice, rangeText } from "../../lib/verify/price-range.ts";
 import { pricePath } from "@/components/v4/part/price-path";
 import { Kicker, ProvChip, GhostButton, EmptyState, Spinner } from "./primitives";
-
-/* ---- band lookup: process → qty → {pct, validated, n} from a detail report --- */
-interface Band {
-  pct: number | null;
-  validated: boolean;
-  n: number;
-  condition: "environment excluded" | "requires redesign" | null;
-}
-function bandIndex(detail: CostDecisionDetail | null): Map<string, Map<number, Band>> {
-  const idx = new Map<string, Map<number, Band>>();
-  for (const e of detail?.result?.estimates ?? []) {
-    if (!e.process || !hasFinishedPrice(e)) continue;
-    const inner = idx.get(e.process) ?? new Map<number, Band>();
-    inner.set(e.quantity, {
-      pct: Number.isFinite(e.est_error_band_pct) ? e.est_error_band_pct : null,
-      validated: e.confidence?.validated ?? false,
-      n: e.confidence?.n_samples ?? 0,
-      condition: e.environment_excluded ? "environment excluded" : e.dfm_ready === false ? "requires redesign" : null,
-    });
-    idx.set(e.process, inner);
-  }
-  return idx;
-}
-function bandFor(idx: Map<string, Map<number, Band>>, proc: string | null, qty: number): Band | null {
-  if (!proc) return null;
-  return idx.get(proc)?.get(qty) ?? null;
-}
-/** "$12.34 ±40% n=0" — the band read verbatim, hatched (n=…) until validated. */
-function bandText(b: Band | null): string {
-  if (!b || b.pct == null) return "band withheld";
-  return b.validated ? `±${Math.round(b.pct)}% validated` : `±${Math.round(b.pct)}% n=${b.n}`;
-}
 
 export function CompareScreen({ nav, initialRecordId }: {
   nav: (s: string) => void;
@@ -83,7 +45,6 @@ export function CompareScreen({ nav, initialRecordId }: {
   const [qty, setQty] = useState<number | null>(null); // panel-1 chosen qty
   const [routeSide, setRouteSide] = useState<"a" | "b">("a"); // panel-2 which decision's routes
   const [scrubFrac, setScrubFrac] = useState(0.5);
-  const reqRef = useRef(0);
 
   // 1) the record picker — the org's own saved decisions (most recent first).
   useEffect(() => {
@@ -142,7 +103,6 @@ export function CompareScreen({ nav, initialRecordId }: {
 
   // 2) load the engine-computed diff + both details whenever the pair changes.
   useEffect(() => {
-    const seq = ++reqRef.current;
     if (!idA || !idB || idA === idB) {
       setCmp(null);
       setDetA(null);
@@ -150,6 +110,7 @@ export function CompareScreen({ nav, initialRecordId }: {
       setLoading(false);
       return;
     }
+    let active = true;
     setLoading(true);
     setCmpErr(null);
     Promise.all([
@@ -158,7 +119,7 @@ export function CompareScreen({ nav, initialRecordId }: {
       fetchCostDecision(idB),
     ]).then(
       ([c, a, b]) => {
-        if (seq !== reqRef.current) return;
+        if (!active) return;
         setCmp(c);
         setDetA(a);
         setDetB(b);
@@ -166,7 +127,7 @@ export function CompareScreen({ nav, initialRecordId }: {
         setLoading(false);
       },
       (e) => {
-        if (seq !== reqRef.current) return;
+        if (!active) return;
         setCmpErr(e instanceof Error ? e.message : "Could not build the comparison");
         setCmp(null);
         setDetA(null);
@@ -174,11 +135,8 @@ export function CompareScreen({ nav, initialRecordId }: {
         setLoading(false);
       }
     );
-    return () => { reqRef.current++; };
+    return () => { active = false; };
   }, [idA, idB]);
-
-  const idxA = useMemo(() => bandIndex(detA), [detA]);
-  const idxB = useMemo(() => bandIndex(detB), [detB]);
 
   // shared quantities where BOTH decisions were costed (engine points, no interpolation).
   const sharedQtys = useMemo(() => {
@@ -266,8 +224,6 @@ export function CompareScreen({ nav, initialRecordId }: {
             cmp={cmp}
             detA={detA}
             detB={detB}
-            idxA={idxA}
-            idxB={idxB}
             labelA={labelOf(idA)}
             labelB={labelOf(idB)}
             sharedQtys={sharedQtys}
@@ -276,8 +232,6 @@ export function CompareScreen({ nav, initialRecordId }: {
           />
           <RoutePanel
             detail={routeSide === "a" ? detA : detB}
-            idxA={idxA}
-            idxB={idxB}
             labelA={labelOf(idA)}
             labelB={labelOf(idB)}
             side={routeSide}
@@ -345,8 +299,6 @@ function CalibrationPanel({
   cmp,
   detA,
   detB,
-  idxA,
-  idxB,
   labelA,
   labelB,
   sharedQtys,
@@ -356,8 +308,6 @@ function CalibrationPanel({
   cmp: CostComparison;
   detA: CostDecisionDetail;
   detB: CostDecisionDetail;
-  idxA: Map<string, Map<number, Band>>;
-  idxB: Map<string, Map<number, Band>>;
   labelA: string;
   labelB: string;
   sharedQtys: number[];
@@ -380,7 +330,9 @@ function CalibrationPanel({
       const a = qs ? cmp.unit_costs_by_process.a[p]?.[qs] ?? null : null;
       const b = qs ? cmp.unit_costs_by_process.b[p]?.[qs] ?? null : null;
       const delta = a != null && b != null && a !== 0 ? Math.round((100 * (b - a)) / a) : null;
-      return { p, a, b, delta, bandA: q != null ? bandFor(idxA, p, q) : null, bandB: q != null ? bandFor(idxB, p, q) : null };
+      const bandA = q == null ? null : matchingPrice(detA.result.estimates, p, q, a);
+      const bandB = q == null ? null : matchingPrice(detB.result.estimates, p, q, b);
+      return { p, a, b, delta, bandA, bandB };
     })
     .filter((r) => r.a != null || r.b != null);
 
@@ -461,14 +413,13 @@ function CalibrationPanel({
   );
 }
 
-/** A banded figure — cost with its ± band, never fake-exact. Withheld ≠ zero. */
-function Figure({ cost, band }: { cost: number | null; band: Band | null }) {
+function Figure({ cost, band }: { cost: number | null; band: CostEstimate | null }) {
   if (cost == null) return <span style={{ textAlign: "right", color: C.ink35 }}>—</span>;
   return (
     <span style={{ textAlign: "right", color: C.ink70, display: "inline-flex", flexDirection: "column", alignItems: "flex-end", lineHeight: 1.35 }}>
       <span>{USD(cost)}</span>
-      <span style={{ fontSize: 9.5, color: band?.validated ? C.pass : C.cond }}>{bandText(band)}</span>
-      {band?.condition && <span style={{ fontSize: 9.5, color: C.cond }}>{band.condition}</span>}
+      <span style={{ fontSize: 9.5, color: band?.confidence?.validated ? C.pass : C.cond }}>{rangeText(band)}</span>
+      {band?.dfm_ready === false && <span style={{ fontSize: 9.5, color: C.cond }}>requires redesign</span>}
     </span>
   );
 }
@@ -476,8 +427,6 @@ function Figure({ cost, band }: { cost: number | null; band: Band | null }) {
 /* ============================== PANEL 2 — routes =========================== */
 function RoutePanel({
   detail,
-  idxA,
-  idxB,
   labelA,
   labelB,
   side,
@@ -486,8 +435,6 @@ function RoutePanel({
   onScrub,
 }: {
   detail: CostDecisionDetail;
-  idxA: Map<string, Map<number, Band>>;
-  idxB: Map<string, Map<number, Band>>;
   labelA: string;
   labelB: string;
   side: "a" | "b";
@@ -495,7 +442,6 @@ function RoutePanel({
   scrubFrac: number;
   onScrub: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }) {
-  const idx = side === "a" ? idxA : idxB;
   const report = detail.result;
   const decision = report.decision;
   const toolProc = decision?.tooling_process;
@@ -503,11 +449,11 @@ function RoutePanel({
 
   const makeCurve = useMemo(() => report.quantities.flatMap((q) => {
     const pick = makeForComparison(report, q);
-    return pick ? [{ q, c: pick.unit_cost_usd, process: pick.process }] : [];
+    return pick ? [{ q, c: pick.unit_cost_usd, process: pick.process, material: pick.material }] : [];
   }), [report]);
   const toolCurve = useMemo(() => report.estimates
     .filter((e) => e.process === toolProc && hasFinishedPrice(e))
-    .map((e) => ({ q: e.quantity, c: e.unit_cost_usd }))
+    .map((e) => ({ q: e.quantity, c: e.unit_cost_usd, material: e.material }))
     .sort((a, b) => a.q - b.q), [report.estimates, toolProc]);
 
   const quantities = useMemo(() => {
@@ -567,9 +513,10 @@ function RoutePanel({
   const make = makeCurve.find((p) => p.q === snapQty);
   const makeAt = make?.c ?? null;
   const makeProc = make?.process ?? null;
-  const toolAt = toolCurve.find((p) => p.q === snapQty)?.c ?? null;
-  const makeBand = bandFor(idx, makeProc, snapQty);
-  const toolBand = bandFor(idx, toolProc, snapQty);
+  const tool = toolCurve.find((p) => p.q === snapQty);
+  const toolAt = tool?.c ?? null;
+  const makeBand = matchingPrice(report.estimates, makeProc, snapQty, makeAt, make?.material);
+  const toolBand = matchingPrice(report.estimates, toolProc, snapQty, toolAt, tool?.material);
   const makeWins = makeAt != null && toolAt != null && makeAt !== toolAt ? makeAt < toolAt : null;
   const noteColor = makeWins == null ? C.ink50 : makeWins ? C.pass : C.cond;
   const note =
@@ -615,8 +562,8 @@ function RoutePanel({
 
       <p style={{ margin: "10px 0 0", fontFamily: MONO, fontSize: 11, color: noteColor }}>qty {NUM(snapQty)} — {note}</p>
       <div style={{ margin: "6px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.ink55, display: "flex", flexWrap: "wrap", gap: "2px 10px" }}>
-        <span><span style={{ color: C.pass }}>make</span> {makeAt != null ? USD(makeAt) : "—"} <span style={{ color: makeBand?.validated ? C.pass : C.cond }}>{bandText(makeBand)}</span>/unit</span>
-        <span><span style={{ color: C.cond }}>acquire</span> {toolAt != null ? USD(toolAt) : "—"} <span style={{ color: toolBand?.validated ? C.pass : C.cond }}>{bandText(toolBand)}</span>/unit</span>
+        <span><span style={{ color: C.pass }}>make</span> {makeAt != null ? USD(makeAt) + "/unit" : "—"} <span style={{ color: makeBand?.confidence?.validated ? C.pass : C.cond }}>{rangeText(makeBand)}</span></span>
+        <span><span style={{ color: C.cond }}>acquire</span> {toolAt != null ? USD(toolAt) + "/unit" : "—"} <span style={{ color: toolBand?.confidence?.validated ? C.pass : C.cond }}>{rangeText(toolBand)}</span></span>
       </div>
       <p style={{ margin: "8px 0 0", fontFamily: MONO, fontSize: 9.5, color: C.ink35 }}>
         the scrub snaps to computed quantities — costs between engine points are not interpolated

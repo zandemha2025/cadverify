@@ -43,7 +43,8 @@ import {
   type FormDraft,
 } from "./derive";
 import { findPackage, markShared, recost, retryCost, setPackage, useShops, useWb, type WbState } from "./session";
-import { Dialog, WbHead, WbLink, useNeedFile, useToast, wbHref } from "./chrome";
+import { RangeTrack } from "./range-track";
+import { Dialog, WbHead, WbLink, useNeedFile, useToast, useWbNav, wbHref } from "./chrome";
 import { selectedGrade, wbRecord, wbTabHref } from "./cost-url";
 import { familyOf } from "../fix/problems";
 import { OptionsForm } from "./options-form";
@@ -241,7 +242,7 @@ function SavedCard({ filename }: { filename: string }) {
   );
 }
 
-export function DecisionTab({ part, qty, setQty }: TabProps) {
+export function DecisionTab({ part, qty }: TabProps) {
   const s = useWb();
   const sp = useSearchParams();
   const toast = useToast();
@@ -249,7 +250,15 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
   const report = s.report;
   const be = React.useMemo(() => (report ? deriveBreakeven(report) : null), [report]);
   const max = scaleMax(be);
-  const q = qty ?? 1;
+  const nav = useWbNav();
+  // Preview a drag locally. One completed move replaces this entry's quantity.
+  const dragging = React.useRef(false);
+  const [preview, setPreview] = React.useState<{ query: typeof sp; value: number } | null>(null);
+  const q = preview?.query === sp ? preview.value : qty ?? 1;
+  const selectQty = (value: number) => {
+    setPreview(null);
+    if (value !== qty) nav(wbTabHref("decision", part, wbRecord(s), value, sp), true);
+  };
   const grade = selectedGrade(sp);
   const at = report && be ? decisionAt(report, be, q, grade) : null;
   const priced = at?.estimate;
@@ -364,7 +373,23 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
                   max={1000}
                   step={1}
                   value={qToPos(q, max)}
-                  onChange={(e) => setQty(posToQ(Number(e.target.value), max))}
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    dragging.current = true;
+                  }}
+                  onChange={(e) => {
+                    const value = posToQ(e.currentTarget.valueAsNumber, max);
+                    if (dragging.current) setPreview({ query: sp, value });
+                    else selectQty(value);
+                  }}
+                  onPointerUp={(e) => {
+                    dragging.current = false;
+                    selectQty(posToQ(e.currentTarget.valueAsNumber, max));
+                  }}
+                  onPointerCancel={() => {
+                    dragging.current = false;
+                    setPreview(null);
+                  }}
                   aria-label="Order quantity"
                   aria-valuetext={`${qtyText(q)} ${q === 1 ? "part" : "parts"}`}
                 />
@@ -454,7 +479,7 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
               <div className="fig">
                 <span>{at.exact ? "Cost each" : "About, each"}</span>
                 <b className="num">{money(at.unit)}</b>
-                <small className="num">{at.band != null ? `±${at.band}%` : "No stated range"}</small>
+                <small className="num">{at.band != null ? `±${at.band}%` : at.basis ?? "No stated range"}</small>
               </div>
               <div className="fig">
                 <span>Lead time</span>
@@ -528,27 +553,11 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
             <div className="dbody">
               <p>
                 Each line is a stated formula on your file’s measured geometry, with typical, shop or your rates.{" "}
-                {!at.exact && at.band != null
-                  ? `The range applies the nearest order’s ±${at.band}% band to this estimate.`
-                  : at.estimate?.confidence?.validated
-                    ? `The range is measured against ${at.estimate.confidence.n_samples} real jobs.`
-                  : at.band != null
-                    ? `The range is the stated ±${at.band}% assumption band. No real jobs behind it yet.`
-                    : "No range is stated for this estimate."}
+                {at.basis ? at.basis + "." : "No range is stated for this quantity."}
               </p>
-              {at.lo != null && at.hi != null ? (
-                <>
-                  <div className="bandl num">
-                    <span>{money(at.lo)}</span>
-                    <span>{money(at.unit)}</span>
-                    <span>{money(at.hi)}</span>
-                  </div>
-                  <div className={cx("band", at.exact && at.estimate?.confidence?.validated && "val")} role="img" aria-label={`Range ${money(at.lo)} to ${money(at.hi)}`}>
-                    <i />
-                  </div>
-                </>
-              ) : null}
-              <p>Your uploaded file and its analysis are kept for your organization.</p>
+              {at.lo != null && at.hi != null &&
+                <RangeTrack low={at.lo} high={at.hi} price={at.unit} verified={at.exact && at.estimate?.confidence?.validated} />}
+              <p>Your uploaded file and its analysis are kept in your workspace.</p>
             </div>
           ) : trust ? (
             <div className="dbody">

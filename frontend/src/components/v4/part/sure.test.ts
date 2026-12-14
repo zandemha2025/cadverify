@@ -77,14 +77,14 @@ test("Cost keeps the measured shape visible with six default drivers, including 
   }
 });
 
-test("Cost uses actual endpoints for an asymmetric range and identifies real versus synthetic jobs", () => {
+test("Cost uses actual endpoints for an asymmetric range and identifies real cost records and synthetic inputs", () => {
   const confidence: CostConfidence = { low_usd: 6, high_usd: 10, point_usd: 7.5, level: 0.8, method: "measured-residual", validated: true, n_samples: 8, half_width_pct: 33, basis: "", label: "" };
   const s = sureOf("cost", input({}, { confidence }))!;
-  assert.match(s.line, /\$6\.00–\$10\.00 · Based on 8 real jobs$/);
+  assert.match(s.line, /\$6\.00–\$10\.00 · Based on 8 real cost records$/);
   assert.doesNotMatch(JSON.stringify(s), /±/);
   const standIn = sureOf("cost", input({}, { confidence: { ...confidence, validated: false } }))!;
   assert.match(standIn.line, /synthetic/i);
-  assert.doesNotMatch(standIn.line, /real jobs|±/);
+  assert.doesNotMatch(standIn.line, /real cost records|±/);
 });
 
 test("Older reports keep their stated assumption band without inventing sources or prices", () => {

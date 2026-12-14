@@ -198,13 +198,29 @@ test("words", () => {
   assert.equal(shortWhen("2026-10-17T05:00:00", new Date("2026-10-18T12:00:00")), "Oct 17");
 });
 
+test("a part preview only shows the range for the exact grade, price and quantity", async () => {
+  const { peekFigs, verdictOf } = await import("./parts-derive.ts");
+  const row = part({ unit_cost: { usd: 10, qty: 10, withheld: false, withheld_reason: null, validated: true } });
+  const confidence = { low_usd: 9, high_usd: 14, point_usd: 10, half_width_pct: 40, method: "measured-residual", validated: true, n_samples: 8 };
+  const chosen = { process: "cnc_3axis", material: "6061-T6 Aluminum", quantity: 10, unit_cost_usd: 10, confidence };
+  const other = { ...chosen, material: "7075", confidence: { ...confidence, low_usd: 8 } };
+  const range = (...estimates: typeof chosen[]) => peekFigs(row, verdictOf(row, null), { result: { estimates } }).find((f) => f.k === "Range");
+  assert.deepEqual(range(other, chosen), { k: "Range", v: "$9.00–$14.00", s: "Based on 8 real cost records" });
+  assert.equal(range(other), undefined);
+  assert.equal(range(chosen, chosen), undefined);
+  assert.equal(range({ ...chosen, material: "" }), undefined);
+  assert.equal(range({ ...chosen, quantity: 100 }), undefined);
+  assert.equal(range({ ...chosen, unit_cost_usd: 15 }), undefined);
+  assert.equal(range({ ...chosen, confidence: { ...confidence, high_usd: Infinity } }), undefined);
+});
+
 test("peek figures: price, range and machine; withheld stays withheld", async () => {
   const { peekFigs, verdictOf: vo } = await import("./parts-derive.ts");
   const row = part();
   const v = vo(row, { verdict: "makeable_in_house", stale: false, gap: null });
-  const d = { result: { estimates: [{ process: "cnc_3axis", quantity: 10, unit_cost_usd: 19.05, confidence: { low_usd: 9.53, high_usd: 28.58, half_width_pct: 50, validated: false } }], verification: { per_route: { cnc_3axis: { verdict: "makeable_in_house", best_machine: "Haas VF-2" } } } } };
+  const d = { result: { estimates: [{ process: "cnc_3axis", material: "6061-T6 Aluminum", quantity: 10, unit_cost_usd: 19.05, confidence: { low_usd: 9.53, high_usd: 28.58, half_width_pct: 50, validated: false, method: "assumption-band" } }], verification: { per_route: { cnc_3axis: { verdict: "makeable_in_house", best_machine: "Haas VF-2" } } } } };
   const f = peekFigs(row, v, d);
-  assert.deepEqual(f.map((x) => `${x.k}=${x.v}|${x.s}`), ["Each, at 10=$19.05|Haas VF-2, yours", "Range=$9.53–$28.58|±50%, no real costs yet", "Machines=On your machines|3-axis milling · 6061-T6 Aluminum"]);
+  assert.deepEqual(f.map((x) => `${x.k}=${x.v}|${x.s}`), ["Each, at 10=$19.05|Haas VF-2, yours", "Range=$9.53–$28.58|±50% · Assumed range", "Machines=On your machines|3-axis milling · 6061-T6 Aluminum"]);
   const w = part({ unit_cost: { usd: null, qty: 10, withheld: true, withheld_reason: "thin", validated: false } });
   assert.equal(peekFigs(w, vo(w, null), null)[0].v, "Withheld");
   assert.equal(peekFigs(w, vo(w, null), null).length, 2, "no range for a withheld price");

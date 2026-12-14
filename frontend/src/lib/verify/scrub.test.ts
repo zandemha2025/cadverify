@@ -107,6 +107,17 @@ test("environment-excluded estimates cannot appear in the quantity interpolation
   assert.equal(interpUnitCost(report([excluded]), "mjf", 100).unit, null);
 });
 
+test("the scrub cannot attach one row's confidence to another row's price", () => {
+  const a = { ...est("mjf", 1, 10), confidence: { validated: true } as CostEstimate["confidence"] };
+  const cost = report([a, { ...a, unit_cost_usd: 15, confidence: undefined }]);
+  cost.quantities = [1];
+  cost.decision = { make_now_process: "mjf", make_now_material: "PP",
+    recommendation: { 1: a } } as CostReport["decision"];
+  const selected = scrubSelection(cost, 0);
+  assert.equal(selected.estimate, a);
+  assert.equal(selected.confidence, null);
+});
+
 test("one quantity selection keeps route, material, price and confidence together", () => {
   const fdm = { ...est("fdm", 1, 30), confidence: { validated: true } as CostEstimate["confidence"] };
   const mjf = est("mjf", 100, 3.52);

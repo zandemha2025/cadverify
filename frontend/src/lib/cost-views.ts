@@ -19,6 +19,8 @@ import { procLabel, verdictLabel, verdictTone } from "./status.ts";
 import { crossoverSummary } from "./cost-decision.ts";
 import { routeScopedDfmVerdict } from "./dfm-scope.ts";
 import { routeDfmOutcome } from "./verify/derive.ts";
+import { priceRange } from "./verify/price-range.ts";
+import { symmetricPercent } from "./cost-range.ts";
 import { deriveBreakeven, posToQty, qtyToPos, readyAt, recommendAt, unitCostAt } from "./breakeven.ts";
 import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
 
@@ -218,9 +220,11 @@ export function pickEstimate(
   );
 }
 
-/** Half-width % for an estimate (prefer the confidence band, else the error band). */
-export function estimateHalfWidth(e: CostEstimate): number {
-  return Math.round(e.confidence?.half_width_pct ?? e.est_error_band_pct ?? 0);
+/** A legacy percentage is usable only when the report has no interval. */
+export function estimateHalfWidth(e: CostEstimate): number | null {
+  if (e.confidence) return symmetricPercent(e.confidence, e.unit_cost_usd);
+  const pct = e.est_error_band_pct;
+  return Number.isFinite(pct) && pct >= 0 ? pct : null;
 }
 
 /** Format an assumption value the way the engine speaks it ($52/hr, 0.8, 1.1×). */
@@ -303,12 +307,14 @@ export function buildCompareRows(
       a: {
         unitCost: a.unit_cost_usd,
         halfWidthPct: estimateHalfWidth(a),
+        range: priceRange(a.confidence)?.text ?? null,
         dfmReady: a.dfm_ready,
         redesign: !a.dfm_ready,
       },
       b: {
         unitCost: b.unit_cost_usd,
         halfWidthPct: estimateHalfWidth(b),
+        range: priceRange(b.confidence)?.text ?? null,
         dfmReady: b.dfm_ready,
         redesign: !b.dfm_ready,
       },

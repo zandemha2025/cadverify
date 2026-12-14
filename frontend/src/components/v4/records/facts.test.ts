@@ -20,6 +20,7 @@ import {
   keepRecord,
   outcomeLocks,
   rangeOf,
+  rangesOverlap,
   recordFacts,
   routeOptions,
   sharedQuantities,
@@ -192,9 +193,30 @@ test("cost inputs keep only dollar drivers and say where each came from", () => 
   const e = routeOptions(report(), 10)[0].est;
   const lines = costLines(e);
   assert.deepEqual(lines.map((l) => [l.label, l.usd, l.srcLabel]), [["Material, API 13Cr", 0.12, "Typical"], ["Machine", 1.43, "Yours"]]);
-  assert.deepEqual(rangeOf(e), { text: "$15.77–$47.31", pct: 50, validated: false, n: 0 });
+  assert.deepEqual(rangeOf(e), { low: 15.77, high: 47.31, text: "$15.77–$47.31", pct: 50, basis: "Assumed range" });
   const plain = rangeOf(cheapestAt(report(), 10)?.est);
   assert.equal(plain?.text, "$6.75–$23.25");
+  assert.equal(plain?.basis, "Assumed range");
+});
+
+test("record and comparison keep the measured endpoints and the correct evidence", () => {
+  const e = routeOptions(report(), 10)[0].est;
+  const confidence = { ...e.confidence!, method: "measured-residual" as const, low_usd: 9, high_usd: 14, point_usd: 10, half_width_pct: 40, n_samples: 8, validated: true };
+  const row = { ...e, unit_cost_usd: 10, est_error_band_pct: 40, confidence };
+  assert.deepEqual(rangeOf(row), { low: 9, high: 14, text: "$9.00–$14.00", pct: null, basis: "Based on 8 real cost records" });
+  const second = rangeOf({ ...row, confidence: undefined, unit_cost_usd: 7, est_error_band_pct: 10 });
+  assert.equal(rangesOverlap(rangeOf(row), second), false, "$9–$14 does not overlap $6.30–$7.70");
+  const touching = rangeOf({ ...row, unit_cost_usd: 15, confidence: { ...confidence, low_usd: 14, high_usd: 16, point_usd: 15 } });
+  assert.equal(rangesOverlap(rangeOf(row), touching), true);
+  assert.equal(rangesOverlap(rangeOf(row), null), false);
+  const cell = (estimate: CostEstimate) => wayCell(report({ estimates: [estimate] }), e.process, e.quantity);
+  assert.equal(cell(row)?.band, "$9.00–$14.00 · Based on 8 real cost records");
+  const synthetic = { ...row, confidence: { ...confidence, validated: false } };
+  assert.equal(cell(synthetic)?.band, "$9.00–$14.00 · Based on synthetic data");
+  const reversed = { ...row, confidence: { ...confidence, low_usd: 15 } };
+  assert.equal(rangeOf(reversed), null);
+  assert.equal(cell(reversed)?.band, null);
+  assert.equal(rangeOf({ ...row, confidence: undefined, est_error_band_pct: -40 }), null);
 });
 
 test("a spec's cost input reads as the spec is named (buyer-07)", () => {
@@ -209,7 +231,7 @@ test("a spec's cost input reads as the spec is named (buyer-07)", () => {
 
 test("compare: cheapest workable material per way, redesign-only and ruled-out cells", () => {
   const r = report();
-  assert.deepEqual(wayCell(r, "cnc_3axis", 10), { usd: 31.54, band: 50, state: "ok", material: "API 13Cr" });
+  assert.deepEqual(wayCell(r, "cnc_3axis", 10), { usd: 31.54, band: "±50% · Assumed range", state: "ok", material: "API 13Cr" });
   assert.equal(wayCell(r, "forging", 10)?.state, "redesign");
   assert.equal(wayCell(r, "die_casting", 10)?.state, "out");
   assert.equal(wayCell(r, "sla", 10), null);

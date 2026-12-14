@@ -2,12 +2,13 @@
 
 /**
  * Light-instrument primitives for the Verify workspace. Explicit-hex and theme-
- * independent inside the shared light-first ScaleCAD shell. These are the
- * honesty atoms: a provenance dot/chip, the hatched
- * (assumption) vs solid (validated) band, cards, kicker, and empty states.
+ * independent inside the shared light-first ScaleCAD shell. Hatched bands
+ * denote unvalidated data, including synthetic data.
  */
 import * as React from "react";
 import { C, MONO, PROV, type Prov } from "@/lib/verify/tokens";
+import type { CostEstimate } from "@/lib/api";
+import { priceRange, rangeText } from "../../lib/verify/price-range.ts";
 
 export function ProvDot({ p, size = 8 }: { p: Prov; size?: number }) {
   const m = PROV[p];
@@ -105,9 +106,7 @@ export function Card({
   );
 }
 
-/** The measurement band: HATCHED = assumption awaiting validation; SOLID =
- *  measured/validated. `validated` and `label` are rendered VERBATIM from the
- *  engine's confidence object — never a fabricated ±X%. Withheld ≠ zero. */
+/** Only ranges validated against real cost records get a solid bar. */
 export function ConfidenceBand({
   validated,
   pointFraction = 0.5,
@@ -149,6 +148,23 @@ export function ConfidenceBand({
           transform: "translateX(-1px)",
         }}
       />
+    </div>
+  );
+}
+
+export function EstimateRange({ estimate, exact = true, prefix }: {
+  estimate: CostEstimate | null;
+  exact?: boolean;
+  prefix?: string;
+}) {
+  const c = exact ? estimate?.confidence : null;
+  const range = priceRange(c);
+  return (
+    <div style={{ marginTop: 10 }}>
+      {range?.fraction != null && <ConfidenceBand validated={c?.validated === true} pointFraction={range.fraction} />}
+      <p style={{ margin: "6px 0 0", fontFamily: MONO, fontSize: 10, lineHeight: 1.6, color: c?.validated && range ? C.pass : C.cond }}>
+        {prefix}{exact ? rangeText(estimate) : "Confidence withheld — this quantity has not been computed."}
+      </p>
     </div>
   );
 }

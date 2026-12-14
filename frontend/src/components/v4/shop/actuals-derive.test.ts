@@ -86,10 +86,21 @@ test("log a job: machine hours alone are an actual; neither is asked for", () =>
 test("a part's range comes from its estimate's band", () => {
   const e = { unit_cost_usd: 31.54, confidence: { low_usd: 15.77, high_usd: 47.31, point_usd: 31.54, half_width_pct: 50, validated: false, n_samples: 0 } } as EstimateRow;
   const r = rangeOf(e)!;
-  assert.deepEqual(r, { point: 31.54, low: 15.77, high: 47.31, pct: 50, measured: false, n: 0 });
+  assert.deepEqual(r, { point: 31.54, low: 15.77, high: 47.31, pct: 50, measured: false, basis: "No verified job data" });
   assert.equal(Math.round(bandPos(r, r.point)), 50);
   assert.equal(bandPos(r, r.low), 6);
   assert.equal(rangeOf(null), null);
+});
+
+test("the shop chart distinguishes adjusted, synthetic and invalid ranges", () => {
+  const confidence = { low_usd: 9, high_usd: 14, point_usd: 10, half_width_pct: 40, method: "measured-residual", validated: true, n_samples: 8 };
+  const row: EstimateRow = { process: "cnc_3axis", material: "6061-T6", quantity: 10, unit_cost_usd: 11, confidence, drivers: [] };
+  const r = rangeOf(row)!;
+  assert.deepEqual(r, { point: 10, low: 9, high: 14, pct: null, measured: true, basis: "Based on 8 real cost records" });
+  assert.equal(bandPos(r, r.point), 23.6);
+  assert.deepEqual(rangeOf({ ...row, confidence: { ...confidence, validated: false } }), { ...r, measured: false, basis: "Based on synthetic data" });
+  assert.equal(rangeOf({ ...row, confidence: { ...confidence, high_usd: 8 } }), null);
+  assert.equal(rangeOf({ ...row, confidence: { ...confidence, point_usd: NaN } }), null);
 });
 
 test("the replies view finds supplier responses outside the newest 25 jobs", () => {

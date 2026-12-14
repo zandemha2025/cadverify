@@ -11,6 +11,7 @@
 import type { CostDriver, CostEstimate, CostReport, Issue, ProcessScore, ValidationResult } from "@/lib/api";
 import type { OwnedMachine } from "@/lib/verify/machine-api";
 import type { FitFailure, PerRouteFit } from "@/lib/verify/verification";
+import { estimateInterval } from "../../../lib/cost-range.ts";
 import { gapText, readVerification } from "../../../lib/verify/verification.ts";
 import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
@@ -524,9 +525,9 @@ export function dfmMeta(m: Method): string {
 export function priceMeta(m: Method, q: number): string | null {
   const e = m.prices.get(q);
   if (!e || m.verdict === "out") return null;
-  const lo = e.confidence?.low_usd ?? e.unit_cost_usd * (1 - e.est_error_band_pct / 100);
-  const hi = e.confidence?.high_usd ?? e.unit_cost_usd * (1 + e.est_error_band_pct / 100);
-  return `Could be ${money(lo)}–${money(hi)} · ${days(e.lead_time?.low_days, e.lead_time?.high_days)} at ${qtyWord(q)}`;
+  const { lo, hi } = estimateInterval(e);
+  const range = lo != null && hi != null ? `Could be ${money(lo)}–${money(hi)} · ` : "";
+  return `${range}${days(e.lead_time?.low_days, e.lead_time?.high_days)} at ${qtyWord(q)}`;
 }
 
 export function methodWhy(m: Method, materialClass: string | null): string {
@@ -721,8 +722,8 @@ export function biggestTypicalNote(e: CostEstimate | null | undefined, where: st
   if (top.src.kind !== "typ" || e.unit_cost_usd <= 0) return null;
   const share = top.value / e.unit_cost_usd;
   const word = share >= 0.45 && share <= 0.55 ? "half" : share > 0.55 ? "most" : `${Math.round(share * 100)}%`;
-  const c = e.confidence;
-  const range = c ? ` Range ${money(c.low_usd)}–${money(c.high_usd)} (±${trimNum(c.half_width_pct, 0)}%, ${c.validated ? "checked against your jobs" : "not yet checked against your jobs"}).` : "";
+  const { lo, hi, basis } = estimateInterval(e);
+  const range = basis ? ` ${basis} · ${money(lo)}–${money(hi)}.` : "";
   return {
     title: `${top.name.split(",")[0]} is ${word} of the ${where} cost, and it's a typical value`,
     text: `${money(top.value)} of ${money(e.unit_cost_usd)}: ${top.how}.${range} Lead ${days(e.lead_time?.low_days, e.lead_time?.high_days)} from a queue model, not your schedule.`,

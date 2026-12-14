@@ -6,6 +6,8 @@
  */
 import type { Bucket, FitGap, Makeability, PartRow } from "./model.ts";
 import { money, wallWords, wayName } from "./words.ts";
+import { rangeBasis, symmetricPercent, usableInterval, type CostInterval } from "../../../lib/cost-range.ts";
+import { hasFinishedPrice, type RoutePrice } from "../part/operation-coverage.ts";
 
 /** The verdict groups the Machines filter offers. */
 export type VerdictKey = "in" | "design" | "machine" | "out" | "outside" | "unknown" | "invalid";
@@ -237,12 +239,30 @@ export function partsFacts(total: number, costed: number, c: Record<VerdictKey |
   return facts;
 }
 
+export interface RangeEstimate extends RoutePrice {
+  process: string;
+  material?: string | null;
+  quantity: number;
+  confidence?: CostInterval | null;
+}
+
+/** A preview and a shared link must use the same unambiguous row as the quoted price. */
+export function estimateRange(rows: RangeEstimate[], qty: number, pick: RoutePrice & { process: string; material: string }) {
+  if (!pick.material || !hasFinishedPrice(pick)) return null;
+  const matches = rows.filter((e) => e.process === pick.process && e.material === pick.material
+    && e.quantity === qty && e.unit_cost_usd === pick.unit_cost_usd && hasFinishedPrice(e));
+  const c = matches.length === 1 ? matches[0].confidence : null;
+  if (!usableInterval(c)) return null;
+  const pct = symmetricPercent(c, pick.unit_cost_usd);
+  return { text: `${money(c.low_usd)}–${money(c.high_usd)}`, basis: `${pct == null ? "" : `±${pct}% · `}${rangeBasis(c)}` };
+}
+
 /** The parts of GET /cost-decisions/{id} the peek reads. */
 export interface DecisionLite {
   created_at?: string;
   result?: {
     geometry?: { bbox_mm?: number[] } | null;
-    estimates?: { process: string; quantity: number; unit_cost_usd: number; confidence?: { low_usd: number; high_usd: number; half_width_pct: number; validated: boolean } }[];
+    estimates?: RangeEstimate[];
     verification?: { per_route?: Record<string, { verdict: string; best_machine: string | null }> } | null;
   } | null;
 }
@@ -268,12 +288,10 @@ export function peekFigs(row: PartRow, v: Verdict, d: DecisionLite | null): Peek
   if (uc?.withheld) figs.push({ k: "Price", v: "Withheld", c: "warn", s: "Process needs a design change" });
   else if (uc && uc.usd != null) figs.push({ k: uc.qty != null ? `Each, at ${uc.qty.toLocaleString("en-US")}` : "Each", v: money(uc.usd), s: maker });
   else figs.push({ k: "Price", v: "Not priced", s: row.lifecycle_state === "Drafted" ? "Checked, not costed" : "No price for this way" });
-  if (uc && !uc.withheld && uc.usd != null && route && d?.result?.estimates) {
-    const e = d.result.estimates.find((x) => x.process === route && x.quantity === uc.qty);
-    const c = e?.confidence;
-    if (c && Number.isFinite(c.low_usd) && Number.isFinite(c.high_usd)) {
-      figs.push({ k: "Range", v: `${money(c.low_usd)}–${money(c.high_usd)}`, s: `±${Math.round(c.half_width_pct)}%${c.validated ? ", from your real costs" : ", no real costs yet"}` });
-    }
+  const material = row.recommended_route?.material;
+  if (uc && !uc.withheld && uc.usd != null && uc.qty != null && route && material && d?.result?.estimates) {
+    const range = estimateRange(d.result.estimates, uc.qty, { process: route, material, unit_cost_usd: uc.usd });
+    if (range) figs.push({ k: "Range", v: range.text, s: range.basis });
   }
   // me-22: the price is the pick; when the pick is outside but a machine of yours makes it another way,
   // the drawer says that way and its price, not "Outside" above "On your machines".

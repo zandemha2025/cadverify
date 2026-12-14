@@ -149,6 +149,11 @@ async function checkBreakdown({ page, base, metal, target, selected, frame, fits
 
   const cell = page.getByRole("complementary", { name: "This cell, line by line" });
   const copy = page.getByRole("complementary", { name: "Decision summary", exact: true });
+  await openTab("History", "history", 100);
+  const firstURL = page.url();
+  const savedText = await copy.locator(".sum").textContent();
+  assert(savedText.includes("5-axis milling") && savedText.includes(selected.material));
+  assert(savedText.includes("quantity 100 · " + money(changed.price)));
   await openTab("Compare", "compare", 100);
   await cell.getByRole("heading", { name: "5-axis milling at 100", exact: true }).waitFor();
   assert.equal(await cell.locator(".fig").first().locator("b").innerText(), money(changed.price));
@@ -163,6 +168,26 @@ async function checkBreakdown({ page, base, metal, target, selected, frame, fits
   const switched = other[0];
   await button(page, "Open 3-axis milling at 10,000 in the sheet").click();
   await cell.getByRole("heading", { name: "3-axis milling at 10,000", exact: true }).waitFor();
+  const nextURL = page.url();
+  await page.goBack();
+  await page.waitForURL(firstURL);
+  await copy.waitFor();
+  assert.equal(await copy.locator(".sum").textContent(), savedText);
+  // Read back only this generated part's text in the disposable CI browser.
+  await page.bringToFront();
+  await page.context().grantPermissions(["clipboard-write", "clipboard-read"], { origin: base });
+  try {
+    await button(copy, "Copy decision summary").click();
+    await copy.getByText("Summary copied.", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), savedText);
+    await frame("finished-back-copy-1440");
+  } finally {
+    await page.context().clearPermissions();
+  }
+  await page.goForward();
+  await page.waitForURL(nextURL);
+  await cell.getByRole("heading", { name: "3-axis milling at 10,000", exact: true }).waitFor();
+  assert.equal(await cell.locator(".fig").first().locator("b").innerText(), money(switched.unit_cost_usd));
   await openTab("History", "history", quantity, switched.process);
   const changedText = await copy.locator(".sum").innerText();
   assert(changedText.includes("3-axis milling") && changedText.includes(switched.material));
@@ -181,7 +206,43 @@ async function checkBreakdown({ page, base, metal, target, selected, frame, fits
   const top = await summary.locator(".top").innerText();
   assert(top.includes(selected.material) && top.includes(money(first.price)));
   await fits();
+  const model = page.getByRole("slider", { name: /Drag, or use the arrow keys, to turn it/ });
+  await model.locator("canvas").waitFor();
+  const turns = [];
+  for (const key of ["Home", "ArrowRight", "Home", "ArrowLeft"]) {
+    await model.press(key);
+    turns.push(Number(await model.getAttribute("aria-valuenow")));
+  }
+  assert.deepEqual(turns, [0, 10, 0, 350]);
+  await model.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await frame("finished-selected-summary-1440");
+  const slider = page.getByRole("slider", { name: "Order quantity", exact: true });
+  const atSize = async count => {
+    await page.waitForURL(url => url.pathname === target.pathname && url.searchParams.get("q") === String(count));
+    const params = new URL(page.url()).searchParams;
+    assert.deepEqual(Object.fromEntries(params), { ...Object.fromEntries(target.searchParams), tab: "summary", q: String(count) });
+    await summary.locator(".smeta").filter({ hasText: count.toLocaleString("en-US") + (count === 1 ? " part" : " parts") }).waitFor();
+    assert.equal(await slider.getAttribute("aria-valuetext"), count.toLocaleString("en-US") + (count === 1 ? " part" : " parts"));
+  };
+  await slider.press("Home");
+  await atSize(1);
+  await slider.scrollIntoViewIfNeeded();
+  const box = await slider.boundingBox();
+  const middle = box.y + box.height / 2;
+  await page.mouse.move(box.x + 8, middle);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, middle, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForURL(url => Number(url.searchParams.get("q")) > 1);
+  const dragged = Number(new URL(page.url()).searchParams.get("q"));
+  assert(dragged >= 80 && dragged <= 120);
+  await atSize(dragged);
+  await page.reload({ waitUntil: "networkidle" });
+  await atSize(dragged);
+  await slider.press("End");
+  await atSize(quantity);
+  assert((await summary.locator(".top").innerText()).includes(money(first.price)));
+
   await openTab("Compare", "compare");
   await cell.getByRole("heading", { name: "5-axis milling at 10,000", exact: true }).waitFor();
   assert((await cell.innerText()).includes(money(first.price)));
@@ -215,7 +276,81 @@ async function checkBreakdown({ page, base, metal, target, selected, frame, fits
   assert.equal(new URL(page.url()).searchParams.get("q"), "100");
   return { process: selected.process, material: selected.material, initial: first, reopened: changed,
     switched: { from: changed.count, process: switched.process, price: switched.unit_cost_usd, to: quantity },
-    tabs: ["compare", "history", "compare", "lines", "summary", "compare", "lines", "history", "lines"], unpriced: 99, recovery: 100 };
+    turns, restoredCopy: changed, forwardPrice: switched.unit_cost_usd, slider: { first: 1, dragged, reloaded: dragged, last: quantity },
+    tabs: ["history", "compare", "back", "forward", "history", "compare", "lines", "summary", "compare", "lines", "history", "lines"], unpriced: 99, recovery: 100 };
+}
+
+// This browser-only response exercises synthetic evidence without writing a quote
+// or changing the engine output. Read back the original record after this check.
+async function checkAsymmetricRange({ page, base, metal, target, selected, frame, fits }) {
+  const url = new URL(target);
+  url.searchParams.set("q", "100");
+  url.searchParams.set("tab", "summary");
+  const endpoint = base + "/api/proxy/cost-decisions/" + encodeURIComponent(metal.id);
+  const rowFor = record => record.estimates.filter(e =>
+    e.process === selected.process && e.material === selected.material && e.quantity === 100);
+  const [stored] = rowFor(metal.stored);
+  const unit = stored.unit_cost_usd;
+  const low = money(unit - 1);
+  const high = money(unit + 4);
+  const bounds = low + "–" + high;
+  let reads = 0;
+  const fixture = async route => {
+    assert.equal(route.request().method(), "GET");
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    const data = await response.json();
+    assert.equal(data.id, metal.id);
+    const matches = rowFor(data.result);
+    assert.deepEqual(matches, [stored]);
+    matches[0].confidence = {
+      low_usd: unit - 1, high_usd: unit + 4, point_usd: unit,
+      level: 0.8, method: "measured-residual", n_samples: 8, validated: false,
+      half_width_pct: 400 / unit, basis: "Synthetic browser exercise", label: "Synthetic range",
+    };
+    reads++;
+    await route.fulfill({ response, json: data });
+  };
+  await page.route(endpoint, fixture);
+  try {
+    await page.setViewportSize({ width: 320, height: 770 });
+    await page.goto(url.href, { waitUntil: "networkidle" });
+    const summary = page.getByRole("complementary", { name: "The decision" });
+    const top = summary.locator(".top");
+    await top.getByText("Based on synthetic data", { exact: true }).waitFor();
+    assert((await top.innerText()).includes(bounds));
+    assert.doesNotMatch(await top.innerText(), /±/);
+    await summary.getByRole("button", { name: /^How sure is this/ }).click();
+    const band = summary.getByRole("img", { name: "Range " + low + " to " + high + ", estimate " + money(unit), exact: true });
+    await band.waitFor();
+    const percent = await band.evaluate(el => {
+      const bar = el.getBoundingClientRect();
+      const mark = el.querySelector("i").getBoundingClientRect();
+      return Math.round(100 * (mark.x + mark.width / 2 - bar.x) / bar.width);
+    });
+    assert.equal(percent, 20);
+    await band.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await fits();
+    await frame("finished-asymmetric-320");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const tabs = page.getByRole("navigation", { name: "Cost breakdown", exact: true });
+    await tabs.getByRole("link", { name: "Compare", exact: true }).click();
+    const sheet = page.getByRole("complementary", { name: "This cell, line by line" });
+    await sheet.getByRole("heading", { name: "5-axis milling at 100", exact: true }).waitFor();
+    const text = await sheet.locator(".top").innerText();
+    assert(text.includes(bounds) && text.includes("Based on synthetic data"));
+    assert.doesNotMatch(text, /±/);
+    const pick = button(page, "Open 5-axis milling at 100 in the sheet");
+    assert((await pick.innerText()).includes(bounds));
+    assert.equal(await pick.getAttribute("aria-pressed"), "true");
+    await fits();
+    await frame("finished-asymmetric-1440");
+    assert(reads > 0);
+    return { source: "synthetic fixture", low, high, unit: money(unit), percent, endpointsMatched: true };
+  } finally {
+    await page.unroute(endpoint, fixture);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
 }
 
 export async function checkFinishedPrice({ page, base, proof, result, reprice, fits, frame }) {
@@ -283,7 +418,8 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   });
   await link.click();
   const breakdown = await checkBreakdown({ page, base, metal, target, selected, frame, fits });
-  proof.checks.push({ name: proof.current, evidence, breakdown });
+  const rangeProbe = await checkAsymmetricRange({ page, base, metal, target, selected, frame, fits });
+  proof.checks.push({ name: proof.current, evidence, breakdown, rangeProbe });
 
   proof.current = "Open the saved aluminum and plastic records";
   await visit("/app/parts/compare?" + new URLSearchParams({ a: metal.id, b: plastic.id }));
@@ -411,7 +547,7 @@ async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit })
     const top = sheet.locator(".top:visible");
     assert.equal(await top.locator(".fig b").innerText(), "$6.20");
     assert((await top.innerText()).includes("You entered it"));
-    assert.doesNotMatch(await top.innerText(), /Assumed range|Based on \d+ real jobs|±/);
+    assert.doesNotMatch(await top.innerText(), /Assumed range|Based on (?:\d+ real cost records|synthetic data)|±/);
     await top.scrollIntoViewIfNeeded();
     await fits();
     await frame("finished-supplier-price-320");

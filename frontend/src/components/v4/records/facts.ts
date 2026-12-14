@@ -12,6 +12,7 @@ import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostReport 
 import { hasFinishedPrice, makeForComparison, recommendedEstimate, toolingCrossover } from "../part/operation-coverage.ts";
 import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
+import { estimateInterval } from "../../../lib/cost-range.ts";
 
 /* ── reading the result ─────────────────────────────────────────────────── */
 
@@ -400,25 +401,23 @@ export function costLines(e: CostEstimate | null | undefined): CostLine[] {
   return out;
 }
 
-/** "$15.77–$47.31" and "±50%" for an estimate; `validated` says whether real costs back the band. */
-export function rangeOf(e: CostEstimate | null | undefined): { text: string; pct: number | null; validated: boolean; n: number } | null {
-  if (!e) return null;
-  const c = e.confidence;
-  if (c && Number.isFinite(c.low_usd) && Number.isFinite(c.high_usd)) {
-    return { text: `${money(c.low_usd)}–${money(c.high_usd)}`, pct: Number.isFinite(c.half_width_pct) ? Math.round(c.half_width_pct) : null, validated: c.validated === true, n: c.n_samples ?? 0 };
-  }
-  if (Number.isFinite(e.est_error_band_pct)) {
-    const p = e.est_error_band_pct / 100;
-    return { text: `${money(e.unit_cost_usd * (1 - p))}–${money(e.unit_cost_usd * (1 + p))}`, pct: Math.round(e.est_error_band_pct), validated: false, n: 0 };
-  }
-  return null;
+/** Older records may only carry an assumed percentage. Never rebuild a reported interval from it. */
+export function rangeOf(e: CostEstimate | null | undefined) {
+  if (!e || !hasFinishedPrice(e)) return null;
+  const { lo: low, hi: high, basis, band: pct } = estimateInterval(e);
+  if (low == null || high == null) return null;
+  return { low, high, text: `${money(low)}–${money(high)}`, pct, basis };
+}
+
+export function rangesOverlap(a: ReturnType<typeof rangeOf>, b: ReturnType<typeof rangeOf>): boolean {
+  return !!a && !!b && b.low <= a.high && a.low <= b.high;
 }
 
 /* ── compare ────────────────────────────────────────────────────────────── */
 
 export interface WayCell {
   usd: number | null;
-  band: number | null;
+  band: string | null;
   state: "ok" | "redesign" | "out" | "incomplete";
   material: string | null;
 }
@@ -436,7 +435,9 @@ export function wayCell(r: CostReport | null | undefined, process: string, q: nu
   const ok = alive.filter(dfmOk);
   const from = ok.length ? ok : alive;
   const best = from.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a));
-  return { usd: best.unit_cost_usd, band: Number.isFinite(best.est_error_band_pct) ? Math.round(best.est_error_band_pct) : null, state: ok.length ? "ok" : "redesign", material: best.material };
+  const range = rangeOf(best);
+  const band = range ? `${range.pct == null ? range.text : `±${range.pct}%`} · ${range.basis}` : null;
+  return { usd: best.unit_cost_usd, band, state: ok.length ? "ok" : "redesign", material: best.material };
 }
 
 export interface WayRow {

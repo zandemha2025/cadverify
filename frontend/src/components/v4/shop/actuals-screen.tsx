@@ -22,7 +22,7 @@ import { basisWord, hoursWord } from "../validation/words";
 import { Banner, ShopWorld, usePartRecords } from "./common";
 import { downloadText, logJob, ShopApiError, type RecordDetail } from "./shop-api";
 import { PROCS, longDate, procName } from "./shop-derive";
-import { headlineEstimate, headlineQty } from "./rates-derive";
+import { headlineEstimate } from "./rates-derive";
 import {
   JOB_KINDS,
   MATERIAL_CLASSES,
@@ -46,8 +46,6 @@ type BannerState =
   | null;
 
 const BLANK: JobForm = { part: "", process: "", quantity: "10", cost: "", material: "aluminum", kind: "actual", source: "", date: "", machineH: "", setupH: "", laborH: "", inspectH: "" };
-
-const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
 const REQUIRED_COLUMNS = 4; // part_id, process, quantity, actual_unit_cost_usd (groundtruth_service.CSV_REQUIRED_COLUMNS)
 
@@ -581,7 +579,7 @@ function PartRangeSheet({ details, real, standIn, loadError }: { details: Record
       <b>{MIN_HELD_OUT} actuals before its figure says much</b>
       <span>Held out</span>
       <b>By part, so one part never grades itself</b>
-      <span>Never count</span>
+      <span>Excluded from actuals</span>
       <b>Synthetic, seed, demo, stand-in</b>
       <span>Apply a calibration</span>
       <b>Pilot plan</b>
@@ -589,7 +587,7 @@ function PartRangeSheet({ details, real, standIn, loadError }: { details: Record
       <b>Members and admins, all plans</b>
     </div>
   );
-  if (!cur || !r)
+  if (!cur?.e || !r)
     return (
       <>
         <div className="top">
@@ -599,27 +597,24 @@ function PartRangeSheet({ details, real, standIn, loadError }: { details: Record
         <div className="scroll">{facts}</div>
       </>
     );
-  const qty = headlineQty(cur.d.quantities);
-  const pctText = r.pct != null ? `±${Math.round(r.pct)}%` : "—";
+  const unit = usd(cur.e.unit_cost_usd);
+  const marker = usd(r.point) === unit ? "saved estimate" : "adjusted estimate";
   return (
     <>
       <div className="top">
         <h2 className="stitle">{cur.d.label || cur.d.filename}</h2>
         <p className="smeta">
-          {procName(cur.e!.process)} · {cur.e!.material} · each at {qty}
+          {procName(cur.e.process)} · {cur.e.material} · each at {cur.e.quantity}
         </p>
         <div className="figs">
           <div className="fig">
-            <span>Estimate</span>
-            <b className="num">{usd(r.point)}</b>
-            <small>{r.measured ? "measured" : "typical"}</small>
+            <span>Saved estimate</span>
+            <b className="num">{unit}</b>
           </div>
           <div className="fig">
-            <span>Range</span>
-            <b className="num">{pctText}</b>
-            <small>
-              {usd(r.low)}–{usd(r.high)}
-            </small>
+            <span>Range{r.pct == null ? "" : ` · ±${r.pct}%`}</span>
+            <b className="num" style={{ overflowWrap: "anywhere" }}>{usd(r.low)}–{usd(r.high)}</b>
+            <small>{r.basis}</small>
           </div>
           <div className="fig">
             <span>Actuals</span>
@@ -632,7 +627,7 @@ function PartRangeSheet({ details, real, standIn, loadError }: { details: Record
         <div
           className="band"
           role="img"
-          aria-label={r.measured ? `Measured range from ${usd(r.low)} to ${usd(r.high)}, from ${r.n} held-out real results` : `Typical range from ${usd(r.low)} to ${usd(r.high)} around an estimate of ${usd(r.point)}`}
+          aria-label={`Range from ${usd(r.low)} to ${usd(r.high)}. ${r.basis}. The ${marker} is ${usd(r.point)}.`}
         >
           <span className="ax" />
           <span className={cx("rg", r.measured ? "meas" : "typ")} style={{ left: "6%", width: "88%" }} />
@@ -640,32 +635,13 @@ function PartRangeSheet({ details, real, standIn, loadError }: { details: Record
           <span className="lb num l" style={{ left: "6%" }}>
             {usd(r.low)}
           </span>
-          <span className="lb num" style={{ left: `${bandPos(r, r.point)}%` }}>
-            {usd(r.point)}
-          </span>
           <span className="lb num r" style={{ left: "94%" }}>
             {usd(r.high)}
           </span>
         </div>
         <p style={{ margin: "6px 12px 0", color: "var(--ink2)", fontSize: 13.5 }}>
-          {r.measured
-            ? "Measured from your held-out real records."
-            : `Typical: the band ScaleCAD states for ${lowerFirst(procName(cur.e!.process))}. How often your actuals fall inside it is under Checked against your real numbers.`}
+          The marker shows the {marker} of {usd(r.point)}.
         </p>
-        <div className="gh" style={{ marginTop: 12 }}>
-          <span>Legend</span>
-          <span />
-        </div>
-        <div className="legend">
-          <span>
-            <i style={{ border: "2px dashed var(--ink3)" }} aria-hidden="true" />
-            {r.measured || r.pct == null ? "Typical: default rates" : `Typical: default rates, ±${Math.round(r.pct)}% for ${lowerFirst(procName(cur.e!.process))}`}
-          </span>
-          <span>
-            <i style={{ border: "2px solid var(--file)", background: "rgba(31,79,196,.08)" }} aria-hidden="true" />
-            Measured: from your held-out real records
-          </span>
-        </div>
         {facts}
         <p className="sh-note">
           <Link href={R.record(cur.d.id)}>Open this record</Link>

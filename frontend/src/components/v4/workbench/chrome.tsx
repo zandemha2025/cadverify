@@ -54,7 +54,7 @@ export function useWbNav(): (href: string, replace?: boolean) => void {
   );
 }
 
-export function WbLink({ href, className, children, onNavigate, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; onNavigate?: () => void }) {
+export function WbLink({ href, className, children, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
   const nav = useWbNav();
   return (
     <a
@@ -65,7 +65,6 @@ export function WbLink({ href, className, children, onNavigate, ...rest }: React
         rest.onClick?.(e);
         if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        onNavigate?.();
         nav(href);
       }}
     >
