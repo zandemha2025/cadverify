@@ -414,20 +414,23 @@ async function openCosts(result, mobile) {
     await route.continue();
   };
   await page.route(access, hold);
-  const allowed = page.waitForResponse(r => access(new URL(r.url())));
   try {
-    await ready.tap();
+    await Promise.all([page.waitForRequest(r => access(new URL(r.url()))), ready.tap()]);
     await panel.waitFor({state: "hidden"});
     await page.getByText("Checking access to this price…", { exact: true }).waitFor();
     assert.equal(await page.getByRole("complementary", { name: "The answer" }).count(), 0);
+    await frame(mobile ? "access-price-320" : "access-price-1440");
+    const allowed = page.waitForResponse(r => access(new URL(r.url())));
+    release();
+    const checked = await allowed;
+    assert.equal(checked.status(), 200);
+    assert.equal((await checked.json()).available, true);
   } finally {
     release();
-    await page.unroute(access, hold);
   }
-  const checked = await allowed;
-  assert.equal(checked.status(), 200);
-  assert.equal((await checked.json()).available, true);
+  // Removing a live handler can resume a paused request a second time.
   await page.waitForLoadState("networkidle");
+  await page.unroute(access, hold);
   const modes = page.getByRole("navigation", { name: "Questions about this part" });
   const costTab = modes.getByRole("button", { name: /^Cost/ });
   const sheet = page.getByRole("complementary", { name: "The answer" });
