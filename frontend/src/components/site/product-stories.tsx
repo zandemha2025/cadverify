@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
-import { ProductDemo, type Demo } from "./product-demo";
+import { DemoOrder, ProductDemo, type Demo } from "./product-demo";
 import styles from "./product-demo.module.css";
 
 const stories: { view: Demo; label: string; question: string; body: string; href: string; link: string }[] = [
@@ -45,17 +45,19 @@ export function ProductStories() {
         <h2 id="explore">One part, four decisions.</h2>
         <p>Follow a bearing housing through ScaleCAD. These results use one printer and typical rates. Your design and shop settings will change the answers.</p>
       </header>
-      {stories.map(({ view, label, question, body, href, link }, index) => (
-        <article className={styles.story} key={view} id={view}>
-          <div className={styles.words}>
-            <p className={styles.step}><span>0{index + 1}</span> {label}</p>
-            <h3>{question}</h3>
-            <p>{body}</p>
-            <Link href={href}>{link} <ArrowUpRight size={17} aria-hidden="true" /></Link>
-          </div>
-          <ProductDemo view={view} />
-        </article>
-      ))}
+      <DemoOrder>
+        {stories.map(({ view, label, question, body, href, link }, index) => (
+          <article className={styles.story} key={view} id={view}>
+            <div className={styles.words}>
+              <p className={styles.step}><span>0{index + 1}</span> {label}</p>
+              <h3>{question}</h3>
+              <p>{body}</p>
+              <Link href={href}>{link} <ArrowUpRight size={17} aria-hidden="true" /></Link>
+            </div>
+            <ProductDemo view={view} />
+          </article>
+        ))}
+      </DemoOrder>
     </section>
   );
 }

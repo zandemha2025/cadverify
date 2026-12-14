@@ -186,7 +186,23 @@ async function tour(width) {
   await frame("fit-" + width);
   const volume = main.locator("#quantity");
   await center(volume.locator("figure"));
-  for (const [n, cost] of [[100, "$14.37"], [1000, "$13.49"], [10000, "$12.42"], [100, "$14.37"]]) {
+  const comparison = main.locator("#decision");
+  const confirmComparison = async (n, cost, outside, difference) => {
+    const selected = comparison.getByRole("button", { name: n.toLocaleString("en-US"), exact: true });
+    assert.equal(await selected.getAttribute("aria-pressed"), "true");
+    assert.equal(await comparison.locator('button[aria-pressed="true"]').count(), 1);
+    const quotes = comparison.locator("dl > div");
+    assert((await quotes.nth(0).innerText()).includes(cost));
+    assert((await quotes.nth(1).innerText()).includes(outside));
+    const note = await comparison.locator("figcaption").innerText();
+    assert(note.includes(difference + " per part"));
+    assert(note.includes("typical rates"));
+  };
+  for (const [n, cost, outside, difference] of [
+    [100, "$14.37", "$15.89", "$1.52"],
+    [1000, "$13.49", "$15.10", "$1.61"],
+    [10000, "$12.42", "$14.14", "$1.72"],
+  ]) {
     const amount = volume.getByRole("button", { name: n.toLocaleString("en-US"), exact: true });
     await amount.tap();
     assert.equal(await amount.getAttribute("aria-pressed"), "true");
@@ -195,15 +211,28 @@ async function tour(width) {
     const label = await volume.locator("figcaption").innerText();
     assert(label.includes(cost + " each"), "Incorrect price for " + n);
     assert.equal(label.includes("$3.66"), n === 10000);
+    await confirmComparison(n, cost, outside, difference);
+    if (n !== 100) {
+      const announcement = await main.locator('#how-it-works [role="status"]').textContent();
+      assert(announcement.includes(cost + " each in-house, " + outside + " each outside"));
+      assert.equal(announcement.includes("requires a redesign"), n === 10000);
+    }
     if (n === 10000) {
       assert.match(label, /requires a redesign/);
       await frame("redesign-" + width);
     }
     await fits();
   }
-  const comparison = main.locator("#decision");
   await center(comparison.locator("figure"));
-  for (const word of ["$14.37", "$15.89", "$1.52", "typical rates"]) assert((await comparison.innerText()).includes(word));
+  await frame("make-buy-volume-" + width);
+  const small = comparison.getByRole("button", { name: "100", exact: true });
+  await small.focus();
+  await small.press("Enter");
+  await confirmComparison(100, "$14.37", "$15.89", "$1.52");
+  assert.equal(await volume.getByRole("button", { name: "100", exact: true }).getAttribute("aria-pressed"), "true");
+  await volume.locator('img[src="/tour/cost-100.webp"]').evaluate(image => image.decode());
+  assert((await volume.locator("figcaption").innerText()).includes("$14.37 each"));
+  await fits();
   await frame("make-buy-" + width);
   const faq = main.locator("details");
   assert.equal(await faq.count(), 5);
@@ -219,7 +248,7 @@ async function tour(width) {
   await frame("answers-" + width);
   await checkNoFileControls(page);
   assert.deepEqual(posts.filter(p => [signup, validate, cost].includes(p)), []);
-  verified({ compared: [100, 1000, 10000], disclosedRedesign: true, mandatoryRegistration: false });
+  verified({ compared: [100, 1000, 10000], bidirectionalOrder: true, disclosedRedesign: true, mandatoryRegistration: false });
 
   step("Understand shared storage without choosing a file at " + width);
   const files = main.getByRole("link", { name: "How your files are handled" });

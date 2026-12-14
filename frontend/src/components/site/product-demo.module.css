@@ -228,8 +228,9 @@
   aspect-ratio: 1100/752;
   clip-path: polygon(0 14%,58% 14%,58% 0,100% 0,100% 100%,0 100%);
 }
+.orderUpdate { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; white-space:nowrap }
 .visual .chart { aspect-ratio: 15/7; background: #fff }
-.toolbar, .choices, .reading strong, .compare p { display: flex; align-items:center; gap: 8px }
+.toolbar, .choices, .reading strong { display: flex; align-items:center; gap: 8px }
 .toolbar { justify-content: space-between; font-size:16px; font-weight: 550; padding: 14px 20px; flex-wrap:wrap }
 .toolbar:has(+ .finding) { background: #f5f6f8 }
 .choices { padding: 3px; gap: 2px; border-radius:99px; background:#eceeec }
@@ -257,9 +258,8 @@
 }
 .reading strong { font-size:clamp(17px,1.42vw,20px); line-height:1.3; font-weight:550; color:var(--ink) }
 .reading svg { flex:none; color:#126646 }
-.compare { padding:clamp(24px,3vw,44px) }
-.compare p { font-weight:500; justify-content:space-between; border-bottom:1px solid #dfe2df; padding-bottom:24px }
-.compare dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap: 10px; padding-block: 32px 12px }
+.compare { border-top:1px solid #dfe2df; padding:clamp(24px,3vw,44px) }
+.compare dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap: 10px; padding-block: 0 8px }
 .compare dt { font-size:17px; font-weight:550 }
 .compare dd { margin:0; font-size:15px; color:#474d4a }
 .compare dd:first-of-type {
@@ -294,9 +294,8 @@
   .choices { max-width:100%; gap:0 }
   .choices button { padding-inline:12px }
   .compare { padding:18px }
-  .compare dl { padding: 20px 0 6px }
+  .compare dl { padding: 0 0 6px }
   .compare dd:first-of-type { font-size:clamp(28px,7vw,36px); margin-block:9px }
   .compare dd small { display:block }
-  .compare p { font-size:14px; padding-bottom:16px }
   .compare dd { font-size:14px }
 }

@@ -111,7 +111,12 @@ async function record() {
   for (const view of quantityViews) {
     const prices = tour.options.find(option => option.units === view.units);
     assert.equal(prices.makeCents, view.unitCents);
-    if (view.redesignCents) assert.equal(prices.redesignCents, view.redesignCents);
+    assert.equal(prices.buyCents, view.buyCents);
+    assert.equal(prices.process, "fdm");
+    assert.equal(prices.outside, "fdm");
+    assert.equal(prices.buySameProcess, true);
+    assert.equal(prices.redesignCents, view.redesignCents ?? null);
+    assert.equal(prices.redesignProcess, view.redesignCents ? "injection_molding" : null);
   }
   if (process.argv.includes("--prices-only")) {
     assert.deepEqual(errors, []);

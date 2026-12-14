@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dragToFrame, turn, framePosition, costContext, processQuote, quantityViews } from "./product-demo.ts";
+import { dragToFrame, turn, framePosition, costContext, quantityViews } from "./product-demo.ts";
 
 test("a turn is reversible across both ends of the rotation", () => {
   assert.equal(turn(35, 1), 0);
@@ -24,9 +24,14 @@ test("touch and mouse rotation can reach every position without breaking vertica
 });
 
 test("demo costs compare one process on the same design and identify a conditional alternative", () => {
-  assert.equal(processQuote.make, 1437);
-  assert.equal(processQuote.buy, 1589);
-  assert.equal(quantityViews.find(v => v.units === 100)?.unitCents, processQuote.make);
+  assert.deepEqual(
+    quantityViews.map(({ units, unitCents, buyCents }) => [units, unitCents, buyCents, buyCents - unitCents]),
+    [
+      [100, 1437, 1589, 152],
+      [1000, 1349, 1510, 161],
+      [10000, 1242, 1414, 172],
+    ],
+  );
   const last = quantityViews.at(-1)!;
   assert.equal(last.units, 10000);
   assert.equal(last.unitCents, 1242);
