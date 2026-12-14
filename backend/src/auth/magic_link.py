@@ -34,6 +34,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from src.auth.client_ip import client_ip, client_user_agent, require_auth_proxy_if_enabled
+from src.auth import session_return
 from src.auth.dashboard_session import set_session_cookie, sign
 from src.auth.disposable import classify, normalize_email
 from src.auth.disposable_list import get_soft_flag_set
@@ -505,7 +506,7 @@ async def magic_verify(
         "true",
         "yes",
         "on",
-    } or await _owes_two_step(token):
+    } or not session_return.reaches_workspace(request) or await _owes_two_step(token):
         # Old links carried the token in a backend query string. With host-only
         # first-party cookies, consuming it here would set a cookie on the API
         # host and then redirect an unauthenticated browser to the dashboard.
@@ -524,9 +525,7 @@ async def magic_verify(
         # the dashboard, and a session must never come without the code: no
         # cookie, back to sign in (security review R1-5).
         return RedirectResponse(url=_dashboard_url("/login"), status_code=303)
-    resp = RedirectResponse(
-        url=_dashboard_url(result.redirect), status_code=303
-    )
+    resp = RedirectResponse(url=_dashboard_url("/login/complete"), status_code=303)
     set_session_cookie(
         resp,
         result.user_id,

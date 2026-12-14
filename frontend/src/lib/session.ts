@@ -9,9 +9,10 @@
  * NOTE: this module imports `next/headers`, which makes it server-only by
  * construction (importing it into a client component throws at build time).
  */
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { conflictingSessions, SESSION_COOKIE } from "./session-cookie.ts";
 
-export const SESSION_COOKIE = "dash_session";
+export { SESSION_COOKIE };
 const THIRTY_DAYS = 60 * 60 * 24 * 30;
 
 export async function setSession(token: string): Promise<void> {
@@ -31,5 +32,6 @@ export async function clearSession(): Promise<void> {
 }
 
 export async function getSessionToken(): Promise<string | null> {
+  if (conflictingSessions((await headers()).get("cookie"))) return null;
   return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
 }

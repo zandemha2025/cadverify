@@ -121,6 +121,34 @@ async function companyLink(name) {
 
 // Map the site's origin to the loopback server. Intercept the vendor loader
 // before it can leave the browser and allow only GETs on this local fixture.
+async function conflictingAccounts() {
+  const ctx = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:320, height:740}});
+  const target = new URL(base);
+  target.hostname = 'signin.scalecad.ai';
+  try {
+    const cookie = {name:'dash_session', path:'/', secure:true, httpOnly:true, sameSite:'Lax'};
+    await ctx.addCookies([
+      {...cookie, domain:target.hostname, value:'site-test'},
+      {...cookie, domain:'.scalecad.ai', value:'older'},
+    ]);
+    assert.equal((await ctx.cookies(target.href)).filter(c=>c.name===cookie.name).length, 2);
+    const tab = await ctx.newPage();
+    for (const path of ['/login/complete', workspace]) {
+      const result = await tab.goto(target.origin+path);
+      assert.equal(result.status(), 409);
+      assert.equal(result.headers()['cache-control'], 'no-store');
+      assert.equal(tab.url(), target.origin+path);
+      assert.match(await tab.locator('body').innerText(), /clear site data/);
+      assert.doesNotMatch(await tab.locator('body').innerText(), /site-test|engineer@|older/);
+      assert.equal(await tab.locator('input[type=file]').count(), 0);
+    }
+    await tab.screenshot({path:new URL('session-conflict-320.png',output).pathname});
+    evidence.checks.push('A host-only login and a different shared session stop before opening either workspace');
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function quotaWithdrawal(mode) {
   const url = new URL(base);
   url.hostname = 'scalecad.ai';
@@ -226,7 +254,7 @@ async function quotaWithdrawal(mode) {
 try {
   await mkdir(output,{recursive:true});
   await startApp('magic');
-  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server','--host-resolver-rules=MAP scalecad.ai 127.0.0.1', ...(process.env.CI?['--no-sandbox','--disable-dev-shm-usage']:[])]});
+  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server','--host-resolver-rules=MAP scalecad.ai 127.0.0.1, MAP signin.scalecad.ai 127.0.0.1', ...(process.env.CI?['--no-sandbox','--disable-dev-shm-usage']:[])]});
   const context=await browser.newContext({ignoreHTTPSErrors:true});
   page=await context.newPage();
   page.on('pageerror', error => browserErrors.push(error.name));
@@ -537,6 +565,7 @@ try {
   evidence.checks.push('Local sign-out on service failure and signed-out navigation after logout');
   await context.close();
 
+  await conflictingAccounts();
   for (const mode of ['quota','tab','page']) await quotaWithdrawal(mode);
   await startApp('managed');
   const managed=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});

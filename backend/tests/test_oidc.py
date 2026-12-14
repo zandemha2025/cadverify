@@ -149,6 +149,7 @@ def oidc_env(monkeypatch):
     monkeypatch.setenv("OIDC_SCOPES", "openid email profile groups")
     monkeypatch.setenv("OIDC_GROUPS_CLAIM", "groups")
     monkeypatch.setenv("DASHBOARD_ORIGIN", "https://cadverify.com")
+    monkeypatch.setenv("SESSION_COOKIE_DOMAIN", "cadverify.com")
     yield
 
 
@@ -379,9 +380,6 @@ def test_oidc_happy_path_okta_shaped(app, oidc_env, monkeypatch):
     import src.auth.oidc as oidc
     from src.auth.dashboard_session import unsign
 
-    # The configured callback is on api.cadverify.com, the workspace on cadverify.com.
-    monkeypatch.setenv("SESSION_COOKIE_DOMAIN", "cadverify.com")
-
     assignment = SamlGroupAssignment(
         matched=True, org_id="org1", org_role="member", created=True
     )
@@ -416,6 +414,27 @@ def test_oidc_happy_path_okta_shaped(app, oidc_env, monkeypatch):
     )
 
 
+def test_oidc_separate_host_cannot_leave_the_workspace_on_a_previous_account(app, oidc_env, monkeypatch):
+    import src.auth.oidc as oidc
+    from src.auth.dashboard_session import sign
+
+    monkeypatch.delenv("SESSION_COOKIE_DOMAIN")
+    provision = AsyncMock(return_value=_login_result(42))
+    monkeypatch.setattr(oidc, "_oidc_provision_login", provision)
+    idp = MockIdP()
+    holder = {}
+    with respx.mock(assert_all_called=False) as router:
+        _wire_idp(router, idp, id_token_holder=holder)
+        client = TestClient(app, base_url="https://api.cadverify.com", follow_redirects=False)
+        client.cookies.set("dash_session", sign(17), domain="cadverify.com")
+        state, nonce = _start_login(client)
+        holder["id_token"] = idp.mint(nonce=nonce, claims=OKTA_CLAIMS)
+        resp = client.get("/auth/oidc/callback", params={"code": "synthetic", "state": state})
+    assert resp.status_code == 503
+    assert "location" not in resp.headers and "dash_session=" not in resp.headers.get("set-cookie", "")
+    provision.assert_not_awaited()
+
+
 def test_oidc_disabled_group_mapping_skips_userinfo(app, oidc_env, monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -430,7 +449,7 @@ def test_oidc_disabled_group_mapping_skips_userinfo(app, oidc_env, monkeypatch):
     holder: dict = {}
     with respx.mock(assert_all_called=False) as router:
         userinfo_route = _wire_idp(router, idp, id_token_holder=holder)
-        client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+        client = TestClient(app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False)
         state, nonce = _start_login(client)
         holder["id_token"] = idp.mint(
             nonce=nonce,
@@ -471,7 +490,7 @@ def test_oidc_happy_path_entra_shaped_userinfo_fallback(app, oidc_env, monkeypat
     holder: dict = {}
     with respx.mock(assert_all_called=False) as router:
         _wire_idp(router, idp, id_token_holder=holder, userinfo=ENTRA_USERINFO)
-        client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+        client = TestClient(app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False)
         state, nonce = _start_login(client)
         holder["id_token"] = idp.mint(nonce=nonce, claims=ENTRA_ID_TOKEN_CLAIMS)
 
@@ -498,7 +517,7 @@ def test_oidc_rejects_userinfo_for_a_different_subject(app, oidc_env, monkeypatc
     mismatched = {**ENTRA_USERINFO, "sub": "attacker-subject"}
     with respx.mock(assert_all_called=False) as router:
         _wire_idp(router, idp, id_token_holder=holder, userinfo=mismatched)
-        client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+        client = TestClient(app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False)
         state, nonce = _start_login(client)
         holder["id_token"] = idp.mint(nonce=nonce, claims=ENTRA_ID_TOKEN_CLAIMS)
         resp = client.get(f"/auth/oidc/callback?code=code-e&state={state}")
@@ -523,7 +542,7 @@ def test_oidc_rejects_userinfo_without_a_subject(app, oidc_env, monkeypatch):
             router, idp, id_token_holder=holder, userinfo=missing_subject
         )
         client = TestClient(
-            app, follow_redirects=False, raise_server_exceptions=False
+            app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False
         )
         state, nonce = _start_login(client)
         holder["id_token"] = idp.mint(
@@ -557,7 +576,7 @@ def _run_callback_expecting_failure(
     holder: dict = {}
     with respx.mock(assert_all_called=False) as router:
         _wire_idp(router, idp, id_token_holder=holder)
-        client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+        client = TestClient(app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False)
         state, nonce = _start_login(client)
         token = idp.mint(nonce=nonce, **(mint_kwargs or {"claims": OKTA_CLAIMS}))
         if mutate_token:
@@ -665,7 +684,7 @@ def test_oidc_accepts_multi_audience_with_client_id(app, oidc_env, monkeypatch):
     holder: dict = {}
     with respx.mock(assert_all_called=False) as router:
         _wire_idp(router, idp, id_token_holder=holder)
-        client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+        client = TestClient(app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False)
         state, nonce = _start_login(client)
         holder["id_token"] = idp.mint(
             nonce=nonce,
@@ -693,7 +712,7 @@ def test_oidc_transactional_provisioning_failure_blocks_session_issuance(
     holder: dict = {}
     with respx.mock(assert_all_called=False) as router:
         _wire_idp(router, idp, id_token_holder=holder)
-        client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+        client = TestClient(app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False)
         state, nonce = _start_login(client)
         holder["id_token"] = idp.mint(nonce=nonce, claims=OKTA_CLAIMS)
         resp = client.get(f"/auth/oidc/callback?code=c&state={state}")
@@ -740,7 +759,7 @@ def test_oidc_verifies_after_key_rotation(app, oidc_env, monkeypatch):
     holder: dict = {}
     with respx.mock(assert_all_called=False) as router:
         _wire_idp(router, idp, id_token_holder=holder)
-        client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+        client = TestClient(app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False)
         state, nonce = _start_login(client)
         holder["id_token"] = idp.mint(nonce=nonce, claims=OKTA_CLAIMS)
         resp = client.get(f"/auth/oidc/callback?code=c&state={state}")
@@ -839,7 +858,7 @@ def test_oidc_end_to_end_real_provisioning_and_group_role_pg(app, oidc_env, monk
     try:
         with respx.mock(assert_all_called=False) as router:
             _wire_idp(router, idp, id_token_holder=holder)
-            client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+            client = TestClient(app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False)
             state, nonce = _start_login(client)
             holder["id_token"] = idp.mint(
                 nonce=nonce,

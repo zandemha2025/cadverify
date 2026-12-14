@@ -22,6 +22,7 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
+from src.auth import session_return
 from src.auth.dashboard_session import clear_session_cookie, set_session_cookie
 from src.auth.provisioning import (
     FederatedIdentity,
@@ -427,6 +428,9 @@ async def saml_acs(request: Request):
                 "doc_url": error_doc_url("saml_no_email"),
             },
         )
+
+    if not session_return.reaches_workspace(request):
+        return session_return.unavailable()
 
     saml_attributes = _extract_saml_attributes(auth)
     try:

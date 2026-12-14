@@ -10,6 +10,7 @@ from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
+from src.auth import session_return
 from src.auth.dashboard_session import session_cookie_domain, set_session_cookie
 from src.auth.disposable import normalize_email
 from src.auth.models import get_user_session_version, upsert_user
@@ -83,6 +84,9 @@ async def google_callback(request: Request):
                 "doc_url": error_doc_url("oauth_email_unverified"),
             },
         )
+    if not session_return.reaches_workspace(request):
+        return session_return.unavailable()
+
     email_norm = normalize_email(email)
     user_id = await upsert_user(email, sub, email_norm, auth_provider="google")
 

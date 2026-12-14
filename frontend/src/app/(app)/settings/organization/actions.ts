@@ -10,7 +10,7 @@
  * (e.g. last-admin protection, duplicate SAML mapping) honestly instead of
  * crashing the route.
  */
-import { cookies } from "next/headers";
+import { getSessionToken } from "@/lib/session";
 import { revalidatePath } from "next/cache";
 import { backendUrl, backendOrigin } from "@/lib/api-base";
 import { publicApiOrigin } from "@/lib/public-api";
@@ -22,8 +22,8 @@ export type { OrganizationAccess, OrganizationSummary } from "@/lib/organization
 const ORG_SETTINGS_PATH = "/settings/organization";
 
 async function authed(path: string, init?: RequestInit) {
-  const c = await cookies();
-  const dash = c.get("dash_session")?.value ?? "";
+  const dash = await getSessionToken();
+  if (!dash) return new Response(null, { status: 401 });
   return fetch(backendUrl(path), {
     ...init,
     headers: { ...(init?.headers || {}), Cookie: `dash_session=${dash}` },

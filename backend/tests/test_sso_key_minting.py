@@ -51,14 +51,14 @@ def test_google_callback_refuses_an_unverified_email(verified):
 
 
 @pytest.mark.parametrize(
-    "callback_origin,session_reaches_web",
-    [("https://workspace.example", True), ("https://api.workspace.example", False)],
+    "callback_origin,domain",
+    [("https://workspace.example", ""), ("https://api.workspace.example", ".workspace.example")],
 )
-def test_google_opens_product_without_issuing_a_key(monkeypatch, callback_origin, session_reaches_web):
+def test_google_opens_product_without_issuing_a_key(monkeypatch, callback_origin, domain):
     from src.auth.dashboard_session import unsign
 
     monkeypatch.setenv("DASHBOARD_ORIGIN", "https://workspace.example/")
-    monkeypatch.delenv("SESSION_COOKIE_DOMAIN", raising=False)
+    monkeypatch.setenv("SESSION_COOKIE_DOMAIN", domain)
     with patch("src.auth.oauth.oauth") as mock_oauth, patch(
         "src.auth.two_step.sign_in_requirement_for", new_callable=AsyncMock, return_value=None
     ), patch(
@@ -80,13 +80,41 @@ def test_google_opens_product_without_issuing_a_key(monkeypatch, callback_origin
     assert "cv_mint_once" not in resp.headers.get("set-cookie", "")
     assert "dash_session=" in resp.headers.get("set-cookie", "")
     assert unsign(client.cookies["dash_session"]) == 5
-    # Host-only cookies must stay on the callback host, even across the redirect.
+    # Both a single host and an explicitly shared domain carry the new identity.
     for url in (resp.headers["location"], "https://workspace.example/app"):
         request = client.build_request("GET", url)
-        assert ("dash_session=" in request.headers.get("cookie", "")) is session_reaches_web
+        assert "dash_session=" in request.headers.get("cookie", "")
     mock_upsert.assert_awaited_once_with(
         "user@example.com", "sub-123", "user@example.com", auth_provider="google"
     )
+
+
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("host,domain", [
+    ("api.workspace.example", ""), ("api.workspace.example", "api.workspace.example"),
+    ("apiworkspace.example", ".workspace.example"), ("login.example", "example"),
+])
+def test_google_refuses_a_return_that_cannot_deliver_the_new_session(monkeypatch, host, domain, existing):
+    from src.auth.dashboard_session import sign
+
+    monkeypatch.setenv("DASHBOARD_ORIGIN", "https://workspace.example")
+    monkeypatch.setenv("SESSION_COOKIE_DOMAIN", domain)
+    client = TestClient(_oauth_app(), base_url="https://" + host, follow_redirects=False)
+    if existing:
+        client.cookies.set("dash_session", sign(12), domain="workspace.example")
+    with patch("src.auth.oauth.oauth") as mock_oauth, patch(
+        "src.auth.oauth.upsert_user", new_callable=AsyncMock, return_value=5
+    ) as upsert, patch("src.auth.two_step.sign_in_requirement_for", new_callable=AsyncMock, return_value=None), patch(
+        "src.auth.oauth.get_user_session_version", new_callable=AsyncMock, return_value=0
+    ), patch("src.services.audit_service.log_action", new_callable=AsyncMock) as audit:
+        mock_oauth.google.authorize_access_token = AsyncMock(return_value=_TOKEN)
+        response = client.get("/auth/google/callback", headers={"x-forwarded-host": "workspace.example"})
+    assert response.status_code == 503
+    assert "sign-in" in response.text.lower() and "administrator" in response.text.lower()
+    assert response.headers["cache-control"] == "no-store"
+    assert "location" not in response.headers and "dash_session=" not in response.headers.get("set-cookie", "")
+    upsert.assert_not_awaited()
+    audit.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -125,11 +153,11 @@ def test_magic_verify_opens_product_without_issuing_a_key(created, monkeypatch):
             group_assignment=SamlGroupAssignment(matched=False),
         ),
     ) as provision:
-        client = TestClient(app, follow_redirects=False)
+        client = TestClient(app, base_url="https://workspace.example", follow_redirects=False)
         resp = client.get(f"/auth/magic/verify?token={'a' * 32}")
 
     assert resp.status_code == 303
-    assert resp.headers["location"] == "https://workspace.example/verify"
+    assert resp.headers["location"] == "https://workspace.example/login/complete"
     assert "dash_session=" in resp.headers.get("set-cookie", "")
     assert "cv_mint_once" not in resp.headers.get("set-cookie", "")
     provision.assert_awaited_once_with(
@@ -140,3 +168,18 @@ def test_magic_verify_opens_product_without_issuing_a_key(created, monkeypatch):
         ip_address="testclient",
         user_agent="testclient",
     )
+
+
+def test_old_magic_link_on_a_separate_host_never_consumes_before_the_dashboard(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_ORIGIN", "https://workspace.example")
+    for key in ("PRODUCTION_AUTH_PROXY_REQUIRED", "SESSION_COOKIE_DOMAIN"):
+        monkeypatch.delenv(key, raising=False)
+    client = TestClient(_magic_app(), base_url="https://api.workspace.example", follow_redirects=False)
+    with patch("src.auth.magic_link._consume", new_callable=AsyncMock) as consume, patch(
+        "src.auth.magic_link._owes_two_step", new_callable=AsyncMock, return_value=False
+    ):
+        response = client.get("/auth/magic/verify", params={"token": "z" * 32})
+    assert response.status_code == 303
+    assert response.headers["location"] == "https://workspace.example/magic/verify#token=" + "z" * 32
+    assert "dash_session" not in response.headers.get("set-cookie", "")
+    consume.assert_not_awaited()

@@ -52,6 +52,7 @@ from joserfc.errors import JoseError
 from joserfc.jwk import KeySetSerialization
 from joserfc.jwt import JWTClaimsRegistry
 
+from src.auth import session_return
 from src.auth.dashboard_session import set_session_cookie
 from src.auth.provisioning import (
     FederatedIdentity,
@@ -517,6 +518,9 @@ async def oidc_callback(request: Request):
                 email_verified = email_verified or userinfo_verified
             if needs_group_fallback:
                 groups = _claim_groups(userinfo, cfg.groups_claim)
+
+    if not session_return.reaches_workspace(request):
+        return session_return.unavailable()
 
     try:
         login = await _oidc_provision_login(
