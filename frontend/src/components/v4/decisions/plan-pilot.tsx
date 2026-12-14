@@ -15,7 +15,7 @@ function SourceControl({ result, plan }: { result: Inputs; plan: Simulation }) {
       <h3>Check the linked exports</h3>
       <p>
         Compare active order lines with this part and drawing. Inventory movements, quotations and route
-        amounts in the exercise stay fictional.
+        amounts in the simulation remain assumptions.
       </p>
       <Facts
         values={{
@@ -194,7 +194,7 @@ export function Pilot({ plan, usage, saved, preview, writable, busy, dirty, pend
     const url = URL.createObjectURL(new Blob([template(saved)], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "practice-returns-v" + saved.version + ".csv";
+    link.download = "return-template-v" + saved.version + ".csv";
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -229,12 +229,12 @@ export function Pilot({ plan, usage, saved, preview, writable, busy, dirty, pend
       )}
       {aligns && usage && writable && (
         <div>
-          <h3>Compare the saved part with this exercise</h3>
+          <h3>Compare the saved part with this simulation</h3>
           <p>
             Use {usage.design.part_number}, revision {usage.design.revision}, at {usage.site}.{" "}
             {tool
               ? "Copy the CAD reference to matching fixture uses."
-              : "Copy the matching part reference and clear the example supplier price."}{" "}
+              : "Copy the matching part reference and clear the assumed supplier price."}{" "}
             This changes no drawing, approval or source record.
           </p>
           <button
@@ -274,7 +274,7 @@ export function Pilot({ plan, usage, saved, preview, writable, busy, dirty, pend
               <form className="desk-form" onSubmit={prepare} onChange={() => pending(true)}>
                 <div className="desk-grid">
                   <Field label="Pilot order line">
-                    <input required maxLength={160} name="order" defaultValue={String(order ?? "00042")} />
+                    <input required maxLength={160} name="order" defaultValue={String(order ?? "")} />
                   </Field>
                   <Field label="Estimated route">
                     <select required name="route" defaultValue={String(route ?? "")}>
@@ -308,13 +308,13 @@ export function Pilot({ plan, usage, saved, preview, writable, busy, dirty, pend
             <>
               <h3>{trial ? "Correct the returned records" : "Compare returned records"}</h3>
               <p>
-                Use invented records only. The template uses your saved order, fixture and version. Leave
-                final cost blank if it is unknown. Saving keeps this file with the scenario for everyone with
-                access.
+                The template includes your saved order, fixture and version. Fill in the invoice and
+                production details from records you may share. Leave an unknown final cost blank.
+                Anyone with access to the saved scenario can see the file.
               </p>
               <div>
                 <button className="btn sm" type="button" onClick={() => attempt(download)}>
-                  Download practice CSV
+                  Download return template
                 </button>
               </div>
               <details className="desk-fold">

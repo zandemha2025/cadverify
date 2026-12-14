@@ -260,7 +260,7 @@ export function Finance({ plan }: { plan: Simulation }) {
         }
       >
         <p>
-          Only sample lines with a local origin and a reference count. This exercise produces no official
+          Only lines with a local origin and a reference count. This simulation produces no official
           local content score.
         </p>
         <ul className="desk-list">

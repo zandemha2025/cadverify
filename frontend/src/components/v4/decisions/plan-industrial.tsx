@@ -68,8 +68,8 @@ export function IndustrialScope({ plan }: { plan: Simulation }) {
         <p>Certificate baseline · SHA-256</p>
         <code>{displayValue(proof("baseline_sha256"))}</code>
         <p>
-          Changing the use, drawing, limits or manufacturing requirements invalidates the original
-          certificate. Reload the fictional exercise to restore its original scope.
+          Changing the use, drawing, limits or manufacturing requirements invalidates an earlier
+          certificate. Check the updated scope before adding measurements.
         </p>
       </details>
     </section>

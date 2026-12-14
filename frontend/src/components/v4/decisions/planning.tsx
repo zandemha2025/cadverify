@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/ui/auth-provider";
 import { useShell } from "../shell";
 import { R } from "../routes";
@@ -10,6 +10,7 @@ import { Back, Badge, DownloadFile, Empty, Field, Problem, Save, ScreenTitle, Wa
 import { useOperation, useRead } from "./data";
 import { age, safeId, stamp, titleCase, type Action, type Usage } from "./domain";
 import { PlanGuide } from "./plan-guide";
+import { PlanStart } from "./plan-start";
 import { QuantityCheck } from "./plan-quantity-check";
 import { QuantityHistory } from "./plan-quantity-history";
 import type { SavedQuantity } from "./plan-quantity-scenario";
@@ -19,9 +20,11 @@ import { Worksheets } from "./plan-worksheets";
 import { PlanFields } from "./plan-fields";
 import { PlanReportView } from "./plan-report";
 import {
+  canSaveScenario,
   savedPath,
   scenarioEndpoint as endpoint,
   sectors,
+  validScenarioName,
   type EditField,
   type Inputs,
   type Saved,
@@ -133,6 +136,28 @@ function Library({ usage, refresh, writable }: { usage: Usage | null; refresh: (
         </div>
       )}
       <QuantityCheck usage={usage} refresh={refresh} writable={writable} />
+      <section className="desk-panel plan-start">
+        <h2>Start a full simulation</h2>
+        <p>
+          Check stock movements or tool life alongside costs and a shared equipment schedule.
+          Start with one part or one size. Leave unknown prices blank.
+        </p>
+        {usage?.active === false ? (
+          <p className="desk-warning">Choose an active reference to start a simulation.</p>
+        ) : (
+          <div className="desk-actions">
+            {(Object.keys(sectors) as Sector[]).map((sector) => (
+              <Link
+                key={sector}
+                href={R.plan + "?new=" + sector + (usage ? "&usage=" + encodeURIComponent(usage.id) : "")}
+                className="btn"
+              >
+                Plan {sectors[sector].toLowerCase()}
+              </Link>
+            ))}
+          </div>
+        )}
+      </section>
       <Exercises usage={usage} />
       {usage && <p className="desk-note">The library includes saved simulations across all uses you can read.</p>}
       <nav className="desk-selector" aria-label="Scenario library">
@@ -448,18 +473,35 @@ function SavedReview({
 }
 
 type Example = Simulation & { title: string };
+function NewScenario({
+  sector, usage, refresh, writable,
+}: {
+  sector: Sector;
+  usage: Usage | null;
+  refresh: () => void;
+  writable: boolean;
+}) {
+  const [start, preview] = useState<Example>();
+  if (start) return <Model start={start} guided={false} usage={usage} refresh={refresh} fromForm />;
+  return <PlanStart sector={sector} usage={usage} refresh={refresh} writable={writable} complete={preview} />;
+}
+
 function Model({
   start,
   guided,
   saved,
   usage,
   reload,
+  refresh,
+  fromForm = false,
 }: {
   start: Example;
   guided: boolean;
   saved?: Saved;
   usage: Usage | null;
-  reload: () => void;
+  reload?: () => void;
+  refresh: () => void;
+  fromForm?: boolean;
 }) {
   const router = useRouter();
   const writable = useWritable();
@@ -471,14 +513,23 @@ function Model({
   const [sheetEdit, pendingSheet] = useState(false);
   const [generation, bump] = useState(0);
   const fieldRef = useRef<EditField>(null);
-  const [panel, select] = useState("assumptions");
+  const [panel, select] = useState(fromForm ? "result" : "assumptions");
+  const output = useRef<HTMLDivElement>(null);
   const [title, name] = useState(start.title);
   const [reset, confirm] = useState(false);
   const historical = !!saved && saved.version !== saved.latest_version;
   const linked = usage ? { usage_id: usage.id, usage_version: usage.version } : {};
   const missingLink = !!usage && (usage.id !== result.usage_id || usage.version !== result.usage_version);
-  const canSave = writable && (!usage || usage.permissions.includes("write")) && !historical;
+  const canSave = canSaveScenario(writable, usage, historical);
   const mustRun = dirty || pilotEdit || sheetEdit || missingLink || (saved?.stale && !prior);
+  useEffect(() => {
+    if (!fromForm) return;
+    output.current?.focus({ preventScroll: true });
+    output.current?.scrollIntoView({ block: "start" });
+  }, [fromForm]);
+  useEffect(() => {
+    if (request.error && [403, 404, 409].includes(request.error.status)) refresh();
+  }, [request.error, refresh]);
   function openPanel(next: "assumptions" | "result") {
     select(next);
     requestAnimationFrame(() => {
@@ -512,7 +563,7 @@ function Model({
   }
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (mustRun || !canSave) return;
+    if (mustRun || !canSave || !validScenarioName(title)) return;
     const body = { inputs: result.inputs, title: title.trim(), preview_sha256: result.input_sha256 };
     const complete = (record: Saved) => router.replace(savedPath(record.id, record.version));
     if (saved) {
@@ -525,7 +576,7 @@ function Model({
           }),
         (record) => {
           if (location.search === new URL(savedPath(record.id, record.version), location.href).search)
-            reload();
+            reload?.();
           else complete(record);
         },
       );
@@ -559,8 +610,8 @@ function Model({
         actions={<Badge status="simulation only" />}
       />
       <p className="desk-note">
-        Use invented inputs. Running a scenario cannot order parts, approve tooling, book a shift or post
-        savings.
+        {guided && "This practice plan uses invented inputs. "}
+        A simulation cannot order parts, approve tooling, book a shift or post savings.
       </p>
       {!!saved?.held_sources?.length && (
         <p className="desk-warning">
@@ -608,8 +659,11 @@ function Model({
         )}
       {missingLink && (
         <p className="desk-warning">
-          The numbers below use sample data. Run the scenario to check against the current part reference.
+          The results use a different reference. Check the current requirements and run the scenario again.
         </p>
+      )}
+      {usage?.active === false && (
+        <p className="desk-warning">This reference is inactive. You cannot save or review a change.</p>
       )}
       {usage && saved?.held_sources?.includes("quality_cases") && (
         <Link className="desk-back" href={R.quality + "?usage=" + usage.id}>
@@ -624,7 +678,7 @@ function Model({
       {historical && (
         <p className="desk-warning">Viewing past assumptions. Open the latest version to save a change.</p>
       )}
-      {saved && (
+      {saved && reload && (
         <SavedReview
           item={saved}
           usage={usage}
@@ -633,6 +687,8 @@ function Model({
             dirty ||
             pilotEdit ||
             sheetEdit ||
+            missingLink ||
+            usage?.active === false ||
             result.input_sha256 !== saved.input_sha256 ||
             title !== saved.title
           }
@@ -704,6 +760,7 @@ function Model({
               fieldRef={fieldRef}
               key={generation}
               savedVersion={saved?.version}
+              historical={historical}
               plan={result}
               preview={preview}
               mark={() => mark(true)}
@@ -723,24 +780,25 @@ function Model({
             </div>
           </div>
         </div>
-        <div className="desk-stack plan-output" tabIndex={-1} role="region" aria-label="Review results">
+        <div className="desk-stack plan-output" tabIndex={-1} ref={output} role="region" aria-label="Review results">
           {canSave && (
             <form className="desk-panel plan-save" onSubmit={save}>
               <Field label="Scenario name">
                 <input
                   value={title}
                   disabled={request.busy}
-                  maxLength={160}
+                  aria-invalid={!!title && !validScenarioName(title)}
                   required
                   onChange={(e) => name(e.target.value)}
                 />
               </Field>
               <Save
                 label={saved ? "Save new version" : "Save scenario"}
-                disabled={!!mustRun || !title.trim()}
+                disabled={!!mustRun || !validScenarioName(title)}
                 busy={request.busy}
               />
               {mustRun && <small>Run the current inputs to enable saving.</small>}
+              {title && !validScenarioName(title) && <small role="alert">Enter up to 160 characters on one line.</small>}
               {panel === "result" && !pilotEdit && !sheetEdit && <Problem error={request.error} />}
             </form>
           )}
@@ -775,10 +833,14 @@ export function Planning() {
   const writable = useWritable();
   const params = useSearchParams();
   const sector = params.get("example");
+  const start = params.get("new");
+  const create = start === "spares" || start === "tooling" ? start : null;
   const exercise = params.get("exercise");
   const id = safeId(params.get("scenario"));
   const version = params.get("version");
   const valid =
+    ["new", "usage", "example", "exercise", "scenario", "version"].every((key) => params.getAll(key).length <= 1) &&
+    (!params.has("new") || (!!create && !sector && !exercise && !id)) &&
     (!params.has("exercise") || (!id && !sector && /^[a-z]+-[a-z0-9-]+$/.test(exercise ?? ""))) &&
     (!params.has("example") || sector === "spares" || sector === "tooling") &&
     (!params.has("version") || (!!id && /^[1-9]\d{0,8}$/.test(version ?? ""))) &&
@@ -797,7 +859,7 @@ export function Planning() {
   const quantity = data.data && "quantity_kind" in data.data ? data.data : null;
   const related = id ? data.data?.usage_id : safeId(params.get("usage"));
   const reference = useRead<Usage>(valid && related ? "/usages/" + related : null);
-  useUsageRefresh(reference.data, reference.revalidate, !valid || !related || (!!path && !quantity));
+  useUsageRefresh(reference.data, reference.revalidate, !valid || !related);
   if (!valid)
     return (
       <Empty title="Invalid scenario link">
@@ -805,7 +867,7 @@ export function Planning() {
       </Empty>
     );
   const status = reference.error?.status;
-  const interrupted = (!path || !!quantity) && status != null && (status === 0 || status === 429 || status >= 500);
+  const interrupted = status != null && (status === 0 || status === 429 || status >= 500);
   if (data.error || (reference.error && !interrupted))
     return (
       <>
@@ -815,34 +877,41 @@ export function Planning() {
       </>
     );
   if (data.loading || reference.loading) return <Waiting label="Opening planning…" />;
-  if (!data.data || "quantity_kind" in data.data)
-    return (
-      <>
-        <Problem error={reference.error} retry={reference.revalidate} />
-        {/* Hide an interrupted check until access is confirmed. A denied read above discards the draft. */}
-        <div hidden={interrupted}>
-          {quantity ? (
-            <QuantityHistory
-              key={[path, quantity.version].join("/")}
-              item={quantity}
-              usage={reference.data}
-              refresh={related ? reference.revalidate : data.revalidate}
-              writable={writable}
-            />
-          ) : (
-            <Library key={related} usage={reference.data} refresh={reference.revalidate} writable={writable} />
-          )}
-        </div>
-      </>
-    );
   return (
-    <Model
-      key={[path, related, version].join("/")}
-      start={data.data}
-      guided={!!sector && !reference.data}
-      usage={reference.data}
-      saved={id ? (data.data as Saved) : undefined}
-      reload={data.retry}
-    />
+    <>
+      <Problem error={reference.error} retry={reference.revalidate} />
+      {/* Preserve the draft while a read is interrupted. A denied read above discards it. */}
+      <div hidden={interrupted} className="ph-no-capture" data-private>
+        {create ? (
+          <NewScenario
+            key={[create, related].join("/")}
+            sector={create}
+            usage={reference.data}
+            refresh={reference.revalidate}
+            writable={writable}
+          />
+        ) : quantity ? (
+          <QuantityHistory
+            key={[path, quantity.version].join("/")}
+            item={quantity}
+            usage={reference.data}
+            refresh={related ? reference.revalidate : data.revalidate}
+            writable={writable}
+          />
+        ) : data.data && !("quantity_kind" in data.data) ? (
+          <Model
+            key={[path, related, version].join("/")}
+            start={data.data}
+            guided={!!sector && !related}
+            usage={reference.data}
+            saved={id ? (data.data as Saved) : undefined}
+            reload={data.retry}
+            refresh={reference.revalidate}
+          />
+        ) : (
+          <Library key={related} usage={reference.data} refresh={reference.revalidate} writable={writable} />
+        )}
+      </div>
+    </>
   );
 }

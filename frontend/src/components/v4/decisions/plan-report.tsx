@@ -62,7 +62,7 @@ function Stock({ plan }: { plan: Simulation }) {
       {!!checks.length && (
         <section aria-label="Lot measurements">
           <h3>Lot measurements</h3>
-          <p>The exercise compares each reported value with the specified range. Units remain as entered.</p>
+          <p>Each reported value is compared with the specified range. Units remain as entered.</p>
           <ul className="desk-list">
             {checks.map((check) => (
               <li key={check.id}>
@@ -94,7 +94,7 @@ function Stock({ plan }: { plan: Simulation }) {
         </section>
       )}
       <h3>Stock movements</h3>
-      <p>Day numbers follow the exercise. A negative balance marks uncovered demand.</p>
+      <p>Day zero starts the plan. A negative balance marks uncovered demand.</p>
       <ol className="desk-list plan-stock">
         {rows.map((x, i) => (
           <li key={x.day + "-" + i}>
@@ -114,7 +114,7 @@ function Stock({ plan }: { plan: Simulation }) {
         ))}
       </ol>
       <Replenishment plan={plan} />
-      <h3>Which facilities qualify in this exercise?</h3>
+      <h3>Which facilities qualify in this simulation?</h3>
       <p>
         Commodity {displayValue(readPath(plan.inputs, ["spares", "commodity"]))} · Review day{" "}
         {displayValue(readPath(plan.inputs, ["spares", "review_day"]))}
@@ -161,7 +161,7 @@ function Stock({ plan }: { plan: Simulation }) {
               <li key={i}>
                 <b>{titleCase(String(row.route))}</b> · {displayValue(row.plant ?? "Stock")} ·{" "}
                 {moneyOutput(row.total_cents, String(readPath(plan.inputs, ["spares", "cost", "currency"])))}
-                <p>{row.reason ? "Excluded · " + row.reason : "Comparable in this exercise"}</p>
+                <p>{row.reason ? "Excluded · " + row.reason : "Comparable in this simulation"}</p>
                 <SupplyTerms plan={plan} row={row} index={i} />
                 {row.ceiling_cents != null && (
                   <small>
@@ -223,7 +223,7 @@ function Stock({ plan }: { plan: Simulation }) {
           }}
         />
         <p>
-          A reseller address alone cannot establish local origin. This exercise produces no official local
+          A reseller address alone cannot establish local origin. This simulation produces no official local
           content score.
         </p>
       </details>
@@ -272,7 +272,7 @@ function Tools({ plan }: { plan: Simulation }) {
           <summary>Bid, invoices and rejected pieces</summary>
           {unscoped && (
             <p className="desk-warning">
-              This starter shows currency conversion only. Confirm the process route and every covered use
+              This bid shows currency conversion only. Confirm the process route and every covered use
               before comparing the bid.
             </p>
           )}
@@ -334,11 +334,15 @@ function Tools({ plan }: { plan: Simulation }) {
         {!readPath(plan.inputs, ["tooling", "transfer", "receipts"]) &&
           readPath(result, ["transfer_status"]) === "review" && (
             <p className="desk-note">
-              The starter assumes receipt. A documented transfer needs the owner’s authorization, a receipt
+              This plan assumes receipt. A documented transfer needs the owner’s authorization, a receipt
               and a receiving inspection.
             </p>
           )}
-        <Facts values={readPath(plan.inputs, ["tooling", "transfer"]) as object} />
+        {readPath(plan.inputs, ["tooling", "transfer"]) ? (
+          <Facts values={readPath(plan.inputs, ["tooling", "transfer"]) as object} />
+        ) : (
+          <p>No transfer record supplied. Receipt and inspection remain unverified.</p>
+        )}
       </details>
       <h3>Alternatives for this order</h3>
       <div className="desk-grid">
@@ -535,7 +539,7 @@ function Schedule({
         })}
       </ul>
       <p>
-        Times show elapsed intervals from the start of the exercise. A slot here never reserves equipment.
+        Times show elapsed intervals from the start of the plan. A slot here never reserves equipment.
       </p>
     </>
   );
@@ -623,7 +627,10 @@ export function PlanReportView({
         : r.summary;
   const priority =
     plan.sector === "spares"
-      ? ["First shortage", "Mill shortfall", "Break-even price", "Estimated difference"]
+      ? [
+          "First shortage", "Missing at first shortage", "Mill shortfall", "Break-even price",
+          "Estimated difference", "Hypothetical unit threshold", "Scenario difference",
+        ]
       : ["Starts needed", "Free time", "Refurbish shortfall", "Refurbish over target"];
   const main = priority.flatMap((label) => r.metrics.filter((m) => m.label === label));
   return (
@@ -689,8 +696,7 @@ export function PlanReportView({
       {tab === "Finance" && (
         <>
           <p className="desk-note">
-            Portfolio figures use separate example orders. A change to one part or tool does not update those
-            orders.
+            Portfolio totals use separate orders. A change to one part or tool does not update those orders.
           </p>
           <nav className="desk-actions" aria-label="Finance sections">
             <a className="btn sm" href="#plan-postings">

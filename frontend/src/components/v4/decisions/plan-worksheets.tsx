@@ -3,26 +3,15 @@
 import { useRef, useState } from "react";
 import { Field, Problem } from "./components";
 import { RequestProblem, type useOperation } from "./data";
-import { readSheet } from "./plan-files";
-import { readPath, type Inputs, type Simulation } from "./simulation";
+import { detachWorksheets, readSheet, worksheetLabels as labels } from "./plan-files";
+import { readPath, type Simulation } from "./simulation";
 
-const labels: Record<string, string> = {
-  uses: "Family uses",
-  demand: "Demand by week",
-  sites: "Site permissions",
-  evidence: "Material reports",
-  usages: "Part uses",
-  inspections: "Lot measurements",
-  offers: "Supply costs",
-  plants: "Plant scope",
-  movements: "Stock movements",
-};
 const hints: Record<string, string> = {
   uses: "Keep one stable ID per size, side, market and revision. Separate approved fixture revisions with |. A pair of pieces requires two matching sides.",
   demand:
     "Use the family use ID, site and week. Enter pair or piece to match the use. Compare totals with the requested pairs.",
   sites:
-    "Match both site and external ID. Use | between permissions and 5:7 for a suspension on days 5 and 6. The job sets the requested line, process and dates.",
+    "Each row needs a site and its external ID. Use | between permissions and start:end for suspensions. Enter planned order and transfer days under Facility, transfer and evidence to check permissions.",
   evidence:
     "Enter RSL for finished materials or MRSL for manufacturing inputs. List use IDs in applies_to separated by |. Enter yes or no for reviewed.",
   usages:
@@ -34,7 +23,7 @@ const hints: Record<string, string> = {
   plants:
     "Give each plant its own name, site, commodity and validity dates. A sister site cannot inherit approval.",
   movements:
-    "Use positive quantities for receipts and negative quantities for issues. Keep the ID stable when you correct a row.",
+    "Receipts and returns are positive. Issues, reservations, backorders and obsolete stock are negative. Enter yes or no in confirmed for every row. Keep the ID when you correct a row.",
 };
 
 type Props = {
@@ -54,7 +43,9 @@ export function Worksheets({ plan, linked, disabled, historical, request, apply,
           "movements",
           "plants",
           "usages",
-          ...(readPath(plan.inputs, ["spares", "evidence", "baseline_sha256"]) ? ["inspections"] : []),
+          ...(["baseline_sha256", "lot", "certificate", "issuer", "site"].every(
+            (key) => readPath(plan.inputs, ["spares", "evidence", key]),
+          ) ? ["inspections"] : []),
           ...(readPath(plan.inputs, ["spares", "alternatives"]) ? ["offers"] : []),
         ]
       : ["uses", "demand", "sites", "evidence"];
@@ -108,10 +99,7 @@ export function Worksheets({ plan, linked, disabled, historical, request, apply,
   }
   function detach(name: string) {
     setAction("detach");
-    const inputs = structuredClone(plan.inputs);
-    const sheets = inputs.sheets as Inputs;
-    delete sheets[name];
-    if (!Object.keys(sheets).length) delete inputs.sheets;
+    const inputs = detachWorksheets(plan.inputs, [name]);
     void request.run(() => request.submit<Simulation>("/planning/preview", { ...body, inputs }), apply);
   }
   return (
@@ -123,8 +111,8 @@ export function Worksheets({ plan, linked, disabled, historical, request, apply,
         {!frozen && (
           <>
             <p>
-              Try fictional data only. Download the current rows, edit a copy and preview the replacement.
-              Saving keeps the file and the calculation together.
+              Download the current rows, edit a copy and preview the replacement.
+              Use only data you may share. Saving keeps the file with the simulation.
             </p>
             <div className="desk-grid">
               <Field label="Planning worksheet">

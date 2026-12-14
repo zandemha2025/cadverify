@@ -5,7 +5,7 @@ import { readPath, rowsAt, type Simulation } from "./simulation";
 
 export function StockChange({ plan }: { plan: Simulation }) {
   const [kind, choose] = useState("");
-  if (!readPath(plan.inputs, ["spares", "stock", "location"])) return null;
+  if (plan.sector !== "spares") return null;
   const movements = rowsAt(plan.inputs, ["spares", "movements"]);
   const holds = Object.entries(plan.report.sector.open_reservations ?? {});
   const targets = new Set(movements.filter((row) => !row.reverses).map((row) => String(row.id)));
@@ -13,8 +13,8 @@ export function StockChange({ plan }: { plan: Simulation }) {
     <details className="desk-fold">
       <summary>Record a stock movement</summary>
       <p>
-        Try one change at a time. To draw from a reservation, select it on the issue. Check the separate
-        source totals after running.
+        Enter a positive piece count. The movement type sets the sign. Unconfirmed movements stay out
+        of the balance. To draw from a reservation, select it on the issue. Leave unknown dates blank.
       </p>
       <div className="desk-grid">
         <Field label="Movement type">
@@ -34,6 +34,13 @@ export function StockChange({ plan }: { plan: Simulation }) {
             </Field>
             <Field label="Movement day">
               <input name="stock_day" type="number" min="0" required />
+            </Field>
+            <Field label="Movement confirmed">
+              <select name="stock_confirmed" required defaultValue="">
+                <option value="">Choose</option>
+                <option value="yes">Yes</option>
+                <option value="no">No</option>
+              </select>
             </Field>
             {kind === "reversal" ? (
               <Field label="Reverse movement">
@@ -64,10 +71,10 @@ export function StockChange({ plan }: { plan: Simulation }) {
             {kind === "receipt" && (
               <>
                 <Field label="Order day">
-                  <input name="stock_ordered" type="number" min="0" required />
+                  <input name="stock_ordered" type="number" min="0" placeholder="Unknown" />
                 </Field>
                 <Field label="Promised day">
-                  <input name="stock_promised" type="number" min="0" required />
+                  <input name="stock_promised" type="number" min="0" placeholder="Unknown" />
                 </Field>
               </>
             )}

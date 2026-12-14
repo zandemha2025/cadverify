@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useRef, useImperativeHandle, type Ref, type FormEvent } from "react";
-import { exercises, formValue, moneyFields, type Control, type Group, type Kind } from "./plan-exercises";
+import { exercises, fieldEdits, moneyFields, type Control, type Group, type Kind } from "./plan-exercises";
+import { detachWorksheets, worksheetChoices, worksheetLabels } from "./plan-files";
 import { StockChange, OccurrenceChange } from "./plan-changes";
 import { ShiftChange } from "./plan-shift";
 import { Trial, applyTrial } from "./plan-trial";
@@ -10,6 +11,8 @@ import { titleCase } from "./domain";
 import {
   applyEdits,
   editableCalendar,
+  editableConfirmations,
+  finishCalendar,
   applyWindow,
   addStockMovement,
   editOccurrence,
@@ -18,7 +21,6 @@ import {
   fromMinor,
   readPath,
   rowsAt,
-  type Change,
   type Exception,
   type Inputs,
   type Path,
@@ -29,6 +31,7 @@ type Props = {
   fieldRef: Ref<EditField>;
   plan: Simulation;
   savedVersion?: number;
+  historical: boolean;
   preview: (values: Inputs) => void;
   mark: () => void;
   dirty: boolean;
@@ -48,7 +51,7 @@ function controls({ inputs, sector }: Simulation) {
   if (sector === "spares") {
     const main = group(
       "Inventory and demand",
-      "Use days from the start of this exercise. A later receipt can hide a shortage in the closing balance.",
+      "Day zero starts the plan. Enter negative changes for issues, reservations, backorders and obsolete stock. Receipts and returns are positive. Leave unknown receipt dates blank.",
     );
     main(["spares", "stock", "on_hand"], "Pieces on hand");
     main(["spares", "stock", "reserved"], "Reserved pieces");
@@ -56,8 +59,8 @@ function controls({ inputs, sector }: Simulation) {
       "Source stock totals",
       "Use the separate movement extract. Opening and closing counts cover free pieces after holds. Duplicate rows with the same ID and content count once.",
     );
-    totals(["spares", "source", "movement_count"], "Source movement count");
-    totals(["spares", "source", "opening_units"], "Source opening pieces", "integer");
+    totals(["spares", "source", "movement_count"], "Source movement count", "count", true);
+    totals(["spares", "source", "opening_units"], "Source opening pieces", "integer", true);
     totals(["spares", "source", "closing_units"], "Source closing pieces", "integer");
     totals(["spares", "stock", "location"], "Stock location", "text", true);
     const seenMovements = new Set<unknown>();
@@ -68,18 +71,26 @@ function controls({ inputs, sector }: Simulation) {
       totals(["spares", "movements", i, "location"], prefix + " location", "text", true);
       main(["spares", "movements", i, "day"], prefix + " day");
       main(["spares", "movements", i, "quantity"], prefix + " change in pieces", "integer");
+      if (r.kind === "receipt") {
+        main(["spares", "movements", i, "ordered_day"], prefix + " order day", "count", true);
+        main(["spares", "movements", i, "promised_day"], prefix + " promised day", "count", true);
+      }
+      main(["spares", "movements", i, "confirmed"], prefix + " confirmed", "boolean");
     });
     const capacity = group(
       "Capacity and cost",
       readPath(inputs, ["spares", "calendar"])
         ? "Use the physical site ID for these shifts. Check the windows and transport time before changing sites."
-        : "Leave the price blank to compare the break-even point without a supplier quote.",
+        : "A unit threshold needs comparable terms, a baseline and known lot charges. Leave unknown prices blank.",
     );
     capacity(["spares", "calendar", "site"], "Capacity calendar site", "text", true);
     capacity(["spares", "calendar", "transport_min"], "Transport minutes", "count");
     for (const key of Object.keys((readPath(inputs, ["spares", "free_minutes"]) as Inputs) ?? {}))
       capacity(["spares", "free_minutes", key], titleCase(key) + " free minutes", "count", true);
     const currency = String(readPath(inputs, ["spares", "cost", "currency"]) ?? "USD");
+    totals(["spares", "source", "total_cents"], "Recorded lot total · " + currency, "amount", true);
+    capacity(["spares", "cost", "quantity"], "Pieces in the lot");
+    capacity(["spares", "cost", "comparable"], "Same scope and terms confirmed", "boolean");
     for (const [key, label] of [
       ["price_cents", "Assumed unit price"],
       ["baseline_cents", "Baseline for the lot"],
@@ -90,7 +101,7 @@ function controls({ inputs, sector }: Simulation) {
     }
     const jobs = group(
       "Job durations",
-      "The simple exercise opens each station at minute zero. Each job uses its stations together, then frees each station as its work ends.",
+      "Without a calendar, stations open at minute zero. Each job uses its stations together and frees each one as its work ends.",
     );
     rowsAt(inputs, ["spares", "jobs"]).forEach((job, i) => {
       for (const key of Object.keys(job))
@@ -98,7 +109,7 @@ function controls({ inputs, sector }: Simulation) {
     });
     const plant = group(
       "Facility eligibility",
-      "Approval must cover this commodity, site and day. Changing a field here only changes the exercise.",
+      "Approval must cover this commodity, site and day. For each active plant missing a qualification reference, approved site or start day, choose Unknown or supply the record in Plant scope.",
     );
     plant(["spares", "commodity"], "Required commodity", "text");
     plant(["spares", "review_day"], "Review day");
@@ -123,14 +134,14 @@ function controls({ inputs, sector }: Simulation) {
     main(["tooling", "paired_yield_percent"], "Paired yield (%)", "count", true);
     main(["tooling", "shift_min"], "Shift minutes");
     main(["tooling", "committed_min"], "Committed minutes");
-    main(["tooling", "target_cents_per_pair"], "Target per pair · USD", "amount");
+    main(["tooling", "target_cents_per_pair"], "Target per pair · USD", "amount", true);
     const options = group(
       "Tool life and alternatives",
       "Each fee applies once. A zero charge means no extra cost. Clear a charge to test an unknown amount.",
     );
     options(["tooling", "minutes_per_start"], "Minutes per start");
-    options(["tooling", "cost_cents_per_start"], "Cost per start · USD", "amount");
-    options(["tooling", "setup_cents_per_size"], "Setup cost per size · USD", "amount");
+    options(["tooling", "cost_cents_per_start"], "Cost per start · USD", "amount", true);
+    options(["tooling", "setup_cents_per_size"], "Setup cost per size · USD", "amount", true);
     options(["tooling", "tool", "counter"], "Recorded cycles");
     options(["tooling", "tool", "reserved"], "Reserved cycles");
     options(["tooling", "tool", "rated"], "Rated life in cycles");
@@ -151,11 +162,13 @@ function controls({ inputs, sector }: Simulation) {
     });
     const evidence = group(
       "Facility, transfer and evidence",
-      "Apply the trial to the specified facility, lot, edition and run date.",
+      "Checking a site directory needs the planned order, transfer and run days. Leave unknown dates blank. If the permitted work is missing, set Facility status to Unknown or supply it in Site permissions.",
     );
+    evidence(["tooling", "facility", "order_day"], "Planned order day", "count", true);
+    evidence(["tooling", "facility", "transfer_day"], "Planned transfer day", "count", true);
     evidence(["tooling", "facility", "run_day"], "Planned run day");
     evidence(["tooling", "facility", "site"], "Requested facility", "text");
-    evidence(["tooling", "facility", "line"], "Requested line", "text");
+    evidence(["tooling", "facility", "line"], "Requested line", "text", true);
     evidence(["tooling", "facility", "status"], "Facility status", "choice", false, [
       "active",
       "suspended",
@@ -170,11 +183,11 @@ function controls({ inputs, sector }: Simulation) {
       "returned",
       "cancelled",
     ]);
-    evidence(["tooling", "applicability", "formulation"], "Material formulation revision", "text");
-    evidence(["tooling", "applicability", "colorant"], "Colorant", "text");
-    evidence(["tooling", "applicability", "edition"], "Required list edition", "text");
-    evidence(["tooling", "facility", "expires"], "Facility approval ends on day");
-    evidence(["tooling", "applicability", "lot"], "Lot under review", "text");
+    evidence(["tooling", "applicability", "formulation"], "Material formulation revision", "text", true);
+    evidence(["tooling", "applicability", "colorant"], "Colorant", "text", true);
+    evidence(["tooling", "applicability", "edition"], "Required list edition", "text", true);
+    evidence(["tooling", "facility", "expires"], "Facility approval ends on day", "count", true);
+    evidence(["tooling", "applicability", "lot"], "Lot under review", "text", true);
     evidence(["tooling", "transfer", "first_article"], "First article", "choice", true, ["pass", "fail"]);
     rowsAt(inputs, ["tooling", "evidence"]).forEach((r, i) => {
       const prefix = r.list + " · " + String(r.reference ?? i + 1);
@@ -205,6 +218,7 @@ function controls({ inputs, sector }: Simulation) {
     jobs(["portfolio", "jobs", i, "minutes"], r.id + " duration");
     jobs(["portfolio", "jobs", i, "ready"], r.id + " earliest start");
     jobs(["portfolio", "jobs", i, "material_ready"], r.id + " material ready minute", "count", true);
+    jobs(["portfolio", "jobs", i, "qualified"], r.id + " qualification confirmed", "boolean");
     jobs(["portfolio", "jobs", i, "due"], r.id + " due minute");
     jobs(["portfolio", "jobs", i, "priority"], r.id + " priority (lower first)");
   });
@@ -227,7 +241,7 @@ function controls({ inputs, sector }: Simulation) {
   money(["portfolio", "cash", "capital_cents"], "Capital cost · USD", "amount", true);
   rowsAt(inputs, ["portfolio", "suppliers"]).forEach((r, i) => {
     money(["portfolio", "suppliers", i, "parent"], r.id + " legal parent", "text", true);
-    money(["portfolio", "suppliers", i, "capacity"], r.id + " available units");
+    money(["portfolio", "suppliers", i, "capacity"], r.id + " available units", "count", true);
   });
   moneyFields(inputs, money);
   return groups.filter((g) => g.fields.length);
@@ -246,12 +260,14 @@ function Edit({ control, inputs, name }: { control: Control; inputs: Inputs; nam
       {kind === "boolean" ? (
         <select {...input}>
           {allowUnknown && <option value="">Unknown</option>}
+          {!allowUnknown && value == null && <option value="">Choose yes or no</option>}
           <option value="true">Yes</option>
           <option value="false">No</option>
         </select>
       ) : kind === "choice" ? (
         <select {...input}>
           {allowUnknown && <option value="">Unknown</option>}
+          {!allowUnknown && value == null && <option value="">Choose</option>}
           {typeof value === "string" && !options?.includes(value) && <option value={value}>{value}</option>}
           {options?.map((o) => (
             <option key={o} value={o}>
@@ -301,7 +317,7 @@ function IssueFields({ issue, reviewDay, mark }: { issue?: Exception; reviewDay:
             {reviewDay > issue.due_day
               ? reviewDay - issue.due_day + " days overdue"
               : "Due day " + issue.due_day}
-            . This exercise sends no messages.
+            . This simulation sends no messages.
           </p>
           {handoff ? (
             <p>Check the new owner, backup, due day and action. Run the scenario, then save this handoff.</p>
@@ -468,13 +484,15 @@ function PagedFields({
   );
 }
 
-export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fieldRef }: Props) {
-  const editable = editableCalendar(plan.inputs);
+export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, historical, fieldRef }: Props) {
+  const calendar = editableCalendar(plan.inputs);
+  const editable = editableConfirmations(calendar);
+  const worksheets = worksheetChoices(plan.inputs, historical);
   const groups = controls({ ...plan, inputs: editable });
   const [message, report] = useState("");
   const [raw, toggle] = useState(false);
   const pages = useRef<Array<((field: number) => void) | null>>([]);
-  useImperativeHandle(fieldRef, () => (path: Path) => {
+  function reveal(path: Path) {
     if (raw && dirty) {
       report("Finish or reset your JSON changes before opening a field.");
       return;
@@ -488,7 +506,8 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fie
       return;
     }
     report("This value is only available in the full scenario inputs.");
-  });
+  }
+  useImperativeHandle(fieldRef, () => reveal);
   const issue = readPath(plan.inputs, ["portfolio", "exception"]) as Exception | undefined;
   function readDraft(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -498,23 +517,20 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fie
       if (raw) {
         const draft = JSON.parse(read(data, "advanced"));
         if (!draft || !draft[plan.sector] || !draft.portfolio)
-          throw new Error("Include the selected exercise and portfolio.");
+          throw new Error("Include the selected plan and portfolio.");
         preview(draft);
         return;
       }
-      const edits: Change[] = [];
-      groups.forEach((group, g) =>
-        group.fields.forEach(({ path, kind }, i) => {
-          const key = "plan_" + g + "_" + i;
-          if (!data.has(key)) return;
-          const value = read(data, key);
-          const normalized = formValue(kind, value);
-          if (normalized !== readPath(editable, path)) edits.push([path, normalized]);
-        }),
-      );
-      const draft = applyEdits(editable, edits);
+      const edits = fieldEdits(groups, editable, data, (g, i) => pages.current[g]?.(i));
+      const detach = worksheets.filter((name) => data.has("detach_" + name));
+      const draft = applyEdits(detachWorksheets(editable, detach), edits);
       applyWindow(draft, data);
       addStockMovement(draft, data);
+      const timing = finishCalendar(draft, plan.inputs);
+      if (timing) {
+        reveal(["tooling", "facility", timing.field]);
+        throw new Error(timing.message);
+      }
       editOccurrence(draft, data);
       applyTrial(draft, data);
       if (data.has("exception") || issue) {
@@ -572,7 +588,7 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fie
         {raw ? (
           <Field
             label="Full scenario inputs · JSON"
-            hint="Use synthetic values only. Monetary fields ending in cents and the ledger baseline are in minor units."
+            hint="Edit only information you can share. Monetary fields ending in cents and the ledger baseline are in minor units."
           >
             <textarea
               className="plan-json"
@@ -586,6 +602,26 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, fie
           </Field>
         ) : (
           <>
+            {editable !== calendar && (
+              <p className="desk-warning">
+                This version lacks some confirmations. Answer the empty choices before running it again.
+                Unknown material dates and unlisted fixture approvals remain unverified.
+              </p>
+            )}
+            {!!worksheets.length && (
+              <div className="desk-note">
+                <p>
+                  If you change or confirm rows from a worksheet, detach it when you run this draft.
+                  Your edited rows stay in the draft. Saved versions keep their original files.
+                </p>
+                {worksheets.map((name) => (
+                  <label className="desk-check" key={name}>
+                    <input type="checkbox" name={"detach_" + name} />
+                    Detach {worksheetLabels[name].toLowerCase()} from this draft
+                  </label>
+                ))}
+              </div>
+            )}
             <ShiftChange inputs={plan.inputs} />
             <StockChange plan={plan} />
             <OccurrenceChange plan={plan} />

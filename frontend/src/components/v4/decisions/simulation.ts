@@ -5,6 +5,20 @@ export const savedPath = (id: string, v?: number) =>
   R.plan + "?scenario=" + encodeURIComponent(id) + (v ? "&version=" + v : "");
 export const scenarioEndpoint = (id: string) => "/planning/scenarios/" + encodeURIComponent(id);
 
+export function canSaveScenario(
+  writable: boolean,
+  usage: { active: boolean; permissions: readonly string[] } | null,
+  historical: boolean,
+) {
+  if (!writable || historical) return false;
+  return !usage || (usage.active && usage.permissions.includes("read") && usage.permissions.includes("write"));
+}
+
+export function validScenarioName(name: string) {
+  const title = name.trim();
+  return title.length > 0 && [...title].length <= 160 && [...title].every((ch) => ch.charCodeAt(0) >= 32);
+}
+
 export type Sector = "spares" | "tooling";
 export const sectors: Record<Sector, string> = { spares: "Spare parts", tooling: "Footwear tooling" };
 export type Metric = {
@@ -139,6 +153,7 @@ type PortfolioResult = CalendarResult & {
   exposure: Record<string, Record<string, Exposure>>;
   uncovered?: Record<string, number>;
   allocations?: { id: string; orders: string[] }[];
+  annual_gross_cents?: number | null;
   annual_net_cents?: number | null;
   initial_cents?: number | null;
   payback_years?: number | null;
@@ -195,7 +210,7 @@ export type SectorResult = {
     documented_local_cents: number | null;
     excluded_origin_cents: number | null;
     total_cents: number | null;
-    origins: { origin?: string; amount: number; reference?: string; reason: string | null }[];
+    origins: { origin?: string; amount: number | null; reference?: string; reason: string | null }[];
   };
   plan?: string;
   reconciled?: boolean;
@@ -376,13 +391,82 @@ export function rowsAt(root: unknown, path: Path): Inputs[] {
   return Array.isArray(list) ? list.filter((x) => !!x && typeof x === "object") : [];
 }
 
+/** Only the draft gains unanswered fields. Replays retain the exact saved inputs and sheet bytes. */
+function blankFields(inputs: Inputs) {
+  let draft = inputs;
+  function expose(path: Path, values: Inputs) {
+    const row = readPath(inputs, path);
+    if (!row || typeof row !== "object") return;
+    for (const [key, value] of Object.entries(values)) {
+      if (Object.hasOwn(row, key)) continue;
+      if (draft === inputs) draft = structuredClone(inputs);
+      (readPath(draft, path) as Inputs)[key] = value;
+    }
+  }
+  return { expose, result: () => draft };
+}
+
+export function editableConfirmations(inputs: Inputs): Inputs {
+  const { expose, result } = blankFields(inputs);
+  const jobs = ["portfolio", "jobs"];
+  rowsAt(inputs, jobs).forEach((_, i) => expose([...jobs, i], { qualified: null, material_ready: null }));
+  expose(["portfolio", "ledger"], { disputed: null, cancelled: null, comparable: null });
+  if (inputs.spares) {
+    const moves = ["spares", "movements"];
+    rowsAt(inputs, moves).forEach((_, i) => expose([...moves, i], { confirmed: null }));
+    expose(["spares", "cost"], { comparable: null });
+    expose(["spares", "source"], { total_cents: null });
+  }
+  if (inputs.tooling) {
+    const uses = ["tooling", "uses"];
+    rowsAt(inputs, uses).forEach((row, i) => {
+      if (!Object.hasOwn(row, "match") || !Object.hasOwn(row, "approved_fixtures") ||
+          (row.match === "id" && !Object.hasOwn(row, "fixture_revision")))
+        expose([...uses, i], { match: null, fixture_revision: null, approved_fixtures: [] });
+    });
+    const invoices = ["tooling", "invoices"];
+    rowsAt(inputs, invoices).forEach((_, i) => expose([...invoices, i], { disputed: null, cancelled: null }));
+    if (readPath(inputs, ["tooling", "transfer", "received"])) expose(["tooling", "transfer"], { state: null });
+  }
+  return result();
+}
+
 /** Let a planner fill a missing calendar value without changing historical inputs. */
 export function editableCalendar(inputs: Inputs): Inputs {
-  const sector = inputs.tooling ? "tooling" : "spares";
-  const field = sector === "tooling" ? "material_ready" : "site";
-  const calendar = readPath(inputs, [sector, "calendar"]);
-  if (!calendar || typeof calendar !== "object" || Object.hasOwn(calendar, field)) return inputs;
-  return { ...inputs, [sector]: { ...(inputs[sector] as Inputs), calendar: { ...calendar, [field]: null } } };
+  const { expose, result } = blankFields(inputs);
+  if (inputs.tooling) {
+    expose(["tooling", "calendar"], { material_ready: null });
+    expose(["tooling", "facility"], { order_day: null, transfer_day: null });
+  } else {
+    expose(["spares", "calendar"], { site: null });
+    rowsAt(inputs, ["spares", "movements"]).forEach((row, index) => {
+      if (row.kind === "receipt")
+        expose(["spares", "movements", index], { ordered_day: null, promised_day: null });
+    });
+  }
+  return result();
+}
+
+/** Omit unanswered dates on the submitted copy. Zero is a real day. */
+export function finishCalendar(draft: Inputs, original?: Inputs) {
+  const site = readPath(draft, ["tooling", "facility"]) as Inputs | undefined;
+  if (site) {
+    if (site.order_day == null) delete site.order_day;
+    if (site.transfer_day == null) delete site.transfer_day;
+    const { order_day: order, transfer_day: transfer, run_day: run } = site;
+    if (typeof run === "number" && typeof order === "number" && order > run)
+      return { field: "order_day", message: "The planned order day must be on or before the run day." };
+    if (typeof transfer === "number" &&
+        ((typeof run === "number" && transfer > run) || (typeof order === "number" && transfer < order)))
+      return { field: "transfer_day", message: "Plan the transfer on or after the order and by the run day." };
+  }
+  rowsAt(draft, ["spares", "movements"]).forEach((row, i) => {
+    if (row.kind !== "receipt") return;
+    if (row.ordered_day == null) delete row.ordered_day;
+    // A previously recorded explicit null is valid for the promise. Keep its original shape.
+    if (row.promised_day == null && readPath(original, ["spares", "movements", i, "promised_day"]) !== null)
+      delete row.promised_day;
+  });
 }
 
 /** Match the values shown to the calculation by identifier. Only the server determines status. */
@@ -418,7 +502,7 @@ export function applyEdits<T extends Inputs>(root: T, edits: Change[]): T {
     const parent = readPath(result, path.slice(0, -1));
     const key = path.at(-1);
     if (!parent || typeof parent !== "object" || key == null || !Object.hasOwn(parent, key)) {
-      throw new Error("The example changed. Reload it before editing this field.");
+      throw new Error("The scenario changed. Reload it before editing this field.");
     }
     (parent as Record<string, unknown>)[key] = value;
   }
@@ -572,7 +656,9 @@ export function addStockMovement(draft: Inputs, fields: FormData) {
   if (!id || events.some((row) => row.id === id))
     throw new Error("Choose a movement ID that is not already in use.");
   const day = Number(fieldText(fields, "stock_day") || NaN);
-  const event: Inputs = { id, day, kind, location: readPath(stock, ["stock", "location"]) };
+  const confirmed = fieldText(fields, "stock_confirmed");
+  if (confirmed !== "yes" && confirmed !== "no") throw new Error("Choose whether the movement is confirmed.");
+  const event: Inputs = { id, day, kind, confirmed: confirmed === "yes", location: readPath(stock, ["stock", "location"]) };
   if (kind === "reversal") {
     const target = events.find((row) => row.id === fieldText(fields, "stock_reverse"));
     if (!target || target.reverses) throw new Error("Choose an original stock movement to reverse.");
@@ -585,8 +671,10 @@ export function addStockMovement(draft: Inputs, fields: FormData) {
     const hold = fieldText(fields, "stock_hold");
     if (kind === "issue" && hold) event.consumes = hold;
     if (kind === "receipt") {
-      event.ordered_day = Number(fieldText(fields, "stock_ordered"));
-      event.promised_day = Number(fieldText(fields, "stock_promised"));
+      const ordered = fieldText(fields, "stock_ordered");
+      const promised = fieldText(fields, "stock_promised");
+      if (ordered) event.ordered_day = Number(ordered);
+      if (promised) event.promised_day = Number(promised);
     }
   }
   stock.movements = [...events, event];

@@ -1,6 +1,6 @@
 import { quantityFields, quantityLabels, shiftLabels } from "./plan-quantities.ts";
 import type { Calculation, Draft, Quantity, QuantityOptions, QuantityRequest, QuantityResult } from "./plan-quantities.ts";
-import type { Saved, Sector } from "./simulation";
+import { validScenarioName, type Saved, type Sector } from "./simulation.ts";
 
 export type QuantityPreview = {
   sector: Sector;
@@ -124,20 +124,6 @@ export function matchesPreview(
   return actual.kind === "pairs" &&
     checked.result.short_starts === actual.result.short_starts &&
     checked.result.starts === actual.result.starts;
-}
-
-export function canSaveQuantity(
-  writable: boolean,
-  usage: { active: boolean; permissions: readonly string[] } | null,
-  historical: boolean,
-) {
-  if (!writable || historical) return false;
-  return !usage || (usage.active && usage.permissions.includes("read") && usage.permissions.includes("write"));
-}
-
-export function validScenarioName(name: string) {
-  const title = name.trim();
-  return title.length > 0 && [...title].length <= 160 && [...title].every((ch) => ch.charCodeAt(0) >= 32);
 }
 
 export function saveQuantity(preview: QuantityPreview, name: string, version?: number) {

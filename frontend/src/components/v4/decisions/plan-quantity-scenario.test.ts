@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { quantityRequest } from "./plan-quantities.ts";
+import { canSaveScenario } from "./simulation.ts";
 import {
-  canSaveQuantity,
   comparisonRows,
   draftFromQuantity,
   matchesPreview,
@@ -70,13 +70,13 @@ test("create and revise keep exact hashes, version and title without adding any 
 
 test("a read grant, viewer role, past version or inactive use cannot reveal saving actions", () => {
   const linked = { active: true, permissions: ["read", "write"] as const };
-  assert.equal(canSaveQuantity(true, null, false), true);
-  assert.equal(canSaveQuantity(true, linked, false), true);
-  assert.equal(canSaveQuantity(false, linked, false), false);
-  assert.equal(canSaveQuantity(true, { ...linked, permissions: ["read"] }, false), false);
-  assert.equal(canSaveQuantity(true, { ...linked, permissions: ["write"] }, false), false);
-  assert.equal(canSaveQuantity(true, { ...linked, active: false }, false), false);
-  assert.equal(canSaveQuantity(true, linked, true), false);
+  assert.equal(canSaveScenario(true, null, false), true);
+  assert.equal(canSaveScenario(true, linked, false), true);
+  assert.equal(canSaveScenario(false, linked, false), false);
+  assert.equal(canSaveScenario(true, { ...linked, permissions: ["read"] }, false), false);
+  assert.equal(canSaveScenario(true, { ...linked, permissions: ["write"] }, false), false);
+  assert.equal(canSaveScenario(true, { ...linked, active: false }, false), false);
+  assert.equal(canSaveScenario(true, linked, true), false);
 });
 
 test("comparison distinguishes zero, omitted capacity and changed yields", () => {

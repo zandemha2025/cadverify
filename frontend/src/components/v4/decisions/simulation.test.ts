@@ -50,6 +50,27 @@ test("a blank production readiness field stays unknown until the planner supplie
   assert.deepEqual(saved.tooling.calendar, { ready: 0, due: 582 });
 });
 
+test("planned site dates are editable on an existing plan without changing a stored worksheet", async () => {
+  const { editableCalendar, finishCalendar } = await import("./simulation.ts");
+  const saved = { tooling: { facility: { run_day: 4 } }, sheets: { sites: { csv: "saved" } } };
+  const editable = editableCalendar(saved);
+  const path = ["tooling", "facility"];
+  assert.deepEqual(editable.tooling, { facility: { run_day: 4, order_day: null, transfer_day: null } });
+  const untouched = applyEdits(editable, []);
+  assert.equal(finishCalendar(untouched, saved), undefined);
+  assert.deepEqual(untouched, saved);
+  const updated = applyEdits(editable, [[[...path, "order_day"], 0], [[...path, "transfer_day"], 2]]);
+  assert.equal(finishCalendar(updated, saved), undefined);
+  assert.deepEqual(updated.tooling, { facility: { run_day: 4, order_day: 0, transfer_day: 2 } });
+  const reversed = applyEdits(updated, [[[...path, "order_day"], 3]]);
+  assert.equal(finishCalendar(reversed, updated)?.field, "transfer_day");
+  const cleared = applyEdits(updated, [[[...path, "order_day"], null]]);
+  assert.equal(finishCalendar(cleared, updated), undefined);
+  assert.deepEqual(cleared.tooling, { facility: { run_day: 4, transfer_day: 2 } });
+  assert.deepEqual(cleared.sheets, saved.sheets);
+  assert.deepEqual(saved.tooling, { facility: { run_day: 4 } });
+});
+
 test("a week with a shutdown or only a shift stays selectable", async () => {
   const { calendarWeeks } = await import("./simulation.ts");
   const base = { assignments: [], unbooked: [] };
@@ -104,6 +125,59 @@ test("false, unknown and zero retain their meaning in edited assumptions", async
   assert.equal(formValue("boolean", ""), null);
   assert.equal(formValue("amount", "0.00"), 0);
   assert.equal(formValue("text", "false"), "false");
+});
+
+test("an unpriced invoice and an unreviewed insert can stay unknown during other edits", async () => {
+  const { exercises, formValue } = await import("./plan-exercises.ts");
+  const inputs = {
+    tooling: {
+      invoices: [{ id: "A", cents: null, currency: "CAD", accepted: 3 }],
+      transfer: { reviewed_insert: null },
+    },
+  };
+  const fields = new Map<string, unknown>();
+  exercises(inputs, () => (path, _, kind = "count", optional = false) => {
+    fields.set(path.join("."), [kind, optional, formValue(kind, "")]);
+  });
+  assert.deepEqual(fields.get("tooling.invoices.0.cents"), ["amount", true, null]);
+  assert.deepEqual(fields.get("tooling.transfer.reviewed_insert"), ["text", true, null]);
+  assert.deepEqual(fields.get("tooling.invoices.0.accepted"), ["count", false, null]);
+});
+
+test("spare origin and stock amounts use the declared currency and distinguish unknown from zero", async () => {
+  const { exercises, formValue } = await import("./plan-exercises.ts");
+  const inputs = {
+    spares: {
+      cost: { currency: "SAR" },
+      content: { total_cents: null, rows: [{ amount: null }, { amount: 12 }] },
+      stock: { unit_value_cents: null, expedite_cents: null, loss_per_hour_cents: null },
+    },
+  };
+  const fields = new Map<string, unknown>();
+  exercises(inputs, () => (path, label, kind = "count", optional = false) => {
+    if (kind === "amount")
+      fields.set(path.join("."), [label.endsWith(" · SAR"), optional, formValue(kind, ""), formValue(kind, "0.00")]);
+  });
+  for (const name of [
+    "content.total_cents",
+    "content.rows.0.amount",
+    "content.rows.1.amount",
+    "stock.unit_value_cents",
+    "stock.expedite_cents",
+    "stock.loss_per_hour_cents",
+  ])
+    assert.deepEqual(fields.get("spares." + name), [true, true, null, 0], name);
+});
+
+test("blank stock policy fields do not require an invented date, rate or reorder point", async () => {
+  const { exercises } = await import("./plan-exercises.ts");
+  const stock = { expiry_day: null, carrying_bps: null, reorder_point: null, minimum_lot: 1 };
+  const fields = new Map<string, boolean>();
+  exercises({ spares: { stock } }, () => (path, _, __, optional = false) => {
+    fields.set(path.join("."), optional);
+  });
+  for (const [key, value] of Object.entries(stock))
+    assert.equal(fields.get("spares.stock." + key), value === null, key);
 });
 
 test("dated inputs preserve signed amounts and explicit order IDs without inventing a scope", async () => {
@@ -215,6 +289,121 @@ test("posting history formats each side in the original currency, including unkn
   );
 });
 
+test("editing an old simulation asks for missing confirmations and preserves the recorded inputs", async () => {
+  const { editableConfirmations } = await import("./simulation.ts");
+  const original = {
+    portfolio: { jobs: [{ id: "A" }, { id: "B", qualified: false, material_ready: 0 }], ledger: { disputed: true } },
+    spares: { movements: [{ id: "x" }, { id: "y", confirmed: false }], cost: {}, source: { id: "import" } },
+    sheets: { movements: { csv: "id\r\nx\r\n" } },
+  };
+  const before = structuredClone(original);
+  const edit = editableConfirmations(original);
+  assert.deepEqual(original, before);
+  assert.deepEqual(edit, {
+    portfolio: {
+      jobs: [{ id: "A", qualified: null, material_ready: null }, { id: "B", qualified: false, material_ready: 0 }],
+      ledger: { disputed: true, cancelled: null, comparable: null },
+    },
+    spares: {
+      movements: [{ id: "x", confirmed: null }, { id: "y", confirmed: false }],
+      cost: { comparable: null }, source: { id: "import", total_cents: null },
+    },
+    sheets: before.sheets,
+  });
+  assert.equal(editableConfirmations(edit), edit);
+  const tooling = { tooling: { uses: [{ id: "x" }], invoices: [{ id: "bill" }], transfer: { received: true } } };
+  assert.deepEqual(editableConfirmations(tooling), {
+    tooling: {
+      uses: [{ id: "x", match: null, fixture_revision: null, approved_fixtures: [] }],
+      invoices: [{ id: "bill", cancelled: null, disputed: null }], transfer: { received: true, state: null },
+    },
+  });
+});
+
+test("running an older plan reveals an unanswered confirmation on a later page", async () => {
+  const { fieldEdits } = await import("./plan-exercises.ts");
+  const jobs = Array.from({ length: 26 }, (_, i) => ({ qualified: i === 24 ? false : null }));
+  const fields = jobs.map((_, i) => ({
+    path: ["jobs", i, "qualified"], kind: "boolean" as const, label: "Job " + i, allowUnknown: false,
+  }));
+  const groups = [{ label: "Shared schedule", fields }];
+  const data = new FormData();
+  for (let i = 0; i < 24; i++) data.set("plan_0_" + i, "false");
+  const shown: number[][] = [];
+  const submit = () => fieldEdits(groups, { jobs }, data, (g, i) => shown.push([g, i]));
+  assert.throws(submit, /answer/i);
+  assert.deepEqual(shown, [[0, 25]]);
+  data.set("plan_0_25", "true");
+  const draft = applyEdits({ jobs }, submit());
+  assert.equal(draft.jobs[0].qualified, false);
+  assert.equal(draft.jobs[24].qualified, false);
+  assert.equal(draft.jobs[25].qualified, true);
+  assert.equal(jobs[25].qualified, null);
+});
+
+test("adding a receipt does not create an order or promise on day zero", async () => {
+  const { addStockMovement } = await import("./simulation.ts");
+  const data = { spares: { movements: [] as Record<string, unknown>[] } };
+  const form = new FormData();
+  form.set("stock_kind", "receipt");
+  form.set("stock_day", "2");
+  form.set("stock_units", "3");
+  form.set("stock_confirmed", "yes");
+  for (const [index, day] of ["", "0"].entries()) {
+    form.set("stock_ref", String(index));
+    form.set("stock_ordered", day);
+    form.set("stock_promised", day);
+    addStockMovement(data, form);
+    const receipt = data.spares.movements[index];
+    assert.equal(Object.hasOwn(receipt, "ordered_day"), !!day);
+    assert.equal(Object.hasOwn(receipt, "promised_day"), !!day);
+    if (day) assert.equal(receipt.ordered_day, 0);
+    if (day) assert.equal(receipt.promised_day, 0);
+  }
+});
+
+test("older receipts expose blank dates without assigning a type or changing a reversal", async () => {
+  const { editableCalendar, finishCalendar } = await import("./simulation.ts");
+  const issue = { id: "issue", day: 6, quantity: -1, confirmed: true };
+  const receipt = { id: "receipt", day: 12, quantity: 1, confirmed: true };
+  const undo = { id: "undo", day: 13, quantity: 1, reverses: "issue", confirmed: true };
+  const saved = { spares: { movements: [issue, receipt, undo] } };
+  const editable = editableCalendar(saved);
+  assert.deepEqual(editable.spares, {
+    movements: [issue, { ...receipt, ordered_day: null, promised_day: null }, undo],
+  });
+  const untouched = applyEdits(editable, []);
+  assert.equal(finishCalendar(untouched, saved), undefined);
+  assert.deepEqual(untouched, saved);
+});
+
+test("a saved receipt supports blank, day zero, correction and clearing with no phantom lead time", async () => {
+  const { editableCalendar, finishCalendar } = await import("./simulation.ts");
+  const { fieldEdits } = await import("./plan-exercises.ts");
+  const movement = { id: "A", day: 2, kind: "receipt", quantity: 3, confirmed: true };
+  const saved = { spares: { movements: [movement, { ...movement, id: "B", promised_day: null }] } };
+  const fields = ["ordered_day", "promised_day"].map((key) => ({
+    path: ["spares", "movements", 0, key], kind: "count" as const, label: key, allowUnknown: true,
+  }));
+  function submit(plan: Record<string, unknown>, order: string, promise: string) {
+    const editable = editableCalendar(plan);
+    const form = new FormData();
+    form.set("plan_0_0", order);
+    form.set("plan_0_1", promise);
+    const edits = fieldEdits([{ label: "Inventory", fields }], editable, form, () => assert.fail());
+    const next = applyEdits(editable, edits);
+    assert.equal(finishCalendar(next, plan), undefined);
+    return next;
+  }
+  assert.deepEqual(submit(saved, "", ""), saved);
+  const updated = submit(saved, "0", "1");
+  assert.deepEqual(updated.spares, {
+    movements: [{ ...movement, ordered_day: 0, promised_day: 1 }, saved.spares.movements[1]],
+  });
+  assert.deepEqual(submit(updated, "", ""), saved);
+  assert.deepEqual(saved.spares.movements[0], movement);
+});
+
 test("a reservation, its consuming issue and its reversal keep independent source controls unchanged", async () => {
   const { addStockMovement } = await import("./simulation.ts");
   const source = { movement_count: 2, opening_units: 4, closing_units: 0 };
@@ -226,7 +415,11 @@ test("a reservation, its consuming issue and its reversal keep independent sourc
   fields.set("stock_ref", "lot-1");
   fields.set("stock_day", "5");
   fields.set("stock_units", "3");
+  assert.throws(() => addStockMovement(data, fields), /confirmed/);
+  assert.equal(data.spares.movements.length, 0);
+  fields.set("stock_confirmed", "yes");
   addStockMovement(data, fields);
+  assert.equal(data.spares.movements[0].confirmed, true);
   assert.throws(() => addStockMovement(data, fields), /already/);
   fields.set("stock_kind", "issue");
   fields.set("stock_ref", "line-1");
@@ -236,7 +429,9 @@ test("a reservation, its consuming issue and its reversal keep independent sourc
   fields.set("stock_kind", "reversal");
   fields.set("stock_ref", "rev-1");
   fields.set("stock_reverse", "line-1");
+  fields.set("stock_confirmed", "no");
   addStockMovement(data, fields);
+  assert.equal(data.spares.movements[2].confirmed, false);
   assert.deepEqual(
     data.spares.movements.map(({ quantity, location, consumes, reverses }) => [
       quantity,

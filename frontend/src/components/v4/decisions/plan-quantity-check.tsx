@@ -5,16 +5,14 @@ import { useRouter } from "next/navigation";
 import { Field, Problem, Save } from "./components";
 import { RequestProblem, useOperation } from "./data";
 import type { Usage } from "./domain";
-import { savedPath, scenarioEndpoint } from "./simulation";
+import { canSaveScenario, savedPath, scenarioEndpoint, validScenarioName } from "./simulation";
 import { QuantityOptionsEditor, QuantityProjection } from "./plan-quantity-options";
 import {
-  canSaveQuantity,
   draftFromQuantity,
   matchesPreview,
   optionsFromQuantity,
   quantityScenario,
   saveQuantity,
-  validScenarioName,
   type QuantityPreview,
   type SavedQuantity,
 } from "./plan-quantity-scenario";
@@ -58,7 +56,7 @@ export function QuantityCheck({
   const entered = Object.keys(draft).length > 0 || !!options.schedule?.length || !!options.shift;
   const changed = version !== usage?.version && entered;
   const current = !changed && !inactive ? result : null;
-  const writableHere = canSaveQuantity(writable, usage, !!saved && saved.version !== saved.latest_version);
+  const writableHere = canSaveScenario(writable, usage, !!saved && saved.version !== saved.latest_version);
   const unchanged = saved && title.trim() === saved.title && current?.preview?.input_sha256 === saved.input_sha256;
   const op = useOperation();
   const write = useOperation();

@@ -1,6 +1,34 @@
 import type { Usage } from "./domain.ts";
 import { readPath, rowsAt, type Inputs, type Saved, type Simulation } from "./simulation.ts";
 
+export const worksheetLabels: Record<string, string> = {
+  uses: "Family uses",
+  demand: "Demand by week",
+  sites: "Site permissions",
+  evidence: "Material reports",
+  usages: "Part uses",
+  inspections: "Lot measurements",
+  offers: "Supply costs",
+  plants: "Plant scope",
+  movements: "Stock movements",
+};
+
+export function worksheetChoices(inputs: Inputs, historical: boolean) {
+  if (historical || inputs.returns) return [];
+  return Object.keys(worksheetLabels).filter((key) => readPath(inputs, ["sheets", key]) != null);
+}
+
+/** Keep the rows as assumptions. Only explicitly selected files leave this draft. */
+export function detachWorksheets(inputs: Inputs, names: string[]): Inputs {
+  if (!names.length) return inputs;
+  const draft = { ...inputs };
+  const sheets = { ...(inputs.sheets as Inputs) };
+  for (const name of names) delete sheets[name];
+  if (Object.keys(sheets).length) draft.sheets = sheets;
+  else delete draft.sheets;
+  return draft;
+}
+
 export function matchReference(plan: Simulation, usage: Usage) {
   const next = structuredClone(plan.inputs);
   const drawing = usage.design.revision;
@@ -20,6 +48,7 @@ export function matchReference(plan: Simulation, usage: Usage) {
         "Use one noncritical label holder with the same duty and drawing. Keep other parts outside the trial.",
       );
     Object.assign(target[0], {
+      match: "id",
       part: usage.design.part_number,
       site: usage.site,
       geometry: usage.mesh_hash,
@@ -69,33 +98,17 @@ function cell(v: unknown) {
 
 export function template(saved: Saved) {
   const tool = (...path: string[]) => readPath(saved.inputs, ["tooling", ...path]);
-  const row = [
-    "00019",
-    tool("order"),
-    saved.usage_id ?? saved.id,
-    saved.usage_version ?? anchor(saved).version,
-    tool("facility", "site"),
-    tool("tool", "serial"),
-    tool("tool", "revision"),
-    "USD",
-    "MES-1",
-    "Q-1",
-    "2026-05-12T00:00:00Z",
-    "2026-05-09T12:00:00Z",
-    "2026-05-09T12:30:00Z",
-    "2026-05-10T23:59:00Z",
-    "2026-05-11T00:00:00Z",
-    "2026-05-11T11:00:00Z",
-    readPath(saved.report.sector, ["pairs"]),
-    2,
-    3,
-    11,
-    13,
-    5,
-    "",
-    "paid",
-  ];
-  return header + "\r\n" + row.map(cell).join(",") + "\r\n";
+  const scope: Record<string, unknown> = {
+    order_line: tool("order"),
+    use_id: saved.usage_id ?? saved.id,
+    use_version: saved.usage_version ?? anchor(saved).version,
+    site: tool("facility", "site"),
+    fixture: tool("tool", "serial"),
+    revision: tool("tool", "revision"),
+    currency: "USD",
+  };
+  const row = header.split(",").map((key) => cell(scope[key]));
+  return header + "\r\n" + row.join(",") + "\r\n";
 }
 
 export async function readSheet(file: File) {

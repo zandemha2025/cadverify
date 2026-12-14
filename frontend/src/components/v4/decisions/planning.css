@@ -72,3 +72,14 @@
 .ob .desk .plan-sheets :is(input,select,code) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .ob .desk .plan-sheets input[type=file] { padding: 9px; }
 .ob .desk .plan-sheets .desk-form { gap: 12px; }
+.ob .desk .plan-start { margin-block: 18px; }
+.ob .desk .plan-start p { max-width: 75ch; }
+.ob .desk .plan-new { margin-block-start: 16px; }
+.ob .desk .plan-section { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr); }
+.ob .desk .plan-section .desk-label { display: block; margin-block-end: 6px; color: var(--file); }
+.ob .desk .plan-section :is(input,select) { max-width: 100%; scroll-margin-block: 5rem; }
+.ob .desk .plan-section [aria-invalid=true] { border-color: var(--bad); }
+.ob .desk .plan-section [role=alert] { color: var(--bad); }
+@media(max-width: 900px) {
+  .ob .desk .plan-section { grid-template-columns: minmax(0, 1fr); }
+}

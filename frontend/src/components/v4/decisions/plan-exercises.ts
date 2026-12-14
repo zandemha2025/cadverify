@@ -1,5 +1,5 @@
 import { titleCase } from "./domain.ts";
-import { minor, readPath, rowsAt, type Inputs, type Path } from "./simulation.ts";
+import { minor, readPath, rowsAt, type Change, type Inputs, type Path } from "./simulation.ts";
 
 export type Kind = "count" | "integer" | "amount" | "text" | "choice" | "boolean";
 export type Control = { path: Path; label: string; kind: Kind; allowUnknown: boolean; options?: string[] };
@@ -8,7 +8,8 @@ type Add = (path: Path, label: string, kind?: Kind, allowUnknown?: boolean, opti
 type GroupBuilder = (label: string, hint?: string, pageSize?: number) => Add;
 
 export function exercises(inputs: Inputs, group: GroupBuilder) {
-  portfolioFields(inputs, group);
+  const stockCurrency = String(readPath(inputs, ["spares", "cost", "currency"]) ?? "");
+  portfolioFields(inputs, group, stockCurrency);
   if (inputs.spares) {
     const scope = group(
       "Scope and stock policy",
@@ -46,16 +47,20 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
         );
     });
     scope(["spares", "baseline", "drawing"], "Drawing revision", "text");
-    scope(["spares", "baseline", "tolerance_um"], "Drawing tolerance · µm");
-    scope(["spares", "baseline", "bom"], "Bill of materials revision", "text");
-    scope(["spares", "baseline", "instructions"], "Work instructions revision", "text");
-    scope(["spares", "baseline", "inspection"], "Inspection plan revision", "text");
-    scope(["spares", "baseline", "specification"], "Required specification and edition", "text");
+    scope(["spares", "baseline", "tolerance_um"], "Drawing tolerance · µm", "count", true);
+    scope(["spares", "baseline", "bom"], "Bill of materials revision", "text", true);
+    scope(["spares", "baseline", "instructions"], "Work instructions revision", "text", true);
+    scope(["spares", "baseline", "inspection"], "Inspection plan revision", "text", true);
+    scope(["spares", "baseline", "specification"], "Required specification and edition", "text", true);
+    scope(["spares", "baseline", "lot"], "Drawing lot", "text", true);
+    scope(["spares", "baseline", "grade"], "Material grade", "text", true);
+    scope(["spares", "baseline", "form"], "Material form", "text", true);
+    scope(["spares", "baseline", "prepared_by"], "Baseline prepared by", "text", true);
     scope(["spares", "evidence", "lot"], "Inspection lot", "text");
     scope(["spares", "evidence", "expires"], "Lot evidence through day");
     scope(["spares", "release_day"], "Proposed release day");
     scope(["spares", "outage_site"], "Unavailable facility", "text", true);
-    scope(["spares", "stock", "unit_value_cents"], "Unit carrying basis · USD", "amount", true);
+    scope(["spares", "stock", "unit_value_cents"], "Unit carrying basis · " + stockCurrency, "amount", true);
     scope(["spares", "stock", "minimum"], "Service floor in pieces");
     scope(["spares", "stock", "horizon_day"], "Inventory horizon day");
     scope(["spares", "calendar", "material_ready"], "Material available at minute", "count", true);
@@ -87,10 +92,12 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
     });
     const origin = group(
       "Origin documents",
-      "A reseller address alone cannot establish where a component was made.",
+      "Leave unknown amounts blank. A reseller address alone cannot establish where a component was made.",
     );
+    origin(["spares", "content", "total_cents"], "Declared spend · " + stockCurrency, "amount", true);
     rowsAt(inputs, ["spares", "content", "rows"]).forEach((row, i) => {
       const line = "Component " + (i + 1) + " · ";
+      origin(["spares", "content", "rows", i, "amount"], line + "amount · " + stockCurrency, "amount", true);
       origin(["spares", "content", "rows", i, "origin"], line + "origin", "choice", false, [
         "local",
         "imported",
@@ -105,11 +112,19 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
       "Change the trial revision to find the styles and sizes that need another look.",
     );
     links(["tooling", "tool", "revision"], "Fixture revision", "text");
+    const references = group("Tool and geometry references");
+    references(["tooling", "tool", "serial"], "Tool serial number", "text");
+    references(["tooling", "tool", "site"], "Current tool site", "text");
+    references(["tooling", "tool", "fixture"], "Fixture ID", "text", true);
     rowsAt(inputs, ["tooling", "uses"]).forEach((row, i) => {
       const id = String(row.id) + " · ";
       links(["tooling", "uses", i, "revision"], id + "revision", "text");
       links(["tooling", "uses", i, "style"], id + "style", "text");
       links(["tooling", "uses", i, "market"], id + "market", "text");
+      references(["tooling", "uses", i, "season"], id + "season", "text");
+      references(["tooling", "uses", i, "mesh"], id + "geometry reference", "text");
+      references(["tooling", "uses", i, "match"], id + "reference match", "choice", false, ["id", "filename", "missing"]);
+      references(["tooling", "uses", i, "fixture_revision"], id + "fixture revision", "text", true);
       links(["tooling", "uses", i, "side"], id + "side", "choice", false, ["L", "R"]);
     });
     const ramp = group(
@@ -162,21 +177,26 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
       ["tooling", "bid", "amount_cents"],
       "Bid amount · " + String(readPath(inputs, ["tooling", "bid", "currency"])),
       "amount",
+      true,
     );
     bid(["tooling", "bid", "valid_until"], "Bid valid through day");
     bid(["tooling", "bid", "fx", "valid_until"], "Exchange rate valid through day");
     bid(["tooling", "bid", "fx", "numerator"], "Exchange rate numerator");
     bid(["tooling", "bid", "fx", "denominator"], "Exchange rate denominator");
     bid(["tooling", "transfer", "installed_day"], "Installation day");
+    bid(["tooling", "transfer", "reviewed_insert"], "Reviewed insert revision", "text", true);
     bid(["tooling", "transfer", "inspection"], "Transfer inspection", "choice", true, ["pass", "fail"]);
     const actual = group(
       "Invoice reconciliation",
       "An exact repeat counts once. A conflicting duplicate stays out of the comparison.",
     );
+    const invoice = group("Invoice status");
     rowsAt(inputs, ["tooling", "invoices"]).forEach((row, i) => {
       const id = "Row " + (i + 1) + " · " + row.id + " · ";
+      invoice(["tooling", "invoices", i, "disputed"], id + "disputed", "boolean");
+      invoice(["tooling", "invoices", i, "cancelled"], id + "cancelled", "boolean");
       actual(["tooling", "invoices", i, "revision"], id + "revision", "text");
-      actual(["tooling", "invoices", i, "cents"], id + row.currency, "amount");
+      actual(["tooling", "invoices", i, "cents"], id + row.currency, "amount", true);
       for (const field of ["accepted", "rejected_left", "rejected_right", "downtime_min"])
         actual(["tooling", "invoices", i, field], id + titleCase(field));
     });
@@ -223,7 +243,31 @@ export function formValue(kind: Kind, value: string) {
   return kind === "text" || kind === "choice" ? value : Number(value);
 }
 
-function portfolioFields(inputs: Inputs, group: GroupBuilder) {
+export function fieldEdits(
+  groups: Group[],
+  inputs: Inputs,
+  data: FormData,
+  reveal: (group: number, field: number) => void,
+): Change[] {
+  const edits: Change[] = [];
+  groups.forEach((group, g) =>
+    group.fields.forEach(({ path, kind, allowUnknown }, i) => {
+      const raw = data.get("plan_" + g + "_" + i);
+      const previous = readPath(inputs, path);
+      // Unvisited pages have no form controls. Keep existing values, but ask for missing answers.
+      if (raw == null && (allowUnknown || previous != null)) return;
+      const value = formValue(kind, String(raw ?? "").trim());
+      if (!allowUnknown && value == null) {
+        reveal(g, i);
+        throw new Error("Answer the highlighted field before running this scenario.");
+      }
+      if (value !== previous) edits.push([path, value]);
+    }),
+  );
+  return edits;
+}
+
+function portfolioFields(inputs: Inputs, group: GroupBuilder, stockCurrency: string) {
   const cash = group(
     "Investment assumptions",
     "Compare one route at a time. Only the selected route contributes orders to the total.",
@@ -294,12 +338,17 @@ function portfolioFields(inputs: Inputs, group: GroupBuilder) {
     ["minimum_lot", "Minimum lot"],
     ["lost_hours", "Lost hours"],
   ])
-    policy([...stock, key], label, "count", key === "lost_hours");
+    policy(
+      [...stock, key],
+      label,
+      "count",
+      ["expiry_day", "carrying_bps", "reorder_point", "lost_hours"].includes(key),
+    );
   const delays = readPath(inputs, [...stock, "lead_days"]);
   if (Array.isArray(delays))
     delays.forEach((_, i) => policy([...stock, "lead_days", i], "Lead time " + (i + 1) + " in days"));
-  policy([...stock, "expedite_cents"], "Expedited freight · USD", "amount", true);
-  policy([...stock, "loss_per_hour_cents"], "Loss per hour · USD", "amount", true);
+  policy([...stock, "expedite_cents"], "Expedited freight · " + stockCurrency, "amount", true);
+  policy([...stock, "loss_per_hour_cents"], "Loss per hour · " + stockCurrency, "amount", true);
   policy([...stock, "stops_work"], "Shortage stops work", "boolean");
   policy([...stock, "redundant"], "Backup asset available", "boolean", true);
   policy([...stock, "owner_review"], "Owner review reference", "text", true);
