@@ -1,10 +1,14 @@
 # ScaleCAD enterprise plan
 
-December 11, 2026 · Local study and implementation · Base `26d4cc64`
+[Check the 71 work packages](package-verification.md) against the exact revision in hosted CI. Start with [the blank planning form](planning-evidence.md) when supplier numbers are unavailable. Review [engineering coverage](calculation-coverage.md), [access and recovery](trust-verification.md) and [release authority](release-authority.md) before any pilot.
+
+## Original study and sequencing
+
+The December 11, 2026 study used base `26d4cc64`. The findings, estimates and schedule below describe that starting point. Use the [current verification map](../../scripts/enterprise/package_cases.json) for implemented behaviors and open conditions.
 
 **Start with a decision the buyer can check without sharing a price.** Show the planner exactly when stock runs out, which approval is missing, or how many machine minutes a launch needs. Let a buyer add a single past order privately when they are ready. Leave savings and accuracy blank until comparable evidence exists.
 
-This is a plan for two hypothetical buyers. Neither company supplied data, endorsed a workflow or agreed to a pilot. The product changes below are local. Both examples use invented inputs. The immediate budget is **$0 in new purchases** with an existing developer machine. Time, independent review, enterprise licenses, assurance and customer infrastructure have real costs. Do not buy data or a sandbox to start.
+This is a plan for two hypothetical buyers. Neither company supplied data, endorsed a workflow or agreed to a pilot. The study ran locally. Both examples use invented inputs. The immediate budget is **$0 in new purchases** with an existing developer machine. Time, independent review, enterprise licenses, assurance and customer infrastructure have real costs. Do not buy data or a sandbox to start.
 
 ## Two decisions we can demonstrate now
 
@@ -13,14 +17,14 @@ This is a plan for two hypothetical buyers. Neither company supplied data, endor
 | [Aramco-like noncritical spare](aramco.md) | A late receipt hides a one-unit shortage on day 10. Two jobs exceed mill capacity by 120 minutes and staffed time by 20. One facility's approval expired and the other covers the wrong commodity. | Hold both sites. Show the first shortage, request qualification and try a different calendar. A label holder is the limit of this exercise. No operational equipment release. |
 | [Nike-like footwear inspection tooling](nike.md) | For 180 good pairs at 90% yield, rounding each size separately takes 201 cycles. With 390 minutes free, refurbishing is 162 minutes short and replacement is 42 short. Both exceed the target. | Hold both options. Rerun with more capacity and a changed budget independently. A faster tool can still cost too much. Require a first article before a factory transfer. |
 
-Run from the repository root with Python 3. The [inputs](../../scripts/enterprise/scenarios.json) and [expected results](scenario-results.json) are portable. The [calculator](../../scripts/enterprise/lab.py) runs outside the application. It exercises arithmetic and decision rules. Neither sector workflow exists end to end in the product.
+Run from the repository root with Python 3. The [inputs](../../scripts/enterprise/scenarios.json) and [expected results](scenario-results.json) are portable. The [calculator](../../scripts/enterprise/lab.py) runs outside the application. It exercises arithmetic and decision rules. The [industrial](industrial-verification.md) and [footwear](footwear-verification.md) browser checks cover subsequent work in the application.
 
 ```sh
 python3 scripts/enterprise/lab.py | diff -u docs/enterprise/scenario-results.json -
 python3 -m unittest discover -s scripts/enterprise -p 'test_*.py'
 ```
 
-## What changed in the product
+## What changed in the original study
 
 | Area | Local result and evidence | Remaining condition |
 | --- | --- | --- |
@@ -29,7 +33,7 @@ python3 -m unittest discover -s scripts/enterprise -p 'test_*.py'
 | Package approval | [Release checks](../../backend/src/services/rfq_package_service.py) apply at creation of a public link, public reads and downloads, and buyer ZIP download. A changed or unapproved line holds the package. Revocation remains available. | Existing packages can become unavailable. Rebuild after review. Exercise concurrent changes and replace obsolete assumptions in the optional browser matrix. |
 | Weldment costing | [Calculation](../../backend/src/costing/weldment.py) separates setup, material, unit and batch prices. The synthetic order shows $35.38 each and $353.82 for ten from unrounded amounts. | Expose omissions such as edge preparation and finishing. Collect comparable jobs and a fabrication review before accuracy claims. |
 | Pressure screening | The [stored-part screen](../../frontend/src/components/v4/part/pressure-screen.tsx) requires explicit inputs and retained geometry. The local cylinder case exercises a screening calculation. | Remain unreviewed. No operating limit, code compliance, equipment approval or safety decision. E06 requires external engineering authority. |
-| Reused geometry | [Context API](../../backend/src/api/part_context.py) rejects unsupported scope and the UI warns about moving a part. The offline exercise keeps two uses separate. | **Partial.** The app still has one context per organization and mesh. Ship I01 and verify independent histories before handling shared designs across sites. |
+| Reused geometry | [Context API](../../backend/src/api/part_context.py) rejects unsupported scope and the UI warns about moving a part. The offline exercise keeps two uses separate. | **Partial.** The initial app kept one context per organization and mesh. [I01](usage-transition.md) follows the move to independent histories. |
 | Public STEP benchmark | [NIST FTC 06](nist.md) exposed a macOS worker timing failure. The corrected worker returned watertight AP203 and AP242 meshes. | **Local recovery only.** Replay in the deployment image, check annotations separately and add unseen parts before broadening support. |
 
 The [local verification record](verification.md) shows what passed, what failed and the limits of each test. The [study protocol](workflow.md) and [decision log](decisions.tsv) explain the method.
@@ -67,10 +71,10 @@ The ranges below are planning windows for parallel streams. They are neither a q
 
 ## How to proceed with zero supplier contacts
 
-1. **This week** use [public and generated inputs](evidence.md) and the [sample CSV](quotes.md) in a fresh local organization. Compare time, capacity, assumed rates, break-even price and missing evidence. Leave verified price and realized savings empty.
+1. **To start** use [public and generated inputs](evidence.md) on a disposable runner. Compare time, capacity, assumed rates, break-even price and missing evidence. Leave verified price and realized savings empty.
 2. **When a buyer becomes available** offer a private replay of one completed, low-risk order. Their analyst keeps vendor names and the original order. Freeze the prediction before revealing the outcome. A single result can diagnose a miss. It cannot validate a process family.
 3. **When enough independent evidence exists** run the [blind evaluation](quotes.md). Keep permission, source, part revision, quantity break, currency and commercial terms attached. Segregate development, calibration and holdout sets. If evidence is unavailable, keep selling the workflow only.
-4. **Spend only against a confirmed blocker.** Use the local sandbox now. Revisit hosted development only for isolated public fixtures. Price a buyer-controlled environment, commercial connector, independent engineer or audit after a sponsor identifies a specific requirement. No buyer data goes into a coding assistant by default.
+4. **Spend only against a confirmed blocker.** Use the existing hosted checks for isolated public fixtures. Price a buyer-controlled environment, commercial connector, independent engineer or audit after a sponsor identifies a specific requirement. No buyer data goes into a coding assistant by default.
 
 ## Release and rollback
 

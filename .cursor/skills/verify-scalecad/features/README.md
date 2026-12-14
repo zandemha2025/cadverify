@@ -1,5 +1,7 @@
 # Journeys
 
+Use the [71-package verification map](../../../../docs/enterprise/package-verification.md) to find the named cases, tested revision and remaining decision for each work package. Inspect the relevant screens and service evidence on that same run.
+
 * [Part sharing](share.md) covers the real dialog with a local callback.
 * [Supplier quote](quote.md) covers a real public page through database persistence.
 * [RFQ release](release.md) covers HTTP access decisions on signed and public paths.

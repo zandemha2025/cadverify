@@ -1,0 +1,40 @@
+# What the 71 checks establish
+
+Find a package ID in the [verification map](../../scripts/enterprise/package_cases.json). Read `shows` for the behavior under test and `gap` for the decision still owed. `source` points to the original requirement. Follow `tests` to the named cases and `browser` to the exact action labels in a signed-in journey.
+
+For example, I01 checks that two uses of one design keep their plant prices separate. The browser checks a second use and a swapped response. The database test checks replay and a stale history. A plant owner must still confirm the actual assignments. Similarly, a hold on an unreviewed supplier file can be the correct test result.
+
+## Review a specific change
+
+1. In **CI / Build Proof**, check the run ID, attempt and branch head. A pull request tests the merge with its base. The evidence records the tested merge commit. Compare its tree with the proposed release tree.
+2. Open **Verify evidence for 71 work packages**. Download `package-evidence-RUN-ATTEMPT` and read `packages.json`. It must report all 71 IDs and the expected SHA-256 digest of the verification map. Check the test names and browser actions for the package of interest. A shared check can support several decisions.
+3. In **Signed enterprise decisions**, use `proof-signed-RUN-ATTEMPT`. Match `decision-proof/status.json` to the commit and tree. Open the named journey's `results.json` or `progress.json`, then inspect its frames. Check the input, action, answer and any reason to withhold approval. A screenshot by itself cannot establish a database write.
+4. Inspect the other relevant jobs. Supplier release and model proofs, migrations, service recovery, container builds and the ordinary first-use journey have their own boundaries. See [release verification](release-verification.md) and [customer data acceptance](acceptance.md).
+
+The [workflow](../../.github/workflows/ci.yml) uses temporary runners and invented or public inputs. It never needs a supplier account or real CAD from a buyer. Keep private records, credentials and raw service logs out of the artifacts.
+
+## Reproduce the join
+
+The [collector](../../scripts/enterprise/package_receipts.py) processes each suite on its own runner. It requires a complete pytest or TAP summary and the named passing cases. Parameterized pytest variants contribute to one selector. Node TAP identifies a test by its exact title, so an ambiguous match fails. The lab checks require passing named methods. A lab test that runs only in the separate rollback job cannot count as a pass here.
+
+The browser collector checks the full [journey list](../../scripts/enterprise/browser_contracts.json), result digests, minimum counts and named assertions after the browser harness verifies the bundle. It rejects a partial run even if every requested action in one package succeeded.
+
+For the first seven days, download the four `case-RUN-ATTEMPT-*` artifacts from the same attempt to an empty directory. Use the source tree and Python 3.12 from the tested revision. Run from the repository root. Supply the numeric run ID and attempt, the 40-character tested revision and an unused output file.
+
+```sh
+GITHUB_RUN_ID="$run" GITHUB_RUN_ATTEMPT="$attempt" GITHUB_SHA="$revision" \
+  python3 -ISB scripts/enterprise/package_receipts.py verify "$receipts" \
+  "$output" --revision "$revision"
+```
+
+Compare the result with the combined artifact, retained for 14 days. The command checks consistency between files. It cannot authenticate who provided them. Use the original workflow for provenance. After a failure, rerun all jobs together. Mixing attempts, branches, registry versions or individual case files must fail.
+
+## Maintain the checks
+
+Change a behavior, its tests and the map in the same revision. Demonstrate that the test fails on the broken behavior. Preserve older failures under their original run IDs. Check the mapping and negative controls with a lightweight command.
+
+```sh
+python3 -ISB -m unittest discover -s scripts/enterprise -p 'test_package_receipts.py'
+```
+
+The report keeps `authority` false even after every test passes. It establishes named outcomes for controlled inputs. It grants no permission to use customer data, share a file, approve a design, spend money, change a source system or publish a release.

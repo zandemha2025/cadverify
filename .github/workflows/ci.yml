@@ -194,7 +194,19 @@ jobs:
           ../scripts/ops/postgres-restore-drill.sh
 
       - name: Run tests
-        run: pytest -v
+        run: |
+          set -euo pipefail
+          pytest -v --color=no 2>&1 | tee "$RUNNER_TEMP/backend.log"
+          python3 ../scripts/enterprise/package_receipts.py collect backend \
+            "$RUNNER_TEMP/backend.log" "$RUNNER_TEMP/backend.json" --revision "$GITHUB_SHA"
+
+      - name: Save backend case matches
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-backend
+          path: ${{ runner.temp }}/backend.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Fusion add-in contract tests
         run: pytest ../integrations/fusion360/tests/ -q
@@ -315,7 +327,19 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Unit tests
-        run: npm test
+        run: |
+          set -euo pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/frontend.log"
+          python3 ../scripts/enterprise/package_receipts.py collect frontend \
+            "$RUNNER_TEMP/frontend.log" "$RUNNER_TEMP/frontend.json" --revision "$GITHUB_SHA"
+
+      - name: Save frontend case matches
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-frontend
+          path: ${{ runner.temp }}/frontend.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Lint
         run: npm run lint
@@ -497,8 +521,20 @@ jobs:
         if: matrix.suite == 'release'
         run: |
           set -euo pipefail
-          backend/.venv/bin/python -m unittest discover -v -s scripts/enterprise -p 'test_*.py'
+          backend/.venv/bin/python -m unittest discover -v -s scripts/enterprise -p 'test_*.py' \
+            2>&1 | tee "$RUNNER_TEMP/lab.log"
+          backend/.venv/bin/python scripts/enterprise/package_receipts.py collect lab \
+            "$RUNNER_TEMP/lab.log" "$RUNNER_TEMP/lab.json" --revision "$GITHUB_SHA"
           scripts/enterprise/verify.sh "$RUNNER_TEMP/supplier-proof"
+
+      - name: Save lab case matches
+        if: matrix.suite == 'release'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-lab
+          path: ${{ runner.temp }}/lab.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Replay directory suspension across two browsers and an API key
         if: matrix.suite == 'release'
@@ -519,6 +555,17 @@ jobs:
           evidence="$RUNNER_TEMP/decision-proof"
           backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$evidence"
           backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$evidence" --verify --expect "$GITHUB_SHA"
+          backend/.venv/bin/python scripts/enterprise/package_receipts.py collect browser \
+            "$evidence" "$RUNNER_TEMP/browser.json" --revision "$GITHUB_SHA"
+
+      - name: Save browser case matches
+        if: matrix.suite == 'signed'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-browser
+          path: ${{ runner.temp }}/browser.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Check the migration guard with disposable databases
         if: matrix.suite == 'rollback'
@@ -667,6 +714,32 @@ jobs:
           pkill -f "uvicorn main:app" 2>/dev/null || true
           pkill -f "next start" 2>/dev/null || true
           pkill -f "arq src.jobs.worker.WorkerSettings" 2>/dev/null || true
+
+  enterprise-cases:
+    name: Verify evidence for 71 work packages
+    needs: [backend, frontend, browser-e2e]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Read only this run's case matches
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: case-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/case-matches
+          merge-multiple: true
+      - name: Require current results for all named cases
+        run: |
+          python3 scripts/enterprise/package_receipts.py verify "$RUNNER_TEMP/case-matches" \
+            "$RUNNER_TEMP/packages.json" --revision "$GITHUB_SHA"
+      - name: Retain the combined evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/packages.json
+          retention-days: 14
+          if-no-files-found: error
 
   docker-build:
     name: Container Images & Deploy Config Proof
