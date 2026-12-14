@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Box, Play, Rotate3D, ShieldCheck, X } from "lucide-react";
+import { track } from "@/lib/analytics";
 import { dragToFrame, framePosition, turn } from "@/lib/site/product-demo";
 import { SiteCta, useSiteSession } from "./site-shell";
 import styles from "./product-demo.module.css";
@@ -92,6 +93,7 @@ export function PartSpin({ priority = false }: { priority?: boolean }) {
 export function WatchDemo() {
   const dialog = useRef<HTMLDialogElement>(null);
   const player = useRef<HTMLVideoElement>(null);
+  const started = useRef(false);
   const [failed, setFailed] = useState(false);
   return (
     <>
@@ -114,6 +116,10 @@ export function WatchDemo() {
             <button type="button" aria-label="Close demo" onClick={() => dialog.current?.close()}><X size={22} /></button>
           </header>
           <video ref={player} controls playsInline muted preload="none" aria-label="ScaleCAD product walkthrough"
+            onPlaying={() => {
+              if (!started.current) track("site_demo_started");
+              started.current = true;
+            }}
             onError={() => setFailed(true)} src="/tour/inside-scalecad.mp4">
             <track kind="captions" srcLang="en" label="English" src="/tour/inside-scalecad.vtt" />
           </video>

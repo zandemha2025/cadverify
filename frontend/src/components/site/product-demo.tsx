@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useState } from "react";
 import { ArrowRight, Check, Info } from "lucide-react";
+import { track } from "@/lib/analytics";
 import { costContext, processQuote, quantityViews, usd } from "@/lib/site/product-demo";
 import styles from "./product-demo.module.css";
 
@@ -50,7 +51,10 @@ function AtVolume() {
         <span>Order size</span>
         <div role="group" aria-label="Order size" className={styles.choices}>
           {quantityViews.map(view => (
-            <button type="button" aria-pressed={view === chosen} key={view.units} onClick={() => setChosen(view)}>
+            <button type="button" aria-pressed={view === chosen} key={view.units} onClick={() => {
+              if (chosen !== view) track("site_order_size_changed");
+              setChosen(view);
+            }}>
               {view.units.toLocaleString("en-US")}
             </button>
           ))}

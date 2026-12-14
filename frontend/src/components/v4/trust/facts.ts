@@ -142,9 +142,9 @@ export const CHOICES: FactSection = {
   title: "Privacy choices",
   short: "This browser remembers separate choices for product analytics, recordings and business visitor identification. All three start off.",
   rows: [
-    { k: "Product analytics", v: "PostHog receives page and click activity, device details, account identifiers and errors with messages removed. It may infer your city, region and country from your connection." },
+    { k: "Product analytics", v: "PostHog counts page views, clicks, signups, visits to saved results and requests for a pilot. It receives device details, account identifiers and errors with messages removed. It may infer your city, region and country from your connection." },
     { k: "Session recordings", v: "With analytics and recordings on, PostHog can record selected public pages. ScaleCAD masks text and blocks form inputs. It excludes the app." },
-    { k: "Business visitor identification", v: "RB2B uses cookies and public website visits to identify companies for sales follow-up." },
+    { k: "Business visitor identification", v: "RB2B can match a visit to a company and business contact for sales follow-up." },
     { k: "Changing your choices", v: "Open Privacy choices in the website footer or account menu. Turning off analytics also stops recordings. Turning off RB2B can reload the page." },
     { k: "Tracking exclusions", v: "These tools stay off on supplier share pages and when the browser sends Do Not Track." },
   ],

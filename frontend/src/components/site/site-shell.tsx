@@ -8,7 +8,7 @@ import { SITE_TAGLINE, SITE_NAV, accountEntry, SIGNUP_HREF } from "@/lib/site/na
 import { UI_V4 } from "@/lib/ui-v4-flag";
 import { R } from "@/components/v4/routes";
 import { authErrorMessage } from "@/lib/api-recovery";
-import { ANALYTICS_PREFERENCES_EVENT } from "@/lib/analytics";
+import { ANALYTICS_PREFERENCES_EVENT, track } from "@/lib/analytics";
 export { SITE_TAGLINE, SITE_NAV, PILOT_HREF } from "@/lib/site/navigation";
 
 export type SiteSession = { user: { email: string } | null; usage: { cap: number; remaining: number } | null; siteKey: string; passwordSignup: boolean; nonce?: string; ssoLoginPath: string; freeChecks: { work: number; personal: number } };
@@ -24,7 +24,9 @@ export function SiteCta({ className = "cv-button", children }: { className?: str
   const { user, passwordSignup, siteKey } = useSiteSession();
   const { href, label } = accountEntry(!!user, passwordSignup, !!siteKey, UI_V4);
   return (
-    <Link className={className} href={href}>
+    <Link className={className} href={href} onClick={() => {
+      if (href === SIGNUP_HREF) track("site_create_account_clicked");
+    }}>
       {href === SIGNUP_HREF && children ? children : <>{label} <ArrowRight size={16} aria-hidden="true" /></>}
     </Link>
   );

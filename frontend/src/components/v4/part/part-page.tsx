@@ -11,6 +11,8 @@
  */
 import * as React from "react";
 import Link from "next/link";
+import { track } from "@/lib/analytics";
+import { openedSavedResult } from "@/lib/site/activation";
 import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
 import { recheckSummary } from "./recheck-words";
 import { setStoredRecheck } from "./recheck-state";
@@ -39,6 +41,8 @@ import "./part.css";
 
 const LENS_KEYS: Lens[] = ["make", "cost", "use", "shop", "decide"];
 const MATERIAL_WORD: Record<string, string> = { polymer: "plastic", aluminum: "aluminum", steel: "steel", stainless: "stainless steel", titanium: "titanium" };
+
+const recordSavedResult = openedSavedResult(track);
 
 export function PartPage({ partKey }: { partKey: string }) {
   const session = useSessionForKey(partKey);
@@ -329,7 +333,7 @@ export function PartPage({ partKey }: { partKey: string }) {
             !running ? (
               <button className="btn ink sm" type="button" onClick={() => {
                 setPanel(session.id, false);
-                showPartAnswer();
+                showPartAnswer(() => recordSavedResult(session));
               }}>
                 Open result
               </button>

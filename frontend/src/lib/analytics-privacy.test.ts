@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cleanAnalyticsEvent, routeLabel, publicReplayAllowed } from "./analytics-privacy.ts";
+import { cleanAnalyticsEvent, routeLabel, publicReplayAllowed, analyticsSurface } from "./analytics-privacy.ts";
 
 test("analytics excludes credentials, CAD identifiers, URL queries and free text", () => {
   const event = cleanAnalyticsEvent({ event: "$pageview", properties: {
@@ -63,4 +63,14 @@ test("scrubbing preserves the public SDK ingestion token, never account tokens",
   assert.equal(clean("private-session")?.properties.token, undefined);
   assert.equal(clean("phc_publicProject123")?.properties.access_token, undefined);
   assert.equal(clean("phc_publicProject123")?.properties.$process_person_profile, false);
+});
+
+test("the homepage and workflow pages count as site visits even where recording is disabled", () => {
+  for (const path of ["/", "/platform", "/method", "/teams/sourcing", "/security", "/pilot", "/dpa"]) {
+    assert.equal(analyticsSurface(path), "site");
+  }
+  assert.equal(publicReplayAllowed("/", "", ""), false);
+  assert.equal(publicReplayAllowed("/teams/sourcing", "", ""), false);
+  assert.equal(analyticsSurface("/app/part/private"), "app");
+  assert.equal(analyticsSurface("/signup"), "app");
 });
