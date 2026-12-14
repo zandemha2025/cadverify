@@ -284,11 +284,23 @@
   "S08": {
     "title": "Named recipients and revocation",
     "source": "docs/enterprise/trust.md#L74",
-    "shows": "The buyer revokes one facility's named supplier contact while the other approval remains in place.",
+    "shows": "Revoking one request blocks both file downloads and leaves the other facility’s invitation and approval intact.",
     "browser": [
       {
         "journey": "supplier",
         "label": "Contact removed without affecting other facility"
+      },
+      {
+        "journey": "supplier",
+        "label": "Denied CAD download clears the request and draft without a file"
+      },
+      {
+        "journey": "supplier",
+        "label": "Denied ZIP download clears the request and draft without a file"
+      },
+      {
+        "journey": "supplier",
+        "label": "Revoking one request leaves the other facility's manifest unchanged"
       }
     ],
     "tests": [
@@ -467,7 +479,7 @@
   "U08": {
     "title": "Supplier and access administration",
     "source": "docs/enterprise/product.md#L24",
-    "shows": "Revoking supplier access blocks an already open bid form and clears its contents.",
+    "shows": "Access denial clears an open supplier request and bid draft. A temporary download failure preserves the draft for retry.",
     "browser": [
       {
         "journey": "supplier",
@@ -476,6 +488,14 @@
       {
         "journey": "supplier",
         "label": "Denied bid clears the form and request content immediately"
+      },
+      {
+        "journey": "supplier",
+        "label": "CAD retry returns the approved file with the draft intact"
+      },
+      {
+        "journey": "supplier",
+        "label": "ZIP retry returns the approved file with the draft intact"
       }
     ],
     "tests": [

@@ -158,7 +158,15 @@ export function Save({ busy, label, disabled = false }: { busy: boolean; label: 
   );
 }
 
-export function DownloadFile({ path, label }: { path: string; label: string }) {
+export function DownloadFile({
+  path,
+  label,
+  onAccessDenied,
+}: {
+  path: string;
+  label: string;
+  onAccessDenied?: () => void;
+}) {
   const { resource } = useRequests();
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
@@ -172,6 +180,10 @@ export function DownloadFile({ path, label }: { path: string; label: string }) {
         signal: AbortSignal.timeout(60_000),
       });
       if (!r.ok) {
+        if (onAccessDenied && [401, 403, 404].includes(r.status)) {
+          onAccessDenied();
+          return;
+        }
         setIssue(
           r.status === 409
             ? "The file is on hold. Review the latest version."

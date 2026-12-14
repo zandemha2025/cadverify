@@ -8,7 +8,7 @@ import { useRead } from "./data";
 import { stamp, titleCase } from "./domain";
 import { SourceData } from "./facts";
 import { ConfirmRevoke, Package, Price } from "./sourcing-parts";
-import { BidForm, Message } from "./sourcing-reply";
+import { ACCESS_CHANGED, BidForm, Message } from "./sourcing-reply";
 import {
   sentPath,
   inboxPath,
@@ -133,6 +133,7 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
       retry();
     }
   }
+  const denyDownload = () => done(ACCESS_CHANGED, true);
   const last = item.offers.at(-1);
   const reply = !onDevice && canRespond(current);
   const assembly = item.parts[0].fabrication;
@@ -210,8 +211,12 @@ export function RequestView({ id, buyer }: { id: string; buyer: boolean }) {
         <Package invitation={current} parts={item.parts} />
         {!buyer && download && (
           <div className="desk-actions">
-            {rights.includes("zip") && <DownloadFile path={path + "/download.zip"} label="Download request ZIP" />}
-            {rights.includes("cad") && <DownloadFile path={path + "/cad/1"} label="Download original CAD" />}
+            {rights.includes("zip") && (
+              <DownloadFile path={path + "/download.zip"} label="Download request ZIP" onAccessDenied={denyDownload} />
+            )}
+            {rights.includes("cad") && (
+              <DownloadFile path={path + "/cad/1"} label="Download original CAD" onAccessDenied={denyDownload} />
+            )}
           </div>
         )}
         {!buyer && !reply && (

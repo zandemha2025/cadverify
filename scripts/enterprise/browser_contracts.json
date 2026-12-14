@@ -270,10 +270,16 @@
     "artifact": "timings.json"
   },
   "supplier": {
-    "minimum": 146,
+    "minimum": 163,
     "required": [
       "Two equally priced bids remain distinct",
       "Same command and receipt for actions",
+      "CAD retry returns the approved file with the draft intact",
+      "ZIP retry returns the approved file with the draft intact",
+      "Denied bid clears the form and request content immediately",
+      "Denied CAD download clears the request and draft without a file",
+      "Denied ZIP download clears the request and draft without a file",
+      "Revoking one request leaves the other facility's manifest unchanged",
       "Old request offers no duplicate replacement"
     ],
     "artifact": "closed-on-denial.png"

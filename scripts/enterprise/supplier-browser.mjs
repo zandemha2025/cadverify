@@ -170,21 +170,24 @@ await checkWorkspace(async (workspace) => {
       (await req(other, services + "/inbox/" + a1.id + tail)).status === 404,
     );
   }
-  const zip = await download(supplier, "Download request ZIP");
-  const shared = JSON.parse(
-    execFileSync(
-      process.env.PYTHON || "python3",
-      [
-        "-c",
-        `import io,sys,zipfile
+  const unpackZip = (zip, expectedCad = "") =>
+    JSON.parse(
+      execFileSync(
+        process.env.PYTHON || "python3",
+        [
+          "-c",
+          `import hashlib,io,sys,zipfile
 with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
- assert sorted(z.namelist()) == ["request.json","request.pdf"]
+ assert sorted(z.namelist()) == (["part.stl"] if sys.argv[1] else []) + ["request.json","request.pdf"]
+ if sys.argv[1]: assert hashlib.sha256(z.read("part.stl")).hexdigest() == sys.argv[1]
  assert z.read("request.pdf").startswith(b"%PDF")
  print(z.read("request.json").decode())`,
-      ],
-      { input: zip, encoding: "utf8" },
-    ),
-  );
+          expectedCad,
+        ],
+        { input: zip, encoding: "utf8" },
+      ),
+    );
+  const shared = unpackZip(await download(supplier, "Download request ZIP"));
   rec(
     "ZIP has the issued line and PDF. No bid or estimate",
     shared.manifest_sha256 === a1.manifest_sha256 &&
@@ -319,7 +322,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
     "Correction leaves two immutable versions",
     (await req(supplier, services + "/inbox/" + a1.id)).data.offers.length === 2,
   );
-  const renewal = await grant(one, ["reply", "cad", "price"], { renew: a1.id, sensitive: true });
+  const renewal = await grant(one, ["reply", "cad", "price", "zip"], { renew: a1.id, sensitive: true });
   await button(supplier, "Refresh request").click();
   await supplier.locator(".desk-problem").waitFor();
   rec("Old invitation removed from the page", !(await button(supplier, "Make a bid").count()));
@@ -345,6 +348,67 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
   await button(p, "Access history").click();
   await txt(p, "Cad · released").first().waitFor();
   await view(p, "delivery-log", true);
+  const privateMarkers = [
+    renewal.title,
+    renewal.watermark,
+    renewal.manifest_sha256,
+    "Internal estimate shared",
+    "Bid history",
+  ];
+  const cleared = async (tab) => {
+    const desk = tab.locator(".desk");
+    const text = await desk.textContent();
+    return (
+      privateMarkers.every((marker) => !text.includes(marker)) &&
+      !(await desk.locator('form, .desk-selector, .desk-panel, input[name="amount"]').count()) &&
+      !(await button(tab, "Refresh request").count()) &&
+      !(await button(tab, "Download request ZIP").count()) &&
+      !(await button(tab, "Download original CAD").count())
+    );
+  };
+  const copies = [];
+  for (const [kind, label, suffix, width] of [
+    ["CAD", "Download original CAD", "/cad/1", 320],
+    ["ZIP", "Download request ZIP", "/download.zip", 1280],
+  ]) {
+    const tab = await open(team.supplier, width, 844);
+    await tab.goto(desk + "?received=" + renewal.id);
+    await button(tab, "Make a bid").click();
+    await field(tab, "amount").fill("9.876543");
+    await button(tab, "Shared line").click();
+    const draft = tab.locator('input[name="amount"]');
+    const text = await tab.locator(".desk").textContent();
+    rec(
+      kind + " tab has the private request and draft",
+      privateMarkers.every((s) => !!s && text.includes(s)) && (await draft.inputValue()) === "9.876543",
+    );
+    const endpoint = "/inbox/" + renewal.id + suffix;
+    for (const [status, message] of [
+      [409, "The file is on hold."],
+      [503, "The file is unavailable."],
+      [0, "Couldn’t download the file."],
+    ]) {
+      await tab.route(
+        (url) => url.pathname.endsWith(endpoint),
+        (route) => (status ? route.fulfill({ status, body: "" }) : route.abort("timedout")),
+        { times: 1 },
+      );
+      await button(tab, label).click();
+      await tab.getByRole("alert").filter({ hasText: message }).waitFor();
+      rec(kind + " temporary failure preserves the draft at " + status, (await draft.inputValue()) === "9.876543");
+    }
+    const retried = await download(tab, label);
+    rec(
+      kind + " retry returns the approved file with the draft intact",
+      (await draft.inputValue()) === "9.876543" &&
+        (kind === "CAD"
+          ? createHash("sha256").update(retried).digest("hex") === tube
+          : unpackZip(retried, tube).manifest_sha256 === renewal.manifest_sha256),
+    );
+    const copy = { tab, kind, label, endpoint, width, downloads: 0 };
+    tab.on("download", () => copy.downloads++);
+    copies.push(copy);
+  }
   await button(supplier, "Make a bid").click();
   await put(supplier, {
     amount: "9",
@@ -367,9 +431,24 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
   await view(supplier, "closed-on-denial");
   rec(
     "Denied bid clears the form and request content immediately",
-    !(await button(supplier, "Submit bid").count()) &&
-      !(await button(supplier, "Refresh request").count()) &&
-      !(await button(supplier, "Download original CAD").count()),
+    !(await button(supplier, "Submit bid").count()) && (await cleared(supplier)),
+  );
+  for (const copy of copies) {
+    const { tab, kind, label, endpoint, width } = copy;
+    await clickFor(tab, label, endpoint, 404, "GET");
+    await note(tab, "Access to this request changed").waitFor();
+    await noClip(tab, width);
+    await view(tab, "closed-on-" + kind.toLowerCase() + "-denial", true);
+    rec(
+      "Denied " + kind + " download clears the request and draft without a file",
+      !copy.downloads && (await cleared(tab)),
+    );
+    await tab.close();
+  }
+  const sibling = await req(other, services + "/inbox/" + b1.id);
+  rec(
+    "Revoking one request leaves the other facility's manifest unchanged",
+    sibling.status === 200 && sibling.data.invitation.manifest_sha256 === b1.manifest_sha256,
   );
   for (const [account, kind] of [
     [team.owner, "sent"],

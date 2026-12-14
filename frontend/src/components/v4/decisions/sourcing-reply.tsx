@@ -44,11 +44,12 @@ function Amount({
   );
 }
 type Done = (message: string, closed?: boolean) => void;
+export const ACCESS_CHANGED = "Access to this request changed. Return to the list for current requests.";
 function useReply(done: Done) {
   const op = useOperation();
   const denied = [401, 403, 404].includes(op.error?.status ?? 0);
   useEffect(() => {
-    if (denied) done("Access to this request changed. Return to the list for current requests.", true);
+    if (denied) done(ACCESS_CHANGED, true);
   }, [denied, done]);
   const [saved, save] = useState<(() => void) | null>(null);
   function submit(send: () => void) {

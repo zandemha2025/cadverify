@@ -18,3 +18,9 @@ A saved draft keeps its original review status. Rebuild after approval. HTTP ass
 ## Quantities
 
 Clear the quantity on a row with annual demand and edit a second row. Reopen the package, inspect the downloaded line-items CSV and confirm the blank stays blank, the override survives, and both yearly quantities are empty. Check the buyer ZIP in `test_rfq_supplier_copy_pg.py` and the anonymous page, ZIP and CAD downloads in `test_supplier_links_pg.py`. The TLA+ release rule covers authorization only.
+
+## Named supplier access
+
+In `scripts/enterprise/supplier-browser.mjs`, keep a reply draft open on a phone and a desktop. Simulate an unavailable file, a temporary hold and a network failure. The draft must survive. Retry each download. Check the original CAD hash and both the manifest and CAD inside the ZIP. Revoke the request from the buyer's tab. Try both downloads and submit the pending bid. Require 404, no new download and no private content or draft left in each denied tab. A separate facility's request must still open. This checks what happens after the tab learns of revocation. It cannot recall a file already downloaded.
+
+For a controlled lot, also run `test_release_quality_pg.py`. Confirm that an expired exception or a replacement reviewer assignment closes only the affected lot. Including no price in an invitation must still fail if the route cannot meet the declared service environment.
