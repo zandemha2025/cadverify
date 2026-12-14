@@ -1,4 +1,9 @@
 import { exactMoney, titleCase } from "./domain.ts";
+import { R } from "../routes.ts";
+
+export const savedPath = (id: string, v?: number) =>
+  R.plan + "?scenario=" + encodeURIComponent(id) + (v ? "&version=" + v : "");
+export const scenarioEndpoint = (id: string) => "/planning/scenarios/" + encodeURIComponent(id);
 
 export type Sector = "spares" | "tooling";
 export const sectors: Record<Sector, string> = { spares: "Spare parts", tooling: "Footwear tooling" };
@@ -347,6 +352,7 @@ export type Summary = Omit<
   Saved,
   "inputs" | "report" | "reviews" | "pending_reviews" | "review_sha256" | "review_state" | "can_review"
 > & {
+  quantity_kind?: "stock" | "pairs";
   exception?: Exception;
   opened_at?: string;
   resolution_seconds?: number | null;

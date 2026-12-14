@@ -4,6 +4,7 @@ from .common import blocker, metric
 from .finance import stock_exposure
 from .pilot import score, source_check
 from .portfolio import portfolio
+from .quantities import quantity_report
 from .spares import spares
 from .tooling import tooling
 from .worksheets import reconcile_sheets
@@ -217,6 +218,8 @@ def _reference_matches(sector, case, ref):
 
 
 def evaluate(sector: str, inputs: dict, basis: dict | None = None, *, frozen=None) -> dict:
+    if "quantity" in inputs:
+        return quantity_report(sector, inputs)
     case = inputs[sector]
     sheets = reconcile_sheets(case, inputs.get("sheets", {}))
     basis = basis or {}

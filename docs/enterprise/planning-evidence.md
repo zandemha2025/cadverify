@@ -1,17 +1,25 @@
 # Reproduce a planning decision
 
-The signed-in planning API calculates synthetic scenarios. A reviewer can inspect the same revision later. Linking a usage supplies its revision and accessible source references. The scenario still carries the synthetic label. No route qualifies a supplier or process, releases a part, changes a stock level, sends an order or books a saving.
+The signed-in planning API records simulations. A reader with access can inspect the same revision later. The API marks each calculation as synthetic, including calculations with your own inputs. No route qualifies a supplier or process, releases a part, changes a stock level, sends an order or books a saving.
 
 ## Check one item with your own numbers
 
 On **Decisions → Planning**, any signed-in organization member can use **Check quantities**. Start with one site and item or one footwear size. The form leaves the counts blank. Enter zero only when it is known.
 
 * **Stock shortage** subtracts reserved pieces from stock on hand, then compares the balance with additional demand. Include reserved stock in the first number. Exclude the reserved orders from the demand you enter.
+  * Choose **Add a day** to project stock. Day 0 includes current demand. For each later day, enter the number of days from today, confirmed receipts and new demand. Enter up to 365 rows in increasing order, through day 3,650. The calculation adds confirmed receipts before subtracting demand. It excludes unconfirmed receipts. A later delivery can clear a shortage while the first shortage day remains visible.
 * **Starts for usable pairs** divides usable demand by the expected yield and rounds up to a whole start. Enter a whole percent from 1 to 100. Leave available starts blank if capacity is unknown.
+  * Choose **Use shift time** to calculate capacity from one shift. Enter whole minutes for the shift, setup and each start. The shift can last up to 1,440 minutes. After setup, the calculation counts only starts that fit in full. **Use available starts** switches back to a manual count.
 
-The check needs no price, supplier name or import access. The server calculates the result without creating a scenario, changing inventory or approving a part. Opening a check from a part supplies a reference. It grants no additional permissions. If you lose access to the use, you must regain it before calculating against that reference again.
+**Check quantities** creates no saved record. You need no supplier quote, price or import access. Cost stays unknown. Editing a quantity clears the answer until the next check.
 
-In a normal installation, direct requests for a practice case return 404. Saved simulations remain labeled and visible to authorized readers. The **Website to first part (v4)** job opens the [ordinary member flow](../../scripts/enterprise/ordinary-planning.mjs) with practice disabled. Inspect the empty form and both answers under `website-redesign/quantities`.
+## Save and compare your quantities
+
+1. After checking your entries, enter a **Scenario name** and choose **Save scenario**. Viewers can run checks. Saving requires write access. A scenario without a reference stays private to its author in that workspace.
+2. For a check opened from a part, the link records the use and its version. Anyone who can read that use can read the linked scenario. Saving requires an active use and write permission on it. If the use changes, check your entries again against the current version. Losing read access removes the linked draft when the app rechecks access.
+3. Open the scenario under **Saved scenarios**, edit an assumption, check the quantities and choose **Save new version**. **Version comparison** shows what changed from the preceding version. **Previous version** opens a read-only record. **Replay** compares a fresh calculation with the selected record. A match establishes repeatability only. The simulation remains on hold and cannot enter review or issue a purchase order.
+
+The **Website to first part (v4)** job opens the [ordinary member flow](../../scripts/enterprise/ordinary-planning.mjs) with practice disabled. Inspect the blank form, saved schedules and comparison under `website-redesign/quantities`. A useful control is the day 10 shortage. The unconfirmed 100 pieces cannot fill it. Confirming one piece on day 10 removes it and changes the closing balance from seven to eight. The [linked check](../../scripts/enterprise/scoped-browser.mjs) exercises interrupted reads, reference changes and revoked access. Outside the workshop, direct requests for a practice case return 404.
 
 ## Workshop setup
 

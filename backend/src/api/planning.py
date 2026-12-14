@@ -208,6 +208,8 @@ async def packet(
     review_sha256: Annotated[str | None, Query(pattern="^[0-9a-f]{64}$")] = None,
 ):
     item = await service.detail(session, ctx, scenario_id, version)
+    if item.get("quantity_kind"):
+        raise HTTPException(409, "Quantity checks cannot produce review packets.")
     if review_sha256 and review_sha256 != item["review_sha256"]:
         raise HTTPException(409, "The recorded reviews changed. Reload before downloading.")
     if item["review_state"] in ("rejected", "lapsed"):

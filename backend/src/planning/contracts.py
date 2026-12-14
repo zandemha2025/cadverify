@@ -871,30 +871,92 @@ class UsageReference(Input):
         return self
 
 
-class StockCheck(UsageReference):
+class StockCounts(Input):
     kind: Literal["stock"]
     on_hand: Count
     reserved: Count
     demand: Count
 
 
-class PairCheck(UsageReference):
+class PairCounts(Input):
     kind: Literal["pairs"]
     demand: Count
     yield_percent: Annotated[int, Field(ge=1, le=100)]
     capacity: Count | None = None
 
 
+class StockCheck(StockCounts, UsageReference):
+    pass
+
+
+class PairCheck(PairCounts, UsageReference):
+    pass
+
+
 QuantityCheck = Annotated[StockCheck | PairCheck, Field(discriminator="kind")]
+
+
+class StockDay(Input):
+    day: int = Field(ge=1, le=3650)
+    confirmed_receipts: Count
+    additional_demand: Count
+    unconfirmed_receipts: Count | None = None
+
+
+class StockProjection(StockCounts):
+    schedule: list[StockDay] | None = Field(default=None, min_length=1, max_length=365)
+
+    @model_validator(mode="after")
+    def chronological(self):
+        rows = self.schedule or []
+        if any(a.day >= b.day for a, b in zip(rows, rows[1:])):
+            raise ValueError("Enter one total per day in increasing day order.")
+        return self
+
+
+class ProductionShift(Input):
+    minutes: int = Field(ge=0, le=1440)
+    setup_minutes: int = Field(ge=0, le=1440)
+    minutes_per_start: int = Field(ge=1, le=1440)
+
+    @model_validator(mode="after")
+    def setup_fits(self):
+        if self.setup_minutes > self.minutes:
+            raise ValueError("Setup cannot take longer than the shift.")
+        return self
+
+
+class PairProjection(PairCounts):
+    shift: ProductionShift | None = None
+
+    @model_validator(mode="after")
+    def one_source(self):
+        if self.shift is not None and self.capacity is not None:
+            raise ValueError("Choose either a start capacity or a shift calculation.")
+        return self
+
+
+class QuantityPlan(Input):
+    quantity: Annotated[StockProjection | PairProjection, Field(discriminator="kind")]
+
+    @property
+    def sector(self) -> str:
+        return "spares" if self.quantity.kind == "stock" else "tooling"
+
+
+Plan = ToolPlan | SparePlan | QuantityPlan
 
 
 class Preview(UsageReference):
     sector: Literal["spares", "tooling"]
-    inputs: ToolPlan | SparePlan
+    inputs: Plan
 
     @model_validator(mode="after")
     def validate_sector(self):
-        if (self.sector == "spares") != isinstance(self.inputs, SparePlan):
+        if isinstance(self.inputs, QuantityPlan):
+            if self.sector != self.inputs.sector:
+                raise ValueError("Quantity inputs do not match the sector.")
+        elif (self.sector == "spares") != isinstance(self.inputs, SparePlan):
             raise ValueError("Inputs do not match the sector.")
         return self
 
@@ -902,6 +964,12 @@ class Preview(UsageReference):
 class Worksheet(Preview):
     table: WorksheetTable
     source: WorksheetSource | None = None
+
+    @model_validator(mode="after")
+    def full_plan(self):
+        if isinstance(self.inputs, QuantityPlan):
+            raise ValueError("Worksheets require a full scenario.")
+        return self
 
 
 class Create(Preview):
@@ -913,7 +981,7 @@ class Create(Preview):
 class Revision(Input):
     preview_sha256: Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")] | None = None
     expected_version: Positive
-    inputs: ToolPlan | SparePlan
+    inputs: Plan
     title: Name | None = None
     usage_version: Positive | None = None
 

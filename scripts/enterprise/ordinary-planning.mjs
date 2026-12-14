@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
-await checkWorkspace(async ({ team, open, button, by, link, req, view, rec, clickFor, noClip }) => {
+await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, clickFor, noClip }) => {
   const member = await open(team.editor, 390, 844);
   const path = "/app/decisions/planning";
   const endpoint = "/planning/quantity-check";
@@ -23,7 +23,7 @@ await checkWorkspace(async ({ team, open, button, by, link, req, view, rec, clic
   assert.deepEqual(await catalog.json(), []);
   const panel = member.getByRole("region", { name: "Check quantities", exact: true });
   const status = panel.getByRole("status");
-  const mode = by(panel, "Calculation");
+  const mode = panel.getByRole("combobox", { name: "Calculation", exact: true });
   const send = button(panel, "Check quantities");
   await send.waitFor();
   await member.getByRole("navigation", {name:"Scenario library"}).waitFor();
@@ -72,5 +72,139 @@ await checkWorkspace(async ({ team, open, button, by, link, req, view, rec, clic
   rec("Only the three requested calculations ran and no scenario was saved",
     writes.length === 3 && writes.every(p => p.endsWith(endpoint)) &&
     history.status === 200 && history.data.scenarios.length === 0);
+
+  const title = "支架 / قطعة " + "M".repeat(94);
+  const savedLabel = version => member.getByRole("heading", { name: "Saved version " + version, exact: true });
+  const fill = (name, value) => by(panel, name).fill(String(value));
+  const scenarioName = by(panel, "Scenario name");
+  const back = member.locator("a.desk-back").filter({hasText:"Planning"});
+  const save = async (name, kind, current) => {
+    await scenarioName.fill(name);
+    const saved = await clickFor(member, "Save scenario", "/planning/scenarios", 201);
+    assert.equal(saved.version, 1);
+    assert.equal(saved.quantity_kind, kind);
+    assert.deepEqual(saved.report.sector.result, current);
+    assert.equal(saved.title, name);
+    assert.equal(saved.usage_id, null);
+    assert.equal(saved.report.status, "hold");
+    assert.equal(saved.report.portfolio, null);
+    assert.equal(saved.report.sector.scope_eligible, false);
+    assert.deepEqual(Object.keys(saved.inputs), ["quantity"]);
+    assert.equal(saved.pending_reviews.length, 0);
+    await savedLabel(1).waitFor();
+    await member.getByRole("heading", {name, exact:true}).waitFor();
+    rec("Saved " + kind + " is unpriced and has no approval controls",
+      await member.getByText(/Cost unknown\. No prices entered\./).isVisible()
+      && !await member.getByRole("button", {name:/review|approv|release|order|qualif/i}).count());
+    const denied = await req(p, "planning/scenarios/" + saved.id);
+    rec("Organization owner cannot read another member's private " + kind + " calculation", denied.status === 404);
+    return saved;
+  };
+  await noClip(member, 390);
+  await fill("Pieces on hand", 10);
+  await fill("Reserved pieces", 2);
+  await fill("Additional demand", 4);
+  await button(panel, "Add a day").click();
+  await fill("Day 1 offset", 10);
+  await fill("Day 1 confirmed receipts", 0);
+  await fill("Day 1 additional demand", 5);
+  await fill("Day 1 unconfirmed receipts (optional)", 100);
+  await button(panel, "Add a day").click();
+  await fill("Day 2 offset", 12);
+  await fill("Day 2 confirmed receipts", 8);
+  await fill("Day 2 additional demand", 0);
+  const projection = await clickFor(member, "Check quantities", "/planning/preview");
+  const expected = {
+    available:8, gap:0, first_shortage_day:10, closing_balance:7,
+    timeline:[{day:10,balance:-1,gap:1},{day:12,balance:7,gap:0}],
+  };
+  assert.deepEqual(projection.report.sector.result, expected);
+  const daily = member.getByRole("region", { name:"Stock by day", exact:true });
+  await daily.waitFor();
+  rec("A late receipt and an unconfirmed receipt leave a visible day 10 shortage",
+    /day 10\b/i.test(await daily.innerText()) && (await daily.innerText()).includes("7"));
+  const saved = await save(title, "stock", expected);
+  rec("A private stock version matches the submitted preview",
+    saved.input_sha256 === projection.input_sha256 && saved.result_sha256 === projection.result_sha256);
+  await noClip(member, 320, "rtl");
+  await view(member, "stock-saved-320", true);
+  await back.click();
+  await link(member, title + " · v1").click();
+  await savedLabel(1).waitFor();
+  await member.reload();
+  await daily.waitFor();
+  rec("Reopening restores the member's day 10 assumptions",
+    await by(panel, "Day 1 offset").inputValue() === "10"
+    && await by(panel, "Day 1 unconfirmed receipts (optional)").inputValue() === "100");
+  const endpointFor = row => "/planning/scenarios/" + row.id;
+  const replay = await clickFor(member, "Replay version 1", endpointFor(saved) + "/replay");
+  await member.getByText("Replay matches saved version 1.", {exact:true}).waitFor();
+  rec("A replay uses the original result", replay.matches && replay.replayed_sha256 === saved.result_sha256);
+  await fill("Day 1 confirmed receipts", 1);
+  rec("Editing a receipt clears the previous schedule", !await status.count() && !await daily.count());
+  const corrected = await clickFor(member, "Check quantities", "/planning/preview");
+  assert.equal(corrected.report.sector.result.first_shortage_day, null);
+  assert.equal(corrected.report.sector.result.closing_balance, 8);
+  const second = await clickFor(member, "Save new version", endpointFor(saved) + "/revisions", 201);
+  assert.equal(second.version, 2);
+  assert.equal(second.id, saved.id);
+  assert.equal(corrected.result_sha256, second.result_sha256);
+  assert.notEqual(saved.result_sha256, second.result_sha256);
+  const comparison = member.getByRole("region", {name:"Version comparison", exact:true});
+  await comparison.waitFor();
+  const readback = await comparison.innerText();
+  rec("Comparison shows both projected balances and the exact day 10 receipt change",
+    ["Version 1", "Version 2", "First shortage on day 10. Closing balance 7.",
+      "No shortage on the entered days. Closing balance 8.",
+      "Day 10 confirmed receipts changed from 0 to 1."].every(text => readback.includes(text)));
+  await noClip(member, 1440);
+  await view(member, "stock-version-1440", true);
+  await link(member, "Previous version").click();
+  await savedLabel(1).waitFor();
+  rec("Prior assumptions stay read-only", !await panel.count() && !await button(member, "Save new version").count());
+  await link(member, "Latest version").click();
+  await savedLabel(2).waitFor();
+  await back.click();
+  await link(member, title + " · v2").waitFor();
+  await mode.selectOption("pairs");
+  await fill("Usable pairs needed", 61);
+  await fill("Expected yield (%)", 90);
+  await button(panel, "Use shift time").click();
+  await fill("Shift minutes", 390);
+  await fill("Setup minutes", 13);
+  await fill("Minutes per start", 6);
+  const shifted = await clickFor(member, "Check quantities", "/planning/preview");
+  const plan = {starts:68, shift_capacity:62, short_starts:6};
+  assert.deepEqual(shifted.report.sector.result, plan);
+  const capacity = member.getByRole("region", {name:"Shift capacity",exact:true});
+  await capacity.waitFor();
+  rec("Only 62 whole starts fit after setup", (await capacity.innerText()).includes("62")
+    && await status.innerText() === "68 starts needed. 6 starts over capacity.");
+  const pairSave = await save("Right and left · 42", "pairs", plan);
+  await member.reload();
+  await capacity.waitFor();
+  await noClip(member, 390);
+  await view(member, "shift-saved-390", true);
+  const refreshed = await req(member, "planning/scenarios/" + pairSave.id);
+  rec("Shift capacity survives reload without creating a price",
+    refreshed.data.result_sha256 === pairSave.result_sha256 && refreshed.data.report.status === "hold"
+    && await by(panel, "Minutes per start").inputValue() === "6");
+  const list = await req(member, "planning/scenarios");
+  assert.deepEqual(list.data.scenarios.map(row => row.version).sort(), [1,2]);
+  rec("Two scenarios with three saved versions and no extra writes",
+    writes.filter(url => url.endsWith("/scenarios")).length === 2
+    && writes.filter(url => url.endsWith("/revisions")).length === 1
+    && !writes.some(url => /review|packet|worksheet|examples|samples/.test(url)));
   await member.context().close();
+
+  const viewer = await open(team.viewer, 320, 740);
+  await viewer.goto(path);
+  const readonly = viewer.getByRole("region", {name:"Check quantities",exact:true});
+  for (const name of ["Pieces on hand", "Reserved pieces", "Additional demand"]) await by(readonly, name).fill("0");
+  await clickFor(viewer, "Check quantities", endpoint);
+  await readonly.getByRole("status").waitFor();
+  rec("A viewer can check a known zero but cannot save or see private scenarios",
+    !await button(viewer, "Save scenario").count() && !await by(readonly, "Scenario name").count()
+    && (await req(viewer, "planning/scenarios")).data.scenarios.length === 0);
+  await viewer.context().close();
 });

@@ -18,7 +18,7 @@ from src.services.supplier_evidence import query_planning_evidence
 from src.services.usage_access import lock_key, now, permitted, principal, require_usage
 
 from .common import digest
-from .contracts import Create, Preview, QuantityCheck, Review, Revision, Worksheet
+from .contracts import Create, Preview, QuantityCheck, QuantityPlan, Review, Revision, Worksheet
 from .evaluate import evaluate
 from .ledger import needs_reconciliation, posting_changes
 from .portfolio import needs_recalculation
@@ -59,10 +59,19 @@ async def quantity_check(session, ctx, body: QuantityCheck):
     return calculate(body)
 
 
-async def _basis(session, ctx, usage_id, expected_version=None, *, action="read", lock=False):
+async def _basis(session, ctx, usage_id, expected_version=None, *, action="read", lock=False, quantity=False):
     if not usage_id:
         return {}
     item = await require_usage(session, ctx, usage_id, action, expected_version, lock=lock)
+    if quantity and expected_version is not None and not item["active"]:
+        raise HTTPException(409, "Choose an active use to check quantities.")
+    return await _reference(session, ctx, item, quantity)
+
+
+async def _reference(session, ctx, item, quantity):
+    if quantity:
+        return {"usage": {k: item[k] for k in ("id", "version", "active")}}
+    usage_id = item["id"]
     usage = {
         k: item[k]
         for k in (
@@ -122,7 +131,7 @@ def _check_preview(expected, sector, inputs, basis):
 
 
 async def _calculate(sector, inputs, basis, frozen=None):
-    if sector not in inputs:
+    if sector not in inputs and "quantity" not in inputs:
         raise HTTPException(422, "Inputs do not match the sector")
     if len(json.dumps(inputs, ensure_ascii=False).encode()) > 2_000_000:
         raise HTTPException(413, "Reduce the scenario to two megabytes")
@@ -134,6 +143,7 @@ async def _calculate(sector, inputs, basis, frozen=None):
         raise HTTPException(422, str(exc)) from exc
     return {
         "sector": sector,
+        **({"quantity_kind": inputs["quantity"]["kind"]} if "quantity" in inputs else {}),
         "inputs": inputs,
         "report": report,
         "synthetic": True,
@@ -151,7 +161,7 @@ async def sample(sector):
 
 async def preview(session: AsyncSession, ctx: OrgAuthContext, body: Preview):
     await _member(session, ctx)
-    basis = await _basis(session, ctx, body.usage_id, body.usage_version)
+    basis = await _basis(session, ctx, body.usage_id, body.usage_version, quantity=isinstance(body.inputs, QuantityPlan))
     inputs = body.inputs.model_dump(exclude_unset=True)
     frozen = await _forecast(session, ctx, inputs, basis)
     return await _calculate(body.sector, inputs, basis, frozen)
@@ -190,6 +200,18 @@ async def _snapshot(session, head, version):
             "Saved calculation failed its integrity check. Restore the recorded version before continuing.",
         )
     return snapshot
+
+
+async def _open_revision(session, ctx, head, version, *, action="read", lock=False, usage_version=None):
+    # Check the current grant before revealing a revision or an integrity failure.
+    item = await require_usage(session, ctx, head.usage_id, action, lock=lock) if head.usage_id else None
+    revision = await _snapshot(session, head, version)
+    if item and action == "write":
+        expected = usage_version or revision.basis.get("usage", {}).get("version")
+        if expected != item["version"]:
+            raise HTTPException(409, "Requirements changed. Reload before saving.")
+    basis = await _reference(session, ctx, item, "quantity" in revision.inputs) if item else {}
+    return revision, basis
 
 
 async def _forecast(session, ctx, inputs, basis, head=None, *, replaying=False):
@@ -234,9 +256,11 @@ def _intact(head, revision):
 
 def _item(head, revision, basis, *, intact=True):
     held_sources = sorted({s["source"] for s in basis.get("sources", []) if not s["current"] or s["held"]})
+    quantity = revision.inputs.get("quantity") if intact else None
+    full = intact and quantity is None
     # Older simulations used one common fee ceiling even when the options carried different charges.
     reprice = bool(
-        intact
+        full
         and head.sector == "tooling"
         and any(
             option.get("charges") or option.get("fee_included")
@@ -245,7 +269,7 @@ def _item(head, revision, basis, *, intact=True):
         and any("fee_ceiling_cents" not in option for option in revision.report["sector"].get("options", []))
     )
     recheck_footwear = bool(
-        intact
+        full
         and head.sector == "tooling"
         and (
             ("facility_status" in revision.report["sector"] and "material_review" not in revision.report["sector"])
@@ -253,7 +277,7 @@ def _item(head, revision, basis, *, intact=True):
         )
     )
     recheck_industrial = bool(
-        intact
+        full
         and head.sector == "spares"
         and (
             "source_issues" not in revision.report["sector"]
@@ -261,7 +285,7 @@ def _item(head, revision, basis, *, intact=True):
         )
     )
     recheck_portfolio = False
-    if intact:
+    if full:
         portfolio = revision.inputs["portfolio"]
         result = revision.report["portfolio"]
         recheck_portfolio = needs_reconciliation(result) or needs_recalculation(
@@ -288,6 +312,7 @@ def _item(head, revision, basis, *, intact=True):
         "id": head.id,
         "title": revision.title,
         "sector": head.sector,
+        **({"quantity_kind": quantity["kind"]} if quantity else {}),
         "version": revision.version,
         "latest_version": head.version,
         "synthetic": True,
@@ -356,7 +381,7 @@ async def _receipts(session, ctx, head, revision):
 def _review_state(item, reviews, pending):
     if item["stale"]:
         return "stale"
-    if not item["usage_id"]:
+    if not item["usage_id"] or item.get("quantity_kind"):
         return "unassigned"
     if any(r["decision"] == "rejected" for r in reviews):
         return "rejected"
@@ -381,7 +406,7 @@ def _review_digest(item, reviews):
 
 
 async def _posting_trace(session, head, rev):
-    if rev.version == 1:
+    if rev.version == 1 or "quantity" in rev.inputs:
         return None
     previous = await _snapshot(session, head, rev.version - 1)
     changes = posting_changes(
@@ -401,7 +426,7 @@ async def _posting_trace(session, head, rev):
 
 async def _detail(session, ctx, head, rev, basis):
     item = _item(head, rev, basis)
-    reviews = await _receipts(session, ctx, head, rev)
+    reviews = [] if item.get("quantity_kind") else await _receipts(session, ctx, head, rev)
     if item["stale"]:
         for receipt in reviews:
             receipt["current"] = False
@@ -427,7 +452,7 @@ async def _detail(session, ctx, head, rev, basis):
         "review_sha256": _review_digest(item, reviews),
         "release_authorized": False,
         "can_review": can_review,
-        "pending_reviews": sorted(pending) if head.usage_id else [],
+        "pending_reviews": sorted(pending) if head.usage_id and not item.get("quantity_kind") else [],
         "reference": rev.basis.get("usage"),
         "evidence": _evidence({} if item["stale"] else rev.basis),
     }
@@ -435,8 +460,8 @@ async def _detail(session, ctx, head, rev, basis):
 
 async def detail(session, ctx, sid, version=None):
     head = await _head(session, ctx, sid)
-    basis = await _basis(session, ctx, head.usage_id)
-    return await _detail(session, ctx, head, await _snapshot(session, head, version), basis)
+    revision, basis = await _open_revision(session, ctx, head, version)
+    return await _detail(session, ctx, head, revision, basis)
 
 
 async def scenarios(session, ctx, offset, limit, *, exceptions=False):
@@ -467,14 +492,16 @@ async def scenarios(session, ctx, offset, limit, *, exceptions=False):
     items = []
     refs = {}
     for head, rev in rows:
-        if head.usage_id not in refs:
-            refs[head.usage_id] = await _basis(session, ctx, head.usage_id)
         intact = _intact(head, rev)
+        quantity = not intact or "quantity" in rev.inputs
+        key = head.usage_id, quantity
+        if key not in refs:
+            refs[key] = await _basis(session, ctx, head.usage_id, quantity=quantity)
         if exceptions and not intact:
             raise HTTPException(
                 409, "An exception calculation failed its integrity check. Open the saved scenarios list."
             )
-        item = _item(head, rev, refs[head.usage_id], intact=intact)
+        item = _item(head, rev, refs[key], intact=intact)
         if exceptions:
             item["exception"] = rev.inputs["portfolio"]["exception"]
             item["overdue"] = rev.report["portfolio"]["overdue_exception"]
@@ -622,10 +649,11 @@ async def _check_baseline(session, head, inputs):
 
 
 async def _save(session, ctx, head, inputs, basis, title, previous=None):
-    _check_exception(inputs, head.version, previous, basis)
-    if previous:
-        await _check_resolution(session, head, inputs, previous)
-        await _check_baseline(session, head, inputs)
+    if "quantity" not in inputs:
+        _check_exception(inputs, head.version, previous, basis)
+        if previous:
+            await _check_resolution(session, head, inputs, previous)
+            await _check_baseline(session, head, inputs)
     frozen = await _forecast(session, ctx, inputs, basis, head)
     data = await _calculate(head.sector, inputs, basis, frozen)
     revision = ScenarioRevision(
@@ -651,7 +679,9 @@ async def create(session, ctx, body: Create):
     inputs = body.inputs.model_dump(exclude_unset=True)
     if inputs.get("returns"):
         raise HTTPException(409, "Add returns as a new version of the original estimate.")
-    basis = await _basis(session, ctx, body.usage_id, body.usage_version, action="write", lock=True)
+    basis = await _basis(
+        session, ctx, body.usage_id, body.usage_version, action="write", lock=True, quantity="quantity" in inputs
+    )
     _check_preview(body.preview_sha256, body.sector, inputs, basis)
     key = digest(
         [
@@ -689,12 +719,16 @@ async def create(session, ctx, body: Create):
 
 async def revise(session, ctx, sid, body: Revision):
     head = await _head(session, ctx, sid, write=True)
-    last = await _snapshot(session, head, None)
-    expected = body.usage_version or last.basis.get("usage", {}).get("version")
+    last, basis = await _open_revision(
+        session, ctx, head, None, action="write", lock=True, usage_version=body.usage_version
+    )
     if not head.usage_id and body.usage_version is not None:
         raise HTTPException(422, "This scenario has no usage link")
-    basis = await _basis(session, ctx, head.usage_id, expected, action="write", lock=True)
     inputs = body.inputs.model_dump(exclude_unset=True)
+    if ("quantity" in inputs) != ("quantity" in last.inputs):
+        raise HTTPException(409, "Start a separate scenario to change between quantity and full planning.")
+    if isinstance(body.inputs, QuantityPlan) and body.inputs.sector != head.sector:
+        raise HTTPException(422, "Quantity inputs do not match the saved sector.")
     _check_preview(body.preview_sha256, head.sector, inputs, basis)
     title = body.title or last.title
     if head.version != body.expected_version:
@@ -712,8 +746,7 @@ async def revise(session, ctx, sid, body: Revision):
 
 async def replay(session, ctx, sid, version):
     head = await _head(session, ctx, sid)
-    current = await _basis(session, ctx, head.usage_id)
-    rev = await _snapshot(session, head, version)
+    rev, current = await _open_revision(session, ctx, head, version)
     frozen = await _forecast(session, ctx, rev.inputs, rev.basis, head, replaying=True)
     data = await _calculate(head.sector, rev.inputs, rev.basis, frozen)
     matches = (
@@ -733,8 +766,9 @@ async def review(session, ctx, sid, body: Review):
     head = await _head(session, ctx, sid, write=True)
     if not head.usage_id or ctx.api_key_id or ctx.is_superadmin:
         raise HTTPException(403, "Reviews require a named member with an assigned usage role")
-    basis = await _basis(session, ctx, head.usage_id, action=SEATS[body.role], lock=True)
-    rev = await _snapshot(session, head, None)
+    rev, basis = await _open_revision(session, ctx, head, None, action=SEATS[body.role], lock=True)
+    if "quantity" in rev.inputs:
+        raise HTTPException(409, "Quantity checks cannot be submitted for review.")
     if (
         head.version != body.expected_version
         or body.input_sha256 != rev.input_sha256

@@ -11,12 +11,16 @@ import { useOperation, useRead } from "./data";
 import { age, safeId, stamp, titleCase, type Action, type Usage } from "./domain";
 import { PlanGuide } from "./plan-guide";
 import { QuantityCheck } from "./plan-quantity-check";
+import { QuantityHistory } from "./plan-quantity-history";
+import type { SavedQuantity } from "./plan-quantity-scenario";
 import { useUsageRefresh } from "./use-usage-refresh";
 import { Pilot } from "./plan-pilot";
 import { Worksheets } from "./plan-worksheets";
 import { PlanFields } from "./plan-fields";
 import { PlanReportView } from "./plan-report";
 import {
+  savedPath,
+  scenarioEndpoint as endpoint,
   sectors,
   type EditField,
   type Inputs,
@@ -29,9 +33,6 @@ import "./planning.css";
 
 const samplePath = (sector: Sector, usage?: string | null) =>
   R.plan + "?example=" + sector + (usage ? "&usage=" + encodeURIComponent(usage) : "");
-const savedPath = (id: string, v?: number) =>
-  R.plan + "?scenario=" + encodeURIComponent(id) + (v ? "&version=" + v : "");
-const endpoint = (id: string) => "/planning/scenarios/" + id;
 function useWritable() {
   const { organization } = useShell();
   const { user } = useAuth();
@@ -98,7 +99,7 @@ function Exercises({ usage }: { usage: Usage | null }) {
 function countLabel(n: number | undefined, noun: string) {
   return String(n ?? 0) + " " + noun + (n === 1 ? "" : "s");
 }
-function Library({ usage, refresh }: { usage: Usage | null; refresh: () => void }) {
+function Library({ usage, refresh, writable }: { usage: Usage | null; refresh: () => void; writable: boolean }) {
   const [exceptions, issues] = useState(false);
   const [offset, skip] = useState(0);
   const results = useRead<{
@@ -131,7 +132,7 @@ function Library({ usage, refresh }: { usage: Usage | null; refresh: () => void 
           <Link href={R.queue + "?usage=" + usage.id}>Back to decision</Link>
         </div>
       )}
-      <QuantityCheck usage={usage} refresh={refresh} />
+      <QuantityCheck usage={usage} refresh={refresh} writable={writable} />
       <Exercises usage={usage} />
       {usage && <p className="desk-note">The library includes saved simulations across all uses you can read.</p>}
       <nav className="desk-selector" aria-label="Scenario library">
@@ -181,13 +182,13 @@ function Library({ usage, refresh }: { usage: Usage | null; refresh: () => void 
         <Empty title={exceptions ? "No exceptions here" : "No saved scenarios here"}>
           <p>
             {exceptions
-              ? "Assign an exception in a scenario and save it to track the next action."
-              : "Quantity checks are temporary. Saved simulations appear here."}
+              ? "Only full planning simulations track exceptions. Quantity checks do not create them."
+              : "Quick checks are temporary. Saved scenarios appear here."}
           </p>
         </Empty>
       )}
       {rows && rows.length > 0 && (
-        <section className="desk-panel">
+        <section className="desk-panel ph-no-capture" data-private>
           {exceptions && (
             <p>
               {countLabel(results.data?.blocked_on_page, "held scenario")} on this page ·{" "}
@@ -209,7 +210,10 @@ function Library({ usage, refresh }: { usage: Usage | null; refresh: () => void 
                     </Link>
                   )}
                   <span>
-                    Simulation only · {sectors[row.sector]} · {age(row.updated_at)}
+                    Simulation only ·{" "}
+                    {row.quantity_kind === "stock" ? "Stock shortage"
+                      : row.quantity_kind === "pairs" ? "Starts for usable pairs" : sectors[row.sector]}{" "}
+                    · {age(row.updated_at)}
                   </span>
                   <Badge
                     status={
@@ -768,6 +772,7 @@ function Model({
 }
 
 export function Planning() {
+  const writable = useWritable();
   const params = useSearchParams();
   const sector = params.get("example");
   const exercise = params.get("exercise");
@@ -788,10 +793,11 @@ export function Planning() {
           ? "/planning/samples/" + sector
           : null
     : null;
-  const data = useRead<Example | Saved>(path);
+  const data = useRead<Example | Saved | SavedQuantity>(path);
+  const quantity = data.data && "quantity_kind" in data.data ? data.data : null;
   const related = id ? data.data?.usage_id : safeId(params.get("usage"));
   const reference = useRead<Usage>(valid && related ? "/usages/" + related : null);
-  useUsageRefresh(reference.data, reference.revalidate, !valid || !related || !!path);
+  useUsageRefresh(reference.data, reference.revalidate, !valid || !related || (!!path && !quantity));
   if (!valid)
     return (
       <Empty title="Invalid scenario link">
@@ -799,7 +805,7 @@ export function Planning() {
       </Empty>
     );
   const status = reference.error?.status;
-  const interrupted = !path && status != null && (status === 0 || status === 429 || status >= 500);
+  const interrupted = (!path || !!quantity) && status != null && (status === 0 || status === 429 || status >= 500);
   if (data.error || (reference.error && !interrupted))
     return (
       <>
@@ -809,13 +815,23 @@ export function Planning() {
       </>
     );
   if (data.loading || reference.loading) return <Waiting label="Opening planning…" />;
-  if (!data.data)
+  if (!data.data || "quantity_kind" in data.data)
     return (
       <>
         <Problem error={reference.error} retry={reference.revalidate} />
         {/* Hide an interrupted check until access is confirmed. A denied read above discards the draft. */}
         <div hidden={interrupted}>
-          <Library key={related} usage={reference.data} refresh={reference.revalidate} />
+          {quantity ? (
+            <QuantityHistory
+              key={[path, quantity.version].join("/")}
+              item={quantity}
+              usage={reference.data}
+              refresh={related ? reference.revalidate : data.revalidate}
+              writable={writable}
+            />
+          ) : (
+            <Library key={related} usage={reference.data} refresh={reference.revalidate} writable={writable} />
+          )}
         </div>
       </>
     );
