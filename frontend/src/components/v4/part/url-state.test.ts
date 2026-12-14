@@ -1,6 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { partSearch } from "./url-state.ts";
+import { readPartPrice } from "./checked-record.ts";
+import { openingRecord, partSearch } from "./url-state.ts";
+
+test("a browser return opens the repriced order even when another record is newest", async () => {
+  const search = partSearch("?record=ORDER25", { lens: "cost", q: 25, qs: [1, 25, 100] });
+  const requested = openingRecord(new URLSearchParams(search));
+  assert.equal(requested, "ORDER25");
+  const price = await readPartPrice("part", requested, [{ id: "NEWER" }], async id => ({ id, mesh_hash: "part" }));
+  assert.equal(price.latest?.id, "ORDER25");
+  assert.equal(openingRecord(new URLSearchParams("?lens=cost")), null);
+});
+
+test("blank or repeated record parameters cannot open the latest price", async () => {
+  for (const query of ["record", "record=", "record=A&record=B", "record=A&record=A", "record=&record=A"]) {
+    const requested = openingRecord(new URLSearchParams(query));
+    assert.equal(requested, "");
+    const price = await readPartPrice("part", requested, [{ id: "NEWER" }], async () => assert.fail("unexpected read"));
+    assert.equal(price.latest, null);
+    assert.ok(price.latestError);
+  }
+});
 
 test("the lens and the priced quantity go in the URL, and nothing else changes", () => {
   assert.equal(partSearch("", { lens: "make", q: 10, qs: [1, 10, 100] }), "?lens=make&qty=10");
