@@ -520,6 +520,12 @@ jobs:
           backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$evidence"
           backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$evidence" --verify --expect "$GITHUB_SHA"
 
+      - name: Check the migration guard with disposable databases
+        if: matrix.suite == 'rollback'
+        env:
+          RELEASE_QUIESCENCE_INTEGRATION: '1'
+        run: backend/.venv/bin/python -m unittest discover -s scripts/enterprise -p 'test_release_quiescence.py' -v
+
       - name: Exercise the prior release, migration, worker restart and rollback
         if: matrix.suite == 'rollback'
         run: |

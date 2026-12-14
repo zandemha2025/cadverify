@@ -29,6 +29,12 @@ The exercise then starts uvicorn directly. The prior web process must start afte
 
 This fallback checks one source-level restart. The default prior image cannot pass its migration step on 0076. The exercise does not run that image, switch provider traffic, downgrade the database or give new queued work to an old worker.
 
+## Operator checks
+
+The [Render procedure](../operations/production-deploys.md) checks ingress, deployment IDs, workload, database head and served revisions before advancing. Its [adapter tests](../../scripts/enterprise/test_release_render.py) use a fake provider. On the hosted rollback runner, the [workload test](../../scripts/enterprise/test_release_quiescence.py) uses PostgreSQL and Redis on private sockets. It must detect queued work, find all six durable work categories before and after the upgrade, then accept the cleared workload.
+
+The tests cannot establish that maintenance mode, service bindings, SSH access or the recovery image work in a production workspace. Keep the release on hold until the owner verifies the actual infrastructure.
+
 ## What establishes identity
 
 The PR 158 web build receives `NEXT_PUBLIC_BUILD_SHA`. Later builds receive only `RENDER_GIT_COMMIT` for their identity. At runtime the drill sets `PROOFSHAPE_BUILD_ID`, `RENDER_GIT_COMMIT`, `GITHUB_SHA` and `NEXT_PUBLIC_BUILD_SHA` to the PR 158 commit on those servers. The `X-ProofShape-Build` header on `/login` must still match the archived web commit. Each observation compares the served scripts byte for byte with the expected build. The receipt records the file count and a digest of paths and contents.
