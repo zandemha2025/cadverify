@@ -3,7 +3,7 @@
 /**
  * Notifications (board A5): the inbox grouped by part, with All / Unread /
  * Dismissed, Mark all read, and per item Open (marks it read, then opens its
- * record or the changes list), Dismiss and Restore, plus Dismiss all / Restore
+ * destination), Dismiss and Restore, plus Dismiss all / Restore
  * all for a part. Reading or dismissing only changes your inbox; records, the
  * audit log and webhook deliveries stay as they are.
  */
@@ -23,7 +23,7 @@ import { Content, KV, Loading, Sheet, cx } from "../ui";
 import { R } from "../routes";
 import { AccountFrame, AccountHead, Banner, PartGlyph } from "./frame";
 import { messageFrom } from "./api";
-import { dayLabel, groupNotifications, kindName, notificationHref, plural, whenLocal, zoneLabel, type NotificationRow } from "./derive";
+import { dayLabel, groupNotifications, kindName, notificationGroupLink, notificationHref, plural, whenLocal, zoneLabel, type NotificationRow } from "./derive";
 
 type View = "all" | "unread" | "dismissed";
 
@@ -79,7 +79,7 @@ export function NotificationsScreen() {
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       window.requestAnimationFrame(() => document.getElementById("a-notif-sheet")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" }));
     }
-    if (view === "dismissed") return;
+    if (view !== "all") return;
     const grp = groups.find((x) => x.key === key);
     const unread = grp?.items.filter((i) => !i.is_read) ?? [];
     if (!unread.length) return;
@@ -172,6 +172,7 @@ export function NotificationsScreen() {
   const emptyTitle = view === "dismissed" ? "No dismissed notifications" : view === "unread" ? "No unread notifications" : "No notifications";
   const emptyLine = view === "dismissed" ? "Dismissed items can be restored here." : "New checks and review requests appear here.";
   const items = g?.items ?? [];
+  const groupLink = g && notificationGroupLink(g);
 
   return (
     <AccountFrame label="Notifications">
@@ -293,13 +294,9 @@ export function NotificationsScreen() {
                 })}
               </div>
               <div style={{ display: "flex", gap: 8, padding: "10px 12px", flexWrap: "wrap" }}>
-                {g.kind === "Catalog run finished" && items[0] ? (
-                  <Link className="btn ink sm" href={notificationHref(items[0])}>
-                    Open the run
-                  </Link>
-                ) : (
-                  <Link className="btn ink sm" href={g.isPart ? R.records : R.changes}>
-                    {g.isPart ? "Open records" : "Open changes"}
+                {groupLink && (
+                  <Link className="btn ink sm" href={groupLink.href}>
+                    {groupLink.label}
                   </Link>
                 )}
                 <button className="btn sm" type="button" disabled={busy === "group" || !items.length} onClick={() => void actAll(items.map((i) => i.id), view === "dismissed" ? "restore" : "dismiss")}>

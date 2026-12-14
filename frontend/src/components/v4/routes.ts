@@ -63,6 +63,8 @@ export const R = {
   links: "/app/account/links",
 } as const;
 
+export const SUPPLIER_REPLIES = `${R.actuals}?view=replies`;
+
 export type NavSection = "home" | "parts" | "decisions" | "many" | "make" | "shop" | "account";
 
 /**

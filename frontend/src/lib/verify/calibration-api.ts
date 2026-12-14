@@ -125,6 +125,9 @@ export async function rejectChangeRequest(
 
 export interface GroundTruthRecord {
   id: string;
+  unverified_quote?: boolean;
+  part_number?: string | null;
+  evidence_sha256?: string | null;
   part_id: string;
   process: string;
   quantity: number;

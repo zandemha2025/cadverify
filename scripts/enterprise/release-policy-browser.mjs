@@ -86,8 +86,66 @@ await checkWorkspace(async ({ p, rec, open, req, tube, button, by, tubeBytes, no
   const removed = await save();
   rec("Explicit rollback advances version", removed.version === 2 && !removed.profile.named_only_programs.length);
   rec("Rollback keeps old link off", [404, 410].includes((await bytesStatus())[0]));
-  const renewed = await create();
+  const renewed = await req(p, part, "POST", { include_cad: true, quantity: 1_000_000 });
   rec("Only a new link grants access", renewed.status === 200 && renewed.data.share_url !== first.data.share_url);
+  // Answer the new request inside the disposable lab. Keep the temporary address out of the record.
+  const target = new URL(renewed.data.share_url, api);
+  if (target.origin !== api.origin) throw Error("Expected local supplier request");
+  const request = await (await fetch(target, { redirect: "error" })).json();
+  rec("The new request fixes the quantity at one million", request.quote_enabled && request.quantity === 1_000_000);
+  const shop = "Fixture shop · 長崎 · القاهرة";
+  const reply = await fetch(new URL(target.pathname + "/quote", api), {
+    method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ unit_cost_usd: 0.004, shop_name: shop, process: request.process || "sheet_metal", lead_days: 7 }),
+  });
+  rec("A sub-cent reply is recorded for the requested quantity", reply.ok && (await reply.json()).quantity === request.quantity);
   rec("New link closed", (await req(p, part, "DELETE")).status === 200);
   await view(p, "rolled-back");
+
+  await p.goto("/app/account/notifications");
+  await p.getByRole("button", { name: /^Unread\b/ }).click();
+  const alert = p.getByRole("button").filter({ hasText: shop });
+  await alert.click();
+  const openReply = p.getByRole("link", { name: /^Open notification:/ }).first();
+  const route = "/app/shop/actuals?view=replies";
+  const group = p.getByRole("link", { name: "Review replies" });
+  await group.waitFor();
+  rec("The unread quote keeps its price and offers a direct route to replies",
+    (await alert.innerText()).includes("$0.004") && (await openReply.getAttribute("href")) === route &&
+      (await group.getAttribute("href")) === route);
+  await view(p, "buyer-alert");
+  await openReply.click();
+  const replies = p.locator(".supplier-replies");
+  const row = replies.getByRole("article").filter({ hasText: shop });
+  await row.waitFor();
+  const location = new URL(p.url());
+  rec("The buyer opens an unverified reply with the original quantity and price",
+    location.pathname + location.search + location.hash === route &&
+      (await row.innerText()).includes("$0.004 each") && (await row.innerText()).includes("1,000,000 parts") &&
+      (await p.getByRole("heading", { name: "Unverified quotes" }).isVisible()));
+  await row.locator("summary").click();
+  await row.getByText(/Supplier lead time · 7 days/).waitFor();
+  await noClip(p, 1340);
+  await view(p, "buyer-replies");
+  await noClip(p, 320);
+  rec("Part and quote details fit a narrow screen", await replies.evaluate((el) =>
+    Array.from(el.querySelectorAll("article, h3, p, summary")).every((item) => item.scrollWidth <= item.clientWidth + 1)));
+  await view(p, "buyer-replies-320");
+  const search = replies.getByRole("searchbox", { name: "Find a shop, part or quantity" });
+  await search.fill("No matching shop".repeat(50));
+  await replies.getByText("No matching replies.").waitFor();
+  rec("An empty reply search removes the prior details", !(await row.count()));
+  await search.fill("القاهرة");
+  await row.waitFor();
+  rec("A shop search recovers the original reply", (await row.count()) === 1);
+  await p.getByRole("link", { name: "All actual costs" }).click();
+  const jobs = p.getByRole("region", { name: "Logged actuals" });
+  await jobs.getByRole("link", { name: "Supplier replies" }).waitFor();
+  const logged = jobs.locator(".tr").filter({ hasText: shop });
+  rec("The same sub-cent quote stays excluded in actual costs",
+    (await logged.innerText()).includes("$0.004") && (await logged.innerText()).includes("Unverified"));
+  await jobs.getByRole("link", { name: "Supplier replies" }).click();
+  await row.waitFor();
+  await noClip(p, 390);
+  await view(p, "buyer-replies-390");
 });

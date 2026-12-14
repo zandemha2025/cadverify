@@ -36,6 +36,15 @@ export type GtRecord = {
   evidence_sha256?: string | null;
 };
 
+/** Search the complete reply list, newest first. Never infer a reply from free text. */
+export function supplierReplies<T extends GtRecord>(rows: T[], query: string): T[] {
+  const needle = query.trim().normalize().toLowerCase();
+  return rows.filter((row) => row.unverified_quote === true && (!needle ||
+    [row.shop, row.part_number, row.part_id, String(row.quantity)].some(
+      (value) => value?.normalize().toLowerCase().includes(needle),
+    )));
+}
+
 export function loggedUnitCost({
   actual_unit_cost_usd: cost, currency,
 }: Pick<GtRecord, "actual_unit_cost_usd" | "currency">): string {

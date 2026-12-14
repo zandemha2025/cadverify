@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { bandPos, countRecords, loggedUnitCost, methodRows, parseJob, rangeOf, type GtRecord, type JobForm } from "./actuals-derive.ts";
+import { bandPos, countRecords, loggedUnitCost, methodRows, parseJob, rangeOf, supplierReplies, type GtRecord, type JobForm } from "./actuals-derive.ts";
 import type { EstimateRow } from "./shop-api.ts";
 
 const rec = (process: string, stand_in = false): GtRecord => ({ part_id: "a.stl", process, quantity: 10, actual_unit_cost_usd: 30, stand_in, calibration_eligible: !stand_in, source: "PO-1", created_at: null });
@@ -94,4 +94,21 @@ test("only backend cost-pool candidates count toward the legacy floor", () => {
   ];
   assert.deepEqual(countRecords(logged), { real: 1, standIn: 3 });
   assert.equal(methodRows({ machines: [], records: logged, savedProcesses: [], estimates: [], recal: null })[0].real, 1);
+});
+
+test("the replies view finds supplier responses outside the newest 25 jobs", () => {
+  const jobs = Array.from({ length: 26 }, () => rec("cnc"));
+  const reply = { ...rec("sheet_metal", true), unverified_quote: true, shop: "  長崎 • القاهرة • PiÈCE",
+    quantity: 1000000, part_id: "e".repeat(64), actual_unit_cost_usd: 0.004, notes: "Internal note" };
+  const other = { ...reply, shop: null, quantity: 4, part_id: "base", part_number: "Wheel-03" };
+  const manual = { ...reply, source_type: "quote", unverified_quote: false };
+  const rows = [...jobs, manual, reply, other];
+  assert.deepEqual(supplierReplies(rows, ""), [reply, other]);
+  for (const q of ["pièce", "  長崎", "القاهرة", "1000000", "eeee"]) {
+    assert.deepEqual(supplierReplies(rows, q), [reply]);
+  }
+  assert.deepEqual(supplierReplies(rows, "wheel-03"), [other]);
+  assert.deepEqual(supplierReplies(rows, "internal note"), []);
+  assert.deepEqual(supplierReplies(jobs, ""), []);
+  assert.deepEqual(supplierReplies([manual], ""), []);
 });

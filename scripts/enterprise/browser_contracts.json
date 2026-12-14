@@ -142,8 +142,13 @@
     "artifact": "stale-signature.png"
   },
   "release-policy": {
-    "minimum": 22,
+    "minimum": 31,
     "required": [
+      "The unread quote keeps its price and offers a direct route to replies",
+      "The buyer opens an unverified reply with the original quantity and price",
+      "Part and quote details fit a narrow screen",
+      "A shop search recovers the original reply",
+      "The same sub-cent quote stays excluded in actual costs",
       "Existing CAD link closed after policy and stale save",
       "Rollback keeps old link off"
     ],
