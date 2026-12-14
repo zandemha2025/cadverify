@@ -4,13 +4,20 @@ export type QuantityView = {
   units: number;
   unitCents: number;
   buyCents: number;
+  laborCents: number;
+  lowCents: number;
+  highCents: number;
   redesignCents?: number;
 };
 
+// USD cents per part. The generated housing fits three to a build plate.
+// Each plate has its own setup. Only labor changes across the three runs.
+export const printingCosts = { machine: 588, setup: 292, material: 90 } as const;
+
 export const quantityViews: QuantityView[] = [
-  { units: 100, unitCents: 1437, buyCents: 1589 },
-  { units: 1000, unitCents: 1349, buyCents: 1510 },
-  { units: 10000, unitCents: 1242, buyCents: 1414, redesignCents: 366 },
+  { units: 100, unitCents: 1437, buyCents: 1589, laborCents: 467, lowCents: 1177, highCents: 1697 },
+  { units: 1000, unitCents: 1349, buyCents: 1510, laborCents: 379, lowCents: 1096, highCents: 1603 },
+  { units: 10000, unitCents: 1242, buyCents: 1414, laborCents: 272, lowCents: 994, highCents: 1491, redesignCents: 366 },
 ];
 
 // Rounded from the saved housing check. record-product.mjs compares both
@@ -34,8 +41,10 @@ export function usd(cents: number) {
 }
 
 export function costContext(view: QuantityView) {
-  if (view.redesignCents) return "Molding could cost " + usd(view.redesignCents) + " each, but requires a redesign.";
-  return "The order spreads the setup cost across " + view.units.toLocaleString("en-US") + " parts.";
+  if (view.redesignCents) return "Molding at " + usd(view.redesignCents) + " each requires a redesign and a switch from PLA to polypropylene.";
+  return view.units === 100
+    ? "At 100 parts, labor adds " + usd(view.laborCents) + " per part."
+    : "With practice, the team may finish parts faster. Estimated labor falls to " + usd(view.laborCents) + " per part.";
 }
 
 export function turn(frame: number, steps: number) {

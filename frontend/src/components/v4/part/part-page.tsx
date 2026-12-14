@@ -17,7 +17,7 @@ import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedP
 import { recheckSummary } from "./recheck-words";
 import { recheckMaterial } from "./material-choice";
 import { setStoredRecheck } from "./recheck-state";
-import { takeStoredArrival } from "./stored-check";
+import { getStoredCheck, takeStoredArrival } from "./stored-check";
 import { keptToastLine } from "./kept-job-model";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { invalidateSavedParts } from "../home/cache";
@@ -50,12 +50,12 @@ const recordSavedResult = openedSavedResult(track);
 
 // Mount inside PriceAccess. A pending or refused record has no answer to
 // focus and must not count as an opened result.
-function OpenedAnswer({ session, onOpened }: { session: CheckSession | null; onOpened: () => void }) {
+function OpenedAnswer({ session, worker, onOpened }: { session: CheckSession | null; worker?: number; onOpened: () => void }) {
   React.useEffect(() => showPartAnswer(() => {
     if (session) recordSavedResult(session);
     else track("saved_part_result_opened");
     onOpened();
-  }), [session, onOpened]);
+  }, () => worker === undefined || getStoredCheck(worker) !== null), [session, worker, onOpened]);
   return null;
 }
 
@@ -66,9 +66,9 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
   const local = useSession(recheckId);
   const current = useSessionForKey(recordId === null && recheckId === null ? partKey : null);
   const session = local ?? current;
-  const [loaded, setLoaded] = React.useState<{ record: string | null; part: SavedPart } | null>(null);
+  const [loaded, setLoaded] = React.useState<{ record: string | null; part: SavedPart; retryWorker: boolean } | null>(null);
   const saved = loaded?.record === recordId ? loaded.part : null;
-  const [opening, setOpening] = React.useState<number | string | null>(null);
+  const [opening, setOpening] = React.useState<number | { worker: number; record: string } | null>(null);
   const opened = React.useCallback(() => setOpening(null), []);
   const [state, setState] = React.useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = React.useState<string | null>(null);
@@ -106,17 +106,25 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
     setLens(l && LENS_KEYS.includes(l) ? l : qty ? "cost" : "make");
   }, []);
 
-  // What's saved about the part (records, analysis, context). Reloaded once a live check finishes.
+  // The page keeps the arrival across Retry. History gets a new page without that claim.
+  const arrival = React.useRef<number | null | undefined>(undefined);
   React.useEffect(() => {
+    if (arrival.current === undefined) arrival.current = takeStoredArrival(partKey, initialRecordId);
     let live = true;
     setState((s) => (saved ? s : "loading"));
     loadSavedPart(partKey, recordId)
       .then((p) => {
         if (!live) return;
-        setLoaded({ record: recordId, part: p });
+        const retryWorker = !!p.latestError && recordId === initialRecordId &&
+          arrival.current != null && getStoredCheck(arrival.current) !== null;
+        setLoaded({ record: recordId, part: p, retryWorker });
         // Keep the one-time intent until PriceAccess mounts the exact saved answer.
-        if (takeStoredArrival(partKey, recordId) && p.latest?.result &&
-            p.latest.id === recordId && p.latest.mesh_hash === partKey) setOpening(recordId);
+        if (!p.latestError && arrival.current != null) {
+          const id = arrival.current;
+          arrival.current = null;
+          if (recordId === initialRecordId && p.latest?.result && p.latest.id === recordId &&
+              p.latest.mesh_hash === partKey) setOpening({ worker: id, record: p.latest.id });
+        }
         setState("ready");
         // A finished re-check's button reads "Re-checking…" until its record is on the page.
         if (recheckLanding.current) {
@@ -130,7 +138,6 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
           recheckLanding.current = false;
           setStoredRecheck(null);
         }
-        takeStoredArrival(partKey, recordId);
         setError(e instanceof Error ? e.message : "This part didn't load.");
         setState("error");
       });
@@ -138,7 +145,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [partKey, sessionDone, reload, recordId]);
+  }, [partKey, sessionDone, reload, recordId, initialRecordId]);
   // Leaving the part forgets its re-check's button state (the re-check itself goes on server-side).
   React.useEffect(() => () => setStoredRecheck(null), [partKey]);
 
@@ -332,7 +339,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
       </main>
     );
   }
-  if (recordId === null && !session && saved && !saved.latest && !saved.validation && !saved.decisions.length) {
+  if (!session && saved && !loaded?.retryWorker && !saved.latest && !saved.validation && !saved.decisions.length) {
     return <PartUses hash={partKey} />;
   }
   if (recordId !== null && saved?.latestError) {
@@ -351,7 +358,9 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
   const quotaMessage = !session || quotaClosed ? null : session.failure?.kind === "quota" ? session.failure.message : isQuotaErrorMessage(session.result?.costError ?? null) ? session.result!.costError! : null;
   const overlay = (
     <>
-      {!session && typeof opening === "string" && data.decisionId === opening ? <OpenedAnswer session={null} onOpened={opened} /> : null}
+      {!session && opening && typeof opening === "object" && data.decisionId === opening.record
+        ? <OpenedAnswer session={null} worker={opening.worker} onOpened={opened} />
+        : null}
       {session && session.id === opening && !session.panel && !running ? <OpenedAnswer session={session} onOpened={opened} /> : null}
       {session?.sample && !running ? <SampleFlow status={session.status} result={session.result} /> : null}
       {/* Busy prices keep the panel (or, hidden, its button above the tab bar) on screen: the one busy state. */}

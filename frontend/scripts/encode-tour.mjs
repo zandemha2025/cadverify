@@ -29,8 +29,8 @@ const cues = [
   ["Design review", ["The sides", "could stick", "in a mold."], ["The purple walls have no", "taper. This face needs 2°", "to help it slide out."], 60],
   ["Machine fit", ["It fits the", "printer."], ["A run of 100 takes about", "113 machine hours. Is the", "printer free that long?"], 54],
   ["Order size", ["100 parts", "$14.37 each"], ["Filament printing on this", "printer, using typical rates."], 36],
-  ["Order size", ["1,000 parts", "$13.49 each"], ["More parts share the", "setup cost."], 30],
-  ["Order size", ["10,000 parts", "$12.42 each"], ["The dashed line is molding.", "Its $3.66 estimate requires", "a design change."], 60],
+  ["Order size", ["1,000 parts", "$13.49 each"], ["Estimated labor falls", "to $3.79 per part."], 30],
+  ["Order size", ["10,000 parts", "$12.42 each"], ["Molding at $3.66 needs", "a redesign and a switch", "from PLA to polypropylene."], 60],
   ["Make or buy", ["Make $14.37", "Buy $15.89"], ["Back at 100 parts, compare", "your printer with a shop.", "These are estimates.", "Ask for a quote to confirm."], 72],
 ];
 

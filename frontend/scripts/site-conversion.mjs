@@ -7,7 +7,7 @@ import { storedZip } from "../src/components/v4/many/catalog-zip.ts";
 import { BoxGeometry, Mesh } from "three";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
-import { checkWorkerAnswer } from "./first-worker.mjs";
+import { checkWorkerAnswer, checkWorkerReturn } from "./first-worker.mjs";
 import { checkFinishedPrice, finishedEstimate } from "./first-cost.mjs";
 import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
 
@@ -159,7 +159,9 @@ async function tour(width) {
   await cueAt(12, "113 machine hours");
   await cueAt(16, "$14.37");
   await cueAt(19, "$13.49");
+  await cueAt(19, "Estimated labor falls to $3.79");
   await cueAt(23, "$3.66");
+  await cueAt(23, "from PLA to polypropylene");
   await frame("movie-redesign-" + width);
   await cueAt(28, "$15.89");
   await frame("movie-make-buy-" + width);
@@ -218,27 +220,57 @@ async function tour(width) {
     assert(note.includes(difference + " per part"));
     assert(note.includes("typical rates"));
   };
-  for (const [n, cost, outside, difference] of [
-    [100, "$14.37", "$15.89", "$1.52"],
-    [1000, "$13.49", "$15.10", "$1.61"],
-    [10000, "$12.42", "$14.14", "$1.72"],
+  for (const [n, cost, outside, difference, labor, range] of [
+    [100, "$14.37", "$15.89", "$1.52", "$4.67", "$11.77 to $16.97"],
+    [1000, "$13.49", "$15.10", "$1.61", "$3.79", "$10.96 to $16.03"],
+    [10000, "$12.42", "$14.14", "$1.72", "$2.72", "$9.94 to $14.91"],
   ]) {
     const amount = volume.getByRole("button", { name: n.toLocaleString("en-US"), exact: true });
     await amount.tap();
     assert.equal(await amount.getAttribute("aria-pressed"), "true");
     assert.equal(await volume.locator('button[aria-pressed="true"]').count(), 1);
-    await volume.locator('img[src="/tour/cost-' + n + '.webp"]').evaluate(image => image.decode());
+    const price = amount.getByText(cost, { exact: true });
+    assert(await price.isVisible());
+    const bar = await amount.evaluate(row => {
+      const label = document.getElementById(row.getAttribute("aria-labelledby"));
+      const value = document.getElementById(row.getAttribute("aria-describedby"));
+      const sized = row.querySelector('span[aria-hidden="true"] > span');
+      const visible = el => parseFloat(getComputedStyle(el).fontSize) >= 15 &&
+        el.scrollWidth <= el.clientWidth + 1;
+      return {
+        readable: visible(label) && visible(value) && label.getBoundingClientRect().right < value.getBoundingClientRect().left,
+        height: row.getBoundingClientRect().height,
+        width: sized.getBoundingClientRect().width,
+        full: sized.parentElement.getBoundingClientRect().width,
+        labor: sized.firstElementChild.getBoundingClientRect().width,
+      };
+    });
+    assert(bar.readable && bar.height >= 44 && bar.full >= 50, "Order and price must stay readable");
+    assert(Math.abs(bar.width - bar.full * Number(cost.slice(1)) / 14.37) < 1);
+    assert(Math.abs(bar.labor - bar.full * Number(labor.slice(1)) / 14.37) < 1);
     const label = await volume.locator("figcaption").innerText();
     assert(label.includes(cost + " each"), "Incorrect price for " + n);
     assert.equal(label.includes("$3.66"), n === 10000);
     await confirmComparison(n, cost, outside, difference);
+    assert((await comparison.locator("figcaption").innerText()).includes(range));
+    const details = volume.locator("details");
+    const expand = details.locator("summary");
+    await expand.press("Enter");
+    await details.locator("dl").waitFor();
+    assert.deepEqual(await details.locator("dd").allInnerTexts(), ["$5.88", "$2.92", "$0.90", labor]);
+    assert((await details.locator("p").innerText()).includes(range));
+    await center(details);
+    await frame("unit-cost-" + n + "-" + width);
+    await expand.tap();
+    assert(!await details.locator("dl").isVisible());
+    await center(volume.locator("figure"));
     if (n !== 100) {
       const announcement = await main.locator('#how-it-works [role="status"]').textContent();
       assert(announcement.includes(cost + " each in-house, " + outside + " each outside"));
       assert.equal(announcement.includes("requires a redesign"), n === 10000);
     }
     if (n === 10000) {
-      assert.match(label, /requires a redesign/);
+      assert.match(label, /requires a redesign and a switch from PLA to polypropylene/);
       await frame("redesign-" + width);
     }
     await fits();
@@ -250,11 +282,12 @@ async function tour(width) {
   await small.press("Enter");
   await confirmComparison(100, "$14.37", "$15.89", "$1.52");
   assert.equal(await volume.getByRole("button", { name: "100", exact: true }).getAttribute("aria-pressed"), "true");
-  await volume.locator('img[src="/tour/cost-100.webp"]').evaluate(image => image.decode());
+  assert(await volume.getByRole("button", { name: "100", exact: true }).getByText("$14.37", { exact: true }).isVisible());
   assert((await volume.locator("figcaption").innerText()).includes("$14.37 each"));
   await fits();
   await frame("make-buy-" + width);
-  const faq = main.locator("details");
+  const faq = main.locator('section[aria-labelledby="questions"] details');
+  assert.equal(await faq.count(), 6);
   const sizeAnswer = faq.filter({ hasText: "How large can my file be?" });
   for (const item of await faq.all()) {
     await item.locator("summary").tap();
@@ -269,7 +302,7 @@ async function tour(width) {
   await frame("answers-" + width);
   await checkNoFileControls(page);
   assert.deepEqual(posts.filter(p => [signup, validate, cost].includes(p)), []);
-  verified({ availableHours: [80, 120], estimatedHours: 113, compared: [100, 1000, 10000], bidirectionalOrder: true, disclosedRedesign: true, mandatoryRegistration: false });
+  verified({ availableHours: [80, 120], estimatedHours: 113, compared: [100, 1000, 10000], costBreakdowns: 3, bidirectionalOrder: true, disclosedRedesign: true, mandatoryRegistration: false });
 
   step("Understand shared storage without choosing a file at " + width);
   const files = main.getByRole("link", { name: "How your files are handled" });
@@ -321,15 +354,32 @@ async function explore() {
       await home();
       const [id, title] = story;
       const guide = main.locator("#" + id).getByRole("link", { name: title, exact: true });
+      const preview = main.locator("#" + id + " figure");
+      const changed = { design: "Part", machine: "120 h", quantity: "10,000", decision: "1,000" }[id];
+      await preview.getByRole("button", { name: changed, exact: true }).tap();
       await center(guide);
       assert.equal(await guide.getAttribute("href"), route);
       await guide.tap();
       await page.waitForURL(base + route);
+      const selected = main.locator("header figure").getByRole("button", { name: changed, exact: true });
+      await selected.waitFor();
+      assert.equal(await selected.getAttribute("aria-pressed"), "true", route);
+      const figure = main.locator("header figure");
+      const fact = { design: "single, closed part", machine: "7 hours left", quantity: "$12.42 each", decision: "$15.10" }[id];
+      assert((await figure.innerText()).includes(fact));
+      await center(figure);
+      await frame("guide-" + id);
+      await checkNoFileControls(page);
     }
     const response = story ? await page.reload({ waitUntil: "networkidle" })
       : await page.goto(base + route, { waitUntil: "networkidle" });
     assert.equal(response.status(), 200);
     await checkPublicPage(page, route);
+    if (story) {
+      const first = { design: "Show issue", machine: "80 h", quantity: "100", decision: "100" }[story[0]];
+      const selected = main.locator("header figure").getByRole("button", { name: first, exact: true });
+      assert.equal(await selected.getAttribute("aria-pressed"), "true", "Fresh visit " + route);
+    }
     await main.locator(proof).first().waitFor({ state: "attached" });
     const label = route.split("/").pop();
     for (const [width, height] of [[320, 568], [1440, 900]]) {
@@ -338,7 +388,7 @@ async function explore() {
       await fits();
       await frame("visit-" + label + "-" + width);
     }
-    verified(story ? { fromStory: story[0] } : {});
+    verified(story ? { fromStory: story[0], selectionCarried: true } : {});
   }
 }
 
@@ -1497,6 +1547,7 @@ try {
     try {
       await checkFinishedPrice({ page, base, proof, frame, fits, result, reprice });
       await checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, waitForPriceAccess, file: makePart("Rotor.stl", 41) });
+      await checkWorkerReturn({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Collar.stl", 43) });
       assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost]);
       assert.deepEqual(errors, []);
       proof.passed = true;

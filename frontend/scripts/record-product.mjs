@@ -9,7 +9,7 @@ import { chromium } from "playwright-core";
 import { disposable } from "./workspace-privacy.mjs";
 import { checkWorkshop } from "./check-workshop.mjs";
 import { finishedEstimate } from "./first-cost.mjs";
-import { quantityViews } from "../src/lib/site/product-demo.ts";
+import { printingCosts, quantityViews } from "../src/lib/site/product-demo.ts";
 
 const base = "http://localhost:3000";
 const out = new URL("../../.gstack/qa-reports/website-redesign/tour/", import.meta.url);
@@ -106,8 +106,20 @@ async function record() {
     const pair = decision.options[units];
     assert(pair?.in_house && pair.outside);
     assert.deepEqual(pair, record.result.decision.options[units]);
+    const matches = rows => rows.filter(e => e.process === "fdm" && e.quantity === units &&
+      e.material === pair.in_house.material && cents(e.unit_cost_usd) === cents(pair.in_house.unit_cost_usd));
+    const rows = matches(estimates);
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows, matches(record.result.estimates));
+    const { material, line_items: lines, confidence, qty_model: model } = rows[0];
+    assert.equal(material, "PLA");
+    assert.equal(model.per_plate[0].parts, 3);
+    assert.equal(confidence.validated, false);
+    assert.equal(confidence.method, "assumption-band");
+    assert.equal(pair.outside.material, material);
     const mold = decision.if_redesigned[units];
     assert.deepEqual(mold, record.result.decision.if_redesigned[units]);
+    if (mold) assert.equal(mold.material, "PP (Molded)");
     // The same-process outside quote lives only in options. The other
     // prices must have their own finished route in the saved estimates.
     for (const pick of [pair.in_house, mold].filter(Boolean)) {
@@ -117,6 +129,13 @@ async function record() {
     }
     return {
       units,
+      printing: {
+        machine: cents(lines.machine), setup: cents(lines.amortized_fixed), material: cents(lines.material),
+      },
+      material, redesignMaterial: mold?.material ?? null,
+      laborCents: cents(lines.labor),
+      lowCents: cents(confidence.low_usd),
+      highCents: cents(confidence.high_usd),
       makeCents: cents(pair.in_house.unit_cost_usd),
       buyCents: cents(pair.outside.unit_cost_usd),
       process: pair.in_house.process,
@@ -130,6 +149,10 @@ async function record() {
     const prices = tour.options.find(option => option.units === view.units);
     assert.equal(prices.makeCents, view.unitCents);
     assert.equal(prices.buyCents, view.buyCents);
+    assert.deepEqual(prices.printing, printingCosts);
+    assert.equal(prices.laborCents, view.laborCents);
+    assert.equal(prices.lowCents, view.lowCents);
+    assert.equal(prices.highCents, view.highCents);
     assert.equal(prices.process, "fdm");
     assert.equal(prices.outside, "fdm");
     assert.equal(prices.buySameProcess, true);

@@ -85,10 +85,10 @@ export interface MeshSource {
 }
 
 /** The answer follows the model on phones. Move there only on a deliberate action. */
-export function showPartAnswer(onFocus?: () => void) {
+export function showPartAnswer(onFocus?: () => void, stillCurrent?: () => boolean) {
   const answer = document.querySelector<HTMLElement>(".pv > .sheet");
   const frame = requestAnimationFrame(() => {
-    if (!answer?.isConnected || document.visibilityState === "hidden") return;
+    if (!answer?.isConnected || document.visibilityState === "hidden" || (stillCurrent && !stillCurrent())) return;
     answer.focus({ preventScroll: true });
     if (document.activeElement === answer) onFocus?.();
     if (window.matchMedia("(max-width:900px)").matches) {

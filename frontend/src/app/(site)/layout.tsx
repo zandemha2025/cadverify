@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./site.css";
 import { siteFonts } from "@/lib/site/fonts";
+import { DemoVisit } from "@/components/site/demo-visit";
 import { SiteSessionBoundary } from "@/components/site/site-session";
 
 export const metadata: Metadata = {
@@ -9,5 +10,11 @@ export const metadata: Metadata = {
 };
 
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
-  return <SiteSessionBoundary><div className={`cv-site ${siteFonts}`}>{children}</div></SiteSessionBoundary>;
+  return (
+    <SiteSessionBoundary>
+      <DemoVisit>
+        <div className={`cv-site ${siteFonts}`}>{children}</div>
+      </DemoVisit>
+    </SiteSessionBoundary>
+  );
 }
