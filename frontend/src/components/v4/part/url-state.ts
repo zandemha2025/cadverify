@@ -8,6 +8,13 @@
  * Pure (runs under node --test).
  */
 
+/** Only an absent record can open a local upload or the latest saved price.
+ * A blank or repeated record must go through the unavailable-price path. */
+export function openingRecord(query: Pick<URLSearchParams, "getAll">): string | null {
+  const records = query.getAll("record");
+  return records.length > 1 ? "" : records[0] ?? null;
+}
+
 export interface PartView {
   lens: string;
   q: number;

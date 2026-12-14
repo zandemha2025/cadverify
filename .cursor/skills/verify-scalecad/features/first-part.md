@@ -75,6 +75,12 @@ Older supplier packages can lack the field that marked an unfinished casting or 
 
 Review `conversion/finished-price.json` and the `finished-*.png` images. Require both JSON receipts to pass. This checks how the app displays a modeled price. A shop still needs to confirm the process and the cost of finishing the part.
 
+### Return to a repriced order
+
+1. In **Cost**, enter **25** under **Other quantity** and choose **Price 25**. Match the process, grade and unit price to the saved response.
+2. Open **History**. When **Decision history** appears, use the browser’s Back button. Check the record, order size, price and breakdown link again. Reload and repeat the checks.
+3. Review the three `finished-repriced*.png` frames and the quantity entry in `conversion/finished-price.json`. Reopen the earlier 10,000-unit record.
+
 ### Follow a selected price
 
 The same browser job compares a saved row against what a person reads. Keep the test account, file and rates on the disposable runner. Use the fresh aluminum response for the amounts.
