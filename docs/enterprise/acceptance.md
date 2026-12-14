@@ -36,7 +36,7 @@ After exporting the draft, put a copy at `$private/draft.json`. To open its answ
 Proceed only when the responsible owners can supply all of the following.
 
 - Obtain the exact requested scope independently from the buyer. Store it in `request.json` as a flat object with the 27 keys in [SCOPE](../../scripts/enterprise/release_policy.py). Do not generate it by copying the worksheet. The target revision is a full lowercase commit hash. The start and end times use timezone-aware ISO timestamps.
-- Put the redacted supporting files in `files/`. Each of the 19 entries needs a real measurement or provider statement, the exact environment, an owner, observation and renewal times and known limitations. A local simulation can illustrate a question. It cannot support acceptance.
+- Put the redacted supporting files in `files/`. Each of the 19 entries needs a real measurement or provider statement, the exact environment, an owner, observation and renewal times and known limitations. The review rejects simulation files and CI receipts marked `authority: false`, including the combined work-package report.
 - Set `PINNED_REVIEWERS` to a trusted file controlled separately from the packet. Map `founder`, `buyer_security` and `counsel` to distinct named reviewers and public keys as described in the [operations guide](../operations/enterprise-rehearsal.md#review-customer-data-acceptance). The preparer should have no private keys.
 
 ```sh

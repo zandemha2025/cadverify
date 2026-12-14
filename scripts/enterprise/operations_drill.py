@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
 from datetime import timedelta
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 
 import incident_review
+import recovery_receipt
 from incident_review import encode, recovery_checks
 from release_identity import (
     INTERMEDIATE_SCHEMA,
@@ -186,9 +188,9 @@ def release_checks(receipt, sha):
     return issues
 
 
-def read_receipts(directory):
+def read_receipts(directory, patterns=FILES):
     receipts = []
-    for pattern in FILES:
+    for pattern in patterns:
         paths = list(directory.glob(pattern))
         if len(paths) != 1:
             raise ValueError("Missing or duplicated receipt")
@@ -196,6 +198,93 @@ def read_receipts(directory):
     if directory.joinpath("recovery-" + receipts[1]["run_id"] + ".json") != next(directory.glob(FILES[0])):
         raise ValueError("Different recovery runs")
     return receipts
+
+
+def _incident_controls(recovery, side, incident):
+    controls = [
+        ({"recipients": 2}, "unexpected_recipient_or_release"),
+        ({"sent": True}, "internal_notice"),
+        ({"restored_releases": [dict(incident["restored_releases"][0], authorized=False)]},
+         "drawing_or_restored_release"),
+    ]
+    for change, expected in controls:
+        if expected not in recovery_checks(recovery, side, {**incident, **change}):
+            raise ValueError("Incident review accepted a changed receipt")
+    return len(controls)
+
+
+def recovery_summary(directory, identity):
+    files = inventory(directory, bundle=False)
+    report, side, incident = read_receipts(directory, FILES[:3])
+    run = side["run_id"]
+    if (
+        not re.fullmatch("[0-9a-f]{12}", run)
+        or set(files) != {f"recovery-{run}.json", f"postgres-restore-drill-{run}.json", "incident.json"}
+        or not report["scope"].startswith("Synthetic local")
+        or incident["kind"] != "simulation"
+        or recovery_checks(report, side, incident)
+    ):
+        raise ValueError("Incomplete recovery or incident evidence")
+    checks = {
+        "S09": {
+            "Restored tables reconciled": len(incident["comparison"]["consistent"]),
+            "Restrictions replayed": sum(report["earlier_restrictions_replayed"].values()),
+            "Deliberate changes refused": len(report["refused_changes"]),
+        },
+        "S10": {
+            "Recipients traced": incident["recipients"],
+            "Original and replacement transfers reconciled": incident["all_releases"],
+            "Withdrawn access paths refused": len(incident["invitations"][0]["denied"]),
+            "Restored transfers authorized": len(incident["restored_releases"]),
+            "Altered incident records refused": _incident_controls(report, side, incident),
+        },
+    }
+    if inventory(directory, bundle=False) != files:
+        raise ValueError("Recovery receipts changed during review")
+    return recovery_receipt.summary(*identity, digest(encode(files)), checks)
+
+
+def _identity(expected):
+    def git(*args):
+        return subprocess.check_output(
+            ["git", *args], cwd=incident_review.ROOT, stderr=subprocess.DEVNULL, text=True
+        ).strip()
+
+    revision, tree = git("rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+    run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+    if (
+        os.environ.get("GITHUB_ACTIONS") != "true"
+        or expected != os.environ.get("GITHUB_SHA")
+        or revision != expected
+        or not all(re.fullmatch("[1-9][0-9]{0,19}", value) for value in (run, attempt))
+    ):
+        raise ValueError("Recovery requires the exact hosted run")
+    git("diff", "--quiet", "HEAD", "--", "backend", "scripts/enterprise", "scripts/ops")
+    return revision, tree, run, attempt
+
+
+def _capture(directory):
+    # Capture in a child so PostgreSQL tools and pytest cannot publish their raw output.
+    subprocess.run(
+        [sys.executable, "-B", "-c",
+         "import sys, incident_review; from pathlib import Path; incident_review.capture(Path(sys.argv[1]))",
+         str(directory)],
+        cwd=Path(__file__).resolve().parent, env={"PATH": os.environ["PATH"]}, check=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def hosted_recovery(output, expected):
+    identity = _identity(expected)
+    if output.exists() or output.is_symlink():
+        raise ValueError("Use a fresh recovery output")
+    with TemporaryDirectory(prefix="sc-private-receipts-") as temp:
+        directory = Path(temp)
+        _capture(directory)
+        summary = recovery_summary(directory, identity)
+    recovery_receipt.verify_summary(summary, *_identity(expected))
+    with output.open("xb") as file:
+        file.write(encode(summary))
 
 
 def review(directory, sha, errors):
@@ -211,12 +300,12 @@ def review(directory, sha, errors):
     return blockers, receipts
 
 
-def inventory(directory):
+def inventory(directory, *, bundle=True):
     files = {}
     for path in sorted(directory.iterdir()):
         if path.is_symlink() or not path.is_file():
             raise ValueError("Only regular local receipts are expected")
-        if path.name not in {"review.html", "index.json"}:
+        if not bundle or path.name not in {"review.html", "index.json"}:
             files[path.name] = digest(path.read_bytes())
     return files
 
@@ -302,10 +391,21 @@ def main():
     commands = parser.add_subparsers(dest="mode", required=True)
     run = commands.add_parser("run")
     run.add_argument("--output", required=True, type=Path)
+    recovery = commands.add_parser("recovery", help="Check S09/S10 in a disposable hosted job")
+    recovery.add_argument("--output", required=True, type=Path)
+    recovery.add_argument("--expect", required=True)
     check = commands.add_parser("verify")
     check.add_argument("folder", type=Path)
     check.add_argument("--sha256", required=True)
     args = parser.parse_args()
+    if args.mode == "recovery":
+        try:
+            hosted_recovery(args.output, args.expect)
+        except (*ERRORS, subprocess.SubprocessError):
+            print("Recovery or incident rehearsal incomplete. Keep admission on hold.", file=sys.stderr)
+            return 2
+        print("Synthetic recovery and incident checks passed. Admission remains on hold.")
+        return 0
     try:
         if args.mode == "run":
             args.output.mkdir(parents=True, exist_ok=True)

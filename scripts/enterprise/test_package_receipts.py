@@ -11,6 +11,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import package_receipts as proof
+import recovery_receipt as recovery
+
+TREE = "a" * 40
 
 REV = "c" * 40
 BACK = "backend/tests/test_price.py::test_total"
@@ -101,18 +104,39 @@ class ReceiptTests(unittest.TestCase):
         return proof.collect(stage, self.base / stage, REV)
 
     def generate(self):
+        data = recovery.summary(REV, TREE, "893", "2", "b" * 64, recovery.EXPECTED)
+        (self.folder / "recovery.json").write_text(json.dumps(data))
         for stage in ("backend", "frontend", "lab", "browser"):
             (self.folder / f"{stage}.json").write_text(json.dumps(self.collect(stage)))
 
     def test_all_packages_include_exact_evidence_and_no_log_material(self):
         self.generate()
-        report = proof.verify(self.folder, REV)
+        report = proof.verify(self.folder, REV, TREE)
         self.assertEqual(len(report["packages"]), 71)
         self.assertFalse(report["authority"])
+        self.assertEqual(report["tree"], TREE)
+        for key, checks in recovery.EXPECTED.items():
+            self.assertEqual(report["packages"][key]["recovery"], checks)
         self.assertEqual(report["packages"]["S01"]["tests"], [{"test": BACK, "count": 2}])
         self.assertEqual(report["packages"]["U09"]["browser"], [{**LINK, "count": 1}])
         self.assertEqual({t["test"] for t in report["packages"]["Q01"]["tests"]}, {LAB, FRONT})
         self.assertNotIn("different suite", json.dumps(report))
+
+    def test_no_recovery_drill_no_complete_report(self):
+        self.generate()
+        path = self.folder / "recovery.json"
+        out = self.base / "summary.json"
+        args = ["verify", str(self.folder), str(out), "--revision", REV, "--tree", TREE]
+        self.assertEqual(proof.main(args), 0)
+        self.assertEqual(json.loads(out.read_bytes()), proof.verify(self.folder, REV, TREE))
+        with self.assertRaises(ValueError):
+            proof.verify(self.folder, REV, "f" * 40)
+        path.write_text(json.dumps(recovery.summary(REV, TREE, "893", "1", "b" * 64, recovery.EXPECTED)))
+        with self.assertRaises(ValueError):
+            proof.verify(self.folder, REV, TREE)
+        path.unlink()
+        with self.assertRaises(ValueError):
+            proof.verify(self.folder, REV, TREE)
 
     def test_logs_need_exact_passes_and_a_complete_summary(self):
         for stage, raw, changes in [
@@ -175,7 +199,7 @@ class ReceiptTests(unittest.TestCase):
             data["sha256"] = proof.digest(data)
             path.write_text(json.dumps(data))
             with self.assertRaises(ValueError):
-                proof.verify(self.folder, REV)
+                proof.verify(self.folder, REV, TREE)
 
     def test_join_rejects_mixed_runs_tampering_and_missing_cases(self):
         self.generate()
@@ -185,20 +209,20 @@ class ReceiptTests(unittest.TestCase):
             with patch.dict(os.environ, **env):
                 path.write_text(json.dumps(self.collect("backend")))
             with self.assertRaises(ValueError):
-                proof.verify(self.folder, REV)
+                proof.verify(self.folder, REV, TREE)
         for bad in [original.replace(REV, "b" * 40), original.replace("S01", "X01"),
                     original.replace('"count": 2', '"count": 1'), '{"stage":"lab",' + original[1:], '{}']:
             path.write_text(bad)
             with self.assertRaises(ValueError):
-                proof.verify(self.folder, REV)
+                proof.verify(self.folder, REV, TREE)
         path.write_text(original)
         self.cases.write_text(self.cases.read_text() + "\n")
         with self.assertRaises(ValueError):
-            proof.verify(self.folder, REV)
+            proof.verify(self.folder, REV, TREE)
         self.cases.write_text(json.dumps(self.registry))
         path.unlink()
         with self.assertRaises((ValueError, OSError)):
-            proof.verify(self.folder, REV)
+            proof.verify(self.folder, REV, TREE)
 
     def test_omitted_extra_and_empty_packages_never_collect(self):
         for cases in [dict(self.registry, S13=self.registry["S01"]),

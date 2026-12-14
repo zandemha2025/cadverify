@@ -193,7 +193,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_queue_pg.py::test_receipt_reads_exact_uses_across_filters_and_applies_current_grants"
+      "backend/tests/test_queue_pg.py::test_receipt_reads_exact_uses_across_filters_and_applies_current_grants",
+      "backend/tests/test_own_plans_pg.py::test_linked_quantity_rechecks_live_grants_without_loading_prices"
     ],
     "gap": "Validate the buyer's program and site permissions against its actual user roster."
   },
@@ -291,7 +292,7 @@
   "S09": {
     "title": "Restore a complete tenant",
     "source": "docs/enterprise/trust.md#L81",
-    "shows": "The rehearsal stays on hold when a database restore passes but the service recovery receipt is missing.",
+    "shows": "The drill reconciles restored tables and refuses altered copies. A missing service recovery receipt keeps the rehearsal on hold.",
     "browser": [],
     "tests": [
       "scripts/enterprise/test_operations_drill.py::ReviewTests.test_side_database_success_without_service_receipt_stays_incomplete"
@@ -301,7 +302,7 @@
   "S10": {
     "title": "Incident response drill",
     "source": "docs/enterprise/trust.md#L88",
-    "shows": "In the incident exercise, queued file deletion stays paused even after the legal hold is released.",
+    "shows": "The drill traces recipients, checks replacement transfers and rejects altered incident records. File deletion stays paused when the legal hold ends.",
     "browser": [
       {
         "journey": "retention",
@@ -326,10 +327,11 @@
   "S12": {
     "title": "Customer data acceptance",
     "source": "docs/enterprise/trust.md#L101",
-    "shows": "The acceptance check flags a missing file, expired evidence and a local rehearsal submitted as provider proof.",
+    "shows": "The intake check catches missing and expired files. Neither a local rehearsal nor a CI report can establish provider approval.",
     "browser": [],
     "tests": [
-      "scripts/enterprise/test_acceptance.py::IntakeTests.test_detect_missing_files_rehearsals_and_expiry_together"
+      "scripts/enterprise/test_acceptance.py::IntakeTests.test_detect_missing_files_rehearsals_and_expiry_together",
+      "scripts/enterprise/test_release_policy.py::AcceptanceTests.test_ci_stage_and_combined_receipts_are_not_acceptance_evidence"
     ],
     "gap": "Obtain current evidence and independent signatures for the buyer's actual data and environment."
   },
@@ -595,11 +597,27 @@
   "E03": {
     "title": "Operation coverage and cost exclusions",
     "source": "docs/enterprise/evidence.md#L38",
-    "shows": "A route marked complete cannot supply a finished price when inspection cost is missing.",
+    "shows": "A missing inspection cost blocks the finished price. Compare and the cost breakdown exclude an unfinished casting.",
     "browser": [
       {
         "journey": "coverage",
         "label": "A stale flag cannot price missing inspection"
+      },
+      {
+        "journey": "coverage",
+        "label": "Compare ranks the finished mill route at 10,000"
+      },
+      {
+        "journey": "coverage",
+        "label": "Compare withholds the blank and its percentage change"
+      },
+      {
+        "journey": "coverage",
+        "label": "Compare keeps the missing price readable at 320"
+      },
+      {
+        "journey": "coverage",
+        "label": "Cost breakdown opens the mill and omits the unfinished casting"
       }
     ],
     "tests": [
@@ -827,7 +845,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_planning_weekly_demand.py::test_later_production_cannot_erase_the_first_missed_week"
+      "backend/tests/test_planning_weekly_demand.py::test_later_production_cannot_erase_the_first_missed_week",
+      "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples"
     ],
     "gap": "Compare the weekly plan with staffed shifts, observed yields and actual delivery dates."
   },
@@ -986,7 +1005,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_planning_acceptance.py::test_synchronized_spare_records_and_single_source_removal"
+      "backend/tests/test_planning_acceptance.py::test_synchronized_spare_records_and_single_source_removal",
+      "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples"
     ],
     "gap": "Reconcile stock movements and shortage dates with an approved inventory ledger."
   },

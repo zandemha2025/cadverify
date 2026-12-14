@@ -148,6 +148,7 @@ def _ineligible(content):
         or data.get("format") == DRAFT
         or data.get("environment") == "disposable loopback"
         or data.get("simulation_only") is True
+        or data.get("authority") is False
         or data.get("outcome") in ("fixture_pass", "hold")
         or (isinstance(data.get("checks"), list) and isinstance(data.get("errors"), list))
         or bool(data.get("checks_failed"))

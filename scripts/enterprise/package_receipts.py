@@ -1,4 +1,4 @@
-"""Join exact, synthetic work-package checks from four successful jobs in one CI attempt."""
+"""Join exact, synthetic work-package checks from successful jobs in one CI attempt."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import sys
 from collections import Counter
 from hashlib import sha256
 from pathlib import Path
+
+from recovery_receipt import verify_summary
 
 CASES = Path(__file__).with_name("package_cases.json")
 CONTRACTS = Path(__file__).with_name("browser_contracts.json")
@@ -199,7 +201,7 @@ def collect(stage, path, revision):
     return receipt(stage, metadata, links[stage], counts)
 
 
-def verify(folder, revision):
+def verify(folder, revision, tree):
     """Reconstruct each receipt from reviewed links rather than trusting the collector's package claims."""
     metadata, links = manifest(revision)
     packages = {key: {"tests": [], "browser": []} for key in IDS}
@@ -217,20 +219,26 @@ def verify(folder, revision):
         require(digest(data) == digest(expected), f"Inconsistent {stage} receipt")
         for key, rows in expected["packages"].items():
             packages[key]["browser" if stage == "browser" else "tests"].extend(rows)
-    return {**metadata, "package_count": len(packages), "packages": packages,
+    rehearsal = decode(read(folder / "recovery.json"))
+    checked = verify_summary(rehearsal, revision, tree, metadata["run_id"], metadata["attempt"])
+    for key, actions in checked.items():
+        packages[key]["recovery"] = actions
+    return {**metadata, "tree": tree, "recovery_sha256": rehearsal["sha256"],
+            "package_count": len(packages), "packages": packages,
             "scope": "Synthetic checks in one CI attempt. TAP identifies test titles only. No customer qualification or release approval."}
 
 
 def main(args):
     try:
-        require(len(args) in (5, 6) and args[-2] == "--revision", "Expected a revision and input and output paths")
-        if len(args) == 6 and args[0] == "collect" and args[1] in STAGES:
-            data = collect(args[1], Path(args[2]), args[-1])
-        elif len(args) == 5 and args[0] == "verify":
-            data = verify(Path(args[1]), args[-1])
+        if len(args) == 6 and args[0] == "collect" and args[1] in STAGES and args[4] == "--revision":
+            data = collect(args[1], Path(args[2]), args[5])
+            target = Path(args[3])
+        elif len(args) == 7 and args[0] == "verify" and args[3::2] == ["--revision", "--tree"]:
+            data = verify(Path(args[1]), args[4], args[6])
+            target = Path(args[2])
         else:
-            raise Invalid("Expected collect or verify")
-        with Path(args[-3]).open("x", encoding="utf-8") as output:
+            raise Invalid("Expected collect with a revision or verify with a revision and tree")
+        with target.open("x", encoding="utf-8") as output:
             json.dump(data, output, indent=2)
             output.write("\n")
         return 0

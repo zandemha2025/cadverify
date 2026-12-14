@@ -581,6 +581,21 @@ jobs:
           backend/.venv/bin/python scripts/enterprise/release_drill.py --output "$evidence"
           backend/.venv/bin/python scripts/enterprise/release_drill.py --output "$evidence" --verify --expect "$GITHUB_SHA"
 
+      - name: Reconcile a restored tenant and replay the incident review
+        if: matrix.suite == 'rollback'
+        run: |
+          backend/.venv/bin/python scripts/enterprise/operations_drill.py recovery \
+            --expect "$GITHUB_SHA" --output "$RUNNER_TEMP/recovery.json"
+
+      - name: Save only the recovery check counts and digests
+        if: matrix.suite == 'rollback'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-recovery
+          path: ${{ runner.temp }}/recovery.json
+          retention-days: 7
+          if-no-files-found: error
+
       # Keep service logs, source files, access links and credential screens private.
       - name: Retain selected synthetic evidence
         if: always() && (matrix.suite != 'app' && matrix.suite != 'conversion')
@@ -630,6 +645,8 @@ jobs:
             ${{ runner.temp }}/decision-proof/progress/progress.json
             ${{ runner.temp }}/decision-proof/coverage/material-*.png
             ${{ runner.temp }}/decision-proof/coverage/results.json
+            ${{ runner.temp }}/decision-proof/coverage/compare-*.png
+            ${{ runner.temp }}/decision-proof/coverage/breakdown-finished.png
             ${{ runner.temp }}/decision-proof/planning/quantity-*.png
             ${{ runner.temp }}/decision-proof/scoped/quantity-*.png
             ${{ runner.temp }}/decision-proof/planning/reserved-tool.png
@@ -732,7 +749,7 @@ jobs:
       - name: Require current results for all named cases
         run: |
           python3 scripts/enterprise/package_receipts.py verify "$RUNNER_TEMP/case-matches" \
-            "$RUNNER_TEMP/packages.json" --revision "$GITHUB_SHA"
+            "$RUNNER_TEMP/packages.json" --revision "$GITHUB_SHA" --tree "$(git rev-parse 'HEAD^{tree}')"
       - name: Retain the combined evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

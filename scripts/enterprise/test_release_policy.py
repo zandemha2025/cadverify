@@ -199,6 +199,21 @@ class AcceptanceTests(unittest.TestCase):
             self.packet["evidence"]["S02"].update(kind="provider", digest=sha)
             self.assertIn("evidence:S02", self.evaluate()["issues"])
 
+    def test_ci_stage_and_combined_receipts_are_not_acceptance_evidence(self):
+        self.assertEqual(self.evaluate()["decision"], "eligible")
+        for kind in ("provider", "measured"):
+            for receipt in (
+                {"stage": "lab", "sha256": "1" * 64},
+                {"package_count": 71, "scope": "Synthetic checks in one CI attempt."},
+            ):
+                with self.subTest(kind=kind, receipt=receipt):
+                    record = {"revision": SHA, "authority": False, "packages": {}, **receipt}
+                    raw = json.dumps(record).encode()
+                    sha = policy.digest(raw)
+                    self.records[sha] = raw
+                    self.packet["evidence"]["S09"].update(kind=kind, digest=sha)
+                    self.assertEqual(self.evaluate(), {"decision": "hold", "issues": ["evidence:S09"]})
+
     def setUp(self):
         self.private = {name: Ed25519PrivateKey.generate() for name in policy.ROLES}
         self.pins = {name: (f"{name}-reviewer", key.public_key()) for name, key in self.private.items()}

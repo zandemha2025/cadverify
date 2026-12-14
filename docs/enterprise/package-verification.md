@@ -19,12 +19,14 @@ The [collector](../../scripts/enterprise/package_receipts.py) processes each sui
 
 The browser collector checks the full [journey list](../../scripts/enterprise/browser_contracts.json), result digests, minimum counts and named assertions after the browser harness verifies the bundle. It rejects a partial run even if every requested action in one package succeeded.
 
-For the first seven days, download the four `case-RUN-ATTEMPT-*` artifacts from the same attempt to an empty directory. Use the source tree and Python 3.12 from the tested revision. Run from the repository root. Supply the numeric run ID and attempt, the 40-character tested revision and an unused output file.
+For S09 and S10, the recovery job restores an isolated tenant and reconciles the incident record. The join also requires [the exact recovery checks](../../scripts/enterprise/recovery_receipt.py) for this run and tree. It retains counts and digests. The exercise grants no recovery or release authority.
+
+For the first seven days, download the five `case-RUN-ATTEMPT-*` artifacts from the same attempt to an empty directory. Use the source tree and Python 3.12 from the tested revision. Run from the repository root. Supply the numeric run ID and attempt, the 40-character tested revision and an unused output file.
 
 ```sh
 GITHUB_RUN_ID="$run" GITHUB_RUN_ATTEMPT="$attempt" GITHUB_SHA="$revision" \
   python3 -ISB scripts/enterprise/package_receipts.py verify "$receipts" \
-  "$output" --revision "$revision"
+  "$output" --revision "$revision" --tree "$(git rev-parse 'HEAD^{tree}')"
 ```
 
 Compare the result with the combined artifact, retained for 14 days. The command checks consistency between files. It cannot authenticate who provided them. Use the original workflow for provenance. After a failure, rerun all jobs together. Mixing attempts, branches, registry versions or individual case files must fail.
