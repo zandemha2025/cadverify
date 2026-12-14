@@ -69,6 +69,10 @@ Keep the simulated service responses separate from the policy change in the disp
 4. Run `checked-record.test.ts`, `stored-check-model.test.ts`, `kept-job-model.test.ts`, `home-derive.test.ts` and `home/data.test.ts`. Compare two materials on the same geometry. A missing, malformed or mismatched record must keep the price unavailable. A fresh visit without a requested price may still open the current record.
 5. Run `test_stored_check_receipt.py`, `test_data_deletion_checks.py` and the PostgreSQL cases in `test_data_deletion_pg.py`. For a completed worker result, delete the part as its owner. Confirm the check list, check detail and old upload status no longer expose the deleted name or hash. A sibling part, a different organization and a catalog ZIP must remain intact. Verify that a running job can finish and a stalled one does not block deletion.
 
+## Check a pending deletion receipt
+
+Use [the retention journey](../../../../scripts/enterprise/retention-browser.mjs) in **Signed enterprise decisions** with a disposable organization. Close it and select **Check status**. The same administrator must see the same receipt in the workspace named on the original receipt. The refresh must keep the cleanup pending until the final check. Inspect `retention/organization-refreshed.png` at 320 pixels in right-to-left layout. Verify the other member is signed out. Close a separate disposable account and confirm it offers no further status check. This exercise cannot confirm disposal at a hosting provider.
+
 ## Finished prices on a saved part
 
 The job writes the two-file receipt first. Then [first-cost.mjs](../../../../frontend/scripts/first-cost.mjs) opens **Check a part** in the signed-in workspace. It uses the [synthetic T-slot block](../../../../backend/tests/test_mechanical_disconnects.py) and the runner’s Python environment.

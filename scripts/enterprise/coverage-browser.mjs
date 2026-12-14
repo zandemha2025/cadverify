@@ -178,9 +178,11 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
   rec("The cheaper casting needs machining", blank.unit_cost_usd < mill.unit_cost_usd &&
     !blank.route_complete && blank.missing_operations.includes("finish_machining"));
   const prices = await rank.innerText();
+  const summary = sheet.locator(".kv").filter({ hasText: "Cheapest at 10,000" });
   rec("Incomplete routes stay outside finished prices",
     !/Investment casting|Sand casting|Forging/.test(prices) &&
-    (await sheet.innerText()).includes("Cheapest at 10,000\n3-axis milling\n$37.43") &&
+    await summary.locator(":scope > span").first().locator("small").innerText() === "3-axis milling · " + mill.material &&
+    await summary.locator(":scope > b").first().innerText() === "$37.43" &&
     (await p.locator(".cost-plot polyline").count()) === rows.filter((e) => e.route_complete).length);
   await omissions.focus();
   await p.keyboard.press("Enter");

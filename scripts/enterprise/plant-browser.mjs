@@ -277,9 +277,17 @@ await checkWorkspace(
     await mobile.goto(home + "?scenario=" + base.id + "&version=6");
     await txt(mobile, "Saved version 6").waitFor();
     await button(mobile, "Results").click();
-    await button(mobile, "Finance").click();
-    await section(mobile, "Posting changes").click();
+    const earlier = mobile.getByRole("region", { name: "Scenario results" });
+    await earlier.getByRole("heading", { name: "Saved result is out of date", exact: true }).waitFor();
+    rec(
+      "Version 6 retains the original calculation on hold without current posting controls",
+      (await txt(earlier, mismatched.result_sha256).isVisible()) &&
+        (await txt(earlier, "Historical calculation · on hold").isVisible()) &&
+        (await button(mobile, "Finance").count()) === 0 &&
+        (await button(mobile, "Review packet").count()) === 0,
+    );
     await noClip(mobile, 320, "rtl");
+    await view(mobile, "held-postings");
     await noClip(mobile, 390);
     rec(
       "Earlier posting figures cannot overwrite the corrected version",

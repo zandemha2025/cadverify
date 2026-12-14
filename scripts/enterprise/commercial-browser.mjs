@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 // Fusion pins literal loopback addresses. Sign in at the same origin as the tested handoff.
 if (/^http:\/\/localhost:\d+$/.test(process.env.APP_URL ?? "")) {
@@ -7,7 +8,7 @@ if (/^http:\/\/localhost:\d+$/.test(process.env.APP_URL ?? "")) {
 const { checkWorkspace } = await import("./workspace-browser.mjs");
 
 await checkWorkspace(async (workspace) => {
-  const { p, rec, view, by, req, noClip, clickFor } = workspace;
+  const { p, rec, view, by, button, link, req, noClip, clickFor } = workspace;
   p.setDefaultTimeout(14000);
   await p.goto("/app/shop/actuals");
   const main = p.locator("main");
@@ -205,10 +206,24 @@ await checkWorkspace(async (workspace) => {
   await p.goto(run);
   const basis = p.getByText("This report compares current observations", { exact: false });
   await basis.scrollIntoViewIfNeeded();
+  const downloadPdf = button(p, "Download PDF");
+  const pdfLink = link(p, "Download PDF");
+  const pdfUrl = new URL("/api/proxy/actuals/report.pdf", p.url());
+  pdfUrl.searchParams.set("run", fx.held_run);
+  const [pdf, download] = await Promise.all([
+    p.waitForResponse((r) => r.request().method() === "GET" && r.url() === pdfUrl.href, { timeout: 30000 }),
+    p.waitForEvent("download", { timeout: 30000 }),
+    downloadPdf.click(),
+  ]);
+  const scope = pdf.request().headers();
+  const bytes = readFileSync(await download.path());
   rec(
     "An eligible run shows the saved estimate basis and offers the scoped PDF",
     (await basis.innerText()).includes("Later estimates") &&
-      (await p.getByRole("link", { name: "Download PDF" }).getAttribute("href")).endsWith("run=" + fx.held_run),
+      !(await pdfLink.count()) &&
+      !!scope["x-scalecad-account-id"] && !!scope["x-scalecad-workspace-id"] &&
+      pdf.status() === 200 && pdf.headers()["content-type"]?.startsWith("application/pdf") &&
+      bytes.subarray(0, 5).toString() === "%PDF-" && bytes.equals(await pdf.body()),
   );
   await view(p, "run-original");
   await p.goto("/app/decisions/evidence?tab=impact");
@@ -254,7 +269,7 @@ await checkWorkspace(async (workspace) => {
   await p.getByText("Run report on hold", { exact: true }).waitFor();
   rec(
     "Retry keeps export unavailable on a held run",
-    retried.status() === 409 && !(await p.getByRole("link", { name: "Download PDF" }).count()),
+    retried.status() === 409 && !(await downloadPdf.count()) && !(await pdfLink.count()),
   );
   await noClip(p, 320);
   await view(p, "held-run-320");

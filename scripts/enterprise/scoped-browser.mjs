@@ -245,8 +245,12 @@ await checkWorkspace(async (workspace) => {
       !(await button(viewer, "Recalculate this use").count()),
   );
   await viewer.goto("/app/decisions?batch=1");
-  await viewer.getByText("No editable uses on this page").waitFor();
-  rec("Read-only users have no batch control", (await button(viewer, "Calculate batch").count()) === 0);
+  await viewer.getByRole("heading", { name: "Calculation unavailable", exact: true }).waitFor();
+  rec(
+    "Read-only users can return to the queue without a batch control",
+    (await link(viewer, "Return to queue").isVisible()) && (await button(viewer, "Calculate batch").count()) === 0,
+  );
+  await view(viewer, "read-only-batch");
   const denied = await req(viewer, "usages/decision-batch", "POST", {
     command_id: crypto.randomUUID(),
     lines: [{ usage_id: north.id, expected_version: north.version }],

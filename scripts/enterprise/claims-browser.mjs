@@ -153,11 +153,14 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
     await link(header, "Open ScaleCAD").getAttribute("href") === "/app"
       && await link(header, "Get started").count() === 0 && await link(header, "Sign in").count() === 0);
   const handling = p.getByRole("region", { name: "Before you share a design." });
+  const terms = (await handling.innerText()).replace(/\s+/g, " ");
   rec("Member sees workspace storage and deletion limits before opening the app",
-    /organization.*public link.*storage.*saves parts and results in your workspace.*retention rules/i.test(
-      (await handling.innerText()).replace(/\s+/g, " "),
-    ) && (await link(handling, "File handling and security").getAttribute("href")) === "/security" &&
-    await p.locator('input[type="file"]').count() === 0);
+    terms.includes("Everyone in your workspace can see standard saved parts and costs. Controlled parts may need extra permission.")
+    && terms.includes("Anyone with a public link can open what it shares. Server operators can access storage.")
+    && terms.includes("processes files on its servers and saves parts and results in your workspace.")
+    && terms.includes("Holds and retention rules can block deletion.")
+    && (await link(handling, "File handling and security").getAttribute("href")) === "/security"
+    && await p.locator('input[type="file"]').count() === 0);
 
   for (const [route, selector] of [
     ["/", "#main"], ["/pilot", "article"], ["/method", "article"], ["/pilot-report", "article"],

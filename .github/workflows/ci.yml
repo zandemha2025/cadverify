@@ -668,6 +668,9 @@ jobs:
             ${{ runner.temp }}/decision-proof/coverage/breakdown-finished.png
             ${{ runner.temp }}/decision-proof/planning/quantity-*.png
             ${{ runner.temp }}/decision-proof/scoped/quantity-*.png
+            ${{ runner.temp }}/decision-proof/scoped/read-only-batch.png
+            ${{ runner.temp }}/decision-proof/plant/held-postings.png
+            ${{ runner.temp }}/decision-proof/retention/organization-refreshed.png
             ${{ runner.temp }}/decision-proof/planning/reserved-tool.png
             ${{ runner.temp }}/decision-proof/planning/held-job.png
             ${{ runner.temp }}/decision-proof/planning-portfolio/dated-cash-*.png

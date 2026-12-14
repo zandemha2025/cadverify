@@ -65,7 +65,7 @@ export function DeletionReceipt({ initial }: { initial: Receipt }) {
     let timer = window.setTimeout(check, cycle ? 0 : 2000);
     async function check() {
       try {
-        const next = await deletionStatus(initial.id, controller.signal);
+        const next = await deletionStatus(initial, controller.signal);
         if (controller.signal.aborted) return;
         if (next.id !== initial.id || next.scope !== initial.scope || next.target !== initial.target) {
           throw new Error("Receipt mismatch");

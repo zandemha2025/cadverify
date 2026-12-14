@@ -151,12 +151,18 @@ try {
   }
   const trust = main.locator('section[aria-labelledby="before"]');
   const terms = (await trust.innerText()).replace(/\s+/g, " ");
-  record("Upload permission and server access are clear before signup", /without uploading.*permission to share.*public link.*operators can access storage/i.test(terms));
+  const audience = "A work email alone doesn’t give coworkers access. Everyone in your workspace can see standard saved parts and costs. Controlled parts may need extra permission.";
+  record("Upload permission and server access are clear before signup",
+    terms.includes("without uploading a file. Check which workspace is open. Only upload designs you can share with its members and ScaleCAD.")
+    && terms.includes(audience)
+    && terms.includes("Anyone with a public link can open what it shares. Server operators can access storage."));
   record("Saved files, training and deletion limits are explained", /processes files on its servers.*aren.t used to train.*retention rules can block deletion.*Admins can delete.*Backups, audit records and downloaded copies/i.test(terms));
   await activate(link(trust, "File handling and security"));
   await page.waitForURL(base + "/security");
   await checkPublicPage(page, "/security");
-  record("Security explains who can see saved designs", /organization can see standard saved parts.*Controlled parts may need extra permission/i.test(await main.innerText())
+  const intro = (await main.locator("article header").innerText()).replace(/\s+/g, " ");
+  record("Security explains who can see saved designs", intro.includes(audience)
+    && intro.includes("Only upload files you have permission to share.")
     && await link(main, "Privacy requests").getAttribute("href") === "/privacy#retention");
   await activate(link(page.getByRole("banner"), "ScaleCAD home"));
   await page.waitForURL(base + "/");

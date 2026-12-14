@@ -210,6 +210,7 @@ await checkWorkspace(async ({ p, team, open, rec, req, button, tubeBytes, captur
       !/complete|gone|finished/i.test(await status(page).innerText()));
     await frame(page, scope + "-pending", account ? 390 : 1280);
     if (account) {
+      rec("A closed account offers no receipt refresh", !await button(dialog(page), "Check status").count());
       const signedOut = await req(page, "account/deletion-preview");
       rec("Account closure revokes the old session", [401, 403].includes(signedOut.status));
       return;
@@ -218,9 +219,21 @@ await checkWorkspace(async ({ p, team, open, rec, req, button, tubeBytes, captur
       page.waitForResponse((r) => r.url().endsWith("/data-deletions/" + receipt.id)),
       enter(button(dialog(page), "Check status")),
     ]);
+    const destination = receipt.removed.now_in_org;
+    const admin = await outcome.request().headerValue("x-scalecad-account-id");
+    rec("Receipt refresh follows the same administrator to the workspace recorded at closure",
+      read.status() === 200 && read.request().method() === "GET" && !!admin &&
+      await read.request().headerValue("x-scalecad-account-id") === admin &&
+      await outcome.request().headerValue("x-scalecad-workspace-id") === receipt.target &&
+      !!destination && destination !== receipt.target &&
+      await read.request().headerValue("x-scalecad-workspace-id") === destination);
     const current = await read.json();
+    await button(dialog(page), "Check status").waitFor();
     rec("The deleting administrator can still check the pending receipt",
-      current.id === receipt.id && current.files.state === "pending_sweep" && !current.completed_at);
+      current.id === receipt.id && current.target === receipt.target && current.scope === scope &&
+      current.files.state === "pending_sweep" && !current.completed_at &&
+      !await dialog(page).getByRole("alert").count() && /final check/i.test(await status(page).innerText()));
+    await frame(page, "organization-refreshed", 320, true);
   }
   const editor = await open(team.editor);
   rec("Other member signed in before closure", (await req(editor, "account/deletion-preview")).status === 200);

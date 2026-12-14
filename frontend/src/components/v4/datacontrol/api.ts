@@ -5,7 +5,7 @@
  * visitor's IP).
  */
 import { API_BASE } from "@/lib/api-base";
-import { accountHeaders, workspaceFetch, workspaceFetchRequired } from "@/lib/workspace-binding";
+import { accountHeaders, browserWorkspace, workspaceBinding, workspaceFetch, workspaceFetchRequired } from "@/lib/workspace-binding";
 import type { AccountPreview, ExpiryChoice, LinkStatus, OrgPreview, PartPreview, Receipt } from "./words";
 
 export class DataApiError extends Error {
@@ -84,8 +84,23 @@ export async function deleteAccount(confirmEmail: string, userId: number): Promi
   return call<Receipt>("/account/delete", init, workspaceFetch);
 }
 
-export function deletionStatus(id: string, signal?: AbortSignal): Promise<Receipt> {
-  return call<Receipt>(`/data-deletions/${enc(id)}`, { signal });
+export async function deletionStatus(receipt: Receipt, signal?: AbortSignal): Promise<Receipt> {
+  const path = `/data-deletions/${enc(receipt.id)}`;
+  if (receipt.scope === "part") return call<Receipt>(path, { signal });
+
+  // Closing an organization moves the requester to another workspace. Use the
+  // destination on that receipt for this read only. Continue reloads the app.
+  const tab = browserWorkspace.identity();
+  const next = receipt.removed.now_in_org;
+  if (receipt.scope !== "organization" || !tab || tab.orgId !== receipt.target ||
+      typeof next !== "string" || !next.trim() || next === tab.orgId) {
+    throw new DataApiError("Couldn’t confirm the workspace for this receipt.", 409);
+  }
+  const reader = workspaceBinding(() => {
+    browserWorkspace.stop(reader.companySignInRequired() ? "company" : reader.sessionEnded() ? "session" : "workspace");
+  });
+  reader.bind(tab.userId, next);
+  return call<Receipt>(path, { signal }, reader.required);
 }
 
 /* ── share links ─────────────────────────────────────────────────────────── */
