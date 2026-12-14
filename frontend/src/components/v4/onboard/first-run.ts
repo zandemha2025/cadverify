@@ -805,7 +805,7 @@ export function allowanceLines(i: {
   const uses = (i.checksLeft == null ? "Uses 1 check" : `Uses 1 of ${i.checksLeft} ${kind} ${i.checksLeft === 1 ? "check" : "checks"}`) + (i.phoneFirst ? " · phone check first" : "");
   const drop = i.phoneFirst
     ? "Verify your phone before choosing a file. We’ll text you a code."
-    : "Choosing or dropping one part starts the upload and check right away.";
+    : "Choosing or dropping one part starts the upload and check right away. Review ZIP files first.";
   const c = i.catalog;
   let batch: string | null = null;
   if (c?.cap != null) {

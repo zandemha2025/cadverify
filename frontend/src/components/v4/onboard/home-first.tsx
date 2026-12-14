@@ -282,7 +282,7 @@ export function FirstHome({
                   {accessNotice[uploadAccess] ? <div><UploadAccessNotice /></div> : (
                     <button type="button" onClick={pickFile}>
                       <span>
-                        Your own part<small>{uploadAccess === "phone" ? "Verify your phone before choosing a file." : "STEP, STL or IGES · uploads and checks on selection"}</small>
+                        Your own part<small>{uploadAccess === "phone" ? "Verify your phone before choosing a file." : "STEP, STL or IGES · review before upload"}</small>
                       </span>
                       <i aria-hidden="true">→</i>
                     </button>

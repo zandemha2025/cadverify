@@ -347,6 +347,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
     );
   }
   const running = session?.status === "running";
+  const reportOpen = activeCheck ? () => recordSavedResult(activeCheck) : undefined;
   const quotaMessage = !session || quotaClosed ? null : session.failure?.kind === "quota" ? session.failure.message : isQuotaErrorMessage(session.result?.costError ?? null) ? session.result!.costError! : null;
   const overlay = (
     <>
@@ -409,6 +410,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
       key={partKey}
       data={data}
       session={activeCheck}
+      onAnswerFocus={reportOpen}
       mesh={mesh}
       initialLens={lens}
       initialQty={askedQty}

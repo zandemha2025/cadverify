@@ -130,11 +130,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     setAccess(prior => prior.uploadAccess === "changed" || changed ? { ...initialAccess, uploadAccess: "changed" } : next);
   }, async (path, init) => {
     if (!accountId) return new Response(null, { status: 401 });
-    const response = await workspaceFetch(path, { ...init, headers: accountHeaders(accountId) });
-    if (response.status === 409 && response.headers.get("x-scalecad-workspace-changed") === "1") {
-      browserWorkspace.stop();
-    }
-    return response;
+    return workspaceFetch(path, { ...init, headers: accountHeaders(accountId) });
   }), [accountId]);
   const { refresh: refreshUsage, reportUnavailablePhone } = reader;
 
@@ -154,12 +150,25 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       reader.cancel();
       setAccess({ ...initialAccess, uploadAccess: "changed" });
     };
+    const visibility = () => {
+      if (document.visibilityState === "hidden") reader.suspend();
+      else void reader.resume();
+    };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) visibility();
+    };
     window.addEventListener(WORKSPACE_CHANGED, changed);
-    void refreshUsage();
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", reader.suspend);
+    window.addEventListener("pageshow", restored);
+    visibility();
     window.addEventListener("proofshape:usage-changed", refreshUsage);
     return () => {
       reader.cancel();
       window.removeEventListener(WORKSPACE_CHANGED, changed);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", reader.suspend);
+      window.removeEventListener("pageshow", restored);
       window.removeEventListener("proofshape:usage-changed", refreshUsage);
     };
   }, [reader, refreshUsage]);
@@ -332,7 +341,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               const f = e.target.files?.[0];
               e.target.value = "";
               if (!f) return;
-              setPendingFile(f);
+              setPendingFile(f, "review");
               router.push(R.check);
             }}
           />}

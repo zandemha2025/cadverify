@@ -90,6 +90,7 @@ export function uploadAccess(usageReply: unknown, orgReply: unknown, prior: Acce
 export function accessReader(update: (access: Access) => void, request: (path: string, init: RequestInit) => Promise<Response> = fetch) {
   let current: AbortController | null = null;
   let last = initialAccess;
+  let suspended = false;
   const cancel = () => {
     current?.abort();
     current = null;
@@ -102,17 +103,14 @@ export function accessReader(update: (access: Access) => void, request: (path: s
       usage: { ...last.usage, phone_verification_required: true, phone_verification_available: false } };
     update(last);
   }
-  async function refresh() {
-    if (last.uploadAccess === "changed") return;
+  async function refresh(showPending: boolean) {
+    if (suspended || last.uploadAccess === "changed") return;
     cancel();
     const controller = new AbortController();
     current = controller;
-    if (last.uploadAccess === "failed") {
-      update({ ...last, usage: null, uploadAccess: "pending" });
-    } else if (last.uploadAccess === "ready" || last.uploadAccess === "phone" || last.uploadAccess === "pending") {
-      update({ ...last, uploadAccess: "pending" });
+    if (showPending && ["ready", "phone", "pending", "failed"].includes(last.uploadAccess)) {
+      update({ ...last, usage: last.uploadAccess === "failed" ? null : last.usage, uploadAccess: "pending" });
     }
-    // Keep a confirmed restriction visible until a newer decision replaces it.
     const timer = setTimeout(() => controller.abort(), 15_000);
     const read = async (path: string) => {
       try {
@@ -136,5 +134,19 @@ export function accessReader(update: (access: Access) => void, request: (path: s
     last = uploadAccess(usage, orgs, last);
     update(last);
   }
-  return { refresh, cancel, reportUnavailablePhone };
+  return {
+    refresh: () => refresh(true),
+    // Only the two access reads belong to this visit. Uploads can keep running.
+    suspend: () => {
+      suspended = true;
+      cancel();
+    },
+    // Coming back from a native file picker must not unmount its input.
+    resume: () => {
+      suspended = false;
+      if (!current) return refresh(false);
+    },
+    reportUnavailablePhone,
+    cancel,
+  };
 }

@@ -450,10 +450,61 @@ async function run(browser, proof) {
     assert.equal(await page.evaluate(() => sessionStorage.getItem("scalecad.signup-phone")), null);
     assert.equal((await get(orgs)).status(), 401);
   }
+  async function signOutWithOpenResult() {
+    step("A returning tab removes the private result after a real sign-out");
+    const tab = await context.newPage();
+    tab.setDefaultTimeout(30_000);
+    tab.on("pageerror", () => errors++);
+    try {
+      await tab.setViewportSize({ width: 320, height: 568 });
+      const [modelResponse] = await Promise.all([
+        expectStatus(tab.waitForResponse(r => pathname(r) === glb)), tab.goto(link),
+      ]);
+      assert.equal(hash(await modelResponse.body()), hash(model));
+      const heading = tab.getByRole("heading", { name: filename, exact: true });
+      await heading.waitFor();
+      await tab.locator("button.obj canvas").waitFor();
+      await seedLegacy();
+      const writes = [];
+      const refusals = [];
+      tab.on("request", r => {
+        if (!["GET", "HEAD", "OPTIONS"].includes(r.method())) writes.push(r.method());
+      });
+      tab.on("response", r => {
+        if (r.status() === 401 && [orgs, "/api/auth/me/usage"].includes(pathname(r))) {
+          const headers = r.request().headers();
+          refusals.push(headers["x-scalecad-account-id"] === String(ownerId) &&
+            headers["x-scalecad-workspace-id"] === home);
+        }
+      });
+      await signOut();
+      // Headless tabs can all remain visible. Reproduce foregrounding, never the denial.
+      await tab.bringToFront();
+      await tab.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await tab.getByRole("heading", { name: "Your session ended" }).waitFor();
+      assert(refusals.includes(true));
+      assert.equal(await heading.count(), 0);
+      assert.equal(await tab.locator('canvas, input[type=file], .ptools').count(), 0);
+      assert.equal(await tab.getByRole("button", { name: /^Account:/ }).count(), 0);
+      const body = await tab.locator("body").innerText();
+      assert(!body.includes(filename) && !body.includes(key) && safeFrame(tab.url(), path, body));
+      assert(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      const bytes = await tab.screenshot({ animations: "disabled" });
+      const name = "session-ended-320";
+      await writeFile(new URL(name + ".png", out), bytes);
+      proof.frames.push({ name, sha256: hash(bytes) });
+      await button("Sign in again", tab).click();
+      await tab.waitForURL(base + "/login");
+      assert.deepEqual(writes, []);
+      verified({ width: 320, matchingModelBefore: true, status: 401, removedResult: true,
+        visibleAccount: false, staleWrites: 0, loginReached: true, simulatedForeground: true });
+    } finally {
+      await tab.close();
+    }
+  }
   const changingAccount = await stageInAnotherTab(false);
   const afterAccountLimits = await stageInAnotherTab(true);
-  await seedLegacy();
-  await signOut();
+  await signOutWithOpenResult();
   const secondId = (await api("/api/auth/signup", { ...account(), name: "Workshop" })).user.id;
   assert(secondId && secondId !== ownerId);
   const next = await api(orgs);

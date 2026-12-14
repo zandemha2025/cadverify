@@ -1,30 +1,27 @@
-/**
- * Hands a picked or dropped CAD file from wherever it was chosen (top bar,
- * Home, the start page) to the check page, across a client-side navigation.
- * Memory only: nothing is written to disk or sent anywhere until the check runs.
- */
-let pending: File | null = null;
+/** One choice in memory for the next visit to the check page. */
+type PartChoice = { file: File; intent: "review" | "check" };
+let pending: PartChoice | { url: string } | null = null;
 
-export function setPendingFile(file: File): void {
-  pending = file;
+export function setPendingFile(file: File, intent: PartChoice["intent"]): void {
+  // A single CAD part in a ZIP can be packed alongside unrelated files.
+  pending = { file, intent: /\.zip$/i.test(file.name) ? "review" : intent };
 }
 
-export function takePendingFile(): File | null {
-  const file = pending;
+export function takePendingFile(): PartChoice | null {
+  if (!pending || !("file" in pending)) return null;
+  const choice = pending;
   pending = null;
-  return file;
+  return choice;
 }
-
-/** A share link pasted on Home, for the check page to import (memory only, never in a URL). */
-let pendingLink: string | null = null;
 
 export function setPendingLink(url: string): void {
-  pendingLink = url;
+  pending = { url };
 }
 
 export function takePendingLink(): string | null {
-  const url = pendingLink;
-  pendingLink = null;
+  if (!pending || !("url" in pending)) return null;
+  const { url } = pending;
+  pending = null;
   return url;
 }
 
