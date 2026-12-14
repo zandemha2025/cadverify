@@ -99,3 +99,43 @@ test("an explicit account mismatch cannot be overwritten by a document binding",
   assert.equal(denied.status, 409);
   assert.equal((await denied.json()).code, "workspace_changed");
 });
+
+test("sensitive actions wait for a binding and never target an external origin", async () => {
+  const sent: Headers[] = [];
+  const tab = workspaceBinding(() => {}, async (_, init) => {
+    sent.push(new Headers(init?.headers));
+    return new Response();
+  }, "https://app.example");
+  const route = "/api/proxy/validate/repair";
+  assert.equal((await tab.required(route, { method: "POST" })).status, 409);
+  assert(tab.bind(8, "one"));
+  for (const path of ["https://external.example" + route, "//external.example" + route,
+    "/api/proxy/../public", "/api/proxy-lookalike/file", "/api/public-share/s/abc"]) {
+    assert.equal((await tab.required(path)).status, 409);
+  }
+  assert.equal(sent.length, 0);
+  for (const path of [route, "https://app.example" + route, "https://app.example/api/proxy/checks?page=1"]) {
+    assert.equal((await tab.required(path)).status, 200);
+    assert.equal((await tab.request(path)).status, 200);
+  }
+  assert.equal(sent.length, 6);
+  for (const headers of sent) {
+    assert.equal(headers.get(ACCOUNT_HEADER), "8");
+    assert.equal(headers.get(WORKSPACE_HEADER), "one");
+  }
+  assert(!tab.bind(8, "two"));
+  assert.equal((await tab.required(route)).status, 409);
+  assert.equal(sent.length, 6);
+});
+
+test("a late reply never replaces the workspace-changed notice", async () => {
+  let finish!: (r: Response) => void;
+  const tab = workspaceBinding(() => {}, () => new Promise(resolve => { finish = resolve; }));
+  assert(tab.bind(4, "one"));
+  const result = tab.request("/api/proxy/checks");
+  assert(!tab.bind(5, "one"));
+  finish(Response.json({ forbidden: true }));
+  const blocked = await result;
+  assert.equal(blocked.status, 409);
+  assert.equal((await blocked.json()).code, "workspace_changed");
+});

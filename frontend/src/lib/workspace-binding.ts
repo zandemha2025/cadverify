@@ -13,7 +13,20 @@ type RequestFn = (path: string, init?: RequestInit) => Promise<Response>;
 
 // The shell changes organizations by reloading the page. Until then, a fresh
 // session cookie or another tab's switch must never redirect a pending upload.
-export function workspaceBinding(onChange: () => void, send: RequestFn = (path, init) => fetch(path, init)) {
+export function workspaceBinding(
+  onChange: () => void,
+  send: RequestFn = (path, init) => fetch(path, init),
+  origin = typeof window === "undefined" ? "https://app.invalid" : window.location.origin,
+) {
+  function firstParty(path: string) {
+    try {
+      const url = new URL(path, origin);
+      return url.origin === origin && url.pathname.startsWith("/api/proxy/");
+    } catch {
+      return false;
+    }
+  }
+  const refuse = () => Response.json({ code: "workspace_changed" }, { status: 409 });
   let account: number | undefined;
   let organization: string | undefined;
   let changed = false;
@@ -34,21 +47,26 @@ export function workspaceBinding(onChange: () => void, send: RequestFn = (path, 
   }
 
   const request: RequestFn = async (path, init) => {
-    if (!path.startsWith("/api/proxy/") || account === undefined || organization === undefined) {
+    if (!firstParty(path) || account === undefined || organization === undefined) {
       return send(path, init);
     }
-    if (changed) return Response.json({ code: "workspace_changed" }, { status: 409 });
+    if (changed) return refuse();
     const headers = new Headers(init?.headers);
     if ((headers.has(ACCOUNT_HEADER) && headers.get(ACCOUNT_HEADER) !== String(account)) ||
         (headers.has(WORKSPACE_HEADER) && headers.get(WORKSPACE_HEADER) !== organization)) {
       stop();
-      return Response.json({ code: "workspace_changed" }, { status: 409 });
+      return refuse();
     }
     headers.set(ACCOUNT_HEADER, String(account));
     headers.set(WORKSPACE_HEADER, organization);
     const res = await send(path, { ...init, headers });
     if (res.status === 409 && res.headers.get("x-scalecad-workspace-changed") === "1") stop();
-    return res;
+    return changed ? refuse() : res;
+  };
+
+  const required: RequestFn = async (path, init) => {
+    if (changed || !organization || !firstParty(path)) return refuse();
+    return request(path, init);
   };
 
   async function confirmUpload(): Promise<boolean> {
@@ -70,8 +88,9 @@ export function workspaceBinding(onChange: () => void, send: RequestFn = (path, 
       return false;
     }
   }
-  return { bind, request, confirmUpload };
+  return { bind, request, required, confirmUpload };
 }
 
 export const browserWorkspace = workspaceBinding(() => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
 export const workspaceFetch = browserWorkspace.request;
+export const workspaceFetchRequired = browserWorkspace.required;
