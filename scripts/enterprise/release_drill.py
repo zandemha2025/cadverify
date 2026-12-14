@@ -21,6 +21,7 @@ from zipfile import ZipFile
 
 import httpx
 import redis
+import release_shares
 from operations_drill import release_checks
 from release_identity import (
     INTERMEDIATE_SCHEMA,
@@ -155,11 +156,11 @@ def web_environment(env, sha, *, building):
              "NEXT_TELEMETRY_DISABLED": "1", "NEXT_PUBLIC_UI_V4": "1", "NEXT_PUBLIC_VERIFY_UI": "1",
              "API_BASE": "http://127.0.0.1:1", "ENTERPRISE_PROCESSORS": "off"}
     if building:
-        clean["NEXT_PUBLIC_BUILD_SHA" if sha == PRIOR else "RENDER_GIT_COMMIT"] = sha
-    elif sha != PRIOR:
-        # A runtime relabel must never supersede the commit embedded in the candidate build.
+        clean["RENDER_GIT_COMMIT"] = sha
+    else:
+        # Challenge both web builds even when all prior service pins coincide.
         for key in ("PROOFSHAPE_BUILD_ID", "RENDER_GIT_COMMIT", "GITHUB_SHA", "NEXT_PUBLIC_BUILD_SHA"):
-            clean[key] = PRIOR
+            clean[key] = PRIOR if sha != PRIOR else "0" * 40
     return clean
 
 
@@ -404,7 +405,7 @@ def transitions(root, env, queue, report, before, after):
             if response.status_code != (200 if healthy else 503) or public.status_code != response.status_code:
                 return None
             checks = response.json()["checks"]
-            if label in ("drained", "rollback") and checks["queue"]["depth"] != 0:
+            if label in ("drained", "rollback", "recovered") and checks["queue"]["depth"] != 0:
                 return None
             if (worker_probe and worker_probe["release"] == public.json()["build_id"] == after.sha
                     and checks["worker"].get("build_id") != after.sha):
@@ -424,6 +425,9 @@ def transitions(root, env, queue, report, before, after):
                     "observed_at": datetime.now(UTC).isoformat(),
                     "health_http": public.status_code, "deep_http": deep_status}
         allowed = release_ready(observed, desired.sha, revision, rehearsal=True)
+        if desired is before and revision != PRIOR_SCHEMA:
+            check(allowed, "Prior diagnostic failed its identity checks")
+            allowed = False
         if observed["api"] == after.sha:
             check(observed["reported_schema"] == observed["schema"], "API disagrees with the active schema")
             if observed["worker"] == after.sha:
@@ -441,9 +445,17 @@ def transitions(root, env, queue, report, before, after):
         INSERT INTO memberships(id,org_id,user_id,org_role)
             VALUES('01J00000000000000000000002','{ORG}',1,'admin');
     """)
+    paths = release_shares.seed_shares(sql)
+    report["legacy_shares"] = {}
+
+    def shares(phase, api):
+        with httpx.Client(base_url=api.base_url, trust_env=False, timeout=15) as visitor:
+            report["legacy_shares"][phase] = release_shares.probe(visitor, paths, sql, prior=phase == "prior")
+
     with before.api() as old, before.web(old) as (previous_web, previous_proxy):
         with before.worker() as prior_worker:
             observe("prior", old, previous_web, prior_worker, before, previous)
+            shares("prior", old)
             prior_path = upload(old, 14)
             report["prior_result"] = read_result(old, prior_path, sql)
             report["proxy"]["prior"] = proxy_result(previous_proxy, old, prior_path, report["prior_result"])
@@ -452,10 +464,10 @@ def transitions(root, env, queue, report, before, after):
             check(intermediate == INTERMEDIATE_SCHEMA and not worker_allowed(intermediate),
                   "Candidate worker admitted before the release watch migration")
             report["bridge"] = {"schema": intermediate, "candidate_allowed": worker_allowed(intermediate)}
-            observe("prior_bridge", old, previous_web, prior_worker, before, intermediate)
+            observe("prior_bridge", old, previous_web, prior_worker, before, intermediate, admit=False)
             expanded = after.upgrade()
             check(expanded == WORKER_SCHEMA and schema() == expanded, "Incorrect expanded database schema")
-            observe("prior_expanded", old, previous_web, prior_worker, before, expanded)
+            observe("prior_expanded", old, previous_web, prior_worker, before, expanded, admit=False)
             report["expanded_read"] = read_result(old, prior_path, sql)
             check(report["expanded_read"] == report["prior_result"], "Migration changed an earlier result")
             report["expanded_write"] = read_result(old, upload(old, 18), sql)
@@ -485,6 +497,9 @@ def transitions(root, env, queue, report, before, after):
             elapsed = int((time.monotonic() - start) * 1000)
             report["candidate_result"] = result
             report["proxy"]["candidate"] = proxy_result(candidate_proxy, current, path, result)
+            shares("aligned", current)
+            release_shares.hold_issuer(sql)
+            shares("held", current)
             wait_until_empty(queue, "rollback")
             drained = observe("drained", current, candidate_web, next_worker, after, expanded)
             check(drained["depth"] == 0, "Queue still occupied")
@@ -507,7 +522,15 @@ def transitions(root, env, queue, report, before, after):
         check(report["rollback_result"] == result, "Rollback changed the recorded result")
         report["proxy"]["rollback"] = proxy_result(rollback_proxy, old, path, result)
         report["rollback_write"] = read_result(old, upload(old, 17), sql)
-        observe("rollback", old, rollback_web, prior_worker, before, expanded)
+        observe("rollback", old, rollback_web, prior_worker, before, expanded, admit=False)
+        shares("rollback", old)
+        wait_until_empty(queue, "leaving the isolated legacy control")
+    check(after.upgrade() == expanded == schema(), "Candidate restart changed the expanded schema")
+    with after.api() as current, candidate_worker() as next_worker, after.web(current) as (web, _):
+        shares("recovered", current)
+        check(release_shares.verified(report["legacy_shares"]), "Legacy share access or data changed unexpectedly")
+        wait_until_empty(queue, "the candidate recovery check")
+        observe("recovered", current, web, next_worker, after, expanded)
 
 
 def run(output, *, candidate=None):
@@ -517,7 +540,7 @@ def run(output, *, candidate=None):
                   "owner": "release_owner", "missing_external_evidence": list(REQUIRED),
                   "pending_reviewers": list(ROLES), "completed": False,
                   "exceptions": ["isolated Next builds and diagnostic ARQ jobs", "no image or provenance proof",
-                                 "prior API fallback starts uvicorn directly after migration refusal",
+                                 "isolated prior API ignores an incident hold and cannot take traffic",
                                  "coverage below 30 days", "no buyer terms, funded coverage or reviewer approvals"]}
         number = port()
         env.update(AUTH_MODE="password", SESSION_SECRET=env["DASHBOARD_SESSION_SECRET"],

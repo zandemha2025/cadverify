@@ -19,7 +19,7 @@ The first command deploys the web service if needed. The second checks the live 
 
 ## All three services
 
-The following path covers the reviewed migration graph through `0076_release_monitor`. Rehearse a new graph before updating the tree pin. The prior API can read a tested path at 0076, but its default startup fails on that schema. **Prepare a compatible recovery build and verify a recent restore before starting.** See the [upgrade and rollback rehearsal](../enterprise/release-verification.md).
+The following path covers the reviewed migration graph through `0076_release_monitor`. Rehearse a new graph before updating the tree pin. The prior API’s default startup fails on 0076. Starting the prior code directly could expose links that an incident hold blocks. Keep it isolated from users. **Prepare a compatible recovery build and verify a recent restore before starting.** See the [upgrade and rollback rehearsal](../enterprise/release-verification.md).
 
 1. Arrange an exclusive deployment window. Pause scheduled releases and outside producers. Verify the app, API, worker, database and queue bindings from the operator console. Confirm [SSH](https://render.com/docs/ssh) access and host keys for both web services. The tool keeps the deep-health token on the API host.
 2. Enable [maintenance mode](https://render.com/docs/maintenance-mode) on both `cadverify-web` and `cadverify-api`. Check alternate domains and private callers. Let open requests finish. The tool checks Render settings and requires public HTTP 503 on the site login and direct API health routes. Private clients can still connect.

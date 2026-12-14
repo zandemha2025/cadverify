@@ -2,6 +2,7 @@
 
 from html import escape
 
+import release_shares
 from release_policy import LOCAL_REVIEW_HEADER, utc
 
 STYLE = """
@@ -52,12 +53,18 @@ def rows(data):
 
 
 def rollback_summary(release):
+    phases = release.get("observations", {})
     if not (release.get("rollback_startup") and release.get("rollback_result")
-            and release.get("observations", {}).get("rollback", {}).get("web_started_at")
+            and phases.get("rollback", {}).get("web_started_at")
+            and phases["rollback"].get("admitted") is False
+            and phases.get("recovered", {}).get("admitted") is True
+            and release_shares.verified(release.get("legacy_shares"))
             and release.get("proxy", {}).get("rollback")):
         return "The receipt lacks a complete cold restart."
-    return ("The prior migrator refused the expanded schema. The fallback started uvicorn directly. "
-            "The restarted web server returned the same CSV through the authenticated proxy.")
+    return ("The prior migrator refused the expanded schema. The drill kept traffic closed and started "
+            "the old API with uvicorn in isolation. Its authenticated proxy returned the same CSV, "
+            "but an anonymous link exposed a record under an incident hold. After restart, the candidate "
+            "blocked that link and still served the other organization's record. Both records stayed intact.")
 
 
 def _findings(recovery, incident, release):

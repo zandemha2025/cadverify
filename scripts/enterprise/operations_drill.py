@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 
 import incident_review
 import recovery_receipt
+import release_shares
 from incident_review import encode, recovery_checks
 from release_identity import (
     INTERMEDIATE_SCHEMA,
@@ -36,6 +37,7 @@ PHASES = {
     "aligned": ("candidate", "candidate", "candidate", "candidate"),
     "drained": ("candidate", "candidate", "candidate", "candidate"),
     "rollback": ("prior", "prior", "prior", "candidate"),
+    "recovered": ("candidate", "candidate", "candidate", "candidate"),
 }
 FILES = ("recovery-*.json", "postgres-restore-drill-*.json", "incident.json", "release-*.json")
 ERRORS = (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError, RecursionError, OverflowError)
@@ -76,6 +78,8 @@ def release_checks(receipt, sha):
         or not receipt["dependencies"]
     ):
         issues.append("scope_or_outstanding_approval")
+    if not release_shares.verified(receipt.get("legacy_shares")):
+        issues.append("legacy_shares")
     sweeps = receipt.get("sweeps")
     if (
         not isinstance(sweeps, dict)
@@ -111,10 +115,14 @@ def release_checks(receipt, sha):
         obs = observations[phase]
         expected_http = 503 if not worker else 200
         expected_workers = receipt[worker]["release"] if worker else None
-        expected_admission = phase in ("prior", "prior_bridge", "prior_expanded", "aligned", "drained", "rollback")
+        expected_admission = phase in ("prior", "aligned", "drained", "recovered")
         head = receipt[schema]["schema"]
         target = PRIOR if api == worker == "prior" else sha
         admitted = release_ready(obs, target, head, rehearsal=True)
+        if target == PRIOR and head != PRIOR_SCHEMA:
+            if not admitted:
+                issues.append("health_identity:" + phase)
+            admitted = False
         when = utc(obs["observed_at"])
         if not obs.get("web_probe") or obs["web_probe"] != receipt[web].get("web_probe"):
             issues.append("web_identity:" + phase)
@@ -142,7 +150,9 @@ def release_checks(receipt, sha):
             issues.append("traffic:" + phase)
         last = when
     rollback = observations["rollback"]
+    recovered = observations["recovered"]
     if (observations["stopped"]["depth"] != 0 or observations["backlog"]["depth"] < 1
+            or recovered["depth"] != 0
             or observations["drained"]["depth"] != 0 or rollback["depth"] != 0):
         issues.append("queue")
     startup = receipt.get("rollback_startup")
@@ -151,9 +161,10 @@ def release_checks(receipt, sha):
         or startup.get("exit_code") != 255 or startup.get("refused_revision") != WORKER_SCHEMA
         or startup.get("schema_after") != WORKER_SCHEMA
         or type(startup.get("depth")) is not int or startup["depth"] != 0
-        or not startup.get("observed_at") or not rollback.get("web_started_at")
+        or not startup.get("observed_at") or not rollback.get("web_started_at") or not recovered.get("web_started_at")
         or not (utc(observations["drained"]["observed_at"]) < utc(startup["observed_at"])
-                < utc(rollback["web_started_at"]) <= utc(rollback["observed_at"]))
+                < utc(rollback["web_started_at"]) <= utc(rollback["observed_at"])
+                < utc(recovered["web_started_at"]) <= utc(recovered["observed_at"]))
     ):
         issues.append("rollback_startup")
     for phase in ("prior", "candidate", "rollback"):

@@ -2,7 +2,7 @@
 
 The [release drill](../../scripts/enterprise/release_drill.py) uses archived source, two Next.js builds, private PostgreSQL and Redis services, and synthetic STL uploads. Its traffic decisions apply only to the rehearsal. The receipt always says `simulation` and `hold`.
 
-The [baseline pins](../../scripts/enterprise/release_identity.py) identify each service. `PRIOR` pins the API and worker to `03a881b80e3bbc42b548b07c35846c3e5389cfd3`, the merge of PR 158. `PRIOR_WEB` pins the web server at the [web-only PR 160 release](https://github.com/zandemha2025/cadverify/commit/eb3c3abbbb7dd6fe5f77691c01b71df1d7eb15f1). The public `/login` response identified that commit while the API reported PR 158. The provider’s worker listing and its own heartbeat remain separate checks. The candidate always requires one commit across all three services.
+The [baseline pins](../../scripts/enterprise/release_identity.py) identify each service. `PRIOR` pins the API and worker to `03a881b80e3bbc42b548b07c35846c3e5389cfd3`, the merge of PR 158. `PRIOR_WEB` pins the web server at the [web-only PR 161 release](https://github.com/zandemha2025/cadverify/commit/9d922f60781e87a27ff38aedc5bad5e7e50b2cd6). The public homepage and `/login` responses identified that commit while the API reported PR 158. The provider’s worker listing and its own heartbeat remain separate checks. The candidate always requires one commit across all three services.
 
 ## Migration order
 
@@ -11,15 +11,16 @@ Keep the prior worker running until PostgreSQL reports `0076_release_monitor` in
 | Phase | Expected observation |
 | --- | --- |
 | Prior release | Each service matches its pin at 0065. One upload persists one analysis. The web proxy returns its CSV. |
-| Intermediate schema | The prior services stay healthy on 0071. The drill refuses to start the candidate worker and records `bridge.candidate_allowed` as false. |
-| Expanded schema | On 0076 the prior services read the original result with the same analysis ID and CSV digest. A new upload also completes. |
+| Intermediate schema | The prior services stay healthy on 0071. Traffic remains closed. The drill refuses to start the candidate worker and records `bridge.candidate_allowed` as false. |
+| Expanded schema | On 0076 the prior services read the original result with the same analysis ID and CSV digest. A diagnostic upload also completes with traffic closed. |
 | New worker, prior API | The candidate worker runs the scheduled review and handles a diagnostic upload from the prior API. The mixed revisions block admission. |
 | Stale worker | The prior worker writes a heartbeat without a build ID. Both health checks return 200. The worker mismatch blocks admission. |
 | Stopped worker | Both health checks return 503. One diagnostic upload stays queued. |
 | Stale web server | Only the web server runs the prior revision. Both health checks return 200. The mismatch blocks admission. |
 | Candidate | Web, API and worker revisions agree. The candidate processes the queued upload once. The web proxy returns its CSV. The queue drains. |
 | Migration refusal | After the candidate stops, the queue stays empty. The prior migrator rejects 0076 and leaves the schema unchanged. |
-| Cold rollback | Fresh prior processes retrieve the candidate result, return the same CSV through the proxy and complete a new upload. The queue drains again. |
+| Isolated legacy restart | The old process reads the candidate result and can serve a CSV. It also serves a public link despite the new incident hold. Traffic stays closed. |
+| Candidate restart | The same candidate starts on 0076, leaves the held link inaccessible and serves the other organization's link. The queue drains. |
 
 ## What the rollback proves
 
@@ -27,7 +28,9 @@ The [API image](../../backend/Dockerfile) at the prior commit runs `alembic upgr
 
 The exercise then starts uvicorn directly. The prior web process must start after the refusal and serve the original archived build. The receipt records the refusal and the unchanged schema in `rollback_startup`. It records the web start time in `observations.rollback.web_started_at`.
 
-This fallback checks one source-level restart. The default prior image cannot pass its migration step on 0076. The exercise does not run that image, switch provider traffic, downgrade the database or give new queued work to an old worker.
+Treat the legacy process as a negative control. It can serve old data while ignoring current restrictions. Never use it as a recovery build. The drill [checks two synthetic public links](../../scripts/enterprise/release_shares.py) with no cookies or credentials. Both return 200 on 0065 and on the candidate before a hold. Place the first issuer on hold. The candidate must return 404 for its link and 200 for the second. The isolated old API returns 200 for both. Restarting the candidate must restore 404 and 200 while both original records retain the same digest. This covers only the two tested links.
+
+A [separate migration check](../../scripts/enterprise/test_release_migrations.py) runs on disposable PostgreSQL. It upgrades an empty enterprise schema, downgrades to 0065 and upgrades again. It compares legacy account rows at every step. It then creates 15 isolated databases with populated records. A downgrade on each must stop with the intended refusal and leave the revision, row counts and content digests unchanged. This exercise gives no authority to downgrade a deployed database.
 
 ## Operator checks
 
@@ -37,7 +40,7 @@ The tests cannot establish that maintenance mode, service bindings, SSH access o
 
 ## What establishes identity
 
-The PR 158 web build receives `NEXT_PUBLIC_BUILD_SHA`. Later builds receive only `RENDER_GIT_COMMIT` for their identity. At runtime the drill sets `PROOFSHAPE_BUILD_ID`, `RENDER_GIT_COMMIT`, `GITHUB_SHA` and `NEXT_PUBLIC_BUILD_SHA` to the PR 158 commit on those servers. The `X-ProofShape-Build` header on `/login` must still match the archived web commit. Each observation compares the served scripts byte for byte with the expected build. The receipt records the file count and a digest of paths and contents.
+Each archived web build receives `RENDER_GIT_COMMIT`. The running process receives conflicting revision values in its environment. The `X-ProofShape-Build` header on `/login` must still match the archived web commit. Each observation compares the served scripts byte for byte with the expected build. The receipt records the file count and a digest of paths and contents.
 
 The prior, candidate and rollback web servers each connect to the matching private API. A request to `/api/proxy/batch/{id}/results/csv` without a session must return 401. With the synthetic session it must return 200 and match the API download byte for byte. The `proxy` observations retain only the status codes and CSV digest.
 
@@ -59,6 +62,8 @@ Use a full Git checkout with both pins, a non-root user, the backend environment
 python=backend/.venv/bin/python
 "$python" -m unittest discover -s scripts/enterprise -p 'test_release*.py'
 "$python" -m unittest discover -s scripts/enterprise -p 'test_operations_drill.py'
+# The hosted rollback job also runs the populated cases.
+RELEASE_MIGRATIONS_INTEGRATION=1 "$python" -m unittest discover -s scripts/enterprise -p 'test_release_migrations.py' -v
 proof=$(mktemp -d)
 "$python" scripts/enterprise/release_drill.py --output "$proof"
 "$python" scripts/enterprise/release_drill.py --output "$proof" --verify --expect "$(git rev-parse HEAD)"

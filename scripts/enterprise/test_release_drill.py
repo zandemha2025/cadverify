@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import httpx
 import operations_report
+import release_shares
 from operations_drill import PHASES, release_checks
 from release_drill import prior_migration_refusal, proxy_result, startup_sweep, verify, verify_sweeps, wait_until_empty, web_environment
 from release_identity import (
@@ -55,6 +56,16 @@ def example(prior_web=PRIOR_WEB):
         "exceptions": ["no external proof"],
         "missing_external_evidence": list(REQUIRED),
         "observations": {},
+        "legacy_shares": {
+            phase: {
+                "rows_sha256": "d" * 64,
+                "hold": phase in ("held", "rollback", "recovered"),
+                "http": [404 if denied else 200, 200],
+                "body_sha256": [None if denied else "e" * 64, "f" * 64],
+            }
+            for phase, denied in (("prior", False), ("aligned", False), ("held", True),
+                                  ("rollback", False), ("recovered", True))
+        },
         "rollback_startup": {
             "exit_code": 255,
             "refused_revision": HEAD,
@@ -103,8 +114,8 @@ def example(prior_web=PRIOR_WEB):
             "reported_schema": HEAD if api == "candidate" else None,
             "heartbeat_release": SHA if api == worker == "candidate" else None,
             "schema": data[schema]["schema"],
-            "observed_at": (start + timedelta(seconds=3 if phase == "rollback" else 0)).isoformat(),
-            "web_started_at": (start + timedelta(seconds=2 if phase == "rollback" else 0)).isoformat(),
+            "observed_at": (start + timedelta(seconds={"rollback": 3, "recovered": 5}.get(phase, 0))).isoformat(),
+            "web_started_at": (start + timedelta(seconds={"rollback": 2, "recovered": 4}.get(phase, 0))).isoformat(),
             "depth": int(phase == "backlog"),
             "web_probe": deepcopy(data[web]["web_probe"]),
             "worker_probe": probe,
@@ -113,7 +124,7 @@ def example(prior_web=PRIOR_WEB):
             "health_http": status,
             "deep_http": status,
             "admitted": phase
-            in {"prior", "prior_bridge", "prior_expanded", "aligned", "drained", "rollback"},
+            in {"prior", "aligned", "drained", "recovered"},
         }
     for i, key in enumerate(
         ("prior_result", "compatible_result", "expanded_write", "candidate_result", "rollback_write")
@@ -129,6 +140,64 @@ def example(prior_web=PRIOR_WEB):
 
 
 class ReleaseReviewTests(unittest.TestCase):
+    def test_legacy_hold_survives_restart_but_old_api_is_diagnostic_only(self):
+        data = example()
+        self.assertEqual(release_checks(data, SHA), [])
+        data["observations"]["rollback"]["admitted"] = True
+        self.assertIn("traffic:rollback", release_checks(data, SHA))
+        for phase, key, value in (
+            ("prior", "http", [404, 200]),
+            ("aligned", "body_sha256", ["e" * 64, "e" * 64]),
+            ("held", "hold", 1),
+            ("held", "body_sha256", ["e" * 64, "f" * 64]),
+            ("held", "rows_sha256", "c" * 64),
+            ("rollback", "http", [404, 200]),
+            ("rollback", "hold", False),
+            ("recovered", "http", [200, 200]),
+            ("recovered", "http", [404, 404]),
+            ("recovered", "body_sha256", [None, "c" * 64]),
+        ):
+            with self.subTest(phase=phase, key=key, value=value):
+                data = example()
+                data["legacy_shares"][phase][key] = value
+                self.assertIn("legacy_shares", release_checks(data, SHA))
+        data = example()
+        del data["legacy_shares"]
+        self.assertIn("legacy_shares", release_checks(data, SHA))
+
+    def test_unified_prior_pin_still_requires_precise_web_identity(self):
+        with patch("release_identity.PRIOR_WEB", PRIOR):
+            self.assertEqual(release_checks(example(PRIOR), SHA), [])
+            self.assertIn("build_evidence", release_checks(example("e" * 40), SHA))
+
+    def test_anonymous_issuer_probe_rejects_leaks_and_distinguishes_the_sibling(self):
+        paths = ["/s/cost/one", "/s/cost/two"]
+        denial = {"code": "NOT_FOUND", "message": "Shared record not found",
+                  "doc_url": "http://localhost:3000/docs#NOT_FOUND"}
+        sibling = {"kind": "part", "filename": "part-3.step", "quantity": 3}
+
+        def sql(statement):
+            return release_shares.ISSUERS[0] if "tenant_policies" in statement else "synthetic rows"
+
+        def reply(request):
+            self.assertNotIn("cookie", request.headers)
+            if request.url.path == paths[0]:
+                return httpx.Response(404, json=denial, headers={"Set-Cookie": "unexpected=1"})
+            return httpx.Response(200, json=sibling)
+
+        with httpx.Client(base_url="http://test", transport=httpx.MockTransport(reply),
+                          cookies={"unexpected": "1"}) as client:
+            data = release_shares.probe(client, paths, sql)
+            self.assertEqual(data["http"], [404, 200])
+            self.assertIs(data["hold"], True)
+            self.assertIsNone(data["body_sha256"][0])
+            self.assertNotIn("part-3", json.dumps(data))
+            self.assertNotIn("/s/cost/", json.dumps(data))
+            for response, changes in ((denial, {"note": "private"}), (sibling, {"cost": 12}),
+                                      (sibling, {"filename": "part-2.step"})):
+                with patch.dict(response, changes), self.assertRaises(RuntimeError):
+                    release_shares.probe(client, paths, sql)
+
     def test_only_the_pinned_web_can_run_with_the_prior_backend_in_the_drill(self):
         web = "d" * 40
         with patch("release_identity.PRIOR_WEB", web):
@@ -162,9 +231,16 @@ class ReleaseReviewTests(unittest.TestCase):
         data = example()
         data["observations"]["rollback"]["web_started_at"] = data["at"]
         self.assertIn("rollback_startup", release_checks(data, SHA))
+        for phase in ("rollback", "recovered"):
+            with self.subTest(phase=phase):
+                data = example()
+                data["observations"][phase]["depth"] = 1
+                self.assertIn("queue", release_checks(data, SHA))
         data = example()
-        data["observations"]["rollback"]["depth"] = 1
-        self.assertIn("queue", release_checks(data, SHA))
+        data["observations"]["recovered"]["web_started_at"] = data["observations"]["rollback"]["observed_at"]
+        self.assertIn("rollback_startup", release_checks(data, SHA))
+        del data["observations"]["recovered"]["web_started_at"]
+        self.assertIn("rollback_startup", release_checks(data, SHA))
 
     def test_each_web_session_download_must_match_the_persisted_batch(self):
         for phase in ("prior", "candidate", "rollback"):
@@ -177,13 +253,18 @@ class ReleaseReviewTests(unittest.TestCase):
         del data["proxy"]
         self.assertIn("proxy:rollback", release_checks(data, SHA))
 
-    def test_report_describes_the_fallback_only_after_a_proven_restart(self):
+    def test_report_describes_the_isolated_rollback_only_after_a_proven_restart(self):
         sample = example()
-        self.assertIn("uvicorn", operations_report.rollback_summary(sample))
-        for key in ("rollback_startup", "observations", "proxy", "rollback_result"):
+        summary = operations_report.rollback_summary(sample)
+        self.assertIn("uvicorn", summary)
+        self.assertIn("incident hold", summary)
+        self.assertIn("kept traffic closed", summary)
+        for key in ("rollback_startup", "observations", "proxy", "rollback_result", "legacy_shares"):
             data = deepcopy(sample)
             del data[key]
             self.assertNotIn("uvicorn", operations_report.rollback_summary(data))
+        sample["observations"]["rollback"]["admitted"] = True
+        self.assertNotIn("uvicorn", operations_report.rollback_summary(sample))
 
     def test_replay_rejects_a_different_revision_or_ambiguous_receipt(self):
         with tempfile.TemporaryDirectory() as root, patch("release_drill.git", return_value="c" * 40):
@@ -230,6 +311,10 @@ class ReleaseReviewTests(unittest.TestCase):
     def test_altered_phases_are_rejected(self):
         original = example()
         for phase, field, replacement, problem in (
+            ("prior_bridge", "admitted", True, "traffic"),
+            ("prior_expanded", "admitted", True, "traffic"),
+            ("rollback", "heartbeat_release", SHA, "health_identity"),
+            ("recovered", "heartbeat_release", PRIOR, "health_identity"),
             ("stale_worker", "admitted", True, "traffic"),
             ("stale_web", "admitted", True, "traffic"),
             ("aligned", "web_probe", original["prior"]["web_probe"], "web_identity"),
@@ -370,8 +455,10 @@ class ObservationsTests(unittest.TestCase):
             "untrusted",
         )
         for sha, building, expected in (
-            (PRIOR, True, {"NEXT_PUBLIC_BUILD_SHA": PRIOR}),
-            (PRIOR, False, {}),
+            (PRIOR, True, {"RENDER_GIT_COMMIT": PRIOR}),
+            (PRIOR, False, dict.fromkeys(
+                ["PROOFSHAPE_BUILD_ID", "NEXT_PUBLIC_BUILD_SHA", "GITHUB_SHA", "RENDER_GIT_COMMIT"], "0" * 40)),
+            (PRIOR_WEB, True, {"RENDER_GIT_COMMIT": PRIOR_WEB}),
             (SHA, True, {"RENDER_GIT_COMMIT": SHA}),
             (
                 SHA,

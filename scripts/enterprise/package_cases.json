@@ -337,10 +337,12 @@
   "S11": {
     "title": "Service levels and release recovery",
     "source": "docs/enterprise/trust.md#L94",
-    "shows": "A simulated rollout stops before the web release if the worker still reports the previous version.",
+    "shows": "A stale worker stops a simulated rollout. Replay rejects a reopened legacy service or a lost hold. Every migration checks that its tables are empty before dropping them.",
     "browser": [],
     "tests": [
-      "scripts/enterprise/test_rollout_sequence.py::SequenceTests.test_partial_resume_requires_independent_migration_and_worker_evidence"
+      "scripts/enterprise/test_rollout_sequence.py::SequenceTests.test_partial_resume_requires_independent_migration_and_worker_evidence",
+      "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_legacy_hold_survives_restart_but_old_api_is_diagnostic_only",
+      "scripts/enterprise/test_release_migrations.py::Guards.test_assert_empty_under_exclusive_lock_before_first_drop"
     ],
     "gap": "Rehearse provider rollback under load and collect 30 days of service measurements."
   },
