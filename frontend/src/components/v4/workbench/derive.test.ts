@@ -649,3 +649,19 @@ test("an explicitly opened grade stays selected even when another grade is cheap
   assert.match(decisionSummary(r, null, 100, selected), /Selected .*PA12.*100.*\$13\.00/);
   assert.doesNotMatch(decisionSummary(r, null, 100, selected), /\$8\.00|Make by/);
 });
+
+test("the copied summary names the job shop separately from the machine behind the cost lines", () => {
+  const cost = report();
+  const route = cost.decision!.recommendation["10"];
+  cost.decision!.recommendation["10"] = { ...route, unit_cost_usd: 12.32, same_process_outside: true, in_house: false,
+    lead_low_days: 4, lead_high_days: 7 };
+  const summary = decisionSummary(cost, null, 10);
+  assert.match(summary, /job shop.*\$12\.32\/unit, 4-7 days/i);
+  assert.doesNotMatch(summary, /qty 10: .*\$15\.00/);
+  const owned = decisionSummary(cost, null, 10, route);
+  assert.match(owned, /in-house.*\$15\.00 each/i);
+  assert.doesNotMatch(owned, /\$12\.32/);
+  const at = decisionAt(cost, deriveBreakeven(cost)!, 10);
+  assert.equal(at?.unit, 15);
+  assert.equal(at?.jobShop?.unit_cost_usd, 12.32);
+});

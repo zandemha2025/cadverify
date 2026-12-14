@@ -7,7 +7,7 @@
 import type { Bucket, FitGap, Makeability, PartRow } from "./model.ts";
 import { money, wallWords, wayName } from "./words.ts";
 import { rangeBasis, symmetricPercent, usableInterval, type CostInterval } from "../../../lib/cost-range.ts";
-import { hasFinishedPrice, type RoutePrice } from "../part/operation-coverage.ts";
+import { isOutsideTwin, recommendedEstimate, supportsPick, type RoutePrice } from "../part/operation-coverage.ts";
 
 /** The verdict groups the Machines filter offers. */
 export type VerdictKey = "in" | "design" | "machine" | "out" | "outside" | "unknown" | "invalid";
@@ -157,8 +157,14 @@ export function ratesNote(row: PartRow): string | null {
 
 /** The part page opened on the tile's quantity, so it shows the price the tile showed. */
 export function partQuery(row: PartRow): string {
+  const params = new URLSearchParams();
+  if (row.cost_decision?.id) params.set("record", row.cost_decision.id);
   const q = row.unit_cost?.qty;
-  return q != null && q > 0 && !row.unit_cost?.withheld ? `?lens=make&qty=${q}` : "";
+  if (q != null && q > 0 && !row.unit_cost?.withheld) {
+    params.set("lens", "make");
+    params.set("qty", String(q));
+  }
+  return params.size ? `?${params}` : "";
 }
 
 export interface PartFilter {
@@ -246,12 +252,19 @@ export interface RangeEstimate extends RoutePrice {
   confidence?: CostInterval | null;
 }
 
+export interface PricePick extends RoutePrice {
+  process: string;
+  material: string;
+  lead_low_days?: number | null;
+  lead_high_days?: number | null;
+  dfm_ready?: boolean;
+  dfm_verdict?: string;
+  in_house?: boolean;
+}
+
 /** A preview and a shared link must use the same unambiguous row as the quoted price. */
-export function estimateRange(rows: RangeEstimate[], qty: number, pick: RoutePrice & { process: string; material: string }) {
-  if (!pick.material || !hasFinishedPrice(pick)) return null;
-  const matches = rows.filter((e) => e.process === pick.process && e.material === pick.material
-    && e.quantity === qty && e.unit_cost_usd === pick.unit_cost_usd && hasFinishedPrice(e));
-  const c = matches.length === 1 ? matches[0].confidence : null;
+export function estimateRange(rows: RangeEstimate[], qty: number, pick: PricePick) {
+  const c = recommendedEstimate(rows, qty, pick)?.confidence;
   if (!usableInterval(c)) return null;
   const pct = symmetricPercent(c, pick.unit_cost_usd);
   return { text: `${money(c.low_usd)}–${money(c.high_usd)}`, basis: `${pct == null ? "" : `±${pct}% · `}${rangeBasis(c)}` };
@@ -259,10 +272,12 @@ export function estimateRange(rows: RangeEstimate[], qty: number, pick: RoutePri
 
 /** The parts of GET /cost-decisions/{id} the peek reads. */
 export interface DecisionLite {
+  id?: string;
   created_at?: string;
   result?: {
     geometry?: { bbox_mm?: number[] } | null;
     estimates?: RangeEstimate[];
+    decision?: { recommendation?: Record<string, PricePick | null> } | null;
     verification?: { per_route?: Record<string, { verdict: string; best_machine: string | null }> } | null;
   } | null;
 }
@@ -283,25 +298,32 @@ export function peekFigs(row: PartRow, v: Verdict, d: DecisionLite | null): Peek
   const figs: PeekFig[] = [];
   const uc = row.unit_cost;
   const route = row.recommended_route?.process ?? null;
-  const fit = route ? d?.result?.verification?.per_route?.[route] : undefined;
-  const maker = fit && (fit.verdict === "makeable_in_house" || fit.verdict === "makeable_with_secondary_op") && fit.best_machine ? `${fit.best_machine}, yours` : fit ? "Outside" : route ? wayName(route) : "";
+  const material = row.recommended_route?.material;
+  const result = d?.id && d.id !== row.cost_decision?.id ? null : d?.result;
+  const pick = uc?.qty != null ? result?.decision?.recommendation?.[String(uc.qty)] : undefined;
+  const matches = pick === undefined || (pick && result && uc?.qty != null && pick.process === route &&
+    pick.material === material && pick.unit_cost_usd === uc.usd && supportsPick(result, uc.qty, pick));
+  const fit = matches && route ? result?.verification?.per_route?.[route] : undefined;
+  const jobShop = matches && isOutsideTwin(pick);
+  const maker = jobShop ? "Job shop" : fit && (fit.verdict === "makeable_in_house" || fit.verdict === "makeable_with_secondary_op") && fit.best_machine ? `${fit.best_machine}, yours` : fit ? "Outside" : route ? wayName(route) : "";
   if (uc?.withheld) figs.push({ k: "Price", v: "Withheld", c: "warn", s: "Process needs a design change" });
   else if (uc && uc.usd != null) figs.push({ k: uc.qty != null ? `Each, at ${uc.qty.toLocaleString("en-US")}` : "Each", v: money(uc.usd), s: maker });
   else figs.push({ k: "Price", v: "Not priced", s: row.lifecycle_state === "Drafted" ? "Checked, not costed" : "No price for this way" });
-  const material = row.recommended_route?.material;
-  if (uc && !uc.withheld && uc.usd != null && uc.qty != null && route && material && d?.result?.estimates) {
-    const range = estimateRange(d.result.estimates, uc.qty, { process: route, material, unit_cost_usd: uc.usd });
+  if (jobShop && pick && !uc?.withheld && pick.lead_low_days != null && pick.lead_high_days != null) {
+    figs.push({ k: "Job shop lead time", v: `${Math.round(pick.lead_low_days)}–${Math.round(pick.lead_high_days)} days` });
+  } else if (matches && uc && !uc.withheld && uc.usd != null && uc.qty != null && route && material && result?.estimates) {
+    const range = estimateRange(result.estimates, uc.qty, pick ?? { process: route, material, unit_cost_usd: uc.usd });
     if (range) figs.push({ k: "Range", v: range.text, s: range.basis });
   }
   // me-22: the price is the pick; when the pick is outside but a machine of yours makes it another way,
   // the drawer says that way and its price, not "Outside" above "On your machines".
   const pickInHouse = !!fit && (fit.verdict === "makeable_in_house" || fit.verdict === "makeable_with_secondary_op");
   const alt = v.key === "in" && route && fit && !pickInHouse
-    ? Object.entries(d?.result?.verification?.per_route ?? {}).find(([p, r]) => p !== route && (r.verdict === "makeable_in_house" || r.verdict === "makeable_with_secondary_op") && r.best_machine)
+    ? Object.entries(result?.verification?.per_route ?? {}).find(([p, r]) => p !== route && (r.verdict === "makeable_in_house" || r.verdict === "makeable_with_secondary_op") && r.best_machine)
     : undefined;
   if (alt) {
     const [proc, r] = alt;
-    const e = (d?.result?.estimates ?? []).filter((x) => x.process === proc && x.quantity === uc?.qty).sort((a, b) => a.unit_cost_usd - b.unit_cost_usd)[0];
+    const e = (result?.estimates ?? []).filter((x) => x.process === proc && x.quantity === uc?.qty).sort((a, b) => a.unit_cost_usd - b.unit_cost_usd)[0];
     figs.push({ k: "In-house", v: e ? money(e.unit_cost_usd) : "Can make", s: `${wayName(proc)} on your ${r.best_machine}; outside is the pick${v.stale ? " · out of date" : ""}` });
     return figs;
   }

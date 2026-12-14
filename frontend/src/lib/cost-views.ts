@@ -22,7 +22,7 @@ import { routeDfmOutcome } from "./verify/derive.ts";
 import { priceRange } from "./verify/price-range.ts";
 import { symmetricPercent } from "./cost-range.ts";
 import { deriveBreakeven, posToQty, qtyToPos, readyAt, recommendAt, unitCostAt } from "./breakeven.ts";
-import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
+import { hasFinishedPrice, supportsPick, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
 
 /** Header and copied-summary verdict for the workspace's make-now route.
  * A declared cost report with no route cannot borrow an unrelated geometry pass. */
@@ -356,10 +356,10 @@ export function buildAnswerSummary(
     const recommendation: typeof dec.recommendation = {};
     for (const q of report.quantities) {
       const r = dec.recommendation[String(q)];
-      if (r && recommendedEstimate(report.estimates, q, r)) {
+      if (r && supportsPick(report, q, r)) {
         recommendation[String(q)] = r;
         lines.push(
-          `  qty ${q.toLocaleString()}: ${procLabel(r.process)} — $${r.unit_cost_usd.toFixed(2)}/unit${
+          `  qty ${q.toLocaleString()}: ${procLabel(r.process)}${r.same_process_outside ? " at a job shop" : ""} — $${r.unit_cost_usd.toFixed(2)}/unit${
             r.lead_low_days != null && r.lead_high_days != null
               ? `, ${r.lead_low_days}-${r.lead_high_days} days`
               : ""

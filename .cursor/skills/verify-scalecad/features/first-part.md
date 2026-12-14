@@ -82,7 +82,15 @@ The same browser job compares a saved row against what a person reads. Keep the 
 4. Open the older method link without a grade at 99. Require an unavailable message with no amount. Choose the offered 100-part price and verify the same saved record. Inspect `finished-unpriced-order-1440.png`.
 5. In **Decision**, repeat the two milling choices at 100 parts and 320 pixels. The headline and open evidence must use the same method, material and price. Inspect `finished-decision-evidence-320.png`. Choose **Keep buying from our supplier**. The headline must show the $6.20 entered earlier, with its source and no modeled range. Inspect `finished-supplier-price-320.png`. Changing selections must leave the write count at one.
 
+### Compare your machine with a job shop
+
+Use the browser’s disposable response for the same 3-axis operation, material and 100 parts. The job shop should show $19.73 each and 7 to 10 days. Switch to the existing supplier and back. The job shop must keep its own amount and dates. Its card must leave out machine time, confidence and cost lines from the $46.71 in-house estimate. Check `finished-job-shop-320.png` and `finished-job-shop-1440.png`. Confirm zero writes to the decision, then compare the saved recommendation and estimates with the originals.
+
+Repeat the comparison in the Node tests with equal prices, a missing operation and a duplicate row. Opening History, copying the decision or inspecting saved costs must preserve which side supplied the figure.
+
 ### Check an uneven range
+
+Inspect `finished-preview-320.png`, `finished-preview-390.png` and `finished-preview-1024.png`. Check that the saved part fits inside its column and you can reach the order controls below it. At 320 pixels the column has 16 pixels of space on each side, leaving 288 for the viewer.
 
 The browser test also changes one read response for the generated part. It marks the range as synthetic and puts the lower end one dollar below the estimate and the upper end four dollars above. The summary and comparison must show both endpoints with the correct source. Check the marker one fifth of the way across the bar in `finished-asymmetric-320.png` and compare the selected row with its details in `finished-asymmetric-1440.png`. Read back the saved record from the service without the fixture and check that every estimate is unchanged.
 

@@ -320,6 +320,23 @@ async function checkAsymmetricRange({ page, base, metal, target, selected, frame
     await top.getByText("Based on synthetic data", { exact: true }).waitFor();
     assert((await top.innerText()).includes(bounds));
     assert.doesNotMatch(await top.innerText(), /±/);
+    const viewer = page.getByRole("slider", { name: /Drag, or use the arrow keys, to turn it/ });
+    await viewer.locator("canvas").waitFor();
+    const modelWidths = [];
+    for (const width of [320, 390, 1024]) {
+      await page.setViewportSize({ width, height: 770 });
+      await viewer.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      const size = await viewer.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        const parent = el.parentElement.getBoundingClientRect();
+        return { width: bounds.width, left: bounds.left - parent.left, right: parent.right - bounds.right };
+      });
+      await frame("finished-preview-" + width);
+      assert(size.width >= 260 && size.left >= -1 && size.right >= -1, "The saved model must fit its column");
+      await fits();
+      modelWidths.push({ viewport: width, model: Math.round(size.width) });
+    }
+    await page.setViewportSize({ width: 320, height: 770 });
     await summary.getByRole("button", { name: /^How sure is this/ }).click();
     const band = summary.getByRole("img", { name: "Range " + low + " to " + high + ", estimate " + money(unit), exact: true });
     await band.waitFor();
@@ -330,8 +347,8 @@ async function checkAsymmetricRange({ page, base, metal, target, selected, frame
     });
     assert.equal(percent, 20);
     await band.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
-    await fits();
     await frame("finished-asymmetric-320");
+    await fits();
     await page.setViewportSize({ width: 1440, height: 900 });
     const tabs = page.getByRole("navigation", { name: "Cost breakdown", exact: true });
     await tabs.getByRole("link", { name: "Compare", exact: true }).click();
@@ -343,11 +360,84 @@ async function checkAsymmetricRange({ page, base, metal, target, selected, frame
     const pick = button(page, "Open 5-axis milling at 100 in the sheet");
     assert((await pick.innerText()).includes(bounds));
     assert.equal(await pick.getAttribute("aria-pressed"), "true");
-    await fits();
     await frame("finished-asymmetric-1440");
+    await fits();
     assert(reads > 0);
-    return { source: "synthetic fixture", low, high, unit: money(unit), percent, endpointsMatched: true };
+    return { source: "synthetic fixture", low, high, unit: money(unit), percent, endpointsMatched: true, modelWidths };
   } finally {
+    await page.unroute(endpoint, fixture);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+}
+
+// The saved part has no declared machine. Exercise a job shop using the same
+// operation on a read-only response, with no supplier or disposition write.
+async function checkJobShop({ page, base, metal, frame, fits, visit }) {
+  const path = "/app/part/" + metal.hash + "?" + new URLSearchParams({ record: metal.id, lens: "decide", qty: "100" });
+  const endpoint = base + "/api/proxy/cost-decisions/" + encodeURIComponent(metal.id);
+  const rows = metal.stored.estimates.filter(e => e.process === "cnc_3axis" && e.quantity === 100);
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  const { process, material, unit_cost_usd: own } = row;
+  const unit = 19.73;
+  const watch = request => {
+    if (request.method() !== "GET" && request.url().startsWith(endpoint)) writes++;
+  };
+  let reads = 0;
+  let writes = 0;
+  const fixture = async route => {
+    assert.equal(route.request().method(), "GET");
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    const data = await response.json();
+    assert.equal(data.id, metal.id);
+    const decision = data.result.decision;
+    assert.deepEqual(decision, metal.stored.decision);
+    const basis = "outside_cheaper";
+    const delivery = { lead_low_days: 7, lead_high_days: 10 };
+    const shop = { process, material, unit_cost_usd: unit, ...delivery };
+    const machine = { process, material, unit_cost_usd: own, machine: "Fixture mill",
+      low_usd: row.confidence.low_usd, high_usd: row.confidence.high_usd, lead_low_days: 2, lead_high_days: 3 };
+    decision.recommendation["100"] = { ...shop, dfm_ready: true, dfm_verdict: "pass",
+      same_process_outside: true, in_house: false, basis };
+    decision.options = { ...decision.options, 100: { in_house: machine, outside: {
+      ...shop, same_process: true, low_usd: 14.21, high_usd: 23.84 }, pick: "outside", basis } };
+    reads++;
+    await route.fulfill({ response, json: data });
+  };
+  page.on("request", watch);
+  await page.route(endpoint, fixture);
+  try {
+    await visit(path);
+    const sheet = page.getByRole("complementary", { name: "The answer" });
+    const job = sheet.getByRole("radio", { name: /Make outside.*at a job shop/i });
+    const top = sheet.locator(".top:visible");
+    const widths = [320, 1440];
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: width === 320 ? 770 : 900 });
+      await job.waitFor();
+      await frame("finished-job-choice-" + width);
+      assert.equal(await job.getAttribute("aria-checked"), "true");
+      assert.equal(await job.locator(".c.num").innerText(), money(unit));
+      const shown = await top.innerText();
+      assert(shown.includes(money(unit)) && shown.includes("7–10 days") && shown.includes(material));
+      for (const price of [own, row.confidence.low_usd, row.confidence.high_usd]) assert(!shown.includes(money(price)));
+      assert.doesNotMatch(await job.innerText(), /machine time|2–3 days|hours|kg/);
+      assert.equal(await sheet.getByRole("button", { name: /^How sure is this/ }).count(), 0);
+      await top.scrollIntoViewIfNeeded();
+      await frame("finished-job-shop-" + width);
+      await fits();
+      await sheet.getByRole("radio", { name: /^Keep buying from our supplier/ }).click();
+      assert.equal(await job.getAttribute("aria-checked"), "false");
+      await job.click();
+      assert.equal(await job.getAttribute("aria-checked"), "true");
+      assert((await top.innerText()).includes(money(unit)));
+    }
+    assert(reads > 0);
+    assert.equal(writes, 0);
+    return { fixture: true, own, unit, days: [7, 10], widths, writes };
+  } finally {
+    page.off("request", watch);
     await page.unroute(endpoint, fixture);
     await page.setViewportSize({ width: 1440, height: 900 });
   }
@@ -419,7 +509,8 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   await link.click();
   const breakdown = await checkBreakdown({ page, base, metal, target, selected, frame, fits });
   const rangeProbe = await checkAsymmetricRange({ page, base, metal, target, selected, frame, fits });
-  proof.checks.push({ name: proof.current, evidence, breakdown, rangeProbe });
+  const jobShop = await checkJobShop({ page, base, metal, frame, fits, visit });
+  proof.checks.push({ name: proof.current, evidence, breakdown, rangeProbe, jobShop });
 
   proof.current = "Open the saved aluminum and plastic records";
   await visit("/app/parts/compare?" + new URLSearchParams({ a: metal.id, b: plastic.id }));
@@ -569,6 +660,7 @@ async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit })
   const record = await original.json();
   assert.equal(record.id, metal.id);
   assert.deepEqual(record.result.estimates, metal.stored.estimates);
+  assert.deepEqual(record.result.decision, metal.stored.decision);
   proof.checks.push({ name: proof.current, unchangedEstimates: true });
 }
 

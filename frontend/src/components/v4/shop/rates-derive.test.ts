@@ -102,6 +102,24 @@ test("headline estimate is the decision's pick at 10, else the first quantity", 
   assert.equal(headlineEstimate({ ...legacy, result: { ...legacy.result, estimates: [est(), est({ material: "ABS" })] } }), null);
 });
 
+test("shop details never borrow owned cost lines when the selected price is outside or withheld", () => {
+  const row = est();
+  const pick = { process: row.process, material: row.material, unit_cost_usd: row.unit_cost_usd };
+  const detail = (recommendation: Record<string, typeof pick | null>): RecordDetail => ({
+    id: "synthetic", filename: "fixture.step", label: null, created_at: "", quantities: [1, 10],
+    make_now_process: row.process, result: {
+      estimates: [row], decision: { make_now_process: row.process, make_now_material: row.material, recommendation },
+    },
+  });
+  assert.equal(headlineEstimate(detail({ 10: pick })), row);
+  for (const selected of [
+    null, { ...pick, unit_cost_usd: 12 }, { ...pick, route_complete: false },
+    { ...pick, missing_operations: ["finish"] }, { ...pick, same_process_outside: true },
+  ]) assert.equal(headlineEstimate(detail({ 10: selected })), null);
+  assert.equal(headlineEstimate(detail({ 1: pick })), null);
+  assert.equal(headlineEstimate({ ...detail({}), result: { estimates: [row], decision: null } }), null);
+});
+
 test("only labor-paid lines at the recorded labor rate scale", () => {
   const lines = costLines(est(), 35);
   assert.deepEqual(lines.filter((l) => l.scales).map((l) => l.key), ["labor_cost", "setup_cost", "nre_cost", "inspection_cost"]);

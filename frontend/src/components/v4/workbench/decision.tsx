@@ -470,7 +470,7 @@ export function DecisionTab({ part, qty }: TabProps) {
       </div>
       <aside className="sheet" aria-label="The decision">
         <div className="top">
-          <h2 className="stitle">{grade ? at?.name ?? "Selection unavailable" : at ? `Make by ${at.name}` : "No make-now pick"}</h2>
+          <h2 className="stitle">{at?.inHouse ? `${at.name} in-house` : grade ? at?.name ?? "Selection unavailable" : at ? `Make by ${at.name}` : "No make-now pick"}</h2>
           <p className="smeta">
             {at ? `${at.curve.material} · ${qtyText(q)} ${q === 1 ? "part" : "parts"} · ${at.ready ? "can make as drawn" : "needs a design change"}` : grade ? `No finished price for ${grade.material} at ${qtyText(q)}.` : "No process clears the part’s conditions in this run"}
           </p>
@@ -496,9 +496,15 @@ export function DecisionTab({ part, qty }: TabProps) {
           ) : null}
         </div>
         <div className="scroll">
+          {at?.jobShop ? (
+            <div className="iss">
+              <b>Job shop estimate · {money(at.jobShop.unit_cost_usd)} each</b>
+              <span>The chart and cost lines use your machine. The job shop has a separate estimate for the same part.</span>
+            </div>
+          ) : null}
           {grade ? (
             <WbLink className="btn sm" href={wbHref("decision", part, { ...wbRecord(s), q })}>
-              Show ScaleCAD’s pick
+              {at?.jobShop ? "Show lowest modeled cost" : "Show ScaleCAD’s pick"}
             </WbLink>
           ) : null}
           {s.cost.phase === "error" || (recosting && s.cost.error) ? (

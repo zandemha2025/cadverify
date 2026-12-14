@@ -114,8 +114,12 @@ test("the scrub cannot attach one row's confidence to another row's price", () =
   cost.decision = { make_now_process: "mjf", make_now_material: "PP",
     recommendation: { 1: a } } as CostReport["decision"];
   const selected = scrubSelection(cost, 0);
-  assert.equal(selected.estimate, a);
+  assert.equal(selected.estimate, null);
   assert.equal(selected.confidence, null);
+  cost.estimates.reverse();
+  assert.equal(scrubSelection(cost, 0).estimate, null);
+  cost.estimates = [a];
+  assert.equal(scrubSelection(cost, 0).estimate, a);
 });
 
 test("one quantity selection keeps route, material, price and confidence together", () => {

@@ -515,3 +515,14 @@ test("copied decisions preserve conditional tooling and approximate quantities",
   assert.match(buildAnswerSummary(cost, null, workspaceSelection(cost, null)), /No tooling crossover/);
   assert.equal(buildAnswerSummary(null, null, workspaceSelection(null, null)), "");
 });
+
+test("a job shop recommendation carries its own price and delivery in a copied answer", () => {
+  const pick = { process: "cnc_3axis", material: "Aluminum", unit_cost_usd: 19.73, dfm_ready: true, dfm_verdict: "pass",
+    lead_low_days: 7, lead_high_days: 10, same_process_outside: true, in_house: false };
+  const cost = report({ quantities: [1], decision: decision({ make_now_process: pick.process, make_now_material: pick.material,
+    tooling_process: null, crossover_qty: null, recommendation: { "1": pick } }),
+    estimates: [est({ process: pick.process, material: pick.material, quantity: 1, unit_cost_usd: 27.84 })] });
+  const text = buildAnswerSummary(cost, null, workspaceSelection(cost, null, 0));
+  assert.match(text, /job shop.*\$19\.73\/unit, 7-10 days/i);
+  assert.doesNotMatch(text, /\$27\.84|lack a finished part price/);
+});

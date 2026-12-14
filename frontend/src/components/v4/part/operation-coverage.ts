@@ -3,8 +3,24 @@ import type { CostEstimate, CostReport } from "@/lib/api";
 type PriceEvidence = Pick<CostEstimate,
   "environment_excluded" | "spec_excluded" | "finish_machining_excluded" | "route_complete" | "missing_operations"
 >;
-export type RoutePrice = PriceEvidence & Pick<CostEstimate, "unit_cost_usd">;
-type PricePick = RoutePrice & Pick<CostEstimate, "process" | "material">;
+export type RoutePrice = PriceEvidence & Pick<CostEstimate, "unit_cost_usd"> & {
+  same_process?: boolean;
+  same_process_outside?: boolean;
+};
+type PricePick = RoutePrice & Pick<CostEstimate, "process" | "material"> & { in_house?: boolean };
+type PriceRow = RoutePrice & {
+  process: string;
+  material?: string | null;
+  quantity: number;
+  calibration?: { hours_factor?: number | null; cost_factor?: number | null } | null;
+};
+type PickReport = {
+  estimates?: PriceRow[];
+  decision?: {
+    recommendation?: Record<string, PricePick | null>;
+    options?: Record<string, { pick: "in_house" | "outside"; outside: PricePick | null } | null>;
+  } | null;
+};
 
 /** Older reports may lack an operations list. Respect every explicit hold. */
 export function unfinished(e: PriceEvidence): boolean {
@@ -48,24 +64,53 @@ export function needsRedesign(e: CostEstimate) {
   return e.dfm_ready === false || e.dfm_verdict === "fail";
 }
 
-/** Verify a saved recommendation against the matching estimate before displaying its price. */
-export function recommendedEstimate<T extends PricePick & Pick<CostEstimate, "quantity">>(
-  estimates: T[], q: number, pick: PricePick,
-): T | undefined {
-  if (!hasFinishedPrice(pick)) return undefined;
-  return estimates.find((e) =>
-    e.quantity === q && e.process === pick.process && e.material === pick.material && hasFinishedPrice(e));
+/** The job shop's offer lives in the decision. The estimate list prices the owned machine. */
+export function isOutsideTwin(pick: RoutePrice | null | undefined): boolean {
+  return pick?.same_process_outside === true || pick?.same_process === true;
+}
+
+function matchingRoute<T extends PriceRow>(rows: T[], q: number, pick: PricePick): T | undefined {
+  if (!pick.process || !pick.material) return undefined;
+  const matches = rows.filter((e) => e.quantity === q && e.process === pick.process && e.material === pick.material
+    && !isOutsideTwin(e) && hasFinishedPrice(e));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Calibration rounds the row directly and the pick via a ratio. At a half cent these may differ. */
+function samePrice(row: PriceRow, pick: PricePick): boolean {
+  if (row.unit_cost_usd === pick.unit_cost_usd) return true;
+  const factors = [row.calibration?.hours_factor, row.calibration?.cost_factor];
+  if (!factors.some((f) => f != null && Number.isFinite(f) && f > 0 && f !== 1)) return false;
+  const a = Math.round(row.unit_cost_usd * 100);
+  const b = Math.round(pick.unit_cost_usd * 100);
+  return a > 0 && b > 0 && Math.abs(a - b) === 1 && a / 100 === row.unit_cost_usd && b / 100 === pick.unit_cost_usd;
+}
+
+/** Only the selected price's own estimate can supply its cost lines, lead time or confidence. */
+export function recommendedEstimate<T extends PriceRow>(rows: T[], q: number, pick: PricePick): T | undefined {
+  if (!hasFinishedPrice(pick) || isOutsideTwin(pick)) return undefined;
+  const row = matchingRoute(rows, q, pick);
+  return row && samePrice(row, pick) ? row : undefined;
 }
 
 /** Some historical decisions carry the pick alone. When rows are present they must back it. */
-export function supportsPick(report: CostReport, q: number, pick: PricePick): boolean {
-  return report.estimates?.length ? !!recommendedEstimate(report.estimates, q, pick) : hasFinishedPrice(pick);
+export function supportsPick(report: PickReport, q: number, pick: PricePick): boolean {
+  const rows = report.estimates;
+  if (!isOutsideTwin(pick)) return rows?.length ? !!recommendedEstimate(rows, q, pick) : hasFinishedPrice(pick);
+  if (pick.in_house === true || !hasFinishedPrice(pick) || (rows?.length && !matchingRoute(rows, q, pick))) return false;
+  const options = report.decision?.options;
+  if (options === undefined) return true;
+  const pair = options?.[String(q)];
+  const side = pair?.outside;
+  return !!side && side.same_process === true && hasFinishedPrice(side)
+    && (!pick.same_process_outside || pair?.pick === "outside")
+    && side.process === pick.process && side.material === pick.material && side.unit_cost_usd === pick.unit_cost_usd;
 }
 
 /** Old progress entries can name a process without a price. Only the label
  * may use that evidence. Comparisons and totals still require a priced row. */
-export function supportsProcessLabel(report: CostReport, q: number, pick: PricePick): boolean {
-  if (report.estimates?.length || Object.hasOwn(pick, "unit_cost_usd")) return supportsPick(report, q, pick);
+export function supportsProcessLabel(report: PickReport, q: number, pick: PricePick): boolean {
+  if (report.estimates?.length || Object.hasOwn(pick, "unit_cost_usd") || isOutsideTwin(pick)) return supportsPick(report, q, pick);
   return inScope(pick);
 }
 
@@ -91,7 +136,7 @@ export function toolingCrossover(report: CrossoverReport): number | null {
   if (!tools.length || !tools.every(hasFinishedPrice)) return null;
   const picks = Object.entries(d.recommendation ?? {});
   for (const [qty, pick] of picks) {
-    if (!pick || !recommendedEstimate(rows, Number(qty), pick)) return null;
+    if (!pick || !supportsPick(report, Number(qty), pick)) return null;
   }
   if (!d.make_now_process) return picks.some(([, pick]) => pick?.process !== d.tooling_process) ? x : null;
   const make = rows.filter((e) => e.process === d.make_now_process && (!d.make_now_material || e.material === d.make_now_material));
@@ -105,7 +150,7 @@ export function makeForComparison(report: CostReport, q: number): PricePick | nu
   if (!d) return null;
   const pick = d.recommendation?.[String(q)];
   if (pick) {
-    if (!recommendedEstimate(report.estimates, q, pick)) return null;
+    if (!report.estimates?.length || !supportsPick(report, q, pick)) return null;
     if (pick.process !== d.tooling_process) return pick;
   } else if (Object.keys(d.recommendation ?? {}).length) return null;
   if (!d.make_now_process || d.make_now_process === d.tooling_process) return null;

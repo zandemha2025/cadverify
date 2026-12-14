@@ -8,7 +8,7 @@
  * Pure: no React, no fetch, and only relative `.ts` runtime imports, so it runs
  * under `node --test` (model.test.ts).
  */
-import type { CostDriver, CostEstimate, CostReport, Issue, ProcessScore, ValidationResult } from "@/lib/api";
+import type { CostDriver, CostEstimate, CostOptionSide, CostReport, Issue, ProcessScore, ValidationResult } from "@/lib/api";
 import type { OwnedMachine } from "@/lib/verify/machine-api";
 import type { FitFailure, PerRouteFit } from "@/lib/verify/verification";
 import { estimateInterval } from "../../../lib/cost-range.ts";
@@ -1041,6 +1041,7 @@ export interface DecideOption {
   sub: string;
   cost: number | null;
   off: boolean;
+  jobShop?: Pick<CostOptionSide, "lead_low_days" | "lead_high_days">;
   /** The exact estimate the outcome records (process, material, quantity). */
   route: { process: string; material: string; quantity: number } | null;
 }

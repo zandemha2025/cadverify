@@ -140,7 +140,7 @@ export function DecideTicket() {
   const env = p.data.runEnvironment;
   const lead = !isSaved && chosen && chosen.id === picked?.id && !p.decidePick ? "ScaleCAD’s pick · " : "";
   // On your machine the run's machine time leads and the running cost follows; outside, the price leads.
-  const r = chosen?.cost != null ? resOf(chosen.route) : null;
+  const r = chosen?.cost != null && !chosen.jobShop ? resOf(chosen.route) : null;
   const hoursFirst = chosen?.kind === "inhouse" && r?.hoursRun != null;
   const facts = [p.q === 1 ? "1 part" : `${qtyWord(p.q)} parts`];
   if (hoursFirst && r && chosen) {
@@ -272,6 +272,10 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     } else if (lead !== "—") {
       figs.push({ k: "Estimated lead time", v: lead });
     }
+  } else if (!offAt && chosen?.jobShop && chosen.route) {
+    figs.push({ k: "Job shop estimate each", v: optionPrice(chosen), s: `${methodName(chosen.route.process)} · ${chosen.route.material}` });
+    const lead = days(chosen.jobShop.lead_low_days, chosen.jobShop.lead_high_days);
+    if (lead !== "—") figs.push({ k: "Estimated lead time", v: lead });
   } else if (!offAt && chosen?.kind === "supplier" && chosen.cost != null) {
     figs.push({
       k: "Supplier price each",
@@ -358,7 +362,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
               {opts.map((o) => {
                 const on = chosen?.id === o.id;
                 const off = o.off || offAt;
-                const takes = o.cost != null && !p.costOff ? runLine(resOf(o.route), { grade: false }) : null;
+                const takes = o.cost != null && !o.jobShop && !p.costOff ? runLine(resOf(o.route), { grade: false }) : null;
                 return (
                   <button
                     key={o.id}

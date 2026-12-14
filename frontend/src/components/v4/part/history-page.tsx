@@ -22,7 +22,7 @@ import { readVerification } from "@/lib/verify/verification";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { estimateInterval } from "@/lib/cost-range";
 import { CAD_ACCEPT } from "../pending-file";
-import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "./operation-coverage";
+import { hasFinishedPrice, isOutsideTwin, recommendedEstimate, supportsPick, toolingCrossover } from "./operation-coverage";
 import { R } from "../routes";
 import { completedCheck, readPartPrice } from "./checked-record";
 import { invalidateSavedParts } from "../home/cache";
@@ -72,27 +72,28 @@ function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null, yea
   const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
   const q = openingQty(qs, yearly);
   const rec = r.decision?.recommendation?.[String(q)] ?? null;
-  const est = rec && recommendedEstimate(r.estimates, q, rec);
+  const jobShop = rec && isOutsideTwin(rec);
   const v = readVerification(r);
   const excluded = r.estimates.length > 0 && r.estimates.every((e) => e.environment_excluded);
-  const kicker = `Latest check · ${shortId(d.id)} · ${when(d.created_at)}${v?.best_machine ? ` · fits your ${v.best_machine}` : ""}`;
+  const kicker = `Latest check · ${shortId(d.id)} · ${when(d.created_at)}${!jobShop && v?.best_machine ? ` · fits your ${v.best_machine}` : ""}`;
   if (excluded || !rec) {
     const strikes = (v?.env_exclusions ?? []).map((f) => [f.axis || "material", f.human] as [string, string]);
     return { chip: "c-bad", verdict: excluded ? "Ruled out" : "Not priced", title: excluded ? "No route survives the declared conditions" : "No route was priced", line: excluded ? "Price withheld. The declared service conditions rule out every priced route." : r.reason ?? "The record has no recommendation.", rows: strikes.slice(0, 4), kicker };
   }
-  if (!est) return { chip: "c-warn", verdict: "Not priced", title: "No finished price", line: "Recheck the part before using this recommendation.", rows: [], kicker };
-  const range = estimateInterval(est);
+  if (!supportsPick(r, q, rec)) return { chip: "c-warn", verdict: "Not priced", title: "No finished price", line: "Recheck the part before using this recommendation.", rows: [], kicker };
+  const est = recommendedEstimate(r.estimates, q, rec);
+  const range = estimateInterval(est ?? null);
   const crossover = toolingCrossover(r);
   const rows: [string, string][] = [];
   const inHouse = v?.best_machine ? r.estimates.find((e) => e.quantity === q && v.per_route?.[e.process]?.best_machine === v.best_machine && hasFinishedPrice(e)) : null;
   if (inHouse) rows.push([`In-house on your ${v!.best_machine}`, `${money(inHouse.unit_cost_usd)} at ${qtyWord(q)}`]);
   const first = r.decision?.recommendation?.[String(qs[0])];
-  if (first && qs[0] !== q && recommendedEstimate(r.estimates, qs[0], first)) rows.push([`${methodName(first.process)}, ${first.material}`, `${money(first.unit_cost_usd)} at ${qtyWord(qs[0])}`]);
-  rows.push(["Lead time", days(est.lead_time?.low_days, est.lead_time?.high_days)]);
+  if (first && qs[0] !== q && supportsPick(r, qs[0], first)) rows.push([`${methodName(first.process)}${isOutsideTwin(first) ? " at a job shop" : ""}, ${first.material}`, `${money(first.unit_cost_usd)} at ${qtyWord(qs[0])}`]);
+  rows.push(["Lead time", days(rec.lead_low_days ?? est?.lead_time?.low_days, rec.lead_high_days ?? est?.lead_time?.high_days)]);
   return {
     chip: rec.dfm_verdict === "fail" ? "c-bad" : "c-ok",
     verdict: rec.dfm_verdict === "fail" ? "Can't as drawn" : "Can make",
-    title: `${methodName(rec.process)}, ${rec.material}`,
+    title: `${methodName(rec.process)}${jobShop ? " at a job shop" : ""}, ${rec.material}`,
     line: `${money(rec.unit_cost_usd)} each at ${qtyWord(q)}${range.basis ? ` · ${money(range.lo)}–${money(range.hi)} · ${range.basis}` : ""} · ${crossover ? `tooling crossover ≈ ${qtyWord(Math.round(crossover))}` : "no tooling crossover"}`,
     rows,
     kicker,
@@ -585,8 +586,9 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
                 const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
                 const q = openingQty(qs, yearly);
                 const pick = det?.result.decision?.recommendation?.[String(q)];
-                const est = pick && det ? recommendedEstimate(det.result.estimates, q, pick) : null;
-                const rec = est ? pick : null;
+                const rec = pick && det && supportsPick(det.result, q, pick) ? pick : null;
+                const est = rec && det ? recommendedEstimate(det.result.estimates, q, rec) : null;
+                const method = rec ? `${methodName(rec.process)}${isOutsideTwin(rec) ? " at a job shop" : ""}` : null;
                 const crossover = det && toolingCrossover(det.result);
                 const isOpen = open === r.id;
                 const cls = det?.result.material_class;
@@ -596,7 +598,7 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
                       <span>
                         <b>{when(r.created_at)}</b>
                         <small>
-                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, rec ? methodName(rec.process) : det ? "no route priced" : null, qs.length ? `At ${qtyWord(q)}` : null, r.is_stale ? "stale" : null].filter(Boolean).join(" · ")}
+                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, method ?? (det ? "no route priced" : null), qs.length ? `At ${qtyWord(q)}` : null, r.is_stale ? "stale" : null].filter(Boolean).join(" · ")}
                         </small>
                       </span>
                       <span className={`chip ${r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>
@@ -614,10 +616,12 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
                         ) : (
                           <>
                             <span className="num" style={{ color: "var(--ink2)" }}>
-                              {rec ? `${methodName(rec.process)}, ${rec.material} · ${money(rec.unit_cost_usd)} a part at ${qtyWord(q)}` : "No route priced"} · {r.approval_status === "approved" ? "approved" : "unreviewed"}
+                              {rec ? `${method}, ${rec.material} · ${money(rec.unit_cost_usd)} a part at ${qtyWord(q)}` : "No route priced"} · {r.approval_status === "approved" ? "approved" : "unreviewed"}
                             </span>
                             <span className="num" style={{ color: "var(--ink3)" }}>
-                              {est ? `Largest drivers: ${costLines(est).slice(0, 4).map((l) => `${l.name.split(",")[0]} ${money(l.value)}`).join(" · ")}` : "No per-driver breakdown on this record"}
+                              {rec && isOutsideTwin(rec)
+                                ? `Job shop lead time · ${days(rec.lead_low_days, rec.lead_high_days)}`
+                                : est ? `Largest drivers: ${costLines(est).slice(0, 4).map((l) => `${l.name.split(",")[0]} ${money(l.value)}`).join(" · ")}` : "No per-driver breakdown on this record"}
                             </span>
                             {r.disposition_note ? <span style={{ color: "var(--ink2)" }}>“{r.disposition_note}”</span> : null}
                             <span style={{ display: "flex", gap: 12, fontSize: 13, flexWrap: "wrap" }}>

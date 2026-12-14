@@ -34,6 +34,25 @@ const COST: SharedCostLite = {
   assumptions: [],
 };
 
+test("shared job shop prices never copy in-house ranges or lead time, even for a price tie", () => {
+  const mill = COST.estimates[0];
+  for (const usd of [19.73, mill.unit_cost_usd]) {
+    const pick = { process: mill.process, material: mill.material, same_process_outside: true,
+      unit_cost_usd: usd, lead_low_days: 14, lead_high_days: 18 };
+    const d = { ...COST, quantities: [10], decision: { recommendation: { "10": pick } }, estimates: [mill] };
+    assert.equal(pickRange(d, 10), null);
+    assert.match(priceFigs(d)[0].s, /job shop/i);
+    const rows = wayRows(d, 10);
+    assert.equal(rows.length, 1);
+    assert.match(rows[0].name, /job shop/i);
+    assert.equal(rows[0].price, "$" + usd.toFixed(2));
+    assert.equal(rows[0].note, "14–18 days");
+    const held = { ...d, estimates: [{ ...mill, spec_excluded: true }] };
+    assert.deepEqual(priceFigs(held), []);
+    assert.deepEqual(wayRows(held, 10), []);
+  }
+});
+
 test("prices, ways, range and crossover come from the payload", () => {
   assert.deepEqual(priceFigs(COST), [
     { k: "At 10", v: "$118.74", s: "3-axis milling" },

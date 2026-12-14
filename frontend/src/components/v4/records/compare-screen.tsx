@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { R, TABS } from "../routes";
 import { hasFinishedPrice } from "../part/operation-coverage";
+import { days } from "../part/model";
 import { Content, PageHead, cx } from "../ui";
 import { useRecordList, usePartContext, useRecords } from "./api";
 import { Glyph, LoadFailed, NoneYet, RecSheet, RecWorld, Skeleton } from "./common";
@@ -30,10 +31,20 @@ import {
   toolingChart,
   wayTable,
   waysCount,
+  type Cheapest,
   type RecordFacts,
 } from "./facts";
 import { VERDICT, conditionsTag, conditionsText, dateUtc, money, num, parts, rowTime, short, sizeText, volumeText, way, wayLower } from "./words";
 import type { CostDecisionDetail, CostDecisionSummary } from "@/lib/api";
+
+function priceMethod(p: Cheapest) {
+  return `${wayLower(p.process)}${p.jobShop ? " at a job shop" : ""}`;
+}
+
+function leadSuffix(p: Cheapest) {
+  const lead = days(p.leadLo, p.leadHi);
+  return lead === "—" ? "" : ` · ${lead}`;
+}
 
 export function CompareScreen() {
   const sp = useSearchParams();
@@ -126,6 +137,8 @@ export function CompareScreen() {
     // The cheapest way that works as drawn, the one the table marks; the engine's pick is said when it differs.
     const rec = r && qv != null ? cheapestWorkableAt(r, qv) : null;
     const pick = r && qv != null ? cheapestAt(r, qv) : null;
+    const alternative = pick && rec && (pick.process !== rec.process || pick.material !== rec.material || pick.jobShop !== rec.jobShop)
+      ? ` · ScaleCAD’s pick: ${priceMethod(pick)}, ${money(pick.usd)}${leadSuffix(pick)}` : "";
     const ih = r && qv != null ? inHouseAt(r, qv)[0] ?? null : null;
     const verdict = f.verdict && VERDICT[f.verdict] ? VERDICT[f.verdict][0].toLowerCase() : "not checked";
     return {
@@ -136,7 +149,7 @@ export function CompareScreen() {
       ih,
       cost: rec ? money(rec.usd) : "—",
       by: rec
-        ? `cheapest that works at ${qw}, ${wayLower(rec.process)}${rec.leadLo != null && rec.leadHi != null ? ` · ${Math.round(rec.leadLo)}–${Math.round(rec.leadHi)} days` : ""}${pick && pick.process !== rec.process ? ` · ScaleCAD’s pick: ${wayLower(pick.process)}, ${money(pick.usd)}` : ""}`
+        ? `cheapest that works at ${qw}, ${priceMethod(rec)}${leadSuffix(rec)}${alternative}`
         : shared.length
           ? `no pick at ${qw}`
           : "no shared quantity",
@@ -159,9 +172,9 @@ export function CompareScreen() {
     const c = waysCount(r, qv);
     return `${c.ok}${c.redesign ? `, plus ${c.redesign} after a redesign` : ""}`;
   };
-  const pickText = (s: typeof sa, r: ReturnType<typeof rangeOf>) => (s.rec ? `${s.cost}, ${wayLower(s.rec.process)}${r ? `, range ${r.text} (${r.basis})` : ""}` : "no pick");
+  const pickText = (s: typeof sa, r: ReturnType<typeof rangeOf>) => (s.rec ? `${s.cost}, ${priceMethod(s.rec)}${r ? `, range ${r.text} (${r.basis})` : ""}` : "no pick");
   const mineText = (s: typeof sa, f: RecordFacts) => (s.ih ? `${s.ih.machine ?? "your machine"}, ${wayLower(s.ih.process)}, ${money(s.ih.usd)}` : f.verdict && VERDICT[f.verdict] ? VERDICT[f.verdict][0].toLowerCase() : "not checked");
-  const lead = (s: typeof sa) => (s.rec && s.rec.leadLo != null && s.rec.leadHi != null ? `${Math.round(s.rec.leadLo)}–${Math.round(s.rec.leadHi)} days` : "—");
+  const lead = (s: typeof sa) => days(s.rec?.leadLo, s.rec?.leadHi);
   const diffs = ready
     ? [
         { c: "#5B3FC4", t: "Service conditions", s: `A: ${envLong(fa, ctxA?.service_environment)}. B: ${envLong(fb, ctxB?.service_environment)}.` },
@@ -295,12 +308,12 @@ export function CompareScreen() {
             <div className="fig">
               <span>Cheapest, A</span>
               <b className="num">{sa.cost}</b>
-              <small>{sa.rec ? way(sa.rec.process) : "—"}</small>
+              <small>{sa.rec ? priceMethod(sa.rec) : "—"}</small>
             </div>
             <div className="fig">
               <span>Cheapest, B</span>
               <b className="num">{sb.cost}</b>
-              <small>{sb.rec ? way(sb.rec.process) : "—"}</small>
+              <small>{sb.rec ? priceMethod(sb.rec) : "—"}</small>
             </div>
             <div className="fig">
               <span>B ÷ A</span>
@@ -446,7 +459,7 @@ function Cell({ c }: { c: ReturnType<typeof wayTable>[number]["a"] }) {
     <span role="cell">
       <b className={cx(c.state === "redesign" && "w")}>{money(c.usd)}</b>
       <small>
-        {c.band ?? "no range"}
+        {c.jobShop ? "Job shop · " : ""}{c.band ?? "no range"}
         {c.state === "redesign" ? " · needs redesign" : ""}
       </small>
     </span>
@@ -477,6 +490,7 @@ function ToolingPanel({
   const i = chart ? Math.max(0, Math.min(chart.qs.length - 1, si ?? chart.qs.length - 1)) : 0;
   const p = chart ? chartPaths(chart, i) : null;
   const qAt = chart ? chart.qs[i] : null;
+  const makePick = qAt != null ? cheapestAt(d?.result, qAt) : null;
   const mk = chart ? chart.make[i] : null;
   const tl = chart ? chart.tool[i] : null;
   const anyPrice = d?.result.estimates.some(hasFinishedPrice);
@@ -526,7 +540,7 @@ function ToolingPanel({
             </label>
             <div className="rd" aria-live="polite">
               <span>
-                At <b className="num">{parts(qAt)}</b>: make now <b className="num">{mk != null ? `${money(mk)} (${wayLower(chart.makeWay[i])})` : "—"}</b> · with tooling <b className="num">{tl != null ? money(tl) : "—"}</b>
+                At <b className="num">{parts(qAt)}</b>: make now <b className="num">{mk != null ? `${money(mk)} (${makePick?.jobShop && makePick.process === chart.makeWay[i] ? priceMethod(makePick) : wayLower(chart.makeWay[i])})` : "—"}</b> · with tooling <b className="num">{tl != null ? money(tl) : "—"}</b>
               </span>
               <span>
                 <b>{mk == null || tl == null ? "One process has no price here" : mk <= tl ? "Make now is cheaper" : `Tooling is cheaper${chart.toolNeedsRedesign ? ", after a redesign" : ""}`}</b>

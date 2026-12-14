@@ -20,6 +20,7 @@ import {
   costLines,
   days,
   isPriced,
+  methodName,
   money,
   otherQtyNote,
   shouldCostWords,
@@ -51,7 +52,7 @@ function useCostSelection() {
 
 export function CostLayer() {
   const p = usePart();
-  const { selected: sel, estimate, ranked, curves, missing } = useCostSelection();
+  const { selected: sel, estimate, ranked, curves, missing, inHouse } = useCostSelection();
   const on = p.lens === "cost" && !p.costOff && !p.interrupted && !!p.data.cost && p.qs.length > 0;
   const plot = React.useRef<HTMLDivElement>(null);
   const [size, setSize] = React.useState<{ width: number; height: number }>();
@@ -79,7 +80,7 @@ export function CostLayer() {
   };
   if (!on) return null;
   const qi = p.qs.indexOf(p.q);
-  const choice = sel && estimate ? `${sel.name} · ${estimate.material} · ${money(estimate.unit_cost_usd)} each${sel.verdict === "bad" ? " after redesign" : ""}` : missing ?? "No price for this process";
+  const choice = sel && estimate ? `${sel.name}${inHouse ? " in-house" : ""} · ${estimate.material} · ${money(estimate.unit_cost_usd)} each${sel.verdict === "bad" ? " after redesign" : ""}` : missing ?? "No price for this process";
   const selHours = routeResources(estimate, null)?.hoursEach ?? null;
   const crossName = d?.tooling_process ? p.methods.find((m) => m.code === d.tooling_process)?.name.toLowerCase() ?? "tooling" : "tooling";
   return (
@@ -246,13 +247,17 @@ function costTop(p: ReturnType<typeof usePart>, selection: ReturnType<typeof cos
 
 /** The price comparison under the routes: the cheapest at this quantity, its range, and your choice or your machine. */
 function priceFigs(selection: ReturnType<typeof costSelection>, q: number): FigItem[] {
-  const { cheapest, recorded, ranked } = selection;
+  const { cheapest, recorded, ranked, jobShop, savedOutside } = selection;
   const figs: FigItem[] = [];
   if (cheapest) {
     const e = cheapest.prices.get(q)!;
-    figs.push({ k: `Cheapest at ${qtyWord(q)}`, v: money(e.unit_cost_usd), s: `${cheapest.name} · ${e.material}` });
+    figs.push({ k: jobShop ? "Lowest in the table" : `Cheapest at ${qtyWord(q)}`, v: money(e.unit_cost_usd), s: `${cheapest.name} · ${e.material}` });
     const interval = estimateRange(e);
-    if (interval) figs.push({ k: "Cheapest route range", v: interval.range, s: interval.basis });
+    if (interval) figs.push({ k: jobShop ? "Table estimate range" : "Cheapest route range", v: interval.range, s: interval.basis });
+  }
+  if (jobShop) {
+    figs.push({ k: savedOutside ? "Your choice · job shop" : "Job shop estimate", v: money(jobShop.unit_cost_usd),
+      s: `${methodName(jobShop.process)} · ${jobShop.material} · ${days(jobShop.lead_low_days, jobShop.lead_high_days)}` });
   }
   const ih = ranked.find(m => m.inHouse);
   if (recorded?.prices.has(q) && recorded !== cheapest) {
@@ -337,7 +342,7 @@ export function CostSheet() {
   // A check prices six quantities: say which one a new quantity replaces before pricing it (ce-08).
   const oqOut = oqN != null ? replacedBy(p.data.cost?.quantities ?? [], oqN) : null;
   const fx = useFix();
-  const insight = cost ? insightOf(p, fx) : null;
+  const insight = cost && !selection.jobShop ? insightOf(p, fx) : null;
   const d = cost?.decision ?? null;
   const crossover = cost ? toolingCrossover(cost) : null;
   const note = decisionNote(cost);
@@ -477,7 +482,7 @@ export function CostSheet() {
               </div>
             ) : null}
             <p style={{ margin: "6px 12px 0", color: "var(--ink3)", fontSize: 12.5 }}>
-              {cheapest ? `${days(cheapest.prices.get(p.q)!.lead_time?.low_days, cheapest.prices.get(p.q)!.lead_time?.high_days)} for the cheapest. ` : ""}
+              {cheapest && !selection.jobShop ? `${days(cheapest.prices.get(p.q)!.lead_time?.low_days, cheapest.prices.get(p.q)!.lead_time?.high_days)} for the cheapest. ` : ""}
               {p.methods.some((m) => m.inHouse && m.prices.has(p.q)) ? "In-house lead time is machine time on the machines you declared, with no shipping; your own queue isn’t included. " : ""}
               Outside lead times are a queue model, not a quote. {shouldCostWords(cost?.assumptions)}
             </p>

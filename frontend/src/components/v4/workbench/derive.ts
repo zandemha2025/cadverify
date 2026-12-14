@@ -25,7 +25,8 @@ import { deriveBreakeven, readyAt, recommendAt, unitCostAt, type Breakeven, type
 import { flattenIssues, issueProcesses } from "../../../lib/dfm-scope.ts";
 import { estimateInterval } from "../../../lib/cost-range.ts";
 import { parseCalibration } from "../../../lib/cost-views.ts";
-import { finishedRows, gradeKey, hasFinishedPrice, readyToMake, recommendedEstimate, toolingCrossover } from "../part/operation-coverage.ts";
+import { jobShopComparison } from "../part/cost-selection.ts";
+import { finishedRows, gradeKey, hasFinishedPrice, readyToMake, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
 import { openingQty } from "../part/model.ts";
 import { ROUNDING_KEY, footLines, foldedTooling, roundingWords } from "../../../lib/cost-lines.ts";
 import {
@@ -259,6 +260,8 @@ export function costsAt(be: Breakeven, q: number): CostAtRow[] {
 
 export interface DecisionAt {
   curve: ProcessCurve;
+  inHouse: boolean;
+  jobShop: NonNullable<ReturnType<typeof jobShopComparison>>["price"];
   name: string;
   ready: boolean;
   unit: number;
@@ -286,8 +289,12 @@ export function decisionAt(report: CostReport, be: Breakeven, q: number, grade?:
   if (!rec) return null;
   const estimate = estimateFor(report, rec.curve.process, q, rec.curve.material);
   const exact = estimate?.quantity === q && estimate.unit_cost_usd === rec.unitCost;
+  const twin = jobShopComparison(report, q);
+  const inHouse = !!twin?.matches(rec.curve);
   return {
     curve: rec.curve,
+    inHouse,
+    jobShop: inHouse && twin ? twin.price : null,
     name: methodName(rec.curve.process),
     ready: rec.dfmReady,
     unit: rec.unitCost,
@@ -334,7 +341,7 @@ export function crossoverSentence(report: CostReport): string {
   const dec = report.decision;
   if (!dec) return "";
   const procs = [...new Set(Object.entries(dec.recommendation ?? {})
-    .filter(([q, r]) => r && recommendedEstimate(report.estimates, Number(q), r))
+    .filter(([q, r]) => r && supportsPick(report, Number(q), r))
     .map(([, r]) => r.process))];
   if (!procs.length) return "No finished recommendation is available.";
   const head = procs.length === 1
@@ -959,12 +966,12 @@ export function decisionSummary(report: CostReport | null, v: ValidationResult |
   const at = be && q != null ? decisionAt(report, be, q, grade) : null;
   if (grade && q != null) {
     const price = at ? `${at.exact ? "" : "about "}${money(at.unit)} each${at.ready ? "" : " after redesign"}` : "no finished price";
-    lines.push(`Selected ${methodName(grade.process)} / ${grade.material} at quantity ${qtyText(q)} · ${price}`);
+    lines.push(`Selected ${methodName(grade.process)} / ${grade.material}${at?.inHouse ? " in-house" : ""} at quantity ${qtyText(q)} · ${price}`);
     if (at && !at.exact) lines.push("Approximate at this quantity. Recalculate to include batch rounding and minimum charges.");
     return lines.join("\n");
   }
   if (at && q != null) {
-    lines.push(`Make by ${inSentence(at.name)} / ${at.curve.material} at quantity ${qtyText(q)}`);
+    lines.push(`${at.inHouse ? "In-house cost breakdown for" : "Make by"} ${inSentence(at.name)} / ${at.curve.material} at quantity ${qtyText(q)}`);
     if (!at.exact) lines.push("  Approximate at this quantity; re-cost it to include batch rounding and minimum charges.");
   } else {
     lines.push("No make-now pick in this decision.");
@@ -972,9 +979,9 @@ export function decisionSummary(report: CostReport | null, v: ValidationResult |
   const dec = report.decision;
   for (const qty of report.quantities ?? []) {
     const r = dec?.recommendation?.[String(qty)];
-    if (!r || !recommendedEstimate(report.estimates, qty, r)) continue;
+    if (!r || !supportsPick(report, qty, r)) continue;
     const lead = r.lead_low_days != null && r.lead_high_days != null ? `, ${+r.lead_low_days.toFixed(1)}-${+r.lead_high_days.toFixed(1)} days` : "";
-    lines.push(`  qty ${qtyText(qty)}: ${inSentence(methodName(r.process))} — ${money(r.unit_cost_usd)}/unit${lead}`);
+    lines.push(`  qty ${qtyText(qty)}: ${inSentence(methodName(r.process))}${r.same_process_outside ? " at a job shop" : ""} — ${money(r.unit_cost_usd)}/unit${lead}`);
   }
   if (dec) lines.push(crossoverSentence(report));
   const process = at?.curve.process ?? report.routing?.recommended_process ?? null;
