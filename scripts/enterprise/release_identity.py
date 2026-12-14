@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 PRIOR = "4a9ef22f54f3896e19dbc58ef4d6eb426bfcfab7"
-PRIOR_WEB = "89b3e5f7ce461ac884be971f57d89927731ca8ef"
+PRIOR_WEB = "d2ba15496561051f390067171130d95a9e110e5b"
 PRIOR_SCHEMA = "0065_draft_editor"
 INTERMEDIATE_SCHEMA = "0071_workload"
 WORKER_SCHEMA = "0076_release_monitor"
