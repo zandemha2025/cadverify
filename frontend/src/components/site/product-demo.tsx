@@ -57,11 +57,12 @@ function MachineFit() {
         </div>
       </div>
       <figcaption className={styles.reading}>
-        <strong><Check aria-hidden="true" size={16} /> Fits the workshop printer</strong>
+        <strong aria-live="polite" aria-atomic="true">
+          {hours >= workshop.runHours && <Check aria-hidden="true" size={16} />}
+          The part fits. {availableTime(hours)}
+        </strong>
+        <span>{workshop.units} parts take an estimated {workshop.runHours} machine hours.</span>
         <span>The dark box shows the part’s outer dimensions, about {workshop.housing.join(" × ")} mm.</span>
-        <span aria-live="polite" aria-atomic="true">
-          {workshop.units} parts take an estimated {workshop.runHours} machine hours. <b>{availableTime(hours)}</b>
-        </span>
       </figcaption>
     </figure>
   );
@@ -108,14 +109,14 @@ function PrintingCosts({ chosen, select }: { chosen: QuantityView; select: (item
         <strong>{usd(chosen.unitCents)} each · Filament printing</strong>
         {costContext(chosen)}
         <details className={styles.costDetails}>
-          <summary>See the cost breakdown</summary>
+          <summary>Printing costs · {usd(chosen.unitCents)} each</summary>
           <dl>
             <div><dt>Printer time</dt><dd>{usd(printingCosts.machine)}</dd></div>
             <div><dt>Plate setup</dt><dd>{usd(printingCosts.setup)}</dd></div>
             <div><dt>PLA filament</dt><dd>{usd(printingCosts.material)}</dd></div>
             <div><dt>Labor</dt><dd>{usd(chosen.laborCents)}</dd></div>
           </dl>
-          <p>Estimated range per part for {chosen.units.toLocaleString("en-US")} parts is {usd(chosen.lowCents)} to {usd(chosen.highCents)}. This range uses typical rates and hasn’t been checked against completed jobs.</p>
+          <p>Estimated printing cost for {chosen.units.toLocaleString("en-US")} parts is {usd(chosen.lowCents)} to {usd(chosen.highCents)} each. This range uses typical rates and hasn’t been checked against completed jobs.</p>
         </details>
       </figcaption>
     </figure>

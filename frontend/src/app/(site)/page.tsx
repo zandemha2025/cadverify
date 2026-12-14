@@ -4,6 +4,8 @@ import { ArrowUpRight, ShieldCheck } from "lucide-react";
 import { EntryNote, PartSpin, WatchDemo } from "@/components/site/product-intro";
 import { ProductStories } from "@/components/site/product-stories";
 import { SiteCta, SiteShell } from "@/components/site/site-shell";
+import { FREE_CHECK_DETAILS, FREE_PERIOD } from "@/components/v4/check-allowance";
+import { WORK_EMAIL_ACCESS, WORKSPACE_ACCESS } from "@/components/v4/trust/facts";
 import styles from "./home.module.css";
 
 export const metadata: Metadata = {
@@ -26,6 +28,10 @@ const questions = [
   {
     title: "What happens the first time I sign in?",
     detail: "You’ll open your workspace. If your account requires phone verification, you’ll be asked for a code before your first check. You can add machines, shop rates and team members later.",
+  },
+  {
+    title: "What counts as a free check?",
+    detail: `${FREE_PERIOD} ${FREE_CHECK_DETAILS}`,
   },
   {
     title: "Can I start without shop rates or a supplier quote?",
@@ -70,13 +76,13 @@ export default function HomePage() {
           <div>
             <ShieldCheck size={34} aria-hidden="true" />
             <h2 id="before">Before you share a design.</h2>
-            <p>You can open your workspace without uploading a file. Only upload designs you have permission to share with your organization and ScaleCAD.</p>
+            <p>You can open your workspace without uploading a file. Check which workspace is open. Only upload designs you can share with its members and ScaleCAD.</p>
             <Link href="/security">File handling and security <ArrowUpRight size={18} aria-hidden="true" /></Link>
           </div>
           <dl>
             <div>
               <dt>Who can see it?</dt>
-              <dd>Members of your organization can see saved parts. Anyone with a public link can open what it shares. Server operators can access storage.</dd>
+              <dd>{WORK_EMAIL_ACCESS} {WORKSPACE_ACCESS} Anyone with a public link can open what it shares. Server operators can access storage.</dd>
             </div>
             <div>
               <dt>What does ScaleCAD keep?</dt>

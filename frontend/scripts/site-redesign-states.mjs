@@ -400,7 +400,7 @@ try {
   await email.waitFor();
   assert.equal(magicRequests,0);
   evidence.checks.push('Switching from signup to sign-in and back preserves the requested workspace page');
-  await page.locator('.cv-email-tier').filter({hasText:'Free to start. Up to 15 free checks per work email or 3 per personal email. Previous checks count.'}).waitFor();
+  await page.locator('.cv-email-tier').filter({hasText:'Free to start. Up to 15 free checks per work email or 3 per personal email. Free checks don’t reset.'}).waitFor();
   // The API can require the check even when the web process has no SMS setting.
   await page.locator('.cv-email-tier').filter({hasText:'Verify your phone before your first free check.'}).waitFor();
   const notice = page.locator('[data-signup-notice]');
@@ -432,9 +432,9 @@ try {
   await email.fill('person@gmail.com');
   await invalid.waitFor({state:'detached'});
   assert.notEqual(await email.getAttribute('aria-invalid'),'true');
-  await page.locator('.cv-email-tier').filter({hasText:'Up to 3 free checks. Personal email. Previous checks count.'}).waitFor();
+  await page.locator('.cv-email-tier').filter({hasText:'Up to 3 free checks. Personal email. Free checks don’t reset.'}).waitFor();
   await email.fill('Engineer+cell@factory.example');
-  await page.locator('.cv-email-tier').filter({hasText:'Up to 15 free checks. Work email. Previous checks count.'}).waitFor();
+  await page.locator('.cv-email-tier').filter({hasText:'Up to 15 free checks. Work email. Free checks don’t reset.'}).waitFor();
   await email.evaluate(input=>{ input.value='Buyer+cell@factory.example'; });
   await page.getByRole('button',{name:'Try ScaleCAD free',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'Email delivery is temporarily unavailable.'}).waitFor();
