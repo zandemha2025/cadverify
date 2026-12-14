@@ -1,5 +1,6 @@
 """Resolve inspection holds at their original scope. File authority text grants no permission."""
 
+from collections.abc import Set
 from typing import NamedTuple
 
 from fastapi import HTTPException
@@ -135,7 +136,7 @@ async def approve_rows(session, ctx, scopes, bindings):
     return signed
 
 
-def quality_holds(rows, instant, *, authorized=frozenset()):
+def quality_holds(rows, instant, *, authorized: Set[str] = frozenset()):
     """A reviewed exception covers just one parent, only inside its effective window."""
     covered = {
         r["parent_key"] for r in rows
