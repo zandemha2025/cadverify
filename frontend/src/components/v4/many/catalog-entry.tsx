@@ -1,33 +1,17 @@
 "use client";
 
-/**
- * The way into a catalog run from elsewhere (Home, Your shop): "Check a batch
- * of parts", with what the account gets (up to 50 free with a work email,
- * pilot, or pilot-only for personal email). Several files dropped somewhere
- * else are handed straight to the new-run sheet.
- */
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useShell } from "../shell";
-import { catalogAccess, type CatalogAccess } from "./catalog-model";
+import { batchEntryNote, canStartBatch, catalogAccess, type CatalogAccess } from "./catalog-model";
 import { NEW_RUN_HREF } from "./catalog-routes";
 import { setPendingBatch } from "./pending-batch";
 import { listBatches } from "@/lib/api/batch";
 import { lastRunLine } from "./batch-model";
 import { R } from "../routes";
 
-/** "Up to 50 free · files, a folder or a ZIP", by what the account has. */
-export function batchEntryNote(a: CatalogAccess): string {
-  if (a.kind === "free") {
-    const { cap, remaining, used, reserved } = a.usage;
-    if (cap != null && remaining != null && (used ?? 0) + (reserved ?? 0) > 0) return remaining ? `${remaining} of ${cap} free parts left` : `${cap} free parts used · pilot for more`;
-    return `Up to ${cap ?? 50} free · files, a folder or a ZIP`;
-  }
-  if (a.kind === "pilot") return "Files, a folder or a ZIP · no part limit";
-  if (a.kind === "personal") return "Pilot, or 50 free with a work email";
-  return "Files, a folder or a ZIP";
-}
+export { batchEntryNote };
 
 export function useBatchAccess(): CatalogAccess {
   const { usage } = useShell();
@@ -70,6 +54,7 @@ export function useLastRun(): { id: string; name: string; line: string } | null 
 export function BatchEntryRow() {
   const a = useBatchAccess();
   const last = useLastRun();
+  const mayStart = canStartBatch(a);
   return (
     <>
       {last ? (
@@ -81,9 +66,9 @@ export function BatchEntryRow() {
           <i aria-hidden="true">→</i>
         </Link>
       ) : null}
-      <Link href={NEW_RUN_HREF}>
+      <Link href={mayStart ? NEW_RUN_HREF : a.kind === "personal" ? "/pilot" : R.many}>
         <span>
-          Check a batch of parts<small>{batchEntryNote(a)}</small>
+          {mayStart ? "Check a batch of parts" : a.kind === "personal" ? "Plan a batch pilot" : "Batch access"}<small>{batchEntryNote(a)}</small>
         </span>
         <i aria-hidden="true">→</i>
       </Link>
@@ -93,6 +78,8 @@ export function BatchEntryRow() {
 
 /** A button next to the single-part start, with its note. */
 export function BatchEntryButton({ className = "btn" }: { className?: string }) {
+  const access = useBatchAccess();
+  if (!canStartBatch(access)) return null;
   return (
     <Link className={className} href={NEW_RUN_HREF}>
       Check a batch of parts

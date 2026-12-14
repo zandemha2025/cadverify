@@ -24,7 +24,7 @@ export const BATCH_GATE = {
   title: "Batches",
   slot: "Parts, a folder or a ZIP",
   features: [
-    { title: "50 parts free with a work email", text: "A work-email account runs its first 50 catalog parts free; this account has single-part checks", tone: "#E3F1E8" },
+    { title: "Check one part at a time", text: "This account has single-part checks. An eligible work account or pilot lets you check multiple parts together.", tone: "#E3F1E8" },
     { title: "Sorted on your machines", text: "Make in-house, buy outside, needs a new machine, can’t be made as drawn", tone: "#E8EEFB" },
     { title: "Hours and material first", text: "Machine time, material and ownership per part, then the price; CSV and a printable summary", tone: "#ECEEF1" },
   ],

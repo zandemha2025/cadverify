@@ -13,59 +13,42 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { R } from "../routes";
 import { FileTrustLine } from "../trust/file-line";
-import { cadChoiceIssue } from "@/lib/cad-choice";
 import { setPendingFile, setPendingLink } from "../pending-file";
 import { LinkForm, useLinkImportEnabled } from "../part/link-field";
 import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import { cx } from "../ui";
 import { UploadAccessNotice, useShell } from "../shell";
 import { accessNotice } from "../upload-access";
-import { useHandOffBatch } from "../many/catalog-entry";
-import { cadEntries, zipEntryNames } from "../many/catalog-zip";
+import { useBatchAccess, useHandOffBatch } from "../many/catalog-entry";
+import { batchPrompt, canStartBatch } from "../many/catalog-model";
+import { classifyFiles, type HomeChoice } from "./part-choice";
 
-type Dropped = { kind: "ok"; name: string } | { kind: "bad"; text: string } | { kind: "many"; files: File[]; parts?: number };
-
-/** One dropped file: a single part to check, a ZIP of many parts (a catalog run), or not a part. */
-export async function classifyDrop(f: File): Promise<"part" | "parts" | { error: string }> {
-  const error = cadChoiceIssue(f);
-  if (error) return { error };
-  if (!/\.zip$/i.test(f.name)) return "part";
-  // Only the ZIP's central directory is read (its last few KB).
-  const names = await zipEntryNames(f).catch(() => null);
-  return names && cadEntries(names).length > 1 ? "parts" : "part";
-}
-
-export function DropZone() {
+/** Keep the first workspace and the returning drop zone on the same upload path. */
+export function useHomeDrop() {
   const router = useRouter();
   const [drag, setDrag] = React.useState(false);
-  const [drop, setDrop] = React.useState<Dropped | null>(null);
+  const [drop, setDrop] = React.useState<HomeChoice | null>(null);
+  const selection = React.useRef(0);
+  const batch = useBatchAccess();
   const handOff = useHandOffBatch();
-  // An org viewer can't check new parts, so no link either (the shell's viewer line).
   const { checkBlocked, uploadAccess } = useShell();
-  const linkOn = useLinkImportEnabled();
-  const [linking, setLinking] = React.useState(false);
 
-  const take = async (files: FileList | null | undefined) => {
+  React.useEffect(() => () => { selection.current++; }, [checkBlocked, uploadAccess]);
+
+  const take = async (picked: FileList | null | undefined) => {
     setDrag(false);
-    if (!files || !files.length) return;
-    if (files.length > 1) {
-      setDrop({ kind: "many", files: Array.from(files) });
-      return;
+    if (!picked?.length) return;
+    const files = Array.from(picked);
+    const current = ++selection.current;
+    setDrop(null);
+    const choice = await classifyFiles(files);
+    // Reading a ZIP can finish after another selection or leaving this page.
+    if (current !== selection.current) return;
+    setDrop(choice);
+    if (choice.kind === "ok") {
+      setPendingFile(files[0]);
+      router.push(R.check);
     }
-    const f = files[0];
-    const kind = await classifyDrop(f);
-    if (typeof kind === "object") {
-      setDrop({ kind: "bad", text: kind.error });
-      return;
-    }
-    if (kind === "parts") {
-      const names = await zipEntryNames(f).catch(() => null);
-      setDrop({ kind: "many", files: [f], parts: names ? cadEntries(names).length : undefined });
-      return;
-    }
-    setDrop({ kind: "ok", name: f.name });
-    setPendingFile(f);
-    router.push(R.check);
   };
 
   const over = (e: React.DragEvent) => {
@@ -73,6 +56,19 @@ export function DropZone() {
     e.dataTransfer.dropEffect = "copy";
     if (!drag) setDrag(true);
   };
+  const review = drop?.kind === "many" && canStartBatch(batch) ? () => handOff(drop.files) : null;
+  const message = !drop ? null : drop.kind === "bad" ? drop.text
+    : drop.kind === "many" ? batchPrompt(batch, drop.files.length, drop.parts)
+    : "Checking now";
+  return { drag, setDrag, take, over, drop, batch, review, message };
+}
+
+export function DropZone() {
+  const router = useRouter();
+  const { drag, setDrag, take, over, drop, review, message } = useHomeDrop();
+  const { checkBlocked, uploadAccess } = useShell();
+  const linkOn = useLinkImportEnabled();
+  const [linking, setLinking] = React.useState(false);
 
   if (accessNotice[uploadAccess]) return <div className="panel" style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: 14 }}><UploadAccessNotice /></div>;
   if (checkBlocked) return (
@@ -88,7 +84,6 @@ export function DropZone() {
     </div>
   );
   const title = drag ? "Drop to check it" : drop?.kind === "ok" ? drop.name : "Drop a part to check it";
-  const msg = !drop ? null : drop.kind === "ok" ? "Checking now" : drop.kind === "many" ? (drop.parts ? `${drop.files[0].name} has ${drop.parts} parts. Check them together as a batch.` : `${drop.files.length} files dropped. Check them together as a batch.`) : drop.text;
 
   return (
     <div
@@ -119,9 +114,9 @@ export function DropZone() {
         />
       ) : null}
       <FileTrustLine />
-      {msg ? (
+      {message ? (
         <span className={drop?.kind === "ok" ? "h-ok" : "h-msg"} role="status">
-          {msg}
+          {message}
         </span>
       ) : null}
       {linking ? null : <span className="h-acts">
@@ -148,9 +143,9 @@ export function DropZone() {
             Open
           </Link>
         ) : null}
-        {drop?.kind === "many" ? (
-          <button className="btn sm" type="button" onClick={() => handOff(drop.files)}>
-            Check {drop.parts ?? drop.files.length} as a batch
+        {review ? (
+          <button className="btn sm" type="button" onClick={review}>
+            Review batch
           </button>
         ) : null}
       </span>}

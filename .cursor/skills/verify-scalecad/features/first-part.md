@@ -13,6 +13,12 @@ At 320 and 1440 pixels, change **Time available** from 80 to 120 hours, then use
 
 On phones, seek to each of the seven caption cues. Confirm the order size, cost and redesign condition stay readable below the playback controls. Follow **How your files are handled** and confirm the first screen explains shared access. Look for separate locations for saved files and temporary uploads. Settings cannot verify physical residency. The signup privacy link must precede the submit button. A viewer should see saved parts without an invitation to spend checks.
 
+## Confirm entry conditions and alternate paths
+
+* Read the phone requirement on signup with the API rule enabled and the web setting absent. Check the fallback when the public allowance is unavailable. No number is collected at signup.
+* In the pilot form, simulate autofill in the hidden website field. Check the warning, retained details and zero requests. Retry with the unchanged details. The browser simulation must record only one request even after the first response is lost. The service tests check how receipts are persisted.
+* At 320 pixels on a personal account choose a ZIP containing two generated parts. Count the files inside, offer a single part and confirm no file was sent. At desktop width give the work account seven free catalog parts. Choose the same ZIP, review the batch and match its name and allowance before a run starts. Use `home/part-choice.test.ts` for the exhausted, unknown, loading and pilot states.
+
 ## Check email sign-in
 
 The hosted conversion job uses [account-landing.mjs](../../../../frontend/scripts/account-landing.mjs) with a fresh signing secret and a [disposable recipient](../../../../scripts/e2e/account-landing.py). It signs and rotates a link locally on the runner. It skips the email provider and does not establish delivery.

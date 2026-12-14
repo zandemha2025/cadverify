@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
+import { storedZip } from "../src/components/v4/many/catalog-zip.ts";
 import { BoxGeometry, Mesh } from "three";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
@@ -343,6 +344,60 @@ async function explore() {
 async function select(file, button = selectButton) {
   const [picker] = await Promise.all([page.waitForEvent("filechooser"), button.tap()]);
   await picker.setFiles(file);
+}
+
+async function checkArchiveChoice(usage) {
+  const zip = await storedZip(["housing.stl", "工場/spacer.stl"].map((name, i) => ({
+    name, data: new Blob([makePart(name, 20 + i).buffer]),
+  })));
+  const file = { name: "two-parts.zip", mimeType: "application/zip", buffer: Buffer.from(await zip.arrayBuffer()) };
+  const drop = page.getByTestId("home-drop");
+  const review = drop.getByRole("button", { name: "Review batch", exact: true });
+  for (const eligible of [false, true]) {
+    step(eligible ? "A two-part ZIP reaches batch review with the actual allowance" :
+      "A personal account can choose one part without entering a gated batch");
+    const width = eligible ? 1440 : 320;
+    await page.setViewportSize({ width, height: eligible ? 900 : 568 });
+    const catalog = { eligible, unlimited: false, cap: eligible ? 7 : 0, remaining: eligible ? 7 : 0, used: 0, reserved: 0 };
+    await page.route(usage, async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.fulfill({ response, json: { ...await response.json(), plan: "free", catalog } });
+    });
+    try {
+      await page.goto(base + "/app", { waitUntil: "networkidle" });
+      await selectButton.waitFor();
+      const before = posts.length;
+      await select(file);
+      const hint = drop.getByRole("status").filter({ hasText: "2 CAD files" });
+      await hint.waitFor();
+      await center(hint);
+      await fits();
+      if (eligible) {
+        await review.waitFor();
+        assert.match(await drop.innerText(), /7 free/);
+        await frame("archive-1440");
+        await review.click();
+        await page.waitForURL(url => url.pathname === "/app/many" && url.searchParams.get("new") === "1");
+        await page.getByText(file.name, { exact: true }).first().waitFor();
+        await page.getByText("7 free catalog parts", { exact: true }).first().waitFor();
+        await frame("archive-review-1440");
+      } else {
+        assert.match(await hint.innerText(), /choose one part/i);
+        assert.equal(await review.count(), 0);
+        assert.equal(await drop.getByRole("link", { name: "Check a batch of parts" }).count(), 0);
+        await frame("archive-320");
+        await select({ name: "empty.stl", mimeType: "model/stl", buffer: Buffer.alloc(0) });
+        await drop.getByRole("alert").filter({ hasText: "empty" }).waitFor();
+        assert.equal(await hint.count(), 0);
+      }
+      assert.equal(posts.slice(before).filter(p => p.startsWith("/api/proxy/")).length, 0);
+      verified({ width, simulatedAllowance: catalog.cap, cadEntries: 2, reviewed: eligible, fileRequests: 0 });
+    } finally {
+      await page.unroute(usage);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
 }
 
 async function provePhoneHandoff(userId) {
@@ -904,6 +959,7 @@ try {
   verified({ simulated: "phone required", messagesSent: 0 });
   await provePhoneHandoff(userId);
   await page.unroute(usage);
+  await checkArchiveChoice(usage);
   await page.goto(base + "/app", { waitUntil: "networkidle" });
   await selectButton.waitFor();
   finishPublic();

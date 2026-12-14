@@ -14,21 +14,19 @@
 import * as React from "react";
 import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { fetchCostDecision, type CostDecisionDetail } from "@/lib/api";
 import { useAuth } from "@/components/ui/auth-provider";
-import { setPendingFile } from "../pending-file";
 import { R } from "../routes";
 import { CAD_LIMIT } from "@/lib/upload-limit";
 import { FileTrustLine } from "../trust/file-line";
 import { UploadAccessNotice, useShell } from "../shell";
 import { accessNotice, allowanceNote } from "../upload-access";
-import { BatchEntryButton, BatchEntryRow, batchEntryNote, useBatchAccess, useHandOffBatch } from "../many/catalog-entry";
+import { BatchEntryButton, BatchEntryRow, batchEntryNote, useBatchAccess } from "../many/catalog-entry";
 import { cx } from "../ui";
 import { Frame, Column, Head } from "../home/frame";
 import { PartialAlert, Skeleton } from "../home/states";
 import { PartThumb } from "../home/thumb";
-import { classifyDrop } from "../home/drop";
+import { useHomeDrop } from "../home/drop";
 import { recentRows, yoursOf, type HomeInput } from "../home/home-derive";
 import * as api from "../home/data";
 import { allowanceLines, firstSteps, homeMode, materialWord, ranOnMachines, resumeCard, type FirstStep, type HomeMode } from "./first-run";
@@ -381,36 +379,8 @@ function SetupSheet({ steps, done, foot, onDismiss }: { steps: FirstStep[]; done
 
 /** "Your own part": drop or choose one file; it checks right away and opens on its own page. */
 function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: string | null } }) {
-  const router = useRouter();
-  const [drag, setDrag] = React.useState(false);
-  const [msg, setMsg] = React.useState<{ kind: "bad" | "many" | "ok"; text: string } | null>(null);
-  const [many, setMany] = React.useState<File[]>([]);
-  const handOff = useHandOffBatch();
-  const batch = useBatchAccess();
+  const { drag, setDrag, take, over, drop, batch, review, message } = useHomeDrop();
   const { uploadAccess, checkBlocked, usage } = useShell();
-  const take = async (files: FileList | null | undefined) => {
-    setDrag(false);
-    if (!files || !files.length) return;
-    if (files.length > 1) {
-      setMany(Array.from(files));
-      return setMsg({ kind: "many", text: `${files.length} files dropped. Check them together as a batch.` });
-    }
-    const f = files[0];
-    const kind = await classifyDrop(f);
-    if (typeof kind === "object") return setMsg({ kind: "bad", text: kind.error });
-    if (kind === "parts") {
-      setMany([f]);
-      return setMsg({ kind: "many", text: `${f.name} has several parts. Check them together as a batch.` });
-    }
-    setMsg({ kind: "ok", text: `${f.name} · checking now` });
-    setPendingFile(f);
-    router.push(R.check);
-  };
-  const over = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-    if (!drag) setDrag(true);
-  };
   if (accessNotice[uploadAccess]) return (
     <section className="nb-way" aria-labelledby="nb-w1">
       <h2 id="nb-w1">Upload a 3D model</h2>
@@ -452,14 +422,14 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
             </svg>
           </span>
           <span>{drag ? "Drop to check it" : lines.drop}</span>
-          {msg ? (
-            <span className={msg.kind === "ok" ? "nb-ok" : "nb-msg"} role={msg.kind === "bad" ? "alert" : "status"}>
-              {msg.text}
-              {msg.kind === "many" ? (
+          {drop ? (
+            <span className={drop.kind === "ok" ? "nb-ok" : "nb-msg"} role={drop.kind === "bad" ? "alert" : "status"}>
+              {message}
+              {review ? (
                 <>
                   {" "}
-                  <button className="h-link" type="button" onClick={() => handOff(many)}>
-                    Check {many.length} as a batch
+                  <button className="h-link" type="button" onClick={review}>
+                    Review batch
                   </button>
                 </>
               ) : null}

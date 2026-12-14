@@ -763,6 +763,32 @@ export function catalogAccess(u: unknown): CatalogAccess {
   };
 }
 
+/** A multi-file choice is a review before upload. The service checks final access and allowance. */
+export function canStartBatch(a: CatalogAccess): boolean {
+  return a.kind === "pilot" || (a.kind === "free" && a.usage.remaining !== 0 && a.usage.cap !== 0);
+}
+
+export function batchPrompt(a: CatalogAccess, fileCount: number, archiveParts?: number): string {
+  const picked = archiveParts ? `This ZIP contains ${archiveParts} CAD files.` : `${fileCount} files selected.`;
+  if (canStartBatch(a)) return picked + " Review the batch before uploading.";
+  const why = a.kind === "personal" ? "This account checks one part at a time."
+    : a.kind === "free" ? "No free batch checks remain." : "Batch access is unconfirmed.";
+  const action = archiveParts ? "Unzip it and choose one part." : "Choose one part.";
+  return `${picked} ${why} ${action}`;
+}
+
+export function batchEntryNote(a: CatalogAccess): string {
+  if (a.kind === "free") {
+    const { cap, remaining, used, reserved } = a.usage;
+    if (cap != null && remaining != null && ((used ?? 0) + (reserved ?? 0) > 0 || !remaining))
+      return remaining ? `${remaining} of ${cap} free parts left` : "Free batch checks used · pilot for more";
+    if (cap != null) return `Up to ${cap} free · files, a folder or a ZIP`;
+  }
+  if (a.kind === "pilot") return "Files, a folder or a ZIP · no part limit";
+  if (a.kind === "personal") return "Multiple parts need an eligible work account or a pilot";
+  return "Files, a folder or a ZIP";
+}
+
 /** "50 free catalog parts", "38 of 50 free parts left", "Free parts used". */
 export function allowanceText(a: CatalogAccess): string {
   if (a.kind === "pilot") return "Pilot plan · no part limit";
