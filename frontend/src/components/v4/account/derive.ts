@@ -8,7 +8,7 @@
  * reads "Not measured yet" or "—", never 0.
  */
 import { isDeletedAccount, personLabel } from "../../../lib/person-label.ts";
-import { R } from "../routes.ts";
+import { R, SUPPLIER_REPLIES } from "../routes.ts";
 
 export type OrgRole = "viewer" | "member" | "admin";
 export const ORG_ROLES: OrgRole[] = ["viewer", "member", "admin"];
@@ -423,7 +423,8 @@ export type NotificationRow = {
 const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 
 /** Where a notification opens in v4. */
-export function notificationHref(row: Pick<NotificationRow, "dest" | "source_type" | "source_id">): string {
+export function notificationHref(row: Pick<NotificationRow, "kind" | "dest" | "source_type" | "source_id">): string {
+  if (row.kind === "quote.received") return SUPPLIER_REPLIES;
   if (row.source_type === "cost_decision" && ULID.test(row.source_id ?? "")) return R.record(row.source_id as string);
   if (row.source_type === "catalog_run" && ULID.test(row.source_id ?? "")) return R.batch(row.source_id as string);
   if (row.source_type === "change_request" || row.dest === "calibration") return R.changes;
@@ -432,6 +433,7 @@ export function notificationHref(row: Pick<NotificationRow, "dest" | "source_typ
 }
 
 export function kindName(row: Pick<NotificationRow, "kind" | "title">): string {
+  if (row.kind === "quote.received") return row.title || "Unverified quote";
   if (row.kind === "decision.created") return "Check recorded";
   if (row.kind === "catalog.run_finished") return "Catalog run finished";
   if (row.kind === "governance.change_requested") return "Change needs review";
@@ -451,6 +453,15 @@ export function partOf(row: Pick<NotificationRow, "metadata" | "title" | "kind">
 }
 
 export type NotificationGroup = { key: string; file: string; kind: string; items: NotificationRow[]; unread: number; latest: string | null; isPart: boolean };
+
+export function notificationGroupLink({ items, isPart }: NotificationGroup) {
+  const first = items[0];
+  if (first && items.every((row) => row.kind === first.kind)) {
+    if (first.kind === "quote.received") return { href: notificationHref(first), label: "Review replies" };
+    if (first.kind === "catalog.run_finished") return { href: notificationHref(first), label: "Open the run" };
+  }
+  return isPart ? { href: R.records, label: "Open records" } : { href: R.changes, label: "Open changes" };
+}
 
 /** Group by part (newest group first); org-wide notifications group by kind. */
 export function groupNotifications(rows: NotificationRow[]): NotificationGroup[] {

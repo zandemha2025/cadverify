@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkBuyerReplies, submitReply } from "./buyer-replies.mjs";
 import { execFileSync } from "node:child_process";
 
 const quantity = 10_000;
@@ -167,6 +168,7 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   proof.checks.push({ name: proof.current });
   await checkHandoff({ page, base, metal, proof, frame });
   await checkTypedPrice({ page, base, metal, proof, frame, fits, visit });
+  await checkBuyerReplies({ page, base, proof, frame, fits });
 }
 
 async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit }) {
@@ -325,6 +327,10 @@ async function checkHandoff({ page, base, metal, proof, frame }) {
         assert(await target.evaluate(el => el.getBoundingClientRect().left >= 0 &&
           el.getBoundingClientRect().right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1));
         await frame("finished-supplier-" + n, guest);
+        if (n === 17) {
+          await submitReply(guest, body, frame);
+          assert.deepEqual(errors, []);
+        }
       } finally {
         const revoked = await owner.delete(record + "/share", change);
         assert.equal(revoked.status(), 200);

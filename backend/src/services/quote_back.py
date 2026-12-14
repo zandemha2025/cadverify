@@ -112,13 +112,14 @@ async def submit_quote_back(
         vendor_quote_id=receipt,
         notes=notes,
     ))
+    price = notification_service.quote_dollars(unit_cost)
     await notification_service.emit_notification(
         session,
         org_id=d.org_id,
         kind="quote.received",
-        title=f"Unverified quote: {shop or 'a vendor'} — ${unit_cost:,.2f} each at {quantity:,}",
+        title=f"Unverified quote: {shop or 'a vendor'} — {price} each at {quantity:,}",
         body=(f"{d.filename or 'a shared part'}: {process} via share link, "
-              f"${unit_cost:,.2f} per part at quantity {quantity:,}"
+              f"{price} per part at quantity {quantity:,}"
               + (f", lead {lead_days} days" if lead_days else "")
               + ". Review the reply in Shop, Actual costs. This reply is excluded from calibration."),
         dest="records",

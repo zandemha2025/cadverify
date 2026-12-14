@@ -1,0 +1,94 @@
+// The conversion job owns both isolated browser contexts and always revokes its cost-only link.
+import assert from "node:assert/strict";
+import { disposable } from "./workspace-privacy.mjs";
+
+const shop = "Fixture shop · 長崎 · القاهرة";
+const route = "/app/shop/actuals?view=replies";
+const price = "$0.004";
+
+export async function submitReply(guest, body, frame) {
+  assert(disposable(process.env) && new URL(guest.url()).origin === "http://localhost:3000");
+  assert.equal(body.quote_enabled, true);
+  assert.equal(body.quantity, 17);
+  const form = guest.getByRole("region", { name: "Send your quote" });
+  if (!body.process) await form.getByLabel("Manufacturing process").selectOption("cnc_3axis");
+  await form.getByLabel("Price each (USD)").fill("0.004");
+  await form.getByLabel("Lead time (days, optional)").fill("7");
+  await form.getByLabel("Shop (optional)").fill(shop);
+  const send = form.getByRole("button", { name: "Send quote" });
+  await send.scrollIntoViewIfNeeded();
+  await frame("reply-submit-320", guest);
+  const [posted] = await Promise.all([
+    guest.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/quote")),
+    send.click(),
+  ]);
+  assert.equal(posted.status(), 200);
+  const result = await posted.json();
+  assert.equal(result.quantity, 17);
+  assert.equal(result.process, body.process || "cnc_3axis");
+  const sent = guest.getByRole("region", { name: "Quote sent" });
+  await sent.waitFor();
+  assert.match(await sent.innerText(), /quantity 17/);
+  await sent.scrollIntoViewIfNeeded();
+  await frame("reply-sent-320", guest);
+}
+
+export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
+  assert(disposable(process.env) && base === "http://localhost:3000");
+  proof.current = "Open the unread supplier reply after the part link closes";
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(base + "/app/account/notifications");
+  await page.getByRole("button", { name: /^Unread\b/ }).click();
+  const notice = page.getByRole("button").filter({ hasText: shop });
+  await notice.click();
+  const group = page.getByRole("link", { name: "Review replies" });
+  await group.waitFor();
+  assert((await notice.innerText()).includes(price));
+  const open = page.getByRole("link", { name: /^Open notification:/ }).first();
+  assert.equal(await group.getAttribute("href"), route);
+  assert.equal(await open.getAttribute("href"), route);
+  await frame("reply-alert-1440");
+  await open.click();
+
+  const panel = page.getByRole("region", { name: "Unverified quotes" });
+  const reply = panel.getByRole("article").filter({ hasText: shop });
+  await reply.waitFor();
+  assert.equal(page.url(), base + route);
+  const summary = await reply.innerText();
+  assert(summary.includes(price + " each") && summary.includes("17 parts"));
+  await reply.locator("summary").click();
+  await reply.getByText(/Supplier lead time · 7 days/).waitFor();
+  await fits();
+  await frame("reply-open-1440");
+  proof.checks.push({ name: proof.current, unitUsd: 0.004, quantity: 17, leadDays: 7, unverified: true });
+
+  proof.current = "Recover a sub-cent price after an empty search at phone width";
+  await page.setViewportSize({ width: 320, height: 740 });
+  await fits();
+  assert(await reply.evaluate(el => [el, ...el.querySelectorAll("h3,p,summary")].every(
+    x => x.scrollWidth <= x.clientWidth + 1)));
+  await frame("reply-open-320");
+  const search = panel.getByRole("searchbox");
+  await search.fill("Missing shop".repeat(60));
+  await panel.getByText("No matching replies.").waitFor();
+  assert.equal(await reply.count(), 0);
+  await fits();
+  await frame("reply-empty-320");
+  await search.fill("القاهرة");
+  await reply.waitFor();
+  await panel.getByRole("button", { name: "Clear search" }).click();
+  assert.equal(await search.inputValue(), "");
+  await page.getByRole("link", { name: "All actual costs" }).click();
+  const jobs = page.getByRole("region", { name: "Logged actuals" });
+  const back = jobs.getByRole("link", { name: "Supplier replies" });
+  await back.waitFor();
+  const actual = await jobs.locator(".tr").filter({ hasText: shop }).innerText();
+  assert(actual.includes(price) && actual.includes("Unverified"));
+  await back.scrollIntoViewIfNeeded();
+  await fits();
+  await frame("reply-actuals-320");
+  await back.click();
+  await reply.waitFor();
+  assert.equal(page.url(), base + route);
+  proof.checks.push({ name: proof.current, cleared: true, unitUsd: 0.004, unverified: true });
+}

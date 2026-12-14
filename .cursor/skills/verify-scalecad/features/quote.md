@@ -4,7 +4,13 @@
 Open process, buyer-selected process, exact quantity, optional lead time, duplicate receipt, unverified evidence.
 
 ## How to get to it (user POV)
-Open the buyer's part link, read the requirements, select a process if needed and submit a price. Buyers find receipts under Your shop → Actual costs → Logged actuals.
+Open the buyer's part link, read the requirements, select a process if needed and submit a price. A buyer opens an unread quote from Notifications or follows **Supplier replies** in Your shop → Actual costs → Logged actuals. Search by shop, part or quantity. Expand **Review reply** and compare the price, date and terms. Replies stay unverified and outside calibration.
+
+## Buyer check
+
+In the hosted website job, [the supplier and buyer check](../../../../frontend/scripts/buyer-replies.mjs) uses the disposable 17-part request created by [the pricing check](../../../../frontend/scripts/first-cost.mjs). Submit $0.004 each and a seven-day lead time in a second browser context. Confirm the buyer can open the quote from **Unread** after the link closes. Follow the group and item destinations. They must omit quote details and identifiers.
+
+Check the exact price, quantity, lead time and unverified label. At phone width, search for an absent shop, recover the row by its Arabic name and follow **All actual costs** back to the same price. Keep the `reply-*` frames and `finished-price.json` from the conversion artifact. Use the isolated tests in `actuals-derive.test.ts` to find an older reply after 26 newer jobs.
 
 ## Driving it with Playwright
 Use the two generated part links. Enter $12.75 for Price each. Start Shop (optional) with `StudyShop` so the verifier can find both receipts. Enter 7 days for 420 units and 3650 days for 1,000,000 units. Check Send quote stays disabled without a process, select 5-axis milling, submit and wait for Quote sent. Confirm both quantities, prices, processes and unverified flags in `stored.json`. Open the legacy link and require a request for a fresh link.

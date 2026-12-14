@@ -4,6 +4,7 @@
  * one part. Floors mirror the backend: groundtruth_service.MIN_REAL_RECORDS and
  * costing/groundtruth.MIN_RESIDUALS (a test reads both from the Python source).
  */
+import { supplierDollars } from "../part/buy-price.ts";
 import type { EstimateRow, GroundTruthIn } from "./shop-api";
 
 /** Real (non-stand-in) records an organization needs before recalibration runs. */
@@ -18,6 +19,7 @@ export type GtRecord = {
   /** Empty when the actual carries machine hours only. */
   actual_unit_cost_usd: number | null;
   stand_in: boolean;
+  currency?: string;
   unverified_quote?: boolean;
   shop?: string | null;
   notes?: string | null;
@@ -37,6 +39,23 @@ export type GtRecord = {
   match_basis?: string | null;
   evidence_sha256?: string | null;
 };
+
+/** Search the complete reply list, newest first. Never infer a reply from free text. */
+export function supplierReplies<T extends GtRecord>(rows: T[], query: string): T[] {
+  const needle = query.trim().normalize().toLowerCase();
+  return rows.filter((row) => row.unverified_quote === true && (!needle ||
+    [row.shop, row.part_number, row.part_id, String(row.quantity)].some(
+      (value) => value?.normalize().toLowerCase().includes(needle),
+    )));
+}
+
+export function loggedUnitCost({
+  actual_unit_cost_usd: cost, currency,
+}: Pick<GtRecord, "actual_unit_cost_usd" | "currency">): string {
+  if (cost == null || !Number.isFinite(cost)) return "—";
+  if (currency && currency !== "USD") return currency + " " + cost.toLocaleString("en-US", { maximumFractionDigits: 6 });
+  return supplierDollars(cost);
+}
 
 export function countRecords(records: GtRecord[] | null): { real: number; standIn: number } {
   const real = (records ?? []).filter((r) => !r.stand_in).length;

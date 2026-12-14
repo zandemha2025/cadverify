@@ -7,6 +7,7 @@ records remain the domain tables.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Optional, cast
 
 from fastapi import HTTPException
@@ -356,20 +357,54 @@ async def mark_all_read(
     return len(rows), when
 
 
+def quote_dollars(unit_cost: float) -> str:
+    """Match the supplier price on the buyer's screen without rounding the stored quote."""
+    amount = Decimal(str(unit_cost)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    whole, fraction = f"{amount:,f}".split(".")
+    return f"${whole}.{fraction.rstrip('0').ljust(2, '0')}"
+
+
+def _notification_text(row: Notification) -> tuple[str, str | None]:
+    """Repair only the former two-decimal template at read time. Keep source text intact."""
+    title, body = row.title, row.body
+    if row.kind != "quote.received" or not isinstance(row.metadata_json, dict):
+        return title, body
+    price = row.metadata_json.get("unit_cost_usd")
+    quantity = row.metadata_json.get("quantity")
+    if type(price) not in (int, float) or not 0.0001 <= price <= 10_000_000:
+        return title, body
+    if type(quantity) is not int or not 1 <= quantity <= 2_147_483_647:
+        return title, body
+    rounded = f"${price:,.2f}"
+    suffix = f" — {rounded} each at {quantity:,}"
+    if not title.startswith("Unverified quote: ") or not title.endswith(suffix):
+        return title, body
+    precise = quote_dollars(price)
+    if precise == rounded:
+        return title, body
+    title = f"{title.removesuffix(suffix)} — {precise} each at {quantity:,}"
+    if body:
+        start, match, end = body.rpartition(f" via share link, {rounded} per part at quantity {quantity:,}")
+        if match:
+            body = f"{start} via share link, {precise} per part at quantity {quantity:,}{end}"
+    return title, body
+
+
 def serialize_notification(
     row: Notification,
     *,
     read_at: Optional[datetime] = None,
     dismissed_at: Optional[datetime] = None,
 ) -> dict:
+    title, body = _notification_text(row)
     return {
         "id": row.ulid,
         "kind": row.kind,
         "severity": row.severity,
         "status": row.status,
         "audience_role": row.audience_role,
-        "title": row.title,
-        "body": row.body,
+        "title": title,
+        "body": body,
         "dest": row.dest,
         "source_type": row.source_type,
         "source_id": row.source_id,
