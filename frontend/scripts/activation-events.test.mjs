@@ -13,18 +13,19 @@ const view = event("$pageview", "visitor", { surface: "site", $pathname: "/", st
 const click = event("site_create_account_clicked", "visitor");
 const identify = event("$identify", "member", { $anon_distinct_id: "visitor" });
 const signup = event("signup_completed", "member", { auth_provider: "password" });
+const ready = event("saved_part_result_ready", "member");
 const open = event("saved_part_result_opened", "member");
 const sync = event("account_context_synced", "member");
-const good = [view, click, identify, signup, open, sync];
+const good = [view, click, identify, signup, ready, open, sync];
 
 test("one consented homepage, password signup and result can be joined despite batched delivery", () => {
-  const proof = verifyConversion([signup, open, view, sync, identify, click], ["private-id"], capture);
-  assert.deepEqual(proof, { signedOutVisits: 1, accountClicks: 1, passwordSignups: 1, joined: true, resultsOpened: 1 });
+  const proof = verifyConversion([signup, open, view, sync, identify, click, ready], ["private-id"], capture);
+  assert.deepEqual(proof, { signedOutVisits: 1, accountClicks: 1, passwordSignups: 1, joined: true, resultsReady: 1, resultsOpened: 1 });
   assert.doesNotMatch(JSON.stringify(proof), /visitor|member/);
 });
 
 test("capture follows consent, the visit, signup and focus even when account updates arrive late", () => {
-  const visit = [at(view, 100), at(click, 200), at(identify, 300), at(signup, 400), open, at(sync, 1100)];
+  const visit = [at(view, 100), at(click, 200), at(identify, 300), at(signup, 400), open, at(sync, 1100), at(ready, 700)];
   assert(verifyConversion(visit.toReversed(), [], capture).joined);
   assert(verifyConversion([...visit.with(2, at(identify, 520)), at(sync, 1200)], [], capture).joined);
   for (const [index, time] of [[0, 99], [0, 201], [1, 401], [3, 1001], [4, 999]]) {
@@ -33,6 +34,18 @@ test("capture follows consent, the visit, signup and focus even when account upd
   assert.throws(() => verifyConversion([...visit, at(event("other", "visitor"), 99)], [], capture));
   assert.throws(() => verifyConversion(visit, [], { ...capture, consentedAt: undefined }));
   assert.throws(() => verifyConversion(visit, [], { ...capture, consentedAt: 0 }));
+});
+
+test("one ready event belongs to this signup and precedes focus regardless of delivery order", () => {
+  const visit = [at(view, 100), at(click, 200), at(identify, 300), at(signup, 400), at(ready, 700), at(open, 1100), sync];
+  assert.equal(verifyConversion(visit.toReversed(), [], capture).resultsReady, 1);
+  assert.throws(() => verifyConversion([...visit, ready], [], capture));
+  for (const other of [
+    event(ready.event, "another"),
+    event(ready.event, "member", { $current_url: "https://example.invalid/" }),
+    at(ready, 399),
+    at(ready, 1001),
+  ]) assert.throws(() => verifyConversion(visit.with(4, other), [], capture));
 });
 
 test("the consent update belongs to the account opening the answer", () => {
@@ -51,7 +64,7 @@ test("a missing or duplicate outcome, another member or a split anonymous sessio
     [1, event(click.event, "previous")],
     [2, event("$identify", "member", { $anon_distinct_id: "previous" })],
     [3, event(signup.event, "member", { auth_provider: "sso" })],
-    [4, event(open.event, "previous")],
+    [5, event(open.event, "previous")],
   ]) assert.throws(() => verifyConversion(good.with(...change), [], capture));
 });
 
@@ -77,7 +90,7 @@ test("the browser collector reads the SDK request bodies and rejects unreadable 
 
 test("late delivery cannot turn an unopened or unrelated result into an answer", () => {
   const early = { ...open, timestamp: new Date(999).toISOString() };
-  assert.throws(() => verifyConversion([early, sync, ...good.slice(0, 4)], [], capture));
+  assert.throws(() => verifyConversion(good.with(5, early), [], capture));
   assert.throws(() => verifyConversion([...good, event("$identify", "other", { $anon_distinct_id: "visitor" })], [], capture));
   for (const bad of ["https://example.invalid/", undefined]) {
     assert.throws(() => verifyConversion(good.with(1, event(click.event, "visitor", { $current_url: bad })), [], capture));

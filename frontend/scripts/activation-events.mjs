@@ -34,21 +34,23 @@ export function verifyConversion(events, privateValues, { base, consentedAt, foc
   const home = one("$pageview", p => p.surface === "site" && p.$pathname === "/" && p.status === "signed_out");
   const click = one("site_create_account_clicked");
   const signup = one("signup_completed");
+  const ready = one("saved_part_result_ready");
   const opened = one("saved_part_result_opened");
   const visitor = home.properties.distinct_id;
   const member = opened.properties.distinct_id;
   assert(visitor && member && visitor !== member && click.properties.distinct_id === visitor, "Wrong visitor at account entry");
   assert(signup.properties.auth_provider === "password" && [visitor, member].includes(signup.properties.distinct_id), "Wrong signup");
+  assert(ready.properties.distinct_id === member, "Saved answer belongs to another account");
   const link = one("$identify").properties;
   assert(link.$anon_distinct_id === visitor && link.distinct_id === member, "Unexpected identity link");
   const syncs = events.filter(row => row.event === "account_context_synced");
   assert(syncs.length && syncs.every(row => row.properties.distinct_id === member), "Missing or unrelated account update");
-  for (const row of [home, click, signup, opened, ...syncs]) {
+  for (const row of [home, click, signup, ready, opened, ...syncs]) {
     assert(row.properties.$current_url?.startsWith(base + "/"), "Event missing its site origin");
   }
-  const [visited, clicked, created, answered] = [home, click, signup, opened].map(row => Date.parse(row.timestamp));
+  const [visited, clicked, created, saved, answered] = [home, click, signup, ready, opened].map(row => Date.parse(row.timestamp));
   assert(visited <= clicked && clicked <= created, "Signup preceded the visit or click");
-  assert(Number.isSafeInteger(focusedAt) && created <= focusedAt && focusedAt <= answered,
-    "Focus must follow signup and precede activation");
-  return { signedOutVisits: 1, accountClicks: 1, passwordSignups: 1, joined: true, resultsOpened: 1 };
+  assert(created <= saved && saved <= focusedAt, "The result must be ready between signup and focus");
+  assert(Number.isSafeInteger(focusedAt) && focusedAt <= answered, "The answer must receive focus before activation");
+  return { signedOutVisits: 1, accountClicks: 1, passwordSignups: 1, joined: true, resultsReady: 1, resultsOpened: 1 };
 }

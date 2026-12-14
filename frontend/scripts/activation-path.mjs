@@ -38,7 +38,7 @@ const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "star
 const report = { commit, passed: false, stage: "Start the isolated web process" };
 const events = [];
 const counted = new Set(["$pageview", "site_create_account_clicked", "$identify", "signup_completed",
-  "account_context_synced", "saved_part_result_opened"]);
+  "account_context_synced", "saved_part_result_ready", "saved_part_result_opened"]);
 const seen = name => events.some(e => e.event === name);
 const faults = new Set();
 let sinks = 0;
@@ -177,6 +177,7 @@ try {
   assert(matches, "Missing, public or unrelated record");
   const panel = page.getByRole("status", { name: "Checked", exact: true });
   await panel.getByText("Record saved", { exact: true }).waitFor();
+  await waitForEvent("saved_part_result_ready");
   assert(!seen("saved_part_result_opened"), "Counted a result before opening it");
   report.unopenedResultsCounted = 0;
 
