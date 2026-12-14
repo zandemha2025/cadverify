@@ -126,9 +126,40 @@ try {
   page=await context.newPage();
   page.on('pageerror', error => browserErrors.push(error.name));
   const finishPublicEntry=watchPublicFiles(page);
-  await page.route('https://challenges.cloudflare.com/**',r=>r.fulfill({contentType:'application/javascript',body:`window.turnstile={render(el,opts){window.__token=opts;queueMicrotask(()=>opts.callback('ui-test-token'));return 'test'},reset(){queueMicrotask(()=>window.__token.callback('ui-test-token'))},remove(){}};`}));
+  let blockChallenge=true;
+  let challengeLoads=0;
+  const retry=page.getByRole('button',{name:'Retry security check',exact:true});
+  const blocked=page.getByRole('alert').filter({hasText:'allow challenges.cloudflare.com'});
+  const widget=page.locator('[data-test-challenge]');
+  await page.route('https://challenges.cloudflare.com/**',route=>{
+    challengeLoads++;
+    if (blockChallenge) return route.abort('failed');
+    return route.fulfill({contentType:'application/javascript',body:`
+      window.turnstile={
+        render(el,opts){
+          const box=document.createElement('div');
+          box.dataset.testChallenge=opts.size;
+          box.style.width=opts.size==='compact'?'150px':'300px';
+          box.style.height=opts.size==='compact'?'140px':'65px';
+          el.append(box);
+          window.__token=opts;
+          queueMicrotask(()=>opts.callback('ui-test-token'));
+          return 'test';
+        },
+        remove(){document.querySelector('[data-test-challenge]')?.remove()}
+      };`});
+  });
+  await page.setViewportSize({width:320,height:740});
   await page.goto(base+'/login');
+  await blocked.waitFor();
   await companyLink(companyLogin);
+  await emptyFrame('security-blocked-login-320');
+  blockChallenge=false;
+  await retry.press('Enter');
+  await widget.waitFor();
+  assert.equal(await widget.getAttribute('data-test-challenge'),'compact');
+  assert.equal(magicRequests,0,'A security retry must not send a link');
+  evidence.checks.push('A blocked sign-in challenge explains the error and retries with the keyboard');
   const create=page.getByRole('link',{name:/Create an account/i});
   await create.click();
   await page.waitForURL(url=>url.pathname==='/signup');
@@ -137,8 +168,43 @@ try {
   await companyLink('Sign in with your company account');
   assert.equal(magicRequests,0,'Navigation cannot request an email');
   evidence.checks.push('Sign in opens one email-only signup screen without sending a link');
-  await page.goto(base+'/signup?next=%2Fapp%2Fmany%3Fnew%3D1');
+  const destination='/app/many?new=1';
+  const directedSignup='/signup?next='+encodeURIComponent(destination);
+  blockChallenge=true;
+  await page.goto(base+directedSignup);
   const email=page.getByRole('textbox',{name:'Work email',exact:true});
+  const send=page.getByRole('button',{name:'Try ScaleCAD free',exact:true});
+  await blocked.waitFor();
+  assert(await send.isDisabled());
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await emptyFrame('security-blocked-signup-320');
+  await email.fill('person@factory.example');
+  blockChallenge=false;
+  const beforeRetry=challengeLoads;
+  await retry.click();
+  await widget.waitFor();
+  assert.equal(challengeLoads,beforeRetry+1);
+  assert.equal(await email.inputValue(),'person@factory.example');
+  assert.equal(await widget.getAttribute('data-test-challenge'),'compact');
+  await page.waitForFunction(()=>!document.querySelector('.cv-signup-card button[type="submit"]').disabled);
+  await page.evaluate(()=>window.__token['expired-callback']());
+  await page.getByRole('alert').filter({hasText:'security check expired'}).waitFor();
+  assert(await send.isDisabled());
+  await retry.click();
+  await widget.waitFor();
+  await page.waitForFunction(()=>!document.querySelector('.cv-signup-card button[type="submit"]').disabled);
+  assert.equal(await email.inputValue(),'person@factory.example');
+  assert.equal(magicRequests,0);
+  evidence.checks.push('Blocked and expired signup checks require a fresh answer without losing the email');
+  const existing=page.getByRole('main').getByRole('link',{name:'Sign in',exact:true});
+  assert.equal(await existing.getAttribute('href'),'/login?next='+encodeURIComponent(destination));
+  await existing.click();
+  await page.waitForURL(url=>url.pathname==='/login' && url.searchParams.get('next')===destination);
+  await create.click();
+  await page.waitForURL(base+directedSignup);
+  await email.waitFor();
+  assert.equal(magicRequests,0);
+  evidence.checks.push('Switching from signup to sign-in and back preserves the requested workspace page');
   await page.getByText('New accounts start with 15 free checks for work email or 3 for personal email.',{exact:true}).waitFor();
   await email.fill('person@gmail.com');
   await page.getByText('New personal accounts start with 3 free checks.',{exact:true}).waitFor();
@@ -167,6 +233,41 @@ try {
   confirmedEmail='engineer@factory.example';
   assert.equal(magicRequests,3,'One refused request and two successful submissions');
   evidence.checks.push('Magic-link retry preserves the return path and displays only confirmed recipients');
+  await page.goto(base+'/signup?next=%2F%2Fother.example');
+  await existing.waitFor();
+  assert.equal(await existing.getAttribute('href'),'/login','An external return path must be discarded');
+
+  const pilotPath='**/api/pilot/request';
+  let pilotReads=0;
+  let pilotWrites=0;
+  await page.route(pilotPath,route=>{
+    if (route.request().method()!=='GET') {
+      pilotWrites++;
+      return route.abort('failed');
+    }
+    if (++pilotReads===1) return route.fulfill({status:503,json:{}});
+    return route.continue();
+  });
+  blockChallenge=true;
+  await page.goto(base+'/pilot#pilot');
+  const pilot=page.getByRole('form',{name:'Plan a pilot'});
+  const requestButton=pilot.getByRole('button',{name:'Send request'});
+  await pilot.getByRole('alert').filter({hasText:'email us directly'}).waitFor();
+  assert(await requestButton.isDisabled());
+  await pilot.getByLabel('Your question').fill('Will a pilot review this fixture?');
+  await retry.click();
+  await blocked.waitFor();
+  assert(await requestButton.isDisabled());
+  blockChallenge=false;
+  await retry.click();
+  await widget.waitFor();
+  await page.waitForFunction(()=>!document.querySelector('.cv-pilot-form button[type="submit"]').disabled);
+  assert.equal(await pilot.getByLabel('Your question').inputValue(),'Will a pilot review this fixture?');
+  assert.equal(pilotReads,2);
+  assert.equal(pilotWrites,0);
+  assert.equal(magicRequests,3);
+  await page.unroute(pilotPath);
+  evidence.checks.push('Retrying pilot settings and a blocked challenge keeps the question and sends no request');
   await page.setViewportSize({width:320,height:740});
   await page.goto(base, {waitUntil:'load'});
   await checkPublicPage(page,'/');

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { ArrowUpRight } from "lucide-react";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
+import { track } from "@/lib/analytics";
 import { PILOT_WORKFLOWS } from "@/lib/site/navigation";
 
 function errorMessage(data: unknown, fallback: string): string {
@@ -16,6 +17,7 @@ function errorMessage(data: unknown, fallback: string): string {
 export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
   const [siteKey, setSiteKey] = React.useState<string | null>(null);
   const [securityReady, setSecurityReady] = React.useState(false);
+  const [securityAttempt, retrySecurity] = React.useState(0);
   const [turnstileToken, setTurnstileToken] = React.useState<string | null>(null);
   const [turnstileReset, setTurnstileReset] = React.useState(0);
   const [nonce, setNonce] = React.useState<string | undefined>();
@@ -27,20 +29,29 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
   React.useEffect(() => {
     setNonce(document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce || undefined);
     const controller = new AbortController();
+    let live = true;
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
     fetch("/api/pilot/request", { cache: "no-store", signal: controller.signal })
       .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(errorMessage(data, "Security check unavailable."));
-        const key = typeof data.turnstileSiteKey === "string" ? data.turnstileSiteKey : null;
+        const data = await res.json();
+        if (!live) return;
+        const key = data?.turnstileSiteKey;
+        if (!res.ok || (key !== null && (typeof key !== "string" || !key.trim()))) {
+          throw new Error("Missing security settings");
+        }
         setSiteKey(key);
         setSecurityReady(true);
       })
-      .catch((cause) => {
-        if (cause instanceof DOMException && cause.name === "AbortError") return;
-        setError(cause instanceof Error ? cause.message : "Security check unavailable.");
-      });
-    return () => controller.abort();
-  }, []);
+      .catch(() => {
+        if (live) setError("The security check couldn’t load. Try again or email us directly.");
+      })
+      .finally(() => window.clearTimeout(timeout));
+    return () => {
+      live = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [securityAttempt]);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -84,6 +95,7 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
         return;
       }
       setReceipt(data.receipt);
+      track("pilot_request_received");
       formElement.reset();
       requestId.current = null;
     } catch {
@@ -114,6 +126,12 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
         </div>
         {siteKey && <TurnstileWidget siteKey={siteKey} nonce={nonce} resetSignal={turnstileReset} onToken={setTurnstileToken} />}
         {error && <p role="alert" className="cv-form-note">{error}</p>}
+        {!securityReady && (error
+          ? <button type="button" className="cv-text-link" onClick={() => {
+              setError(null);
+              retrySecurity(value => value + 1);
+            }}>Retry security check</button>
+          : <p role="status" className="cv-form-note">Loading security check…</p>)}
         <button className="cv-button" type="submit" disabled={submitting || !securityReady || Boolean(siteKey && !turnstileToken)}>
           {submitting ? "Sending…" : "Send request"} <ArrowUpRight size={17} aria-hidden="true" />
         </button>
