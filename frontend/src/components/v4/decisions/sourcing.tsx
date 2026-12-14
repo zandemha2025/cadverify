@@ -11,11 +11,13 @@ import { safeId, stamp } from "./domain";
 import { Contacts, AccountProof } from "./sourcing-contacts";
 import { SourcingRelease } from "./sourcing-release";
 import { RequestView } from "./sourcing-detail";
+import { ConfirmRevoke } from "./sourcing-parts";
 import { inboxPath, sentPath, sentTab, contactTab, readRequest, type Invitation } from "./sourcing-model";
 
-function Requests({ buyer }: { buyer: boolean }) {
+function Requests({ mode }: { mode: "inbox" | "sent" | "revoke" }) {
+  const buyer = mode !== "inbox";
   const items = useRead<{ invitations: Invitation[] }>(buyer ? sentPath : inboxPath);
-  const rows = items.data?.invitations;
+  const rows = items.loading || items.error ? null : items.data?.invitations;
   return (
     <div className="desk-stack">
       <div className="desk-spread">
@@ -41,13 +43,23 @@ function Requests({ buyer }: { buyer: boolean }) {
                 </div>
                 <div className="desk-actions">
                   <Badge status={i.status} />
-                  <Link className="btn sm" href={readRequest(i.id, buyer)}>
-                    Open request
-                  </Link>
+                  {mode === "revoke" ? (
+                    i.usage_id && i.status !== "superseded" && i.status !== "revoked" && (
+                      <ConfirmRevoke path={sentPath + "/" + i.id} kind="request" done={items.retry} />
+                    )
+                  ) : (
+                    <Link className="btn sm" href={readRequest(i.id, buyer)}>
+                      Open request
+                    </Link>
+                  )}
                 </div>
               </li>
             ))}
           </ul>
+        ) : mode === "revoke" ? (
+          <Empty title="No sent requests">
+            <p>There are no requests you can revoke here.</p>
+          </Empty>
         ) : buyer ? (
           <Empty title="No sent requests">
             <p>Start with a reviewed decision in the work queue. Open it and choose Review supplier access.</p>
@@ -69,15 +81,33 @@ function Requests({ buyer }: { buyer: boolean }) {
 }
 export function Sourcing() {
   const params = useSearchParams();
-  const { organization } = useShell();
+  const { organization, uploadAccess, checkBlocked } = useShell();
   const { user } = useAuth();
   const buyer = !!(
+    !checkBlocked &&
     organization &&
     ["admin", "member"].includes(organization.org_role) &&
     user &&
     ["analyst", "admin"].includes(user.role)
   );
   const admin = buyer && organization?.org_role === "admin";
+  if (uploadAccess === "controlled" || uploadAccess === "paused") {
+    if (!buyer)
+      return (
+        <Empty title="Supplier requests unavailable">
+          <p>Only a buyer with release access can revoke a sent request.</p>
+        </Empty>
+      );
+    return (
+      <div className="desk-stack">
+        <ScreenTitle
+          title="Supplier requests"
+          subtitle="You can revoke access to sent requests. The inbox, request details and new requests are unavailable."
+        />
+        <Requests key={uploadAccess} mode="revoke" />
+      </div>
+    );
+  }
   const tab = params.get("tab");
   const usage = safeId(params.get("usage")),
     sent = safeId(params.get("sent")),
@@ -138,7 +168,7 @@ export function Sourcing() {
           </Link>
         )}
       </nav>
-      {tab === "contacts" ? <Contacts /> : <Requests key={tab} buyer={tab === "sent"} />}
+      {tab === "contacts" ? <Contacts /> : <Requests key={tab} mode={tab === "sent" ? "sent" : "inbox"} />}
     </div>
   );
 }
