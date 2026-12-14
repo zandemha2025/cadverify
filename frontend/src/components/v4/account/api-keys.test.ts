@@ -76,7 +76,8 @@ test("no answer from ScaleCAD reads as unreachable (the page then looks for a ke
   const { b } = backend([new Error("reset")]);
   const r = await mintWith(b, "sess", { kind: "create", name: "x", scope: "read", expiresInDays: null }, owner);
   assert.ok(!r.ok && r.status === 503 && r.made === null);
-  assert.ok(!r.ok && (await mintWith(b, null, { kind: "rotate", id: 1 }, owner)).status === 401);
+  const signedOut = await mintWith(b, null, { kind: "rotate", id: 1 }, owner);
+  assert.ok(!signedOut.ok && signedOut.status === 401);
 });
 
 test("the secret never travels in a cookie the browser can read", () => {
@@ -104,6 +105,12 @@ test("access and expiry wording", () => {
 
 test("a seven-day policy reaches the key service with the selected organization", async () => {
   const { b, calls } = backend([json(200, { id: 7, prefix: "AbCd1234", scope: "read_write", secret: SECRET })]);
-  await mintWith(b, "sess", { kind: "create", name: "Directory", scope: "read_write", expiresInDays: 7, orgId: "workshop" });
+  const selected = { ...owner, orgId: "workshop" };
+  const result = await mintWith(b, "sess", {
+    kind: "create", name: "Directory", scope: "read_write", expiresInDays: 7, orgId: selected.orgId,
+  }, selected);
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers.get("x-scalecad-workspace-id"), "workshop");
   assert.deepEqual(calls[0].body, { name: "Directory", scope: "read_write", expires_in_days: 7, expected_org_id: "workshop" });
 });
