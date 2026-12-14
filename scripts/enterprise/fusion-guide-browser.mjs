@@ -38,6 +38,10 @@ try {
   await page.keyboard.press("Enter");
   await page.waitForURL(base + "/api-reference/fusion");
   await page.getByRole("heading", { name: "Check a saved Fusion revision", level: 1 }).waitFor();
+  const robots = page.locator('meta[name="robots"]');
+  await robots.waitFor({ state: "attached" });
+  check("The local experiment asks search engines to leave it out of results",
+    /\bnoindex\b/i.test(await robots.getAttribute("content")));
   const body = await page.locator("article").innerText();
   check(
     "The first screen explains why native host support remains unverified",

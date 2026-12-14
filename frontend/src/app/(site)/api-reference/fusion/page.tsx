@@ -3,6 +3,7 @@ import { DocumentPage } from "@/components/site/document-page";
 
 export const metadata: Metadata = {
   title: "Fusion revision checks · Local experiment — ScaleCAD",
+  robots: { index: false },
   description:
     "Review a synthetic STEP export, confirm its destination and verify the saved revision in a disposable test site.",
   alternates: { canonical: "/api-reference/fusion" },
