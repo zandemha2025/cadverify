@@ -11,7 +11,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { R } from "../routes";
 import { setPendingFile } from "../pending-file";
-import { useShell } from "../shell";
+import { UploadAccessNotice, useShell } from "../shell";
+import { accessNotice, allowanceNote } from "../upload-access";
 import { CAD_LIMIT } from "@/lib/upload-limit";
 import { FileTrustLine } from "../trust/file-line";
 import { cx } from "../ui";
@@ -40,8 +41,9 @@ type Usage = ReturnType<typeof useShell>["usage"];
 
 /** The allowance facts for the dialog header: "15 free checks left · Each part uses 1". */
 function allowance(u: Usage): React.ReactNode[] {
-  if (!u) return [<span key="e">Each part uses 1 check</span>];
+  if (!u) return [];
   if (u.unlimited) return [<span key="p">Pilot plan</span>, <span key="n">Checks aren&apos;t capped</span>];
+  if (!u.remaining) return [<span key="e">{allowanceNote(u)}</span>];
   if (u.plan === "pro")
     return [
       <span key="l">
@@ -112,7 +114,7 @@ function CloseX({ onClose, label = "Close" }: { onClose: () => void; label?: str
 
 export function GetStarted({ onClose }: { onClose: () => void }) {
   const router = useRouter();
-  const { usage } = useShell();
+  const { usage, uploadAccess, checkBlocked } = useShell();
   return (
     <Modal labelledBy="gs-title" onClose={onClose}>
       <div className="h-hd">
@@ -127,6 +129,17 @@ export function GetStarted({ onClose }: { onClose: () => void }) {
         <CloseX onClose={onClose} />
       </div>
       <div className="h-opts">
+        {accessNotice[uploadAccess] ? (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}><UploadAccessNotice /></div>
+        ) : checkBlocked ? (
+          <Link className="h-opt" href={R.parts} onClick={rememberWelcomeSeen}>
+            <span style={{ gridColumn: "1 / -1", overflowWrap: "anywhere" }}><b>Open your parts</b><small>{checkBlocked}</small></span>
+          </Link>
+        ) : uploadAccess === "phone" ? (
+          <Link className="h-opt" href={R.phone + "?next=" + encodeURIComponent(R.home)} onClick={rememberWelcomeSeen}>
+            <span style={{ gridColumn: "1 / -1" }}><b>Verify phone</b><small>Verify your phone before choosing a file.</small></span>
+          </Link>
+        ) : (
         <label className="h-opt main">
           <input
             type="file"
@@ -153,6 +166,7 @@ export function GetStarted({ onClose }: { onClose: () => void }) {
           </span>
           <span aria-hidden="true">→</span>
         </label>
+        )}
         <Link className="h-opt" href={R.studio} onClick={rememberWelcomeSeen}>
           <span className="h-ico">
             <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -167,7 +181,7 @@ export function GetStarted({ onClose }: { onClose: () => void }) {
           <span aria-hidden="true">→</span>
         </Link>
       </div>
-      <FileTrustLine style={{ margin: "0 24px 12px", maxWidth: "none", textAlign: "left" }} />
+      {uploadAccess === "ready" && <FileTrustLine style={{ margin: "0 24px 12px", maxWidth: "none", textAlign: "left" }} />}
       <div className="h-dfoot">
         <span>Costs use typical rates until you add your machines and rates.</span>
         <span className="h-r">

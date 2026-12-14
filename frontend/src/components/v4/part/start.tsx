@@ -9,7 +9,8 @@ import { fetchCostDecisions } from "@/lib/api";
 import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import { R } from "../routes";
 import { cx } from "../ui";
-import { useShell } from "../shell";
+import { UploadAccessNotice, useShell } from "../shell";
+import { accessNotice, allowanceNote } from "../upload-access";
 import { checkedBefore } from "../onboard/checked";
 import { FileTrustLine } from "../trust/file-line";
 import { CAD_LIMIT, needsStoredCheck } from "@/lib/upload-limit";
@@ -49,7 +50,7 @@ export function StartScreen({
   /** What the cost breakdown's Check another part (or an old issue link) carried. */
   carried?: CheckContext;
 }) {
-  const { usage, checkBlocked } = useShell();
+  const { usage, checkBlocked, uploadAccess } = useShell();
   const [over, setOver] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [machines, setMachines] = React.useState<number | null>(null);
@@ -64,13 +65,13 @@ export function StartScreen({
   const [seen, setSeen] = React.useState<{ file: File; checked: boolean | null } | null>(null);
   React.useEffect(() => {
     // A big or compressed file isn't read here: its fingerprint is taken on the worker.
-    if (!file || issue || needsStoredCheck(file)) return;
+    if (uploadAccess !== "ready" || !file || issue || needsStoredCheck(file)) return;
     let live = true;
     void checkedBefore(file).then((checked) => live && setSeen({ file, checked }));
     return () => {
       live = false;
     };
-  }, [file, issue]);
+  }, [file, issue, uploadAccess]);
   React.useEffect(() => {
     listMachines().then((p) => setMachines(p.machines.length)).catch(() => setMachines(null));
     fetchCostDecisions({ limit: 1 }).then((p) => setChecked(p.cost_decisions.length)).catch(() => setChecked(null));
@@ -86,7 +87,8 @@ export function StartScreen({
     </span>
   );
   const before = file && seen?.file === file && seen.checked === true;
-  const uses = before ? " · checked before, so it doesn’t use another check" : usage && !usage.unlimited ? ` · uses 1 of ${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} checks` : " · uses 1 check";
+  const uses = before ? "checked before, so it doesn’t use another check" : allowanceNote(usage) ??
+    (usage ? `uses 1 of ${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} ${usage.remaining === 1 ? "check" : "checks"}` : "");
   const steps: [string, string, boolean | null, string | null][] = [
     ["First part", "A STEP, STL or IGES file.", checked == null ? null : checked > 0, null],
     ["Service conditions", "Rules out materials that won't survive heat, pressure or chemicals.", null, R.setup],
@@ -110,11 +112,13 @@ export function StartScreen({
           </p>
         </div>
         {notice ? <div style={{ position: "absolute", left: "calc(33% - 300px)", width: 600, top: 96, zIndex: 3 }}>{notice}</div> : null}
-        {checkBlocked ? (
+        {accessNotice[uploadAccess] ? (
+          <div className="plinth"><UploadAccessNotice /></div>
+        ) : checkBlocked ? (
           // An org viewer: the org's parts and records are open, new checks are not.
           <div className="plinth" role="note" aria-label="Read-only access">
             <b>Read-only access</b>
-            <span>{checkBlocked}</span>
+            <span style={{ overflowWrap: "anywhere" }}>{checkBlocked}</span>
             <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", justifyContent: "center" }}>
               <Link className="btn ink" href={R.parts}>
                 Open your parts
@@ -124,10 +128,10 @@ export function StartScreen({
               </Link>
             </span>
           </div>
-        ) : usage?.phone_verification_required ? (
+        ) : uploadAccess === "phone" ? (
           <div className="plinth">
             <b>Verify your phone before choosing a file.</b>
-            <Link className="btn ink" href={R.phone + "?next=" + encodeURIComponent(R.check)}>Verify phone</Link>
+            <Link className="btn ink" href={R.phone + "?next=" + encodeURIComponent(R.check + (typeof window === "undefined" ? "" : window.location.search))}>Verify phone</Link>
           </div>
         ) : (
         <div
@@ -158,7 +162,7 @@ export function StartScreen({
             </svg>
           </span>
           <b aria-live="polite" dir="auto" style={{ overflowWrap: "anywhere", maxWidth: "100%" }}>{file ? file.name : over ? "Drop one file" : linking ? "Paste a share link" : "Drop a STEP, STL or IGES file"}</b>
-          <span role={issue ? "alert" : undefined}>{file ? (issue ? issue : `${mb(file.size)} · ready to check${uses}`) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
+          <span role={issue ? "alert" : undefined}>{file ? (issue ? issue : `${mb(file.size)} · ready to check · ${uses}`) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
           {file ? (
             <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6 }}>
               {issue ? null : (

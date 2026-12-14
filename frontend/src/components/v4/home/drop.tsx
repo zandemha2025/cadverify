@@ -18,7 +18,8 @@ import { setPendingFile, setPendingLink } from "../pending-file";
 import { LinkForm, useLinkImportEnabled } from "../part/link-field";
 import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import { cx } from "../ui";
-import { useShell } from "../shell";
+import { UploadAccessNotice, useShell } from "../shell";
+import { accessNotice } from "../upload-access";
 import { useHandOffBatch } from "../many/catalog-entry";
 import { cadEntries, zipEntryNames } from "../many/catalog-zip";
 
@@ -40,8 +41,8 @@ export function DropZone() {
   const [drop, setDrop] = React.useState<Dropped | null>(null);
   const handOff = useHandOffBatch();
   // An org viewer can't check new parts, so no link either (the shell's viewer line).
-  const { checkBlocked, usage } = useShell();
-  const linkOn = useLinkImportEnabled() && !checkBlocked;
+  const { checkBlocked, uploadAccess } = useShell();
+  const linkOn = useLinkImportEnabled();
   const [linking, setLinking] = React.useState(false);
 
   const take = async (files: FileList | null | undefined) => {
@@ -73,7 +74,14 @@ export function DropZone() {
     if (!drag) setDrag(true);
   };
 
-  if (!checkBlocked && usage?.phone_verification_required) return (
+  if (accessNotice[uploadAccess]) return <div className="panel" style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: 14 }}><UploadAccessNotice /></div>;
+  if (checkBlocked) return (
+    <div className="panel" role="note" aria-label="Read-only access">
+      <p style={{ overflowWrap: "anywhere" }}>{checkBlocked}</p>
+      <Link className="btn ink" href={R.parts}>Open your parts</Link>
+    </div>
+  );
+  if (uploadAccess === "phone") return (
     <div className="panel">
       <p>Verify your phone before choosing a file. We’ll text you a code.</p>
       <Link className="btn ink" href={R.phone + "?next=" + encodeURIComponent(R.home)}>Verify phone</Link>

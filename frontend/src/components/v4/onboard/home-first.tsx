@@ -21,7 +21,8 @@ import { setPendingFile } from "../pending-file";
 import { R } from "../routes";
 import { CAD_LIMIT } from "@/lib/upload-limit";
 import { FileTrustLine } from "../trust/file-line";
-import { useShell } from "../shell";
+import { UploadAccessNotice, useShell } from "../shell";
+import { accessNotice, allowanceNote } from "../upload-access";
 import { BatchEntryButton, BatchEntryRow, batchEntryNote, useBatchAccess, useHandOffBatch } from "../many/catalog-entry";
 import { cx } from "../ui";
 import { Frame, Column, Head } from "../home/frame";
@@ -104,7 +105,7 @@ export function FirstHome({
   overlay: React.ReactNode;
   onDismiss?: () => void;
 }) {
-  const { usage, pickFile } = useShell();
+  const { usage, pickFile, uploadAccess, checkBlocked } = useShell();
   const headRef = React.useRef<HTMLDivElement>(null);
   const x = useExtra(input, mode);
 
@@ -155,7 +156,7 @@ export function FirstHome({
     mode === "back" && input.records ? `${input.records.length}${input.recordsMore ? "+" : ""} ${input.records.length === 1 ? "record" : "records"}` : null,
     checksFact,
     catalogFact,
-    nMachines == null ? null : nMachines ? `${nMachines} ${nMachines === 1 ? "machine" : "machines"}` : mode === "first" ? "No machines yet" : "No machines",
+    nMachines == null ? null : nMachines ? `${nMachines} ${nMachines === 1 ? "machine" : "machines"}` : "No machines",
     input.rates ? `Rates: ${input.rates.using_governed ? "your rate card" : "Default v0, typical"}` : null,
   ]).filter((f): f is string => Boolean(f));
 
@@ -273,12 +274,16 @@ export function FirstHome({
                 <span>{left != null ? `${left} ${usage?.plan === "pro" ? "Pro" : "free"} ${left === 1 ? "check" : "checks"} left` : ""}</span>
               </div>
               <div className="nb-alt3">
-                <button type="button" onClick={pickFile}>
-                  <span>
-                    Your own part<small>STEP, STL or IGES</small>
-                  </span>
-                  <i aria-hidden="true">→</i>
-                </button>
+                {accessNotice[uploadAccess] ? <div><UploadAccessNotice /></div> : checkBlocked ? (
+                  <p role="note" style={{ overflowWrap: "anywhere" }}>{checkBlocked}</p>
+                ) : (
+                  <button type="button" onClick={pickFile}>
+                    <span>
+                      Your own part<small>{uploadAccess === "phone" ? "Verify your phone before choosing a file." : "STEP, STL or IGES"}</small>
+                    </span>
+                    <i aria-hidden="true">→</i>
+                  </button>
+                )}
                 <Link href={R.studio}>
                   <span>
                     A simple part<small>Design Studio</small>
@@ -368,7 +373,7 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
   const [many, setMany] = React.useState<File[]>([]);
   const handOff = useHandOffBatch();
   const batch = useBatchAccess();
-  const { usage, checkBlocked } = useShell();
+  const { uploadAccess, checkBlocked, usage } = useShell();
   const take = async (files: FileList | null | undefined) => {
     setDrag(false);
     if (!files || !files.length) return;
@@ -392,10 +397,16 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
     e.dataTransfer.dropEffect = "copy";
     if (!drag) setDrag(true);
   };
-  if (checkBlocked || usage?.phone_verification_required) return (
+  if (accessNotice[uploadAccess]) return (
+    <section className="nb-way" aria-labelledby="nb-w1">
+      <h2 id="nb-w1">Upload a 3D model</h2>
+      <UploadAccessNotice />
+    </section>
+  );
+  if (checkBlocked || uploadAccess === "phone") return (
     <section className="nb-way" aria-labelledby="nb-w1">
       <h2 id="nb-w1">{checkBlocked ? "Read-only access" : "Verify your phone"}</h2>
-      <p>{checkBlocked ?? lines.drop}</p>
+      <p style={{ overflowWrap: "anywhere" }}>{checkBlocked ?? lines.drop}</p>
       <span className="acts">
         {checkBlocked ? <Link className="btn ink" href={R.parts}>Open your parts</Link> :
           <Link className="btn ink" href={R.phone + "?next=" + encodeURIComponent(R.home)}>Verify phone</Link>}
@@ -444,7 +455,7 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
       </div>
       <h2 id="nb-w1">Upload a 3D model</h2>
       <p>STEP, STL or IGES · {CAD_LIMIT}</p>
-      <small>{lines.uses}</small>
+      <small>{allowanceNote(usage) ?? lines.uses}</small>
       <FileTrustLine style={{ margin: "4px 0 0", textAlign: "inherit" }} />
       <span className="acts">
         <label className="btn ink nb-file">
