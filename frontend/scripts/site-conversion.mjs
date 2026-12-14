@@ -684,7 +684,7 @@ try {
   verified({ newAccounts: 1, mandatoryTours: 0 });
 
   step("The provider return uses the existing session and always opens this workspace");
-  const handoffPath = "/auth/complete?next=%2Fsettings%2Fdeveloper";
+  const handoffPath = "/login/complete?next=%2Fsettings%2Fdeveloper";
   const handoff = await context.request.get(base + handoffPath, { maxRedirects: 0 });
   assert.equal(handoff.status(), 303);
   assert.equal(new URL(handoff.headers().location, base).href, base + "/app");

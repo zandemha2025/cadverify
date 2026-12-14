@@ -18,9 +18,11 @@ for (const [v4, verify, destination] of [
     });
     try {
       const { GET } = await import(`./route.ts?v4=${v4}&verify=${verify}`);
-      const response = await GET(new Request("https://web.example/auth/complete?next=//elsewhere.example&redirect=/settings/developer", {
-        headers: { "x-forwarded-host": "elsewhere.example", cookie: "dash_session=fixture" },
-      }));
+      const request = new Request(
+        "https://web.example/login/complete?next=//elsewhere.example&redirect=/settings/developer",
+        { headers: { "x-forwarded-host": "elsewhere.example", cookie: "dash_session=fixture" } },
+      );
+      const response = await GET(request);
       assert.equal(response.status, 303);
       assert.equal(response.headers.get("location"), destination);
       assert.equal(response.headers.get("cache-control"), "no-store");
