@@ -859,7 +859,31 @@ try {
   await page.waitForURL(base + "/signup");
   await page.reload({ waitUntil: "networkidle" });
   await checkPasswordSignup(page);
-  verified();
+
+  // A slow invite lookup must never turn a team signup into a separate account.
+  const invitation = "**/api/auth/invite";
+  let proceed;
+  const release = new Promise(resolve => { proceed = resolve; });
+  await page.route(invitation, async route => {
+    await release;
+    await route.fulfill({ json: { org_name: "Fixture team", role: "member", email: "invited@shop.example" } });
+  });
+  try {
+    await Promise.all([
+      page.waitForRequest(request => pathOf(request) === "/api/auth/invite" && request.method() === "POST"),
+      page.goto(base + "/signup?invite=" + randomUUID(), { waitUntil: "domcontentloaded" }),
+    ]);
+    await page.getByRole("status").filter({ hasText: "Checking your invitation" }).waitFor();
+    assert(await account.isDisabled());
+    assert(await page.locator("#email").isDisabled());
+  } finally {
+    proceed();
+  }
+  await page.getByText("Joining Fixture team", { exact: true }).waitFor();
+  assert(await page.locator("#email").evaluate(input => input.readOnly && input.value === "invited@shop.example"));
+  assert(await account.isEnabled());
+  await page.unroute(invitation);
+  verified({ invitationWaited: true });
   step("A missing public link offers a readable way back");
   const missing = await page.goto(base + "/missing-website-journey", { waitUntil: "networkidle" });
   assert.equal(missing.status(), 404);
@@ -894,17 +918,30 @@ try {
   await checkPasswordSignup(page);
   assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), []);
   const email = "part-" + randomUUID() + "@example.com";
-  await page.locator("#email").fill(email);
+  const password = "Q7!" + randomBytes(16).toString("hex");
+  await page.locator("#email").fill("previous@shop.example");
   await page.locator("#password").fill("Q7!" + randomBytes(16).toString("hex"));
+  // Password managers can fill both fields without firing input events.
+  await page.locator("#v4-signup").evaluate((form, visible) => {
+    form.elements.namedItem("email").value = visible.email;
+    form.elements.namedItem("password").value = visible.password;
+  }, { email, password });
   await page.route("**" + signup, route => route.fulfill({
     status: 503, headers: { "x-journey-test": "retry" }, json: {},
   }), { times: 1 });
-  await account.tap();
+  const [attempt] = await Promise.all([
+    page.waitForRequest(request => request.method() === "POST" && pathOf(request) === signup),
+    account.tap(),
+  ]);
+  const body = attempt.postDataJSON();
+  assert(body.email === email && body.password === password, "Submitted fields differ from autofill");
   await page.getByRole("alert").filter({ hasText: /try again/i }).waitFor();
+  assert(await page.locator("#email").inputValue() === email && await page.locator("#password").inputValue() === password,
+    "Refused signup lost an autofilled value");
   assert(await account.isEnabled());
   assert(await page.locator("#v4-signup").evaluate(form => form.checkValidity()));
   assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), [signup]);
-  verified({ simulated: 503 });
+  verified({ simulated: 503, autofillPreserved: true });
 
   step("Signup goes directly to a workspace without staging a file");
   // A new account should not need browser storage for a CAD upload.

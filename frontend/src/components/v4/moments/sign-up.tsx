@@ -29,7 +29,7 @@ import { tierHint } from "./email-tier";
 import type { SignupLimits } from "@/lib/plans";
 import { V4_HOME, v4Landing } from "./landing";
 import { inviteNext } from "./invite-next";
-import { fetchInviteSummary, inviteTokenFrom, inviterLine, roleMeans, roleWord, type InviteSummary } from "./invite-summary";
+import { fetchInviteSummary, inviteTokenFrom, inviterLine, roleMeans, roleWord, type SummaryResult } from "./invite-summary";
 import { R } from "../routes";
 import "./moments.css";
 
@@ -43,51 +43,51 @@ export function V4SignUp({
   const params = useSearchParams();
   const asked = params.get("next");
   const inviteToken = inviteTokenFrom(params.get("invite"), asked);
-  const [invite, setInvite] = React.useState<InviteSummary | null>(null);
-  const [inviteProblem, setInviteProblem] = React.useState<string | null>(null);
+  const [checked, setChecked] = React.useState<{ token: string; result: SummaryResult } | null>(null);
+  const result = inviteToken && checked?.token === inviteToken ? checked.result : null;
+  const waitingForInvite = Boolean(inviteToken && !result);
+  const invite = result?.ok ? result.summary : null;
+  const inviteProblem = result && !result.ok ? result.message : null;
   const next = v4Landing(safeLocalPath(asked, V4_HOME));
   const explicitNext = asked && next !== V4_HOME ? next : null;
   const [hydrated, setHydrated] = React.useState(false);
   const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const submission = useAuthSubmission();
   const busy = submission.busy;
   const formRef = React.useRef<HTMLFormElement>(null);
 
   React.useEffect(() => {
-    // Anything typed while the page was still loading stays.
-    adoptTyped(formRef.current, { email: setEmail, password: setPassword });
+    // The allowance hint follows typing. The form owns the submitted values.
+    adoptTyped(formRef.current, { email: setEmail });
     setHydrated(true);
   }, []);
 
   React.useEffect(() => {
     if (!inviteToken) return;
     let live = true;
-    void fetchInviteSummary(inviteToken).then((r) => {
-      if (!live) return;
-      if (r.ok) {
-        setInvite(r.summary);
-        setEmail(r.summary.email);
-      } else {
-        setInviteProblem(r.message);
-      }
+    void fetchInviteSummary(inviteToken).then((result) => {
+      if (live) setChecked({ token: inviteToken, result });
     });
     return () => {
       live = false;
     };
   }, [inviteToken]);
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || waitingForInvite) return;
+    const fields = new FormData(e.currentTarget);
+    const address = invite?.email ?? String(fields.get("email") ?? "");
+    const password = String(fields.get("password") ?? "");
+    setEmail(address);
     setError(null);
     try {
       const res = await submission.post("password", () => fetch("/api/auth/signup", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          email: invite ? invite.email : email,
+          email: address,
           password,
           ...signupMetadata(),
           ...(invite && inviteToken ? { invite_token: inviteToken } : {}),
@@ -139,7 +139,7 @@ export function V4SignUp({
       }
       busy={busy}
       actions={
-        <button className="btn ink" type="submit" form="v4-signup" disabled={!hydrated || busy} aria-busy={busy}>
+        <button className="btn ink" type="submit" form="v4-signup" disabled={!hydrated || busy || waitingForInvite} aria-busy={busy}>
           {busy ? "Creating account…" : "Create account"}
         </button>
       }
@@ -150,8 +150,10 @@ export function V4SignUp({
         </>
       }
     >
-      <form id="v4-signup" ref={formRef} className="form" onSubmit={submit}>
+      <form id="v4-signup" method="post" ref={formRef} className="form" onSubmit={submit}>
+        {waitingForInvite ? <p className="smeta" role="status">Checking your invitation…</p> : null}
         <CardField
+          key={invite ? "invited" : "personal"}
           id="email"
           name="email"
           label="Email"
@@ -160,10 +162,12 @@ export function V4SignUp({
           required
           maxLength={320}
           placeholder="you@company.com"
-          value={email}
+          defaultValue={invite?.email}
+          disabled={waitingForInvite}
           readOnly={!!invite}
           hint={invite ? "The invited address. Only it can accept." : undefined}
           onChange={(e) => setEmail(e.target.value)}
+          onBlur={(e) => setEmail(e.target.value)}
         />
         {inviteToken ? null : (
           <p className="chipline" aria-live="polite">
@@ -180,9 +184,7 @@ export function V4SignUp({
           autoComplete="new-password"
           required
           maxLength={256}
-          value={password}
           hint="8–128 characters, with a letter and a number"
-          onChange={(e) => setPassword(e.target.value)}
         />
       </form>
     </AuthCard>

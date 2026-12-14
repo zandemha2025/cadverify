@@ -34,21 +34,24 @@ export function SignupEmailForm() {
 
   function showEmailError() {
     setError(null);
-    setEmailError(email.trim() ? "Enter a complete email address, like you@example.com." : "Enter your email address.");
+    setEmailError(emailField.current?.value.trim() ? "Enter a complete email address, like you@example.com." : "Enter your email address.");
     emailField.current?.focus();
   }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
-    if (!tier) return showEmailError();
+    const address = emailField.current?.value.trim() ?? "";
+    setEmail(address);
+    if (!emailTier(address)) return showEmailError();
+    setEmailError(null);
     if (!token) { setError("Complete the security check first."); return; }
     setError(null);
     try {
       const res = await submission.post("link", () => fetch("/api/auth/magic/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), turnstileToken: token, ...(next ? { next } : {}) }),
+        body: JSON.stringify({ email: address, turnstileToken: token, ...(next ? { next } : {}) }),
       }));
       if (!res) return;
       const data = await res.json().catch(() => ({}));
@@ -92,11 +95,12 @@ export function SignupEmailForm() {
         <button className="cv-button cv-button-secondary" type="button" onClick={changeEmail}>Use a different email</button>
       </div>
     ) : <>
-      <form onSubmit={submit}>
+      <form method="post" onSubmit={submit}>
         <label htmlFor={id}>Email</label>
         <input
           ref={emailField} id={id} name="email" type="email" autoComplete="email" required readOnly={busy}
-          maxLength={320} placeholder="you@company.com" value={email}
+          maxLength={320} placeholder="you@company.com"
+          onBlur={event => setEmail(event.target.value)}
           onChange={event => { setEmail(event.target.value); setEmailError(null); }}
           onInvalid={event => { event.preventDefault(); showEmailError(); }}
           aria-invalid={emailError ? true : undefined}

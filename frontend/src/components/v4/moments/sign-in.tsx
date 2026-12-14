@@ -13,7 +13,6 @@ import { useSearchParams } from "next/navigation";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import { safeLocalPath } from "@/lib/safe-return-path";
-import { adoptTyped } from "./early-typing";
 import { V4_HOME, v4Landing } from "./landing";
 import { twoStepHref } from "@/components/two-step/href";
 import { SecurityCheck } from "./turnstile";
@@ -50,8 +49,7 @@ export function V4SignIn({
 
   const [hydrated, setHydrated] = React.useState(false);
   const [step, setStep] = React.useState<Step>(linkOn ? "link" : "password");
-  const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
+  const [lastEmail, setLastEmail] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
   const submission = useAuthSubmission();
@@ -62,15 +60,12 @@ export function V4SignIn({
   const [sentTo, setSentTo] = React.useState<string | null>(null);
   const emailRef = React.useRef<HTMLInputElement>(null);
   const passwordRef = React.useRef<HTMLInputElement>(null);
-  const formRef = React.useRef<HTMLFormElement>(null);
 
   React.useEffect(() => {
-    // Anything typed while the page was still loading stays.
-    adoptTyped(formRef.current, { email: setEmail, password: setPassword });
     setHydrated(true);
   }, []);
 
-  async function signInWithPassword() {
+  async function signInWithPassword(email: string, password: string) {
     try {
       const res = await submission.post("password", () => fetch("/api/auth/login", {
         method: "POST",
@@ -90,7 +85,7 @@ export function V4SignIn({
     }
   }
 
-  async function sendLink() {
+  async function sendLink(email: string) {
     if (!token) {
       setError("Complete the security check first.");
       return;
@@ -127,6 +122,9 @@ export function V4SignIn({
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
+    const email = emailRef.current?.value ?? "";
+    const password = passwordRef.current?.value ?? "";
+    setLastEmail(email);
     setError(null);
     setNotice(null);
     if (!/^[^@\s]+@[^@\s]+$/.test(email.trim())) {
@@ -139,8 +137,8 @@ export function V4SignIn({
       passwordRef.current?.focus();
       return;
     }
-    if (step === "password") void signInWithPassword();
-    else void sendLink();
+    if (step === "password") void signInWithPassword(email, password);
+    else void sendLink(email);
   }
 
   const signupHref = `/signup${explicitNext ? `?next=${encodeURIComponent(explicitNext)}` : ""}`;
@@ -164,7 +162,7 @@ export function V4SignIn({
                 ))}
               </p>
             </div>
-            <form ref={formRef} className="form" onSubmit={submit} noValidate>
+            <form method="post" className="form" onSubmit={submit} noValidate>
               {ssoLoginPath ? (
                 <>
                   <a className="btn big" href={ssoLoginPath}>
@@ -186,11 +184,10 @@ export function V4SignIn({
                       required
                       maxLength={320}
                       placeholder="you@company.com"
-                      value={email}
+                      defaultValue={lastEmail}
                       aria-invalid={error === "Enter your email address." ? true : undefined}
                       aria-describedby={error === "Enter your email address." ? "signin-error" : undefined}
-                      onChange={(e) => {
-                        setEmail(e.target.value);
+                      onChange={() => {
                         if (error) setError(null);
                       }}
                     />
@@ -206,11 +203,9 @@ export function V4SignIn({
                           type="password"
                           autoComplete="current-password"
                           required
-                          value={password}
                           aria-invalid={error === "Enter your password." ? true : undefined}
                           aria-describedby={error === "Enter your password." ? "signin-error" : undefined}
-                          onChange={(e) => {
-                            setPassword(e.target.value);
+                          onChange={() => {
                             if (error) setError(null);
                           }}
                         />
