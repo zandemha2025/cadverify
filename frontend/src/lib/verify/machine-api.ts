@@ -9,6 +9,7 @@
  * measurement of the machine. Absent inventory → an empty list, byte-identical to
  * the feature unused.
  */
+import { workspaceFetch } from "../workspace-binding.ts";
 import { API_BASE } from "@/lib/api-base";
 
 /** Where a saved value came from when it isn't the shop's own: the maker's
@@ -100,7 +101,7 @@ export async function listMachines(): Promise<MachineListPage> {
   const seen = new Set<string>();
   let cursor: string | null = null;
   do {
-    const res = await fetch(cursor ? `${BASE}?cursor=${encodeURIComponent(cursor)}` : BASE, { cache: "no-store" });
+    const res = await workspaceFetch(cursor ? `${BASE}?cursor=${encodeURIComponent(cursor)}` : BASE, { cache: "no-store" });
     if (!res.ok) throw await toError(res);
     const page: MachineListPage = await res.json();
     machines.push(...page.machines);
@@ -114,7 +115,7 @@ export async function listMachines(): Promise<MachineListPage> {
 }
 
 export async function getMachine(id: string): Promise<OwnedMachine> {
-  const res = await fetch(`${BASE}/${encodeURIComponent(id)}`, {
+  const res = await workspaceFetch(`${BASE}/${encodeURIComponent(id)}`, {
     cache: "no-store",
   });
   if (!res.ok) throw await toError(res);
@@ -122,7 +123,7 @@ export async function getMachine(id: string): Promise<OwnedMachine> {
 }
 
 export async function createMachine(input: MachineInput): Promise<OwnedMachine> {
-  const res = await fetch(BASE, {
+  const res = await workspaceFetch(BASE, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(input),
@@ -135,7 +136,7 @@ export async function updateMachine(
   id: string,
   patch: Partial<MachineInput>
 ): Promise<OwnedMachine> {
-  const res = await fetch(`${BASE}/${encodeURIComponent(id)}`, {
+  const res = await workspaceFetch(`${BASE}/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(patch),
@@ -145,7 +146,7 @@ export async function updateMachine(
 }
 
 export async function deleteMachine(id: string): Promise<void> {
-  const res = await fetch(`${BASE}/${encodeURIComponent(id)}`, {
+  const res = await workspaceFetch(`${BASE}/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
   if (!res.ok) throw await toError(res);
@@ -157,14 +158,14 @@ export async function importMachinesCsv(
 ): Promise<MachineImportSummary> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${BASE}/import`, { method: "POST", body: form });
+  const res = await workspaceFetch(`${BASE}/import`, { method: "POST", body: form });
   if (!res.ok) throw await toError(res);
   return res.json();
 }
 
 /** The exact CSV header a customer produces for a machine-inventory import. */
 export async function machineImportTemplate(): Promise<string> {
-  const res = await fetch(`${BASE}/import/template`, { cache: "no-store" });
+  const res = await workspaceFetch(`${BASE}/import/template`, { cache: "no-store" });
   if (!res.ok) throw await toError(res);
   return res.text();
 }

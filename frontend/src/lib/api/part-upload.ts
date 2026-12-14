@@ -14,6 +14,7 @@
  * (GET /uploads/{id}/parts) and sends only the rest. The server checks the
  * SHA-256 of the whole file on the worker before anything is checked.
  */
+import { workspaceFetch } from "../workspace-binding.ts";
 import { createSHA256 } from "hash-wasm";
 import { API_BASE } from "@/lib/api-base";
 import { RESUME_PREFIX, backoffMs, freshRecord, partRange, partTarget as target, resumeKey, retryableStatus, type ResumeRecord } from "./part-upload-plan";
@@ -111,7 +112,7 @@ export async function abandonOwnUploads(keep: string): Promise<number> {
   for (const r of pendingUploads()) {
     if (r.key === keep || !r.uploadId) continue;
     try {
-      const res = await fetch(`${API_BASE}/uploads/${encodeURIComponent(r.uploadId)}/abort`, { method: "POST" });
+      const res = await workspaceFetch(`${API_BASE}/uploads/${encodeURIComponent(r.uploadId)}/abort`, { method: "POST" });
       if (res.ok || res.status === 404 || res.status === 409) {
         forgetResume(r.key);
         if (res.ok) n += 1;
@@ -212,7 +213,7 @@ function putPart(url: string, body: Blob, onBytes: (n: number) => void, signal?:
 }
 
 async function freshUrl(uploadId: string, partNumber: number): Promise<string> {
-  const res = await fetch(`${API_BASE}/uploads/${encodeURIComponent(uploadId)}/parts`, {
+  const res = await workspaceFetch(`${API_BASE}/uploads/${encodeURIComponent(uploadId)}/parts`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ part_numbers: [partNumber] }),
@@ -250,7 +251,7 @@ export async function uploadPart(
   onProgress?.({ phase: "uploading", done: 0, total: file.size });
 
   const initiate = () =>
-    fetch(`${API_BASE}/uploads/multipart`, {
+    workspaceFetch(`${API_BASE}/uploads/multipart`, {
       method: "POST",
       headers: { "content-type": "application/json", "Idempotency-Key": record!.idem },
       body: JSON.stringify({
@@ -280,7 +281,7 @@ export async function uploadPart(
 
   const etags = new Map<number, string>();
   try {
-    const got = await fetch(`${API_BASE}/uploads/${encodeURIComponent(up.upload_id)}/parts`, { cache: "no-store", signal });
+    const got = await workspaceFetch(`${API_BASE}/uploads/${encodeURIComponent(up.upload_id)}/parts`, { cache: "no-store", signal });
     if (got.ok) {
       const body = (await got.json()) as { parts: { part_number: number; etag: string; size_bytes: number }[] };
       for (const p of body.parts) {
@@ -332,7 +333,7 @@ export async function uploadPart(
   onProgress?.({ phase: "finishing", done: file.size, total: file.size, resumed });
   const parts = [...etags.entries()].sort((x, y) => x[0] - y[0]).map(([part_number, etag]) => ({ part_number, etag }));
   for (let attempt = 1; ; attempt++) {
-    const res = await fetch(`${API_BASE}/uploads/${encodeURIComponent(up.upload_id)}/complete`, {
+    const res = await workspaceFetch(`${API_BASE}/uploads/${encodeURIComponent(up.upload_id)}/complete`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ parts }),

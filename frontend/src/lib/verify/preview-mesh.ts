@@ -1,3 +1,4 @@
+import { workspaceFetch } from "../workspace-binding.ts";
 import { partCheckHeaders } from "./check-id.ts";
 /**
  * Preview-mesh client for the Verify stage.
@@ -93,7 +94,7 @@ async function fetchPreviewData(file: File, query: string): Promise<PreviewData 
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/validate/preview-mesh${query}`, {
+    res = await workspaceFetch(`${API_BASE}/validate/preview-mesh${query}`, {
       method: "POST",
       headers: partCheckHeaders(file),
       body: form,

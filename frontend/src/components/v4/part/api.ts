@@ -4,6 +4,7 @@
  * that keeps the product tree when the 3D view is a pilot tool) live here.
  * Every call goes through the same-origin authed proxy.
  */
+import { workspaceFetch } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "@/lib/api-base";
 import { isKeptJob } from "./kept-job-model";
 import { waitForKeptJob } from "./kept-job";
@@ -103,7 +104,7 @@ export async function putDisposition(
     payload.process = body.process;
     if (body.material) payload.material = body.material;
   }
-  const res = await fetch(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/disposition`, {
+  const res = await workspaceFetch(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/disposition`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -172,7 +173,7 @@ export async function recheckStored(
   let res: Response;
   const finish = beginLocalWork();
   try {
-    res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/recheck${q.toString() ? `?${q}` : ""}`, { method: "POST" });
+    res = await workspaceFetch(`${API_BASE}/parts/${encodeURIComponent(key)}/recheck${q.toString() ? `?${q}` : ""}`, { method: "POST" });
   } catch {
     throw new RecheckError("The re-check couldn’t reach the server. Try again.", 0, false);
   } finally {
@@ -225,12 +226,12 @@ function wait(ms: number): Promise<void> {
 async function fetchStoredMesh(key: string): Promise<MeshResult> {
   const kept = true;
   try {
-    let res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/preview.glb?units=mm`, { cache: "no-store" });
+    let res = await workspaceFetch(`${API_BASE}/parts/${encodeURIComponent(key)}/preview.glb?units=mm`, { cache: "no-store" });
     // Busy (the organization's or the server's analysis slots are full): wait as the server asks, then try again.
     for (let i = 0; res.status === 429 && i < BUSY_RETRIES; i++) {
       const after = Number(res.headers.get("retry-after"));
       await wait(Math.min(Number.isFinite(after) && after > 0 ? after : 5, 30) * 1000);
-      res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/preview.glb?units=mm`, { cache: "no-store" });
+      res = await workspaceFetch(`${API_BASE}/parts/${encodeURIComponent(key)}/preview.glb?units=mm`, { cache: "no-store" });
     }
     if (!res.ok) {
       const body = await res.json().catch(() => null);
@@ -261,7 +262,7 @@ async function post(file: File, format: "json" | "glb" | "analysis"): Promise<Re
   const form = new FormData();
   form.append("file", file);
   try {
-    return await fetch(`${API_BASE}/validate/assembly?format=${format}`, { method: "POST", headers: partCheckHeaders(file), body: form });
+    return await workspaceFetch(`${API_BASE}/validate/assembly?format=${format}`, { method: "POST", headers: partCheckHeaders(file), body: form });
   } catch {
     return null;
   }
@@ -307,7 +308,7 @@ export function fetchAssemblyAnalysisV4(file: File, opts: AssemblyWaitOptions = 
 /** This part's revision links (GET /parts/{key}/revisions); null when unavailable. */
 export async function fetchRevisions(key: string): Promise<import("./revision-link").Revisions | null> {
   try {
-    const res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/revisions`, { cache: "no-store" });
+    const res = await workspaceFetch(`${API_BASE}/parts/${encodeURIComponent(key)}/revisions`, { cache: "no-store" });
     return res.ok ? await res.json() : null;
   } catch {
     return null;
@@ -317,7 +318,7 @@ export async function fetchRevisions(key: string): Promise<import("./revision-li
 /** Record `key` as the next revision of `from` (PUT /parts/{key}/revision-of). */
 export async function linkRevision(key: string, from: { key: string; problem: string | null }): Promise<import("./revision-link").Revisions | null> {
   try {
-    const res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/revision-of`, {
+    const res = await workspaceFetch(`${API_BASE}/parts/${encodeURIComponent(key)}/revision-of`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ from_mesh_hash: from.key, problem: from.problem }),

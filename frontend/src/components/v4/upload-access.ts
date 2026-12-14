@@ -60,7 +60,7 @@ export function uploadAccess(usageReply: unknown, orgReply: unknown, prior: Acce
 }
 
 /** One refresh owns both answers. A late response cannot grant an older permission. */
-export function accessReader(update: (access: Access) => void, request = fetch) {
+export function accessReader(update: (access: Access) => void, request: (path: string, init: RequestInit) => Promise<Response> = fetch) {
   let current: AbortController | null = null;
   let last = initialAccess;
   const cancel = () => {

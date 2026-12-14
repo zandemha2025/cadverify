@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ACCOUNT_HEADER, WORKSPACE_HEADER, accountHeaders, workspaceBinding } from "./workspace-binding.ts";
+
+const active = (id = "one", role = "member") => ({
+  active_org_id: id, organizations: [{ org_id: id, org_role: role, is_active: true }],
+});
+
+test("only a confirmed membership in the tab's account allows a file", async () => {
+  const calls: {path: string; headers: Headers; body: unknown}[] = [];
+  let answer = Response.json(active());
+  let changes = 0;
+  const tab = workspaceBinding(() => changes++, async (path, init) => {
+    calls.push({ path: String(path), headers: new Headers(init?.headers), body: init?.body });
+    return answer;
+  });
+  assert.equal(await tab.confirmUpload(), false);
+  assert.equal(calls.length, 0);
+  assert.throws(() => accountHeaders(0));
+  assert(tab.bind(77, "one"));
+  assert(tab.bind(77, "one"));
+  assert.equal(await tab.confirmUpload(), true);
+  assert.equal(calls[0].path, "/api/proxy/orgs");
+  assert.equal(calls[0].body, undefined);
+  assert.equal(calls[0].headers.get(ACCOUNT_HEADER), "77");
+  assert.equal(calls[0].headers.get(WORKSPACE_HEADER), "one");
+  for (const reason of [new Response(null, { status: 503 }), Response.json({}), new Response("<html>")]) {
+    answer = reason;
+    assert.equal(await tab.confirmUpload(), false);
+    assert.equal(changes, 0);
+  }
+  answer = Response.json(active("two"));
+  assert.equal(await tab.confirmUpload(), false);
+  assert.equal(changes, 1);
+  assert.equal(tab.bind(77, "two"), false);
+  assert.equal(tab.bind(77, "one"), false);
+  assert.equal(await tab.confirmUpload(), false);
+  assert.equal(changes, 1);
+});
+
+test("a viewer, a different account or a switch during the access check stops a check", async () => {
+  for (const denied of [
+    Response.json(active("one", "viewer")),
+    new Response(null, {status:409, headers:{"x-scalecad-workspace-changed":"1"}}),
+    new Response(null, {status:401}),
+  ]) {
+    let changed = false;
+    const tab = workspaceBinding(() => { changed = true; }, async () => denied);
+    tab.bind(4, "one");
+    assert.equal(await tab.confirmUpload(), false);
+    assert(changed);
+  }
+  let finish!: (r: Response) => void;
+  const tab = workspaceBinding(() => {}, () => new Promise(resolve => { finish = resolve; }));
+  assert(tab.bind(4, "one"));
+  const pending = tab.confirmUpload();
+  assert(!tab.bind(5, "one"));
+  finish(Response.json(active()));
+  assert.equal(await pending, false);
+});
+
+test("write preconditions stay on first-party calls, never on object-store links", async () => {
+  const calls: Headers[] = [];
+  const tab = workspaceBinding(() => {}, async (_, init) => {
+    calls.push(new Headers(init?.headers));
+    return new Response();
+  });
+  tab.bind(8, "shop");
+  for (const path of ["/api/proxy/validate/cost", "https://objects.example/api/proxy/uploads", "/api/public-share/s/abc"]) {
+    await tab.request(path, {method:"POST", headers:{"x-part-check-id":"test"}});
+  }
+  assert.deepEqual(calls.map(h=>h.get("x-part-check-id")), ["test","test","test"]);
+  assert.deepEqual(calls.map(h=>h.get(WORKSPACE_HEADER)), ["shop",null,null]);
+  assert.deepEqual(calls.map(h=>h.get(ACCOUNT_HEADER)), ["8",null,null]);
+});
+
+test("a raced server refusal blocks a retry but a normal business conflict does not", async () => {
+  let calls = 0, changes = 0;
+  const tab = workspaceBinding(() => changes++, async () => {
+    calls++;
+    const headers = new Headers();
+    if (calls === 2) headers.set("x-scalecad-workspace-changed","1");
+    return new Response(null, {status:409,headers});
+  });
+  tab.bind(55, "initial");
+  const send = () => tab.request("/api/proxy/checks", {method:"POST"});
+  assert.equal((await send()).status, 409);
+  assert.equal(changes, 0);
+  assert.equal((await send()).status, 409);
+  assert.equal(changes, 1);
+  assert.equal((await send()).status, 409);
+  assert.equal(calls, 2);
+});
+
+test("an explicit account mismatch cannot be overwritten by a document binding", async () => {
+  const tab = workspaceBinding(() => {}, async () => { throw new Error("must not send"); });
+  tab.bind(8, "one");
+  const denied = await tab.request("/api/proxy/account", { method: "DELETE", headers: accountHeaders(9) });
+  assert.equal(denied.status, 409);
+  assert.equal((await denied.json()).code, "workspace_changed");
+});

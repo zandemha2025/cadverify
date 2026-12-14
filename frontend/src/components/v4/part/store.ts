@@ -6,6 +6,7 @@
  * page can hand over to the part page mid-run and the part page can show the
  * result without fetching it back. These previews live only in this tab.
  */
+import { browserWorkspace, UNCONFIRMED_WORKSPACE } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import type { ValidationResult } from "@/lib/api";
 import { isSupportedCad, unsupportedCadGuidance } from "@/lib/cad-file";
@@ -353,6 +354,10 @@ async function run(id: number) {
       patch(id, { status: "failed", finishedAt: Date.now(), failure: { kind: "unreadable", title: "We couldn’t read this STL", detail: "The file ended before its declared triangle data was complete. Re-export the part as a clean STL and upload that.", problem: "unreadable", retry: false } });
       return;
     }
+  }
+  if (!await browserWorkspace.confirmUpload()) {
+    if (sessions.has(id)) patch(id, { status: "failed", finishedAt: Date.now(), failure: { kind: "interrupted", message: UNCONFIRMED_WORKSPACE } });
+    return;
   }
   const key = await computeMeshHash(file).catch(() => null);
   if (!sessions.has(id)) return;

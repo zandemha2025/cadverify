@@ -1,3 +1,4 @@
+import { workspaceFetch } from "./workspace-binding.ts";
 import { toast } from "sonner";
 import * as Sentry from "@sentry/nextjs";
 import {
@@ -483,7 +484,7 @@ const apiClient = {
       let res: Response;
       const started = performance.now();
       try {
-        res = await fetch(url, { ...options, headers });
+        res = await workspaceFetch(url, { ...options, headers });
         track("api_request", { tool: resource, method: options.method || "GET", status: res.status, duration_ms: Math.round(performance.now() - started) });
         if (res.ok && /\/validate(?:\?|$)/.test(url)) track("product_active", { tool: "verification" });
         if (!res.ok) track("check_failed", { tool: resource, error_code: `http_${res.status}` });
@@ -1298,7 +1299,7 @@ async function _costEstimate(
 
   let res: Response;
   try {
-    res = await fetch(url, { method: "POST", body: form, headers: partCheckId ? { "x-part-check-id": partCheckId } : undefined });
+    res = await workspaceFetch(url, { method: "POST", body: form, headers: partCheckId ? { "x-part-check-id": partCheckId } : undefined });
     track("api_request", { tool: "cost", method: "POST", status: res.status, duration_ms: Math.round(performance.now() - started) });
     if (res.ok) track("product_active", { tool: "cost" });
     else track("check_failed", { tool: "cost", error_code: `http_${res.status}` });

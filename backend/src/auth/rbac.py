@@ -34,6 +34,7 @@ from pydantic import BaseModel
 from src.auth.models import lookup_org_membership
 from src.auth.org_binding import bind_gate_org, gate_org, release_gate_org
 from src.auth.require_api_key import AuthedUser, require_api_key
+from src.auth.workspace_binding import require_expected
 
 
 # ---------------------------------------------------------------------------
@@ -144,6 +145,8 @@ async def _authorize_org_role(
         membership = None
     org_id = membership[0] if membership else None
     org_role = membership[1] if membership else None
+    if user.key_prefix == "session":
+        require_expected(request, "x-scalecad-workspace-id", org_id)
 
     if not is_superadmin:
         allowed = False

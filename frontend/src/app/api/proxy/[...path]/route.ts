@@ -19,6 +19,7 @@ import { type NextRequest } from "next/server";
 import { backendUrl } from "@/lib/api-base";
 import { getSessionToken } from "@/lib/session";
 import { prepareProxyRequestBody } from "@/lib/proxy-request-body";
+import { ACCOUNT_HEADER, WORKSPACE_HEADER } from "@/lib/workspace-binding";
 import { e2eFaultHeaders } from "@/lib/e2e-fault-headers";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +29,7 @@ const RELAY_HEADERS = [
   "content-disposition",
   "content-length",
   "cache-control",
+  "x-scalecad-workspace-changed",
   "x-ratelimit-limit",
   "x-ratelimit-remaining",
   "x-ratelimit-reset",
@@ -96,6 +98,12 @@ async function handle(
   const headers: Record<string, string> = {
     Cookie: `dash_session=${token}`,
   };
+  // These are preconditions from the open tab. The API derives both
+  // identities from the verified session and membership, never these values.
+  for (const name of [ACCOUNT_HEADER, WORKSPACE_HEADER]) {
+    const value = req.headers.get(name);
+    if (value !== null) headers[name] = value;
+  }
   if (method === "POST" && path[0] === "validate") {
     const checkId = req.headers.get("x-part-check-id");
     if (checkId) headers["x-part-check-id"] = checkId;

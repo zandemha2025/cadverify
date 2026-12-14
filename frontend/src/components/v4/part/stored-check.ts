@@ -17,6 +17,7 @@
  * stays in this tab's memory only (for Try again); the server keeps it sealed
  * until its worker reads it.
  */
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import { API_BASE } from "@/lib/api-base";
 import { forgetResume, PartUploadError, uploadPart, type UploadProgress } from "@/lib/api/part-upload";
@@ -234,7 +235,7 @@ function fromServer(s: ServerCheck): Partial<StoredCheck> {
 }
 
 async function readCheck(checkId: string): Promise<ServerCheck> {
-  const res = await fetch(`${API_BASE}/checks/${encodeURIComponent(checkId)}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+  const res = await workspaceFetch(`${API_BASE}/checks/${encodeURIComponent(checkId)}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`check ${res.status}`);
   return (await res.json()) as ServerCheck;
 }
@@ -259,9 +260,18 @@ async function follow(id: number) {
   }
 }
 
+async function destinationReady(id: number) {
+  if (await browserWorkspace.confirmUpload()) return checks.has(id);
+  if (checks.has(id)) patch(id, {
+    phase: "failed", finishedAt: Date.now(),
+    failure: { title: "Check your workspace", detail: UNCONFIRMED_WORKSPACE, code: "access_unconfirmed", retry: true },
+  });
+  return false;
+}
+
 async function run(id: number) {
   const c0 = checks.get(id);
-  if (!c0?.file) return;
+  if (!c0?.file || !await destinationReady(id)) return;
   const file = c0.file;
   let uploadId: string;
   let resumeKey: string;
@@ -277,7 +287,7 @@ async function run(id: number) {
   if (!checks.has(id)) return;
   patch(id, { phase: "starting", uploadId, sent: file.size });
   try {
-    const res = await fetch(`${API_BASE}/checks`, {
+    const res = await workspaceFetch(`${API_BASE}/checks`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ direct_upload_id: uploadId, material_class: checks.get(id)?.materialClass ?? c0.materialClass, orientation: c0.orientation ?? undefined }),
@@ -309,9 +319,9 @@ function linkFailure(status: number, d: { code?: string; message?: string } | un
 
 async function runLink(id: number) {
   const c0 = checks.get(id);
-  if (!c0?.link) return;
+  if (!c0?.link || !await destinationReady(id)) return;
   try {
-    const res = await fetch(`${API_BASE}/uploads/from-link`, {
+    const res = await workspaceFetch(`${API_BASE}/uploads/from-link`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ url: c0.link.url, filename: c0.link.filename ?? undefined, material_class: c0.materialClass, orientation: c0.orientation ?? undefined }),

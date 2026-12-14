@@ -9,6 +9,7 @@ import * as React from "react";
 import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { ACCOUNT_HEADER, WORKSPACE_CHANGED, browserWorkspace, workspaceFetch } from "@/lib/workspace-binding";
 import { useAuth } from "@/components/ui/auth-provider";
 import { API_BASE } from "@/lib/api-base";
 import { browserPendingPartStore, normalizeEmail, peekPendingPart } from "@/lib/pending-part";
@@ -94,7 +95,19 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const [shortcuts, setShortcuts] = React.useState(false);
   const [singleKeys, setSingleKeys] = React.useState(false);
   const [{ usage, orgs, uploadAccess }, setAccess] = React.useState(initialAccess);
-  const reader = React.useMemo(() => accessReader(setAccess), []);
+  const { user: me } = useAuth();
+  const accountId = me?.id;
+  const reader = React.useMemo(() => accessReader((next) => {
+    const changed = next.orgs && (!accountId || !browserWorkspace.bind(accountId, next.orgs.active));
+    setAccess(prior => prior.uploadAccess === "changed" || changed ? { ...initialAccess, uploadAccess: "changed" } : next);
+  }, async (path, init) => {
+    if (!accountId || path !== API_BASE + "/orgs") return fetch(path, init);
+    const response = await fetch(path, { ...init, headers: { [ACCOUNT_HEADER]: String(accountId) } });
+    if (response.status === 409 && response.headers.get("x-scalecad-workspace-changed") === "1") {
+      window.dispatchEvent(new Event(WORKSPACE_CHANGED));
+    }
+    return response;
+  }), [accountId]);
   const refreshUsage = reader.refresh;
 
   React.useEffect(() => setSingleKeys(readSingleKeyShortcuts()), []);
@@ -106,10 +119,16 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   React.useEffect(() => { void retireLegacyPreviews(); }, []);
   React.useEffect(() => primeLengthUnit(), []);
   React.useEffect(() => {
+    const changed = () => {
+      reader.cancel();
+      setAccess({ ...initialAccess, uploadAccess: "changed" });
+    };
+    window.addEventListener(WORKSPACE_CHANGED, changed);
     void refreshUsage();
     window.addEventListener("proofshape:usage-changed", refreshUsage);
     return () => {
       reader.cancel();
+      window.removeEventListener(WORKSPACE_CHANGED, changed);
       window.removeEventListener("proofshape:usage-changed", refreshUsage);
     };
   }, [reader, refreshUsage]);
@@ -156,7 +175,6 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(t);
   }, []);
   // A part refused for want of checks waited on this device: check it now (the phone page hands it to the check).
-  const { user: me } = useAuth();
   React.useEffect(() => {
     if (!upgraded || !me?.email) return;
     const email = normalizeEmail(me.email);
@@ -190,6 +208,16 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [palette, shortcuts, singleKeys, router]);
 
+  if (uploadAccess === "changed") return (
+    <main className="ob" data-ui="v4" style={{ display: "grid", placeItems: "center", padding: 24 }}>
+      <section style={{ maxWidth: 420 }}>
+        <h1>Your workspace changed</h1>
+        <p role="alert">Check the account and organization on Home before choosing a file again.</p>
+        <button type="button" className="btn ink" onClick={() => window.location.replace(R.home)}>Open Home</button>
+      </section>
+    </main>
+  );
+
   const section = sectionOf(pathname);
   return (
     <ShellContext.Provider value={{ pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked, uploadAccess }}>
@@ -217,8 +245,6 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           <span className="check-action" title={blocked ?? undefined}>
             {uploadAccess === "failed" ? (
               <button className="btn go sm" type="button" aria-label="Retry upload access" aria-describedby="v4-check-blocked" onClick={refreshUsage}>Retry access</button>
-            ) : uploadAccess === "changed" ? (
-              <button className="btn go sm" type="button" aria-describedby="v4-check-blocked" onClick={() => window.location.replace(R.home)}>Open Home</button>
             ) : (
               <button className="btn go sm" type="button" onClick={pickFile} disabled={!!blocked} aria-describedby={blocked ? "v4-check-blocked" : undefined}>
                 Check a part
@@ -427,7 +453,7 @@ function AccountMenu({
                   if (reason) return;
                   setSwitching(true);
                   try {
-                    const r = await fetch(`${API_BASE}/orgs/switch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ org_id: id }) });
+                    const r = await workspaceFetch(`${API_BASE}/orgs/switch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ org_id: id }) });
                     if (!r.ok) throw new Error();
                     // Discard the old workspace's routes, searches and in-memory models.
                     window.location.replace(R.home);
