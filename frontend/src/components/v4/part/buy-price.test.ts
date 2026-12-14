@@ -9,6 +9,13 @@ test("what you pay today reads with where it came from (oo-21)", () => {
   assert.equal(buyPriceText(null), null);
 });
 
+test("a positive supplier price stays visible even at the per-part precision limit", () => {
+  assert.equal(buyPriceText({ usd_each: 0.000001, price_usd: 0, per: 1, source: "parts_list" }),
+    "$0.000001 each · from your parts list");
+  assert.match(String(readTypedPrice("0.0001", "10000000")), /0\.000001 per part/);
+  assert.deepEqual(readTypedPrice("0.0001", "100"), { price_usd: 0.0001, per: 100 });
+});
+
 test("making against what you pay: the saving a year, or how many times the price", () => {
   const vf2 = { usd: 38.71, machine: "Haas VF-2" };
   assert.equal(buyCompareText({ usd_each: 5.13, source: "you" }, vf2, 120), "Making it on your Haas VF-2 at $38.71 each costs 7.5× what you pay: buying it is cheaper.");

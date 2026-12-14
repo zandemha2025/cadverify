@@ -20,7 +20,7 @@ export interface BuyPrice {
   updated_at?: string | null;
 }
 
-/** Part context stores up to four decimals per lot and six per part. */
+/** Display the six decimals that part context can store, including imported prices. */
 export function supplierDollars(n: number): string {
   return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
 }
@@ -29,7 +29,7 @@ export function supplierDollars(n: number): string {
 export function buyPriceText(b: BuyPrice | null | undefined): string | null {
   if (!b || !Number.isFinite(b.usd_each)) return null;
   const per = b.per && b.per > 1 ? b.per : 1;
-  const price = b.price_usd ?? b.usd_each * per;
+  const price = per === 1 ? b.usd_each : (b.price_usd ?? b.usd_each * per);
   return `${supplierDollars(price)}${per > 1 ? ` per ${per.toLocaleString("en-US")} (${supplierDollars(b.usd_each)} each)` : " each"} · ${b.source === "you" ? "you entered it" : "from your parts list"}`;
 }
 
@@ -97,6 +97,7 @@ export function readTypedPrice(price: string, per: string): { price_usd: number;
   const parts = per.trim() || "1";
   const n = Number(parts);
   if (!/^\d+$/.test(parts) || n < 1 || n > 10_000_000) return "Enter how many parts the price buys. Use digits only, from 1 to 10000000.";
+  if (v / n < 0.000001) return "Check the price and part count. The smallest price we can save is $0.000001 per part.";
   return { price_usd: v, per: n };
 }
 
