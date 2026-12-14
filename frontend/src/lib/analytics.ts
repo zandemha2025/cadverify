@@ -16,17 +16,42 @@ export function optionalAnalytics<T>(action: () => T): T | undefined {
   try { return action(); } catch { return undefined; }
 }
 
+type AnalyticsBinding = { id: number | undefined; surface: "app" | "site" };
+let binding: AnalyticsBinding | undefined;
+const ACCOUNT_PREFIX = "scalecad-user-";
+
+export function signedOutSite() {
+  return binding?.surface === "site" && binding.id === undefined;
+}
+
+// The SDK can restore a different account even in a fresh tab with no campaign.
+export function matchesAnalyticsAccount(value: unknown) {
+  return typeof value !== "string" || !value.startsWith(ACCOUNT_PREFIX) ||
+    (binding?.id !== undefined && value === ACCOUNT_PREFIX + binding.id);
+}
+
+function prepareIdentity() {
+  if (!analyticsAllowed() || !posthog.__loaded) return false;
+  if (matchesAnalyticsAccount(posthog.get_distinct_id())) return true;
+  posthog.reset(true);
+  if (!analyticsAllowed() || !matchesAnalyticsAccount(posthog.get_distinct_id())) return false;
+  // reset clears the SDK's opt-in as well as the old account.
+  posthog.opt_in_capturing({ captureEventName: false });
+  return true;
+}
+
 export function track(event: string, properties: Record<string, string | number | boolean> = {}) {
   optionalAnalytics(() => {
-    if (analyticsAllowed() && posthog.__loaded) posthog.capture(event, properties);
+    if (analyticsAllowed() && posthog.__loaded && matchesAnalyticsAccount(posthog.get_distinct_id())) posthog.capture(event, properties);
   });
 }
 
 export function identifyAccount(id: number) {
   if (!Number.isSafeInteger(id) || id < 1) return;
+  if (binding?.id !== id) binding = { id, surface: "app" };
   scopeCampaign(id);
   optionalAnalytics(() => {
-    if (analyticsAllowed() && posthog.__loaded) posthog.identify(`scalecad-user-${id}`);
+    if (prepareIdentity()) posthog.identify(ACCOUNT_PREFIX + id);
   });
 }
 
@@ -91,7 +116,7 @@ export function campaignForPage(search = "") {
 // An account switch in another tab changes the cookie, but leaves this tab's storage intact.
 function scopeCampaign(id?: number) {
   const owner = optionalAnalytics(() => sessionStorage.getItem(ACCOUNT));
-  if (owner && owner !== "public" && (!id || owner !== String(id))) resetAccountAnalytics();
+  if (owner && owner !== "public" && (!id || owner !== String(id))) clearCampaign();
   // Legacy entries carry no account or anonymous-visit provenance.
   if (!owner && optionalAnalytics(() => sessionStorage.getItem(CAMPAIGN))) clearCampaign();
   if (!analyticsAllowed()) clearCampaign();
@@ -116,18 +141,32 @@ export function signupMetadata(id?: number) {
 
 /** A privacy choice applies even when the SDK is disabled or fails to load. */
 export function bindAccountAnalytics(id: number | undefined, surface: "app" | "site") {
-  if (!id || !Number.isSafeInteger(id) || id < 1) {
+  if (id !== undefined && (!Number.isSafeInteger(id) || id < 1)) {
+    binding = undefined;
     scopeCampaign();
     return;
   }
-  const userId = id;
+  const current = { id, surface };
+  binding = current;
   let allowed = analyticsAllowed();
-  let active = true;
   let verified = false;
   let pending: Promise<void> | undefined;
-  const identify = () => {
-    if (active && verified && surface === "app") identifyAccount(userId);
+  const ready = () => {
+    if (binding !== current) return;
+    if (verified && surface === "app" && id) identifyAccount(id);
+    else optionalAnalytics(prepareIdentity);
   };
+  window.addEventListener("scalecad-analytics-ready", ready);
+  const release = () => {
+    if (binding === current) binding = undefined;
+    window.removeEventListener("scalecad-analytics-ready", ready);
+  };
+  ready();
+  if (id === undefined) {
+    scopeCampaign();
+    return release;
+  }
+  const userId = id;
   async function send(body: { analytics_consent: boolean }) {
     try {
       const response = await fetch("/api/auth/profile", {
@@ -136,13 +175,13 @@ export function bindAccountAnalytics(id: number | undefined, surface: "app" | "s
         body: JSON.stringify(body),
       });
       await response.arrayBuffer();
-      if (!active) return;
+      if (binding !== current) return;
       if (response.status === 409 || response.status === 401) {
-        active = false;
+        release();
         resetAccountAnalytics();
       } else if (response.ok && body.analytics_consent === allowed) {
         verified = true;
-        identify();
+        ready();
         if (surface === "app") track("account_context_synced");
       }
     } catch { /* An optional profile write must not interrupt account access. */ }
@@ -155,7 +194,7 @@ export function bindAccountAnalytics(id: number | undefined, surface: "app" | "s
   }
   const changed = () => {
     const next = analyticsAllowed();
-    if (!active || next === allowed) return;
+    if (binding !== current || next === allowed) return;
     allowed = next;
     verified = false;
     scopeCampaign(userId);
@@ -168,11 +207,9 @@ export function bindAccountAnalytics(id: number | undefined, surface: "app" | "s
   else scopeCampaign(userId);
   window.addEventListener(CHOICES_EVENT, changed);
   window.addEventListener("storage", storage);
-  window.addEventListener("scalecad-analytics-ready", identify);
   return () => {
-    active = false;
+    release();
     window.removeEventListener(CHOICES_EVENT, changed);
     window.removeEventListener("storage", storage);
-    window.removeEventListener("scalecad-analytics-ready", identify);
   };
 }

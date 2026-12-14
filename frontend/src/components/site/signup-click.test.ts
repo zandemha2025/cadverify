@@ -23,28 +23,33 @@ const client = compile("../../lib/analytics.ts");
 
 function capturePhase() {
   const clicks = new Set<(event: MouseEvent) => void>();
+  const other = new EventTarget();
   return {
     addEventListener(type: string, fn: (event: MouseEvent) => void, capture: boolean) {
       if (type === "click" && capture) clicks.add(fn);
+      else other.addEventListener(type, fn as EventListener);
     },
     removeEventListener(type: string, fn: (event: MouseEvent) => void, capture: boolean) {
       if (type === "click" && capture) clicks.delete(fn);
+      else other.removeEventListener(type, fn as EventListener);
     },
     dispatchEvent(event: MouseEvent) {
       if (event.type === "click") clicks.forEach(fn => fn(event));
+      else other.dispatchEvent(event);
     },
   };
 }
 
 // Deliver one nested icon click in browser order. The visitor script and analytics
 // provider are inert substitutes. Navigation and measurement use the real handlers.
-function visit(choices: privacy.PrivacyChoices | null, dnt = false) {
+type Visit = { path?: string; user?: number | null; identity?: string };
+function visit(choices: privacy.PrivacyChoices | null, dnt = false, { path = "/platform", user, identity = "anonymous" }: Visit = {}) {
   const events: unknown[][] = [];
   const jumps: string[] = [];
-  const location = Object.assign(new URL("https://scalecad.ai/platform"), { assign: (url: string) => jumps.push(url) });
+  const location = Object.assign(new URL(path, "https://scalecad.ai"), { assign: (url: string) => jumps.push(url) });
   const window = capturePhase();
   const document = capturePhase();
-  const session = { user: null as number | null, passwordSignup: true };
+  const session = { user: user ?? null, passwordSignup: true };
   const state: unknown[] = [];
   let index = 0;
   const effects: (() => void | (() => void))[] = [];
@@ -57,12 +62,26 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false) {
       return [state[i], (v: unknown) => { state[i] = v; }];
     },
   };
+  type Capture = { event: string; properties: Record<string, unknown> };
+  let beforeSend: (event: Capture) => Capture | null = () => null;
+  let optedIn = false;
+  const sdk = {
+    __loaded: false,
+    init(_token: string, config: { before_send: typeof beforeSend }) {
+      beforeSend = config.before_send;
+      sdk.__loaded = true;
+    },
+    get_distinct_id: () => identity,
+    reset() { identity = "fresh"; optedIn = false; },
+    opt_in_capturing() { optedIn = true; },
+    capture(...args: unknown[]) { if (optedIn) events.push(args); },
+  };
   const modules: Record<string, unknown> = {
     react, "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"), "next/link": { default: "a" },
     "next/navigation": { usePathname: () => location.pathname }, "@/lib/site/navigation": navigation,
     "./campaign-attribution.ts": campaign,
     "@/lib/analytics-privacy": labels, "@/lib/app-routes": routes, "@/lib/rb2b": { rb2bAllowed, startVisitorTool: () => true },
-    "posthog-js": { default: { __loaded: true, capture: (...args: unknown[]) => events.push(args) } },
+    "posthog-js": { default: sdk },
     "@/lib/privacy-choices": {
       ...privacy, readChoices: () => choices,
       effectiveChoices: (value = choices) => privacy.effectiveChoices(value, dnt),
@@ -87,7 +106,9 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false) {
     runInNewContext(source, { exports, require: (name: string) => modules[name] ?? {}, window, document, location, HTMLAnchorElement: Anchor, Element: Icon, URL, Event });
     return exports;
   }
-  modules["@/lib/analytics"] = load(client);
+  const lib = load(client) as typeof import("../../lib/analytics");
+  modules["@/lib/analytics"] = lib;
+  const release = user === undefined ? undefined : lib.bindAccountAnalytics(user ?? undefined, "site");
   const { Analytics } = load(analytics) as typeof import("../analytics");
   const { SiteCta } = load(shell) as typeof import("./site-shell");
   function mount() {
@@ -98,7 +119,9 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false) {
   }
   const initial = mount();
   initial();
-  const unmount = mount();
+  const cleanup = mount();
+  const initialEvents = structuredClone(events);
+  const unmount = () => { cleanup(); release?.(); };
   function click(button = 0) {
     events.length = 0;
     const { props } = SiteCta({});
@@ -109,8 +132,39 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false) {
     if (!event.cancelBubble) props.onClick?.(event);
     return structuredClone(events);
   }
-  return { click, jumps, session, unmount, withdraw: () => { choices = null; } };
+  return { click, jumps, session, unmount, initialEvents, beforeSend, withdraw: () => { choices = null; } };
 }
+
+test("a restored identity is replaced before the first view and stale SDK events are dropped", () => {
+  const identity = "scalecad-user-82";
+  const page = visit({ ...privacy.NONE, analytics: true }, false, { path: "/", user: null, identity });
+  assert.deepEqual(page.initialEvents.map(([name]) => name), ["$pageview"]);
+  const capture = (distinct_id: string) => page.beforeSend({ event: "$autocapture", properties: { distinct_id } });
+  assert.equal(capture(identity), null);
+  assert.equal(capture("fresh")?.event, "$autocapture");
+  page.withdraw();
+  assert.equal(capture("fresh"), null);
+  page.unmount();
+});
+
+test("only a known signed-out homepage visit enters the opt-in cohort", () => {
+  const allow = { ...privacy.NONE, analytics: true };
+  for (const [path, user] of [["/", null], ["/", 81], ["/", undefined], ["/platform", null]] as const) {
+    const page = visit(allow, false, { path, user });
+    const views = page.initialEvents.filter(([event]) => event === "$pageview");
+    assert.equal(views.length, 1);
+    const properties = views[0][1] as Record<string, unknown>;
+    const expected = path === "/" && user === null ? "signed_out" : undefined;
+    assert.equal(properties.status, expected);
+    assert.equal(labels.cleanAnalyticsEvent({ event: "$pageview", properties })?.properties.status, expected);
+    page.unmount();
+  }
+  for (const choices of [null, privacy.NONE, allow]) {
+    const page = visit(choices, choices === allow, { path: "/", user: null });
+    assert.deepEqual(page.initialEvents, []);
+    page.unmount();
+  }
+});
 
 test("one create-account click survives the public visitor tool's required document change", () => {
   for (const visitors of [false, true]) {

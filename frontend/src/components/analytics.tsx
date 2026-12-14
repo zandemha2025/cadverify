@@ -3,7 +3,7 @@
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import posthog from "posthog-js";
-import { ANALYTICS_PREFERENCES_EVENT, campaignForPage, clearCampaign, optionalAnalytics, resetAccountAnalytics, track } from "@/lib/analytics";
+import { ANALYTICS_PREFERENCES_EVENT, campaignForPage, clearCampaign, matchesAnalyticsAccount, optionalAnalytics, resetAccountAnalytics, signedOutSite, track } from "@/lib/analytics";
 import { analyticsSurface, cleanAnalyticsEvent, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
 import {
   CHOICES_EVENT,
@@ -96,6 +96,7 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
         },
         before_send: event => {
           if (!effectiveChoices().analytics || trackingFreePath(location.pathname)) return null;
+          if (!matchesAnalyticsAccount(event?.properties.distinct_id)) return null;
           if (event?.event === "$snapshot" && (!effectiveChoices().recordings || !publicReplayAllowed(location.pathname, location.search, location.hash))) return null;
           const cleaned = cleanAnalyticsEvent(event, campaignForPage());
           if (cleaned && !publicReplayAllowed(location.pathname, location.search, location.hash)) delete cleaned.properties.$heatmap_data;
@@ -116,7 +117,10 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
       posthog.set_config({ capture_heatmaps: replay && path === "/pilot" });
       posthog.register({ surface: analyticsSurface(path) });
     });
-    track("$pageview", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: analyticsSurface(path) });
+    track("$pageview", {
+      $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: analyticsSurface(path),
+      ...(path === "/" && signedOutSite() ? { status: "signed_out" } : {}),
+    });
     return () => {
       track("$pageleave", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: analyticsSurface(path) });
       optionalAnalytics(() => { if (posthog.__loaded) posthog.stopSessionRecording(); });

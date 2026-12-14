@@ -46,11 +46,116 @@ function browser(t: TestContext, search = "") {
   }
   const calls: string[] = [];
   sdk.__loaded = true;
+  sdk.get_distinct_id = () => "anonymous";
+  sdk.opt_in_capturing = () => {};
   sdk.reset = () => calls.push("reset");
   sdk.identify = (id) => calls.push(id);
   sdk.capture = (event) => calls.push(event);
   return { tab, location, navigator, calls };
 }
+
+for (const loaded of [true, false]) {
+  for (const ownerPresent of [true, false]) {
+    test(`signed-out visits discard the previous account, loaded=${loaded} previous tab=${ownerPresent}`, t => {
+      const { tab } = browser(t);
+      saveChoices(allow);
+      if (ownerPresent) tab.setItem(owner, "91");
+      let identity = "scalecad-user-91";
+      const events: string[] = [];
+      sdk.__loaded = loaded;
+      sdk.get_distinct_id = () => identity;
+      sdk.capture = () => events.push(identity);
+      sdk.reset = () => { identity = "fresh"; };
+      const stop = bindAccountAnalytics(undefined, "site");
+      if (!loaded) {
+        sdk.__loaded = true;
+        window.dispatchEvent(new Event("scalecad-analytics-ready"));
+      }
+      track("$pageview");
+      track("site_create_account_clicked");
+      stop?.();
+      assert.deepEqual(events, ["fresh", "fresh"]);
+    });
+  }
+}
+
+test("a stale tab owner cannot reset an anonymous visit or a matching SDK account", t => {
+  const { tab, calls } = browser(t);
+  saveChoices(allow);
+  tab.setItem(owner, "91");
+  const stop = bindAccountAnalytics(undefined, "site");
+  track("site_create_account_clicked");
+  stop?.();
+  tab.setItem(owner, "91");
+  sdk.get_distinct_id = () => "scalecad-user-92";
+  const end = bindAccountAnalytics(92, "site");
+  window.dispatchEvent(new Event("scalecad-analytics-ready"));
+  track("$pageview");
+  end();
+  assert.deepEqual(calls, ["site_create_account_clicked", "$pageview"]);
+});
+
+test("a consent withdrawal during reset stays in effect", t => {
+  const { calls } = browser(t);
+  saveChoices(allow);
+  let identity = "scalecad-user-91";
+  sdk.get_distinct_id = () => identity;
+  sdk.reset = () => { identity = "fresh"; saveChoices(NONE); };
+  sdk.opt_in_capturing = () => calls.push("opt-in");
+  const stop = bindAccountAnalytics(undefined, "site");
+  window.dispatchEvent(new Event("scalecad-analytics-ready"));
+  track("$pageview");
+  stop?.();
+  assert.deepEqual(calls, []);
+});
+
+test("signup links the current anonymous visit and a late signed-out listener cannot undo it", t => {
+  const { calls } = browser(t);
+  saveChoices(allow);
+  let identity = "visit";
+  sdk.get_distinct_id = () => identity;
+  sdk.identify = id => { identity = id; };
+  sdk.capture = event => calls.push(event + " " + identity);
+  const stop = bindAccountAnalytics(undefined, "site");
+  track("site_create_account_clicked");
+  identifyAccount(92);
+  window.dispatchEvent(new Event("scalecad-analytics-ready"));
+  stop?.();
+  track("signup_completed");
+  assert.deepEqual(calls, ["site_create_account_clicked visit", "signup_completed scalecad-user-92"]);
+});
+
+test("a failed reset and a cross-tab account switch cannot send under another account", t => {
+  const { calls } = browser(t);
+  saveChoices(allow);
+  sdk.get_distinct_id = () => "scalecad-user-91";
+  sdk.reset = () => { throw Error("unavailable"); };
+  const stop = bindAccountAnalytics(92, "site");
+  track("$pageview");
+  sdk.get_distinct_id = () => "scalecad-user-92";
+  track("site_demo_started");
+  sdk.get_distinct_id = () => "scalecad-user-93";
+  track("pilot_request_received");
+  stop();
+  assert.deepEqual(calls, ["site_demo_started"]);
+});
+
+test("the previous account's late profile response leaves the new identity alone", async t => {
+  const { calls } = browser(t);
+  saveChoices(allow);
+  let complete: (response: Response) => void = () => {};
+  t.mock.method(globalThis, "fetch", () => new Promise<Response>(resolve => { complete = resolve; }));
+  const old = bindAccountAnalytics(91, "app");
+  const stop = bindAccountAnalytics(92, "site");
+  sdk.get_distinct_id = () => "scalecad-user-92";
+  complete(new Response("{}", { status: 409 }));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  old();
+  window.dispatchEvent(new Event("scalecad-analytics-ready"));
+  track("$pageview");
+  stop();
+  assert.deepEqual(calls, ["$pageview"]);
+});
 
 function profiles(t: TestContext) {
   const requests: { id: string | null; body: Record<string, unknown> }[] = [];
