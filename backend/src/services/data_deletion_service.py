@@ -13,7 +13,8 @@ in that organization only:
   that file, by anyone in the org; its catalog row (``part_summaries``), part
   context (program/volume, ``part_contexts``), shape fingerprint
   (``part_signatures``), actual costs bound to the file by hash
-  (``ground_truth_records.evidence_sha256``), SAM-3D jobs, notifications about
+  (``ground_truth_records.evidence_sha256``), worker checks and their upload
+  metadata (cleanup and usage reservations stay), SAM-3D jobs, notifications about
   it, the batch items that produced it (rows, extracted input files, their
   webhook delivery logs; the batch's counters drop accordingly) and its items in
   RFQ packages (a package left empty is deleted). Share links on those rows
@@ -76,7 +77,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from fastapi import HTTPException
-from sqlalchemy import Delete, Update, delete, func, or_, select, text, update
+from sqlalchemy import Delete, Update, case, delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from ulid import ULID
 
@@ -87,6 +88,7 @@ from src.db.models import (
     BatchItem,
     CostDecision,
     DataDeletion,
+    DirectUpload,
     GroundTruthRecordRow,
     Job,
     Membership,
@@ -100,6 +102,8 @@ from src.db.models import (
     User,
     WebhookDelivery,
 )
+from src.services import direct_upload_service as uploads
+from src.services import stored_check_service as checks
 
 logger = logging.getLogger("cadverify.data_deletion")
 
@@ -252,6 +256,7 @@ class PartRows:
     copies: list[str]
     analyses: list[Any] = field(default_factory=list)
     decisions: list[Any] = field(default_factory=list)
+    checks: list[Any] = field(default_factory=list)
     items: list[Any] = field(default_factory=list)
     actuals: int = 0
     contexts: int = 0
@@ -278,7 +283,7 @@ class PartRows:
 
     def has_records(self) -> bool:
         return bool(
-            self.analyses or self.decisions or self.summaries or self.contexts
+            self.analyses or self.decisions or self.checks or self.summaries or self.contexts
             or self.signatures or self.actuals
         )
 
@@ -294,6 +299,38 @@ def _package_refs(package: RfqPackage, hashes: set[str], decision_ulids: set[str
     return False
 
 
+def _job_input(rows: PartRows):
+    conditions = [Job.params_json["mesh_hash"].astext.in_(rows.hashes)]
+    if rows.analysis_ids:
+        conditions.append(Job.analysis_id.in_(rows.analysis_ids))
+    return or_(*conditions)
+
+
+def _stored_checks_stmt(rows: PartRows):
+    # Uploaded and linked parts get their hash only after extraction. Kept
+    # repairs can open a derived part instead of their original input.
+    return select(
+        Job.id, Job.ulid, Job.user_id, Job.status,
+        Job.params_json["direct_upload_id"].astext.label("upload_id"),
+        Job.params_json["source"].astext.label("source"),
+        func.coalesce(Job.started_at, Job.created_at).label("started_at"),
+        # Only a live heartbeat is needed. Avoid loading completed reports.
+        case((Job.status == "running", Job.result_json)).label("result_json"),
+    ).where(
+        Job.org_id == rows.org_id,
+        Job.job_type == checks.JOB_TYPE,
+        or_(_job_input(rows), Job.result_json["mesh_hash"].astext.in_(rows.hashes),
+            Job.result_json["open_hash"].astext.in_(rows.hashes)),
+    ).order_by(Job.id)
+
+
+def _has_running_check(rows: PartRows) -> bool:
+    return any(job.status == "running" and not checks.is_stalled(job) for job in rows.checks)
+
+
+_CHECK_RUNNING = "A check on this part is still running. Try deleting it again when the check finishes."
+
+
 async def _gather(session: AsyncSession, org_id: str, hashes: list[str], *, lock: bool) -> PartRows:
     rows = PartRows(org_id=org_id, root=hashes[0], hashes=hashes, copies=hashes[1:])
     a_stmt = select(Analysis).where(Analysis.org_id == org_id, Analysis.mesh_hash.in_(hashes))
@@ -302,6 +339,8 @@ async def _gather(session: AsyncSession, org_id: str, hashes: list[str], *, lock
         a_stmt, d_stmt = a_stmt.with_for_update(), d_stmt.with_for_update()
     rows.analyses = list((await session.execute(a_stmt)).scalars().all())
     rows.decisions = list((await session.execute(d_stmt)).scalars().all())
+    check_stmt = _stored_checks_stmt(rows)
+    rows.checks = list((await session.execute(check_stmt.with_for_update() if lock else check_stmt)).all())
     if rows.analysis_ids or rows.decision_ids:
         conds = []
         if rows.analysis_ids:
@@ -353,7 +392,7 @@ def _latest_name(rows: PartRows) -> Optional[str]:
 
 
 def _uploaders(rows: PartRows) -> set[int]:
-    return {r.user_id for r in (*rows.analyses, *rows.decisions) if r.user_id is not None}
+    return {r.user_id for r in (*rows.analyses, *rows.decisions, *rows.checks) if r.user_id is not None}
 
 
 def _deletable_by(rows: PartRows, user_id: int, org_role: Optional[str]) -> tuple[bool, Optional[str]]:
@@ -415,6 +454,8 @@ async def part_deletion_preview(
             return {"mesh_hash": root, "exists": False, "already_deleted": serialize_receipt(receipt)}
         raise HTTPException(status_code=404, detail="No part with this fingerprint in your organization.")
     can, why = _deletable_by(rows, user_id, org_role)
+    if can and _has_running_check(rows):
+        can, why = False, _CHECK_RUNNING
     return {
         "mesh_hash": root,
         "exists": True,
@@ -497,6 +538,29 @@ def _rfq_without(package: RfqPackage, hashes: set[str], decision_ulids: set[str]
     return keep
 
 
+async def _retire_check_uploads(session: AsyncSession, rows: PartRows) -> list[str]:
+    # Match the exact capability, not the filename or checksum. A ZIP may
+    # contain a single checked file or be the source for an entire batch.
+    parts = [j.upload_id for j in rows.checks if j.upload_id and j.source in (None, "upload")]
+    links = [j.upload_id for j in rows.checks if j.upload_id and j.source == checks.SOURCE_LINK]
+    if not parts and not links:
+        return []
+    stmt = select(DirectUpload).where(
+        DirectUpload.org_id == rows.org_id,
+        DirectUpload.batch_id.is_(None),
+        DirectUpload.status.in_(("attached", "preparing", "consumed", "failed")),
+        or_(
+            (DirectUpload.purpose == uploads.PURPOSE_PART) & DirectUpload.ulid.in_(parts),
+            (DirectUpload.purpose == uploads.PURPOSE_LINK) & DirectUpload.ulid.in_(links),
+        ),
+    ).order_by(DirectUpload.id).with_for_update()
+    retired = []
+    for upload in (await session.execute(stmt)).scalars():
+        uploads.redact_checked_part(upload)
+        retired.append(upload.ulid)
+    return retired
+
+
 async def _delete_part_rows(session: AsyncSession, rows: PartRows, deletion_ulid: str,
                             names: set[str]) -> dict[str, int]:
     org_id = rows.org_id
@@ -528,10 +592,15 @@ async def _delete_part_rows(session: AsyncSession, rows: PartRows, deletion_ulid
                     failed_items=func.greatest(Batch.failed_items - agg["failed"], 0),
                 ).execution_options(synchronize_session=False)
             )
-    job_conds = [Job.params_json["mesh_hash"].astext.in_(hashes)]
-    if rows.analysis_ids:
-        job_conds.append(Job.analysis_id.in_(rows.analysis_ids))
-    await run("jobs", delete(Job).where(Job.org_id == org_id, or_(*job_conds)))
+    # A queued job cannot be claimed while its row is locked. Delete only
+    # those stored checks we just locked, including their upload references.
+    retired = await _retire_check_uploads(session, rows)
+    removed["uploads_redacted"] = len(retired)
+    check_ulids = [j.ulid for j in rows.checks]
+    await run("jobs", delete(Job).where(
+        Job.org_id == org_id,
+        or_((Job.job_type != checks.JOB_TYPE) & _job_input(rows), Job.id.in_([j.id for j in rows.checks])),
+    ))
 
     hs, ds = set(hashes), {d.ulid for d in rows.decisions}
     for package in rows.packages:
@@ -553,7 +622,7 @@ async def _delete_part_rows(session: AsyncSession, rows: PartRows, deletion_ulid
         package.updated_at = now_utc()
 
     await run("notifications", delete(Notification).where(
-        Notification.org_id == org_id, Notification.source_id.in_([*rows.ulids, *hashes])))
+        Notification.org_id == org_id, Notification.source_id.in_([*rows.ulids, *hashes, *check_ulids, *retired])))
     await run("actual_costs", delete(GroundTruthRecordRow).where(
         GroundTruthRecordRow.org_id == org_id, GroundTruthRecordRow.evidence_sha256.in_(hashes)))
     await run("part_contexts", delete(PartContext).where(PartContext.org_id == org_id, PartContext.mesh_hash.in_(hashes)))
@@ -567,7 +636,7 @@ async def _delete_part_rows(session: AsyncSession, rows: PartRows, deletion_ulid
     if rows.analysis_ids:
         await run("analyses", delete(Analysis).where(Analysis.id.in_(rows.analysis_ids)))
     removed["audit_events_redacted"] = await _redact_audit(
-        session, org_id, hashes=hashes, ids=[*rows.ulids, *rows.share_ids, *item_ulids],
+        session, org_id, hashes=hashes, ids=[*rows.ulids, *rows.share_ids, *item_ulids, *check_ulids, *retired],
         reason="part_deleted", deletion_ulid=deletion_ulid,
     )
     return removed
@@ -637,6 +706,8 @@ async def delete_part(
     can, why = _deletable_by(rows, user_id, org_role)
     if not can:
         raise HTTPException(status_code=403, detail={"code": "part_delete_not_allowed", "message": why})
+    if _has_running_check(rows):
+        raise HTTPException(status_code=409, detail={"code": "part_check_running", "message": _CHECK_RUNNING})
 
     deletion_ulid = str(ULID())
     names = {r.filename for r in (*rows.analyses, *rows.decisions) if r.filename}
