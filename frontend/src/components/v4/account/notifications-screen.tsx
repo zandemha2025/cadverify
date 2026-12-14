@@ -27,6 +27,12 @@ import { dayLabel, groupNotifications, kindName, notificationGroupLink, notifica
 
 type View = "all" | "unread" | "dismissed";
 
+function noticeLabel(text: string) {
+  const boundary = text.lastIndexOf(" — $");
+  if (!text.startsWith("Unverified quote: ") || boundary < 0) return text;
+  return <><bdi>{text.slice(0, boundary)}</bdi><bdi dir="ltr">{text.slice(boundary)}</bdi></>;
+}
+
 async function readRows(dismissed: boolean): Promise<NotificationRow[]> {
   const q = new URLSearchParams({ status: "open", unread: "false", dismissed: String(dismissed), limit: "100" });
   const res = await workspaceFetchRequired(`${API_BASE}/notifications?${q.toString()}`, { cache: "no-store" });
@@ -231,9 +237,9 @@ export function NotificationsScreen() {
                   <button key={x.key} type="button" className={cx("lrow a-nrow", g?.key === x.key && "on")} aria-pressed={g?.key === x.key} onClick={() => void pick(x.key)}>
                     <PartGlyph />
                     <span style={{ minWidth: 0 }}>
-                      <b title={x.file}>{x.file}</b>
+                      <b title={x.file}>{noticeLabel(x.file)}</b>
                       <small>
-                        {x.kind} · {plural(n, x.isPart ? "check" : "notification")} · latest {whenLocal(x.latest, now)} {zoneLabel(now)}
+                        {noticeLabel(x.kind)} · {plural(n, x.isPart ? "check" : "notification")} · latest {whenLocal(x.latest, now)} {zoneLabel(now)}
                       </small>
                     </span>
                     <span className="c num" style={{ color: "var(--ink3)", fontWeight: 500 }}>
@@ -260,7 +266,7 @@ export function NotificationsScreen() {
             <div className="top" style={{ display: "flex", gap: 14, alignItems: "center" }}>
               <PartGlyph large />
               <span style={{ minWidth: 0 }}>
-                <h2 className="stitle a-wrap">{g.file}</h2>
+                <h2 className="stitle a-wrap">{noticeLabel(g.file)}</h2>
                 <p className="smeta">
                   {plural(items.length, g.isPart ? "check" : "notification")} · {view === "dismissed" ? "dismissed" : "in inbox"}
                   {g.latest ? ` · ${dayLabel(g.latest)}` : ""}
@@ -277,7 +283,7 @@ export function NotificationsScreen() {
                   return (
                     <div className="a-ni" key={i.id}>
                       <span>
-                        <b>{kindName(i)}</b>
+                        <b>{noticeLabel(kindName(i))}</b>
                         <small>{isDis ? `Dismissed ${dayLabel(i.dismissed_at)}` : i.is_read ? `Read ${dayLabel(i.read_at)}` : "Unread"}</small>
                       </span>
                       <span className="a-when num">{t} {zoneLabel(now)}</span>

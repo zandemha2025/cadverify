@@ -29,6 +29,7 @@ export async function submitReply(guest, body, frame) {
   const sent = guest.getByRole("region", { name: "Quote sent" });
   await sent.waitFor();
   assert.match(await sent.innerText(), /quantity 17/);
+  assert((await sent.innerText()).includes(price + " each"));
   await sent.scrollIntoViewIfNeeded();
   await frame("reply-sent-320", guest);
 }
@@ -44,6 +45,7 @@ export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
   const group = page.getByRole("link", { name: "Review replies" });
   await group.waitFor();
   assert((await notice.innerText()).includes(price));
+  assert(await notice.locator('bdi[dir="ltr"]').filter({ hasText: price }).first().isVisible());
   const open = page.getByRole("link", { name: /^Open notification:/ }).first();
   assert.equal(await group.getAttribute("href"), route);
   assert.equal(await open.getAttribute("href"), route);
@@ -67,6 +69,12 @@ export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
   await fits();
   assert(await reply.evaluate(el => [el, ...el.querySelectorAll("h3,p,summary")].every(
     x => x.scrollWidth <= x.clientWidth + 1)));
+  for (const label of [price + " each", "17 parts"]) {
+    assert(await reply.getByText(label).evaluate(el =>
+      el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight), label);
+  }
+  await frame("reply-first-320");
+  await reply.scrollIntoViewIfNeeded();
   await frame("reply-open-320");
   const search = panel.getByRole("searchbox");
   await search.fill("Missing shop".repeat(60));
@@ -78,13 +86,15 @@ export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
   await reply.waitFor();
   await panel.getByRole("button", { name: "Clear search" }).click();
   assert.equal(await search.inputValue(), "");
+  assert(await search.evaluate(el => document.activeElement === el));
   await page.getByRole("link", { name: "All actual costs" }).click();
   const jobs = page.getByRole("region", { name: "Logged actuals" });
   const back = jobs.getByRole("link", { name: "Supplier replies" });
   await back.waitFor();
   const actual = await jobs.locator(".tr").filter({ hasText: shop }).innerText();
   assert(actual.includes(price) && actual.includes("Unverified"));
-  await back.scrollIntoViewIfNeeded();
+  await jobs.scrollIntoViewIfNeeded();
+  assert(await jobs.locator(".tr:not(.th) .num .sr").filter({ hasText: "Cost each" }).first().isVisible());
   await fits();
   await frame("reply-actuals-320");
   await back.click();

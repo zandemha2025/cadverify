@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { MIN_HELD_OUT, MIN_REAL_RECORDS, bandPos, countRecords, loggedUnitCost, methodRows, parseJob, rangeOf, supplierReplies, type GtRecord, type JobForm } from "./actuals-derive.ts";
+import { MIN_HELD_OUT, MIN_REAL_RECORDS, bandPos, countRecords, loggedUnitCost, methodRows, parseJob, rangeOf, replyPartLabel, supplierReplies, type GtRecord, type JobForm } from "./actuals-derive.ts";
 import type { EstimateRow } from "./shop-api.ts";
 
 const backend = (p: string) => readFileSync(new URL(`../../../../../backend/${p}`, import.meta.url), "utf8");
@@ -107,4 +107,11 @@ test("the replies view finds supplier responses outside the newest 25 jobs", () 
   assert.deepEqual(supplierReplies(rows, "internal note"), []);
   assert.deepEqual(supplierReplies(jobs, ""), []);
   assert.deepEqual(supplierReplies([manual], ""), []);
+});
+
+test("a reply identifies an unknown part by its own abbreviated ID", () => {
+  const row = { part_id: "a".repeat(56) + "b".repeat(8), part_number: null };
+  assert.equal(replyPartLabel(row), "Part ID aaaaaaaa…bbbbbbbb");
+  assert.equal(replyPartLabel({ ...row, part_number: "AB-123" }), "AB-123");
+  assert.equal(replyPartLabel({ part_id: "bracket.step" }), "bracket.step");
 });

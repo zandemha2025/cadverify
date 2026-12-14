@@ -49,6 +49,12 @@ export function supplierReplies<T extends GtRecord>(rows: T[], query: string): T
     )));
 }
 
+export function replyPartLabel({ part_number, part_id }: Pick<GtRecord, "part_number" | "part_id">): string {
+  return part_number?.trim() || (/^[a-f0-9]{64}$/i.test(part_id)
+    ? `Part ID ${part_id.slice(0, 8)}…${part_id.slice(-8)}`
+    : part_id);
+}
+
 export function loggedUnitCost({
   actual_unit_cost_usd: cost, currency,
 }: Pick<GtRecord, "actual_unit_cost_usd" | "currency">): string {

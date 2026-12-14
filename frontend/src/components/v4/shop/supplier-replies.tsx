@@ -3,9 +3,9 @@
 import * as React from "react";
 import Link from "next/link";
 import { listGroundTruth, type GroundTruthRecord } from "@/lib/verify/calibration-api";
-import { R, TABS } from "../routes";
+import { R } from "../routes";
 import { Content, Loading, PageHead, Panel } from "../ui";
-import { loggedUnitCost, supplierReplies } from "./actuals-derive";
+import { loggedUnitCost, replyPartLabel, supplierReplies } from "./actuals-derive";
 import { ShopWorld } from "./common";
 import { longDate, procName } from "./shop-derive";
 
@@ -15,6 +15,7 @@ export function SupplierRepliesScreen() {
   const [rows, setRows] = React.useState<GroundTruthRecord[] | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [attempt, setAttempt] = React.useState(0);
+  const searchRef = React.useRef<HTMLInputElement>(null);
   const [query, setQuery] = React.useState("");
   const [limit, setLimit] = React.useState(PAGE_SIZE);
 
@@ -39,14 +40,12 @@ export function SupplierRepliesScreen() {
       <PageHead
         wide
         title="Supplier replies"
-        tabs={TABS.shop}
-        tabsLabel="Your shop"
         actions={<Link className="btn sm" href={R.actuals}>All actual costs</Link>}
       />
       <Content full>
         <Panel id="supplier-replies" title="Unverified quotes">
           <div className="supplier-replies" data-private="">
-            <p>Anyone with the part link can reply. Check the supplier, revision, process and quantity before you rely on a price. These replies stay out of calibration.</p>
+            <p>Anyone with the part link can reply. These prices stay out of calibration.</p>
             {failed ? (
               <div role="alert">
                 <p>We couldn’t load replies for this workspace.</p>
@@ -60,13 +59,13 @@ export function SupplierRepliesScreen() {
               <>
                 <label className="field">
                   <span>Find a shop, part or quantity</span>
-                  <input type="search" autoComplete="off" value={query} onChange={(event) => filter(event.target.value)} />
+                  <input ref={searchRef} type="search" autoComplete="off" value={query} onChange={(event) => filter(event.target.value)} />
                 </label>
                 <p role="status" className="fh">
                   {replies.length ? `Showing ${visible.length} of ${replies.length} · Newest first`
                     : query.trim() ? "No matching replies." : "No supplier replies yet. Prices sent through your part links will appear here."}
                 </p>
-                {query && <button className="btn sm" type="button" onClick={() => filter("")}>Clear search</button>}
+                {query && <button className="btn sm" type="button" onClick={() => { filter(""); searchRef.current?.focus(); }}>Clear search</button>}
                 {visible.map((row) => (
                   <article key={row.id}>
                     <div>
@@ -78,7 +77,8 @@ export function SupplierRepliesScreen() {
                       <p>{row.quantity.toLocaleString("en-US")} {row.quantity === 1 ? "part" : "parts"}</p>
                     </div>
                     <details>
-                      <summary>Review reply{row.part_number ? <> for <bdi>{row.part_number}</bdi></> : null}</summary>
+                      <summary>Review reply · <bdi>{replyPartLabel(row)}</bdi></summary>
+                      <p>Check the supplier, revision, process and quantity before you rely on this price.</p>
                       <p>Part {row.evidence_sha256
                         ? <Link href={R.part(row.evidence_sha256)}><bdi>{row.part_id}</bdi></Link>
                         : <bdi>{row.part_id}</bdi>}</p>
