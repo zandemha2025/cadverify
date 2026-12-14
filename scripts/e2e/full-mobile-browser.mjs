@@ -25,7 +25,7 @@ import {
 } from "./golden-path-evidence.mjs";
 import { captureBuildIdentity } from "./human-sim-release-evidence.mjs";
 import { configuredClientIp } from "./run-scoped-client-ip.mjs";
-import { checkPublicNavigation, checkPublicPage, PUBLIC_NAV_TARGETS } from "./public-site-journey.mjs";
+import { checkPasswordSignup, checkPublicNavigation, checkPublicPage, PUBLIC_NAV_TARGETS, watchPublicFiles } from "./public-site-journey.mjs";
 import {
   assertTruthfulTerminalCase,
   dispositionForCost,
@@ -734,13 +734,14 @@ class FullMobileBrowserRun {
   }
 
   async runPublicNavigation(definition) {
+    const finishPublicEntry = watchPublicFiles(this.page);
     const visualSteps = [];
     const destinations = [];
     for (const viewport of VIEWPORTS) {
       await this.setViewport(viewport);
       await this.goto("/", `public home ${viewport.key}`);
       const title = await checkPublicPage(this.page, "/");
-      visualSteps.push(await this.captureStage(definition.id, `${viewport.key}-home`, [title, "Check my part"]));
+      visualSteps.push(await this.captureStage(definition.id, `${viewport.key}-home`, [title, "Create account", "Watch demo"]));
       for (const target of PUBLIC_NAV_TARGETS) {
         const heading = await this.clickPublicTarget(target);
         destinations.push(new URL(this.page.url()).pathname);
@@ -753,9 +754,10 @@ class FullMobileBrowserRun {
       const start = this.page.getByRole("banner").getByRole("link", { name: "Get started", exact: true });
       await this.clickPrimary(start, "Get started");
       await this.page.waitForURL((url) => url.pathname === "/signup", { timeout: this.actionTimeoutMs });
-      await this.page.getByLabel("Email", { exact: true }).waitFor({ state: "visible" });
+      await checkPasswordSignup(this.page);
       visualSteps.push(await this.captureStage(definition.id, `${viewport.key}-signup`, ["Email", "Password"]));
     }
+    finishPublicEntry();
     return {
       persona: "prospective manufacturing engineer using touch navigation",
       preconditions: ["No authenticated session exists.", "The public site is served by the expected build."],
@@ -779,7 +781,6 @@ class FullMobileBrowserRun {
   async runSignupDayZero(definition) {
     await this.setViewport(VIEWPORTS[0]);
     await this.goto("/signup", "signup");
-    await this.page.getByLabel("Full name", { exact: true }).fill("ScaleCad QA User");
     const email = `full-mobile-${Date.now()}-${process.pid}-${randomBytes(4).toString("hex")}@example.com`;
     const password = `FullMobile-${randomBytes(8).toString("hex")}-9a`;
     await this.fillPrimary(this.page.getByLabel("Email"), email, "signup email");

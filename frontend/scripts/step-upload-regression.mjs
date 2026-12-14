@@ -5,6 +5,7 @@ import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { checkPublicPage, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
 
 const base = process.env.APP_URL || "http://127.0.0.1:3017";
 assert.ok(["localhost", "127.0.0.1"].includes(new URL(base).hostname), "Use a local test app");
@@ -17,14 +18,15 @@ const temp = await mkdtemp(join(tmpdir(), "cadverify-upload-"));
 const evidence = [];
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
-  await context.addInitScript(() => localStorage.setItem("proofshape_welcome_v2", "1"));
   const page = await context.newPage();
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.setDefaultTimeout(15_000);
+  const finishPublicEntry = watchPublicFiles(page);
   await page.goto(`${base}/`);
   assert.equal(await page.getByRole("heading", { name: "Something went wrong" }).count(), 0);
-  await page.getByRole("link", { name: "Check your first part free", exact: true }).first().waitFor();
+  await checkPublicPage(page, "/");
+  finishPublicEntry();
   await context.addCookies([{ name: "dash_session", value: process.env.E2E_SESSION_COOKIE, url: base, httpOnly: true, sameSite: "Lax" }]);
   await page.goto(`${base}/verify`);
   const input = page.getByTestId("verify-part-cad-input");

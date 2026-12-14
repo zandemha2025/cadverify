@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
-import { checkPublicPage, checkPublicNavigation, PUBLIC_NAV_TARGETS, publicRoutes } from '../../scripts/e2e/public-site-journey.mjs';
+import {
+  checkNoFileControls, checkPasswordSignup, checkPublicPage, checkPublicNavigation,
+  PUBLIC_NAV_TARGETS, publicRoutes, watchPublicFiles,
+} from '../../scripts/e2e/public-site-journey.mjs';
 
 const base = process.env.APP_URL || 'http://localhost:3000';
 const output = (process.env.E2E_ARTIFACT_DIR || new URL('../../.gstack/qa-reports/website-redesign/', import.meta.url).pathname).replace(/\/?$/, '/');
@@ -9,9 +12,16 @@ await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: process.env.CI ? ['--no-sandbox', '--disable-dev-shm-usage'] : [] });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 const page = await context.newPage();
+const finishPublicEntry = watchPublicFiles(page);
 const errors = [];
-page.on('pageerror', error => errors.push(error.message));
-page.on('console', message => { if(message.type() === 'error' && !message.text().includes('503') && !message.text().includes('mailto:') && !(message.text().includes('400') && message.location().url.includes('/api/auth/password/reset/complete'))) errors.push(message.text()); });
+page.on('pageerror', error => errors.push(error.name));
+page.on('console', message => {
+  if (message.type() !== 'error') return;
+  const text = message.text();
+  if (text.includes('503') || text.includes('mailto:')) return;
+  if (text.includes('400') && message.location().url.includes('/api/auth/password/reset/complete')) return;
+  errors.push('Console error at ' + new URL(page.url()).pathname);
+});
 const checks = [];
 // UI fixture only: never contact CAPTCHA providers or send real sign-in emails.
 await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', route => route.fulfill({ contentType: 'application/javascript', body: `const widgets=new Map();window.turnstile={render(el,opts){const id=String(widgets.size);widgets.set(id,opts);queueMicrotask(()=>opts.callback('ui-test-token'));return id},reset(id){queueMicrotask(()=>widgets.get(id)?.callback('ui-test-token'))},remove(id){widgets.delete(id)}};` }));
@@ -24,7 +34,7 @@ async function visit(route) {
   if (publicRoutes.includes(route)) {
     await checkPublicPage(page, route);
     assert.doesNotMatch(await page.locator('body').innerText(), /\b(?:pricing|developers|sample)\b|\$7,500|\$149\b/i, route + ' still sells a plan or promotes an example');
-  }
+  } else await checkNoFileControls(page);
   for (const href of await page.locator('a[href^="mailto:"]').evaluateAll(links => links.map(link => link.getAttribute('href')))) {
     assert.match(href, /^mailto:[^?]+@scalecad\.ai(?:\?|$)/, `Branded contact on ${route}`);
   }
@@ -100,16 +110,17 @@ async function checkMenuKeyboard() {
 try {
   await visit('/');
   await checkPublicNavigation(page);
-  assert.match(await page.locator('meta[property="og:title"]').getAttribute('content'), /Check your part before you make it/);
+  assert.equal(await page.locator('meta[property="og:title"]').getAttribute('content'), 'ScaleCAD — See what it takes to make your part');
   const preview = await context.request.get(base + '/opengraph-image');
   assert.equal(preview.status(), 200);
   assert.match(preview.headers()['content-type'], /image\/png/);
   await writeFile(output + 'social.png', await preview.body());
-  const primary = page.getByRole('button', { name: 'Check my part', exact: true });
+  const main = page.getByRole('main');
+  const primary = main.getByRole('link', { name: 'Create account', exact: true }).first();
   const verifyEntry = async (width, height) => {
     await page.setViewportSize({width, height});
     await page.evaluate(() => document.fonts.ready);
-    assert.equal(await primary.count(), 1);
+    assert.equal(await primary.getAttribute('href'), '/signup');
     assert(await primary.evaluate((button) => {
       const r = button.getBoundingClientRect();
       return r.top >= 0 && r.bottom <= innerHeight && r.height >= 44
@@ -120,41 +131,53 @@ try {
   };
   for (const size of [[320,568],[390,844],[768,1024],[1024,768],[1440,900]]) await verifyEntry(...size);
   await page.screenshot({ path: output + 'home-desktop.png', fullPage: true });
+  await main.getByRole('link', {name:'Watch demo', exact:true}).click();
+  const player = page.getByRole('dialog', {name: 'Inside ScaleCAD'});
+  await player.waitFor();
+  await player.getByRole('link', {name: 'Explore the steps'}).click();
+  await page.waitForURL(url => url.pathname === '/' && url.hash === '#how-it-works');
+  await page.waitForFunction(() => {
+    const box = document.querySelector('#how-it-works')?.getBoundingClientRect();
+    return box && box.top < innerHeight && box.bottom > 0;
+  });
+  await page.screenshot({ path: output + 'demo-desktop.png' });
   await page.getByText('Which file do I need?', {exact:true}).click();
   await page.getByText(/Export one part from your design software/).waitFor();
   const requests = [];
   page.on('request', req => { if (req.method() === 'POST' && req.url().includes('/api/')) requests.push(new URL(req.url()).pathname); });
   await primary.focus();
-  const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
-  assert.equal(picker.isMultiple(), false);
-  await picker.setFiles({ name: 'broken.stl', mimeType: 'model/stl', buffer: Buffer.alloc(0) });
-  await page.getByRole('alert').filter({hasText:/file is empty/}).waitFor();
-  const name = 'قطعة-部品-long-name-' + 'x'.repeat(90) + '.STP';
-  await page.locator('main input[type="file"]').setInputFiles({name, mimeType:'application/octet-stream', buffer:Buffer.from('ISO-10303-21;')});
+  await page.keyboard.press('Enter');
   await page.waitForURL(url => url.pathname === '/signup');
-  await page.getByText(name, {exact:true}).waitFor();
-  assert.equal(new URL(page.url()).search, '', 'No file data in the URL');
-  assert.deepEqual(requests, [], 'No CAD post before sign in');
+  await checkPasswordSignup(page);
+  assert.equal(new URL(page.url()).search, '');
   await page.locator('main').getByRole('link', {name:'Log in', exact:true}).click();
   await page.waitForURL(url => url.pathname === '/login');
-  await page.getByText(name, {exact:true}).waitFor();
+  await page.getByLabel('Password', {exact:true}).waitFor();
+  await checkNoFileControls(page);
   await page.locator('main').getByRole('link', { name: 'Create an account', exact: true }).click();
   await page.waitForURL(url => url.pathname === '/signup');
-  await page.getByText(name, {exact:true}).waitFor();
-  assert.equal(new URL(page.url()).searchParams.get('next'), '/onboarding');
-  checks.push('File picker is visible without scrolling. The selected file survives sign-up to sign-in and back.');
+  await checkPasswordSignup(page);
+  assert.equal(new URL(page.url()).searchParams.get('next') ?? '/verify', '/verify');
+  assert.deepEqual(requests, [], 'Account navigation must not submit a form');
+  checks.push('Watch demo reaches the walkthrough. Create account opens an email and password form, including after a round trip to Log in.');
   // Stub only account requests: never create users or send credentials to a live service.
-  await page.route('**/api/auth/signup', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Account service is temporarily unavailable. Please try again shortly.' }) }));
-  await page.getByLabel('Full name', { exact: true }).fill('ScaleCad QA User');
+  let fields;
+  await page.route('**/api/auth/signup', route => {
+    fields = Object.keys(route.request().postDataJSON());
+    return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Account service is temporarily unavailable. Please try again shortly.' }) });
+  });
   await page.getByLabel('Email', { exact: true }).fill('website-check@example.test');
   await page.getByLabel('Password', { exact: true }).fill('SiteTestPassword123');
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await page.getByText('Account service is temporarily unavailable. Please try again shortly.', { exact: true }).waitFor();
+  assert.deepEqual(requests, ['/api/auth/signup']);
+  assert(fields.includes('email') && fields.includes('password'));
+  assert(!fields.some(key => ['name', 'phone', 'file'].includes(key)));
   assert(await page.getByRole('button', { name: 'Create account', exact: true }).isEnabled());
   await page.getByLabel('Password', {exact:true}).fill('');
+  await page.getByLabel('Email', {exact:true}).fill('');
   await page.screenshot({ path: output + 'signup-desktop.png', fullPage: true });
-  checks.push('Sign-up preserves the file and offers a retry if the service is unavailable');
-  await page.getByText(name, {exact:true}).waitFor();
+  checks.push('Sign-up offers a retry after a service outage');
   const routes = publicRoutes.filter(route => route !== '/');
   for(const route of routes) await visit(route);
   checks.push(`${routes.length} supporting routes: HTTP 200, one h1, valid anchors, no horizontal overflow`);
@@ -205,6 +228,7 @@ try {
     await page.getByRole('button', { name: 'Send reset link', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'If an active password account matches' }).waitFor();
     await page.unroute('**/api/auth/password/reset/start');
+    await page.getByLabel('Account email', { exact: true }).fill('');
     checks.push('Password recovery request: CAPTCHA token, retryable outage, generic acknowledgement (email/CAPTCHA fixture only)');
   } else {
     await page.getByRole('alert').filter({ hasText: 'Email password recovery is unavailable here.' }).waitFor();
@@ -244,7 +268,7 @@ try {
   await page.unroute('**/api/auth/password/reset/complete');
   checks.push('Password reset: missing/expired proof, URL scrubbing, no consumption on GET, password confirmation, success and login (API fixture only)');
   await visit('/teams/design-engineering');
-  await page.getByRole('link', { name: 'Talk through your workflow' }).click();
+  await page.getByRole('link', { name: 'Plan a team pilot' }).click();
   await page.waitForURL(url => url.pathname === '/pilot');
   assert.equal(await page.getByLabel('What are you working on?').inputValue(), 'Design engineering');
   assert.equal(await page.locator('form').evaluate(form => form.checkValidity()), false);
@@ -294,6 +318,8 @@ try {
   await visit('/');
   assert.equal(await page.locator('canvas').count(), 0, 'Marketing renders without WebGL');
   checks.push('390px and 320px layouts, mobile navigation, reduced motion, no WebGL requirement');
+  finishPublicEntry();
+  checks.push('No public or account screen opened a file picker or sent an upload');
   assert.deepEqual(errors, [], 'No browser errors');
   await writeFile(output + 'journey-results.json', JSON.stringify({ base, checks, browserErrors: errors, accountRequests: 'Stubbed only; no real accounts created', liveUpload: 'Requires user session; not claimed as tested' }, null, 2));
   console.log(checks.join('\n'));

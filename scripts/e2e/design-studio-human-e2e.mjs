@@ -132,12 +132,6 @@ class DesignStudioE2E {
       viewport: { width: 1440, height: 960 },
       acceptDownloads: true,
     });
-    await this.context.addInitScript(() => {
-      // Pre-seed the first-run WelcomeGuide seen-flag: these runners create
-      // fresh contexts (empty localStorage) and drive /verify directly; the
-      // guide's full-screen dialog overlay would otherwise intercept clicks.
-      try { window.localStorage.setItem("proofshape_welcome_v2", "1"); } catch {}
-    });
     this.page = await this.context.newPage();
     this.page.on("console", (message) => {
       if (message.type() === "error") this.consoleErrors.push({ text: message.text(), sourceUrl: message.location().url });
@@ -321,7 +315,6 @@ class DesignStudioE2E {
   async signup() {
     const email = uniqueEmail();
     await this.page.goto("/signup", { waitUntil: "domcontentloaded" });
-    await this.page.getByLabel("Full name", { exact: true }).fill("ScaleCad QA User");
     await this.page.getByLabel("Email").fill(email);
     await this.page.getByLabel("Password", { exact: true }).fill("ScaleCad2026Secure");
     await this.page.getByRole("button", { name: /^Create account$/ }).click();

@@ -1,16 +1,35 @@
-# From homepage to saved check
+# From the public site to a private result
 
-Use the **Website to first part (v4)** job on the pull request. It starts the app on a disposable GitHub runner with its own database, cache and CAD services. The web build header must match the checked-out commit. The job runs `node frontend/scripts/site-conversion.mjs` against that runner only.
+Use the **Website to first part (v4)** job on the pull request. It starts a disposable app, database, cache and CAD services on a GitHub runner. The web build header must match the checked-out commit. Never use production credentials or files.
 
-1. At 320, 390 and 1440 pixels wide, confirm that the centre of **Check my part** opens the system file picker without scrolling. **Get started** must take one tap to the account form. Check the privacy dialog from the footer and decline tracking.
-2. Try two files, a wrong extension and a long multilingual name. Switch to sign-in and back. Reload before entering an email. Confirm the page offers to choose a file again without displaying the old name. Try an empty file, recover with a valid one, then remove it. Reload again and check the reminder is gone. The browser must send no POST until the account form is submitted.
-3. Deny storage access. Confirm the form shows a recovery message and sends no account request. Restore storage and retry with the same selection.
-4. Wait for the real validation and cost responses. Read the saved record back and match its name, private status and SHA-256 digest against the bytes chosen on the homepage. Check the measured volume independently. Read the “Checked” panel. Once the record is saved it must drop the device-only badge and explain that material and quantity can change prices.
-5. At 390 and 1440 pixels, check that the material buttons are fully visible. At 320 pixels, tab from Close to Plastic. Confirm focus is visible and Open result remains reachable. Open result without dismissing an introductory overlay. Check that the answer gets focus and the heading appears without scrolling. Scroll to the 3D part, verify that the details, model and actions have their own space, then tap Process to return to the answer. Open the Cost tab. Require the order sizes to appear without scrolling on a phone. Compare each visible unit price with the cost response at the displayed quantity. Check the process names and tab through the list above the phone navigation. Change the quantity and check its new prices. At 901, 1024, 1280 and 1440 pixels, select the lowest and highest quantities and compare the unit prices to the stored estimates. Press Home and End in the chart. Read the selected price and tooling crossover at both limits.
-6. Return to the homepage. **Open ScaleCAD** must open the workspace in one tap. Choose a second part from the homepage. Verify its separate record. Visit the former walkthrough URL and search commands. Use the search command **Show part tips** and check that you can dismiss the guide. Only the two user-selected parts should run.
+## Inspect the product before creating an account
 
-Download the conversion job artifact and review `conversion/evidence.json` and the images beside it. Inspect the first screen, the empty sign-up form with its selected file and the result at phone size. Never upload production files, session data or filled authentication forms.
+1. At 320, 390 and 1440 pixels, check that **Create account** is visible without scrolling. One tap must reach the email and password fields. Sign in, sign up and switch forms without selecting a file. A managed deployment offers the company sign-in instead.
+2. Turn the bearing housing by dragging, tapping the controls and using the arrow keys. Change to X-ray. Open the video, close it with Escape and check focus. Block the video and follow **Explore the steps**.
+3. Reveal the highlighted walls, inspect the machine hours and compare 100, 1,000 and 10,000 parts. The lowest molding price requires a design change. The make-or-buy comparison returns to 100 parts. Check all five questions, the workflow pages, file policy and pilot path. Decline tracking. Require no file controls or file submissions.
+4. Use the form after a failed request. With file storage unavailable, a new account must still reach the workspace without a setup tour. Simulate a phone check, reload and verify that it precedes file selection. Do not send a text.
 
-Use Tab from the open menu button at 320, 390 and 1000 pixels. Traverse all four links. Check focus after Escape, an outside click and a resize to desktop width. In the email-link fixture, switch forms with a selected part. Confirm the server-provided address, check the warning before company sign-in and remove the file.
+## Check a part in the workspace
 
-The **Browser E2E (human + enterprise)** job exercises public links, redirects, email-link behavior and service failures through `frontend/scripts/site-journey.mjs` and `site-redesign-states.mjs`. The v4 job also runs the email-link check. Open Sign in first and follow Create an account without reloading. Require the Work email input and one header. Both jobs use fixtures for email, CAPTCHA and refusal paths. They do not demonstrate email or SMS delivery. Neither job measures a visitor conversion rate.
+1. Choose an empty file and a file with the wrong extension. Exercise the 2 GB limit with a simulated file size. None should start a check. Pick a generated solid, read back the saved record and match its filename, private status and SHA-256 digest. Verify the volume independently. Check that the summary reports the save and explains that material and quantity affect prices.
+2. At 390 and 1440 pixels, check that the material buttons are fully visible. At 320 pixels, tab from Close to Plastic. Confirm focus is visible and Open result remains reachable. Open result without dismissing an introductory overlay. Check that the answer gets focus and the heading appears without scrolling. Scroll to the 3D part, verify that the details, model and actions have their own space, then tap Process to return to the answer. Open the Cost tab. Require the order sizes to appear without scrolling on a phone. Compare each visible unit price with the cost response at the displayed quantity. Check the process names and tab through the list above the phone navigation. Change the quantity and check its new prices. At 901, 1024, 1280 and 1440 pixels, select the lowest and highest quantities and compare the unit prices to the stored estimates. Press Home and End in the chart. Read the selected price and tooling crossover at both limits.
+3. Return to the homepage. **Open ScaleCAD** must open the workspace in one tap. Inspect a long multilingual name before submitting. Select a second part from the workspace and verify the separate record. No former walkthrough or search command should run a part. The **Show part tips** command must open a dismissible guide.
+
+## Verify isolation
+
+Run `frontend/scripts/workspace-privacy.mjs` on the same isolated service. Try switching organizations during an upload and after it completes. Verify the source file and 3D preview under each account, including with an old preview database and work label. Delete only the fixture, then check the receipt and reload the saved URL. Retain no session, address or entered credentials in screenshots.
+
+Download the conversion job artifact and inspect the frames and `evidence.json` in `conversion` and `workspace-privacy`. Record missed checks. Use `site-journey.mjs` and `site-redesign-states.mjs` for legacy, managed and email-link flows. At 320, 390 and 1000 pixels, tab through the four menu links and check focus after Escape, an outside click and a resize. The email, CAPTCHA and phone fixtures cannot demonstrate message delivery. The browser checks do not measure visitor conversion rates.
+
+## Refresh the public walkthrough
+
+On a reviewed revision, use the CI workflow’s `record_product` option. `frontend/scripts/record-product.mjs` uses an original bearing housing made by `tour-part.py`, a disposable account and a declared 256 mm printer. Review the six order sizes, the report, the first highlighted wall and the machine view. Confirm the comparison is still for the same printer at 100 parts, and check every frame for private data. Keep raw recordings outside the web root.
+
+Use Node, the frontend dependencies and FFmpeg with H.264 support. Set `recording` to the downloaded `website-redesign/tour` directory and run these commands from the repository root.
+
+```sh
+node frontend/scripts/prepare-tour.mjs "$recording"
+node frontend/scripts/encode-tour.mjs "$recording"
+```
+
+The scripts check the capture manifest, frame hashes and displayed rates. Review the WebP crops, decoded movie, English captions, visible assumptions and `frontend/src/lib/site/product-demo.ts` against the recording before publishing.

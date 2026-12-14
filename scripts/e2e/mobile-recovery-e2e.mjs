@@ -11,6 +11,7 @@ import {
 } from "./golden-path-evidence.mjs";
 import { captureBuildIdentity } from "./human-sim-release-evidence.mjs";
 import { configuredClientIp } from "./run-scoped-client-ip.mjs";
+import { checkPasswordSignup, watchPublicFiles } from "./public-site-journey.mjs";
 
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
@@ -575,11 +576,12 @@ class MobileRecoveryRun {
     throw new Error(`${label} CAD preview remained visually blank and exposed no explicit fallback`);
   }
 
-  async signupAndOnboard() {
+  async signupAndOpenWorkspace() {
     await this.runPath("MOB-01", async () => {
       await this.setViewport(320, 568);
+      const finishSignup = watchPublicFiles(this.page);
       await this.page.goto("/signup", { waitUntil: "domcontentloaded" });
-      await this.page.getByLabel("Full name", { exact: true }).fill("ScaleCad QA User");
+      await checkPasswordSignup(this.page);
       const email = this.page.getByLabel("Email");
       const password = this.page.getByLabel("Password");
       await email.click();
@@ -592,18 +594,23 @@ class MobileRecoveryRun {
       await password.fill(this.password);
       await this.page.getByRole("button", { name: /^Create account$/ }).click();
       await this.page.waitForURL((url) => url.pathname === "/verify", { timeout: 20_000 });
-      await this.page.getByRole("dialog", { name: "What do you want ScaleCad to help you do?" }).getByRole("button", { name: "Close", exact: true }).click();
+      finishSignup();
+      await this.page.getByText("MAKE THE ESTIMATES YOURS").waitFor();
+      const guide = this.page.getByRole("dialog", { name: /What do you want ScaleCAD to help you do/i });
+      assert(!(await guide.isVisible()), "Signup must open Verify directly");
       await this.page.goto("/onboarding", { waitUntil: "domcontentloaded" });
       await this.page.waitForURL((url) => url.pathname === "/verify", { timeout: 10_000 });
+      await guide.getByRole("button", { name: "Close", exact: true }).click();
+      await guide.waitFor({ state: "hidden" });
       const text = await this.bodyText();
       const layout = await this.noHorizontalObstruction();
-      const screenshot = await this.screenshot("MOB-01", "authenticated-onboarding");
+      const screenshot = await this.screenshot("MOB-01", "authenticated-workspace");
       return {
         persona: "new organization owner using a 320px phone",
         preconditions: ["fresh unique email", "320x568 touch viewport", "no authenticated session"],
-        actions: ["typed invalid password and submitted with the keyboard", "corrected the password", "tapped Create account", "opened /onboarding and followed its redirect"],
-        visible: ["Password must be at least 8 characters.", "authenticated Verify workspace after onboarding redirect"],
-        persisted: `account ${this.email} was created and remained authenticated across the onboarding redirect`,
+        actions: ["typed invalid password and submitted with the keyboard", "corrected the password", "tapped Create account", "opened /onboarding explicitly and closed the guide"],
+        visible: ["Password must be at least 8 characters.", "authenticated Verify workspace without an automatic guide"],
+        persisted: "The new account remained signed in after visiting the guide.",
         numeric: `viewport 320x568; horizontal overflow ${layout.overflowPx}px`,
         authorization: "new account received an authenticated organization session",
         recovery: "inline validation kept the entered email and allowed correction without navigation",
@@ -1646,7 +1653,7 @@ class MobileRecoveryRun {
     this.artifacts.invalidStepFixture = invalidStepFixture;
     await this.launch();
     try {
-      await this.signupAndOnboard();
+      await this.signupAndOpenWorkspace();
       await this.mobileNavigation();
       await this.designStudioAndDuplicateGuard();
       await this.verifyDecisionAndRefresh();

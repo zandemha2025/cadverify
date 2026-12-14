@@ -488,6 +488,10 @@ jobs:
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.first_part.outcome != 'skipped' }}
         run: node frontend/scripts/site-redesign-states.mjs
 
+      - name: Keep private previews scoped to a workspace and test deletion
+        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        run: node frontend/scripts/workspace-privacy.mjs
+
       - name: Run human and enterprise browser journeys
         if: matrix.mode == 'legacy'
         env:
