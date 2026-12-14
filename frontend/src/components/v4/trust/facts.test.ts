@@ -15,7 +15,11 @@ const facts = (s: FactSection) => s.rows.map((r) => r.v).join(" ");
 const all = [UPLOAD_LINE, ...DATA_PAGE.meta, ...SECTIONS.flatMap((s) => [s.title, s.short, facts(s)]), ...SERVICES.flatMap((s) => [s.name, s.gets, s.when])].join("\n");
 
 test("the upload line names the workspace audience without promising exclusive access", () => {
-  assert.match(UPLOAD_LINE, /organization/);
+  const audience = "Everyone in your workspace can see saved parts and costs.";
+  assert.ok(UPLOAD_LINE.startsWith(audience));
+  assert.ok(WHO.short?.startsWith(audience));
+  assert.match(WHO.short ?? "", /Share links and quote packages/);
+  assert.ok(DATA_PAGE.meta.includes("Saved to your workspace"));
   assert.match(UPLOAD_LINE, /permission/);
   assert.doesNotMatch(UPLOAD_LINE + " " + WHO.short, /only your team|stays in your organization/i);
   assert(WHO.rows.some(row => row.k === "Server operators"));
@@ -93,6 +97,13 @@ test("deleting says what goes, who may, what stays, and promises nothing about b
   assert.match(text, /email fingerprint.*free checks.*catalog/i);
   assert.match(text, /billing.*invoices/i);
   assert.doesNotMatch(text, /isn’t in ScaleCAD yet/);
+});
+
+test("a work address alone does not grant access to a coworker’s files", () => {
+  const who = facts(WHO);
+  assert.match(who, /work email alone doesn’t give coworkers access/i);
+  assert.match(who, /your own workspace/i);
+  assert.match(who, /invitation.*company sign-in.*active workspace/i);
 });
 
 test("organization members see saved costs and staff access is separate from storage access", () => {

@@ -16,7 +16,7 @@ export function PartSpin({ priority = false }: { priority?: boolean }) {
   const [frame, setFrame] = useState(0);
   const [inside, setInside] = useState(false);
   const [sprite, setSprite] = useState<"still" | "loading" | "ready" | "failed">("still");
-  const drag = useRef<{ x: number; start: number; pointer: number } | null>(null);
+  const drag = useRef<{ x: number; y: number; start: number; pointer: number; turning: boolean } | null>(null);
 
   function prepare() {
     if (sprite !== "still" && sprite !== "failed") return;
@@ -60,14 +60,20 @@ export function PartSpin({ priority = false }: { priority?: boolean }) {
         onPointerDown={e => {
           if (!e.isPrimary || e.button !== 0) return;
           prepare();
-          drag.current = { x: e.clientX, start: frame, pointer: e.pointerId };
+          drag.current = { x: e.clientX, y: e.clientY, start: frame, pointer: e.pointerId, turning: false };
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
         onPointerMove={e => {
           const movement = drag.current;
           if (!movement || e.pointerId !== movement.pointer) return;
-          setInside(false);
-          setFrame(dragToFrame(movement.start, e.clientX - movement.x, e.currentTarget.clientWidth));
+          const deltaX = e.clientX - movement.x;
+          const next = dragToFrame(movement.start, deltaX, e.currentTarget.clientWidth);
+          if (!movement.turning) {
+            if (next === movement.start || Math.abs(deltaX) <= Math.abs(e.clientY - movement.y)) return;
+            movement.turning = true;
+            setInside(false);
+          }
+          setFrame(next);
         }}
         onPointerUp={resetDrag}
         onPointerCancel={resetDrag}

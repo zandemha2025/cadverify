@@ -1,4 +1,5 @@
 import type { SignupLimits } from "@/lib/plans";
+import { FREE_PERIOD } from "../check-allowance.ts";
 
 /**
  * Which free-check tier an email address falls in, for the live hint on the
@@ -58,8 +59,8 @@ export function freeCheckLimits(free: SignupLimits): string {
 function allowanceText({ work, personal }: SignupLimits): string {
   if (work === null || personal === null) return UNKNOWN;
   if (!work && !personal) return "New accounts don’t include free part checks.";
-  if (!work || !personal) return `${upTo(work || personal)} per ${work ? "work" : "personal"} email only. Previous checks count.`;
-  return `${upTo(work)} per work email or ${personal} per personal email. Previous checks count.`;
+  if (!work || !personal) return `${upTo(work || personal)} per ${work ? "work" : "personal"} email only. ${FREE_PERIOD}`;
+  return `${upTo(work)} per work email or ${personal} per personal email. ${FREE_PERIOD}`;
 }
 
 /** The email predicts a limit. Only the signed-in account knows the balance. */
@@ -72,6 +73,6 @@ export function tierHint(email: string, free: SignupLimits): { tone: "ok" | "war
   return {
     tone: tier === "work" ? "ok" : "warn",
     chip: upTo(limit),
-    text: `${tier === "work" ? "Work" : "Personal"} email. Previous checks count.` + phoneNotice(free),
+    text: `${tier === "work" ? "Work" : "Personal"} email. ${FREE_PERIOD}` + phoneNotice(free),
   };
 }

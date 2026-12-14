@@ -1,3 +1,4 @@
+import { FILE_CHECK } from "./check-allowance.ts";
 import { API_BASE } from "../../lib/api-base.ts";
 
 export type Usage = {
@@ -39,7 +40,7 @@ export function allowanceNote(usage: Usage | null): string | null {
 
 export function reviewAllowance(usage: Usage | null): string {
   if (!usage) return "";
-  return allowanceNote(usage) ?? "A new file uses 1 check. Rechecking the same name and contents uses none.";
+  return allowanceNote(usage) ?? FILE_CHECK;
 }
 
 function allowance(value: unknown): value is Usage {

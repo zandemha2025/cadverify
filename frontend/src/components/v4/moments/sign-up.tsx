@@ -25,7 +25,8 @@ import { AuthCard, CardField } from "./auth-card";
 import { SignupDataNote } from "@/components/site/signup-data-note";
 import { twoStepHref } from "@/components/two-step/href";
 import { adoptTyped } from "./early-typing";
-import { tierHint } from "./email-tier";
+import { emailTier, offersFreeChecks, tierHint } from "./email-tier";
+import { FREE_CHECK_DETAILS } from "../check-allowance";
 import type { SignupLimits } from "@/lib/plans";
 import { V4_HOME, v4Landing } from "./landing";
 import { inviteNext } from "./invite-next";
@@ -119,6 +120,7 @@ export function V4SignUp({
   }
 
   const hint = tierHint(email, freeChecks);
+  const badge = <Chip tone={hint.tone}>{hint.chip}</Chip>;
   const org = invite?.org_name || "the organization";
   const meta = invite
     ? [`Joining ${org}`, `Role: ${roleWord(invite.role)}`, inviterLine(invite)].filter((x): x is string => Boolean(x))
@@ -165,10 +167,15 @@ export function V4SignUp({
           onBlur={(e) => setEmail(e.target.value)}
         />
         {inviteToken ? null : (
-          <p className="chipline" aria-live="polite">
-            <Chip tone={hint.tone}>{hint.chip}</Chip>
-            {hint.text}
-          </p>
+          <div className="chipline" aria-live="polite">
+            {offersFreeChecks(freeChecks, emailTier(email)) ? (
+              <details className="check-count">
+                <summary>{badge}<span>What counts?</span></summary>
+                <p>{FREE_CHECK_DETAILS}</p>
+              </details>
+            ) : badge}
+            <span>{hint.text}</span>
+          </div>
         )}
         {/* HTML counts UTF-16 units; allow two per server-validated code point. */}
         <CardField
