@@ -73,3 +73,14 @@ Run `frontend/scripts/site-redesign-states.mjs` against the disposable build. Th
 2. Block deletion as well. Check the notice that the opt-out applies only to this tab. Reload and confirm the script stays off.
 3. Block tab storage too. Check the warning that the current script may still run. The page must not reload and restore stale consent.
 4. In a released configuration without an authentication method or password override, an open registration flag must not expose password signup or sign-in. Test explicitly configured password, hybrid, company sign-in and closed registration separately.
+
+## Keep the first check in the right account
+
+Use the signed-in website job on disposable accounts. Read the route replies alongside the visible result.
+
+* Run `workspace-privacy.mjs`. Pick a file in a second tab, then switch organizations in the first. Repeat after signing in to a different account. In the old tab, press **Check it**. Expect the membership lookup to reveal a different organization or refuse the previous account with 409. Check for zero proxy submissions from the old tab, no file control, and **Open Home** returning to a fresh workspace. A normal check must send its existing account and organization to both validation and cost. The server authenticates both independently. These headers can only stop a request.
+* Run `site-conversion.mjs`. Reload phone verification with an old number in storage, a matching marker and a different person's marker. Only the authenticated lookup may fill a number. Block every SMS request. A changed account on the lookup, send or code submission must remove the controls. Only the mismatched lookup uses the real backend. The phone sent and challenge replies use fixtures.
+* Run `site-redesign-states.mjs` over loopback TLS. Conflicting session cookies must stop the provider return and workspace. Closing a session needs a positive version from the API. Losing server confirmation must show the warning. Check that the browser discarded campaign data on either outcome and after withdrawing consent.
+* In `backend/tests/test_workspace_binding.py`, try valid credentials with a different account, organization, duplicate header and two session cookies. Confirm no write and no identity in the refusal. The test also covers older clients with no expected account. In `test_customer_sync.py`, run the PostgreSQL cases to check removal of consent-bound fields. No external CRM is contacted.
+
+This evidence covers the immediate check, selected account actions and the listed scenarios. It does not prove every integration, a running third-party identity service, SMS delivery, or erasure of data already sent externally.
