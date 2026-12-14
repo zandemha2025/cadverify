@@ -1,4 +1,4 @@
-import { workspaceFetch } from "./workspace-binding.ts";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch } from "./workspace-binding.ts";
 import { toast } from "sonner";
 import * as Sentry from "@sentry/nextjs";
 import {
@@ -842,6 +842,9 @@ export async function submitReconstruction(
   submissionId = createReconstructionSubmissionId(),
   egressAcknowledged = false,
 ): Promise<ReconstructionSubmitResult> {
+  if (browserWorkspace.identity() && !await browserWorkspace.confirmUpload()) {
+    throw new Error(UNCONFIRMED_WORKSPACE);
+  }
   const form = new FormData();
   images.forEach((img) => form.append("images", img));
   const params = new URLSearchParams();

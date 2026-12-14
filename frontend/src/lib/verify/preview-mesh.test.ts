@@ -38,3 +38,16 @@ test("the 3D preview tells ScaleCAD's side from a file it can't draw, and busy f
     assert.equal((await ask(reply)).plain, null);
   }
 });
+
+test("an unconfirmed workspace receives no preview file", async (t) => {
+  const { browserWorkspace, UNCONFIRMED_WORKSPACE } = await import("../workspace-binding.ts");
+  browserWorkspace.bind(7, "shop");
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    calls.push(path);
+    return new Response(null, { status: 503 });
+  });
+  const file = new File(["private"], "private.stl");
+  await assert.rejects(fetchPreviewMesh(file), { message: UNCONFIRMED_WORKSPACE });
+  assert.deepEqual(calls, ["/api/proxy/orgs"]);
+});
