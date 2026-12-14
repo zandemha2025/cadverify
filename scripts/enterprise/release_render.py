@@ -16,7 +16,7 @@ from release_identity import PRIOR, PRIOR_SCHEMA, WORKER_SCHEMA, worker_allowed
 from release_quiescence import drained
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATIONS = "5619174de930810601b797745f1ae39d8d5dc8fb"  # reviewed 0076 Git tree
+MIGRATIONS = "407523d2ffd5b2a85b5305c12a790672abc13412"  # reviewed 0076 Git tree
 REPOSITORY = "https://github.com/zandemha2025/cadverify"
 WEB = "scalecad.ai"
 API = "cadverify-api.onrender.com"
