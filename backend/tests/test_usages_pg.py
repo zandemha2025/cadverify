@@ -259,6 +259,7 @@ async def test_real_cost_and_independent_concurrent_reviews(plant):
     quote = (await owner.get(path)).json()
     assert quote["estimate"]["quantity"] == 250 and quote["currency"] == "USD"
     assert quote["estimate"]["unit_cost_usd"] > 0 and quote["price_reason"] is None
+    assert "historical_estimate" not in priced and "historical_estimate" not in quote["decision"]
     url = decisions + "/" + priced["id"] + "/reviews"
 
     def approve(seat, action="approve"):
@@ -292,7 +293,8 @@ async def test_real_cost_and_independent_concurrent_reviews(plant):
         await db.execute(text("UPDATE usage_reviews SET valid_until = now() - interval '1 hour' "
                               "WHERE org_id = :org AND seat = 'purchasing'"), {"org": tenant["org"]})
         await db.commit()
-    assert (await owner.get(path)).json()["status"] == "expired"
+    expired = (await owner.get(path)).json()
+    assert expired["status"] == "expired" and expired["estimate"] is None
     with pytest.raises(HTTPException, match="409"):
         await authorize()
     await post(clients["purchasing"], url, approve("purchasing"), 200)
@@ -311,6 +313,8 @@ async def test_real_cost_and_independent_concurrent_reviews(plant):
         await authorize()
     history = (await owner.get(path + "/history")).json()["decisions"]
     assert history[0]["snapshot"] == priced["snapshot"] and history[1]["snapshot"] == legacy["snapshot"]
+    assert history[0]["estimate"] is None and history[0]["historical_estimate"] == quote["estimate"]
+    assert history[1]["historical_estimate"] is None
     async with get_session_factory()() as db:
         t = CostDecision.__table__.c
         assert await db.scalar(select(func.count()).where(t.org_id == tenant["org"], t.mesh_hash == mesh)) == 1
@@ -401,6 +405,9 @@ async def test_near_net_cost_without_finish_cannot_be_released(plant, monkeypatc
     decision = await post(owner, path + "/decisions", cmd(rerun=True))
     assert decision["reason_code"] == "route"
     assert decision["estimate"] is None
+    history = (await owner.get(path + "/history")).json()["decisions"]
+    assert history[0]["historical_estimate"] is None
+    assert history[0]["snapshot"]["result"]["estimates"][0]["unit_cost_usd"] == 5.0
 
 
 async def test_legacy_bom_and_manifest_hide_exact_references_without_partial_rollups(plant):

@@ -16,9 +16,8 @@ import {
   dueLabel,
   exactMoney,
   requiredInputs,
+  routeDiagnostics,
   stamp,
-  visibleEstimate,
-  type Decision,
   type History,
   type Member,
   type Usage,
@@ -58,8 +57,8 @@ function Run({ row, done }: { row: Usage; done: (s: string) => void }) {
   );
 }
 
-function HistoricalDecision({ decision }: { decision: Decision }) {
-  const estimate = visibleEstimate(decision.snapshot);
+function HistoricalDecision({ decision }: { decision: History["decisions"][number] }) {
+  const estimate = decision.historical_estimate;
   return (
     <details className="desk-fold">
       <summary>
@@ -117,7 +116,7 @@ function Overview({ row, done }: { row: Usage; done: (s: string) => void }) {
   const req = row.requirements;
   const price = row.estimate;
   const decision = row.decision;
-  const route = visibleEstimate(decision?.snapshot);
+  const route = routeDiagnostics(decision?.snapshot);
   const reasons = [route?.dfm_blockers, route?.missing_operations, price?.exclusions].flatMap((lines) =>
     Array.isArray(lines) ? lines : [],
   );

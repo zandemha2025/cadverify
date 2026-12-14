@@ -221,12 +221,25 @@ def _route_hold(routes: list[dict]) -> str | None:
     return None
 
 
+def _verified_requirements(item: dict, decision: DecisionUsage, history: dict[int, dict] | None) -> bool:
+    if digest(item["requirements"]) != item["requirements_hash"]:
+        return False
+    snapshot = decision.snapshot
+    if history is None:
+        return item["requirements_hash"] == snapshot.get("requirements_hash")
+    revision = history.get(decision.version)
+    return (revision is not None and revision["version"] == decision.version == snapshot.get("version")
+            and revision["requirements"] == snapshot.get("requirements")
+            and digest(revision["requirements"]) == revision["requirements_hash"] == snapshot.get("requirements_hash"))
+
+
 def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview],
-              live: dict[str, _Reviewer], rules: dict, incident: bool, quality: dict) -> dict:
+              live: dict[str, _Reviewer], rules: dict, incident: bool, quality: dict, *,
+              history: dict[int, dict] | None = None) -> dict:
     snapshot = decision.snapshot
     issues: dict[str, str] = {}
     stale = (decision.version != item["version"] or decision.superseded_at is not None or
-             item["requirements_hash"] != snapshot["requirements_hash"])
+             item["requirements_hash"] != snapshot.get("requirements_hash"))
     if stale:
         issues["superseded"] = "Decision superseded by a new version"
     if incident:
@@ -234,7 +247,7 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview],
     if (snapshot.get("review_policy") != rules or decision.snapshot_hash != digest(snapshot) or snapshot["policy_version"] != POLICY_VERSION
             or snapshot["usage_id"] != item["id"] or snapshot.get("required_seats") != list(SEATS)
             or (not stale and any(snapshot.get(key) != value for key, value in _identity(item).items()))
-            or digest(item["requirements"]) != snapshot["requirements_hash"]):
+            or not _verified_requirements(item, decision, history)):
         issues["integrity"] = "Snapshot or policy changed"
     if item["design"]["lifecycle"] != "released":
         issues["design"] = "Design has no recorded release"
@@ -252,7 +265,7 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview],
                   if e.get("process") == inputs["process"] and e.get("quantity") == inputs["quantity"]]
         if reason := _route_hold(routes):
             issues["route"] = reason
-        elif not expired and not stale and "integrity" not in issues:
+        elif "integrity" not in issues:
             estimate = {"process": inputs["process"], "quantity": inputs["quantity"],
                         "unit_cost_usd": routes[0]["unit_cost_usd"], "engine_version": snapshot["engine_version"],
                         "calculated_at": decision.created_at, "exclusions": routes[0].get("exclusions") or []}
@@ -287,15 +300,19 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview],
             "review_change_at": min(review_deadlines, default=None),
             "author": decision.author, "created_at": decision.created_at, "version": decision.version,
             "reason_code": next(iter(issues), "reviewed"), "status": status, "missing_seats": missing_seats, "blockers": reasons, "release_ready": not reasons,
-            "quality": quality, "estimate": estimate, "reviews": [_review_data(e) for e in events]}
+            "quality": quality, "estimate": None if stale or expired else estimate,
+            **({"historical_estimate": estimate} if history is not None else {}),
+            "reviews": [_review_data(e) for e in events]}
 
 
-async def _decisions(session: AsyncSession, org: str, items: dict[str, dict], *, history: bool = False,
-                     lock: bool = False) -> dict[str, list[dict]]:
+async def _decisions(session: AsyncSession, org: str, items: dict[str, dict], *, history: dict[int, dict] | None = None,
+                     decision_id: str | None = None, lock: bool = False) -> dict[str, list[dict]]:
     if not items:
         return {}
     query = select(DecisionUsage).where(DecisionUsage.org_id == org, DecisionUsage.usage_id.in_(items.keys()))
-    if not history:
+    if decision_id is not None:
+        query = query.where(DecisionUsage.id == decision_id)
+    elif history is None:
         query = query.where(DecisionUsage.superseded_at.is_(None))
     rows = list(await session.scalars(query.order_by(DecisionUsage.created_at.desc())))
     if not rows:
@@ -312,16 +329,15 @@ async def _decisions(session: AsyncSession, org: str, items: dict[str, dict], *,
     results: dict[str, list[dict]] = {}
     for d in rows:
         results.setdefault(d.usage_id, []).append(_evaluate(
-            items[d.usage_id], d, events.get(d.id, []), live, rules, incident, quality[d.usage_id]))
+            items[d.usage_id], d, events.get(d.id, []), live, rules, incident, quality[d.usage_id], history=history))
     return results
 
 
 async def decision_detail(session: AsyncSession, item: dict, decision_id: str, *, lock: bool = False) -> dict:
-    decisions = await _decisions(session, item["org_id"], {item["id"]: item}, history=True, lock=lock)
-    for row in decisions.get(item["id"], []):
-        if row["id"] == decision_id:
-            return row
-    raise missing()
+    decisions = await _decisions(session, item["org_id"], {item["id"]: item}, decision_id=decision_id, lock=lock)
+    if not decisions:
+        raise missing()
+    return decisions[item["id"]][0]
 
 
 async def review(session: AsyncSession, ctx: OrgAuthContext, usage_id: str, decision_id: str, body: dict) -> dict:
@@ -534,7 +550,8 @@ async def history(session: AsyncSession, ctx: OrgAuthContext, usage_id: str) -> 
         org_id=ctx.org_id, usage_id=usage_id).order_by(UsageRequirements.version.desc()))
     versions = [{"version": r.version, "requirements": r.document, "requirements_hash": r.digest,
                  "author": r.author, "created_at": r.created_at} for r in rows]
-    results = await _decisions(session, item["org_id"], {usage_id: item}, history=True)
+    results = await _decisions(session, item["org_id"], {usage_id: item},
+                               history={r["version"]: r for r in versions})
     grants = []
     if "admin" in item["permissions"]:
         grants = [grant_data(g) for g in await session.scalars(select(UsageGrant).filter_by(

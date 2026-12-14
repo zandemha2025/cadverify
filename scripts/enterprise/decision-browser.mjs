@@ -49,14 +49,20 @@ await checkWorkspace(async (workspace) => {
     await summary(p, "Requirements v1").click();
     await p.locator(".desk-old").filter({ hasText: "standard" }).waitFor();
     await summary(p, "superseded").click();
-    await p.getByText(/Historical output/).waitFor();
+    const output = p.getByText(/Historical output/);
+    await output.waitFor();
     await view(p, "history");
     const hist = await req(p, "usages/" + cid + "/history");
+    const old = hist.data.decisions[0];
+    const unitPrice = a.estimate.unit_cost_usd.toLocaleString("en-US", { style: "currency", currency: "USD" });
     rec(
       "old snapshot and all four signatures remain",
       hist.data.requirements.length === 2 &&
-        hist.data.decisions[0].reviews.length === 4 &&
-        hist.data.decisions[0].snapshot_hash === a.decision.snapshot_hash,
+        old.reviews.length === 4 &&
+        old.snapshot_hash === a.decision.snapshot_hash &&
+        old.estimate === null &&
+        old.historical_estimate?.unit_cost_usd === a.estimate.unit_cost_usd &&
+        (await output.innerText()).includes(`250 units · ${unitPrice} each`),
     );
     const b = (await uses(p)).find((x) => x.id !== cid);
     rec(

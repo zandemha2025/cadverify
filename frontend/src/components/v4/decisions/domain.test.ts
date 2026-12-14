@@ -7,7 +7,7 @@ import {
   inspectionBlocksApproval,
   queueQuery,
   requiredInputs,
-  visibleEstimate,
+  routeDiagnostics,
   type Snapshot,
 } from "./domain.ts";
 
@@ -36,20 +36,25 @@ test("compute no missing or incomparable prices and format by the currency's own
   assert.equal(exactMoney("0.005", "USD"), "$0.01");
   assert.equal(exactMoney("19.9", "JPY"), "¥20");
   assert.equal(exactMoney("1.4", "XXX"), "—");
+  assert.deepEqual(requiredInputs({ quantity: 1, material: "steel" }), ["process", "tolerance"]);
+});
+
+test("a frozen route can explain a hold without supplying a price", () => {
   const snapshot = {
     inputs: { process: "cnc_5axis", quantity: 10 },
     result: {
       estimates: [
         { quantity: 1, process: "cnc_5axis", unit_cost_usd: 3 },
         { quantity: 10, process: "cnc_3axis", unit_cost_usd: 4 },
-        { quantity: 10, process: "cnc_5axis", unit_cost_usd: 8 },
+        { quantity: 10, process: "cnc_5axis", unit_cost_usd: 8, missing_operations: ["finishing"] },
       ],
     },
   } as Snapshot;
-  assert.equal(visibleEstimate(snapshot)?.unit_cost_usd, 8);
-  assert.equal(visibleEstimate({ ...snapshot, reference_only: true }), null);
-  assert.equal(visibleEstimate({ ...snapshot, inputs: { quantity: 5, process: "cnc_5axis" } }), null);
-  assert.deepEqual(requiredInputs({ quantity: 1, material: "steel" }), ["process", "tolerance"]);
+  const diagnostics = routeDiagnostics(snapshot);
+  assert.deepEqual(diagnostics?.missing_operations, ["finishing"]);
+  assert.ok(diagnostics && !("unit_cost_usd" in diagnostics));
+  assert.equal(routeDiagnostics({ ...snapshot, reference_only: true }), null);
+  assert.equal(routeDiagnostics({ ...snapshot, inputs: { quantity: 5, process: "cnc_5axis" } }), null);
 });
 
 test("provide a recovery path, never echo raw or private request bodies", () => {

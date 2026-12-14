@@ -199,7 +199,7 @@ export type Grant = {
 };
 export type History = {
   grants: Grant[];
-  decisions: Decision[];
+  decisions: (Decision & { historical_estimate: (Estimate & { unit_cost_usd: number }) | null })[];
   requirements: {
     version: number;
     requirements: Requirements;
@@ -288,13 +288,14 @@ export function exactMoney(value: number | string | null | undefined, currency: 
   // Preserve monetary text as an exact decimal through Intl, even above 2^53.
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(value as number | `${number}`);
 }
-export function visibleEstimate(snapshot?: Snapshot | null) {
+export function routeDiagnostics(snapshot?: Snapshot | null) {
   if (!snapshot || snapshot.reference_only) return null;
-  return (
-    snapshot.result.estimates?.find(
-      (row) => row.quantity === snapshot.inputs.quantity && row.process === snapshot.inputs.process,
-    ) ?? null
+  const route = snapshot.result.estimates?.find(
+    (row) => row.quantity === snapshot.inputs.quantity && row.process === snapshot.inputs.process,
   );
+  if (!route) return null;
+  const { dfm_blockers, missing_operations, operation_scope } = route;
+  return { dfm_blockers, missing_operations, operation_scope };
 }
 export function requiredInputs(r: Requirements) {
   return [
