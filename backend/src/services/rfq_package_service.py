@@ -833,11 +833,12 @@ async def _decision_item(
         warnings.append({"code": "confidence_unvalidated", "decision_id": decision.ulid,
                          "message": f"{name}: the cost estimate you're sending is a stated range, not measured."})
     if include_raw_cad and not raw_meta.get("included"):
+        reason = raw_meta.get("reason")
         why = {
             "too_large": "it is over the package's CAD size limit",
             "not_kept": "ScaleCAD has no copy of the file",
             "mismatch": "the file does not match the checked part",
-        }.get(raw_meta.get("reason"), "ScaleCAD could not read the file")
+        }.get(reason if isinstance(reason, str) else "", "ScaleCAD could not read the file")
         warnings.append({"code": "raw_cad_unavailable", "decision_id": decision.ulid,
                          "message": f"{name}: no CAD in the package, {why}. Attach it yourself."})
     if item["request"]["quantity"] is None:

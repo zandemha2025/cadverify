@@ -187,6 +187,20 @@ async def test_buyer_preview_and_build_show_the_same_availability(file_case, mon
         assert denied.value.status_code == 404
 
 
+@pytest.mark.parametrize("metadata", [{}, {"reason": None}, {"reason": ["unavailable"]}])
+async def test_missing_cad_reason_still_gives_the_buyer_a_readable_warning(file_case, monkeypatch, metadata):
+    session, decision, *_ = file_case
+    monkeypatch.setattr(rfq, "_manifest_match", AsyncMock(return_value=None))
+    monkeypatch.setattr(rfq, "_part_context", AsyncMock(return_value=None))
+    monkeypatch.setattr(rfq, "_run_facts", AsyncMock(return_value={}))
+    meta = {"included": False, **metadata}
+    monkeypatch.setattr(rfq, "_raw_cad_payload", AsyncMock(return_value=(None, None, meta)))
+    _, warnings, payload = await rfq._decision_item(session, decision, include_raw_cad=True)
+    warning, = [w for w in warnings if w["code"] == "raw_cad_unavailable"]
+    assert "could not read the file" in warning["message"]
+    assert payload == (None, None)
+
+
 @pytest.mark.parametrize("fault", ["digest", "advertised_size", "over_limit", "unreadable"])
 async def test_stale_package_does_not_advertise_a_missing_file_in_its_actual_zip(file_case, monkeypatch, fault):
     session, d, kept, _batch = file_case
