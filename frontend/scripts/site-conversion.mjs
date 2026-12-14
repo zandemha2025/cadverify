@@ -874,15 +874,31 @@ try {
       const submit = document.querySelector("button[form=v4-signup]");
       return rect.top >= 0 && rect.bottom < innerHeight && rect.bottom < submit.getBoundingClientRect().top;
     }), "Account privacy must be visible before submitting");
-    const notice = await page.locator("p", { has: page.getByRole("link", { name: "See how we use your data" }) }).innerText();
+    const note = page.locator("[data-signup-notice]");
+    const notice = await note.innerText();
     assert.match(notice, /sign-in method and visit dates to Notion/);
     assert.match(notice, /excludes passwords and CAD files/);
+    assert.match(notice, /Analytics is a separate choice/);
     assert.doesNotMatch(notice, /sign-in details/);
+    assert.equal(await note.getByRole("link", { name: "Terms", exact: true }).getAttribute("href"), "/terms");
+    await page.evaluate(() => document.fonts.ready);
+    const disclosure = await account.evaluate(button => {
+      const note = document.querySelector("[data-signup-notice]");
+      const copy = note.getBoundingClientRect();
+      const submit = button.getBoundingClientRect();
+      return {
+        noticeBeforeAction: Boolean(note.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          copy.height > 0 && copy.top >= 0 && copy.bottom <= submit.top,
+        submitBottom: Math.ceil(submit.bottom), submitHeight: Math.round(submit.height),
+      };
+    });
+    assert(disclosure.noticeBeforeAction && disclosure.submitHeight >= 44);
+    assert(disclosure.submitBottom <= height, "Signup notice and action must fit together");
     await fits();
     assert.equal(await page.locator('#v4-signup input[type="tel"]').count(), 0);
     await page.getByText(/Previous checks count/).waitFor();
     await frame("signup-" + width);
-    verified({ ...bounds, fields: 2 });
+    verified({ ...bounds, ...disclosure, width, fields: 2 });
     if (width !== 390) {
       await home();
       await tour(width);

@@ -403,6 +403,14 @@ try {
   await page.locator('.cv-email-tier').filter({hasText:'Free to start. Up to 15 free checks per work email or 3 per personal email. Previous checks count.'}).waitFor();
   // The API can require the check even when the web process has no SMS setting.
   await page.locator('.cv-email-tier').filter({hasText:'Verify your phone before your first free check.'}).waitFor();
+  const notice = page.locator('[data-signup-notice]');
+  await notice.getByRole('link', { name: 'Terms', exact: true }).waitFor();
+  assert.match(await notice.innerText(), /visit dates to Notion/);
+  assert(await send.evaluate(button => {
+    const note = document.querySelector('[data-signup-notice]');
+    return !!(note.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && note.getBoundingClientRect().bottom <= button.getBoundingClientRect().top;
+  }));
   await emptyFrame('phone-notice-320');
   const invalid = page.getByRole('alert').filter({hasText:'email address'});
   for (const [width,value] of [[1440,'engineering+production-planning@workshop'],[320,'المشتريات@مصنع'],[320,''],[320,'buyer@plant']]) {
