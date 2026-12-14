@@ -6,6 +6,8 @@
  * page can hand over to the part page mid-run and the part page can show the
  * result without fetching it back. These previews live only in this tab.
  */
+import { track } from "@/lib/analytics";
+import { reportDirectResult } from "@/lib/site/activation";
 import { browserWorkspace, UNCONFIRMED_WORKSPACE } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import type { ValidationResult } from "@/lib/api";
@@ -143,6 +145,7 @@ function patch(id: number, p: Partial<CheckSession> | ((s: CheckSession) => Part
   if (!s) return;
   const next = { ...s, ...(typeof p === "function" ? p(s) : p) };
   sessions.set(id, next);
+  reportDirectResult(s, next, track);
   if (next.key) byKey.set(next.key, id);
   const receipt = next.result?.cost?.saved;
   if (!next.sample && receipt?.id && receipt !== s.result?.cost?.saved) invalidateSavedParts();

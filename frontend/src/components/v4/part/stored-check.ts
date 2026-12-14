@@ -17,6 +17,8 @@
  * stays in this tab's memory only (for Try again); the server keeps it sealed
  * until its worker reads it.
  */
+import { track } from "@/lib/analytics";
+import { reportWorkerResult } from "@/lib/site/activation";
 import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import { API_BASE } from "@/lib/api-base";
@@ -171,6 +173,7 @@ function patch(id: number, p: Partial<StoredCheck>) {
   if (!cur) return;
   const next = { ...cur, ...p };
   checks.set(id, next);
+  reportWorkerResult(cur, next, track);
   if (next.answer && !cur.answer) invalidateSavedParts();
   if (next.checkId) byServer.set(next.checkId, id);
   workItem(next);

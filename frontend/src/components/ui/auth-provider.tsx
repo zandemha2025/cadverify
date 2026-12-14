@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { browserWorkspace, WORKSPACE_CHANGED } from "@/lib/workspace-binding";
 import { bindAccountAnalytics, resetAccountAnalytics } from "@/lib/analytics";
 import { accountLogout, type LogoutNotice } from "@/lib/account-logout";
 import { clearSignupPhone } from "@/components/v4/moments/signup-phone";
@@ -29,6 +30,16 @@ const AuthContext = React.createContext<AuthState>({
   signOut: async () => {},
 });
 
+function onWorkspaceChange(notify: () => void) {
+  window.addEventListener(WORKSPACE_CHANGED, notify);
+  return () => window.removeEventListener(WORKSPACE_CHANGED, notify);
+}
+
+function clearSessionState() {
+  clearSignupPhone();
+  resetAccountAnalytics();
+}
+
 export function AuthProvider({
   user,
   children,
@@ -36,16 +47,18 @@ export function AuthProvider({
   user: SessionUser | null;
   children: React.ReactNode;
 }) {
+  const ended = React.useSyncExternalStore(onWorkspaceChange, browserWorkspace.sessionEnded, () => false);
   const [leaving, setLeaving] = React.useState(false);
   const [notice, setNotice] = React.useState<LogoutNotice | null>(null);
   React.useEffect(() => {
-    if (!leaving) return bindAccountAnalytics(user?.id, "app");
-  }, [user?.id, leaving]);
-  const signOut = React.useCallback(async () => {
     if (leaving) return;
+    if (ended) return clearSessionState();
+    return bindAccountAnalytics(user?.id, "app");
+  }, [user?.id, leaving, ended]);
+  const signOut = React.useCallback(async () => {
+    if (leaving || browserWorkspace.sessionEnded()) return;
     setLeaving(true);
-    clearSignupPhone();
-    resetAccountAnalytics();
+    clearSessionState();
     const outcome = await accountLogout(user?.id);
     if (outcome) setNotice(outcome);
     else window.location.replace("/login");
@@ -66,6 +79,16 @@ export function AuthProvider({
           {notice.localOnly ? "Go to sign in" : "Check account status"}
         </button>
       </> : <p role="status">Signing out…</p>}
+    </main>
+  );
+  // A newer sign-in can own the cookie. Never log that person out from a stale tab.
+  if (ended) return (
+    <main data-private className="ph-no-capture mx-auto max-w-lg px-6 py-16 text-base [overflow-wrap:anywhere]">
+      <h1 className="mb-3 text-xl font-semibold">Your session ended</h1>
+      <p role="alert">Sign in again to open your workspace. If you no longer have access, contact your team’s admin.</p>
+      <button type="button" className="mt-5 min-h-11 underline" onClick={() => window.location.replace("/login")}>
+        Sign in again
+      </button>
     </main>
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

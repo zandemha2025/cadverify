@@ -72,9 +72,9 @@ export interface MeshSource {
 
 /** The answer follows the model on phones. Move there only on a deliberate action. */
 export function showPartAnswer(onFocus?: () => void) {
+  const answer = document.querySelector<HTMLElement>(".pv > .sheet");
   requestAnimationFrame(() => {
-    const answer = document.querySelector<HTMLElement>(".pv > .sheet");
-    if (!answer) return;
+    if (!answer?.isConnected || document.visibilityState === "hidden") return;
     answer.focus({ preventScroll: true });
     if (document.activeElement === answer) onFocus?.();
     if (window.matchMedia("(max-width:900px)").matches) {
@@ -92,6 +92,7 @@ export function PartView({
   canRecheck,
   onRecheck,
   onRetryPrices,
+  onAnswerFocus,
   onDropFile,
   onRetryPreview,
   sourceKept = null,
@@ -108,6 +109,7 @@ export function PartView({
   canRecheck: boolean;
   onRecheck: (opts?: { materialClass?: string; qty?: number }) => void;
   onRetryPrices: () => void;
+  onAnswerFocus?: () => void;
   onDropFile?: (file: File) => void;
   /** Ask for the 3D preview again (same file, same check) after it failed. */
   onRetryPreview?: () => void;
@@ -235,7 +237,13 @@ export function PartView({
     if (fx.value.view) fx.value.close();
     bodies?.setOpen(false);
     setLens(l);
-    if (l === "make" && window.matchMedia("(max-width:900px)").matches) showPartAnswer();
+    if (l === "make") {
+      // Process can open an answer after someone hid progress or retried a price.
+      const current = session && !session.panel && data.cost && data.cost === session.result?.cost;
+      if (current || window.matchMedia("(max-width:900px)").matches) {
+        showPartAnswer(current ? onAnswerFocus : undefined);
+      }
+    }
     if (l === "cost" && window.matchMedia("(max-width:900px)").matches) {
       // The chart follows the part on small screens. Take the visitor straight to its order sizes.
       requestAnimationFrame(() => {

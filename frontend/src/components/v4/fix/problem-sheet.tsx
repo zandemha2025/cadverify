@@ -61,7 +61,7 @@ export function useUploadFixed(problemId: string | null = null) {
         const f = e.target.files?.[0];
         e.target.value = "";
         if (!f) return;
-        setPendingFile(f);
+        setPendingFile(f, "check");
         if (fromKey) setPendingRevision({ key: fromKey, name: fromName, problem: problemId });
         router.push(R.check);
       }}

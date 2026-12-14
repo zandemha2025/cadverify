@@ -25,6 +25,20 @@ const sessionPaths = new Set([
 
 type RequestFn = (path: string, init?: RequestInit) => Promise<Response>;
 
+// Individual operations can return 401 or 403 even for a valid session.
+// The API sends a code directly. The proxy and tenant ingress wrap it in detail.
+async function sessionRefused(response: Response, accountRead: boolean) {
+  if (accountRead && response.status === 401) return true;
+  try {
+    const body = await response.clone().json();
+    const code = body?.code ?? body?.detail?.code;
+    return response.status === 403 ? code === "account_deactivated"
+      : code === "dashboard_auth_required" || code === "auth_missing" || code === "session_revoked";
+  } catch {
+    return false;
+  }
+}
+
 // The shell changes organizations by reloading the page. Until then, a fresh
 // session cookie or another tab's switch must never redirect a pending upload.
 export function workspaceBinding(
@@ -32,12 +46,13 @@ export function workspaceBinding(
   send: RequestFn = (path, init) => fetch(path, init),
   origin = typeof window === "undefined" ? "https://app.invalid" : window.location.origin,
 ) {
-  function firstParty(path: string) {
+  function firstPartyPath(path: string) {
     try {
       const url = new URL(path, origin);
-      return url.origin === origin && (url.pathname.startsWith("/api/proxy/") || sessionPaths.has(url.pathname));
+      if (url.origin !== origin) return null;
+      return url.pathname.startsWith("/api/proxy/") || sessionPaths.has(url.pathname) ? url.pathname : null;
     } catch {
-      return false;
+      return null;
     }
   }
   const refuse = () => Response.json({
@@ -46,43 +61,62 @@ export function workspaceBinding(
   }, { status: 409, headers: { "X-ScaleCAD-Workspace-Changed": "1", "Cache-Control": "no-store" } });
   let account: number | undefined;
   let organization: string | undefined;
-  let changed = false;
-  function stop() {
+  let changed: "workspace" | "session" | null = null;
+  function stop(reason: "workspace" | "session" = "workspace") {
     if (!changed) {
-      changed = true;
+      changed = reason;
+      account = undefined;
+      organization = undefined;
       onChange();
     }
     return false;
   }
 
   function bind(userId: number, org: string) {
+    if (changed) return false;
     if (!Number.isSafeInteger(userId) || userId <= 0 || !org.trim()) return stop();
     if (account !== undefined && (account !== userId || organization !== org)) return stop();
     account = userId;
     organization = org;
-    return !changed;
+    return true;
   }
 
   const request: RequestFn = async (path, init) => {
-    if (!firstParty(path) || account === undefined || organization === undefined) {
+    const pathname = firstPartyPath(path);
+    if (!pathname) return send(path, init);
+    if (changed) return refuse();
+    const accountRead = (init?.method ?? "GET").toUpperCase() === "GET" &&
+      (pathname === "/api/proxy/orgs" || pathname === "/api/auth/me/usage");
+    if (account !== undefined && organization !== undefined) {
+      const headers = new Headers(init?.headers);
+      if ((headers.has(ACCOUNT_HEADER) && headers.get(ACCOUNT_HEADER) !== String(account)) ||
+          (headers.has(WORKSPACE_HEADER) && headers.get(WORKSPACE_HEADER) !== organization)) {
+        stop();
+        return refuse();
+      }
+      headers.set(ACCOUNT_HEADER, String(account));
+      headers.set(WORKSPACE_HEADER, organization);
+      init = { ...init, headers };
+    } else if (!accountRead) {
       return send(path, init);
     }
+    const res = await send(path, init);
+    init?.signal?.throwIfAborted();
     if (changed) return refuse();
-    const headers = new Headers(init?.headers);
-    if ((headers.has(ACCOUNT_HEADER) && headers.get(ACCOUNT_HEADER) !== String(account)) ||
-        (headers.has(WORKSPACE_HEADER) && headers.get(WORKSPACE_HEADER) !== organization)) {
-      stop();
-      return refuse();
+    if (res.status === 401 || res.status === 403) {
+      const denied = await sessionRefused(res, accountRead);
+      init?.signal?.throwIfAborted();
+      if (!changed && denied) {
+        stop("session");
+        return res;
+      }
     }
-    headers.set(ACCOUNT_HEADER, String(account));
-    headers.set(WORKSPACE_HEADER, organization);
-    const res = await send(path, { ...init, headers });
     if (res.status === 409 && res.headers.get("x-scalecad-workspace-changed") === "1") stop();
     return changed ? refuse() : res;
   };
 
   const required: RequestFn = async (path, init) => {
-    if (changed || !organization || !firstParty(path)) return refuse();
+    if (changed || !organization || !firstPartyPath(path)) return refuse();
     return request(path, init);
   };
 
@@ -109,7 +143,7 @@ export function workspaceBinding(
     if (changed || account === undefined || organization === undefined) return null;
     return { userId: account, orgId: organization };
   }
-  return { bind, identity, stop, request, required, confirmUpload };
+  return { bind, identity, stop, request, required, confirmUpload, sessionEnded: () => changed === "session" };
 }
 
 export const browserWorkspace = workspaceBinding(() => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));

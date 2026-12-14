@@ -11,6 +11,9 @@ import { R } from "../routes";
 import { cx } from "../ui";
 import { UploadAccessNotice, useShell } from "../shell";
 import { accessNotice, reviewAllowance } from "../upload-access";
+import { classifyFiles, type HomeChoice } from "../home/part-choice";
+import { useBatchAccess, useHandOffBatch } from "../many/catalog-entry";
+import { batchPrompt, canStartBatch } from "../many/catalog-model";
 import { FileTrustLine } from "../trust/file-line";
 import { CAD_LIMIT, sizeText } from "@/lib/upload-limit";
 import { cadChoiceIssue } from "@/lib/cad-choice";
@@ -26,6 +29,59 @@ const TOOLS: [string, [string, string, string?][]][] = [
   ["Design tools", [["Design Studio", R.studio], ["Fit in assembly", R.fit], ["Photo to 3D", R.photo, "Pilot"]]],
   ["Account", [["Organization", R.org], ["Security and sign-in", R.security], ["API and docs", R.api], ["Integrations", R.imports], ["Plan and billing", R.billing], ["Notifications", R.notifications]]],
 ];
+
+function ReviewChoice({
+  file, checkingSize, sizeRefusal, onCheck, onClear,
+}: {
+  file: File;
+  checkingSize?: boolean;
+  sizeRefusal?: { message: string; retry: boolean } | null;
+  onCheck: () => void;
+  onClear: () => void;
+}) {
+  const { organization, usage } = useShell();
+  const batch = useBatchAccess();
+  const handOff = useHandOffBatch();
+  const issue = sizeRefusal?.message ?? cadChoiceIssue(file);
+  const zip = /\.zip$/i.test(file.name);
+  const inspect = zip && !issue && !checkingSize;
+  const [archive, setArchive] = React.useState<{ file: File; choice: HomeChoice } | null>(null);
+  React.useEffect(() => {
+    if (!inspect) return;
+    let current = true;
+    void classifyFiles([file]).then(choice => {
+      if (current) setArchive({ file, choice });
+    });
+    return () => { current = false; };
+  }, [inspect, file]);
+  const choice = inspect && archive?.file === file ? archive.choice : null;
+  const reading = inspect && !choice;
+  const many = choice?.kind === "many" ? choice : null;
+  return (
+    <>
+      <span role={issue ? "alert" : "status"}>
+        {issue ?? (checkingSize ? "Checking the size limit before upload…" :
+          reading ? "Counting CAD files on this device…" :
+          many ? batchPrompt(batch, many.files.length, many.parts) :
+          <>
+            {sizeText(file.size)} · Ready to check<br />{reviewAllowance(usage)}<br />
+            “Check it” uploads {zip ? "the entire ZIP" : "this file"} to{" "}
+            <bdi data-private className="ph-no-capture" style={{ overflowWrap: "anywhere" }}>{organization?.name || "your workspace"}</bdi>.
+          </>)}
+      </span>
+      <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", justifyContent: "center" }}>
+        {many ? canStartBatch(batch) && (
+          <button className="btn go" type="button" onClick={() => handOff(many.files)}>Review batch</button>
+        ) : !reading && !checkingSize && (!issue || sizeRefusal?.retry) && (
+          <button className="btn go" type="button" onClick={onCheck}>
+            {sizeRefusal ? "Try again" : "Check it"}
+          </button>
+        )}
+        <button className="btn" type="button" onClick={onClear}>Choose another</button>
+      </span>
+    </>
+  );
+}
 
 export function StartScreen({
   file,
@@ -59,7 +115,6 @@ export function StartScreen({
   const input = React.useRef<HTMLInputElement>(null);
   const linkOn = useLinkImportEnabled() && !!onLink;
   const [linking, setLinking] = React.useState(false);
-  const issue = file ? sizeRefusal?.message ?? cadChoiceIssue(file) : null;
   const [multiple, setMultiple] = React.useState(false);
   React.useEffect(() => {
     listMachines().then((p) => setMachines(p.machines.length)).catch(() => setMachines(null));
@@ -147,22 +202,9 @@ export function StartScreen({
             </svg>
           </span>
           <b aria-live="polite" dir="auto" style={{ overflowWrap: "anywhere", maxWidth: "100%" }}>{file ? file.name : over ? "Drop one file" : linking ? "Paste a share link" : "Drop a STEP, STL or IGES file"}</b>
-          <span role={issue ? "alert" : checkingSize ? "status" : undefined}>
-            {!file ? <>STEP, STL or IGES · {CAD_LIMIT}<br />ZIP and GZ files are measured after upload.</>
-              : issue ?? (checkingSize ? "Checking the size limit before upload…" :
-                <>{sizeText(file.size)} · Ready to check<br />{reviewAllowance(usage)}</>)}
-          </span>
+          {!file && <span>STEP, STL or IGES · {CAD_LIMIT}<br />ZIP and GZ files are measured after upload.</span>}
           {file ? (
-            <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", justifyContent: "center" }}>
-              {checkingSize || (issue && !sizeRefusal?.retry) ? null : (
-                <button className="btn go" type="button" onClick={onCheck}>
-                  {sizeRefusal ? "Try again" : "Check it"}
-                </button>
-              )}
-              <button className="btn" type="button" onClick={onClear}>
-                Choose another
-              </button>
-            </span>
+            <ReviewChoice file={file} checkingSize={checkingSize} sizeRefusal={sizeRefusal} onCheck={onCheck} onClear={onClear} />
           ) : linking && onLink ? (
             <LinkForm onSubmit={(url) => onLink(url)} onCancel={() => setLinking(false)} />
           ) : (

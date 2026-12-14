@@ -73,6 +73,7 @@ const entry = (signedIn = false) => main.getByRole("link", {
   name: signedIn ? "Open ScaleCAD" : "Create account", exact: true,
 }).first();
 const selectButton = page.getByTestId("home-drop").locator('input[type="file"]');
+const verifyPhone = page.getByRole("link", { name: "Verify phone", exact: true }).first();
 const account = page.getByRole("button", { name: "Create account", exact: true });
 
 async function home(signedIn = false) {
@@ -505,7 +506,46 @@ async function provePhoneHandoff(userId) {
   verified({ wrongAccountLookup: 409, simulated: "lookup, code and send conflicts", messagesSent: 0 });
 }
 
-async function proveWorkspaceAccess() {
+// Home is ready when the signed-in workspace and allowance agree with the visible action.
+async function openCheckHome(userId, {
+  phone = false,
+  open = () => page.goto(base + "/app", { waitUntil: "domcontentloaded" }),
+} = {}) {
+  const state = { expected: phone ? "phone" : "picker" };
+  async function read(path, key, matches) {
+    // A secondary /orgs read from the departing Home can still be in flight.
+    const request = await page.waitForRequest(req => req.method() === "GET" && pathOf(req) === path);
+    const check = { sameAccount: request.headers()["x-scalecad-account-id"] === String(userId) };
+    state[key] = check;
+    assert(check.sameAccount);
+    const response = await request.response();
+    check.status = response?.status() ?? "cancelled";
+    assert.equal(check.status, 200);
+    check.matches = matches(await response.json());
+    assert(check.matches);
+  }
+  async function arrive() {
+    await open();
+    await page.waitForURL(base + "/app", { waitUntil: "domcontentloaded" });
+    await Promise.all([
+      main.getByRole("heading", { name: "Check your first part", exact: true }).waitFor(),
+      (phone ? verifyPhone : selectButton).waitFor(),
+    ]);
+  }
+  try {
+    await Promise.all([
+      read("/api/proxy/orgs", "membership", orgs =>
+        !!orgs.active_org_id && orgs.organizations.some(o => o.is_active && o.org_id === orgs.active_org_id)),
+      read("/api/auth/me/usage", "usage", usage => usage.phone_verification_required === phone),
+      arrive(),
+    ]);
+  } catch (error) {
+    journey.accessFailure = { ...state, onHome: page.url() === base + "/app" };
+    throw error;
+  }
+}
+
+async function proveWorkspaceAccess(userId) {
   step("Wait for access before offering a picker, then recover from a failed lookup");
   const path = "**/api/auth/me/usage";
   let release;
@@ -567,7 +607,7 @@ async function proveWorkspaceAccess() {
     status: 200, json: { active_org_id: null, organizations: [] },
   }));
   try {
-    await page.goto(base + "/app/check", { waitUntil: "networkidle" });
+    await page.goto(base + "/app/check", { waitUntil: "domcontentloaded" });
     await main.getByRole("heading", { name: "No workspace connected" }).waitFor();
     assert.equal(await page.locator('input[type=file],canvas').count(), 0);
     assert.equal(await page.getByTestId("home-drop").count(), 0);
@@ -578,9 +618,7 @@ async function proveWorkspaceAccess() {
   } finally {
     await page.unroute(memberships);
   }
-  await main.getByRole("button", { name: "Check access again" }).tap();
-  await page.waitForURL(base + "/app");
-  await selectButton.waitFor();
+  await openCheckHome(userId, { open: () => main.getByRole("button", { name: "Check access again" }).tap() });
   verified({ simulated: "no membership", recovered: true, submittedFiles: 0 });
 }
 
@@ -775,8 +813,13 @@ async function openCosts(result, mobile) {
       }), "Selected cost and crossover must stay within the chart at either quantity limit");
       assert.match(await slider.getAttribute("aria-valuetext"), /selected/i);
     }
+    // Keep keyboard access to the answer after the progress panel has gone.
+    await modes.getByRole("button", { name: /^Process/ }).press("Enter");
+    await answerTitle.waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "The answer");
+    await frame("process-return-1440");
   }
-  return { ...initial, quantityButtons: counts, changedQuantityMatched: true };
+  return { ...initial, quantityButtons: counts, changedQuantityMatched: true, processFocus: true };
 }
 
 const afterPost = path => page.waitForResponse(
@@ -836,15 +879,31 @@ try {
       const submit = document.querySelector("button[form=v4-signup]");
       return rect.top >= 0 && rect.bottom < innerHeight && rect.bottom < submit.getBoundingClientRect().top;
     }), "Account privacy must be visible before submitting");
-    const notice = await page.locator("p", { has: page.getByRole("link", { name: "See how we use your data" }) }).innerText();
+    const note = page.locator("[data-signup-notice]");
+    const notice = await note.innerText();
     assert.match(notice, /sign-in method and visit dates to Notion/);
     assert.match(notice, /excludes passwords and CAD files/);
+    assert.match(notice, /Analytics is a separate choice/);
     assert.doesNotMatch(notice, /sign-in details/);
+    assert.equal(await note.getByRole("link", { name: "Terms", exact: true }).getAttribute("href"), "/terms");
+    await page.evaluate(() => document.fonts.ready);
+    const disclosure = await account.evaluate(button => {
+      const note = document.querySelector("[data-signup-notice]");
+      const copy = note.getBoundingClientRect();
+      const submit = button.getBoundingClientRect();
+      return {
+        noticeBeforeAction: Boolean(note.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          copy.height > 0 && copy.top >= 0 && copy.bottom <= submit.top,
+        submitBottom: Math.ceil(submit.bottom), submitHeight: Math.round(submit.height),
+      };
+    });
+    assert(disclosure.noticeBeforeAction && disclosure.submitHeight >= 44);
+    assert(disclosure.submitBottom <= height, "Signup notice and action must fit together");
     await fits();
     assert.equal(await page.locator('#v4-signup input[type="tel"]').count(), 0);
     await page.getByText(/Previous checks count/).waitFor();
     await frame("signup-" + width);
-    verified({ ...bounds, fields: 2 });
+    verified({ ...bounds, ...disclosure, width, fields: 2 });
     if (width !== 390) {
       await home();
       await tour(width);
@@ -987,7 +1046,7 @@ try {
   await selectButton.waitFor();
   verified({ existingSession: true, simulatedProviderReturn: true, newSessions: 0, accountMatched: true });
 
-  await proveWorkspaceAccess();
+  await proveWorkspaceAccess(userId);
   step("A required phone check is explained before file selection and survives reload");
   const usage = "**/api/auth/me/usage";
   await page.route(usage, async route => {
@@ -995,9 +1054,7 @@ try {
     assert.equal(response.status(), 200);
     await route.fulfill({ response, json: { ...await response.json(), phone_verification_required: true } });
   });
-  await page.goto(base + "/app", { waitUntil: "networkidle" });
-  const verifyPhone = page.getByRole("link", { name: "Verify phone", exact: true }).first();
-  await verifyPhone.waitFor();
+  await openCheckHome(userId, { phone: true });
   assert.equal(await page.getByTestId("home-drop").count(), 0);
   await frame("phone-required");
   await verifyPhone.tap();
@@ -1011,8 +1068,7 @@ try {
   verified({ simulated: "phone required", messagesSent: 0 });
   await provePhoneHandoff(userId);
   await page.unroute(usage);
-  await page.goto(base + "/app", { waitUntil: "networkidle" });
-  await selectButton.waitFor();
+  await openCheckHome(userId);
   finishPublic();
 
   // The visitor can now open a chooser. Reviewing the archive must still send no files.
@@ -1163,12 +1219,54 @@ try {
     page.off("request", watchFile);
   }
 
-  step("Returning user chooses a different file in the workspace");
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(base + "/app", { waitUntil: "networkidle" });
+  step("Review an archive locally from the top bar, then confirm only the intended part");
+  await page.setViewportSize({ width: 320, height: 568 });
+  const [membership] = await Promise.all([
+    expectStatus(page.waitForResponse(r => pathOf(r) === "/api/proxy/orgs" && r.request().method() === "GET")),
+    page.goto(base + "/app", { waitUntil: "domcontentloaded" }),
+  ]);
+  const team = (await membership.json()).organizations.find(o => o.is_active);
+  assert(team?.name);
   const next = page.locator(".check-action").getByRole("button", { name: "Check a part", exact: true });
   const second = makePart("Cover.stl", 32);
-  const two = await result(second, () => select(second, next));
+  const { transfers: reviewTransfers, recordTransfer: watchReview } = watchFileTransfers();
+  const confirm = zone.getByRole("button", { name: "Check it", exact: true });
+  try {
+    const archive = async (name, entries) => {
+      const zip = await storedZip(entries.map(name => ({ name, data: new Blob([second.buffer]) })));
+      return { name, mimeType: "application/zip", buffer: Buffer.from(await zip.arrayBuffer()) };
+    };
+    await select(await archive("assembly.zip", ["left.stl", "部品/right.stl"]), next);
+    await zone.getByText(/This ZIP contains 2 CAD files/).waitFor();
+    assert.equal(await confirm.count(), 0);
+    await center(zone.getByText("assembly.zip", { exact: true }));
+    await frame("top-zip-320");
+
+    // Choose again from the same top bar while the check page is already open.
+    await select(await archive("part.zip", ["left.stl", "notes.txt"]), next);
+    await zone.getByText(/uploads the entire ZIP/).waitFor();
+    await confirm.waitFor();
+    await center(confirm);
+    await frame("whole-zip-320");
+    await zone.getByRole("button", { name: "Choose another", exact: true }).tap();
+    await choose.waitFor();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await select(second, next);
+    await zone.getByText(second.name, { exact: true }).waitFor();
+    await zone.getByText(/uploads this file/).waitFor();
+    await confirm.waitFor();
+    assert.equal(await zone.locator("bdi").innerText(), team.name);
+    await center(confirm);
+    assert(await unobstructed(confirm));
+    await frame("top-review-1440");
+    assert.deepEqual(reviewTransfers, []);
+    assert.deepEqual(posts.filter(path => [validate, cost].includes(path)), [validate, cost]);
+    verified({ topBarReview: true, workspaceMatched: true, multipleParts: 2, wholeZipNotice: true, fileRequests: 0 });
+  } finally {
+    page.off("request", watchReview);
+  }
+  step("Check the confirmed part from the top bar and reopen the saved record");
+  const two = await result(second, () => confirm.click());
   assert.notEqual(one.id, two.id);
   assert(Math.abs(two.volume - 7680) < 0.01);
   await frame("second-result");

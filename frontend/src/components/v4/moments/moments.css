@@ -242,5 +242,12 @@
 .ob .mo-gal{position:relative;inset:auto;padding:16px}
 .ob .mo-gal .cols{grid-template-columns:1fr}
 }
+@media (max-width:360px){
+.ob .mo-x12 .area:has(#v4-signup){padding:8px 12px 24px}
+.ob .mo-x12 .card:has(#v4-signup) .hd{padding:14px 16px 4px}
+.ob .mo-x12 #v4-signup{gap:8px;padding-block:8px 0}
+.ob .mo-x12 #v4-signup .chipline{gap:3px;line-height:1.35}
+.ob .mo-x12 #v4-signup ~ .acts{padding-top:10px}
+}
 @media (prefers-reduced-motion:reduce){.ob .mo-bn .ic.spin,.ob .mo-x12 .spin{animation:none}
 .ob .mo-tst .toast .tm.run{transition:none}}

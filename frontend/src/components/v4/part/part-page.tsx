@@ -342,6 +342,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
     );
   }
   const running = session?.status === "running";
+  const reportOpen = session && !stoppedEarly ? () => recordSavedResult(session) : undefined;
   const quotaMessage = !session || quotaClosed ? null : session.failure?.kind === "quota" ? session.failure.message : isQuotaErrorMessage(session.result?.costError ?? null) ? session.result!.costError! : null;
   const overlay = (
     <>
@@ -356,7 +357,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
             !running ? (
               <button className="btn ink sm" type="button" onClick={() => {
                 setPanel(session.id, false);
-                showPartAnswer(() => recordSavedResult(session));
+                showPartAnswer(reportOpen);
               }}>
                 Open result
               </button>
@@ -402,6 +403,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
       key={partKey}
       data={data}
       session={stoppedEarly ? null : session}
+      onAnswerFocus={reportOpen}
       mesh={mesh}
       initialLens={lens}
       initialQty={askedQty}

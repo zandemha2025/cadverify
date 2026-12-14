@@ -39,6 +39,7 @@ function navTag(key: string, usage: Usage | null): string {
 }
 
 const ShellContext = React.createContext<{
+  organization: Orgs["list"][number] | null;
   pickFile: () => void;
   openShortcuts: () => void;
   usage: Usage | null;
@@ -46,7 +47,7 @@ const ShellContext = React.createContext<{
   refreshUsage: () => void;
   /** Set for an org viewer: the line saying why Check a part is off. */
   checkBlocked: string | null;
-}>({ pickFile: () => {}, openShortcuts: () => {}, usage: null, uploadAccess: "pending", refreshUsage: () => {}, checkBlocked: null });
+}>({ organization: null, pickFile: () => {}, openShortcuts: () => {}, usage: null, uploadAccess: "pending", refreshUsage: () => {}, checkBlocked: null });
 
 export function useShell() {
   return React.useContext(ShellContext);
@@ -104,11 +105,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     setAccess(prior => prior.uploadAccess === "changed" || changed ? { ...initialAccess, uploadAccess: "changed" } : next);
   }, async (path, init) => {
     if (!accountId) return new Response(null, { status: 401 });
-    const response = await workspaceFetch(path, { ...init, headers: accountHeaders(accountId) });
-    if (response.status === 409 && response.headers.get("x-scalecad-workspace-changed") === "1") {
-      browserWorkspace.stop();
-    }
-    return response;
+    return workspaceFetch(path, { ...init, headers: accountHeaders(accountId) });
   }), [accountId]);
   const refreshUsage = reader.refresh;
 
@@ -128,12 +125,25 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       reader.cancel();
       setAccess({ ...initialAccess, uploadAccess: "changed" });
     };
+    const visibility = () => {
+      if (document.visibilityState === "hidden") reader.suspend();
+      else void reader.resume();
+    };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) visibility();
+    };
     window.addEventListener(WORKSPACE_CHANGED, changed);
-    void refreshUsage();
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", reader.suspend);
+    window.addEventListener("pageshow", restored);
+    visibility();
     window.addEventListener("proofshape:usage-changed", refreshUsage);
     return () => {
       reader.cancel();
       window.removeEventListener(WORKSPACE_CHANGED, changed);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", reader.suspend);
+      window.removeEventListener("pageshow", restored);
       window.removeEventListener("proofshape:usage-changed", refreshUsage);
     };
   }, [reader, refreshUsage]);
@@ -158,7 +168,8 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   // An org viewer reads the org's parts but can't check new ones: Check a part
   // is off, and anything that would open the file picker lands on the check
   // page, which says why.
-  const checkBlocked = checkBlockedLine(orgs?.list.find((o) => o.org_id === orgs.active) ?? null);
+  const organization = orgs?.list.find((o) => o.org_id === orgs.active) ?? null;
+  const checkBlocked = checkBlockedLine(organization);
   const blocked = accessNotice[uploadAccess] ?? checkBlocked;
 
   const pickFile = React.useCallback(() => {
@@ -250,7 +261,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
   const section = sectionOf(pathname);
   return (
-    <ShellContext.Provider value={{ pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked, uploadAccess }}>
+    <ShellContext.Provider value={{ organization, pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked, uploadAccess }}>
       <div className="ob" data-ui="v4">
         <header className="bar">
           <Link className="brand" href={R.home}>
@@ -297,7 +308,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               const f = e.target.files?.[0];
               e.target.value = "";
               if (!f) return;
-              setPendingFile(f);
+              setPendingFile(f, "review");
               router.push(R.check);
             }}
           />}
