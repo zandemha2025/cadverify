@@ -28,7 +28,7 @@ export async function submitReply(guest, body, frame) {
   assert.equal(result.process, body.process || "cnc_3axis");
   const sent = guest.getByRole("region", { name: "Quote sent" });
   await sent.waitFor();
-  assert.match(await sent.innerText(), /quantity 17/);
+  assert.match(await sent.innerText(), /quantity 17\./);
   assert((await sent.innerText()).includes(price + " each"));
   await sent.scrollIntoViewIfNeeded();
   await frame("reply-sent-320", guest);
@@ -44,8 +44,8 @@ export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
   await notice.click();
   const group = page.getByRole("link", { name: "Review replies" });
   await group.waitFor();
-  assert((await notice.innerText()).includes(price));
-  assert(await notice.locator('bdi[dir="ltr"]').filter({ hasText: price }).first().isVisible());
+  const amount = notice.locator('bdi[dir="ltr"]').filter({ hasText: /^\s*— \$0\.004 each at 17$/ });
+  assert(await amount.first().isVisible());
   const open = page.getByRole("link", { name: /^Open notification:/ }).first();
   assert.equal(await group.getAttribute("href"), route);
   assert.equal(await open.getAttribute("href"), route);
@@ -56,8 +56,9 @@ export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
   const reply = panel.getByRole("article").filter({ hasText: shop });
   await reply.waitFor();
   assert.equal(page.url(), base + route);
-  const summary = await reply.innerText();
-  assert(summary.includes(price + " each") && summary.includes("17 parts"));
+  for (const label of [price + " each", "17 parts"]) {
+    assert(await reply.getByText(label, { exact: true }).isVisible(), label);
+  }
   await reply.locator("summary").click();
   await reply.getByText(/Supplier lead time · 7 days/).waitFor();
   await fits();
@@ -65,12 +66,12 @@ export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
   proof.checks.push({ name: proof.current, unitUsd: 0.004, quantity: 17, leadDays: 7, unverified: true });
 
   proof.current = "Recover a sub-cent price after an empty search at phone width";
-  await page.setViewportSize({ width: 320, height: 740 });
+  await page.setViewportSize({ width: 320, height: 568 });
   await fits();
   assert(await reply.evaluate(el => [el, ...el.querySelectorAll("h3,p,summary")].every(
     x => x.scrollWidth <= x.clientWidth + 1)));
   for (const label of [price + " each", "17 parts"]) {
-    assert(await reply.getByText(label).evaluate(el =>
+    assert(await reply.getByText(label, { exact: true }).evaluate(el =>
       el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight), label);
   }
   await frame("reply-first-320");
@@ -91,10 +92,17 @@ export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
   const jobs = page.getByRole("region", { name: "Logged actuals" });
   const back = jobs.getByRole("link", { name: "Supplier replies" });
   await back.waitFor();
-  const actual = await jobs.locator(".tr").filter({ hasText: shop }).innerText();
-  assert(actual.includes(price) && actual.includes("Unverified"));
-  await jobs.scrollIntoViewIfNeeded();
-  assert(await jobs.locator(".tr:not(.th) .num .sr").filter({ hasText: "Cost each" }).first().isVisible());
+  const actual = jobs.locator(".tr").filter({ hasText: shop });
+  await actual.scrollIntoViewIfNeeded();
+  assert(await actual.getByText("Unverified", { exact: true }).isVisible());
+  for (const [label, value] of [["Cost each", price], ["Quantity", "17"]]) {
+    const cell = actual.locator(".num").filter({ hasText: label });
+    assert.equal((await cell.innerText()).trim().replace(/\s+/g, " "), label + " " + value);
+    assert(await cell.locator(".sr").evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.width >= 32 && box.height >= 10 && getComputedStyle(el).clip === "auto";
+    }), label);
+  }
   await fits();
   await frame("reply-actuals-320");
   await back.click();
