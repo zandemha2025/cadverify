@@ -58,6 +58,12 @@ Run `frontend/scripts/workspace-privacy.mjs` on the same isolated service. Try s
 
 Download the conversion job artifact and inspect the frames and `evidence.json` in `conversion` and `workspace-privacy`. Record missed checks. Use `site-journey.mjs` and `site-redesign-states.mjs` for legacy, managed and email-link flows. At 320, 390 and 1000 pixels, tab through the four menu links and check focus after Escape, an outside click and a resize. The email, CAPTCHA and phone fixtures cannot demonstrate message delivery. The browser checks do not measure visitor conversion rates.
 
+## Classic Verify
+
+Run the human and enterprise browser jobs with disposable accounts. After signup, wait for the enabled **Check your first CAD part** control and the empty account’s upload prompt. A change to the Verify URL can precede the records response.
+
+The STEP checks wait for both the stage preview and the cost result. A failed response, aborted body, missing GLB header or truncated payload must fail the journey. In the repeated verification case, navigate to Records while the cost response is pending. Let the preview finish before loading another document. Run `scripts/e2e/verify-ready.test.mjs` for the ordering and failure controls.
+
 ## Refresh the public walkthrough
 
 Each hosted website check generates the housing again, confirms the returned comparison against the saved decision and compares the displayed printer, job shop and redesign prices with those results. Use `tour/capture.json` to compare the saved printer, dimensions, material, order size and cycle time with the displayed hours. Run `check-workshop.test.mjs` to catch altered quantities, units or times. For a new set of frames, select the CI workflow’s `record_product` option. `frontend/scripts/record-product.mjs` uses an original bearing housing made by `tour-part.py`, a disposable account and a declared 256 mm printer. Review the six order sizes, the report, the first highlighted wall and the machine view. Confirm the recording identifies the return to 100 parts for the same printer, and check every frame for private data. Keep raw recordings outside the web root. The [updated machine view and movie](https://github.com/zandemha2025/cadverify/actions/runs/49232210937) use the capture from `db947d58`. Check all three 256 mm dimensions and the closed outline of the part envelope.
