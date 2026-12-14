@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { DocumentPage } from "@/components/site/document-page";
 import { SiteCta } from "@/components/site/site-shell";
 import { PilotForm } from "../company/pilot-form";
@@ -15,19 +16,25 @@ export default async function PilotPage({ searchParams }: { searchParams: Promis
     <DocumentPage
       label="Pilot"
       title="Find out which work belongs on your floor."
-      intro="Choose up to 25 parts that represent your usual work. We’ll review them with you to see whether a larger pilot would answer your question."
+      intro="Start with a question about your equipment, costs or suppliers. No CAD files are needed to request a review."
       cta={false}
+      primary={
+        <div className="cv-actions">
+          <a href="#pilot" className="cv-button">Request a review</a>
+          <Link className="cv-text-link" href="/security">Review file security</Link>
+        </div>
+      }
       sections={[
         {
           id: "self-serve",
           title: "Check parts on your own.",
-          body: "You can also start in ScaleCAD. Upload files, a folder or a ZIP and add the machines you use. Review which parts might fit your equipment and which need another process or supplier.",
+          body: "Start with one part in your workspace. An eligible work account or pilot also lets you check a folder or ZIP against your equipment.",
           action: <SiteCta />,
         },
         {
           id: "inputs",
           title: "Choose parts for the review.",
-          body: "Agree on data handling before sharing CAD. After approval, choose up to 25 representative STL, STEP or IGES parts. If a supplier price is missing, leave it unknown and compare machine hours and material first.",
+          body: "Agree on data handling before sharing CAD. After approval, choose up to 25 representative STL, STEP or IGES parts. Bring the details you have. Leave missing supplier prices and rates unknown. Compare machine hours and material first.",
           href: "/security#review",
           link: "Review restricted files before upload",
           bullets: [

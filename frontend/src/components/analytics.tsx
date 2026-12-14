@@ -1,25 +1,31 @@
 "use client";
 
 import * as React from "react";
-import Script from "next/script";
 import { usePathname } from "next/navigation";
 import posthog from "posthog-js";
 import { ANALYTICS_PREFERENCES_EVENT, track } from "@/lib/analytics";
-import { cleanAnalyticsEvent, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
+import { analyticsSurface, cleanAnalyticsEvent, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
 import {
   CHOICES_EVENT,
   CHOICES_KEY,
   LEGACY_KEY,
   NONE,
   effectiveChoices,
+  privacyPause,
   readChoices,
   saveChoices,
   trackingFreePath,
   withdrawn,
   type PrivacyChoices,
 } from "@/lib/privacy-choices";
-import { RB2B_SCRIPT, rb2bAllowed } from "@/lib/rb2b";
+import { startVisitorTool, rb2bAllowed } from "@/lib/rb2b";
 import { isAppPath } from "@/lib/app-routes";
+
+const SAVE_WARNINGS = {
+  tab: "This tab has paused all optional tools. Your browser couldn’t save this change for other tabs. Try again or clear site data.",
+  page: "Your browser blocked this change. Visitor identification may still be running. Clear site data and close this tab, or allow storage and try again.",
+  cleared: "Your browser couldn’t save those choices. All optional tools are off. Allow storage and try again.",
+};
 
 /**
  * Three separate choices (see lib/privacy-choices): product analytics and
@@ -32,11 +38,16 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
   const [choices, setChoices] = React.useState<PrivacyChoices | null>(null);
   const [ready, setReady] = React.useState(false);
   const [asked, setAsked] = React.useState(false);
+  const [issue, setIssue] = React.useState<keyof typeof SAVE_WARNINGS | null>(null);
+  const [showNotice, setShowNotice] = React.useState(false);
   const free = blocked || trackingFreePath(path);
   const on = free ? NONE : effectiveChoices(choices);
 
   React.useEffect(() => {
     setChoices(readChoices());
+    const pause = privacyPause();
+    setIssue(pause);
+    setShowNotice(pause === "tab");
     setReady(true);
     const reread = () => setChoices(readChoices());
     const fromStorage = (e: StorageEvent) => {
@@ -75,7 +86,7 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
         maskCapturedNetworkRequestFn: () => null,
       },
       before_send: event => {
-        if (trackingFreePath(location.pathname)) return null;
+        if (!effectiveChoices().analytics || trackingFreePath(location.pathname)) return null;
         if (event?.event === "$snapshot" && (!effectiveChoices().recordings || !publicReplayAllowed(location.pathname, location.search, location.hash))) return null;
         const cleaned = cleanAnalyticsEvent(event);
         if (cleaned && !publicReplayAllowed(location.pathname, location.search, location.hash)) delete cleaned.properties.$heatmap_data;
@@ -95,12 +106,12 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
   React.useEffect(() => {
     if (!posthog.__loaded || !on.analytics) return;
     const replay = publicReplayAllowed(path, location.search, location.hash);
-    posthog.set_config({ capture_heatmaps: replay && ["/", "/pilot"].includes(path) });
+    posthog.set_config({ capture_heatmaps: replay && path === "/pilot" });
     if (replay && on.recordings) posthog.startSessionRecording(); else posthog.stopSessionRecording();
-    posthog.register({ surface: publicReplayAllowed(path, "", "") ? "site" : "app" });
-    track("$pageview", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: publicReplayAllowed(path, "", "") ? "site" : "app" });
+    posthog.register({ surface: analyticsSurface(path) });
+    track("$pageview", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: analyticsSurface(path) });
     return () => {
-      track("$pageleave", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: publicReplayAllowed(path, "", "") ? "site" : "app" });
+      track("$pageleave", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: analyticsSurface(path) });
       posthog.stopSessionRecording();
     };
   }, [path, on.analytics, on.recordings, ready]);
@@ -117,11 +128,17 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
   React.useEffect(() => {
     // RB2B has no stop API. Discard the document if another tab withdraws
     // consent or client-side navigation bypasses the link handler below.
-    if (!visitorTracking) {
-      if (loadedVisitorTool.current && "reb2b" in window) location.reload();
-      return;
+    if (visitorTracking) {
+      if (!startVisitorTool(nonce)) return;
+      loadedVisitorTool.current = true;
+    } else {
+      if (!loadedVisitorTool.current || !("reb2b" in window)) return;
+      if (issue !== "page") {
+        location.reload();
+        return;
+      }
+      // A reload would restore old consent. Keep private routes out of this document.
     }
-    loadedVisitorTool.current = true;
     const navigate = (event: MouseEvent) => {
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
       if (!(anchor instanceof HTMLAnchorElement) || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
@@ -135,11 +152,11 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
     document.addEventListener("click", navigate, true);
     window.addEventListener("popstate", reload);
     return () => { document.removeEventListener("click", navigate, true); window.removeEventListener("popstate", reload); };
-  }, [visitorTracking]);
+  }, [visitorTracking, nonce, issue]);
 
   // "Privacy choices" in the footer or the account menu opens the panel with what is on now.
   React.useEffect(() => {
-    const ask = () => setAsked(true);
+    const ask = () => { setShowNotice(false); setAsked(true); };
     window.addEventListener(ANALYTICS_PREFERENCES_EVENT, ask);
     return () => window.removeEventListener(ANALYTICS_PREFERENCES_EVENT, ask);
   }, []);
@@ -147,8 +164,9 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
   function choose(next: PrivacyChoices) {
     const before = effectiveChoices(choices);
     const saved = saveChoices(next);
-    setChoices(saved);
-    setAsked(false);
+    setChoices(saved ?? NONE);
+    setIssue(saved ? null : privacyPause() ?? "cleared");
+    setAsked(!saved);
     const stop = withdrawn(before, effectiveChoices(saved));
     if (stop.stopRecordings && posthog.__loaded) posthog.stopSessionRecording();
   }
@@ -161,25 +179,36 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
     </aside>
   ) : null;
   return <>
-    {visitorTracking && <Script id="scalecad-rb2b" nonce={nonce} strategy="afterInteractive">{RB2B_SCRIPT}</Script>}
-    {asked && <ChoicesPanel current={choices} onSave={choose} onClose={() => setAsked(false)} />}
+    {showNotice && issue && !asked && (
+      <div role="alert" className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-md rounded-xl border bg-white p-4 text-sm text-black shadow-lg">
+        {SAVE_WARNINGS[issue]}
+        <button type="button" className="block min-h-11 underline" onClick={() => setShowNotice(false)}>Dismiss</button>
+      </div>
+    )}
+    {asked && <ChoicesPanel current={choices} warning={issue && SAVE_WARNINGS[issue]} onSave={choose} onClose={() => setAsked(false)} />}
   </>;
 }
 
 const ROWS: { key: keyof PrivacyChoices; title: string; what: string }[] = [
-  { key: "analytics", title: "Product analytics (PostHog)", what: "Counts pages and button clicks, with all text masked. Never your files, file names or passwords." },
+  { key: "analytics", title: "Product analytics (PostHog)", what: "Counts page views, clicks, signups and saved results you open. Excludes your files, file names and passwords." },
   { key: "recordings", title: "Session recordings (PostHog)", what: "Records public website pages with all text and form fields masked. Never inside the app." },
-  { key: "visitors", title: "Business visitor identification (RB2B)", what: "Tells ScaleCAD’s sales team which company visited the public website. Never inside the app." },
+  { key: "visitors", title: "Business visitor identification (RB2B)", what: "May match a public website visit to a company and business contact for sales follow-up. Never runs in the app." },
 ];
 
-function ChoicesPanel({ current, onSave, onClose }: {
+function ChoicesPanel({ current, warning, onSave, onClose }: {
   current: PrivacyChoices | null;
+  warning: string | null;
   onSave: (choices: PrivacyChoices) => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = React.useState<PrivacyChoices>(current ?? NONE);
   const dialog = React.useRef<HTMLDialogElement>(null);
   const id = React.useId();
+
+  function submit(choices: PrivacyChoices) {
+    setDraft(NONE);
+    onSave(choices);
+  }
 
   React.useLayoutEffect(() => {
     const panel = dialog.current;
@@ -227,9 +256,10 @@ function ChoicesPanel({ current, onSave, onClose }: {
           );
         })}
       </div>
+      {warning && <p role="alert" className="mb-3">{warning}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => onSave(draft)} className="min-h-11 rounded bg-black px-3 text-white">Save choices</button>
-        <button type="button" onClick={() => onSave(NONE)} className="min-h-11 rounded border px-3">Decline all</button>
+        <button type="button" onClick={() => submit(draft)} className="min-h-11 rounded bg-black px-3 text-white">Save choices</button>
+        <button type="button" onClick={() => submit(NONE)} className="min-h-11 rounded border px-3">Decline all</button>
         <button type="button" onClick={onClose} className="min-h-11 px-2">Cancel</button>
         <a href="/privacy#analytics" className="inline-flex min-h-11 items-center px-2 underline">Details</a>
       </div>

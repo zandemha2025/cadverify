@@ -16,8 +16,8 @@ const geistSans = localFont({ src: "./fonts/geist.ttf", variable: "--font-geist-
 const geistMono = localFont({ src: "./fonts/geistmono.ttf", variable: "--font-geist-mono", weight: "100 900", display: "swap" });
 const archivo = localFont({ src: "./fonts/archivo.ttf", variable: "--font-archivo", weight: "100 900", display: "swap" });
 
-const title = "ScaleCAD — Check your part before you make it";
-const description = "Upload a 3D model to spot design problems, compare manufacturing methods and see what each might cost.";
+const title = "ScaleCAD — See what it takes to make your part";
+const description = "ScaleCAD checks your 3D design for manufacturing problems, compares production methods and estimates cost at different order sizes.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(

@@ -1,11 +1,7 @@
 "use client";
 
-/**
- * A saved part's own picture where a record is shown beside another (Compare):
- * the kept preview the part page shows (this browser's copy, else the file the
- * organization kept, tessellated on the server; no check used), turnable. The
- * neutral glyph only when there is no kept preview.
- */
+/** A comparison can turn the saved part using its authorized server preview.
+ * The neutral glyph stands in when that preview is unavailable. */
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { loadPartMesh } from "../part/api";

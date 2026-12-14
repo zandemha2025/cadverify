@@ -11,7 +11,7 @@ import * as React from "react";
 import { Panel } from "../ui";
 import { forget } from "../home/data";
 import { forgetLoaded } from "../records/api";
-import { clearCachedMeshes } from "../part/mesh-cache";
+import { forgetPartSessions } from "../part/store";
 import { deleteOrg, orgDeletionPreview } from "./api";
 import { nameMatches, orgMembersAfterLine, orgPlanLine, orgRemovalLines, type OrgPreview, type Receipt } from "./words";
 import { DeletionDialog, DeletionReceipt } from "./deletion-receipt";
@@ -54,7 +54,7 @@ export function DeleteOrgPanel({ orgName }: { orgName: string }) {
     setErr(null);
     try {
       const r = await deleteOrg(typed, keepPlan);
-      void clearCachedMeshes();
+      forgetPartSessions();
       forget("");
       forgetLoaded();
       setDone(r);

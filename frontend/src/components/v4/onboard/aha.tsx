@@ -91,7 +91,7 @@ export function Aha({ rc }: { rc: Recheck }) {
               </span>
               <span>
                 <b>Shape and ways</b>
-                <span>{v ? "Same file, same result as the first check" : "Measuring the same file again…"}</span>
+                <span>{v ? "Shape checked" : "Measuring the same file again…"}</span>
               </span>
             </li>
             <li className={v ? "now" : ""}>

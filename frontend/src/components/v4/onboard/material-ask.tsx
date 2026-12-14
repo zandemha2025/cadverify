@@ -13,7 +13,6 @@ import { materialSource, selectedMaterial } from "../part/material-choice";
 import { setCheckMaterial, type CheckSession } from "../part/store";
 import { cx } from "../ui";
 import { MATERIALS, askCopy } from "./first-run";
-import { isHeld } from "./state";
 import "./onboard.css";
 
 export function MaterialAsk({ session }: { session: CheckSession }) {
@@ -22,10 +21,9 @@ export function MaterialAsk({ session }: { session: CheckSession }) {
   if (session.status !== "running" && session.status !== "done") return null;
   const current = selectedMaterial(session);
   const done = session.status === "done";
-  const cost = session.result?.cost;
-  const pricedWith = done ? cost?.material_class ?? null : session.pricedWith;
-  const copy = askCopy(current, pricedWith, done, session.inferredMaterial, materialSource(cost));
-  const state = current && session.costRetrying ? `Re-pricing in ${MATERIALS.find(([k]) => k === current)?.[1].toLowerCase()}` : copy.state;
+  const cost = session.result?.costError ? null : session.result?.cost;
+  const pricedWith = cost?.estimates.some((e) => e.unit_cost_usd > 0) ? cost.material_class : null;
+  const copy = askCopy(current, pricedWith, done, cost?.material_inference, session.costRetrying, materialSource(cost));
   const focusIdx = current ? Math.max(0, MATERIALS.findIndex(([k]) => k === current)) : 0;
 
   const pick = (k: string) => setCheckMaterial(session.id, k);
@@ -42,7 +40,7 @@ export function MaterialAsk({ session }: { session: CheckSession }) {
     <div className={cx("nb-ask", current && "set")} role="group" aria-labelledby={`mat-q-${session.id}`}>
       <div className="q">
         <b id={`mat-q-${session.id}`}>What will it be made of?</b>
-        <span aria-live="polite">{state}</span>
+        <span aria-live="polite">{copy.state}</span>
       </div>
       <span className="seg" role="radiogroup" aria-label="Material class" ref={groupRef}>
         {MATERIALS.map(([k, label], i) => (
@@ -53,16 +51,5 @@ export function MaterialAsk({ session }: { session: CheckSession }) {
       </span>
       <p>{copy.note}</p>
     </div>
-  );
-}
-
-/** "Held on this device": the part kept while signing in or up, or through an upgrade, checking now. */
-export function HeldNote({ session }: { session: CheckSession }) {
-  if (!isHeld(session.file)) return null;
-  return (
-    <span className="nb-held">
-      <i aria-hidden="true" />
-      Held on this device
-    </span>
   );
 }

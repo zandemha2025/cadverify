@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { assertPublicDocument, publicRoutes } from "./public-site-journey.mjs";
+import { assertPublicDocument, publicRoutes, watchPublicFiles } from "./public-site-journey.mjs";
 import { requirements } from "./human-sim-journey-coverage.mjs";
 
 const source = await readFile(
@@ -34,8 +35,8 @@ test("the public journey still covers the API reference directly and through the
 test("public pages reject old sales and sample links, including hidden links and obsolete docs targets", () => {
   const page = {
     path: "/",
-    heading: "Check your part before you make it.",
-    text: "Check your part before you make it. Estimate cost. Check my part",
+    heading: "See what it takes to make your part.",
+    text: "See what it takes to make your part. Estimate cost. Create account Watch demo",
     links: ["/login", "/signup"],
   };
   assertPublicDocument("/", page);
@@ -43,10 +44,43 @@ test("public pages reject old sales and sample links, including hidden links and
   for (const path of ["/pricing", "/plans", "/developers", "/sample", "/sample/", "/sample?type=part", "/docs"]) {
     assert.throws(() => assertPublicDocument("/", { ...page, links: [...page.links, path] }), /links to/);
   }
-  for (const stale of ["View sample output", "Explore a sample", "Try a sample", "Compare plans"]) {
+  for (const stale of ["View sample output", "Explore a sample", "Try a sample", "Compare plans", "Check my part", "Choose a file"]) {
     assert.throws(() => assertPublicDocument("/", { ...page, text: page.text + " " + stale }));
   }
   assert.throws(() => assertPublicDocument("/", { ...page, text: page.heading }), /missing/);
+  assert.throws(() => assertPublicDocument("/", { ...page, text: page.text.replace("Watch demo", "") }), /missing/);
+  for (const [access, label] of [["signed-in", "Open ScaleCAD"], ["managed", "Sign in"]]) {
+    const state = { ...page, text: page.text.replace("Create account", label) };
+    assertPublicDocument("/", state, access);
+    assert.throws(() => assertPublicDocument("/", state), /missing Create account/);
+  }
+});
+
+test("public entry permits account requests and stops watching before a signed upload", () => {
+  const page = new EventEmitter();
+  const request = (path, method = "POST", type = "application/json") => page.emit("request", {
+    url: () => "http://localhost" + path, method: () => method, headers: () => ({ "content-type": type }),
+    isNavigationRequest: () => method === "GET",
+  });
+  const finish = watchPublicFiles(page);
+  request("/api/auth/signup");
+  request("/api/auth/magic/start");
+  request("/verify", "GET");
+  finish();
+  assert.equal(request("/api/proxy/validate"), false);
+  assert.equal(page.emit("filechooser"), false);
+  for (const attempt of [
+    () => page.emit("filechooser"),
+    () => request("/api/proxy/validate/cost?qty=1"),
+    () => request("/api/proxy/direct-uploads/start"),
+    () => request("/file", "PUT", "application/octet-stream"),
+    () => request("/other", "POST", "multipart/form-data; boundary=isolated"),
+    () => request("/onboarding", "GET"),
+  ]) {
+    const done = watchPublicFiles(page);
+    attempt();
+    assert.throws(done, /Unexpected file activity or onboarding/);
+  }
 });
 
 test("AUTH-03 captures the rejected login before valid recovery and AUTH-05", () => {

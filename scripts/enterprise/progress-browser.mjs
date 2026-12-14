@@ -393,6 +393,11 @@ try {
   await upload("frame");
   await upload("tube");
   const skip = page.getByRole("button", {name: "Skip tips", exact: true});
+  assert.equal(await skip.count(), 0, "Tips should wait until the visitor asks");
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", {name: "Search and commands"});
+  await palette.getByRole("combobox").fill("Show part tips");
+  await palette.getByText("Show part tips", {exact: true}).click();
   await skip.click();
   await page.getByRole("complementary", {name: "Your shop"}).waitFor();
   for (const width of [320, 390]) await mobileResult(width);

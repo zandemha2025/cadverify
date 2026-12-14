@@ -14,7 +14,7 @@ import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import { sizeText } from "@/lib/upload-limit";
 import { R } from "../routes";
 import { cx } from "../ui";
-import { MATERIALS } from "../onboard/first-run";
+import { MATERIALS, PRICE_BASIS_NOTE } from "../onboard/first-run";
 import { importingLabel, markStoredOpened, retryStoredCheck, setStoredMaterial, stageWord, useStoredCheck } from "./stored-check";
 import { WAITING_FOR_ROOM_ON_CHECKER, overallFraction, storedSteps } from "./stored-check-model";
 import { canPickStoredMaterial } from "./material-choice";
@@ -112,7 +112,7 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
             {c.size ? <span>{sizeText(c.size)}</span> : null}
             {c.linkLabel ? <span>From {c.linkLabel}</span> : null}
             {c.materialClass ? <span>{MATERIAL[c.materialClass] ?? c.materialClass}</span> : null}
-            <span>Checked on the worker</span>
+            <span>Server check</span>
           </p>
         </div>
 
@@ -245,7 +245,7 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
           ) : null}
           {failed ? null : <StoredMaterial id={id} current={c.materialClass} open={canPickStoredMaterial(c.phase)} />}
           <div className="ft">
-            <span>{failed ? (c.failure?.code === "CHECK_TOO_LARGE" || c.failure?.code?.startsWith("LINK_") || !c.checkId ? "Nothing was charged." : "Nothing after this step ran.") : "Material selection affects the price estimate. Geometry checks use the uploaded file."}</span>
+            <span>{failed ? (c.failure?.code === "CHECK_TOO_LARGE" || c.failure?.code?.startsWith("LINK_") || !c.checkId ? "Nothing was charged." : "Nothing after this step ran.") : PRICE_BASIS_NOTE}</span>
           </div>
         </section>
       </section>

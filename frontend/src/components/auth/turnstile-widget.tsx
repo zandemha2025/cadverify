@@ -1,86 +1,59 @@
 "use client";
 
 import * as React from "react";
-import Script from "next/script";
-
-type TurnstileApi = {
-  render: (
-    container: HTMLElement,
-    options: {
-      sitekey: string;
-      theme: "dark";
-      callback: (token: string) => void;
-      "expired-callback": () => void;
-      "error-callback": () => void;
-    },
-  ) => string;
-  reset: (widgetId: string) => void;
-  remove: (widgetId: string) => void;
-};
-
-declare global {
-  interface Window {
-    turnstile?: TurnstileApi;
-  }
-}
+import { mountTurnstile, type ChallengePhase } from "./turnstile";
 
 export function TurnstileWidget({
   siteKey,
   nonce,
   resetSignal,
   onToken,
+  theme = "dark",
 }: {
   siteKey: string;
   nonce?: string;
   resetSignal: number;
   onToken: (token: string | null) => void;
+  theme?: "dark" | "light";
 }) {
   const container = React.useRef<HTMLDivElement>(null);
-  const widgetId = React.useRef<string | null>(null);
+  const [phase, setPhase] = React.useState<ChallengePhase>("loading");
+  const [attempt, retry] = React.useState(0);
   const onTokenRef = React.useRef(onToken);
 
   React.useEffect(() => {
     onTokenRef.current = onToken;
   }, [onToken]);
 
-  const renderWidget = React.useCallback(() => {
-    if (!container.current || !window.turnstile || widgetId.current) return;
-    widgetId.current = window.turnstile.render(container.current, {
-      sitekey: siteKey,
-      theme: "dark",
-      callback: (token) => onTokenRef.current(token),
-      "expired-callback": () => onTokenRef.current(null),
-      "error-callback": () => onTokenRef.current(null),
-    });
-  }, [siteKey]);
-
   React.useEffect(() => {
-    if (resetSignal > 0 && widgetId.current && window.turnstile) {
-      window.turnstile.reset(widgetId.current);
-      onTokenRef.current(null);
-    }
-  }, [resetSignal]);
+    if (!container.current) return;
+    return mountTurnstile(container.current, { siteKey, nonce, theme }, (token, state) => {
+      onTokenRef.current(token);
+      setPhase(state);
+    });
+  }, [siteKey, nonce, theme, attempt, resetSignal]);
 
-  React.useEffect(
-    () => () => {
-      if (widgetId.current && window.turnstile) {
-        window.turnstile.remove(widgetId.current);
-        widgetId.current = null;
-      }
-    },
-    [],
-  );
-
+  const blocked = phase === "failed" || phase === "expired";
   return (
-    <div aria-label="Security check" style={{ minHeight: 65 }}>
-      <Script
-        src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
-        nonce={nonce}
-        strategy="afterInteractive"
-        onReady={renderWidget}
-        onError={() => onTokenRef.current(null)}
-      />
-      <div ref={container} />
+    <div role="group" aria-label="Security check" style={{ minHeight: 65, minWidth: 0 }}>
+      {phase === "loading" && <p role="status">Loading security check…</p>}
+      <div ref={container} hidden={blocked} />
+      {blocked && (
+        <>
+          <p role="alert" style={{ overflowWrap: "anywhere" }}>
+            {phase === "expired"
+              ? "The security check expired. Try again to continue."
+              : "The security check couldn’t load. Check your connection and allow challenges.cloudflare.com, then try again."}
+          </p>
+          <button type="button" style={{ minHeight: 44, textDecoration: "underline" }}
+            onClick={() => {
+              setPhase("loading");
+              retry(value => value + 1);
+            }}>
+            Retry security check
+          </button>
+        </>
+      )}
     </div>
   );
 }

@@ -14,7 +14,6 @@
 import * as React from "react";
 import { useAuth } from "@/components/ui/auth-provider";
 import { browserPendingPartStore, peekPendingPartFor, takePendingPart } from "@/lib/pending-part";
-import { markHeld } from "../onboard/state";
 
 /** undefined while reading, null when this account has no file waiting. */
 export function useWaitingPartName(): string | null | undefined {
@@ -34,7 +33,7 @@ export function useWaitingPartName(): string | null | undefined {
 
 export function useHeldPart(enabled: boolean): { file: File | null; ready: boolean } {
   const { user } = useAuth();
-  const email = enabled ? user?.email ?? null : null;
+  const email = user?.email ?? null;
   const [state, setState] = React.useState<{ email: string; file: File | null } | null>(null);
   // Share the take across repeated effects, never across signed-in accounts.
   const pending = React.useRef<{ email: string; result: Promise<File | null> } | null>(null);
@@ -43,18 +42,19 @@ export function useHeldPart(enabled: boolean): { file: File | null; ready: boole
       pending.current = null;
       return;
     }
+    // Pausing for a permission refresh must not discard a take in progress.
+    if (!enabled) return;
     if (pending.current?.email !== email) {
       pending.current = { email, result: takePendingPart(browserPendingPartStore(), email) };
     }
     let live = true;
     void pending.current.result.then((file) => {
       if (!live) return;
-      if (file) markHeld(file);
       setState({ email, file });
     });
     return () => {
       live = false;
     };
-  }, [email]);
-  return state && state.email === email ? { file: state.file, ready: true } : { file: null, ready: false };
+  }, [email, enabled]);
+  return enabled && state && state.email === email ? { file: state.file, ready: true } : { file: null, ready: false };
 }

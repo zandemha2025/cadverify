@@ -37,29 +37,34 @@ test("the material question says plainly what skipping does", () => {
   assert.match(askCopy(null, null, false).note, /prices use plastic, the default/);
   assert.equal(askCopy("aluminum", null, false).state, "Prices use aluminum");
   assert.match(askCopy("aluminum", "aluminum", true).note, /without another check/);
-  assert.equal(askCopy("steel", "aluminum", true).state, "Re-pricing in steel");
   assert.equal(askCopy(null, "polymer", true).state, "Priced in plastic");
   assert.match(askCopy(null, "polymer", true).note, /plastic, the default/);
+});
+
+test("completed checks describe the returned price, including when it is unavailable", () => {
+  assert.equal(askCopy(null, null, true).state, "Prices unavailable");
+  assert.equal(askCopy("steel", null, true).state, "Prices unavailable");
+  assert.equal(askCopy(null, "steel", true).state, "Priced in steel");
+  assert.equal(askCopy("steel", "aluminum", true).state, "Priced in aluminum");
+  assert.equal(askCopy("steel", "aluminum", true, null, true).state, "Re-pricing in steel");
 });
 
 test("an engine-inferred material is badged, not passed off as a choice", () => {
   const inferred = { material_class: "aluminum", reason: "constant-gauge bent/flat sheet" };
   const c = askCopy(null, "aluminum", true, inferred);
   assert.equal(c.state, "Priced in aluminum (inferred)");
-  assert.match(c.note, /Inferred from the part's own shape/);
+  assert.match(c.note, /inferred the material from the part/);
   assert.match(c.note, /without another check/);
-  // a picked material always wins; the badge disappears
-  assert.equal(askCopy("steel", "aluminum", true, inferred).state, "Re-pricing in steel");
+  assert.equal(askCopy("steel", "aluminum", true, inferred, true).state, "Re-pricing in steel");
+  assert.equal(askCopy(null, "steel", true, inferred).state, "Priced in steel");
   // a polymer inference is not a badge worth showing
   assert.equal(askCopy(null, "polymer", true, { material_class: "polymer", reason: "x" }).state, "Priced in plastic");
 });
 
 test("CAD annotations, unconfirmed prices and a missing price never say plastic by default", () => {
-  assert.equal(askCopy(null, "steel", true, null, "CAD").state, "Priced in steel (from file)");
-  assert.equal(askCopy(null, "polymer", true, null, "CAD").state, "Priced in plastic (from file)");
-  assert.equal(askCopy(null, "titanium", true, null, null).state, "Priced in titanium");
-  assert.equal(askCopy(null, null, true).state, "No price yet");
-  assert.equal(askCopy("polymer", null, true).state, "No price yet");
+  assert.equal(askCopy(null, "steel", true, null, false, "CAD").state, "Priced in steel (from file)");
+  assert.equal(askCopy(null, "polymer", true, null, false, "CAD").state, "Priced in plastic (from file)");
+  assert.equal(askCopy(null, "titanium", true, null, false, null).state, "Priced in titanium");
 });
 
 test("tips show once: not after they're done, not on a later visit", () => {
@@ -310,11 +315,11 @@ test("the own-part card says the phone check comes first and keeps the catalog a
   const { allowanceLines } = await import("./first-run.ts");
   const fresh = allowanceLines({ checksLeft: 15, plan: "trial", phoneFirst: true, catalog: { cap: 50, left: 50, started: false } });
   assert.equal(fresh.uses, "Uses 1 of 15 free checks · phone check first");
-  assert.match(fresh.drop, /^Drop a part here\. Verify your phone first \(we text you a code once\)/);
+  assert.match(fresh.drop, /^Verify your phone before choosing a file/);
   assert.equal(fresh.batch, "Many parts at once: up to 50 free, separate from your 15 free checks");
   const later = allowanceLines({ checksLeft: 1, plan: "trial", phoneFirst: false, catalog: { cap: 50, left: 38, started: true } });
   assert.equal(later.uses, "Uses 1 of 1 free check");
-  assert.equal(later.drop, "Drop a part here. It checks right away and opens on its own page.");
+  assert.equal(later.drop, "Choosing or dropping one part starts the upload and check right away.");
   assert.equal(later.batch, "Many parts at once: 38 of 50 free catalog parts left, separate from your 1 free check");
   assert.equal(allowanceLines({ checksLeft: null, plan: "pilot", phoneFirst: false, catalog: null }).batch, null);
 });

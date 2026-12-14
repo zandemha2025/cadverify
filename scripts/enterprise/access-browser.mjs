@@ -146,7 +146,12 @@ await checkWorkspace(
     const qty = (page) => page.getByRole("group", { name: "Quantity", exact: true });
     const slide = (page) => page.getByRole("slider", { name: "Quantity", exact: true });
     await nav(p).waitFor({ timeout: 12000 });
-    await p.getByRole("note").first().waitFor({ timeout: 7000 });
+    rec("Opening a result does not start a tour", await button(p, "Skip tips").count() === 0);
+    await p.keyboard.press("Control+k");
+    const palette = p.getByRole("dialog", { name: "Search and commands" });
+    await palette.getByRole("combobox").fill("Show part tips");
+    await palette.getByText("Show part tips", { exact: true }).click();
+    await button(p, "Skip tips").waitFor({ timeout: 7000 });
     await nav(p).getByRole("button", { name: /^Cost/ }).click();
     async function layout(page, key, allVisible = false) {
       await slide(page).waitFor({ state: "visible", timeout: 5000 });

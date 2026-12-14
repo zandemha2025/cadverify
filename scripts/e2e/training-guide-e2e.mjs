@@ -469,12 +469,6 @@ async function main() {
       "x-real-ip": configuredClientIp(runId, "training-guide"),
     },
   });
-  await context.addInitScript(() => {
-    // Pre-seed the first-run WelcomeGuide seen-flag: this runner creates a
-    // fresh context (empty localStorage) and drives /verify directly; the
-    // guide's full-screen dialog overlay would otherwise intercept clicks.
-    try { window.localStorage.setItem("proofshape_welcome_v2", "1"); } catch {}
-  });
   const page = await context.newPage();
   const steps = [];
   const consoleErrors = [];
@@ -555,26 +549,12 @@ async function main() {
   try {
     await step("zero-instruction signup reaches Day Zero", async () => {
       await page.goto("/signup", { waitUntil: "domcontentloaded", timeout: 30_000 });
-      await page.getByLabel("Full name", { exact: true }).fill("ScaleCad QA User");
       await page.getByLabel("Email").fill(email);
       await page.getByLabel("Password", { exact: true }).fill(password);
       await page.getByRole("button", { name: /^Create account$/ }).click();
       await page.waitForURL((url) => url.pathname === "/verify", { timeout: 20_000 });
       await page.getByText("MAKE THE ESTIMATES YOURS").waitFor({ timeout: 12_000 });
-      // Fresh signups land on /verify?welcome=1, and the forced welcome param
-      // opens the WelcomeGuide dialog REGARDLESS of the seeded seen-flag (the
-      // first-run guide is deliberately forced for new accounts — see
-      // verify-app.tsx and welcome-guide.test.ts). Dismiss it the way a real
-      // user would and wait for its full-screen overlay to detach, or it
-      // intercepts every later pointer action in this journey.
-      const welcomeOverlay = page.locator('div[data-state="open"].fixed.inset-0').first();
-      const welcomeOpened = await welcomeOverlay
-        .waitFor({ state: "visible", timeout: 5_000 })
-        .then(() => true, () => false);
-      if (welcomeOpened) {
-        await page.keyboard.press("Escape");
-        await welcomeOverlay.waitFor({ state: "detached", timeout: 10_000 });
-      }
+      assert(!(await page.getByRole("dialog", { name: /What do you want ScaleCAD to help you do/i }).isVisible()), "Unexpected guide after signup");
       await grantLocalPaidAccess(email);
       return { url: page.url(), screenshot: await shot("signup-day-zero") };
     });

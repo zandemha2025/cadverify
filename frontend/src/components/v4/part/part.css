@@ -70,6 +70,8 @@
 /* X10: progress */
 .ob .pv .prog{position:absolute;right:20px;top:20px;width:452px;z-index:7;background:rgba(255,255,255,.985);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);border:1px solid rgba(255,255,255,.7);border-radius:22px;box-shadow:0 18px 50px rgba(20,24,31,.12);transition:opacity 260ms var(--sheet),transform 300ms var(--sheet)}
 @starting-style{.ob .pv .prog{opacity:0;transform:translateY(8px)}}
+.ob .pv .prog.check-progress{display:grid;grid-template-rows:minmax(0,1fr) auto;align-items:stretch;gap:0;padding:0;overflow:hidden;max-height:calc(100dvh - 100px)}
+.ob .pv .prog .check-detail{overflow:auto;overscroll-behavior:contain;scroll-padding-block:8px;min-width:0}
 .ob .pv .prog .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:20px 22px 12px}
 .ob .pv .btn.x{width:36px;height:36px;padding:0;flex:none}
 .ob .pv .steps{list-style:none;margin:0;padding:4px 14px 10px}
@@ -164,10 +166,26 @@
 .ob .pv .stage{height:500px}
 .ob .pv .obj{top:190px;left:calc(50% - 115px);width:230px;height:230px}
 .ob .pv .no3d{left:16px;right:16px;width:auto;top:190px;height:230px;padding:16px}
-/* A first-visit tip sits over the picture, never over the answer below it. */
-.ob .pv .nb-tip{position:absolute;top:250px;bottom:auto}
+/* A wrapped file description and a second row of tools must not sit on the model. */
+.ob .pv .stage.process-view{
+  height:auto;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  grid-template-areas:"meta" "model" "tools";
+  gap:10px;
+  padding:12px 16px 16px;
+}
+.ob .pv .process-view .hud{grid-area:meta;position:relative;inset:auto;overflow-wrap:anywhere}
+.ob .pv .process-view .ptools{grid-area:tools;position:relative;inset:auto}
+.ob .pv .process-view :is(.obj,.no3d){grid-area:model;position:relative;inset:auto;justify-self:center;scroll-margin-bottom:78px}
+.ob .pv .stage.process-view.flat .no3d{height:auto;min-height:170px;width:100%;overflow-wrap:anywhere}
+.ob .pv .process-view .layer.off{display:none}
+.ob .pv>.sheet{scroll-margin-top:12px}
+.ob .pv>.sheet :is(a,button,input,select,textarea){scroll-margin-bottom:80px}
+/* Keep requested help clear of the controls along the bottom on short displays. */
+.ob .pv .nb-tip{position:fixed;top:auto;bottom:76px;max-height:calc(100dvh - 100px);overflow:auto}
 /* No picture: a compact note, so the answer starts on the first screen. */
-.ob .pv .stage.flat{height:440px}
+.ob .pv .stage.flat:not(.process-view){height:440px}
 .ob .pv .stage.flat .no3d{height:170px;gap:4px;padding:12px}
 .ob .pv .stage.flat .no3d svg{display:none}
 .ob .pv .no3d.l-cost,.ob .pv .no3d.l-shop,.ob .pv .no3d.l-decide{transform:none}
@@ -176,7 +194,8 @@
 .ob .pv .dial.preview{position:relative;left:auto;right:auto;bottom:auto;margin:8px 16px 16px;width:auto}
 .ob .pv .prog{position:fixed;left:12px;right:12px;width:auto;top:auto;bottom:76px;max-height:70dvh;overflow:auto;background:#fff;-webkit-backdrop-filter:none;backdrop-filter:none}
 /* The sheet's answer button ("Open result") stays in view above the lens bar; the steps scroll under it. */
-.ob .pv .prog .ft{position:sticky;bottom:0;z-index:1;background:#fff;border-radius:0 0 22px 22px}
+/* Stored jobs use an inline progress sheet on phones. */
+.ob .pv .prog.sc-prog .ft{position:sticky;bottom:0;z-index:1;background:#fff;border-radius:0 0 22px 22px}
 .ob .pv .reopen{position:fixed;right:12px;top:auto;bottom:76px}
 /* Busy with the panel hidden: its button is a bar across the screen above the tab bar, carrying the
    state; the sheet's own copy would sit under the tab bar here, so the bar replaces it (capacity D2). */
@@ -193,6 +212,11 @@
 .ob .pv .rank{display:grid;gap:4px}
 .ob .pv .rank .mr{position:static;min-width:0;overflow-wrap:anywhere;transition:background-color 150ms ease}
 .ob .pv .rank .mr>span:first-child{min-width:0}
+@media (max-width:900px){.ob .pv .rank .mr .c{min-width:56px;max-width:36vw}}
+@media (900px < width <= 1120px){
+.ob .pv>.dial{left:max(18px,calc(33% - 330px));width:min(660px,calc(100% - 36px))}
+.ob .pv>.dial button small{display:none}
+}
 /* Design Studio import, while the imported revision is being checked. */
 .ob .pv .design-note{position:absolute;left:24px;top:200px;width:min(440px,calc(100% - 48px));z-index:5}
 @media (max-width:900px){.ob .pv .design-note{left:16px;top:150px;width:calc(100% - 32px)}}

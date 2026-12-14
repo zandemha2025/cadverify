@@ -5,16 +5,15 @@
  * Same rules as today's signup: the password form only when public password
  * signup is on (POST /api/auth/signup). Ask for a number only when verification
  * needs it. Other accounts start from the email link or come from the
- * identity provider. A new account lands on Home with Get started open.
+ * identity provider. A new account lands on the workspace.
  *
  * When free checks need a verified phone, the number typed here is the one
  * used: creating the account sends the code to it at once, and the phone check
- * opens on "Enter code". A previously selected part waits on
- * this device and checks after the phone check, so nothing picked is lost.
+ * opens on "Enter code".
  *
  * From an invite link (`?invite=`): the card names the organization, the role
  * and who sent it, the invited address is filled in and can't be changed, and
- * there's no free-check pitch, phone number or part to hold. Creating the
+ * there's no free-check pitch, or phone number. Creating the
  * account accepts the invite and makes that org active, so the person lands
  * in it (through two-step setup when the org requires it).
  */
@@ -23,12 +22,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { apiProblemDetail, authErrorMessage } from "@/lib/api-recovery";
 import { identifyAccount, signupMetadata, track } from "@/lib/analytics";
-import { isSupportedCad } from "@/lib/cad-file";
-import { PENDING_PART_MAX_BYTES } from "@/lib/pending-part";
-import { usePartSubmission } from "@/components/auth/use-part-submission";
+import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import { safeLocalPath } from "@/lib/safe-return-path";
-import { FORM_MAX_MB } from "@/lib/upload-limit";
-import { setPendingFile, takePendingFile } from "../pending-file";
 import { Chip } from "../ui";
 import { AuthCard, CardField } from "./auth-card";
 import { SignupDataNote } from "@/components/site/signup-data-note";
@@ -42,13 +37,6 @@ import { R } from "../routes";
 import { PHONE_WHY } from "./phone-gate";
 import { rememberSignupPhone, sessionStore } from "./signup-phone";
 import "./moments.css";
-
-function partProblem(file: File): string | null {
-  if (!isSupportedCad(file.name)) return "Use a STEP, STL or IGES file.";
-  if (!file.size) return "That file is empty.";
-  if (file.size > PENDING_PART_MAX_BYTES) return `Parts up to ${FORM_MAX_MB} MB can wait here. Add it after you sign up.`;
-  return null;
-}
 
 /** Send the code to the number typed at sign-up; what happened goes to the phone check. */
 async function sendSignupCode(phone: string): Promise<"sent" | "failed"> {
@@ -88,27 +76,19 @@ export function V4SignUp({
   const next = v4Landing(requested) === V4_HOME ? V4_SIGNUP_HOME : requested;
   const explicitNext = asked && next !== V4_SIGNUP_HOME && next !== V4_HOME ? next : null;
   const [hydrated, setHydrated] = React.useState(false);
-  const [name, setName] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
-  const submission = usePartSubmission();
+  const submission = useAuthSubmission();
   const busy = submission.busy;
-  const [part, setPart] = React.useState<File | null>(null);
-  const handed = React.useRef(false);
   const formRef = React.useRef<HTMLFormElement>(null);
 
   React.useEffect(() => {
     // Anything typed while the page was still loading stays.
-    adoptTyped(formRef.current, { name: setName, email: setEmail, phone: setPhone, password: setPassword });
+    adoptTyped(formRef.current, { email: setEmail, phone: setPhone, password: setPassword });
     setHydrated(true);
-    // A previously selected part comes along (once, even under Strict Mode).
-    if (handed.current) return;
-    handed.current = true;
-    const file = takePendingFile();
-    if (file && !inviteToken && !partProblem(file)) setPart(file);
-  }, [inviteToken]);
+  }, []);
 
   React.useEffect(() => {
     if (!inviteToken) return;
@@ -131,15 +111,13 @@ export function V4SignUp({
     e.preventDefault();
     if (busy) return;
     setError(null);
-    const selected = inviteToken ? null : part;
     try {
-      const res = await submission.post("password", selected, email, () => fetch("/api/auth/signup", {
+      const res = await submission.post("password", () => fetch("/api/auth/signup", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           email: invite ? invite.email : email,
           password,
-          name,
           phone: inviteToken || !phoneNeeded ? "" : phone,
           ...signupMetadata(),
           ...(invite && inviteToken ? { invite_token: inviteToken } : {}),
@@ -164,9 +142,8 @@ export function V4SignUp({
         window.location.href = data.two_step ? twoStepHref(after) : data.signed_out ? `/login?next=${encodeURIComponent(after)}` : after;
         return;
       }
-      // The part waits for this account only; the code goes to the number typed above.
       const sent = phoneNeeded && phone.trim() ? await sendSignupCode(phone.trim()) : null;
-      window.location.href = afterSignup({ next, phone: sent, held: !!selected });
+      window.location.href = afterSignup({ next, phone: sent });
     } catch {
       setError("Could not connect. Please try again in a moment.");
     }
@@ -178,13 +155,13 @@ export function V4SignUp({
     ? [`Joining ${org}`, `Role: ${roleWord(invite.role)}`, inviterLine(invite)].filter((x): x is string => Boolean(x))
     : inviteToken
       ? ["Organization invite"]
-      : part ? [] : ["No credit card required"];
+      : ["No credit card required"];
   return (
     <AuthCard
       label="Create account"
       title="Create account"
-      meta={meta}
-      error={submission.problem ?? error ?? (inviteProblem ? `${inviteProblem} You can still create an account; ask your admin for a new invite.` : null)}
+      meta={[...meta, <Link key="privacy" href="/privacy#collect">Account privacy</Link>]}
+      error={error ?? (inviteProblem ? `${inviteProblem} You can still create an account; ask your admin for a new invite.` : null)}
       note={
         <>
           {invite ? <>{roleMeans(invite.role, org)} </> : null}
@@ -199,19 +176,12 @@ export function V4SignUp({
       }
       links={
         <>
-          {ssoLoginPath ? <a href={ssoLoginPath}>Sign in with SSO</a> : null}
-          <Link href={`/login${explicitNext ? `?next=${encodeURIComponent(explicitNext)}` : ""}`} onNavigate={() => { if (!busy && !inviteToken && part) setPendingFile(part); }}>Have an account? Sign in</Link>
+          {ssoLoginPath ? <a href={ssoLoginPath}>Sign in with your company account</a> : null}
+          <Link href={`/login${explicitNext ? `?next=${encodeURIComponent(explicitNext)}` : ""}`}>Have an account? Sign in</Link>
         </>
       }
     >
       <form id="v4-signup" ref={formRef} className="form" onSubmit={submit}>
-        {!inviteToken && part ? (
-          <div className="heldrow ph-no-capture" data-private aria-live="polite">
-            <span><b dir="auto">{part.name}</b> · ready to check after sign-up</span>
-            <button className="btn ghost sm" type="button" disabled={busy} onClick={async () => { if (await submission.reset()) setPart(null); }}>Remove</button>
-          </div>
-        ) : null}
-        <CardField id="name" name="name" label="Full name" type="text" autoComplete="name" required maxLength={160} placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
         <CardField
           id="email"
           name="email"

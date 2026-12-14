@@ -53,7 +53,7 @@ export function useChartSel(): Method | null {
 export function CostLayer() {
   const p = usePart();
   const sel = useChartSel();
-  const on = p.lens === "cost" && !p.interrupted && !!p.data.cost && p.qs.length > 0;
+  const on = p.lens === "cost" && !p.costOff && !p.interrupted && !!p.data.cost && p.qs.length > 0;
   const plot = React.useRef<HTMLDivElement>(null);
   const [size, setSize] = React.useState<{ width: number; height: number }>();
   React.useLayoutEffect(() => {
@@ -88,7 +88,7 @@ export function CostLayer() {
   return (
     <div className="layer cost-layer card">
         <div className="cost-heading">
-          <b>Cost each, by how many you make</b>
+          <b>Cost per part by order size</b>
           <span className="seg" role="group" aria-label="Quantity">
             {p.qs.map((qq) => (
               <button key={qq} type="button" className={cx("num", qq === p.q && !p.oq && "on")} aria-pressed={qq === p.q && !p.oq} tabIndex={0} onClick={() => { p.setQ(qq); p.setOq(""); }}>
@@ -129,7 +129,7 @@ export function CostLayer() {
             aria-valuemin={p.qs[0]}
             aria-valuemax={p.qs[p.qs.length - 1]}
             aria-valuenow={p.q}
-            aria-valuetext={`${qtyWord(p.q)} ${p.q === 1 ? "part" : "parts"}. ${choice}. ${priced.length} methods priced.`}
+            aria-valuetext={`${qtyWord(p.q)} ${p.q === 1 ? "part" : "parts"}. Selected ${choice}. ${priced.length} methods priced.`}
             onPointerDown={(e) => {
               drag.current = true;
               e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -263,7 +263,7 @@ export function costTop(p: ReturnType<typeof usePart>, sel: Method | null): { ti
     s: lo != null && hi != null ? `${money(lo)}–${money(hi)} · ±${trimNum(e.confidence!.half_width_pct, 0)}%, ${e.confidence!.validated ? "checked against your jobs" : "typical values"}` : undefined,
   });
   const why = selWhy(p, sel);
-  return { title: "Cost per part", meta: `${sel.name} at ${qtyWord(p.q)}${why ? `, ${why}` : ""} · drag the chart or pick a process · model estimates, not quotes`, figs };
+  return { title: "Cost per part", meta: `${sel.name} at ${qtyWord(p.q)}${why ? `, ${why}` : ""} · choose an order size or a process · estimated costs only`, figs };
 }
 
 /** The price comparison under the routes: the cheapest at this quantity, its range, and your choice or your machine. */

@@ -73,14 +73,27 @@ export interface MeshSource {
   faceHash: string | null;
   faceSpace: "analysis" | "preview";
   kind: "glb" | "stl";
-  /** live: fetched for this check · cache: this browser's copy · stored: built from the kept source file · drop: from a dropped copy */
-  origin: "live" | "cache" | "stored" | "drop" | null;
+  /** live: fetched for this check · stored: built from the kept source file · drop: from a dropped copy */
+  origin: "live" | "stored" | "drop" | null;
   loading: boolean;
   error: string | null;
   /** The 3D view didn't come because the server stayed busy (not because of the file). */
   busy?: boolean;
   /** The 3D view stopped on ScaleCAD's side (its status; 0: no answer), not because of the file. */
   server?: number | null;
+}
+
+/** The answer follows the model on phones. Move there only on a deliberate action. */
+export function showPartAnswer(onFocus?: () => void) {
+  requestAnimationFrame(() => {
+    const answer = document.querySelector<HTMLElement>(".pv > .sheet");
+    if (!answer) return;
+    answer.focus({ preventScroll: true });
+    if (document.activeElement === answer) onFocus?.();
+    if (window.matchMedia("(max-width:900px)").matches) {
+      answer.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  });
 }
 
 export function PartView({
@@ -235,6 +248,15 @@ export function PartView({
     if (fx.value.view) fx.value.close();
     bodies?.setOpen(false);
     setLens(l);
+    if (l === "make" && window.matchMedia("(max-width:900px)").matches) showPartAnswer();
+    if (l === "cost" && window.matchMedia("(max-width:900px)").matches) {
+      // The chart follows the part on small screens. Take the visitor straight to its order sizes.
+      requestAnimationFrame(() => {
+        const chart = document.querySelector<HTMLElement>(".pv.price-view .cost-layer");
+        chart?.scrollIntoView({ block: "start", behavior: "instant" });
+        chart?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+      });
+    }
   };
   const openAllRef = React.useRef(fx.value.openAll);
   React.useEffect(() => {
@@ -389,8 +411,8 @@ export function PartView({
   return (
     <PartProvider value={value}>
       <FixProvider value={fx.value}>
-      <main className={cx("world pv", lens === "cost" && !interrupted && !!data.cost && qs.length > 0 && "price-view")} aria-label={data.fileName}>
-        <section className={cx("stage", showNo3d && "flat")} aria-label="The part">
+      <main className={cx("world pv", lens === "cost" && !costOff && !interrupted && !!data.cost && qs.length > 0 && "price-view")} aria-label={data.fileName}>
+        <section className={cx("stage", showNo3d && "flat", lens === "make" && !fixOn && "process-view")} aria-label="The part">
           <div className="floor" />
           <div className="hud">
             {fixOn ? (
@@ -459,7 +481,6 @@ export function PartView({
               ) : null}
               <RatesChip />
               <OrientChip />
-              {mesh.origin === "cache" && has3d ? <span className="src s-typ">3D from this browser&apos;s copy</span> : null}
               {mesh.origin === "stored" && has3d ? <span className="src s-typ">3D from the kept source file</span> : null}
             </span>
           </div>
@@ -609,7 +630,7 @@ export function PartView({
         </section>
         {fixOn ? <FixStage has3d={has3d} part="key" /> : null}
 
-        <aside className="sheet" aria-label="The answer" onFocusCapture={revealField}>
+        <aside className="sheet" aria-label="The answer" tabIndex={-1} onFocusCapture={revealField}>
           {/* Switching questions about this part must not discard its unsaved requirements. */}
           <div key={data.key ?? data.fileName} style={{ display: lens === "use" && !fixOn && !bodiesOn ? "contents" : "none" }}>
             <UseSheet />

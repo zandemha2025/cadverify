@@ -264,12 +264,6 @@ class EnterpriseDomainQA {
       viewport: { width: 1440, height: 960 },
       reducedMotion: "reduce",
     });
-    await this.context.addInitScript(() => {
-      // Pre-seed the first-run WelcomeGuide seen-flag: these runners create
-      // fresh contexts (empty localStorage) and drive /verify directly; the
-      // guide's full-screen dialog overlay would otherwise intercept clicks.
-      try { window.localStorage.setItem("proofshape_welcome_v2", "1"); } catch {}
-    });
     this.page = await this.context.newPage();
     this.page.on("console", (msg) => {
       if (msg.type() !== "error") return;
@@ -485,7 +479,6 @@ class EnterpriseDomainQA {
     this.account = { email, password };
     await this.step("enterprise engineer signs up and receives an org", async () => {
       await this.goto("/signup", "signup", 500);
-      await this.page.getByLabel("Full name", { exact: true }).fill("ScaleCad QA User");
       await this.page.getByLabel("Email").fill(email);
       await this.page.getByLabel("Password", { exact: true }).fill(password);
       await this.page.getByRole("button", { name: /^Create account$/ }).click();
@@ -507,9 +500,6 @@ class EnterpriseDomainQA {
       const context = await this.browser.newContext({
         baseURL: baseUrl,
         extraHTTPHeaders: { "x-real-ip": clientIp },
-      });
-      await context.addInitScript(() => {
-        try { window.localStorage.setItem("proofshape_welcome_v2", "1"); } catch {}
       });
       let status = 0;
       try {

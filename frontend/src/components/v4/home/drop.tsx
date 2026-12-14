@@ -13,30 +13,26 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { R } from "../routes";
 import { FileTrustLine } from "../trust/file-line";
-import { overCadLimit, overCadLimitText } from "@/lib/upload-limit";
+import { cadChoiceIssue } from "@/lib/cad-choice";
 import { setPendingFile, setPendingLink } from "../pending-file";
 import { LinkForm, useLinkImportEnabled } from "../part/link-field";
-import { CAD_UPLOAD_ACCEPT, isUploadableCad } from "@/lib/cad-file";
+import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import { cx } from "../ui";
-import { useShell } from "../shell";
+import { UploadAccessNotice, useShell } from "../shell";
+import { accessNotice } from "../upload-access";
 import { useHandOffBatch } from "../many/catalog-entry";
 import { cadEntries, zipEntryNames } from "../many/catalog-zip";
 
-type Dropped = { kind: "ok"; name: string } | { kind: "bad"; name: string } | { kind: "big"; size: number } | { kind: "many"; files: File[]; parts?: number };
+type Dropped = { kind: "ok"; name: string } | { kind: "bad"; text: string } | { kind: "many"; files: File[]; parts?: number };
 
 /** One dropped file: a single part to check, a ZIP of many parts (a catalog run), or not a part. */
-export async function classifyDrop(f: File): Promise<"part" | "parts" | "bad"> {
-  if (!isUploadableCad(f.name)) return "bad";
+export async function classifyDrop(f: File): Promise<"part" | "parts" | { error: string }> {
+  const error = cadChoiceIssue(f);
+  if (error) return { error };
   if (!/\.zip$/i.test(f.name)) return "part";
   // Only the ZIP's central directory is read (its last few KB).
   const names = await zipEntryNames(f).catch(() => null);
   return names && cadEntries(names).length > 1 ? "parts" : "part";
-}
-
-export function refusal(name: string): string {
-  const dot = name.lastIndexOf(".");
-  const ext = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1) : "";
-  return ext ? `Can't read ${ext} files. Use STEP, STL or IGES.` : `Can't read ${name}. Use STEP, STL or IGES.`;
 }
 
 export function DropZone() {
@@ -45,8 +41,8 @@ export function DropZone() {
   const [drop, setDrop] = React.useState<Dropped | null>(null);
   const handOff = useHandOffBatch();
   // An org viewer can't check new parts, so no link either (the shell's viewer line).
-  const { checkBlocked } = useShell();
-  const linkOn = useLinkImportEnabled() && !checkBlocked;
+  const { checkBlocked, uploadAccess } = useShell();
+  const linkOn = useLinkImportEnabled();
   const [linking, setLinking] = React.useState(false);
 
   const take = async (files: FileList | null | undefined) => {
@@ -58,17 +54,13 @@ export function DropZone() {
     }
     const f = files[0];
     const kind = await classifyDrop(f);
-    if (kind === "bad") {
-      setDrop({ kind: "bad", name: f.name });
+    if (typeof kind === "object") {
+      setDrop({ kind: "bad", text: kind.error });
       return;
     }
     if (kind === "parts") {
       const names = await zipEntryNames(f).catch(() => null);
       setDrop({ kind: "many", files: [f], parts: names ? cadEntries(names).length : undefined });
-      return;
-    }
-    if (overCadLimit(f.size)) {
-      setDrop({ kind: "big", size: f.size });
       return;
     }
     setDrop({ kind: "ok", name: f.name });
@@ -82,8 +74,21 @@ export function DropZone() {
     if (!drag) setDrag(true);
   };
 
+  if (accessNotice[uploadAccess]) return <div className="panel" style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: 14 }}><UploadAccessNotice /></div>;
+  if (checkBlocked) return (
+    <div className="panel" role="note" aria-label="Read-only access">
+      <p style={{ overflowWrap: "anywhere" }}>{checkBlocked}</p>
+      <Link className="btn ink" href={R.parts}>Open your parts</Link>
+    </div>
+  );
+  if (uploadAccess === "phone") return (
+    <div className="panel">
+      <p>Verify your phone before choosing a file. We’ll text you a code.</p>
+      <Link className="btn ink" href={R.phone + "?next=" + encodeURIComponent(R.home)}>Verify phone</Link>
+    </div>
+  );
   const title = drag ? "Drop to check it" : drop?.kind === "ok" ? drop.name : "Drop a part to check it";
-  const msg = !drop ? null : drop.kind === "ok" ? "Checking now" : drop.kind === "many" ? (drop.parts ? `${drop.files[0].name} has ${drop.parts} parts. Check them together as a batch.` : `${drop.files.length} files dropped. Check them together as a batch.`) : drop.kind === "big" ? `${overCadLimitText(drop.size)}.` : refusal(drop.name);
+  const msg = !drop ? null : drop.kind === "ok" ? "Checking now" : drop.kind === "many" ? (drop.parts ? `${drop.files[0].name} has ${drop.parts} parts. Check them together as a batch.` : `${drop.files.length} files dropped. Check them together as a batch.`) : drop.text;
 
   return (
     <div

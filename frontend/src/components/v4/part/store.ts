@@ -4,8 +4,7 @@
  * The live check: one module-level store that runs the real check
  * (`runVerification`) for a file and keeps the result in memory, so the check
  * page can hand over to the part page mid-run and the part page can show the
- * result without fetching it back. It also keeps a copy of the preview mesh in
- * this browser (mesh-cache) so the part reopens in 3D later.
+ * result without fetching it back. These previews live only in this tab.
  */
 import * as React from "react";
 import type { ValidationResult } from "@/lib/api";
@@ -22,13 +21,14 @@ import type { AssemblyAnalysis, AssemblyModel } from "@/lib/verify/assembly";
 import { quantityLadderFor, retryVerificationCost, runVerification, type VerifyResult } from "@/lib/verify/run";
 import { readVerification } from "@/lib/verify/verification";
 import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
-import { putCachedMesh } from "./mesh-cache";
+import { forgetPreviews } from "./mesh-cache";
+import { beginLocalWork, trackLocalWork } from "./store-activity";
 import { fetchAssemblyAnalysisV4, fetchAssemblyGlbV4, fetchSourceKept, probeAssemblyV4, recheckStored } from "./api";
 import type { AssemblyPricing, StillBusyLike } from "./assembly-calls";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
-import { markWorkSeen, registerWork } from "../work/work-bar";
+import { forgetPartWork, markWorkSeen, registerWork, removeWork } from "../work/work-bar";
+import { forgetStoredChecks, startStoredCheck } from "./stored-check";
 import { selectedMaterial } from "./material-choice";
-import { startStoredCheck } from "./stored-check";
 import { R } from "../routes";
 import { plainError, ranOutOfTime } from "./plain-errors";
 import type { BusyWaits } from "./busy-state";
@@ -155,6 +155,22 @@ function patch(id: number, p: Partial<CheckSession> | ((s: CheckSession) => Part
 
 const workKey = (id: number) => `check:${id}`;
 
+/** Forget just the deleted parts, or this tab's workspace on deletion of the organization/account. */
+export function forgetPartSessions(keys?: readonly string[]) {
+  forgetPreviews(keys);
+  forgetStoredChecks(keys);
+  forgetPartWork(keys);
+  for (const [id, session] of sessions) {
+    if (keys && (!session.key || !keys.includes(session.key))) continue;
+    sessions.delete(id);
+    if (session.key) byKey.delete(session.key);
+    removeWork(workKey(id));
+    if (session.preview.url) URL.revokeObjectURL(session.preview.url);
+    if (session.assembly?.glbUrl) URL.revokeObjectURL(session.assembly.glbUrl);
+  }
+  emit();
+}
+
 /**
  * The work bar's item for a check (work/work-bar.tsx), from start until its result
  * has been on screen. It links to the part once the check page has handed over to
@@ -250,7 +266,7 @@ async function loadPreview(id: number) {
         return r && "busy" in r ? { busy: r.busy } : { value: r };
       },
       // The check stopped (still busy, or it couldn't run): stop asking for its picture too.
-      { onWait: (w) => setWait(id, "preview", w), stop: () => sessions.get(id)?.status === "failed" },
+      { onWait: (w) => setWait(id, "preview", w), stop: () => !sessions.has(id) || sessions.get(id)?.status === "failed" },
     );
     if (!out.ok) {
       patch(id, { preview: { status: "failed", url: null, faceHash: null, faceSpace: "preview", error: null, busy: true } });
@@ -263,12 +279,8 @@ async function loadPreview(id: number) {
       return;
     }
     if (!pm) throw new Error("The 3D preview couldn't be built from this file.");
+    if (!sessions.has(id)) return URL.revokeObjectURL(pm.url);
     patch(id, { preview: { status: "ready", url: pm.url, faceHash: pm.faceHash, faceSpace: pm.faceSpace, error: null } });
-    const key = sessions.get(id)?.key ?? (await computeMeshHash(s.file).catch(() => null));
-    if (key) {
-      const blob = await fetch(pm.url).then((r) => r.blob()).catch(() => null);
-      if (blob) void putCachedMesh({ hash: key, blob, faceHash: pm.faceHash, faceSpace: pm.faceSpace, filename: s.file.name, savedAt: Date.now() });
-    }
   } catch (e) {
     // Plain words for the engine's own ("gmsh could not mesh the geometry [rung 2 exceeded 15s cap]").
     const said = e instanceof Error ? e.message : null;
@@ -299,6 +311,7 @@ async function loadAssemblyGlb(id: number) {
   if (!s?.assembly) return;
   patch(id, (x) => ({ assembly: x.assembly && { ...x.assembly, glbLoading: true, glbError: null, glbBusy: null, glbServer: null } }));
   const out = await fetchAssemblyGlbV4(s.file, { onWait: (w) => setWait(id, "assembly3d", w) });
+  if (!sessions.has(id) && out.glbUrl) return URL.revokeObjectURL(out.glbUrl);
   patch(id, (x) => ({
     assembly: x.assembly && { ...x.assembly, glbLoading: false, glbUrl: out.glbUrl, gate: out.gate, glbError: out.glbError, glbBusy: out.stillBusy, glbServer: out.server },
   }));
@@ -306,7 +319,7 @@ async function loadAssemblyGlb(id: number) {
 
 /** Ask for the assembly's 3D view again (after it stayed busy or stopped on ScaleCAD's side). */
 export function retryAssemblyView(id: number) {
-  void loadAssemblyGlb(id);
+  void trackLocalWork(() => loadAssemblyGlb(id));
 }
 
 export function setPanel(id: number, open: boolean) {
@@ -315,11 +328,11 @@ export function setPanel(id: number, open: boolean) {
 
 /** The same file and the same check id, so asking again doesn't use another check. */
 export function retryPreview(id: number) {
-  void loadPreview(id);
+  void trackLocalWork(() => loadPreview(id));
 }
 
 export function retryAssemblyAnalysis(id: number, pricing?: AssemblyPricing) {
-  void runAssembly(id, pricing);
+  void trackLocalWork(() => runAssembly(id, pricing));
 }
 
 /**
@@ -352,6 +365,7 @@ async function run(id: number) {
     }
   }
   const key = await computeMeshHash(file).catch(() => null);
+  if (!sessions.has(id)) return;
   patch(id, { key });
 
   if (isAssemblyCandidate(file.name)) {
@@ -361,8 +375,9 @@ async function run(id: number) {
         const p = await probeAssemblyV4(file);
         return p.kind === "refused" && p.busy ? { busy: p.busy } : { value: p };
       },
-      { onWait: (w) => setWait(id, "probe", w) },
+      { onWait: (w) => setWait(id, "probe", w), stop: () => !sessions.has(id) },
     );
+    if (!sessions.has(id)) return;
     if (!probed.ok) {
       // The 3D view never started: nothing to draw yet, and nothing wrong with the file.
       patch(id, {
@@ -423,17 +438,15 @@ async function run(id: number) {
           analysisStatus: null,
         },
       });
-      void (async () => {
-        await loadAssemblyGlb(id);
-        // The assembly view is a pilot tool; so is its analysis, which isn't asked for then.
-        if (sessions.get(id)?.assembly?.gate === "pilot") patch(id, (x) => ({ assembly: x.assembly && { ...x.assembly, analysisGate: "pilot" } }));
-        else void runAssembly(id);
-      })();
+      await loadAssemblyGlb(id);
+      // The assembly view is a pilot tool; so is its analysis, which isn't asked for then.
+      if (sessions.get(id)?.assembly?.gate === "pilot") patch(id, (x) => ({ assembly: x.assembly && { ...x.assembly, analysisGate: "pilot" } }));
+      else await runAssembly(id);
       return;
     }
   }
 
-  void loadPreview(id);
+  void trackLocalWork(() => loadPreview(id));
   let result: VerifyResult;
   // Keep the request separate from the material the engine inferred. An
   // explicit choice during the request can have the same displayed name.
@@ -515,7 +528,7 @@ export function startCheck(file: File, opts: { sample?: boolean; materialClass?:
   });
   syncWork(sessions.get(id)!);
   emit();
-  void run(id);
+  void trackLocalWork(() => run(id));
   return id;
 }
 
@@ -540,6 +553,7 @@ export async function retryPrices(id: number) {
   if (!s?.result?.validation || s.costRetrying) return;
   const materialClass = selectedMaterial(s);
   patch(id, { costRetrying: true, pricedWith: materialClass });
+  const finish = beginLocalWork();
   try {
     // Prices that ran out of time on the web request (a busy server meshing a STEP/IGES, me-12) are retried
     // from the file kept with the part, which moves to the worker's larger budget when time runs out again.
@@ -556,6 +570,7 @@ export async function retryPrices(id: number) {
   } catch (e) {
     patch(id, (x) => ({ costRetrying: false, result: x.result ? { ...x.result, costError: e instanceof Error ? e.message : "Prices didn’t finish." } : x.result }));
   } finally {
+    finish();
     window.dispatchEvent(new Event("proofshape:usage-changed"));
     _syncInferredMaterial(id);
   }
@@ -584,10 +599,8 @@ export async function previewFromFile(file: File, key: string): Promise<{ ok: tr
   if (!hash) return { ok: false, error: "This browser couldn't read the file." };
   if (hash !== key) return { ok: false, error: "That's a different file from this part's record (its fingerprint doesn't match)." };
   try {
-    const pm = await fetchPreviewMesh(file, { forAnalysis: true, units: "mm" });
+    const pm = await trackLocalWork(() => fetchPreviewMesh(file, { forAnalysis: true, units: "mm" }));
     if (!pm) return { ok: false, error: "The 3D preview couldn't be built from this file." };
-    const blob = await fetch(pm.url).then((r) => r.blob()).catch(() => null);
-    if (blob) void putCachedMesh({ hash: key, blob, faceHash: pm.faceHash, faceSpace: pm.faceSpace, filename: file.name, savedAt: Date.now() });
     return { ok: true, url: pm.url, faceHash: pm.faceHash, faceSpace: pm.faceSpace };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "The 3D preview couldn't be built." };

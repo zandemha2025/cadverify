@@ -8,7 +8,8 @@ import { readsAsBodies, retryPrices, type CheckSession } from "./store";
 import { contactsNoteToShow } from "@/lib/verify/bodies";
 import { busyReopenBar, busyReopenLabel, busyView, serverStepText, viewStep, type BusyView } from "./busy-state";
 import { BusyNotice, useNow } from "./busy-notice";
-import { HeldNote, MaterialAsk } from "../onboard/material-ask";
+import { MaterialAsk } from "../onboard/material-ask";
+import { PRICE_BASIS_NOTE } from "../onboard/first-run";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
 import { API_BASE } from "@/lib/api-base";
@@ -110,13 +111,13 @@ export function progressModel(s: CheckSession) {
   const elapsed = (s.finishedAt ?? Date.now()) - s.startedAt;
   const title = running ? (s.sample ? "Checking the sample" : "Checking") : stopped ? "Stopped at Measured" : unchecked ? "Not checked yet" : "Checked";
   // The expected time comes from how long checks take here (ProgressPanel fills it); never a fixed promise.
-  const meta = running ? [s.file.name, s.sample ? "No check used" : null] : stopped ? [s.file.name, "Not watertight"] : unchecked ? [s.file.name, "The file is kept"] : [s.file.name, seconds(elapsed)];
+  const meta = running ? [s.file.name, s.sample ? "No check used" : null] : stopped ? [s.file.name, "Not watertight"] : unchecked ? [s.file.name, "Ready to retry"] : [s.file.name, seconds(elapsed)];
   const byBody = readsAsBodies(s.validation ?? r?.validation, s.file.name);
   const foot = running ? "Hiding this doesn’t stop the check."
     : stopped ? "Nothing after this step ran."
     : unchecked ? "Nothing after Received ran."
     : byBody ? "Open Body by body to see materials and available prices."
-    : "Same file, same result, every time.";
+    : PRICE_BASIS_NOTE;
   return { steps, running, stopped, title, meta, foot, byBody, busy: bv };
 }
 
@@ -179,45 +180,46 @@ export function ProgressPanel({
   // Still busy, or stopped on ScaleCAD's side: one Try again (prices only, or the check).
   const retry = bv && bv.phase !== "waiting" ? (viewStep(bv) === "cost" ? () => void retryPrices(session.id) : onRetryCheck) : undefined;
   return (
-    <section className="prog" role="status" aria-live="polite" aria-labelledby="pg-title">
-      <div className="hd">
-        <div style={{ minWidth: 0 }}>
-          <h1 className="stitle" id="pg-title">
-            {m.title}
-          </h1>
-          <p className="pmeta" style={{ marginTop: 4 }}>
-            {meta.map((t, i) => (
-              <span key={i} style={{ overflowWrap: "anywhere" }}>
-                {t}
-              </span>
-            ))}
-          </p>
-          <HeldNote session={session} />
+    <section className="prog check-progress" role="status" aria-live="polite" aria-labelledby="pg-title">
+      <div className="check-detail">
+        <div className="hd">
+          <div style={{ minWidth: 0 }}>
+            <h1 className="stitle" id="pg-title">
+              {m.title}
+            </h1>
+            <p className="pmeta" style={{ marginTop: 4 }}>
+              {meta.map((t, i) => (
+                <span key={i} style={{ overflowWrap: "anywhere" }}>
+                  {t}
+                </span>
+              ))}
+            </p>
+          </div>
+          <button ref={closeRef} className="btn x" type="button" onClick={() => onOpenChange(false)} aria-label={hideLabel} title={hideLabel}>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="m3 3 8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+            </svg>
+          </button>
         </div>
-        <button ref={closeRef} className="btn x" type="button" onClick={() => onOpenChange(false)} aria-label={hideLabel} title={hideLabel}>
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-            <path d="m3 3 8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-          </svg>
-        </button>
-      </div>
-      {bv ? <BusyNotice view={bv} onRetry={retry} className="prog-busy" /> : null}
-      <ol className="steps">
-        {m.steps.map((s) => (
-          <li key={s.t} className={`st ${s.state}`}>
-            <span className="m" aria-hidden="true">
-              {s.state === "done" ? "✓" : s.state === "bad" ? "✕" : ""}
-            </span>
-            <span>
-              <b>{s.t}</b>
-              <span>
-                <span className="sr">{s.state === "done" ? "Done: " : s.state === "now" ? "In progress: " : s.state === "bad" ? "Failed: " : s.state === "skip" ? "Skipped: " : "Waiting: "}</span>
-                {inText(s.d, unit)}
+        {bv ? <BusyNotice view={bv} onRetry={retry} className="prog-busy" /> : null}
+        <ol className="steps">
+          {m.steps.map((s) => (
+            <li key={s.t} className={`st ${s.state}`}>
+              <span className="m" aria-hidden="true">
+                {s.state === "done" ? "✓" : s.state === "bad" ? "✕" : ""}
               </span>
-            </span>
-          </li>
-        ))}
-      </ol>
-      {!m.byBody && <MaterialAsk session={session} />}
+              <span>
+                <b>{s.t}</b>
+                <span>
+                  <span className="sr">{s.state === "done" ? "Done: " : s.state === "now" ? "In progress: " : s.state === "bad" ? "Failed: " : s.state === "skip" ? "Skipped: " : "Waiting: "}</span>
+                  {inText(s.d, unit)}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ol>
+        {!m.byBody && <MaterialAsk session={session} />}
+      </div>
       <div className="ft">
         <span>{m.foot}</span>
         {action}

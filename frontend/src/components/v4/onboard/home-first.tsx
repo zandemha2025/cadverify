@@ -21,13 +21,14 @@ import { setPendingFile } from "../pending-file";
 import { R } from "../routes";
 import { CAD_LIMIT } from "@/lib/upload-limit";
 import { FileTrustLine } from "../trust/file-line";
-import { useShell } from "../shell";
+import { UploadAccessNotice, useShell } from "../shell";
+import { accessNotice, allowanceNote } from "../upload-access";
 import { BatchEntryButton, BatchEntryRow, batchEntryNote, useBatchAccess, useHandOffBatch } from "../many/catalog-entry";
 import { cx } from "../ui";
 import { Frame, Column, Head } from "../home/frame";
 import { PartialAlert, Skeleton } from "../home/states";
 import { PartThumb } from "../home/thumb";
-import { classifyDrop, refusal } from "../home/drop";
+import { classifyDrop } from "../home/drop";
 import { priorStatus } from "../records/standing";
 import { recentRows, yoursOf, type HomeInput } from "../home/home-derive";
 import * as api from "../home/data";
@@ -105,7 +106,7 @@ export function FirstHome({
   overlay: React.ReactNode;
   onDismiss?: () => void;
 }) {
-  const { usage, pickFile } = useShell();
+  const { usage, pickFile, uploadAccess, checkBlocked } = useShell();
   const headRef = React.useRef<HTMLDivElement>(null);
   const x = useExtra(input, mode);
 
@@ -141,7 +142,7 @@ export function FirstHome({
   const resume = mode === "back" && file && key ? resumeCard({ file, partHref, previous: previous && current ? { status: previous, href: R.record(current.id) } : undefined, cost, machines: nMachines, onMachines, addedAfter, hrefs: { addMachines: addHref, rates: R.rates, recheck: `${partHref}?lens=shop` } }) : null;
 
   const left = usage ? (usage.unlimited ? null : usage.remaining) : null;
-  const checksFact = !usage ? null : usage.unlimited ? "Pilot plan · checks aren’t counted" : `${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} ${usage.remaining === 1 ? "check" : "checks"}${mode === "back" ? " left" : ""}`;
+  const checksFact = checkBlocked || !usage ? null : usage.unlimited ? "Pilot plan · checks aren’t counted" : `${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} ${usage.remaining === 1 ? "check" : "checks"}${mode === "back" ? " left" : ""}`;
   const batchAccess = useBatchAccess();
   const catalog = batchAccess.kind === "free" ? batchAccess.usage : null;
   const lines = allowanceLines({
@@ -151,16 +152,16 @@ export function FirstHome({
     catalog: catalog ? { cap: catalog.cap, left: catalog.remaining, started: (catalog.used ?? 0) + (catalog.reserved ?? 0) > 0 } : null,
   });
   // The catalog run's parts are a separate allowance; Home says both, side by side.
-  const catalogFact = catalog?.cap != null ? `${catalog.remaining ?? catalog.cap} free catalog ${catalog.remaining === 1 ? "part" : "parts"}${mode === "back" ? " left" : ""}` : null;
-  const facts = [
+  const catalogFact = !checkBlocked && catalog?.cap != null ? `${catalog.remaining ?? catalog.cap} free catalog ${catalog.remaining === 1 ? "part" : "parts"}${mode === "back" ? " left" : ""}` : null;
+  const facts = (mode === "first" ? [x.org, checksFact] : [
     x.org,
     mode === "back" && input.partsTotal != null ? `${input.partsTotal} ${input.partsTotal === 1 ? "part" : "parts"}` : null,
     mode === "back" && input.records ? `${input.records.length}${input.recordsMore ? "+" : ""} ${input.records.length === 1 ? "record" : "records"}` : null,
     checksFact,
     catalogFact,
-    nMachines == null ? null : nMachines ? `${nMachines} ${nMachines === 1 ? "machine" : "machines"}` : mode === "first" ? "No machines yet" : "No machines",
+    nMachines == null ? null : nMachines ? `${nMachines} ${nMachines === 1 ? "machine" : "machines"}` : "No machines",
     input.rates ? `Rates: ${input.rates.using_governed ? "your rate card" : "Default v0, typical"}` : null,
-  ].filter((f): f is string => Boolean(f));
+  ]).filter((f): f is string => Boolean(f));
 
   const missing = [...failed].filter((s) => ["records", "parts", "machines", "rates"].includes(s));
   const foot = mode === "first" ? "All optional. Without them, answers use typical machines and rates and say so." : nMachines ? "Picks up here each visit until every step is done or dismissed." : "Skipped steps wait here. Nothing re-checks until you ask.";
@@ -171,16 +172,18 @@ export function FirstHome({
       <Head ref={headRef}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
           <div style={{ minWidth: 0 }}>
-            <h1 className="ptitle">Home</h1>
+            <h1 className="ptitle">{checkBlocked ? "Review saved parts" : mode === "first" ? "Check your first part" : "Home"}</h1>
             <p className="pmeta" style={{ marginTop: 6 }}>
               {facts.map((f, i) => (
                 <span key={i}>{f}</span>
               ))}
             </p>
           </div>
-          <button type="button" className="btn ghost sm" onClick={openGuide}>
-            Start here
-          </button>
+          {!checkBlocked && (
+            <button type="button" className="btn ghost sm" onClick={openGuide}>
+              Quick guide
+            </button>
+          )}
         </div>
       </Head>
       <Column head={headRef}>
@@ -197,9 +200,9 @@ export function FirstHome({
                 <div className="pic">
                   <StudioArt />
                 </div>
-                <h2 id="nb-w3">A simple part</h2>
-                <p>Design Studio: plate, bracket or enclosure · exports STEP</p>
-                <small>Check it when it’s drawn: 1 check, like any part</small>
+                <h2 id="nb-w3">Don’t have a file yet?</h2>
+                <p>Draw a plate, bracket or enclosure in Design Studio.</p>
+                <small>{checkBlocked ? "Export your design as a STEP file." : "Export it as STEP or use one check to review it."}</small>
                 <span className="acts">
                   <Link className="btn" href={R.studio}>
                     Open Design Studio
@@ -207,9 +210,6 @@ export function FirstHome({
                 </span>
               </section>
             </div>
-            <p className="nb-five">
-              Every check covers <b>Process</b> how to make it <b>Cost</b> price by quantity <b>Specs</b> material and requirements <b>In-house</b> your machines <b>Decision</b> what next
-            </p>
           </div>
         ) : (
           <div className="swap nb-first">
@@ -273,36 +273,50 @@ export function FirstHome({
                 ))}
               </div>
             </section>
-            <section className="panel" aria-labelledby="nb-start-t">
-              <div className="ph">
-                <h2 id="nb-start-t">Check another part</h2>
-                <span>{left != null ? `${left} ${usage?.plan === "pro" ? "Pro" : "free"} ${left === 1 ? "check" : "checks"} left` : ""}</span>
-              </div>
-              <div className="nb-alt3">
-                <button type="button" onClick={pickFile}>
-                  <span>
-                    Your own part<small>STEP, STL or IGES</small>
-                  </span>
-                  <i aria-hidden="true">→</i>
-                </button>
-                <Link href={R.studio}>
-                  <span>
-                    A simple part<small>Design Studio</small>
-                  </span>
-                  <i aria-hidden="true">→</i>
-                </Link>
-                <BatchEntryRow />
-              </div>
-            </section>
+            {checkBlocked ? <OwnPartWay lines={lines} /> : (
+              <section className="panel" aria-labelledby="nb-start-t">
+                <div className="ph">
+                  <h2 id="nb-start-t">Check another part</h2>
+                  <span>{left != null ? `${left} ${usage?.plan === "pro" ? "Pro" : "free"} ${left === 1 ? "check" : "checks"} left` : ""}</span>
+                </div>
+                <div className="nb-alt3">
+                  {accessNotice[uploadAccess] ? <div><UploadAccessNotice /></div> : (
+                    <button type="button" onClick={pickFile}>
+                      <span>
+                        Your own part<small>{uploadAccess === "phone" ? "Verify your phone before choosing a file." : "STEP, STL or IGES · uploads and checks on selection"}</small>
+                      </span>
+                      <i aria-hidden="true">→</i>
+                    </button>
+                  )}
+                  <Link href={R.studio}>
+                    <span>
+                      A simple part<small>Design Studio</small>
+                    </span>
+                    <i aria-hidden="true">→</i>
+                  </Link>
+                  <BatchEntryRow />
+                </div>
+              </section>
+            )}
           </div>
         )}
       </Column>
-      <SetupSheet
-        steps={steps}
-        done={done}
-        foot={foot}
-        onDismiss={mode === "back" ? onDismiss : undefined}
-      />
+      {checkBlocked ? (
+        <aside className="sheet nb-setup" aria-label="Workspace access" style={{ bottom: 20 }}>
+          <div className="top">
+            <h2 className="stitle">Shared with you</h2>
+            <p className="smeta">You can read results and review earlier estimates in this organization.</p>
+          </div>
+          <div className="scroll">
+            <div className="nb-alt3">
+              <Link href={R.records}>Cost records</Link>
+              <Link href={R.data}>Your files and data</Link>
+            </div>
+          </div>
+        </aside>
+      ) : (
+        <SetupSheet steps={steps} done={done} foot={foot} onDismiss={mode === "back" ? onDismiss : undefined} />
+      )}
       {overlay}
     </Frame>
   );
@@ -374,6 +388,7 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
   const [many, setMany] = React.useState<File[]>([]);
   const handOff = useHandOffBatch();
   const batch = useBatchAccess();
+  const { uploadAccess, checkBlocked, usage } = useShell();
   const take = async (files: FileList | null | undefined) => {
     setDrag(false);
     if (!files || !files.length) return;
@@ -383,7 +398,7 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
     }
     const f = files[0];
     const kind = await classifyDrop(f);
-    if (kind === "bad") return setMsg({ kind: "bad", text: refusal(f.name) });
+    if (typeof kind === "object") return setMsg({ kind: "bad", text: kind.error });
     if (kind === "parts") {
       setMany([f]);
       return setMsg({ kind: "many", text: `${f.name} has several parts. Check them together as a batch.` });
@@ -397,6 +412,22 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
     e.dataTransfer.dropEffect = "copy";
     if (!drag) setDrag(true);
   };
+  if (accessNotice[uploadAccess]) return (
+    <section className="nb-way" aria-labelledby="nb-w1">
+      <h2 id="nb-w1">Upload a 3D model</h2>
+      <UploadAccessNotice />
+    </section>
+  );
+  if (checkBlocked || uploadAccess === "phone") return (
+    <section className="nb-way" aria-labelledby="nb-w1">
+      <h2 id="nb-w1">{checkBlocked ? "Read-only access" : "Verify your phone"}</h2>
+      <p style={{ overflowWrap: "anywhere" }}>{checkBlocked ?? lines.drop}</p>
+      <span className="acts">
+        {checkBlocked ? <Link className="btn ink" href={R.parts}>Open your parts</Link> :
+          <Link className="btn ink" href={R.phone + "?next=" + encodeURIComponent(R.home)}>Verify phone</Link>}
+      </span>
+    </section>
+  );
   return (
     <section
       className={cx("nb-way drop", drag && "over")}
@@ -423,7 +454,7 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
           </span>
           <span>{drag ? "Drop to check it" : lines.drop}</span>
           {msg ? (
-            <span className={msg.kind === "ok" ? "nb-ok" : "nb-msg"} role="status">
+            <span className={msg.kind === "ok" ? "nb-ok" : "nb-msg"} role={msg.kind === "bad" ? "alert" : "status"}>
               {msg.text}
               {msg.kind === "many" ? (
                 <>
@@ -437,9 +468,9 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
           ) : null}
         </span>
       </div>
-      <h2 id="nb-w1">Your own part</h2>
-      <p>STEP, STL or IGES · {CAD_LIMIT} · one file</p>
-      <small>{lines.uses}</small>
+      <h2 id="nb-w1">Upload a 3D model</h2>
+      <p>STEP, STL or IGES · {CAD_LIMIT}</p>
+      <small>{allowanceNote(usage) ?? lines.uses}</small>
       <FileTrustLine style={{ margin: "4px 0 0", textAlign: "inherit" }} />
       <span className="acts">
         <label className="btn ink nb-file">

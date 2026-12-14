@@ -94,6 +94,7 @@
 .ob .price-view .nb-tip::before,
 .ob .price-view .nb-ring { display: none }
 .ob .pv .cost-layer {
+  scroll-margin-top: 10px;
   grid-area: cost;
   position: relative;
   display: grid;

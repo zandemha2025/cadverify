@@ -8,6 +8,7 @@
  */
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { useShell } from "../shell";
 import { takePendingFile, takePendingLink } from "../pending-file";
 import { noteRevision, takePendingRevision } from "./revision-link";
 import { R } from "../routes";
@@ -35,7 +36,9 @@ export function liveMesh(s: CheckSession): MeshSource {
 }
 
 export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
-  const held = useHeldPart(recoverHeld);
+  const { uploadAccess } = useShell();
+  const canCheck = uploadAccess === "ready";
+  const held = useHeldPart(recoverHeld && canCheck);
   const router = useRouter();
   const [sid, setSid] = React.useState<number | null>(null);
   // A big or compressed file: uploaded to storage, checked on the worker (stored-check.ts).
@@ -54,37 +57,58 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
   // Design Studio's "Verify revision n" (?design=<id>&revision=<n>): the exact STEP revision, checked like an upload.
   const [design, setDesign] = React.useState<{ state: "loading" | "done" | "error"; name?: string; revision: number | null; detail?: string } | null>(null);
 
-  const begin = React.useCallback((f: File, opts: { sample?: boolean } = {}) => {
-    setPicked(null);
+  // A Studio download or a phone check can finish while access is refreshing.
+  // Keep the request in this workspace until both answers allow it.
+  const [request, setRequest] = React.useState<{ file: File; sample?: boolean } | { url: string } | null>(null);
+  const begin = React.useCallback((file: File, opts: { sample?: boolean } = {}) => {
     setDesign(null);
+    setRequest({ file, ...opts });
+  }, []);
+  const beginLink = React.useCallback((url: string) => {
+    setDesign(null);
+    setRequest({ url });
+  }, []);
+
+  React.useEffect(() => {
+    if (!request || !canCheck) return;
+    setRequest(null);
+    setPicked(null);
+    if ("url" in request) {
+      setSid(null);
+      setStored(startLinkCheck(request.url, { materialClass: carriedRef.current.material ?? undefined }));
+      return;
+    }
+    const { file: f, sample } = request;
     setView("progress");
     // The sample is the sample: it never takes the carried material or quantity.
-    const c = opts.sample ? null : carriedRef.current;
+    const c = sample ? null : carriedRef.current;
     const materialClass = c?.material ?? undefined;
-    if (!opts.sample && needsStoredCheck(f)) {
+    if (!sample && needsStoredCheck(f)) {
       setSid(null);
       setStored(startStoredCheck(f, { materialClass }));
       return;
     }
     setStored(null);
     // A fixed file uploaded from a problem card: the part it fixes rides along to the part page.
-    const revisionOf = opts.sample ? null : takePendingRevision();
-    const id = startCheck(f, { ...opts, materialClass, quantity: c?.qty ?? null });
+    const revisionOf = sample ? null : takePendingRevision();
+    const id = startCheck(f, { sample, materialClass, quantity: c?.qty ?? null });
     if (revisionOf) noteRevision(id, revisionOf);
     carriedFor.current = c ? id : null;
     setSid(id);
-  }, []);
-
-  // A pasted share link: the server fetches the file and checks it on the worker.
-  const beginLink = React.useCallback((url: string) => {
-    setPicked(null);
-    setDesign(null);
-    setSid(null);
-    setStored(startLinkCheck(url, { materialClass: carriedRef.current.material ?? undefined }));
-  }, []);
+  }, [request, canCheck]);
 
   React.useEffect(() => {
     if (started.current) return;
+    const search = window.location.search;
+    const query = new URLSearchParams(search);
+    // Following an already submitted server job doesn't start an upload.
+    const job = !recoverHeld && !query.has("design") && query.get("job");
+    if (job) {
+      started.current = true;
+      setStored(followServerCheck(job));
+      return;
+    }
+    if (!canCheck) return;
     if (recoverHeld && !held.ready) return;
     started.current = true;
     if (recoverHeld) {
@@ -92,19 +116,18 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
       if (held.file) begin(held.file);
       return;
     }
-    const ctx = checkContext(window.location.search);
+    const ctx = checkContext(search);
     carriedRef.current = ctx;
     setCarried(ctx);
     const f = takePendingFile();
     if (f) return begin(f);
     const pastedLink = takePendingLink();
     if (pastedLink) return beginLink(pastedLink);
-    const search = window.location.search;
-    if (new URLSearchParams(search).get("design") !== null) {
+    if (query.has("design")) {
       // Read once, then drop the params so Back or a reload can't import (and check) it again.
       window.history.replaceState(window.history.state, "", R.check);
       const id = designIdFromSearch(search);
-      const rawRevision = new URLSearchParams(search).get("revision");
+      const rawRevision = query.get("revision");
       const revision = designRevisionFromSearch(search);
       if (!id) return setDesign({ state: "error", revision: null, detail: "That Design Studio link isn't valid. Open the design again from Design Studio." });
       if (rawRevision !== null && revision === null) return setDesign({ state: "error", revision: null, detail: "That design revision isn't valid. Open the design again from Design Studio." });
@@ -117,17 +140,11 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
         .catch((e) => setDesign({ state: "error", revision, detail: e instanceof Error ? e.message : "The design couldn't be imported." }));
       return;
     }
-    // A big file's check on the server (from the work bar, another tab, after a reload).
-    const job = new URLSearchParams(search).get("job");
-    if (job) {
-      setStored(followServerCheck(job));
-      return;
-    }
     // Back on this page with no new file: the check that was left (still running, or
     // finished and not yet looked at) carries on here, rather than a blank start.
     const resume = resumableSession();
     if (resume != null) setSid(resume);
-  }, [begin, beginLink, recoverHeld, held.ready, held.file]);
+  }, [canCheck, begin, beginLink, recoverHeld, held.ready, held.file]);
 
   // Too heavy for the web process: the same file went to the worker's check; show that one.
   React.useEffect(() => {
@@ -144,7 +161,9 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
 
   // A file picked from the top bar while this page is open.
   React.useEffect(() => {
+    if (!canCheck) return;
     const onFocus = () => {
+      if (!started.current) return;
       const f = takePendingFile();
       if (f) begin(f);
     };
@@ -154,7 +173,7 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
       window.removeEventListener("focus", onFocus);
       window.clearInterval(t);
     };
-  }, [begin]);
+  }, [begin, canCheck]);
 
   // Hand over to the part page once the first answer lands on a closed solid, or on a
   // file of several bodies the part page reads body by body.
@@ -168,11 +187,16 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
     }
   }, [session?.key, session?.validation, session?.status, session?.file.name, session?.id, router]);
 
-  if (recoverHeld && !held.ready) return <p role="status">Opening your part…</p>;
+  if (recoverHeld && canCheck && !held.ready) return <p role="status">Opening your part…</p>;
+  if (uploadAccess === "phone" && (request || picked)) {
+    const file = request && "file" in request ? request.file : picked;
+    return <PhoneGateView fileName={file?.name} onVerified={() => undefined} />;
+  }
+  if (request && !canCheck) return <StartScreen file={null} onFile={setPicked} onClear={() => setPicked(null)} onCheck={() => picked && begin(picked)} />;
   if (stored != null) return <StoredCheckView id={stored} onPick={(file) => begin(file)} onRetried={setStored} />;
   const designBanner = design ? <DesignImportBanner state={design.state} name={design.name} revision={design.revision} detail={design.detail} onDismiss={design.state === "done" ? () => setDesign(null) : undefined} /> : null;
   if (!session) {
-    const notice = recoverHeld && !held.file && !picked
+    const notice = recoverHeld && held.ready && !held.file && !picked
       ? <p role="status">Your file is no longer waiting in this browser. Choose it again to start a check.</p>
       : designBanner;
     return <StartScreen file={picked} onFile={setPicked} onClear={() => setPicked(null)} onCheck={() => picked && begin(picked)} onLink={beginLink} notice={notice} carried={carried} />;

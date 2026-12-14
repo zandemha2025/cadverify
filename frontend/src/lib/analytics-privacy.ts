@@ -1,12 +1,21 @@
 const PUBLIC_PAGES = new Set(["/", "/pilot", "/contact", "/company", "/about", "/method", "/platform", "/security", "/privacy", "/terms", "/teams", "/for-in-house-manufacturing", "/for-shop-owners", "/for-sourcing", "/for-design-engineering", "/for-cost-engineering"]);
-const ROUTES = new Set([...PUBLIC_PAGES].flatMap(p => p.split("/")) .concat(["api", "proxy", "auth", "login", "signup", "forgot-password", "reset-password", "verify", "analyze", "analyses", "cost", "cost-decisions", "catalog", "capability-investment", "batch", "history", "onboarding", "settings", "integrations", "notifications", "rfq-packages", "designs", "keys", "reconstruct", "s", "processes", "materials", "machines", "shops", "validate", "validate-quick", "me", "usage", "logout", "pilot-request"]));
+const SITE = new Set([
+  ...PUBLIC_PAGES, "/dpa", "/pilot-report", "/status", "/teams/cost-engineering", "/teams/design-engineering",
+  "/teams/in-house-manufacturing", "/teams/shop-owners", "/teams/sourcing",
+]);
+
+export function analyticsSurface(path: string) {
+  return SITE.has(path) ? "site" : "app";
+}
+
+const ROUTES = new Set([...SITE].flatMap(p => p.split("/")) .concat(["api", "proxy", "auth", "login", "signup", "forgot-password", "reset-password", "verify", "analyze", "analyses", "cost", "cost-decisions", "catalog", "capability-investment", "batch", "history", "onboarding", "settings", "integrations", "notifications", "rfq-packages", "designs", "keys", "reconstruct", "s", "processes", "materials", "machines", "shops", "validate", "validate-quick", "me", "usage", "logout", "pilot-request"]));
 
 export function routeLabel(path: string): string {
   return path.split("?")[0].split("#")[0].split("/").map(p => ROUTES.has(p) ? p : ":id").join("/");
 }
 
 export function publicReplayAllowed(path: string, search: string, hash: string): boolean {
-  // The homepage is a file picker. Treat it like the other upload screens.
+  // Exclude the account-entry page even when public replay is enabled.
   return path !== "/" && PUBLIC_PAGES.has(path) && !search && !hash;
 }
 

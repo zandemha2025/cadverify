@@ -13,6 +13,7 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <DocumentPage
+      preview="quantity"
       label="How it works"
       title="Know how the answer was reached."
       intro={intro}
@@ -20,7 +21,7 @@ export default function Page() {
         {
           id: "part",
           title: "Start with the part and its requirements.",
-          body: "Upload the CAD file and choose a material. Check with the designer about where the part will be used and what it needs to withstand.",
+          body: "Upload a part and review the material ScaleCAD reads or assumes. Change it if needed. Check what the part must withstand with the designer.",
         },
         {
           id: "route",

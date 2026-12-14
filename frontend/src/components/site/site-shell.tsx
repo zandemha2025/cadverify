@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Menu, UserRound, X } from "lucide-react";
-import { SITE_TAGLINE, SITE_NAV, APP_HOME_HREF, SIGNUP_HREF } from "@/lib/site/navigation";
+import { SITE_TAGLINE, SITE_NAV, accountEntry, SIGNUP_HREF } from "@/lib/site/navigation";
 import { UI_V4 } from "@/lib/ui-v4-flag";
 import { R } from "@/components/v4/routes";
 import { authErrorMessage } from "@/lib/api-recovery";
-import { ANALYTICS_PREFERENCES_EVENT } from "@/lib/analytics";
-export { SITE_TAGLINE, SITE_NAV, PILOT_HREF, UPLOAD_HREF } from "@/lib/site/navigation";
+import { ANALYTICS_PREFERENCES_EVENT, track } from "@/lib/analytics";
+export { SITE_TAGLINE, SITE_NAV, PILOT_HREF } from "@/lib/site/navigation";
 
 export type SiteSession = { user: { email: string } | null; usage: { cap: number; remaining: number } | null; siteKey: string; passwordSignup: boolean; nonce?: string; ssoLoginPath: string; freeChecks: { work: number; personal: number } };
 const SiteSessionContext = createContext<SiteSession>({ user: null, usage: null, siteKey: "", passwordSignup: false, ssoLoginPath: "", freeChecks: { work: 15, personal: 3 } });
@@ -22,12 +22,12 @@ export function SiteMark() {
 
 export function SiteCta({ className = "cv-button", children }: { className?: string; children?: React.ReactNode }) {
   const { user, passwordSignup, siteKey } = useSiteSession();
-  const canJoin = passwordSignup || !!siteKey;
-  const href = user ? (UI_V4 ? R.home : APP_HOME_HREF) : canJoin ? SIGNUP_HREF : "/login";
-  const label = user ? "Open ScaleCAD" : canJoin ? "Get started" : "Sign in";
+  const { href, label } = accountEntry(!!user, passwordSignup, !!siteKey, UI_V4);
   return (
-    <Link className={className} href={href}>
-      {!user && canJoin && children ? children : <>{label} <ArrowRight size={16} aria-hidden="true" /></>}
+    <Link className={className} href={href} onClick={() => {
+      if (href === SIGNUP_HREF) track("site_create_account_clicked");
+    }}>
+      {href === SIGNUP_HREF && children ? children : <>{label} <ArrowRight size={16} aria-hidden="true" /></>}
     </Link>
   );
 }
@@ -41,7 +41,47 @@ export function SiteNav({ activeHref }: SiteNavProps) {
   const router = useRouter();
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  const links = useRef<HTMLElement>(null);
+  const focusAfterResize = useRef<string | null>(null);
   const active = activeHref ?? pathname;
+
+  useEffect(() => {
+    if (!open) {
+      const href = focusAfterResize.current;
+      focusAfterResize.current = null;
+      if (href && document.activeElement === document.body) {
+        const anchors = links.current?.querySelectorAll("a") ?? [];
+        Array.from(anchors).find(link => link.href === href)?.focus();
+      }
+      return;
+    }
+    const compact = window.matchMedia("(max-width: 1000px)");
+    function dismissOutside({ target }: Event) {
+      if (target instanceof Node && !links.current?.contains(target) && !toggle.current?.contains(target)) {
+        setOpen(false);
+      }
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      toggle.current?.focus();
+    }
+    function dismissOnResize() {
+      focusAfterResize.current = links.current?.querySelector<HTMLAnchorElement>("a:focus")?.href ?? null;
+      setOpen(false);
+    }
+    document.addEventListener("focusin", dismissOutside);
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", escape);
+    compact.addEventListener("change", dismissOnResize);
+    return () => {
+      document.removeEventListener("focusin", dismissOutside);
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", escape);
+      compact.removeEventListener("change", dismissOnResize);
+    };
+  }, [open]);
+
   async function logout() {
     setLogoutError(null);
     try {
@@ -51,20 +91,25 @@ export function SiteNav({ activeHref }: SiteNavProps) {
       router.refresh();
     } catch (error) { setLogoutError(error instanceof Error ? error.message : "Could not log out. Please try again."); }
   }
-  return <header className="cv-site-nav" data-signed-in={!!user} onKeyDown={event => { if (event.key === "Escape") { setOpen(false); toggle.current?.focus(); } }}>
-    <a className="cv-skip" href="#main">Skip to content</a>
-    <Link href="/" className="cv-brand" aria-label="ScaleCAD home"><SiteMark />ScaleCAD</Link>
-    <nav id="site-navigation" className="cv-site-links" data-open={open} aria-label="Primary" onClick={() => setOpen(false)}>
+  // Keep one list in native tab order, immediately after the toggle when expanded.
+  const navigation = (
+    <nav ref={links} id="site-navigation" className="cv-site-links" data-open={open} aria-label="Primary" onClick={() => setOpen(false)}>
       {SITE_NAV.map(item => <Link key={item.href} href={item.href} aria-current={active === item.href || active?.startsWith(item.href + "/") ? "page" : undefined}>{item.label}</Link>)}
     </nav>
+  );
+  return <header className="cv-site-nav" data-signed-in={!!user}>
+    <a className="cv-skip" href="#main">Skip to content</a>
+    <Link href="/" className="cv-brand" aria-label="ScaleCAD home"><SiteMark />ScaleCAD</Link>
+    {!open && navigation}
     <div className="cv-nav-actions">
       {user ? <>
         {usage && <span className="cv-checks">{usage.remaining} of {usage.cap} checks left</span>}
         <SiteCta className="cv-button cv-button-small cv-button-ink" />
         <details className="cv-account"><summary aria-label="Account"><UserRound size={18} aria-hidden="true" /></summary><div><span>{user.email}</span><Link href={UI_V4 ? R.org : "/settings"}>Account settings</Link><button type="button" onClick={logout}>Log out</button>{logoutError && <p role="alert">{logoutError}</p>}</div></details>
-      </> : <>{canJoin && <Link href="/login" className="cv-login-link">Sign in</Link>}<SiteCta className="cv-button cv-button-small cv-button-ink" /></>}
+      </> : <>{canJoin && <Link href="/login" className="cv-login-link">Sign in</Link>}<SiteCta className="cv-button cv-button-small cv-button-ink">Get started <ArrowRight size={16} aria-hidden="true" /></SiteCta></>}
       <button ref={toggle} className="cv-menu-toggle" type="button" aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} aria-controls="site-navigation" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
     </div>
+    {open && navigation}
   </header>;
 }
 

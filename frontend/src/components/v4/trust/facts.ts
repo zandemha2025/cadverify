@@ -1,16 +1,17 @@
-// Shared by the public review pages and Account → Your files and data.
-// Keep operator declarations separate from behavior enforced by ScaleCAD.
+/**
+ * The public notices and the signed-in Files and data page share these facts.
+ * Hosting declarations come from /api/v1/deployment. The code cannot verify
+ * the host’s backup schedule or a third party’s handling of copies.
+ */
+
 export type Fact = { k: string; v: string };
-/** `short`: the section in one line, for the page's "In short" summary. */
 export type FactSection = { id: string; title: string; short?: string; note?: string; link?: { label: string; href: string }; rows: Fact[] };
 
-/** The line shown where a file is picked or dropped. */
-export const UPLOAD_LINE = "Get approval before uploading restricted files. Share links and packages can include original CAD. ScaleCAD doesn’t train models on your files.";
+export const UPLOAD_LINE = "Your organization can see saved parts. Check your permission and get approval for restricted files. Share links and packages can include original CAD. ScaleCAD doesn’t train models on your files.";
 
-/** The page's title, meta facts and where it lives. */
 export const DATA_PAGE = {
   title: "Your files and data",
-  meta: ["Stored by organization", "Optional CAD sharing", "No model training on CAD"],
+  meta: ["Saved to your organization", "Sharing original CAD requires opting in", "CAD files excluded from model training"],
 } as const;
 
 export const REVIEW: FactSection = {
@@ -24,55 +25,66 @@ export const REVIEW: FactSection = {
   ],
 };
 
+// analysis_service.py writes the source and costing mesh independently.
+// stored_check_tasks.py can save a GLB. direct_upload_service.py retries cleanup.
+// Browser stores use pending-part.ts, api/part-upload-plan.ts and part/mesh-cache.ts.
 export const WHERE: FactSection = {
   id: "where",
   title: "Where your files are kept",
-  short: "ScaleCAD saves checked files for your organization and makes repairs on copies.",
+  short: "ScaleCAD processes uploads on its servers and saves files and results for your organization.",
   rows: [
-    { k: "Your file", v: "A completed check saves your original file and a copy in millimetres for costing. Temporary upload chunks and working files can remain until cleanup, even if a check fails." },
-    { k: "Previews", v: "Preview and Fit in assembly process your files to produce a view. Opening a preview alone does not create a saved part." },
-    { k: "Copies ScaleCAD makes", v: "A fix or a mesh repair saves a copy as a new part, linked to your file. Your file is never changed." },
-    { k: "Results", v: "Checks, costs and records are saved in ScaleCAD’s database under your organization." },
+    { k: "Saved parts", v: "A check can save the original CAD file and a copy in millimetres for costing. Repairs create a new part and leave the original unchanged." },
+    { k: "3D views", v: "The workspace loads saved parts from the server and can keep previews in memory. For large files ScaleCAD can also save a 3D preview in GLB format alongside the part." },
+    { k: "Failed checks", v: "A failed check can leave a file name, error details or files already saved. Temporary uploads can remain until cleanup succeeds." },
+    { k: "In this browser", v: "During verification or billing, this browser can store a small file with your account email. ScaleCAD stops using that copy after 2 hours." },
+    { k: "Large uploads", v: "To resume an upload, the browser stores the file name, size, modification time and fingerprint. Resume details expire after 23 hours. Expired data can remain on the device until cleared." },
+    { k: "Older previews", v: "Older versions saved file names and 3D previews in this browser. The workspace tries to remove that cache when you open it. Other tabs can delay removal." },
   ],
 };
 
+// api/part_preview.py, api/cost_decisions.py and cost_decision_service.get_owned
+// use the active organization. Platform administrators can query audit logs.
 export const WHO: FactSection = {
   id: "who",
   title: "Who can see them",
-  short: "Access depends on your role and any restrictions on the part. Review links and exported copies separately.",
+  short: "Members of your organization can see saved parts. Share links and quote packages can give others access.",
   rows: [
-    { k: "Your organization", v: "Members can see shared workspace records according to their role. Controlled parts can require a separate grant for a specific use and action." },
-    { k: "Other organizations", v: "Membership of another organization gives no access to your workspace. A recipient can still see what you share with them." },
-    { k: "Downloads", v: "An RFQ package or share link can include the original CAD if you select it. Authorized users can also download files and export records. Each download creates a copy outside ScaleCAD." },
-    { k: "ScaleCAD staff", v: "Platform administrators can see account and activity details such as names, emails, file names, check results and network addresses. They can’t open your files from that admin view." },
-    { k: "Server operators", v: "People who run ScaleCAD’s servers can reach the storage and the database, as with any hosted service." },
+    { k: "Your organization", v: "Members, including viewers, can open saved parts in 3D and see checks and cost records. Controlled parts can require a separate grant for a specific use and action. Membership in another organization gives no access to this workspace." },
+    { k: "Downloads", v: "A quote request can include your CAD file in the package. A part share link can offer the original for download if you select it. Your team can also download repaired copies, Design Studio files and reports." },
+    { k: "ScaleCAD staff", v: "Platform administrators can see accounts and audit logs across organizations. Logs can include emails, file names, check results and network addresses. The audit view does not display file contents." },
+    { k: "Server operators", v: "People who run the servers can access file storage and the database." },
   ],
 };
 
-/** Share links as the Share dialog makes them (backend share_links.py, supplier_links.py). */
+// ShareOptions in services/share_links.py also accepts an explicit null expiry.
+// supplier_links.py checks the package again on each public read. quote_back.py
+// accepts unverified responses for eligible part requests.
 export const SHARE_LINKS: FactSection = {
   id: "share",
   title: "Share links",
-  short: "Anyone with a share link can open it without signing in. It ends after 7 days unless you pick another length, and shows your cost only if you include it.",
+  short: "Anyone with a working link can open it without signing in. Check the contents and end date before sending it.",
   link: { label: "Your share links", href: "/app/account/links" },
   rows: [
-    { k: "Who sees it", v: "Anyone with the link, without signing in. A check’s link shows the file name, the verdicts, the findings and the measurements. A part’s link, for a supplier, shows the part, its size, material and specs, the quantity and your note. A package’s link shows the package." },
-    { k: "Your cost", v: "A part’s link shows your cost estimate only when you turn it on in the Share dialog. A package’s link includes it only if you added it to the package. Links made before that choice existed show no cost." },
-    { k: "Original CAD", v: "A part link includes the CAD file only when you explicitly include it. A package link offers the files already in the package, including a downloadable ZIP. Check the brief and note for sensitive details." },
-    { k: "How long", v: "A link ends 7 days after it’s made, unless whoever makes it picks 1, 30 or 90 days or a date up to a year ahead. Links made before end dates existed were given one, 30 days after the change." },
-    { k: "Switching off", v: "The person who made a link, or an admin, can switch it off at any time in Share links. This blocks new access through the link. It cannot recall copies already downloaded." },
+    { k: "Checks", v: "Anyone with the link can see the file name, verdicts, findings and measurements without signing in." },
+    { k: "Part requests", v: "Recipients see the part name, size, specifications, material, quantity and any note you include. You choose whether to share the cost estimate and the CAD file separately." },
+    { k: "Supplier replies", v: "Anyone with an eligible part link can submit a quote. Your organization receives the price and any contact details or notes as an unverified reply." },
+    { k: "Quote packages", v: "Recipients can download a package while it meets release requirements. Its contents can include CAD files and estimates selected when the package was built." },
+    { k: "End date", v: "The Share dialog defaults to 7 days. You can choose 1 day, 30 days, 90 days or a date up to a year ahead. The API also allows 365 days or no end date." },
+    { k: "Switching off", v: "The person who made the link or an organization admin can switch it off in Share links. Recipients keep copies already downloaded." },
   ],
 };
 
+// services/part_signature_service.py scopes matches to one organization.
+// services/reconstruction_service.py validates remote processing for each job.
 export const USE: FactSection = {
   id: "use",
   title: "How your files are used",
-  short: "ScaleCAD does not train models on your CAD. Similarity searches use parts from your organization.",
+  short: "ScaleCAD does not train models on your CAD files. Photo to 3D has a separate option for remote processing.",
   rows: [
-    { k: "Purpose", v: "To check, cost and fix your parts, show them to your team and prepare the records or packages you request." },
-    { k: "Training", v: "ScaleCAD does not add your CAD to a shared training collection. Eligible job costs can adjust estimates for your organization." },
-    { k: "Similar parts", v: "ScaleCAD keeps 18 shape measurements of each part to suggest similar parts from your own organization. They’re never compared with another organization’s parts." },
-    { k: "AI services", v: "Design Studio interprets your description with fixed rules on ScaleCAD’s servers." },
+    { k: "CAD files", v: "ScaleCAD uses your designs to check, cost, display and repair parts, prepare reports and build the quote requests you choose to share." },
+    { k: "Similar parts", v: "ScaleCAD can save 18 shape measurements to find similar parts within your organization." },
+    { k: "Model training", v: "ScaleCAD does not use your uploaded CAD files to train models." },
+    { k: "Photo to 3D", v: "ScaleCAD stores submitted photos and the mesh it generates. If remote Photo to 3D is enabled, ScaleCAD asks for consent before sending processed images to Replicate." },
   ],
 };
 
@@ -124,85 +136,89 @@ export function hostingSection(d: DeploymentFacts | null): FactSection {
     ],
   };
 }
-
-/** What signing up and signing in collect, and where it goes (it-13). */
+// sync in services/customer_sync.py runs independently of browser analytics.
 export const ACCOUNT: FactSection = {
   id: "account",
   title: "Your account details",
-  short: "Where customer sync is enabled, contact details can go to Notion independently of analytics choices.",
+  short: "When customer sync is on, contact details go to Notion independently of your analytics choices.",
   rows: [
-    { k: "At sign-up", v: "Your name, email, password (kept only as a one-way hash), optional phone number and your browser’s timezone." },
-    { k: "Phone check", v: "When enabled, Twilio sends and checks the code. The verified number stays on your account so one number can’t unlock free checks twice." },
-    { k: "Customer list", v: "When sync is enabled for your account, ScaleCAD sends your name, email, phone, timezone, sign-in method, sign-up date and last visit to Notion for support and follow-up. Campaign source and approximate location require product analytics." },
-    { k: "Deleting your account", v: "Where customer sync is enabled, ScaleCAD requests removal of contact details and a move to Notion’s trash. Ask about any remaining copies during a privacy review." },
+    { k: "At sign-up", v: "ScaleCAD uses your email and sign-in method. For password accounts, it stores a password hash. Your browser can also send its time zone." },
+    { k: "Phone verification", v: "Some accounts need a phone number for free checks. Twilio sends and checks the code. ScaleCAD stores the verified number to check eligibility." },
+    { k: "Customer list", v: "When enabled, ScaleCAD sends account and contact details to Notion for support and follow-up. With analytics on, the website can also collect campaign details and approximate location." },
+    { k: "After account deletion", v: "When sync is enabled, ScaleCAD requests removal of contact details and a move to Notion’s trash. An account ID can remain." },
+    { k: "Pilot requests", v: "The pilot form records your email, company, workflow and question. It marks deployment as undecided. ScaleCAD also records your network address and browser details. If email delivery is enabled, Resend forwards the request to ScaleCAD." },
   ],
 };
 
-/** The three separate privacy choices (it-23); each off until turned on. */
 export const CHOICES: FactSection = {
   id: "choices",
   title: "Privacy choices",
-  short: "Product analytics, session recordings and business visitor identification are three separate choices, all off until you turn one on.",
+  short: "This browser remembers separate choices for product analytics, recordings and business visitor identification. All three start off.",
   rows: [
-    { k: "Product analytics", v: "PostHog counts pages and button clicks with all text masked, browser and device type, and errors with their messages removed. It may infer approximate country, region and city from your connection." },
-    { k: "Session recordings", v: "PostHog records public website pages with all text and form fields masked. Never inside the app. Needs product analytics." },
-    { k: "Business visitor identification", v: "RB2B uses cookies and public website visits to tell ScaleCAD’s sales team which company visited. Never inside the app." },
-    { k: "Changing them", v: "Privacy choices at the foot of the website or in the account menu shows what is on and changes it in place. Turning one off stops it at once; RB2B stops with a page reload." },
-    { k: "Never asked", v: "Supplier share pages load none of these. Browsers that send Do Not Track get none of them." },
+    { k: "Product analytics", v: "PostHog counts page views, clicks, signups, visits to saved results and requests for a pilot. It receives device details, account identifiers and errors with messages removed. It may infer your city, region and country from your connection." },
+    { k: "Session recordings", v: "With analytics and recordings on, PostHog can record selected public pages. ScaleCAD masks text and blocks form inputs. It excludes the app." },
+    { k: "Business visitor identification", v: "RB2B can match a visit to a company and business contact for sales follow-up." },
+    { k: "Changing your choices", v: "Open Privacy choices in the website footer or account menu. Turning off analytics also stops recordings. Turning off RB2B can reload the page." },
+    { k: "Tracking exclusions", v: "These tools stay off on supplier share pages and when the browser sends Do Not Track." },
   ],
 };
 
-/** Signing in and who may do what (it-05, it-18): what the code enforces today. */
 export const ACCESS: FactSection = {
   id: "access",
   title: "Sign-in and access",
-  short: "Admins can require two-step sign-in. Roles and API keys apply within an organization.",
+  short: "Organizations can assign roles, require two-step sign-in and manage API keys.",
   rows: [
-    { k: "Sign-in", v: "A password (8 to 128 characters, kept as an Argon2id hash) or a single-use email link. Single sign-on (SAML or OIDC) is set up with ScaleCAD support for your organization." },
-    { k: "Two-step sign-in", v: "A code from an authenticator app after a password, email-link or Google sign-in, with ten single-use recovery codes. Five wrong codes in a row pause code entry for 15 minutes. An admin can require it for every member. Single sign-on uses the identity provider’s own checks." },
-    { k: "Sessions", v: "A signed cookie that lasts 30 days. Changing the password or turning on two-step signs out other browsers, and Security can sign out other browsers or every browser." },
-    { k: "Roles", v: "Admin, member or viewer in each organization. Viewers have read access to permitted parts and records. Controlled actions can also require a separate grant." },
-    { k: "API keys", v: "Each key belongs to one person and one organization, is read only or read and write, can end after 30, 90 or 365 days, and is kept as a one-way hash. An admin sees every key in the organization and can revoke any of them." },
-    { k: "Activity log", v: "Sign-ins, two-step changes, API keys, invitations and role changes, with who and when. Admins read and export 7, 30 or 90 days as CSV." },
+    { k: "Sign-in", v: "Options include a password of 8 to 128 characters, a single-use email link and Google. ScaleCAD stores passwords as Argon2id hashes. Single sign-on through SAML or OIDC is set up with ScaleCAD support for your organization." },
+    { k: "Two-step sign-in", v: "An admin can require it for members. Use an authenticator app or one of ten single-use recovery codes. After five wrong codes, entry pauses for at least 15 minutes. Single sign-on uses the identity provider’s checks." },
+    { k: "Sessions", v: "A signed session cookie lasts up to 30 days. Use Security to sign out other browsers or every browser." },
+    { k: "Roles", v: "Admins manage the organization. Members can check parts and edit records. Viewers can read records." },
+    { k: "API keys", v: "Each key belongs to a person and an organization. You can grant read-only or read and write access. Choose 30, 90 or 365 days or no expiry. Admins can revoke keys in their organization." },
+    { k: "Activity log", v: "Admins can review and export sign-ins, two-step changes, API key activity, invitations and role changes." },
   ],
 };
 
-/** Deleting a part, the organization (data control, 2026-10-21) or your account (2026-10-22). */
+// services/data_deletion_service.py commits record changes before process()
+// removes files. account_deletion_service.py and deleted_account_allowance.py
+// preserve shared work, billing references and limits on free use.
 export const DELETING: FactSection = {
   id: "delete",
   title: "Keeping and deleting",
-  short: "Holds and retention rules can delay deletion. Backups, provider versions and exported copies need separate review.",
+  short: "Deleting a part removes its records first. Stored files can take longer to remove. Backups and downloaded copies can remain.",
   link: { label: "Privacy requests", href: "/privacy#retention" },
   rows: [
     { k: "How long", v: "Standard records stay until deleted. Controlled files follow their retention policy. An active hold can pause disposal or account deletion." },
-    { k: "Deleting a part", v: "For an eligible part, deletion removes the stored file, related checks, cost records, PDFs, actual costs and repaired copies unless you keep the copies. Share links to it stop working. Members may delete parts only they checked or costed. Admins may delete other eligible parts. File cleanup can finish later. It can’t be undone." },
-    { k: "Deleting the organization", v: "An admin can delete the organization in Account once holds and controlled records are resolved. All members lose access to that workspace. Review plan cancellation and billing separately." },
-    { k: "What stays", v: "A deletion record identifies the file by fingerprint, without its name or results. After organization deletion, audit events remain without email, network address or browser. ScaleCAD retains usage counts, without the files’ fingerprints, and free-check counts." },
-    { k: "Backups", v: "Deleting a part affects the active workspace. Backups and the storage provider’s earlier versions of files aren’t changed by it. Ask the operator how long those copies remain." },
-    { k: "Your account", v: "You can delete your sign-in account in Account, Security. Organizations only you are in are deleted with it. You leave the others, and what you made there stays with them. Transfer any required ownership first. You cannot proceed while you’re the only admin of an organization others are in. It can’t be undone." },
-    { k: "After an account is deleted", v: "ScaleCAD keeps the payment processor’s customer reference and invoices, a deletion record and a one-way fingerprint of the email with the number of free checks and catalog parts used. The email can’t be read back from the fingerprint. Audit events lose the person’s email, network address and browser." },
-    { k: "People leaving", v: "Removing someone ends their membership. The organization keeps its parts. Review any active share links and files already downloaded separately." },
-    { k: "Taking data out", v: "Cost records export as JSON, CSV or PDF." },
+    { k: "Saved parts", v: "Admins can delete eligible parts. Members can delete an eligible part if no one else checked or costed it." },
+    { k: "Deleting a part", v: "From Parts, delete the file’s checks, cost records and linked actual costs. Links to those records stop working. Quote packages lose the part. You can keep repaired copies. It can’t be undone." },
+    { k: "File cleanup", v: "ScaleCAD removes PDFs and stored files in a separate step. It can retry a failed removal. The deletion receipt shows progress." },
+    { k: "What stays", v: "The deletion record includes who deleted the part, when and its file fingerprint. Free checks and catalog limits can still use file fingerprints. Usage counts remain without the file fingerprint." },
+    { k: "Deleting the organization", v: "An admin can delete the organization for all members. Their accounts stay. The deleting admin can keep their subscription. Other members’ subscriptions stay unchanged." },
+    { k: "Audit history", v: "Organization deletion clears details from past audit events, including the email, network address and browser. A separate event records who deleted the organization." },
+    { k: "Your account", v: "Open Security under Account to delete your account and cancel your subscription. If you’re the only admin and there are other members, assign another admin or delete the organization first." },
+    { k: "Shared work", v: "Account deletion removes organizations where you were the only member. Other organizations keep the work you did there. Removing a member ends their workspace access." },
+    { k: "After account deletion", v: "ScaleCAD keeps a deletion record and a one-way email fingerprint with counts of free checks and catalog parts used. Billing references and invoices can remain." },
+    { k: "Backups and copies", v: "Deleting in ScaleCAD does not erase backups, earlier file versions in storage, downloads or copies on other devices." },
+    { k: "Taking data out", v: "You can export cost records as JSON, CSV or PDF." },
   ],
 };
 
 export type Service = { name: string; gets: string; when: string };
-
 export const SERVICES_NOTE = "These integrations depend on deployment settings, account permissions and privacy choices. Ask the operator for the active providers, destinations and retention terms before sharing restricted data.";
+
 export const SERVICES: Service[] = [
   { name: "Application, storage and database hosts", gets: "Files, results and account data", when: "As configured for this deployment" },
-  { name: "Resend (email)", gets: "Your email address, for sign-in links, password resets and invites", when: "When an email is sent" },
-  { name: "Twilio (text messages)", gets: "Your phone number", when: "When a code is sent to it" },
-  { name: "Stripe (payments)", gets: "Billing details. Stripe handles card entry", when: "If you buy Pro" },
-  { name: "Cloudflare Turnstile", gets: "A browser check", when: "At sign-up and sign-in when enabled" },
-  { name: "Notion (ScaleCAD’s customer list)", gets: "Name, email, phone, timezone, sign-in method, sign-up date and last visit. Campaign source and approximate location only with product analytics on. No files, file names or results", when: "When enabled for your account, whatever your privacy choices. On deletion, ScaleCAD requests removal of contact details and a move to Notion’s trash" },
-  { name: "Identity provider", gets: "Sign-in requests and account identifiers", when: "When you use a connected sign-in provider" },
+  { name: "Resend (email)", gets: "Email addresses, sign-in links, password resets and invitations. Pilot notifications include the receipt, work email, company, deployment status and description of the request", when: "When email delivery is configured and a message is sent" },
+  { name: "Twilio (text messages)", gets: "Phone number and verification code", when: "During phone verification" },
+  { name: "Stripe (payments)", gets: "Billing and payment details", when: "When you use paid services" },
+  { name: "Cloudflare Turnstile", gets: "Browser verification details", when: "When enabled for account or pilot forms" },
+  { name: "Google or your organization’s sign-in provider", gets: "The sign-in request and account identifiers", when: "When you sign in through that provider" },
+  { name: "Notion (ScaleCAD’s customer list)", gets: "Account ID, email, phone and name if supplied, time zone, sign-in method, registration date and last visit. Saved campaign and location details if available. No CAD files, file names or results", when: "When enabled for your account, independent of analytics" },
+  { name: "Replicate (Photo to 3D)", gets: "Processed images from your photos", when: "Only for remote processing with your consent" },
   { name: "Webhook recipients", gets: "Event details configured for delivery", when: "When an organization connects an endpoint and the event occurs" },
   { name: "Trace collector", gets: "Request and organization identifiers, timing and size information", when: "When the operator enables trace export" },
-  { name: "Sentry (error reports)", gets: "Error details", when: "When error reporting is enabled and a failure occurs" },
-  { name: "PostHog (product analytics)", gets: "Page and button activity with all text masked", when: "Only with product analytics on" },
-  { name: "PostHog (session recordings)", gets: "Recordings of public website pages with text and form fields masked. Off inside the app", when: "Only with session recordings on" },
-  { name: "RB2B (business visitors)", gets: "Visits to the public website, to identify business visitors for sales follow-up", when: "Only with business visitor identification on, on public pages" },
+  { name: "Sentry (error reports)", gets: "Error and diagnostic details", when: "When error reporting is enabled and a failure is reported" },
+  { name: "PostHog (product analytics)", gets: "Activity, account identifiers and device details, with page text masked", when: "Only with product analytics on" },
+  { name: "PostHog (session recordings)", gets: "Recordings of selected public pages with text masked and form inputs blocked", when: "Only with analytics and session recordings on" },
+  { name: "RB2B (business visitors)", gets: "Visits to selected public pages for sales follow-up", when: "Only with business visitor identification on" },
 ];
 
 export const SECTIONS: FactSection[] = [REVIEW, WHERE, WHO, SHARE_LINKS, USE, ACCOUNT, CHOICES, ACCESS, TRANSIT, DELETING];

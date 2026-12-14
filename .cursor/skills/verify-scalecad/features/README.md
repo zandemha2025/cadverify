@@ -9,6 +9,6 @@ Use the [71-package verification map](../../../../docs/enterprise/package-verifi
 * [Assemblies](assembly.md) covers positioned bodies, material sources and the cost breakdown.
 * [Offers and inspections](imports.md) covers comparable offers, separate reviewers and earlier receipts.
 * [Stock and pairs](quantities.md) covers member calculations, worksheet imports and the boundary around training records.
-* [First part](first-part.md) follows a file from the homepage to a private, saved decision.
+* [First part](first-part.md) checks the public tour, account entry, a private upload, the first saved answer and workspace access.
 
 The automatic browser loop covers sharing and supplier quotes. HTTP tests cover RFQ release. The separate [signed-in browser run](../SKILL.md#signed-in-browser) checks release and engineering decisions. CI runs the first part journey on a disposable app. Add an entry point whenever another screen calls the same action.

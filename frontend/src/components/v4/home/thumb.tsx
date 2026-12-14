@@ -1,8 +1,4 @@
-/**
- * The neutral part glyph used where a part's preview would go. The part page
- * keeps a browser-local copy of each preview mesh; until a list can read it,
- * lists show this outline rather than fetch meshes or invent a shape.
- */
+/** The list uses an outline so opening it never fetches every part’s mesh. */
 export function PartGlyph({ size = 26 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 26 26" fill="none" aria-hidden="true">

@@ -12,7 +12,9 @@ export function analyticsAllowed(): boolean {
 }
 
 export function track(event: string, properties: Record<string, string | number | boolean> = {}) {
-  if (posthog.__loaded && analyticsAllowed()) posthog.capture(event, properties);
+  try {
+    if (posthog.__loaded && analyticsAllowed()) posthog.capture(event, properties);
+  } catch { /* Measurement must never interrupt the action. */ }
 }
 
 export function identifyAccount(id: number) {

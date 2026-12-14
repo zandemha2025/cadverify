@@ -7,8 +7,14 @@ export const PUBLIC_NAV_TARGETS = Object.freeze([
   { label: "Company", path: "/company" },
 ].map(Object.freeze));
 
+const entry = {
+  signup: { label: "Create account", href: /^\/signup$/ },
+  "signed-in": { label: "Open ScaleCAD", href: /^\/(?:app|verify)$/ },
+  managed: { label: "Sign in", href: /^\/login$/ },
+};
+
 const signals = {
-  "/": [/cost/i, /Check my part/i],
+  "/": [/cost/i, /Watch demo/i],
   "/platform": [/Keep the part, the decision and the evidence together/i, /manufacturing/i],
   "/api-reference": [/API reference/i, /\/api\/v1\/validate\/cost/],
   "/teams": [/Start with the work you need to move forward/i, /sourcing/i],
@@ -31,13 +37,15 @@ const signals = {
 
 export const publicRoutes = Object.freeze([...Object.keys(signals), "/docs"]);
 
-export function assertPublicDocument(route, { path, heading, text, links }) {
+export function assertPublicDocument(route, { path, heading, text, links }, access = "signup") {
   const expected = route === "/docs" ? "/api-reference" : route;
   assert.equal(path, expected, route + " landed on the wrong page");
   assert(heading.trim(), route + " has no visible heading");
   if (route === "/") {
-    assert.equal(heading.replace(/\s+/g, " ").trim(), "Check your part before you make it.", "Wrong homepage heading");
+    assert.equal(heading.replace(/\s+/g, " ").trim(), "See what it takes to make your part.", "Wrong homepage heading");
     assert.doesNotMatch(text, /\bsamples?\b/i, "Homepage offers a sample");
+    assert(text.includes(entry[access].label), "Homepage missing " + entry[access].label);
+    assert.doesNotMatch(text, /check my part|choose a file|drop a CAD file here/i, "Homepage offers a file picker");
   }
   for (const signal of signals[expected]) assert.match(text, signal, route + " missing " + signal);
   for (const link of links) {
@@ -46,7 +54,42 @@ export function assertPublicDocument(route, { path, heading, text, links }) {
   assert.doesNotMatch(text, /\b(?:sample (?:part|output|geometry|record)|(?:public|recorded) sample|(?:explore|try) a sample|view plans|compare plans)\b/i);
 }
 
-export async function checkPublicPage(page, route) {
+export function watchPublicFiles(page) {
+  const attempts = [];
+  const opened = () => attempts.push("file chooser");
+  const request = req => {
+    const path = new URL(req.url()).pathname;
+    if (path === "/onboarding" && req.isNavigationRequest()) attempts.push("onboarding");
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method())) return;
+    if (/^\/api\/(?:proxy\/)?(?:validate|checks|uploads|direct-uploads|batch)(?:\/|$)/.test(path) ||
+      /^(?:multipart\/form-data|application\/(?:octet-stream|step)|model\/)/i.test(req.headers()["content-type"] || "")) {
+      attempts.push("CAD request");
+    }
+  };
+  page.on("filechooser", opened);
+  page.on("request", request);
+  return () => {
+    page.off("filechooser", opened);
+    page.off("request", request);
+    assert.deepEqual(attempts, [], "Unexpected file activity or onboarding redirect before workspace entry");
+  };
+}
+
+export async function checkNoFileControls(page) {
+  assert.equal(await page.locator('input[type="file"]').count(), 0, "Unexpected file input, including hidden inputs");
+  assert.equal(await page.getByRole("button", { name: /^(?:Check my part|Choose a file|Remove file|Use a different file)$/i }).count(), 0);
+}
+
+export async function checkPasswordSignup(page) {
+  await page.getByLabel("Email", { exact: true }).waitFor();
+  await page.getByLabel("Password", { exact: true }).waitFor();
+  await checkNoFileControls(page);
+  const fields = await page.locator("form input:not([type=hidden]), form select, form textarea")
+    .evaluateAll(inputs => inputs.map(input => input.type));
+  assert.deepEqual(fields, ["email", "password"], "Signup must only ask for email and password");
+}
+
+export async function checkPublicPage(page, route, access = "signup") {
   const title = page.getByRole("heading", { level: 1 }).first();
   await title.waitFor({ state: "visible" });
   const heading = (await title.innerText()).trim();
@@ -55,10 +98,17 @@ export async function checkPublicPage(page, route) {
     text: document.querySelector("main")?.innerText.replace(/\s+/g, " ").trim() || "",
     links: [...document.links].filter((a) => a.origin === location.origin).map((a) => a.pathname),
   }));
-  assertPublicDocument(route, { heading, ...content });
+  assertPublicDocument(route, { heading, ...content }, access);
+  await checkNoFileControls(page);
   if (route === "/") {
-    await page.getByRole("main").getByRole("button", { name: "Check my part", exact: true }).first()
-      .waitFor({ state: "visible" });
+    const main = page.getByRole("main");
+    const action = main.getByRole("link", { name: entry[access].label, exact: true }).first();
+    await action.waitFor({ state: "visible" });
+    assert.match(await action.getAttribute("href"), entry[access].href, "Wrong workspace entry destination");
+    const demo = main.getByRole("link", { name: "Watch demo", exact: true });
+    await demo.waitFor({ state: "visible" });
+    assert.equal(await demo.getAttribute("href"), "#how-it-works");
+    assert.equal(await main.locator("#how-it-works").count(), 1);
   }
   return heading;
 }

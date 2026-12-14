@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "ScaleCAD — Check your part before you make it";
+export const alt = "ScaleCAD — See what it takes to make your part";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -22,10 +22,10 @@ export default function OpenGraphImage() {
           <div style={{ fontSize: 34, letterSpacing: "-0.02em", fontWeight: 700 }}>ScaleCAD</div>
           <div style={{ display: "flex", flexDirection: "column" }}>
             <div style={{ fontSize: 70, lineHeight: 0.95, letterSpacing: "-0.035em", fontWeight: 300, maxWidth: 1000 }}>
-              Check your part before you make it.
+              See what it takes to make your part.
             </div>
             <div style={{ marginTop: 30, fontSize: 28, color: "#474d4a", maxWidth: 820 }}>
-              Find design problems and compare ways to make your part.
+              Spot design issues, check machine fit and compare costs.
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 18, color: "#474d4a", fontSize: 22 }}>

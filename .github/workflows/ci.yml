@@ -7,6 +7,11 @@ name: CI / Build Proof
 
 on:
   workflow_dispatch:
+    inputs:
+      record_product:
+        description: Record the disposable workspace for the marketing site
+        type: boolean
+        default: false
   push:
     branches: [main, dev]
   pull_request:
@@ -695,12 +700,38 @@ jobs:
           echo "Timed out waiting for local app."
           exit 1
 
-      - name: Verify homepage, account and two private part results
+      - name: Verify the demo prices against a new check of the housing
         if: matrix.suite == 'conversion'
         env:
           NEXT_PUBLIC_UI_V4: "1"
           DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
+        run: node frontend/scripts/record-product.mjs ${{ inputs.record_product && '--record' || '--prices-only' }}
+
+      - name: Verify homepage, account and two private part results
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        id: first_part
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
         run: node frontend/scripts/site-conversion.mjs
+
+      - name: Verify email signup after a client-side sign-in transition
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.first_part.outcome != 'skipped' }}
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
+        run: node frontend/scripts/site-redesign-states.mjs
+
+      - name: Keep private previews scoped to a workspace and test deletion
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
+        run: node frontend/scripts/workspace-privacy.mjs
 
       - name: Check quantities as an ordinary member with exercises disabled
         if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}

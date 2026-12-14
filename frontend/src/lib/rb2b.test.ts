@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runInNewContext } from "node:vm";
-import { RB2B_SCRIPT, rb2bAllowed } from "./rb2b.ts";
+import { startVisitorTool, rb2bAllowed } from "./rb2b.ts";
 import { effectiveChoices } from "./privacy-choices.ts";
 
 test("RB2B requires consent and a public production URL without private URL material", () => {
@@ -24,27 +23,44 @@ test("RB2B requires consent and a public production URL without private URL mate
   ] as const) assert.equal(rb2bAllowed(host, path, search, hash, consent), false);
 });
 
-test("the supplied loader asynchronously inserts the exact account script once", () => {
-  const scripts: Array<{ async?: boolean; src?: string }> = [];
-  const first = { parentNode: { insertBefore: (script: object) => scripts.push(script) } };
-  const context = { window: { location: { pathname: "/platform" } }, document: { createElement: () => ({}), getElementsByTagName: () => [first] } };
-  runInNewContext(RB2B_SCRIPT, context);
-  runInNewContext(RB2B_SCRIPT, context);
+test("a delayed visitor loader rechecks the current URL and consent at insertion", (t) => {
+  const scripts: HTMLScriptElement[] = [];
+  const browser = { location: new URL("https://scalecad.ai/platform") };
+  const current = { visitors: true };
+  const context = {
+    window: browser,
+    document: { createElement: () => ({}), head: { appendChild: (s: HTMLScriptElement) => scripts.push(s) } },
+    localStorage: { getItem: () => JSON.stringify(current) },
+  };
+  for (const [key, value] of Object.entries(context)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+
+  for (const path of ["/", "/signup", "/login", "/app", "/app/part/private", "/s/link", "/magic/verify",
+    "/company?email=private", "/method#private", "https://preview.scalecad.ai/platform"]) {
+    browser.location = new URL(path, "https://scalecad.ai/");
+    assert.equal(startVisitorTool(), false, path);
+  }
+  browser.location = new URL("https://scalecad.ai/platform");
+  current.visitors = false;
+  assert.equal(startVisitorTool(), false);
+  assert.equal("reb2b" in browser, false);
+  assert.equal(scripts.length, 0);
+  current.visitors = true;
+  assert.equal(startVisitorTool("nonce"), true);
+  assert.equal(startVisitorTool("nonce"), true);
   assert.equal(scripts.length, 1);
   assert.equal(scripts[0].async, true);
+  assert.equal(scripts[0].nonce, "nonce");
   assert.equal(scripts[0].src, "https://ddwl4m2hdecbv.cloudfront.net/b/E63P0HY01JOW/E63P0HY01JOW.js.gz");
 });
 
-test("a delayed loader cannot start on the upload page after navigation", () => {
-  const context = {
-    window: { location: { pathname: "/" } },
-    document: { createElement: () => assert.fail("unexpected script on the upload page") },
-  };
-  runInNewContext(RB2B_SCRIPT, context);
-  assert.equal("reb2b" in context.window, false);
-});
-
-test("the upload homepage never permits visitor identification, including verification links", () => {
+test("the homepage never permits visitor identification, including verification links", () => {
   const query = "?verifyge=true&ec_b2b=" + "a".repeat(32);
   for (const [path, search, hash] of [
     ["/", "", ""], ["/", query, ""], ["/signup", query, ""], ["/platform", query, ""],

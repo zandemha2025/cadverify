@@ -3,7 +3,7 @@
  * public Security, Privacy and Data processing pages say exactly what the
  * in-app Files and data page says.
  */
-import { SERVICES, SERVICES_NOTE, type FactSection } from "@/components/v4/trust/facts";
+import { SERVICES, SERVICES_NOTE, type FactSection } from "../v4/trust/facts.ts";
 
 export type DocSection = { id: string; title: string; body: string; bullets?: string[]; href?: string; link?: string };
 
@@ -14,8 +14,8 @@ export function factSection(s: FactSection, over: Partial<DocSection> = {}): Doc
     id: s.id,
     title: s.title,
     body: s.short ?? s.note ?? "",
-    bullets: s.rows.map((r) => `${r.k} — ${r.v}`),
-    ...(s.link ? { href: s.link.href.startsWith("/app/") ? undefined : s.link.href, link: s.link.href.startsWith("/app/") ? undefined : s.link.label } : {}),
+    bullets: s.rows.map((r) => `${r.k} · ${r.v}`),
+    ...(s.link && !s.link.href.startsWith("/app/") ? { href: s.link.href, link: s.link.label } : {}),
     ...over,
   };
 }
@@ -25,7 +25,7 @@ export function servicesSection(over: Partial<DocSection> = {}): DocSection {
     id: "services",
     title: "Services that can receive data",
     body: SERVICES_NOTE,
-    bullets: SERVICES.map((x) => `${x.name} — ${stop(x.gets)} ${stop(x.when)}`),
+    bullets: SERVICES.map((x) => `${x.name} · ${stop(x.gets)} ${stop(x.when)}`),
     ...over,
   };
 }

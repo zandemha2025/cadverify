@@ -25,7 +25,7 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
     });
   };
   const reviewPage = async (page, route) => {
-    await checkPublicPage(page, route);
+    await checkPublicPage(page, route, "signed-in");
     rec(route + " contains no public plans or retired walkthroughs",
       !/\b(?:compare plans|view plans|pricing|developers|samples?)\b|\$7,500|\$149\b/i.test(await page.locator("main").innerText()));
   };
@@ -151,9 +151,12 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
   rec("Members can reopen the workspace without another signup",
     await link(header, "Open ScaleCAD").getAttribute("href") === "/app"
       && await link(header, "Get started").count() === 0 && await link(header, "Sign in").count() === 0);
-  rec("Member upload explains workspace storage before selection",
-    /saved in your workspace/.test(await p.locator("#file-use").innerText())
-      && (await button(p, "Check my part").getAttribute("aria-describedby")).split(" ").includes("file-use"));
+  const handling = p.getByRole("region", { name: "Before you share a design." });
+  rec("Member sees workspace storage and deletion limits before opening the app",
+    /organization.*public link.*storage.*saves parts and results in your workspace.*retention rules/i.test(
+      (await handling.innerText()).replace(/\s+/g, " "),
+    ) && (await link(handling, "File handling and security").getAttribute("href")) === "/security" &&
+    await p.locator('input[type="file"]').count() === 0);
 
   for (const [route, selector] of [
     ["/", "#main"], ["/pilot", "article"], ["/method", "article"], ["/pilot-report", "article"],
@@ -184,17 +187,17 @@ await checkWorkspace(async ({ p, rec, team, open, view, link, button, req, zoom,
       await reader.setViewportSize({ width, height: 800 });
       await fit(reader, selector, route + " at " + width);
       if (width === 320 && route === "/") {
-        const question = reader.locator("main details").filter({ hasText: "What happens to my file?" });
-        await press(reader, question.locator("summary"));
-        await question.getByRole("link").waitFor();
+        const security = link(reader.getByRole("main"), "File handling and security");
+        await security.focus();
+        await reader.keyboard.press("Shift+Tab");
         await reader.keyboard.press("Tab");
-        rec("The narrow file disclosure reaches Security by keyboard", await question.getByRole("link").evaluate((a) =>
+        rec("The narrow file disclosure reaches Security by keyboard", await security.evaluate((a) =>
           document.activeElement === a && a.getAttribute("href") === "/security"));
-        await fit(reader, selector, "Expanded file disclosure at 320");
+        await fit(reader, selector, "File disclosure at 320");
       }
       if (width === 390) {
         const target = {
-          "/app/account/data": "#review", "/app/shop/actuals": "#accuracy", "/": "#file-use",
+          "/app/account/data": "#review", "/app/shop/actuals": "#accuracy", "/": "#before",
           "/pilot": "#pilot", "/method": "#evidence", "/pilot-report": "#accuracy", "/security": "#review",
         }[route] ?? "#hosting";
         await center(reader.locator(target).first());
