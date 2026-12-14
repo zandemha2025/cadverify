@@ -12,16 +12,12 @@ import { cx } from "../ui";
 import { UploadAccessNotice, useShell } from "../shell";
 import { accessNotice, reviewAllowance } from "../upload-access";
 import { FileTrustLine } from "../trust/file-line";
-import { CAD_LIMIT } from "@/lib/upload-limit";
+import { CAD_LIMIT, sizeText } from "@/lib/upload-limit";
 import { cadChoiceIssue } from "@/lib/cad-choice";
 import { contextLine, type CheckContext } from "./check-context";
 import { LENSES } from "./ctx";
 import { LinkForm, useLinkImportEnabled } from "./link-field";
 import "./start.css";
-
-function mb(n: number): string {
-  return `${(n / 1048576).toFixed(n < 1048576 ? 2 : 1)} MB`;
-}
 
 const TOOLS: [string, [string, string, string?][]][] = [
   ["Parts", [["Your parts", R.parts], ["Cost records", R.records], ["DFM checks", R.analyses], ["Compare records", R.compare], ["RFQ packages", R.packages], ["Programs", R.programs]]],
@@ -147,7 +143,7 @@ export function StartScreen({
             </svg>
           </span>
           <b aria-live="polite" dir="auto" style={{ overflowWrap: "anywhere", maxWidth: "100%" }}>{file ? file.name : over ? "Drop one file" : linking ? "Paste a share link" : "Drop a STEP, STL or IGES file"}</b>
-          <span role={issue ? "alert" : undefined}>{file ? (issue ? issue : <>{mb(file.size)} · Ready to check<br />{reviewAllowance(usage)}</>) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
+          <span role={issue ? "alert" : undefined}>{file ? (issue ? issue : <>{sizeText(file.size)} · Ready to check<br />{reviewAllowance(usage)}</>) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
           {file ? (
             <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", justifyContent: "center" }}>
               {issue ? null : (

@@ -50,7 +50,16 @@ test("a file is over only past the byte the server refuses", () => {
   assert.equal(overCadLimitText(2.4 * 1024 ** 3), "2.4 GB, over the 2 GB limit for one file");
   assert.equal(overFormLimit(FORM_MAX_BYTES + 1), true);
   assert.equal(sizeText(650 * 1024 * 1024), "650 MB");
-  assert.equal(sizeText(400 * 1024), "0.4 MB");
+});
+
+test("reviewing a small CAD file never describes non-empty data as zero", () => {
+  assert.equal(sizeText(0), "0 bytes");
+  assert.equal(sizeText(1), "1 byte");
+  assert.equal(sizeText(684), "684 bytes");
+  assert.equal(sizeText(1024), "1 KB");
+  assert.equal(sizeText(1536), "1.5 KB");
+  assert.equal(sizeText(400 * 1024), "400 KB");
+  assert.equal(sizeText(1024 * 1024), "1.0 MB");
 });
 
 test("big and compressed parts are checked from storage on the worker", () => {

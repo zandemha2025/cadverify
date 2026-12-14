@@ -40,8 +40,10 @@ export const STORED_CHECK_FROM_BYTES = STORED_CHECK_FROM_MB * MIB;
 export const FORM_MAX_MB = 100;
 export const FORM_MAX_BYTES = FORM_MAX_MB * MIB;
 
-/** "1.4 GB", "650 MB", "0.4 MB" (binary units, as the API counts). */
+/** "1.4 GB", "650 MB", "400 KB" (binary units, as the API counts). */
 export function sizeText(bytes: number): string {
+  if (bytes < 1024) return bytes === 1 ? "1 byte" : `${bytes} bytes`;
+  if (bytes < MIB) return `${Number((bytes / 1024).toFixed(1))} KB`;
   if (bytes >= 1024 * MIB) {
     const g = bytes / (1024 * MIB);
     return `${g >= 10 ? Math.round(g) : g.toFixed(1)} GB`;

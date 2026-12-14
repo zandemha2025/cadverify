@@ -120,6 +120,8 @@ export async function verifyHeldReturn(page, owner, other, buffer, capture) {
       if (picked) {
         const zone = tab.getByRole("group", { name: "Drop a CAD file here" });
         await zone.getByText(/new file uses 1 check/).waitFor();
+        assert(buffer.length > 1 && buffer.length < 1024, "Expected a small generated mesh");
+        await zone.getByText(`${buffer.length} bytes · Ready to check`).waitFor();
         await capture("held-review", zone);
         await zone.getByRole("button", { name: "Choose another", exact: true }).click();
         await zone.getByRole("button", { name: "Choose a file", exact: true }).waitFor();
