@@ -22,3 +22,24 @@ export function siteSignupMethod(siteKey: string, passwordSignup: boolean): "mag
 export function challengeSiteKey(runtime: string | undefined, published: string | undefined): string {
   return runtime?.trim() || published?.trim() || "";
 }
+
+export function pilotSettings(release: string | undefined, runtime: string | undefined, published: string | undefined) {
+  const key = challengeSiteKey(runtime, published);
+  if (!DEV_RELEASES.has((release ?? "").trim().toLowerCase()) && (key.length < 10 || /\s/.test(key))) return null;
+  return { turnstileSiteKey: key || null };
+}
+
+export type PilotSubmission = { requestId: string; email: string; company: string; what: string };
+
+/** The server treats a request ID as a receipt, even when the response was lost. */
+export function pilotSubmission(form: FormData, previous: PilotSubmission | null): PilotSubmission | null {
+  const value = (name: string) => String(form.get(name) ?? "").trim();
+  const email = value("email");
+  const company = value("company");
+  const workflow = value("workflow");
+  const question = value("what");
+  if (!email || !company || !workflow || !question) return null;
+  const what = workflow + ": " + question;
+  if (previous?.email === email && previous.company === company && previous.what === what) return previous;
+  return { requestId: crypto.randomUUID(), email, company, what };
+}

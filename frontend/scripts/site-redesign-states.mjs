@@ -268,6 +268,72 @@ try {
   assert.equal(magicRequests,3);
   await page.unroute(pilotPath);
   evidence.checks.push('Retrying pilot settings and a blocked challenge keeps the question and sends no request');
+  for (const edit of [false,true]) {
+    // Simulate durable-first intake. The first submission is recorded before its response is lost.
+    const recorded=new Map();
+    const attempts=[];
+    const release=Promise.withResolvers();
+    await page.route(pilotPath,async route=>{
+      if (route.request().method()==='GET') return route.continue();
+      const {requestId,what}=route.request().postDataJSON();
+      attempts.push(requestId);
+      if (!recorded.has(requestId)) recorded.set(requestId,what);
+      if (attempts.length===1) {
+        await release.promise;
+        return route.abort('connectionreset');
+      }
+      // Even a successful response cannot confirm an edit with the previous receipt.
+      const receipt=edit && attempts.length===2 ? attempts[0] : requestId;
+      return route.fulfill({json:{status:'received',receipt}});
+    });
+    if (edit) {
+      await page.goto(base+'/company?workflow=Sourcing#pilot');
+      await widget.waitFor();
+    }
+    const question=pilot.getByLabel('Your question');
+    const original='Can we check a fixture?';
+    const revised='Can we check a different fixture?';
+    const unconfirmed=pilot.getByRole('alert').filter({hasText:'couldn’t confirm'});
+    const receipt=pilot.getByRole('status').filter({hasText:'CV-'});
+    await pilot.getByLabel('Work email').fill('review@example.test');
+    await pilot.getByRole('textbox',{name:'Company',exact:true}).fill('Fixture workshop');
+    await question.fill('   ');
+    await requestButton.click();
+    await pilot.getByRole('alert').filter({hasText:'company and question'}).waitFor();
+    assert.equal(attempts.length,0,'A workflow does not replace a missing question');
+    await question.fill(original);
+    try {
+      await requestButton.click();
+      await pilot.getByRole('button',{name:'Sending…'}).waitFor();
+      for (const name of ['email','company','workflow','what'])
+        assert(await pilot.locator('[name="'+name+'"]').isDisabled(),name+' was editable while sending');
+    } finally {
+      release.resolve();
+    }
+    await unconfirmed.waitFor();
+    assert.equal(await question.inputValue(),original);
+    assert.equal(await receipt.count(),0);
+    if (edit) {
+      await question.fill(revised);
+      const stale=page.waitForResponse(res=>res.url()===base+'/api/pilot/request' && res.request().method()==='POST');
+      await requestButton.click();
+      assert.equal((await stale).status(),200);
+      await unconfirmed.waitFor();
+      assert.equal(await receipt.count(),0);
+      assert.equal(await question.inputValue(),revised);
+      assert.notEqual(attempts[1],attempts[0]);
+    }
+    await requestButton.click();
+    await receipt.waitFor();
+    assert.equal(attempts.length,edit ? 3 : 2);
+    assert.equal(recorded.size,edit ? 2 : 1);
+    assert.equal(attempts.at(-1),attempts.at(-2));
+    assert(recorded.get(attempts[0]).endsWith(original));
+    if (edit) assert.equal(recorded.get(attempts[1]),'Sourcing: '+revised);
+    assert.equal(await receipt.getByText('CV-'+attempts.at(-1),{exact:true}).count(),1);
+    await page.unroute(pilotPath);
+  }
+  evidence.checks.push('Pilot intake fixture checks a lost response, unchanged retry, edited retry and stale receipt');
   await page.setViewportSize({width:320,height:740});
   await page.goto(base, {waitUntil:'load'});
   await checkPublicPage(page,'/');

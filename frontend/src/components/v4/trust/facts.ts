@@ -133,7 +133,7 @@ export const ACCOUNT: FactSection = {
     { k: "Phone verification", v: "Some accounts need a phone number for free checks. Twilio sends and checks the code. ScaleCAD stores the verified number to check eligibility." },
     { k: "Customer list", v: "When enabled, ScaleCAD sends account and contact details to Notion for support and follow-up. With analytics on, the website can also collect campaign details and approximate location." },
     { k: "After account deletion", v: "When sync is enabled, ScaleCAD requests removal of contact details and a move to Notion’s trash. An account ID can remain." },
-    { k: "Pilot requests", v: "ScaleCAD records your pilot request, including your email, company, deployment preference, description, network address and browser details. If email delivery is enabled, Resend forwards the request to ScaleCAD." },
+    { k: "Pilot requests", v: "The pilot form records your email, company, workflow and question. It marks deployment as undecided. ScaleCAD also records your network address and browser details. If email delivery is enabled, Resend forwards the request to ScaleCAD." },
   ],
 };
 
@@ -191,7 +191,7 @@ export type Service = { name: string; gets: string; when: string };
 
 export const SERVICES: Service[] = [
   { name: "Application, storage and database hosts", gets: "Files, results and account data", when: "As configured for this deployment" },
-  { name: "Resend (email)", gets: "Email addresses, sign-in links, password resets and invitations. Pilot notifications include the receipt, work email, company, deployment preference and description", when: "When email delivery is configured and a message is sent" },
+  { name: "Resend (email)", gets: "Email addresses, sign-in links, password resets and invitations. Pilot notifications include the receipt, work email, company, deployment status and description of the request", when: "When email delivery is configured and a message is sent" },
   { name: "Twilio (text messages)", gets: "Phone number and verification code", when: "During phone verification" },
   { name: "Stripe (payments)", gets: "Billing and payment details", when: "When you use paid services" },
   { name: "Cloudflare Turnstile", gets: "Browser verification details", when: "When enabled for account or pilot forms" },

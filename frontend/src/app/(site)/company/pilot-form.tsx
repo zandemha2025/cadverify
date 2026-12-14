@@ -4,6 +4,7 @@ import * as React from "react";
 import { ArrowUpRight } from "lucide-react";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
 import { track } from "@/lib/analytics";
+import { pilotSubmission, type PilotSubmission } from "@/lib/public-signup";
 import { PILOT_WORKFLOWS } from "@/lib/site/navigation";
 
 function errorMessage(data: unknown, fallback: string): string {
@@ -24,7 +25,8 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [receipt, setReceipt] = React.useState<string | null>(null);
-  const requestId = React.useRef<string | null>(null);
+  const previous = React.useRef<PilotSubmission | null>(null);
+  const pending = React.useRef(false);
 
   React.useEffect(() => {
     setNonce(document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce || undefined);
@@ -55,6 +57,7 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (pending.current || receipt) return;
     if (!securityReady) {
       setError("The form is still loading. Please try again in a moment.");
       return;
@@ -65,43 +68,47 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
     }
     const formElement = e.currentTarget;
     const form = new FormData(formElement);
-    const email = String(form.get("email") || "").trim();
-    const company = String(form.get("company") || "").trim();
-    const question = String(form.get("what") || "").trim();
-    const what = `${form.get("workflow")}: ${question}`;
-    const deployment = String(form.get("deployment") || "undecided");
-    const website = String(form.get("website") || "");
-    requestId.current ||= crypto.randomUUID();
+    const submission = pilotSubmission(form, previous.current);
+    if (!submission) {
+      setError("Enter your work email, company and question, then choose a workflow.");
+      return;
+    }
+    previous.current = submission;
+    pending.current = true;
     setSubmitting(true);
     setError(null);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 30_000);
     try {
       const res = await fetch("/api/pilot/request", {
         method: "POST",
         headers: { "content-type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
-          requestId: requestId.current,
-          email,
-          company,
-          what,
-          deployment,
+          ...submission,
+          deployment: "undecided",
           turnstileToken,
-          website,
+          website: String(form.get("website") || ""),
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || typeof data.receipt !== "string") {
+      if (!res.ok) {
         setError(errorMessage(data, "Could not send the request. Please try again."));
         if (siteKey) setTurnstileReset((value) => value + 1);
         return;
       }
-      setReceipt(data.receipt);
+      if (data?.status !== "received" || data.receipt !== submission.requestId)
+        throw new Error("Unconfirmed pilot receipt");
+      setReceipt(submission.requestId);
+      previous.current = null;
       track("pilot_request_received");
       formElement.reset();
-      requestId.current = null;
     } catch {
-      setError("Could not send your request. Please try again or email us directly.");
+      setError("We couldn’t confirm your request. Retry with the same details to check the original request. Editing the details sends a new request.");
       if (siteKey) setTurnstileReset((value) => value + 1);
     } finally {
+      window.clearTimeout(timeout);
+      pending.current = false;
       setSubmitting(false);
     }
   }
@@ -116,10 +123,10 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
         <p>CV-{receipt}</p>
       </div> : <>
         <div className="cv-form-fields">
-          <label>Work email<input name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@company.com" /></label>
-          <label>Company<input name="company" autoComplete="organization" required maxLength={120} placeholder="Your company" /></label>
-          <label>What are you working on?<select name="workflow" defaultValue={PILOT_WORKFLOWS.includes(initialWorkflow ?? "") ? initialWorkflow : PILOT_WORKFLOWS[0]}>{PILOT_WORKFLOWS.map(workflow => <option key={workflow}>{workflow}</option>)}</select></label>
-          <label>Your question<textarea name="what" required maxLength={1900} placeholder="Tell us about the parts, the decision, and any requirements we should understand." /></label>
+          <label>Work email<input name="email" disabled={submitting} type="email" autoComplete="email" required maxLength={254} placeholder="you@company.com" /></label>
+          <label>Company<input name="company" disabled={submitting} autoComplete="organization" required maxLength={120} placeholder="Your company" /></label>
+          <label>What are you working on?<select name="workflow" disabled={submitting} defaultValue={PILOT_WORKFLOWS.includes(initialWorkflow ?? "") ? initialWorkflow : PILOT_WORKFLOWS[0]}>{PILOT_WORKFLOWS.map(workflow => <option key={workflow}>{workflow}</option>)}</select></label>
+          <label>Your question<textarea name="what" disabled={submitting} required maxLength={1900} placeholder="Tell us about the parts, the decision, and any requirements we should understand." /></label>
           <label aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
             Website<input name="website" tabIndex={-1} autoComplete="off" />
           </label>
