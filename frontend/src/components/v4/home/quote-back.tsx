@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { supplierDollars } from "../part/buy-price";
 import { WAY, wayName } from "./words";
 
 type State = { kind: "idle" } | { kind: "sending" } | { kind: "done" } | { kind: "error"; message: string };
@@ -50,7 +51,7 @@ export function QuoteBack({ shortId, quantity, requestedProcess }: { shortId: st
           <span />
         </div>
         <p className="sp-line" role="status">
-          The buyer received your price for {wayName(process)}, quantity {quantity.toLocaleString("en-US")}.
+          The buyer received your price of {supplierDollars(Number(unitCost))} each for {wayName(process)}, quantity {quantity.toLocaleString("en-US")}.
           {leadDays ? ` Lead time in days is ${leadDays}.` : ""}
         </p>
       </section>

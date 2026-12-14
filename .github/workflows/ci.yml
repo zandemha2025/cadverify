@@ -423,6 +423,7 @@ jobs:
             libxcursor1 \
             libxfixes3 \
             libxft2 \
+            fonts-noto-cjk \
             libxinerama1 \
             libgomp1 \
             poppler-utils \

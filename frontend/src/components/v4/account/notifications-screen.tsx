@@ -3,7 +3,7 @@
 /**
  * Notifications (board A5): the inbox grouped by part, with All / Unread /
  * Dismissed, Mark all read, and per item Open (marks it read, then opens its
- * record or the changes list), Dismiss and Restore, plus Dismiss all / Restore
+ * destination), Dismiss and Restore, plus Dismiss all / Restore
  * all for a part. Reading or dismissing only changes your inbox; records, the
  * audit log and webhook deliveries stay as they are.
  */
@@ -23,9 +23,15 @@ import { Content, KV, Loading, Sheet, cx } from "../ui";
 import { R } from "../routes";
 import { AccountFrame, AccountHead, Banner, PartGlyph } from "./frame";
 import { messageFrom } from "./api";
-import { dayLabel, groupNotifications, kindName, notificationHref, plural, whenLocal, zoneLabel, type NotificationRow } from "./derive";
+import { dayLabel, groupNotifications, kindName, notificationGroupLink, notificationHref, plural, whenLocal, zoneLabel, type NotificationRow } from "./derive";
 
 type View = "all" | "unread" | "dismissed";
+
+function noticeLabel(text: string) {
+  const boundary = text.lastIndexOf(" — $");
+  if (!text.startsWith("Unverified quote: ") || boundary < 0) return text;
+  return <><bdi>{text.slice(0, boundary)}</bdi><bdi dir="ltr">{text.slice(boundary)}</bdi></>;
+}
 
 async function readRows(dismissed: boolean): Promise<NotificationRow[]> {
   const q = new URLSearchParams({ status: "open", unread: "false", dismissed: String(dismissed), limit: "100" });
@@ -79,7 +85,7 @@ export function NotificationsScreen() {
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       window.requestAnimationFrame(() => document.getElementById("a-notif-sheet")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" }));
     }
-    if (view === "dismissed") return;
+    if (view !== "all") return;
     const grp = groups.find((x) => x.key === key);
     const unread = grp?.items.filter((i) => !i.is_read) ?? [];
     if (!unread.length) return;
@@ -172,6 +178,7 @@ export function NotificationsScreen() {
   const emptyTitle = view === "dismissed" ? "No dismissed notifications" : view === "unread" ? "No unread notifications" : "No notifications";
   const emptyLine = view === "dismissed" ? "Dismissed items can be restored here." : "New checks and review requests appear here.";
   const items = g?.items ?? [];
+  const groupLink = g && notificationGroupLink(g);
 
   return (
     <AccountFrame label="Notifications">
@@ -181,7 +188,7 @@ export function NotificationsScreen() {
           <span key="u">Unread <b className="num">{active ? unreadRows.length : "—"}</b></span>,
           <span key="t">Total <b className="num">{active ? active.length : "—"}</b></span>,
           <span key="p">Parts <b className="num">{active ? partCount : "—"}</b></span>,
-          ...(kinds.size === 1 ? [<span key="k">Kind <b>{[...kinds][0]}</b></span>] : []),
+          ...(kinds.size === 1 ? [<span key="k">Kind <b>{noticeLabel([...kinds][0])}</b></span>] : []),
         ]}
       />
       <Content>
@@ -230,9 +237,9 @@ export function NotificationsScreen() {
                   <button key={x.key} type="button" className={cx("lrow a-nrow", g?.key === x.key && "on")} aria-pressed={g?.key === x.key} onClick={() => void pick(x.key)}>
                     <PartGlyph />
                     <span style={{ minWidth: 0 }}>
-                      <b title={x.file}>{x.file}</b>
+                      <b title={x.file}>{noticeLabel(x.file)}</b>
                       <small>
-                        {x.kind} · {plural(n, x.isPart ? "check" : "notification")} · latest {whenLocal(x.latest, now)} {zoneLabel(now)}
+                        {noticeLabel(x.kind)} · {plural(n, x.isPart ? "check" : "notification")} · latest {whenLocal(x.latest, now)} {zoneLabel(now)}
                       </small>
                     </span>
                     <span className="c num" style={{ color: "var(--ink3)", fontWeight: 500 }}>
@@ -259,7 +266,7 @@ export function NotificationsScreen() {
             <div className="top" style={{ display: "flex", gap: 14, alignItems: "center" }}>
               <PartGlyph large />
               <span style={{ minWidth: 0 }}>
-                <h2 className="stitle a-wrap">{g.file}</h2>
+                <h2 className="stitle a-wrap">{noticeLabel(g.file)}</h2>
                 <p className="smeta">
                   {plural(items.length, g.isPart ? "check" : "notification")} · {view === "dismissed" ? "dismissed" : "in inbox"}
                   {g.latest ? ` · ${dayLabel(g.latest)}` : ""}
@@ -276,7 +283,7 @@ export function NotificationsScreen() {
                   return (
                     <div className="a-ni" key={i.id}>
                       <span>
-                        <b>{kindName(i)}</b>
+                        <b>{noticeLabel(kindName(i))}</b>
                         <small>{isDis ? `Dismissed ${dayLabel(i.dismissed_at)}` : i.is_read ? `Read ${dayLabel(i.read_at)}` : "Unread"}</small>
                       </span>
                       <span className="a-when num">{t} {zoneLabel(now)}</span>
@@ -293,13 +300,9 @@ export function NotificationsScreen() {
                 })}
               </div>
               <div style={{ display: "flex", gap: 8, padding: "10px 12px", flexWrap: "wrap" }}>
-                {g.kind === "Catalog run finished" && items[0] ? (
-                  <Link className="btn ink sm" href={notificationHref(items[0])}>
-                    Open the run
-                  </Link>
-                ) : (
-                  <Link className="btn ink sm" href={g.isPart ? R.records : R.changes}>
-                    {g.isPart ? "Open records" : "Open changes"}
+                {groupLink && (
+                  <Link className="btn ink sm" href={groupLink.href}>
+                    {groupLink.label}
                   </Link>
                 )}
                 <button className="btn sm" type="button" disabled={busy === "group" || !items.length} onClick={() => void actAll(items.map((i) => i.id), view === "dismissed" ? "restore" : "dismiss")}>

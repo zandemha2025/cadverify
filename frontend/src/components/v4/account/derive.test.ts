@@ -19,6 +19,7 @@ import {
   initials,
   inviteChip,
   kindName,
+  notificationGroupLink,
   notificationHref,
   orgRoleChange,
   orgRoleLocked,
@@ -190,6 +191,34 @@ test("notifications open the record, the changes list, or records", () => {
   assert.equal(notificationHref(row({ source_type: "change_request", source_id: "7", dest: "calibration" })), "/app/shop/changes");
   assert.equal(notificationHref(row({ source_type: "cost_decision", source_id: "not-a-ulid" })), "/app/parts/records");
   assert.equal(notificationHref(row({ source_type: undefined, dest: "verify" })), "/app/parts");
+});
+
+test("a supplier reply opens the replies view without putting quote details in the URL", () => {
+  const quote = row({
+    kind: "quote.received", title: "عرض سعر", body: "Fixture supplier",
+    metadata: { vendor_quote_id: "private-id", quantity: 50, unit_cost_usd: 0.004 },
+  });
+  assert.equal(notificationHref(quote), "/app/shop/actuals?view=replies");
+  const hyphen = "Unverified quote: Taller - Sur — $0.004 each at 1,000,000";
+  assert.equal(kindName({ kind: "quote.received", title: hyphen }), hyphen);
+  assert.equal(notificationHref(row({ ...quote, is_read: true })), "/app/shop/actuals?view=replies");
+  assert.equal(notificationHref(row({ title: "Unverified quote: Fixture", metadata: quote.metadata })),
+    "/app/parts/records/01M58203TBNNKPS71E5ZA2EF31");
+});
+
+test("only groups of supplier replies get the review link and unread counts stay intact", () => {
+  const quote = row({ id: "quote", kind: "quote.received", title: "Unverified quote", metadata: {} });
+  const [replies] = groupNotifications([quote, row({ ...quote, id: "read", is_read: true })]);
+  assert.deepEqual(notificationGroupLink(replies), { href: "/app/shop/actuals?view=replies", label: "Review replies" });
+  assert.equal(replies.unread, 1);
+  const [mixed] = groupNotifications([row({ ...quote, metadata: { filename: "object.stl" } }), row({})]);
+  assert.deepEqual(notificationGroupLink(mixed), { href: "/app/parts/records", label: "Open records" });
+  assert.deepEqual(mixed.items.map(notificationHref), [
+    "/app/shop/actuals?view=replies", "/app/parts/records/01M58203TBNNKPS71E5ZA2EF31",
+  ]);
+  assert.equal(mixed.unread, 2);
+  const [change] = groupNotifications([row({ kind: "governance.change_requested", metadata: {}, title: quote.title })]);
+  assert.deepEqual(notificationGroupLink(change), { href: "/app/shop/changes", label: "Open changes" });
 });
 
 test("notifications group by part, newest group first, with unread counts", () => {

@@ -30,3 +30,11 @@ export async function pausedUpload(uploadId: string, signal?: AbortSignal): Prom
     return null;
   }
 }
+
+/** Price work leads to one saved record. Other jobs own their page and its children. */
+export function showWork(href: string, pathname: string, records: readonly string[]): boolean {
+  const [path, query] = href.split("?");
+  if (path !== pathname && !pathname.startsWith(`${path}/`)) return true;
+  const record = new URLSearchParams(query).get("record");
+  return !!record && (path !== pathname || records.length !== 1 || records[0] !== record);
+}

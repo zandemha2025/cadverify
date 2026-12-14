@@ -311,6 +311,40 @@ def test_sharing_rejects_coerced_cad_and_quantity():
             ShareOptions(**bad)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("price,quantity,display", [
+    (0.0001, 1, "$0.0001"),
+    (0.004, 1_000_000, "$0.004"),
+    (0.1256755, 12, "$0.125676"),
+    (12.75, 50, "$12.75"),
+    (1250, 1, "$1,250.00"),
+])
+async def test_quote_notification_keeps_unit_price(monkeypatch, price, quantity, display):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from src.services import quote_back
+
+    session = MagicMock(spec=AsyncSession)
+    result = session.execute.return_value = MagicMock()
+    result.scalar_one_or_none.return_value = quote_back.CostDecision(
+        share_short_id="example", is_public=True, mesh_hash="a" * 64, filename="plate.step",
+        result_json={"material_class": "steel"},
+        share_options={"request_v1": {"process": "sheet_metal", "material": "Steel", "quantity": quantity}},
+    )
+    result.first.return_value = None
+    emit = AsyncMock()
+    monkeypatch.setattr(quote_back.notification_service, "emit_notification", emit)
+
+    await quote_back.submit_quote_back(session, "example", {"unit_cost_usd": price})
+
+    notice = emit.await_args.kwargs
+    assert f"{display} each at {quantity:,}" in notice["title"]
+    assert f"{display} per part at quantity {quantity:,}" in notice["body"]
+    assert session.add.call_args.args[0].actual_unit_cost_usd == notice["metadata"]["unit_cost_usd"] == price
+
+
 def test_supplier_price_never_scores_against_another_process():
     from src.services.accuracy_service import compare
 
@@ -321,3 +355,39 @@ def test_supplier_price_never_scores_against_another_process():
     row = compare(quote, decision)
     assert row["cost"] is None and "process" in row["note"]
     assert compare({**quote, "process": "cnc_3axis"}, decision)["cost"]["estimate"] == 24
+
+
+@pytest.mark.parametrize("kind,cost,expected", [
+    ("quote.received", 0.004, "$0.004"),
+    ("quote.received", 0.0001, "$0.0001"),
+    ("quote.received", 42.1253455, "$42.125346"),
+    ("quote.received", 1250.0, "$1,250.00"),
+    ("decision.created", 0.004, "$0.00"),
+    ("quote.received", None, "$0.00"),
+    ("quote.received", True, "$0.00"),
+])
+def test_existing_alert_uses_stored_quote_without_rewriting_it(kind, cost, expected):
+    from src.db.models import Notification
+    from src.services.notification_service import serialize_notification
+
+    rounded = f"${cost:,.2f}" if type(cost) in (float, int) else "$0.00"
+    prefix = "Unverified quote: $0.00 Tools - South — "
+    part = "fixture-$0.00.step: sheet_metal via share link, "
+    title = f"{prefix}{rounded} each at 1,000,000"
+    body = f"{part}{rounded} per part at quantity 1,000,000, lead 7 days. Review the reply in Shop, Actual costs."
+    row = Notification(kind=kind, title=title, body=body, metadata_json={"unit_cost_usd": cost, "quantity": 1_000_000})
+    result = serialize_notification(row)
+    assert result["title"] == f"{prefix}{expected} each at 1,000,000"
+    assert result["body"] == f"{part}{expected} per part at quantity 1,000,000, lead 7 days. Review the reply in Shop, Actual costs."
+    assert (row.title, row.body) == (title, body)
+    assert result["metadata"] == row.metadata_json
+
+
+def test_an_unrecognized_alert_stays_as_written():
+    from src.db.models import Notification
+    from src.services.notification_service import serialize_notification
+
+    row = Notification(kind="quote.received", title="Historical text $0.00", body=None,
+                       metadata_json={"unit_cost_usd": 0.004, "quantity": 1})
+    assert serialize_notification(row)["title"] == row.title
+    assert serialize_notification(row)["body"] is None

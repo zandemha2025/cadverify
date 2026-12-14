@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { MIN_HELD_OUT, MIN_REAL_RECORDS, bandPos, countRecords, methodRows, parseJob, rangeOf, type GtRecord, type JobForm } from "./actuals-derive.ts";
+import { MIN_HELD_OUT, MIN_REAL_RECORDS, bandPos, countRecords, loggedUnitCost, methodRows, parseJob, rangeOf, replyPartLabel, supplierReplies, type GtRecord, type JobForm } from "./actuals-derive.ts";
 import type { EstimateRow } from "./shop-api.ts";
 
 const backend = (p: string) => readFileSync(new URL(`../../../../../backend/${p}`, import.meta.url), "utf8");
@@ -13,6 +13,19 @@ test("floors match the backend constants", () => {
 });
 
 const rec = (process: string, stand_in = false): GtRecord => ({ part_id: "a.stl", process, quantity: 10, actual_unit_cost_usd: 30, stand_in, source: "PO-1", created_at: null });
+
+test("logged unit prices preserve supplier precision, currency and missing amounts", () => {
+  const show = (actual_unit_cost_usd: number | null, currency?: string) => loggedUnitCost({ actual_unit_cost_usd, currency });
+  assert.equal(show(0.0001, "USD"), "$0.0001");
+  assert.equal(show(0.004), "$0.004");
+  assert.equal(show(0.1256755), "$0.125676");
+  assert.equal(show(12.75), "$12.75");
+  assert.equal(show(1250), "$1,250.00");
+  assert.equal(show(0.004, "EUR"), "EUR 0.004");
+  assert.equal(show(0), "$0.00");
+  assert.equal(show(null), "—");
+  assert.equal(show(NaN), "—");
+});
 
 test("stand-ins never count as real records", () => {
   assert.deepEqual(countRecords([rec("cnc_3axis"), rec("cnc_3axis", true), rec("sls")]), { real: 2, standIn: 1 });
@@ -77,4 +90,48 @@ test("a part's range comes from its estimate's band", () => {
   assert.equal(Math.round(bandPos(r, r.point)), 50);
   assert.equal(bandPos(r, r.low), 6);
   assert.equal(rangeOf(null), null);
+});
+
+test("the replies view finds supplier responses outside the newest 25 jobs", () => {
+  const jobs = Array.from({ length: 26 }, () => rec("cnc"));
+  const reply = { ...rec("sheet_metal", true), unverified_quote: true, shop: "  長崎 • القاهرة • PiÈCE",
+    quantity: 1000000, part_id: "e".repeat(64), actual_unit_cost_usd: 0.004, notes: "Internal note" };
+  const other = { ...reply, shop: null, quantity: 4, part_id: "base", part_number: "Wheel-03" };
+  const manual = { ...reply, source_type: "quote", unverified_quote: false };
+  const rows = [...jobs, manual, reply, other];
+  assert.deepEqual(supplierReplies(rows, ""), [reply, other]);
+  for (const q of [
+    "pièce", "  長崎", "القاهرة", "1000000", "1,000,000", "1,000,000 parts",
+    "eeee", "Part ID eeeeeeee…eeeeeeee", "EEEEEEEE…eeeeeeee", "e".repeat(64),
+  ]) {
+    assert.deepEqual(supplierReplies(rows, q), [reply]);
+  }
+  assert.deepEqual(supplierReplies(rows, "wheel-03"), [other]);
+  assert.deepEqual(supplierReplies(rows, "internal note"), []);
+  assert.deepEqual(supplierReplies(jobs, ""), []);
+  assert.deepEqual(supplierReplies([manual], ""), []);
+});
+
+test("order sizes match whole quantities while shop and part searches still accept fragments", () => {
+  const rows = [1, 2, 12, 22, 2000, 12000, 20000].map(quantity => ({
+    ...rec("cnc"), unverified_quote: true, quantity, shop: "North works", part_id: "hub.step",
+  }));
+  const search = (query: string) => supplierReplies(rows, query).map(row => row.quantity);
+  assert.deepEqual(search("1 part"), [1]);
+  assert.deepEqual(search("2 parts"), [2]);
+  for (const term of ["2000", "2,000", " 2,000 PARTS ", "2000 parts"]) assert.deepEqual(search(term), [2000]);
+  assert.deepEqual(search("20 parts"), []);
+  assert.deepEqual(search("2,00 parts"), []);
+
+  const named = { ...rows[2], shop: "Station 42 Parts", part_number: "Bracket-206" };
+  assert.deepEqual(supplierReplies([named], "42"), [named]);
+  assert.deepEqual(supplierReplies([named], "ket-20"), [named]);
+  assert.deepEqual(supplierReplies([named], "2 parts"), []);
+});
+
+test("a reply identifies an unknown part by its own abbreviated ID", () => {
+  const row = { part_id: "a".repeat(56) + "b".repeat(8), part_number: null };
+  assert.equal(replyPartLabel(row), "Part ID aaaaaaaa…bbbbbbbb");
+  assert.equal(replyPartLabel({ ...row, part_number: "AB-123" }), "AB-123");
+  assert.equal(replyPartLabel({ part_id: "bracket.step" }), "bracket.step");
 });

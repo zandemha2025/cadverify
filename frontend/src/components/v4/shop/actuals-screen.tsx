@@ -12,7 +12,7 @@ import * as React from "react";
 import Link from "next/link";
 import { listMachines, type OwnedMachine } from "@/lib/verify/machine-api";
 import { groundTruthTemplate, listGroundTruth } from "@/lib/verify/calibration-api";
-import { R, TABS } from "../routes";
+import { R, SUPPLIER_REPLIES, TABS } from "../routes";
 import { Content, Loading, PageHead, Panel, Sheet, cx, usd } from "../ui";
 import { AccuracyPanel } from "../validation/accuracy-panel";
 import { CalibrationPanel } from "../validation/calibration-panel";
@@ -30,6 +30,8 @@ import {
   MIN_REAL_RECORDS,
   bandPos,
   countRecords,
+  loggedUnitCost,
+  replyPartLabel,
   parseJob,
   rangeOf,
   type GtRecord,
@@ -67,8 +69,8 @@ export function ActualsScreen() {
     setLoadError(null);
     try {
       const page = await listGroundTruth();
-      setRecords(page.records as unknown as GtRecord[]);
-      return page.records as unknown as GtRecord[];
+      setRecords(page.records);
+      return page.records;
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : "Couldn't load your actuals.");
       return null;
@@ -480,7 +482,12 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
   const shown = (records ?? []).slice(0, 25);
   const cols = "minmax(0,1fr) 80px 100px 100px 96px";
   return (
-    <Panel title="Logged actuals" note={records ? String(records.length) : undefined}>
+    <Panel
+      id="logged-actuals"
+      title="Logged actuals"
+      note={records ? String(records.length) : undefined}
+      actions={records?.some((r) => r.unverified_quote) ? <Link className="btn sm" href={SUPPLIER_REPLIES}>Supplier replies</Link> : null}
+    >
       {error ? null : records == null ? (
         <Loading rows={2} label="Loading logged actuals" />
       ) : records.length === 0 ? (
@@ -501,14 +508,14 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
               <div style={{ minWidth: 0 }}>
                 {r.evidence_sha256 ? (
                   <Link href={R.part(r.evidence_sha256)} style={{ fontWeight: 600, overflowWrap: "anywhere", color: "inherit" }}>
-                    {r.part_id}
+                    <bdi>{r.unverified_quote ? replyPartLabel(r) : r.part_id}</bdi>
                   </Link>
                 ) : (
-                  <b style={{ overflowWrap: "anywhere" }}>{r.part_id}</b>
+                  <b style={{ overflowWrap: "anywhere" }}><bdi>{r.unverified_quote ? replyPartLabel(r) : r.part_id}</bdi></b>
                 )}
                 <small>
                   {[
-                    r.part_number,
+                    r.unverified_quote ? null : r.part_number,
                     procName(r.process),
                     r.machine ? `on ${r.machine}` : null,
                     r.source && !/STAND-IN/i.test(r.source) ? r.source : null,
@@ -521,7 +528,8 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
                 </small>
                 {r.unverified_quote ? (
                   <details style={{ overflowWrap: "anywhere" }}>
-                    <summary>Review reply · {r.shop || "Shop not given"}</summary>
+                    <summary>Review reply · <bdi>{r.shop || "Shop not given"}</bdi></summary>
+                    <small>Part <bdi>{r.part_id}</bdi></small>
                     <small style={{ whiteSpace: "pre-wrap" }}>{r.notes}</small>
                     <small>Confirm the supplier, revision, process, and quantity before logging a verified quote.</small>
                   </details>
@@ -537,7 +545,7 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
               </span>
               <span className="num">
                 <span className="sr">Cost each </span>
-                {r.actual_unit_cost_usd != null ? usd(r.actual_unit_cost_usd) : "—"}
+                {loggedUnitCost(r)}
               </span>
               <span className={cx("chip", r.stand_in ? "c-unk" : "c-ok")} style={{ justifySelf: "start" }}>
                 <i aria-hidden="true" />

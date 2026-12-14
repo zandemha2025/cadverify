@@ -32,7 +32,7 @@ const stories: { view: Demo; label: string; question: string; body: string; href
     view: "decision",
     label: "Sourcing",
     question: "Make it or buy it?",
-    body: "Compare an in-house estimate with a job shop estimate. If you have a supplier’s quote, use that instead. Save the numbers and your reasons with the part.",
+    body: "Compare in-house and job shop estimates with any supplier quote. Keep the quote separate from what you pay today. Save your decision and reasons with the part.",
     href: "/teams/sourcing",
     link: "How to compare a quote",
   },
