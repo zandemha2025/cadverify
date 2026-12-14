@@ -246,7 +246,7 @@ def make_now_estimate(cost_result_json: dict, *, at_opening_qty: bool = False,
     # wins, the recommendation carries its price but no internal cost lines.
     if rec.get("same_process_outside") is True:
         amount = rec.get("unit_cost_usd")
-        if type(amount) not in (float, int) or not math.isfinite(amount) or amount < 0:
+        if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not 0 <= amount < math.inf:
             return None
         return {"process": process, "material": material, "quantity": q, "unit_cost_usd": amount,
                 "dfm_ready": rec.get("dfm_ready", True), "same_process_outside": True}
