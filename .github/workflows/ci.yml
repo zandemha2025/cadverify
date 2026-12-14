@@ -663,6 +663,7 @@ jobs:
             ${{ runner.temp }}/decision-proof/progress/stored-*-result.png
             ${{ runner.temp }}/decision-proof/progress/progress.json
             ${{ runner.temp }}/decision-proof/coverage/material-*.png
+            ${{ runner.temp }}/decision-proof/coverage/repriced*.png
             ${{ runner.temp }}/decision-proof/coverage/results.json
             ${{ runner.temp }}/decision-proof/coverage/compare-*.png
             ${{ runner.temp }}/decision-proof/coverage/breakdown-finished.png
@@ -679,6 +680,8 @@ jobs:
             ${{ runner.temp }}/decision-proof/disruption/owned-stock.png
             ${{ runner.temp }}/decision-proof/disruption/carrying-hold.png
             ${{ runner.temp }}/decision-proof/commercial/results.json
+            ${{ runner.temp }}/decision-proof/commercial/run-original.png
+            ${{ runner.temp }}/decision-proof/commercial/failure.png
             ${{ runner.temp }}/decision-proof/commercial/adjustment-link*.png
             ${{ runner.temp }}/decision-proof/commercial/report-exclusions-390.png
             ${{ runner.temp }}/decision-proof/weldment/results.json

@@ -10,6 +10,9 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
     ["-c", "from tests.test_mechanical_disconnects import _undercut_block; import sys; sys.stdout.buffer.write(_undercut_block().export(file_type='stl'))"],
     { cwd: "backend" },
   );
+  const hash = createHash("sha256").update(block).digest("hex");
+  const path = "/app/part/" + hash;
+  const recheck = "/api/proxy/parts/" + hash + "/recheck";
   const nav = p.getByRole("navigation", { name: "Questions about this part" });
   const lens = (name) => nav.getByRole("button", { name }).click();
   const quantity = p.getByRole("group", { name: "Quantity", exact: true });
@@ -31,12 +34,14 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
     return report;
   }
 
+  async function recheckReport(tab, response) {
+    const body = await response.json();
+    return response.status() === 202 ? (await req(tab, "checks/" + body.check_id)).data.result : body;
+  }
+
   // The original tab still owns the File. A separate tab can only use the saved part.
   async function storedSpecs(upload) {
     const tab = await p.context().newPage();
-    const hash = createHash("sha256").update(block).digest("hex");
-    const path = "/app/part/" + hash;
-    const recheck = "/api/proxy/parts/" + hash + "/recheck";
     const group = tab.getByRole("radiogroup", { name: "Material class" });
     const plastic = group.getByRole("radio", { name: /^Plastic/ });
     const automatic = group.getByRole("radio", { name: /^Automatic/ });
@@ -70,11 +75,10 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
       const material = new URL(response.url()).searchParams.get("material_class");
       rec(user ? "Choosing Plastic requests the retained part" : "Automatic requests a fresh material decision",
         response.ok() && material === (user ? "polymer" : "auto") && !response.request().postDataBuffer()?.length);
-      const body = await response.json();
       // The UI follows a queued job and updates ?record= only when its price arrives.
       await tab.waitForURL(url => url.pathname === path && url.searchParams.has("record") &&
         url.searchParams.get("record") !== prior, { timeout: 90_000 });
-      const report = response.status() === 202 ? (await req(tab, "checks/" + body.check_id)).data.result : body;
+      const report = await recheckReport(tab, response);
       const id = report.saved?.id;
       const source = user ? "USER" : "DEFAULT";
       rec(user ? "Choosing Plastic records USER for the same class" : "Automatic restores DEFAULT in the saved record",
@@ -109,7 +113,6 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
 
   async function compareSaved(aluminum, plastic) {
     const tab = await p.context().newPage();
-    const hash = createHash("sha256").update(block).digest("hex");
     try {
       await tab.goto("/app/parts/compare?" + new URLSearchParams({ a: aluminum, b: plastic }));
       const lot = button(tab.getByRole("group", { name: "Quantity", exact: true }), "10,000");
@@ -138,7 +141,7 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
       await view(tab, "compare-320");
 
       await tab.setViewportSize({ width: 1340, height: 890 });
-      await tab.goto("/app/part/" + hash + "/cost?" + new URLSearchParams({ decision: aluminum, tab: "compare" }));
+      await tab.goto(path + "/cost?" + new URLSearchParams({ decision: aluminum, tab: "compare" }));
       const mill = button(tab, "Open 3-axis milling at 10,000 in the sheet");
       await mill.click();
       const detail = tab.getByRole("complementary", { name: "This cell, line by line" });
@@ -207,28 +210,48 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
     preview.includes("$51.44 each by 3-axis milling at 25") && preview.includes("$157.50 once for the order"));
   await view(p, "preview");
   const [response] = await Promise.all([
-    p.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/recheck")),
+    p.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === recheck),
     p.getByRole("button", { name: /^Price 25/ }).click(),
   ]);
-  rec("Repricing uses the retained file", response.ok());
+  rec("Repricing uses the retained file", response.ok() && !response.request().postDataBuffer()?.length);
   const selected = button(quantity, "25");
-  await selected.waitFor();
-  await p.waitForURL((url) => url.searchParams.get("qty") === "25" && url.searchParams.has("record"));
+  await p.waitForURL((url) => url.pathname === path && url.searchParams.get("qty") === "25" && url.searchParams.has("record"),
+    { timeout: 90_000 });
+  const report = await recheckReport(p, response);
+  const id = report.saved?.id;
+  const mill25 = report.estimates.find(e => e.process === "cnc_3axis" && e.quantity === 25);
+  const breakdown = sheet.getByRole("link", { name: "Open the cost breakdown", exact: true });
+  async function showsReprice() {
+    await selected.waitFor();
+    const url = new URL(p.url());
+    const target = new URL(await breakdown.getAttribute("href"), url);
+    return url.pathname === path && url.searchParams.get("lens") === "cost" && url.searchParams.get("qty") === "25" &&
+      url.searchParams.getAll("record").length === 1 && url.searchParams.get("record") === id &&
+      target.origin === url.origin && target.pathname === path + "/cost" && target.searchParams.get("decision") === id &&
+      target.searchParams.get("proc") === mill25.process && target.searchParams.get("material") === mill25.material &&
+      target.searchParams.get("q") === "25" && await selected.getAttribute("aria-pressed") === "true" &&
+      (await caption.innerText()).includes("3-axis milling · " + mill25.material + " · $51.44 each");
+  }
   rec("Setup and inspection survive a quantity change",
-    await selected.getAttribute("aria-pressed") === "true" && (await caption.innerText()).includes("$51.44"));
+    mill25?.unit_cost_usd === 51.44 && mill25.operation_scope?.setup?.count === 2 && await showsReprice());
   rec("The stored recheck supersedes the upload",
-    new URL(p.url()).searchParams.get("record") !== metal.saved.id && !(await button(quantity, "2,000").count()));
+    !!id && id !== metal.saved.id && id !== upload.saved.id && report.recheck?.source === "kept" &&
+    report.recheck.mesh_hash === hash && !(await button(quantity, "2,000").count()));
   await view(p, "repriced");
-  await p.locator(".hud a").filter({ hasText: "History" }).click();
-  await p.waitForURL((url) => url.pathname.endsWith("/history"));
-  await p.goBack();
-  await selected.waitFor();
-  rec("Back from history keeps the new record over the cached upload",
-    await selected.getAttribute("aria-pressed") === "true" && (await caption.innerText()).includes("$51.44"));
-  await p.reload();
-  await selected.waitFor();
-  rec("Reopened price keeps the requested quantity",
-    await selected.getAttribute("aria-pressed") === "true" && (await caption.innerText()).includes("$51.44"));
+  try {
+    await p.locator(".hud").getByRole("link", { name: /^History/ }).click();
+    await p.waitForURL(url => url.pathname === path + "/history");
+    await p.getByRole("complementary", { name: "Decision history" }).waitFor();
+    await p.goBack();
+    rec("Back from history keeps the new record over the cached upload", await showsReprice());
+    await view(p, "repriced-back");
+    await p.reload();
+    rec("Reopened price keeps the requested quantity", await showsReprice());
+    await view(p, "repriced-reload");
+  } catch (error) {
+    await view(p, "repriced-navigation-failure").catch(() => {});
+    throw error;
+  }
 
   for (const width of [1280, 640, 390, 320]) {
     await p.setViewportSize({ width, height: width === 320 ? 790 : 920 });
@@ -286,7 +309,7 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
         (await coverage.innerText()).includes("5-axis milling · 1 setup") && (await rank.getByRole("button").count()) === 1);
     } else {
       rec(mode + " rows do not point to a price breakdown",
-        !(await sheet.getByRole("link", { name: "Open the cost breakdown" }).count()));
+        !(await breakdown.count()));
       rec(mode + " rows supply no total", (await rank.getByRole("button").count()) === 0 &&
         (await caption.innerText()).includes("No price") && !(await sheet.innerText()).includes("Cheapest at"));
       if (mode === "damaged") {

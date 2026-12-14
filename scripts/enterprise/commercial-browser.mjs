@@ -206,26 +206,37 @@ await checkWorkspace(async (workspace) => {
   await p.goto(run);
   const basis = p.getByText("This report compares current observations", { exact: false });
   await basis.scrollIntoViewIfNeeded();
+  rec("The run separates saved estimates from later prices", (await basis.innerText()).includes("Later estimates"));
+  await view(p, "run-original");
   const downloadPdf = button(p, "Download PDF");
-  const pdfLink = link(p, "Download PDF");
+  rec("The PDF has no unscoped download link", !(await link(p, "Download PDF").count()));
   const pdfUrl = new URL("/api/proxy/actuals/report.pdf", p.url());
   pdfUrl.searchParams.set("run", fx.held_run);
+  // Keep the original binary response before Chromium converts it to a Blob.
+  // A second request could produce a different generation time.
+  let sent;
+  await p.route(url => url.href === pdfUrl.href, async route => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    sent = await response.body();
+    await route.fulfill({ response });
+  }, { times: 1 });
   const [pdf, download] = await Promise.all([
     p.waitForResponse((r) => r.request().method() === "GET" && r.url() === pdfUrl.href, { timeout: 30000 }),
     p.waitForEvent("download", { timeout: 30000 }),
     downloadPdf.click(),
   ]);
-  const scope = pdf.request().headers();
+  rec("The PDF request names the signed-in account",
+    await pdf.request().headerValue("x-scalecad-account-id") === String(workspace.acc.id));
+  rec("The PDF request names the run's workspace",
+    await pdf.request().headerValue("x-scalecad-workspace-id") === fx.report_org);
+  rec("The report endpoint returns a PDF for this run",
+    pdf.status() === 200 && pdf.headers()["content-type"]?.split(";")[0].trim().toLowerCase() === "application/pdf");
   const bytes = readFileSync(await download.path());
+  rec("The saved report starts with a PDF signature", bytes.subarray(0, 5).toString() === "%PDF-");
   rec(
     "An eligible run shows the saved estimate basis and offers the scoped PDF",
-    (await basis.innerText()).includes("Later estimates") &&
-      !(await pdfLink.count()) &&
-      !!scope["x-scalecad-account-id"] && !!scope["x-scalecad-workspace-id"] &&
-      pdf.status() === 200 && pdf.headers()["content-type"]?.split(";")[0].trim().toLowerCase() === "application/pdf" &&
-      bytes.subarray(0, 5).toString() === "%PDF-" && bytes.equals(await pdf.body()),
+    !!sent && bytes.equals(sent),
   );
-  await view(p, "run-original");
   await p.goto("/app/decisions/evidence?tab=impact");
   await p.getByRole("heading", { name: "Quarantine historical results" }).waitFor();
   rec(

@@ -73,7 +73,7 @@ async def prepare():
             app = FastAPI()
             app.include_router(router, prefix="/api/v1")
             receipt = await packaged(app, Path(tmp), org, token, web)
-            return {"historical": old, "held_run": run_id, **receipt}
+            return {"historical": old, "held_run": run_id, "report_org": org, **receipt}
         finally:
             async with get_session_factory()() as db, db.begin():
                 key = (await db.scalars(select(ApiKey).filter_by(org_id=org, prefix=prefix))).one()
