@@ -517,6 +517,21 @@ try {
     await pilot.getByRole('alert').filter({hasText:'company and question'}).waitFor();
     assert.equal(attempts.length,0,'A workflow does not replace a missing question');
     await question.fill(original);
+    if (!edit) {
+      const extra = pilot.locator('input[name="website"]');
+      await extra.evaluate(node => { node.value = "https://workshop.example"; });
+      await requestButton.click();
+      await pilot.getByRole('alert').filter({hasText:'send again'}).waitFor();
+      assert.equal(await extra.inputValue(), '');
+      assert.equal(attempts.length, 0);
+      assert.equal(await receipt.count(), 0);
+      assert.equal(await question.inputValue(), original);
+      assert.equal(await pilot.getByLabel('Work email').inputValue(), 'review@example.test');
+      await pilot.screenshot({
+        path: new URL('pilot-autofill.png',output).pathname, animations: 'disabled',
+        mask: [pilot.locator('input[type="email"],input[name="company"],textarea')],
+      });
+    }
     try {
       await requestButton.click();
       await pilot.getByRole('button',{name:'Sending…'}).waitFor();
@@ -548,7 +563,7 @@ try {
     assert.equal(await receipt.getByText('CV-'+attempts.at(-1),{exact:true}).count(),1);
     await page.unroute(pilotPath);
   }
-  evidence.checks.push('Pilot intake fixture checks a lost response, unchanged retry, edited retry and stale receipt');
+  evidence.checks.push('Pilot intake fixture checks accidental autofill, a lost response, unchanged retry, edited retry and stale receipt');
   await page.setViewportSize({width:320,height:740});
   await page.goto(base, {waitUntil:'load'});
   await checkPublicPage(page,'/');

@@ -70,6 +70,12 @@ export function PilotForm({ initialWorkflow }: { initialWorkflow?: string }) {
     const form = new FormData(formElement);
     const submission = pilotSubmission(form, previous.current);
     if (!submission) {
+      const extra = formElement.elements.namedItem("website");
+      if (extra instanceof HTMLInputElement && extra.value) {
+        extra.value = "";
+        setError("An extra field was filled in automatically. We cleared it. Review your details and send again.");
+        return;
+      }
       setError("Enter your work email, company and question, then choose a workflow.");
       return;
     }
