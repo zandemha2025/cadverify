@@ -1,21 +1,37 @@
 {
   "homepage": {
-    "minimum": 36,
+    "minimum": 45,
     "required": [
-      "One anonymous file action without public offers",
+      "Homepage comes from the selected build",
+      "One account action in the introduction without samples or sales links",
+      "File handling is linked before signup",
       "/developers retires to the local homepage",
       "/sample?view=design retires to the local homepage",
       "/pricing retires to the local homepage",
+      "/plans retires to the local homepage",
       "A canceled V4 checkout returns to billing",
-      "320 rtl keeps the picker readable and reachable",
+      "320 rtl keeps account creation readable and reachable",
       "Escape returns focus to the menu button",
-      "844 reduced motion keeps the picker usable",
+      "844 reduced motion keeps account creation usable",
+      "The demo offers local video, captions and a direct signup",
+      "The demo opens four decisions with the limits of the example",
+      "Which file do I need? opens from the keyboard",
+      "Can I use an estimate as a quote? opens from the keyboard",
+      "Security explains who can see saved designs",
+      "Saved files, training and deletion limits are explained",
+      "No unsolicited tracking dialog or choice",
+      "Escaping the draft does not grant consent",
       "Declining leaves all three processors off",
-      "/login keeps the selected part private and readable",
-      "Removed parts do not reappear on signup",
-      "No file, account request or telemetry before consent"
+      "Declining still applies after the account round trip",
+      "A synthetic file drop does not start an upload or account flow",
+      "Keyboard entry opens the two-field signup without a staged part",
+      "The signup form links to the account privacy notice",
+      "Returning visitors can sign in without supplying a design",
+      "Signup stays empty after switching back from sign-in",
+      "No file, account request or telemetry before consent",
+      "No page errors"
     ],
-    "artifact": "held-signup.png"
+    "artifact": "signup-390.png"
   },
   "fusion-guide": {
     "minimum": 12,

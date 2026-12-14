@@ -349,13 +349,16 @@ async function run(browser, proof) {
   assert.equal(removed.status(), 200);
   const result = await removed.json();
   assert(result.id && result.target === key && result.scope === "part");
-  const receipt = page.getByRole("dialog", { name: "Part deleted" });
-  await receipt.getByRole("status").filter({ hasText: "Deleted. The stored file and every record of it are gone." }).waitFor({ timeout: 75_000 });
+  const receipt = page.getByRole("dialog", { name: "Part deletion receipt" });
+  await receipt.getByRole("status").filter({ hasText: "ScaleCAD removed the part from the catalog. File cleanup is complete for active storage. Backups and earlier versions may remain." }).waitFor({ timeout: 75_000 });
   assert((await receipt.innerText()).includes(result.id));
   const persisted = await api("/api/proxy/data-deletions/" + encodeURIComponent(result.id));
   assert.equal(persisted.id, result.id);
   assert.equal(persisted.target, key);
   assert.equal(persisted.status, "done");
+  assert.equal(persisted.files.state, "complete");
+  assert.equal(persisted.files.final_sweep_due_at, null);
+  assert(persisted.completed_at);
   assert.equal(persisted.removed.cost_records, 1);
   assert.equal(persisted.files.steps_done, persisted.files.steps_total);
   assert(persisted.files.removed > 0);
