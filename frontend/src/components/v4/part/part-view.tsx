@@ -59,8 +59,8 @@ export interface MeshSource {
   faceHash: string | null;
   faceSpace: "analysis" | "preview";
   kind: "glb" | "stl";
-  /** live: fetched for this check · cache: this browser's copy · stored: built from the kept source file · drop: from a dropped copy */
-  origin: "live" | "cache" | "stored" | "drop" | null;
+  /** live: fetched for this check · stored: built from the kept source file · drop: from a dropped copy */
+  origin: "live" | "stored" | "drop" | null;
   loading: boolean;
   error: string | null;
   /** The 3D view didn't come because the server stayed busy (not because of the file). */
@@ -464,7 +464,6 @@ export function PartView({
               ) : null}
               <RatesChip />
               <OrientChip />
-              {mesh.origin === "cache" && has3d ? <span className="src s-typ">3D from this browser&apos;s copy</span> : null}
               {mesh.origin === "stored" && has3d ? <span className="src s-typ">3D from the kept source file</span> : null}
             </span>
           </div>

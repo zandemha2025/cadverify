@@ -28,8 +28,11 @@ import { busySignal, type BusySignal } from "@/lib/verify/busy";
 import { assemblyAnalysis, assemblyGlb, paidGate, type AssemblyAnalysisOut, type AssemblyGlbOut, type AssemblyWaitOptions } from "./assembly-calls";
 import type { AssemblyModel } from "@/lib/verify/assembly";
 import type { Disposition } from "./model";
-import { getCachedMesh, putCachedMesh } from "./mesh-cache";
+import { loadStoredPreview, type MeshResult } from "./mesh-cache";
 import { plainError } from "./plain-errors";
+import { beginLocalWork } from "./store-activity";
+
+export { fetchSourceKept, type PartMesh } from "./mesh-cache";
 
 export interface SavedPart {
   decisions: CostDecisionSummary[];
@@ -167,10 +170,13 @@ export async function recheckStored(
   if (opts.overrides && Object.keys(opts.overrides).length) q.set("overrides", JSON.stringify(opts.overrides));
   if (opts.units === "inch") q.set("units", "inch");
   let res: Response;
+  const finish = beginLocalWork();
   try {
     res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/recheck${q.toString() ? `?${q}` : ""}`, { method: "POST" });
   } catch {
     throw new RecheckError("The re-check couldn’t reach the server. Try again.", 0, false);
+  } finally {
+    finish();
   }
   const body = await res.json().catch(() => null);
   if (!res.ok) {
@@ -204,49 +210,11 @@ export async function recheckStored(
 
 /* ── the part's kept source, in 3D ──────────────────────────────────────── */
 
-/** Is the exact uploaded file kept with the record in this organization? null when it couldn't be asked. */
-export async function fetchSourceKept(key: string): Promise<boolean | null> {
-  try {
-    const res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/source-status`, { cache: "no-store" });
-    if (res.status === 404) return false;
-    if (!res.ok) return null;
-    const body = (await res.json().catch(() => null)) as { kept?: unknown } | null;
-    return body?.kept === true;
-  } catch {
-    return null;
-  }
+/** A saved preview comes from this workspace's kept file. A live check
+ * or an explicitly re-picked file has its own in-memory preview in store.ts. */
+export function loadPartMesh(key: string, _filename: string | null, onKept?: (kept: boolean | null) => void): Promise<MeshResult> {
+  return loadStoredPreview(key, fetchStoredMesh, onKept);
 }
-
-export interface PartMesh {
-  blob: Blob;
-  faceHash: string | null;
-  faceSpace: "analysis" | "preview";
-  /** cache: this browser's copy · stored: built on the server from the kept source file */
-  origin: "cache" | "stored";
-}
-
-/**
- * 3D for a saved part: this browser's copy first, else the organization's kept
- * source tessellated on the server (the same analysis face space as a check), which
- * is then kept in this browser too. Opening it never uses a check.
- */
-export async function loadPartMesh(key: string, filename: string | null, onKept?: (kept: boolean | null) => void): Promise<{ mesh: PartMesh | null; kept: boolean | null; error: string | null }> {
-  const [cached, kept] = await Promise.all([getCachedMesh(key), fetchSourceKept(key)]);
-  // Whether the file is kept is known now; the 3D (possibly megabytes on a phone) can follow.
-  onKept?.(kept);
-  if (cached) return { mesh: { blob: cached.blob, faceHash: cached.faceHash, faceSpace: cached.faceSpace, origin: "cache" }, kept, error: null };
-  if (kept !== true) return { mesh: null, kept, error: null };
-  // One build per part at a time: a page that asks twice (or two views of the same part) share it,
-  // so a part's own requests don't fill the organization's three analysis slots (buyer-05).
-  let flight = storedMeshInFlight.get(key);
-  if (!flight) {
-    flight = fetchStoredMesh(key, filename, kept).finally(() => storedMeshInFlight.delete(key));
-    storedMeshInFlight.set(key, flight);
-  }
-  return flight;
-}
-
-const storedMeshInFlight = new Map<string, Promise<{ mesh: PartMesh | null; kept: boolean | null; error: string | null }>>();
 
 const BUSY_RETRIES = 2;
 
@@ -254,7 +222,8 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchStoredMesh(key: string, filename: string | null, kept: boolean | null): Promise<{ mesh: PartMesh | null; kept: boolean | null; error: string | null }> {
+async function fetchStoredMesh(key: string): Promise<MeshResult> {
+  const kept = true;
   try {
     let res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/preview.glb?units=mm`, { cache: "no-store" });
     // Busy (the organization's or the server's analysis slots are full): wait as the server asks, then try again.
@@ -273,7 +242,6 @@ async function fetchStoredMesh(key: string, filename: string | null, kept: boole
     if (!blob.size) return { mesh: null, kept, error: "The 3D view of the kept file came back empty." };
     const faceHash = res.headers.get("x-mesh-face-hash");
     const faceSpace = res.headers.get("x-mesh-face-space") === "analysis" ? "analysis" : "preview";
-    void putCachedMesh({ hash: key, blob, faceHash, faceSpace, filename: filename ?? "", savedAt: Date.now() });
     return { mesh: { blob, faceHash, faceSpace, origin: "stored" }, kept, error: null };
   } catch {
     return { mesh: null, kept, error: "The 3D view of the kept file couldn't reach the server." };

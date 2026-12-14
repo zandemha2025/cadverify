@@ -21,6 +21,8 @@ import { cx } from "./ui";
 import { WorkBar } from "./work/work-bar";
 import { useFocusTrap } from "./moments/focus";
 import { checkBlockedLine } from "./viewer-access";
+import { retireLegacyPreviews } from "./part/mesh-cache";
+import { switchBlockReason } from "./part/store-activity";
 import { primeLengthUnit } from "./units/use-units";
 import { navOverflow } from "./nav-overflow";
 import { readSingleKeyShortcuts, writeSingleKeyShortcuts } from "./single-key-shortcuts";
@@ -95,6 +97,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       .catch(() => setUsage(null));
   }, []);
   // The person's length unit, read first thing on every page of the app (me-15).
+  React.useEffect(() => { void retireLegacyPreviews(); }, []);
   React.useEffect(() => primeLengthUnit(), []);
   React.useEffect(() => {
     refreshUsage();
@@ -133,8 +136,9 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
   const pickFile = React.useCallback(() => {
     if (checkBlocked) router.push(R.check);
+    else if (usage?.phone_verification_required) router.push(R.phone + "?next=" + encodeURIComponent(R.check));
     else fileRef.current?.click();
-  }, [checkBlocked, router]);
+  }, [checkBlocked, router, usage?.phone_verification_required]);
 
   // Back from Stripe Checkout (?upgraded=1): say so once; the webhook may land a moment later.
   const [upgraded, setUpgraded] = React.useState(false);
@@ -233,7 +237,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             }}
           />
           <Bell />
-          <AccountMenu usage={usage} orgs={orgs} setOrgs={setOrgs} singleKeys={singleKeys} onShortcuts={() => setShortcuts(true)} />
+          <AccountMenu usage={usage} orgs={orgs} singleKeys={singleKeys} onShortcuts={() => setShortcuts(true)} />
         </header>
         {upgraded ? (
           <div className="toast" role="status" style={{ position: "absolute", right: 20, top: 66, zIndex: 20 }}>
@@ -288,18 +292,16 @@ function Bell() {
 function AccountMenu({
   usage,
   orgs,
-  setOrgs,
   singleKeys,
   onShortcuts,
 }: {
   usage: Usage | null;
   orgs: Orgs | null;
-  setOrgs: (orgs: Orgs) => void;
   singleKeys: boolean;
   onShortcuts: () => void;
 }) {
   const { user, signOut } = useAuth();
-  const router = useRouter();
+  const [switchError, setSwitchError] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
   const [askOut, setAskOut] = React.useState(false);
   const [switching, setSwitching] = React.useState(false);
@@ -408,14 +410,17 @@ function AccountMenu({
                 disabled={switching}
                 onChange={async (e) => {
                   const id = e.target.value;
+                  const reason = switchBlockReason();
+                  setSwitchError(reason);
+                  if (reason) return;
                   setSwitching(true);
                   try {
                     const r = await fetch(`${API_BASE}/orgs/switch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ org_id: id }) });
-                    if (r.ok) {
-                      setOrgs({ ...orgs, active: id });
-                      router.refresh();
-                    }
-                  } finally {
+                    if (!r.ok) throw new Error();
+                    // Discard the old workspace's routes, searches and in-memory models.
+                    window.location.replace(R.home);
+                  } catch {
+                    setSwitchError("Couldn’t switch organizations. Refresh the page and try again.");
                     setSwitching(false);
                   }
                 }}
@@ -428,6 +433,7 @@ function AccountMenu({
               </select>
             </label>
           ) : null}
+          {switchError && <p role="alert" style={{ margin: "0 10px 8px" }}>{switchError}</p>}
           {usage && !usage.unlimited ? (
             <div style={{ margin: "0 10px 8px", padding: "10px 12px", borderRadius: 12, background: "rgba(20,24,31,.04)", display: "flex", flexDirection: "column", gap: 6 }}>
               <span style={{ display: "flex", justifyContent: "space-between" }}>

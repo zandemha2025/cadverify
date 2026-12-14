@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 import { R } from "../routes";
 import { Chip, Sheet, cx } from "../ui";
 import { registerWork, removeWork, runKey } from "../work/work-bar";
+import { beginLocalWork } from "../part/store-activity";
 import { PILOT_HREF } from "../moments/pilot-gate";
 import { PHONE_WHY, PhoneSteps } from "../moments/phone-gate";
 import { saveBlob } from "./common";
@@ -194,6 +195,7 @@ export function CatalogStartSheet({ access, onStarted }: { access: CatalogAccess
       setPhoneStep(true);
       return;
     }
+    const finish = beginLocalWork();
     try {
       let zip: Blob;
       let zipName: string;
@@ -215,6 +217,7 @@ export function CatalogStartSheet({ access, onStarted }: { access: CatalogAccess
       }
       setPhase({ k: "uploading", frac: 0 });
       let run = await startCatalogRun({ zip, zipName, list: listCopy, materialClass: material || undefined, quantity: qtyVal }, (frac) => setPhase({ k: "uploading", frac }));
+      finish(); // The server now owns the ZIP, even while it unpacks.
       if (run.preparing) {
         // A large ZIP is unpacked on ScaleCAD's worker; the run's parts are known once it's done.
         setPhase({ k: "unpacking", name: zipName });
@@ -242,6 +245,8 @@ export function CatalogStartSheet({ access, onStarted }: { access: CatalogAccess
         return;
       }
       setPhase({ k: "err", title: refusalTitle(e2), message: e2.message, code: e2.code, batchId: e2.batchId, problems: listProblemsOf(e2.detail) });
+    } finally {
+      finish();
     }
   };
 

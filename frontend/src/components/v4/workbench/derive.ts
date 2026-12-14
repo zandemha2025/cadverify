@@ -941,12 +941,8 @@ export type ThreeSource =
   | { kind: "kept-error"; text: string }
   | { kind: "needs-file"; text: string };
 
-/**
- * Where the Summary's 3D view comes from, like the part page: the file in this
- * tab, else the part's kept preview (this browser's copy, or the file the
- * organization kept, built on the server; no check used). Only when neither
- * exists does it ask for the file, and it says why.
- */
+/** Use the file in this tab, then the authorized server preview. Explain
+ * when the person needs to choose the file again. */
 export function threeSource(o: {
   hasFile: boolean;
   /** the part's mesh hash; null without one */

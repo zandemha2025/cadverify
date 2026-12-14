@@ -10,7 +10,7 @@ import * as React from "react";
 import { ConfirmButton } from "../ui";
 import { forget } from "../home/data";
 import { forgetLoaded } from "../records/api";
-import { deleteCachedMeshes } from "../part/mesh-cache";
+import { forgetPartSessions } from "../part/store";
 import { deletePart, deletionStatus, partDeletionPreview } from "./api";
 import { fingerprint, linksLine, partRemovalLines, receiptLine, type PartPreview, type Receipt } from "./words";
 import { useReadOnly } from "../read-only";
@@ -113,6 +113,12 @@ function DeletePartDialog({ partKey, fileName, onClose, onDeleted }: { partKey: 
   const id = React.useId();
   const close = done ? onDeleted : onClose;
   const { ref, onKeyDown } = useDialogFocus(close);
+  // This modal belongs to the part view. Dropping the live session while it
+  // is open would unmount the receipt as soon as the part disappears.
+  const removed = React.useRef<string[] | null>(null);
+  React.useEffect(() => () => {
+    if (removed.current) forgetPartSessions(removed.current);
+  }, []);
 
   React.useEffect(() => {
     let live = true;
@@ -131,7 +137,8 @@ function DeletePartDialog({ partKey, fileName, onClose, onDeleted }: { partKey: 
     try {
       const r = await deletePart(partKey, keepCopies);
       const gone = [partKey, ...(keepCopies ? [] : preview?.fixed_copies ?? [])];
-      void deleteCachedMeshes(gone);
+      if (ref.current) removed.current = gone;
+      else forgetPartSessions(gone); // The person navigated away during the request.
       forget("");
       forgetLoaded();
       setDone(r);
