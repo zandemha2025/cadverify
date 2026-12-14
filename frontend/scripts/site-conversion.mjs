@@ -881,14 +881,31 @@ try {
   const zone = page.getByRole("group", { name: "Drop a CAD file here" });
   const choose = zone.getByRole("button", { name: "Choose a file", exact: true });
   const long = makePart("حامل-部品-" + "x".repeat(95) + ".stl", 30);
-  await select(long, choose);
-  await zone.getByText(long.name, { exact: true }).waitFor();
-  await page.setViewportSize({ width: 320, height: 568 });
-  await center(zone);
-  await frame("long-320");
-  assert(await zone.getByRole("button", { name: "Check it", exact: true }).isEnabled());
-  assert.deepEqual(posts.filter(path => [validate, cost].includes(path)), [validate, cost]);
-  verified();
+  const lookups = [];
+  const watchFile = request => {
+    const url = new URL(request.url());
+    if (url.searchParams.has("mesh_hash") || url.pathname.includes("/uploads/multipart")) lookups.push(request.method());
+  };
+  page.on("request", watchFile);
+  try {
+    await select(long, choose);
+    await zone.getByText(long.name, { exact: true }).waitFor();
+    const action = zone.getByRole("button", { name: "Check it", exact: true });
+    const change = zone.getByRole("button", { name: "Choose another", exact: true });
+    for (const [width, height] of [[320, 568], [901, 768], [1024, 768], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await center(action);
+      await fits();
+      await frame("long-" + width);
+      assert(await action.isEnabled());
+      assert(await unobstructed(action) && await unobstructed(change), "Both file choices must be reachable");
+    }
+    assert.deepEqual(lookups, [], "Choosing a file for review cannot send a fingerprint");
+    assert.deepEqual(posts.filter(path => [validate, cost].includes(path)), [validate, cost]);
+    verified({ fileLookups: 0, widths: [320, 901, 1024, 1440] });
+  } finally {
+    page.off("request", watchFile);
+  }
 
   step("Returning user chooses a different file in the workspace");
   await page.setViewportSize({ width: 1440, height: 900 });

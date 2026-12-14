@@ -10,14 +10,14 @@ import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import { R } from "../routes";
 import { cx } from "../ui";
 import { UploadAccessNotice, useShell } from "../shell";
-import { accessNotice, allowanceNote } from "../upload-access";
-import { checkedBefore } from "../onboard/checked";
+import { accessNotice, reviewAllowance } from "../upload-access";
 import { FileTrustLine } from "../trust/file-line";
-import { CAD_LIMIT, needsStoredCheck } from "@/lib/upload-limit";
+import { CAD_LIMIT } from "@/lib/upload-limit";
 import { cadChoiceIssue } from "@/lib/cad-choice";
 import { contextLine, type CheckContext } from "./check-context";
 import { LENSES } from "./ctx";
 import { LinkForm, useLinkImportEnabled } from "./link-field";
+import "./start.css";
 
 function mb(n: number): string {
   return `${(n / 1048576).toFixed(n < 1048576 ? 2 : 1)} MB`;
@@ -61,17 +61,6 @@ export function StartScreen({
   const [linking, setLinking] = React.useState(false);
   const issue = file ? cadChoiceIssue(file) : null;
   const [multiple, setMultiple] = React.useState(false);
-  // A file checked before doesn't use another check (a check means a part).
-  const [seen, setSeen] = React.useState<{ file: File; checked: boolean | null } | null>(null);
-  React.useEffect(() => {
-    // A big or compressed file isn't read here: its fingerprint is taken on the worker.
-    if (uploadAccess !== "ready" || !file || issue || needsStoredCheck(file)) return;
-    let live = true;
-    void checkedBefore(file).then((checked) => live && setSeen({ file, checked }));
-    return () => {
-      live = false;
-    };
-  }, [file, issue, uploadAccess]);
   React.useEffect(() => {
     listMachines().then((p) => setMachines(p.machines.length)).catch(() => setMachines(null));
     fetchCostDecisions({ limit: 1 }).then((p) => setChecked(p.cost_decisions.length)).catch(() => setChecked(null));
@@ -86,9 +75,6 @@ export function StartScreen({
       <b>{usage.remaining}</b> {usage.plan === "pro" ? `of ${usage.cap} Pro checks left` : "free checks"}
     </span>
   );
-  const before = file && seen?.file === file && seen.checked === true;
-  const uses = before ? "checked before, so it doesn’t use another check" : allowanceNote(usage) ??
-    (usage ? `uses 1 of ${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} ${usage.remaining === 1 ? "check" : "checks"}` : "");
   const steps: [string, string, boolean | null, string | null][] = [
     ["First part", "A STEP, STL or IGES file.", checked == null ? null : checked > 0, null],
     ["Service conditions", "Rules out materials that won't survive heat, pressure or chemicals.", null, R.setup],
@@ -99,9 +85,8 @@ export function StartScreen({
   const done = steps.filter((s) => s[2] === true).length;
   const nowIdx = steps.findIndex((s) => s[2] !== true);
   return (
-    <main className="world pv" aria-label="Check a part">
+    <main className="world pv start-part" aria-label="Check a part">
       <section className="stage" aria-label="Check a part">
-        <div className="floor" />
         <div className="pagehead">
           <h1 className="ptitle">Check a part</h1>
           <p className="pmeta">
@@ -111,7 +96,7 @@ export function StartScreen({
             {carriedLine ? <span className="carried">From the cost breakdown: {carriedLine}</span> : null}
           </p>
         </div>
-        {notice ? <div style={{ position: "absolute", left: "calc(33% - 300px)", width: 600, top: 96, zIndex: 3 }}>{notice}</div> : null}
+        {notice ? <div className="start-notice">{notice}</div> : null}
         {accessNotice[uploadAccess] ? (
           <div className="plinth"><UploadAccessNotice /></div>
         ) : checkBlocked ? (
@@ -162,9 +147,9 @@ export function StartScreen({
             </svg>
           </span>
           <b aria-live="polite" dir="auto" style={{ overflowWrap: "anywhere", maxWidth: "100%" }}>{file ? file.name : over ? "Drop one file" : linking ? "Paste a share link" : "Drop a STEP, STL or IGES file"}</b>
-          <span role={issue ? "alert" : undefined}>{file ? (issue ? issue : `${mb(file.size)} · ready to check · ${uses}`) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
+          <span role={issue ? "alert" : undefined}>{file ? (issue ? issue : <>{mb(file.size)} · Ready to check<br />{reviewAllowance(usage)}</>) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
           {file ? (
-            <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6 }}>
+            <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", justifyContent: "center" }}>
               {issue ? null : (
                 <button className="btn go" type="button" onClick={onCheck}>
                   Check it
@@ -210,7 +195,6 @@ export function StartScreen({
           />
         </div>
         )}
-        <p className="five">Available after a check</p>
       </section>
       <aside className="sheet" aria-label="Getting started">
         <div className="top">
@@ -266,14 +250,14 @@ export function StartScreen({
           ) : null}
         </div>
       </aside>
-      <div className="dial preview" aria-label="The five views every part gets" role="group">
-        {LENSES.map(([k, a, b]) => (
-          <span key={k}>
-            {a}
-            <small>{b}</small>
-          </span>
-        ))}
-      </div>
+      <section className="start-answers" aria-label="The five views every part gets">
+        <p>After the check</p>
+        <dl>
+          {LENSES.map(([k, title, detail]) => (
+            <div key={k}><dt>{title}</dt><dd>{detail}</dd></div>
+          ))}
+        </dl>
+      </section>
     </main>
   );
 }

@@ -36,6 +36,11 @@ export function allowanceNote(usage: Usage | null): string | null {
   return null;
 }
 
+export function reviewAllowance(usage: Usage | null): string {
+  if (!usage) return "";
+  return allowanceNote(usage) ?? "A new file uses 1 check. Rechecking the same name and contents uses none.";
+}
+
 function allowance(value: unknown): value is Usage {
   if (!value || typeof value !== "object") return false;
   const u = value as Partial<Usage>;

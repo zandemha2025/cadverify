@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accessReader, allowanceNote, checkoutNotice, initialAccess, uploadAccess } from "./upload-access.ts";
+import { accessReader, allowanceNote, checkoutNotice, reviewAllowance, initialAccess, uploadAccess } from "./upload-access.ts";
 
 const trial = { plan: "trial", unlimited: false, used: 1, cap: 5, remaining: 4, phone_verification_required: false };
 const phone = { ...trial, phone_verification_required: true };
@@ -114,4 +114,16 @@ test("a checkout return only confirms a plan the account actually has", () => {
   assert.equal(checkoutNotice(pro), "Pro is active. 120 checks a month.");
   assert.equal(checkoutNotice({ ...pro, uploadAccess: "pending" }), "Checking your plan…");
   assert.doesNotMatch(checkoutNotice(uploadAccess(pro.usage, null)), /Pro is active/);
+});
+
+test("a review explains the counting rule without inferring a charge from organization records", () => {
+  for (const usage of [trial, { ...trial, remaining: 1 }, { ...trial, plan: "pro" }]) {
+    const message = reviewAllowance(uploadAccess(usage, team).usage);
+    assert.match(message, /new file uses 1 check/i);
+    assert.match(message, /same name and contents/i);
+    assert.doesNotMatch(message, /checked before|already checked/i);
+  }
+  assert.equal(reviewAllowance(null), "");
+  assert.match(reviewAllowance(uploadAccess({ ...trial, remaining: 0 }, team).usage), /No new checks/);
+  assert.match(reviewAllowance(uploadAccess({ ...trial, unlimited: true, remaining: null, used: null, cap: null }, team).usage), /aren’t counted/);
 });
