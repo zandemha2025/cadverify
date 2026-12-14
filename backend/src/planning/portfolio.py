@@ -66,8 +66,8 @@ def _cash_result(cash, assigned, conflicts, option=None, *, hold=None, candidate
         flows = [{"day": 365 * year, "cents": net} for year in range(1, years + 1)]
     gap = _dated_flow_gap(cash, assigned)
     npv = None
-    known = rate is not None and investment is not None and net is not None
-    if known and assigned and not candidate_gap and flows and not gap:
+    covered = bool(assigned and not candidate_gap and flows and not gap)
+    if covered and rate is not None and investment is not None and net is not None:
         npv = round(
             sum(
                 Decimal(flow["cents"]) / (1 + Decimal(rate) / 10000) ** (Decimal(flow["day"]) / 365)

@@ -29,8 +29,8 @@ CONTROLS = {
     ),
     "DatedOrderSet": (
         "portfolio",
-        "and flows and not gap:",
-        "and flows:",
+        "and flows and not gap)",
+        "and flows)",
         "dated_cash::test_partial_booking_withholds_the_full_dated_estimate_but_keeps_known_annual_net",
         "The missing second order kept its dated cash flow",
         "assert 300 is None",
