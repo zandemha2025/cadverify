@@ -222,7 +222,7 @@ await checkWorkspace(async (workspace) => {
     (await basis.innerText()).includes("Later estimates") &&
       !(await pdfLink.count()) &&
       !!scope["x-scalecad-account-id"] && !!scope["x-scalecad-workspace-id"] &&
-      pdf.status() === 200 && pdf.headers()["content-type"]?.startsWith("application/pdf") &&
+      pdf.status() === 200 && pdf.headers()["content-type"]?.split(";")[0].trim().toLowerCase() === "application/pdf" &&
       bytes.subarray(0, 5).toString() === "%PDF-" && bytes.equals(await pdf.body()),
   );
   await view(p, "run-original");
