@@ -247,7 +247,57 @@
 }
 .scale b { display:block; font-weight:550; color:var(--ink) }
 .orderUpdate { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; white-space:nowrap }
-.visual .chart { aspect-ratio: 15/7; background: #fff }
+.pricePlot {
+  --bar: #354945;
+  --labor: #f46525;
+  padding: clamp(10px, 2vw, 24px);
+  font-size: clamp(15px, 1.25vw, 18px);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.plotHead, .costDetails dl > div { display:flex; justify-content:space-between; gap:8px }
+.plotHead { padding:6px 8px 10px; font-weight:550 }
+.pricePlot button {
+  display:grid;
+  width:100%;
+  grid-template-columns:18px 5.6ch minmax(0,1fr) 6.7ch;
+  align-items:center;
+  gap:clamp(6px,1vw,16px);
+  padding:12px 8px;
+  min-height:54px;
+  text-align:left;
+  border-radius:10px;
+}
+.pricePlot button:hover { background:#f4f6f5 }
+.pricePlot button[aria-pressed="true"] { background:#ecefeb; font-weight:600 }
+.pricePlot button > span:last-child { text-align:right }
+.choiceMark {
+  display:grid;
+  place-items:center;
+  width:18px;
+  height:18px;
+  border-radius:50%;
+  border:1px solid #828b86;
+}
+.pricePlot [aria-pressed="true"] .choiceMark { color:white; background:var(--ink); border-color:var(--ink) }
+.track { background:#e1e5e2; border-radius:4px; overflow:hidden }
+.track > span { display:flex; justify-content:flex-end; height:clamp(16px,1.8vw,24px); background:var(--bar) }
+.track > span > span { background:var(--labor) }
+.key { display:flex; flex-wrap:wrap; gap:6px 18px; margin:14px 8px 6px; color:#414d49; font-size:14px }
+.key span { display:flex; align-items:center; gap:7px }
+.key span::before { content:""; flex:none; width:12px; height:12px; background:var(--bar); border-radius:3px }
+.key span:last-child::before { background:var(--labor) }
+.costDetails summary {
+  padding-block:12px 8px;
+  min-height:44px;
+  color:var(--ink);
+  font-weight:550;
+  text-decoration:underline;
+  text-underline-offset:.22em;
+}
+.costDetails dl { margin:4px 0 14px; color:var(--ink); font-variant-numeric:tabular-nums }
+.costDetails dl > div { padding-block:5px; border-bottom:1px solid #e7ebe8 }
+.costDetails dd { font-weight:550 }
 .toolbar, .choices, .reading strong { display: flex; align-items:center; gap: 8px }
 .toolbar { justify-content: space-between; font-size:16px; font-weight: 550; padding: 14px 20px; flex-wrap:wrap }
 .toolbar:has(+ .finding) { background: #f5f6f8 }

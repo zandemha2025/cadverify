@@ -1,6 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
-import { DemoOrder, ProductDemo, type Demo } from "./product-demo";
+import { OrderUpdate, ProductDemo, type Demo } from "./product-demo";
 import { PartSpin } from "./product-intro";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { SiteCta, SiteShell } from "./site-shell";
@@ -41,7 +41,7 @@ function Preview({ view }: { view: NonNullable<DocumentPageProps["preview"]> }) 
       </figure>
     );
   }
-  return <DemoOrder><ProductDemo view={view} /></DemoOrder>;
+  return <><ProductDemo view={view} />{(view === "decision" || view === "quantity") && <OrderUpdate />}</>;
 }
 
 export function DocumentPage({ title, intro, sections, children, label, cta = true, preview, primary }: DocumentPageProps) {
