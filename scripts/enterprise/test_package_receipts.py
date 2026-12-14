@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import package_receipts as proof
 import recovery_receipt as recovery
+from test_reference_receipt import example_summary
 
 TREE = "a" * 40
 
@@ -106,6 +107,7 @@ class ReceiptTests(unittest.TestCase):
     def generate(self):
         data = recovery.summary(REV, TREE, "893", "2", "b" * 64, recovery.EXPECTED)
         (self.folder / "recovery.json").write_text(json.dumps(data))
+        (self.folder / "reference.json").write_text(json.dumps(example_summary(REV, TREE, "893", "2")))
         for stage in ("backend", "frontend", "lab", "browser"):
             (self.folder / f"{stage}.json").write_text(json.dumps(self.collect(stage)))
 
@@ -115,12 +117,28 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(len(report["packages"]), 71)
         self.assertFalse(report["authority"])
         self.assertEqual(report["tree"], TREE)
+        native = report["packages"]["E02"]["native"]
+        self.assertEqual(native["cases"], 12)
+        self.assertEqual(native["ap242"], 2)
+        self.assertEqual(native["step_recoveries"], 5)
+        self.assertEqual(report["reference_sha256"], json.loads((self.folder / "reference.json").read_text())["sha256"])
         for key, checks in recovery.EXPECTED.items():
             self.assertEqual(report["packages"][key]["recovery"], checks)
         self.assertEqual(report["packages"]["S01"]["tests"], [{"test": BACK, "count": 2}])
         self.assertEqual(report["packages"]["U09"]["browser"], [{**LINK, "count": 1}])
         self.assertEqual({t["test"] for t in report["packages"]["Q01"]["tests"]}, {LAB, FRONT})
         self.assertNotIn("different suite", json.dumps(report))
+
+    def test_no_native_run_no_complete_report(self):
+        self.generate()
+        path = self.folder / "reference.json"
+        for foreign in [(REV, TREE, "893", "1"), (REV, "f" * 40, "893", "2")]:
+            path.write_text(json.dumps(example_summary(*foreign)))
+            with self.assertRaises(ValueError):
+                proof.verify(self.folder, REV, TREE)
+        path.unlink()
+        with self.assertRaises(ValueError):
+            proof.verify(self.folder, REV, TREE)
 
     def test_no_recovery_drill_no_complete_report(self):
         self.generate()

@@ -594,10 +594,11 @@
   "E02": {
     "title": "Native import and failure recovery",
     "source": "docs/enterprise/evidence.md#L37",
-    "shows": "The import checker rejects a recovery result with the wrong volume even when the original dimensions match.",
+    "shows": "The candidate Linux worker runs the 12 pinned reference cases. The evidence checks recovered volumes, direct annotation links and child process exits.",
     "browser": [],
     "tests": [
-      "scripts/enterprise/test_reference_corpus.py::ReferenceTests.test_native_and_recovery_failures_do_not_hide_behind_extents"
+      "scripts/enterprise/test_reference_corpus.py::ReferenceTests.test_native_and_recovery_failures_do_not_hide_behind_extents",
+      "scripts/enterprise/test_reference_receipt.py::NativeReceiptTests.test_full_corpus_and_identity"
     ],
     "gap": "Qualify native formats, recovery and annotation handling on representative customer files."
   },

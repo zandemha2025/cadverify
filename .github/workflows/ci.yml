@@ -755,7 +755,7 @@ jobs:
 
   enterprise-cases:
     name: Verify evidence for 71 work packages
-    needs: [backend, frontend, browser-e2e]
+    needs: [backend, frontend, browser-e2e, docker-build]
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -851,6 +851,26 @@ jobs:
           platforms: linux/amd64
           cache-from: type=gha,scope=backend-image
           cache-to: type=gha,mode=max,scope=backend-image
+
+      - name: Read the public NIST corpus on the candidate worker
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/PMI.zip"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 100 --max-filesize 120000000 \
+            https://www.nist.gov/document/nist-pmi-step-files -o "$archive"
+          printf '%s  %s\n' 8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911 "$archive" | sha256sum -c -
+          image=$(docker image inspect --format '{{.Id}}' "proofshape-ci/backend:$GITHUB_SHA")
+          WORKER_IMAGE="$image" scripts/enterprise/reference_worker.sh --candidate "$archive" > "$RUNNER_TEMP/native-report.json"
+          python3 -ESB scripts/enterprise/reference_receipt.py "$RUNNER_TEMP/native-report.json" \
+            "$RUNNER_TEMP/reference.json" --image "$image" --tree "$(git rev-parse 'HEAD^{tree}')"
+      - name: Retain the verified native import measurements
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-reference
+          path: ${{ runner.temp }}/reference.json
+          retention-days: 7
+          if-no-files-found: error
 
       # Scan every built image before merge as well as on main. A failed scan
       # stays a failing gate; preserve the other scan, SBOMs and source receipt.
