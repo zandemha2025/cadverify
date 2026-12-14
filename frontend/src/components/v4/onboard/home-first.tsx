@@ -27,7 +27,7 @@ import { cx } from "../ui";
 import { Frame, Column, Head } from "../home/frame";
 import { PartialAlert, Skeleton } from "../home/states";
 import { PartThumb } from "../home/thumb";
-import { classifyDrop, refusal } from "../home/drop";
+import { classifyDrop } from "../home/drop";
 import { recentRows, yoursOf, type HomeInput } from "../home/home-derive";
 import * as api from "../home/data";
 import { allowanceLines, firstSteps, homeMode, materialWord, ranOnMachines, resumeCard, type FirstStep, type HomeMode } from "./first-run";
@@ -149,7 +149,7 @@ export function FirstHome({
   });
   // The catalog run's parts are a separate allowance; Home says both, side by side.
   const catalogFact = catalog?.cap != null ? `${catalog.remaining ?? catalog.cap} free catalog ${catalog.remaining === 1 ? "part" : "parts"}${mode === "back" ? " left" : ""}` : null;
-  const facts = [
+  const facts = (mode === "first" ? [x.org, checksFact] : [
     x.org,
     mode === "back" && input.partsTotal != null ? `${input.partsTotal} ${input.partsTotal === 1 ? "part" : "parts"}` : null,
     mode === "back" && input.records ? `${input.records.length}${input.recordsMore ? "+" : ""} ${input.records.length === 1 ? "record" : "records"}` : null,
@@ -157,7 +157,7 @@ export function FirstHome({
     catalogFact,
     nMachines == null ? null : nMachines ? `${nMachines} ${nMachines === 1 ? "machine" : "machines"}` : mode === "first" ? "No machines yet" : "No machines",
     input.rates ? `Rates: ${input.rates.using_governed ? "your rate card" : "Default v0, typical"}` : null,
-  ].filter((f): f is string => Boolean(f));
+  ]).filter((f): f is string => Boolean(f));
 
   const missing = [...failed].filter((s) => ["records", "parts", "machines", "rates"].includes(s));
   const foot = mode === "first" ? "All optional. Without them, answers use typical machines and rates and say so." : nMachines ? "Picks up here each visit until every step is done or dismissed." : "Skipped steps wait here. Nothing re-checks until you ask.";
@@ -168,7 +168,7 @@ export function FirstHome({
       <Head ref={headRef}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
           <div style={{ minWidth: 0 }}>
-            <h1 className="ptitle">Home</h1>
+            <h1 className="ptitle">{mode === "first" ? "Check your first part" : "Home"}</h1>
             <p className="pmeta" style={{ marginTop: 6 }}>
               {facts.map((f, i) => (
                 <span key={i}>{f}</span>
@@ -176,7 +176,7 @@ export function FirstHome({
             </p>
           </div>
           <button type="button" className="btn ghost sm" onClick={openGuide}>
-            Start here
+            Quick guide
           </button>
         </div>
       </Head>
@@ -194,9 +194,9 @@ export function FirstHome({
                 <div className="pic">
                   <StudioArt />
                 </div>
-                <h2 id="nb-w3">A simple part</h2>
-                <p>Design Studio: plate, bracket or enclosure · exports STEP</p>
-                <small>Check it when it’s drawn: 1 check, like any part</small>
+                <h2 id="nb-w3">Don’t have a file yet?</h2>
+                <p>Draw a plate, bracket or enclosure in Design Studio.</p>
+                <small>Export it as STEP or use one check to review it.</small>
                 <span className="acts">
                   <Link className="btn" href={R.studio}>
                     Open Design Studio
@@ -204,9 +204,6 @@ export function FirstHome({
                 </span>
               </section>
             </div>
-            <p className="nb-five">
-              Every check covers <b>Process</b> how to make it <b>Cost</b> price by quantity <b>Specs</b> material and requirements <b>In-house</b> your machines <b>Decision</b> what next
-            </p>
           </div>
         ) : (
           <div className="swap nb-first">
@@ -371,6 +368,7 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
   const [many, setMany] = React.useState<File[]>([]);
   const handOff = useHandOffBatch();
   const batch = useBatchAccess();
+  const { usage, checkBlocked } = useShell();
   const take = async (files: FileList | null | undefined) => {
     setDrag(false);
     if (!files || !files.length) return;
@@ -380,7 +378,7 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
     }
     const f = files[0];
     const kind = await classifyDrop(f);
-    if (kind === "bad") return setMsg({ kind: "bad", text: refusal(f.name) });
+    if (typeof kind === "object") return setMsg({ kind: "bad", text: kind.error });
     if (kind === "parts") {
       setMany([f]);
       return setMsg({ kind: "many", text: `${f.name} has several parts. Check them together as a batch.` });
@@ -394,6 +392,16 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
     e.dataTransfer.dropEffect = "copy";
     if (!drag) setDrag(true);
   };
+  if (checkBlocked || usage?.phone_verification_required) return (
+    <section className="nb-way" aria-labelledby="nb-w1">
+      <h2 id="nb-w1">{checkBlocked ? "Read-only access" : "Verify your phone"}</h2>
+      <p>{checkBlocked ?? lines.drop}</p>
+      <span className="acts">
+        {checkBlocked ? <Link className="btn ink" href={R.parts}>Open your parts</Link> :
+          <Link className="btn ink" href={R.phone + "?next=" + encodeURIComponent(R.home)}>Verify phone</Link>}
+      </span>
+    </section>
+  );
   return (
     <section
       className={cx("nb-way drop", drag && "over")}
@@ -420,7 +428,7 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
           </span>
           <span>{drag ? "Drop to check it" : lines.drop}</span>
           {msg ? (
-            <span className={msg.kind === "ok" ? "nb-ok" : "nb-msg"} role="status">
+            <span className={msg.kind === "ok" ? "nb-ok" : "nb-msg"} role={msg.kind === "bad" ? "alert" : "status"}>
               {msg.text}
               {msg.kind === "many" ? (
                 <>
@@ -434,8 +442,8 @@ function OwnPartWay({ lines }: { lines: { drop: string; uses: string; batch: str
           ) : null}
         </span>
       </div>
-      <h2 id="nb-w1">Your own part</h2>
-      <p>STEP, STL or IGES · {CAD_LIMIT} · one file</p>
+      <h2 id="nb-w1">Upload a 3D model</h2>
+      <p>STEP, STL or IGES · {CAD_LIMIT}</p>
       <small>{lines.uses}</small>
       <FileTrustLine style={{ margin: "4px 0 0", textAlign: "inherit" }} />
       <span className="acts">

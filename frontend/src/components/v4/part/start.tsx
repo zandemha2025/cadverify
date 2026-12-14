@@ -12,7 +12,8 @@ import { cx } from "../ui";
 import { useShell } from "../shell";
 import { checkedBefore } from "../onboard/checked";
 import { FileTrustLine } from "../trust/file-line";
-import { CAD_LIMIT, needsStoredCheck, overCadLimit, overCadLimitText } from "@/lib/upload-limit";
+import { CAD_LIMIT, needsStoredCheck } from "@/lib/upload-limit";
+import { cadChoiceIssue } from "@/lib/cad-choice";
 import { contextLine, type CheckContext } from "./check-context";
 import { LENSES } from "./ctx";
 import { LinkForm, useLinkImportEnabled } from "./link-field";
@@ -57,19 +58,19 @@ export function StartScreen({
   const input = React.useRef<HTMLInputElement>(null);
   const linkOn = useLinkImportEnabled() && !!onLink;
   const [linking, setLinking] = React.useState(false);
-  // Over the API's limit: say so now instead of after the upload.
-  const tooBig = !!file && overCadLimit(file.size);
+  const issue = file ? cadChoiceIssue(file) : null;
+  const [multiple, setMultiple] = React.useState(false);
   // A file checked before doesn't use another check (a check means a part).
   const [seen, setSeen] = React.useState<{ file: File; checked: boolean | null } | null>(null);
   React.useEffect(() => {
     // A big or compressed file isn't read here: its fingerprint is taken on the worker.
-    if (!file || needsStoredCheck(file)) return;
+    if (!file || issue || needsStoredCheck(file)) return;
     let live = true;
     void checkedBefore(file).then((checked) => live && setSeen({ file, checked }));
     return () => {
       live = false;
     };
-  }, [file]);
+  }, [file, issue]);
   React.useEffect(() => {
     listMachines().then((p) => setMachines(p.machines.length)).catch(() => setMachines(null));
     fetchCostDecisions({ limit: 1 }).then((p) => setChecked(p.cost_decisions.length)).catch(() => setChecked(null));
@@ -123,6 +124,11 @@ export function StartScreen({
               </Link>
             </span>
           </div>
+        ) : usage?.phone_verification_required ? (
+          <div className="plinth">
+            <b>Verify your phone before choosing a file.</b>
+            <Link className="btn ink" href={R.phone + "?next=" + encodeURIComponent(R.check)}>Verify phone</Link>
+          </div>
         ) : (
         <div
           className={cx("plinth", over && "over")}
@@ -139,6 +145,9 @@ export function StartScreen({
           onDrop={(e) => {
             e.preventDefault();
             setOver(false);
+            const many = e.dataTransfer.files.length > 1;
+            setMultiple(many);
+            if (many) { onClear(); return; }
             const f = e.dataTransfer?.files?.[0];
             if (f) onFile(f);
           }}
@@ -148,11 +157,11 @@ export function StartScreen({
               <path d="M10 13V3.5M6 7.5l4-4 4 4M3.5 12.5v2.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-2.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </span>
-          <b aria-live="polite">{file ? file.name : over ? "Drop to check it" : linking ? "Paste a share link" : "Drop a STEP, STL or IGES file"}</b>
-          <span role={tooBig ? "alert" : undefined}>{file ? (tooBig ? overCadLimitText(file.size) : `${mb(file.size)} · ready to check${uses}`) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
+          <b aria-live="polite" dir="auto" style={{ overflowWrap: "anywhere", maxWidth: "100%" }}>{file ? file.name : over ? "Drop one file" : linking ? "Paste a share link" : "Drop a STEP, STL or IGES file"}</b>
+          <span role={issue ? "alert" : undefined}>{file ? (issue ? issue : `${mb(file.size)} · ready to check${uses}`) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
           {file ? (
             <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6 }}>
-              {tooBig ? null : (
+              {issue ? null : (
                 <button className="btn go" type="button" onClick={onCheck}>
                   Check it
                 </button>
@@ -180,6 +189,7 @@ export function StartScreen({
               <b>Issue link · {carried.issue}</b> Check the same file to open that problem on its part. The link doesn’t contain the file.
             </span>
           ) : null}
+          {multiple && <span role="alert">Choose one file at a time or start a batch.</span>}
           <FileTrustLine />
           <input
             ref={input}
@@ -191,7 +201,7 @@ export function StartScreen({
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
-              if (f) onFile(f);
+              if (f) { setMultiple(false); onFile(f); }
             }}
           />
         </div>
