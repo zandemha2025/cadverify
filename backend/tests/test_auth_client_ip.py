@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -34,8 +35,10 @@ def _request(
     return Request(scope)
 
 
-def _signed_headers(secret: bytes, ip: str, timestamp: str) -> dict[str, str]:
-    payload = f"{timestamp}\nPOST\n/auth/login\n{ip}".encode()
+def _signed_headers(
+    secret: bytes, ip: str, timestamp: str, path: str = "/auth/login"
+) -> dict[str, str]:
+    payload = f"{timestamp}\nPOST\n{path}\n{ip}".encode()
     signature = base64.urlsafe_b64encode(
         hmac.new(secret, payload, hashlib.sha256).digest()
     ).rstrip(b"=").decode()
@@ -56,6 +59,46 @@ def test_valid_proxy_signature_restores_real_client_ip(monkeypatch):
 
     assert verified_proxy_client_ip(request) == "198.51.100.44"
     assert client_ip(request) == "198.51.100.44"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("proxied", [True, False])
+@pytest.mark.parametrize("required", [True, False])
+async def test_signup_keeps_dashboard_sms_out_of_customer_contacts(monkeypatch, proxied, required):
+    from src.auth import password
+    from src.services.customer_sync import notion_properties
+
+    secret = b"s" * 32
+    monkeypatch.setenv("AUTH_PROXY_SECRET", base64.b64encode(secret).decode())
+    monkeypatch.setenv("PRODUCTION_AUTH_PROXY_REQUIRED", "1" if required else "0")
+    monkeypatch.setenv("PUBLIC_PASSWORD_SIGNUP_ENABLED", "1")
+    path = "/auth/signup"
+    headers = _signed_headers(secret, "198.51.100.44", str(int(time.time())), path) if proxied else {}
+    create = AsyncMock(return_value=42)
+    monkeypatch.setattr(password, "create_password_user", create)
+    monkeypatch.setattr(password, "_run_abuse_controls", AsyncMock(return_value="ok"))
+    monkeypatch.setattr(password, "hash_password", lambda _: "test-hash")
+    monkeypatch.setattr(password, "sign", lambda _: "test-session")
+    phone = "+12025550101"
+    body = password.SignupIn(email="person@example.test", password="Password1", phone=phone)
+    request = _request(path=path, headers=headers)
+    if required and not proxied:
+        with pytest.raises(HTTPException) as exc:
+            await password.signup(body, request)
+        assert exc.value.status_code == 503
+        create.assert_not_awaited()
+        return
+
+    result = await password.signup(body, request)
+    expected = None if proxied else phone
+    saved = create.await_args.kwargs
+    assert saved["phone"] == expected
+    properties = notion_properties({
+        **saved, "id": result["user"]["id"], "auth_provider": "password", "created_at": None, "last_seen_at": None,
+    })
+    assert properties["Phone"]["phone_number"] == expected
+    if proxied:
+        assert phone not in str(properties)
 
 
 def test_spoofed_or_expired_proxy_header_falls_back_to_socket_peer(monkeypatch):

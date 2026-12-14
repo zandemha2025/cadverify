@@ -38,6 +38,7 @@ from src.auth.client_ip import (
     client_user_agent,
     require_auth_proxy_if_enabled,
     require_verified_proxy,
+    verified_proxy_client_ip,
 )
 from src.auth.dashboard_session import (
     COOKIE_NAME,
@@ -452,7 +453,7 @@ async def signup(body: SignupIn, request: Request) -> dict:
             "password_signup_disabled",
             "Create your account with a verified email link.",
         )
-    require_auth_proxy_if_enabled(request)
+    proxy_ip = require_auth_proxy_if_enabled(request) or verified_proxy_client_ip(request)
     email = _clean_email(body.email)
     _validate_password(body.password)
 
@@ -466,7 +467,8 @@ async def signup(body: SignupIn, request: Request) -> dict:
         password_hash=password_hash,
         disposable_flag=(verdict == "soft_flag"),
         full_name=body.name or None,
-        phone=body.phone or None,
+        # Older dashboard forms collected this number only for SMS verification.
+        phone=None if proxy_ip else body.phone or None,
         signup_metadata=profile_metadata(body),
     )
     if uid is None:
