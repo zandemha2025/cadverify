@@ -371,7 +371,9 @@ def _notification_text(row: Notification) -> tuple[str, str | None]:
         return title, body
     price = row.metadata_json.get("unit_cost_usd")
     quantity = row.metadata_json.get("quantity")
-    if type(price) not in (int, float) or not 0.0001 <= price <= 10_000_000:
+    if not isinstance(price, (int, float)) or isinstance(price, bool):
+        return title, body
+    if not 0.0001 <= price <= 10_000_000:
         return title, body
     if type(quantity) is not int or not 1 <= quantity <= 2_147_483_647:
         return title, body
