@@ -11,9 +11,9 @@ Run `scripts/enterprise/prove.sh` at repository root with Java 11+, curl and sha
 
 ## Scope and sync
 
-Last verified source commit: `0dfd62d74ef79dfac4cb0ed12a06407b693585f8`. Run `git diff 0dfd62d74ef79dfac4cb0ed12a06407b693585f8 -- backend/src/api/rfq_packages.py backend/src/services/{supplier_links,rfq_package_service,cost_decision_service}.py` from a Bash or Zsh shell. Check any changed caller and downstream lookup as well. Update the sync commit after reviewing every covered change and rerunning both checks. Use /maintain-formal-verification-skill to catch drift.
+Last verified source commit: `8c29d4707f09aaa249f02a8f9e5658a99b457d50`. Run `git diff 8c29d4707f09aaa249f02a8f9e5658a99b457d50 -- backend/src/api/rfq_packages.py backend/src/services/{supplier_links,rfq_package_service,cost_decision_service}.py` from a Bash or Zsh shell. Check any changed caller and downstream lookup as well. Update the sync commit after reviewing every covered change and rerunning both checks. Use /maintain-formal-verification-skill to catch drift.
 
-* Init captures the aggregate build outcome in backend/src/services/rfq_package_service.py create_package. The draft bit stays fixed.
+* Init captures the aggregate build outcome in backend/src/services/rfq_package_service.py create_package. The draft bit stays fixed. A change to the required part specifications can also hold the live record.
 * ReviewChanges models the aggregate eligibility at the scoped query in require_release. A reapproval timestamp later than creation fails the query. The boolean can toggle more freely in the model than in storage.
 * Share, Revoke and ReadLink cover backend/src/services/supplier_links.py create_package_link, revoke_package_link and _public_package. Public detail, ZIP and CAD use that check. Download covers backend/src/api/rfq_packages.py download_rfq_package.
 * The bounded model considers one package, two aggregate review flags, link state and a violation flag. A step represents the authorization decision. It does not assume a whole request is atomic. Link activity is an input at lookup. Already running transfers, concurrent revocation between reads, identity, row matching, SQL correctness, other exports and single-record links remain outside the proof.

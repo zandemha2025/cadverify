@@ -42,6 +42,7 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   assert.equal(record.is_public, false);
   await page.getByRole("heading", { name: record.filename, exact: true }).waitFor();
   await fits();
+  await page.getByText("3D from the kept source file", { exact: true }).waitFor();
   await frame("worker-saved-390");
   proof.checks.push({ name: proof.current, compressed: true, matchingHash: true, matchingRecord: true });
 
@@ -90,6 +91,40 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   } finally {
     page.off("request", noteTransfer);
   }
+  proof.current = "History follows the saved file’s recheck and stays put on an incomplete answer";
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const history = base + part + "/history";
+  await page.goto(history, { waitUntil: "networkidle" });
+  await page.getByText(/use the saved file with today/).waitFor();
+  const open = page.getByRole("link", { name: "Open the part", exact: true });
+  assert.equal(await open.count(), 2);
+  for (const link of await open.all()) assert.equal(await link.getAttribute("href"), answer.part_url);
+  const again = page.getByRole("button", { name: "Re-check this part", exact: true });
+  const recheck = base + "/api/proxy/parts/" + key + "/recheck";
+  // Send back an incomplete price response once, without writing a new record.
+  await page.route(recheck + "**", route => route.fulfill({ json: { saved: null } }), { times: 1 });
+  await again.click();
+  await page.getByRole("alert").filter({ hasText: "confirm a saved price" }).waitFor();
+  assert.equal(page.url(), history);
+  await frame("history-unconfirmed-1280");
+  const [priced] = await Promise.all([
+    page.waitForResponse(r => r.url().startsWith(recheck) && r.request().method() === "POST"),
+    again.click(),
+  ]);
+  assert.equal(priced.status(), 200);
+  const cost = await priced.json();
+  assert.equal(cost.recheck.mesh_hash, key);
+  assert.equal(cost.recheck.checks_used, 0);
+  assert(cost.saved?.id);
+  await page.waitForURL(url => url.pathname === part && url.searchParams.get("record") === cost.saved.id);
+  const saved = await get(base + "/api/proxy/cost-decisions/" + cost.saved.id);
+  assert.equal(saved.mesh_hash, key);
+  assert.equal(saved.is_public, false);
+  await page.getByRole("heading", { name: saved.filename, exact: true }).waitFor();
+  await page.getByText("3D from the kept source file", { exact: true }).waitFor();
+  await fits();
+  await frame("history-rechecked-1280");
+  proof.checks.push({ name: proof.current, missingReceiptSimulated: true, confirmedRecord: true, checksUsed: 0 });
   await page.setViewportSize({ width: 390, height: 844 });
 
   proof.current = "A missing saved price never substitutes the available price for that part";
