@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect, useRef } from "react";
 import { Field } from "./components";
 import {
   activeShift,
@@ -14,13 +15,6 @@ import {
   type ShiftDraft,
 } from "./plan-quantities";
 
-function focusField(form: HTMLFormElement | null, name: string) {
-  requestAnimationFrame(() => {
-    const target = form?.elements.namedItem(name);
-    if (target instanceof HTMLElement) target.focus();
-  });
-}
-
 export function QuantityOptionsEditor({
   kind, options, change, busy, issue,
 }: {
@@ -30,6 +24,20 @@ export function QuantityOptionsEditor({
   busy: boolean;
   issue: Issue | null;
 }) {
+  const pendingFocus = useRef<{ form: HTMLFormElement; name: string } | null>(null);
+  function changeAndFocus(form: HTMLFormElement | null, next: QuantityOptions, name: string) {
+    pendingFocus.current = form && { form, name };
+    change(next);
+  }
+  // Focus as the new controls mount. A later animation frame can steal the next keystroke.
+  useLayoutEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending) return;
+    pendingFocus.current = null;
+    const target = pending.form.elements.namedItem(pending.name);
+    if (target instanceof HTMLElement) target.focus();
+  }, [options]);
+
   function field(label: string, name: string, value: string, edit: (next: string) => void, optional = false) {
     return (
       <Field key={name} label={label}>
@@ -57,12 +65,11 @@ export function QuantityOptionsEditor({
             className="btn"
             disabled={busy}
             onClick={(event) => {
-              change({
+              changeAndFocus(event.currentTarget.form, {
                 ...options,
                 manual: !!shift,
                 shift: options.shift ?? { minutes: "", setup_minutes: "", minutes_per_start: "" },
-              });
-              focusField(event.currentTarget.form, shift ? "capacity" : "minutes");
+              }, shift ? "capacity" : "minutes");
             }}
           >
             {shift ? "Use available starts" : "Use shift time"}
@@ -107,8 +114,11 @@ export function QuantityOptionsEditor({
               className="btn sm"
               disabled={busy}
               onClick={(event) => {
-                change({ ...options, schedule: days.filter((_, j) => j !== i) });
-                focusField(event.currentTarget.form, i < days.length - 1 ? "day_" + i + "_day" : "add_day");
+                changeAndFocus(
+                  event.currentTarget.form,
+                  { ...options, schedule: days.filter((_, j) => j !== i) },
+                  i < days.length - 1 ? "day_" + i + "_day" : "add_day",
+                );
               }}
             >
               Remove day {i + 1}
@@ -124,8 +134,7 @@ export function QuantityOptionsEditor({
           disabled={busy || days.length >= 365}
           onClick={(event) => {
             const day = { day: "", confirmed_receipts: "", additional_demand: "", unconfirmed_receipts: "" };
-            change({ ...options, schedule: [...days, day] });
-            focusField(event.currentTarget.form, "day_" + days.length + "_day");
+            changeAndFocus(event.currentTarget.form, { ...options, schedule: [...days, day] }, "day_" + days.length + "_day");
           }}
         >
           Add a day

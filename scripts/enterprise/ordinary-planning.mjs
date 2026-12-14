@@ -2,10 +2,38 @@
 import assert from "node:assert/strict";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
-await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, clickFor, noClip }) => {
-  const member = await open(team.editor, 390, 844);
-  const path = "/app/decisions/planning";
-  const endpoint = "/planning/quantity-check";
+const path = "/app/decisions/planning";
+const endpoint = "/planning/quantity-check";
+
+await checkWorkspace(async (tools) => {
+  const { open, team, dir } = tools;
+  for (const [role, account, width, height, check] of [
+    ["member", team.editor, 390, 844, checkMember],
+    ["viewer", team.viewer, 320, 740, checkViewer],
+  ]) {
+    const page = await open(account, width, height);
+    const preview = request => request.method() === "POST" && new URL(request.url()).pathname.endsWith("/planning/preview");
+    const trace = { sent: 0, responses: [] };
+    page.on("request", r => { if (preview(r)) trace.sent++; });
+    page.on("response", r => { if (preview(r.request())) trace.responses.push(r.status()); });
+    try {
+      await check(page, tools);
+    } catch (error) {
+      console.error(role, "preview requests and HTTP statuses", trace);
+      if (new URL(page.url()).pathname.startsWith("/app/decisions")) {
+        await page.screenshot({
+          path: dir + "/" + role + "-failure.png",
+          fullPage: true,
+          mask: [page.locator('input[type="email"],input[type="password"],input[autocomplete="one-time-code"]')],
+        }).catch(() => console.error(role, "frame unavailable"));
+      }
+      throw error;
+    }
+    await page.context().close();
+  }
+});
+
+async function checkMember(member, { p, button, by, link, req, view, rec, clickFor, noClip }) {
   const writes = [];
   member.on("request", (request) => {
     const target = new URL(request.url()).pathname;
@@ -75,7 +103,22 @@ await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, c
 
   const title = "支架 / قطعة " + "M".repeat(94);
   const savedLabel = version => member.getByRole("heading", { name: "Saved version " + version, exact: true });
-  const fill = (name, value) => by(panel, name).fill(String(value));
+  const entered = new Map();
+  const fill = async (name, value) => {
+    await by(panel, name).fill(String(value));
+    entered.set(name, String(value));
+  };
+  const typeFocused = async (name, value) => {
+    rec(name + " receives keyboard focus", await by(panel, name).evaluate(el => el === document.activeElement));
+    await member.keyboard.type(String(value));
+    entered.set(name, String(value));
+  };
+  const retained = async () => {
+    for (const [name, value] of entered) {
+      if (await by(panel, name).inputValue() !== value) return false;
+    }
+    return true;
+  };
   const scenarioName = by(panel, "Scenario name");
   const back = member.locator("a.desk-back").filter({hasText:"Planning"});
   const save = async (name, kind, current) => {
@@ -105,15 +148,32 @@ await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, c
   await fill("Reserved pieces", 2);
   await fill("Additional demand", 4);
   await button(panel, "Add a day").click();
-  await fill("Day 1 offset", 10);
-  await fill("Day 1 confirmed receipts", 0);
+  await typeFocused("Day 1 offset", 10);
+  await member.keyboard.press("Tab");
+  await typeFocused("Day 1 confirmed receipts", 0);
   await fill("Day 1 additional demand", 5);
   await fill("Day 1 unconfirmed receipts (optional)", 100);
   await button(panel, "Add a day").click();
-  await fill("Day 2 offset", 12);
+  await typeFocused("Day 2 offset", 12);
   await fill("Day 2 confirmed receipts", 8);
-  await fill("Day 2 additional demand", 0);
+  await send.click();
+  await panel.getByRole("alert").waitFor();
+  rec("Missing daily demand blocks preview and preserves both days",
+    writes.length === 3 && await retained() && await by(panel, "Day 2 additional demand").inputValue() === ""
+    && (await panel.getByRole("alert").innerText()).includes("Day 2 additional demand"));
+  await typeFocused("Day 2 additional demand", 0);
+  rec("An explicit zero repairs the missing demand without changing other counts",
+    await retained() && !await panel.getByRole("alert").count()
+    && await by(panel, "Day 2 unconfirmed receipts (optional)").inputValue() === "");
+  await view(member, "member-stock-before-preview", true);
   const projection = await clickFor(member, "Check quantities", "/planning/preview");
+  assert.deepEqual(projection.inputs.quantity, {
+    kind: "stock", on_hand: 10, reserved: 2, demand: 4,
+    schedule: [
+      { day: 10, confirmed_receipts: 0, additional_demand: 5, unconfirmed_receipts: 100 },
+      { day: 12, confirmed_receipts: 8, additional_demand: 0 },
+    ],
+  });
   const expected = {
     available:8, gap:0, first_shortage_day:10, closing_balance:7,
     timeline:[{day:10,balance:-1,gap:1},{day:12,balance:7,gap:0}],
@@ -121,6 +181,7 @@ await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, c
   assert.deepEqual(projection.report.sector.result, expected);
   const daily = member.getByRole("region", { name:"Stock by day", exact:true });
   await daily.waitFor();
+  await view(member, "member-stock-after-preview", true);
   rec("A late receipt and an unconfirmed receipt leave a visible day 10 shortage",
     /day 10\b/i.test(await daily.innerText()) && (await daily.innerText()).includes("7"));
   const saved = await save(title, "stock", expected);
@@ -134,14 +195,15 @@ await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, c
   await member.reload();
   await daily.waitFor();
   rec("Reopening restores the member's day 10 assumptions",
-    await by(panel, "Day 1 offset").inputValue() === "10"
-    && await by(panel, "Day 1 unconfirmed receipts (optional)").inputValue() === "100");
+    await retained() && await by(panel, "Day 2 unconfirmed receipts (optional)").inputValue() === "");
   const endpointFor = row => "/planning/scenarios/" + row.id;
   const replay = await clickFor(member, "Replay version 1", endpointFor(saved) + "/replay");
   await member.getByText("Replay matches saved version 1.", {exact:true}).waitFor();
   rec("A replay uses the original result", replay.matches && replay.replayed_sha256 === saved.result_sha256);
   await fill("Day 1 confirmed receipts", 1);
   rec("Editing a receipt clears the previous schedule", !await status.count() && !await daily.count());
+  rec("Correcting one receipt preserves the rest of the schedule", await retained());
+  await view(member, "member-correction-before-preview", true);
   const corrected = await clickFor(member, "Check quantities", "/planning/preview");
   assert.equal(corrected.report.sector.result.first_shortage_day, null);
   assert.equal(corrected.report.sector.result.closing_balance, 8);
@@ -167,12 +229,16 @@ await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, c
   await back.click();
   await link(member, title + " · v2").waitFor();
   await mode.selectOption("pairs");
+  entered.clear();
   await fill("Usable pairs needed", 61);
   await fill("Expected yield (%)", 90);
   await button(panel, "Use shift time").click();
-  await fill("Shift minutes", 390);
-  await fill("Setup minutes", 13);
+  await typeFocused("Shift minutes", 390);
+  await member.keyboard.press("Tab");
+  await typeFocused("Setup minutes", 13);
   await fill("Minutes per start", 6);
+  rec("All entered shift times and quantities are intact before preview", await retained());
+  await view(member, "member-shift-before-preview", true);
   const shifted = await clickFor(member, "Check quantities", "/planning/preview");
   const plan = {starts:68, shift_capacity:62, short_starts:6};
   assert.deepEqual(shifted.report.sector.result, plan);
@@ -188,7 +254,7 @@ await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, c
   const refreshed = await req(member, "planning/scenarios/" + pairSave.id);
   rec("Shift capacity survives reload without creating a price",
     refreshed.data.result_sha256 === pairSave.result_sha256 && refreshed.data.report.status === "hold"
-    && await by(panel, "Minutes per start").inputValue() === "6");
+    && await retained());
   const list = await req(member, "planning/scenarios");
   assert.deepEqual(list.data.scenarios.map(row => row.version).sort(), [1,2]);
   // Match exact actions. The word "preview" also contains "review".
@@ -200,9 +266,9 @@ await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, c
   ];
   rec("Two scenarios with three saved versions and no extra writes",
     writes.length === expectedWrites.length && writes.every((url, index) => url.endsWith(expectedWrites[index])));
-  await member.context().close();
+}
 
-  const viewer = await open(team.viewer, 320, 740);
+async function checkViewer(viewer, { button, by, req, rec, clickFor }) {
   await viewer.goto(path);
   const readonly = viewer.getByRole("region", {name:"Check quantities",exact:true});
   for (const name of ["Pieces on hand", "Reserved pieces", "Additional demand"]) await by(readonly, name).fill("0");
@@ -211,5 +277,4 @@ await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, c
   rec("A viewer can check a known zero but cannot save or see private scenarios",
     !await button(viewer, "Save scenario").count() && !await by(readonly, "Scenario name").count()
     && (await req(viewer, "planning/scenarios")).data.scenarios.length === 0);
-  await viewer.context().close();
-});
+}
