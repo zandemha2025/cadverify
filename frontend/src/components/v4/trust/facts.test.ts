@@ -27,7 +27,7 @@ test("the upload notice identifies sharing, approval and training before files l
 });
 
 test("the upload line names the workspace audience without promising exclusive access", () => {
-  const audience = "Everyone in your workspace can see saved parts and costs.";
+  const audience = "Everyone in your workspace can see standard saved parts and costs. Controlled parts may need extra permission.";
   assert.ok(UPLOAD_LINE.startsWith(audience));
   assert.ok(WHO.short?.startsWith(audience));
   assert.match(WHO.short ?? "", /Share links and quote packages/);

@@ -76,7 +76,7 @@ const entry = (signedIn = false) => main.getByRole("link", {
 const selectButton = page.getByTestId("home-drop").locator('input[type="file"]');
 const verifyPhone = page.getByRole("link", { name: "Verify phone", exact: true }).first();
 const account = page.getByRole("button", { name: "Create account", exact: true });
-const workspaceAudience = "Everyone in your workspace can see saved parts and costs.";
+const workspaceAudience = "Everyone in your workspace can see standard saved parts and costs. Controlled parts may need extra permission.";
 const publicAudience = "A work email alone doesn’t give coworkers access. " + workspaceAudience;
 
 async function home(signedIn = false) {
