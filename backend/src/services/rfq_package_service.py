@@ -41,6 +41,7 @@ import csv
 import html
 import io
 import json
+import math
 import os
 import re
 import zipfile
@@ -56,6 +57,7 @@ from ulid import ULID
 
 from src.auth.org_context import caller_org_subquery, resolve_org
 from src.auth.require_api_key import AuthedUser
+from src.costing.price_scope import eligible_pick
 from src.db.models import Batch, BatchItem, CostDecision, ManifestPart, PartContext, RfqPackage
 from src.services import cost_decision_service, outbound
 from src.services import length_units as lu
@@ -457,14 +459,24 @@ def _part_dir(index: int, item: dict[str, Any]) -> str:
     return f"parts/{index:02d}-{stem}"
 
 
+def _priced_pick(result: dict[str, Any], quantity: int | None) -> dict[str, Any] | None:
+    if quantity is None:
+        return None
+    rec = (result.get("decision") or {}).get("recommendation") or {}
+    row = rec.get(str(quantity), rec.get(quantity))
+    if not isinstance(row, dict) or not eligible_pick(result, row, quantity):
+        return None
+    amount = row.get("unit_cost_usd")
+    if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not 0 < amount < math.inf:
+        return None
+    return row
+
+
 def _estimate_at(cost: dict[str, Any], quantity: int | None) -> dict[str, Any] | None:
     """Our should-cost at the quantity asked for: the engine's pick there (only when
     the buyer included the cost estimate). None when that quantity wasn't priced."""
-    rec = ((cost or {}).get("decision") or {}).get("recommendation") or {}
-    if quantity is None:
-        return None
-    row = rec.get(str(quantity)) or rec.get(quantity)
-    if not isinstance(row, dict) or row.get("unit_cost_usd") is None:
+    row = _priced_pick(cost or {}, quantity)
+    if row is None:
         return None
     return {"quantity": quantity, "process": row.get("process"), "material": row.get("material"),
             "unit_cost_usd": row.get("unit_cost_usd")}
@@ -926,14 +938,12 @@ def price_at(result_json: Any, quantity: int | None, *, fallback: bool = False) 
     on (``basis: "part_page"``). For the buyer in ScaleCAD only: never in a
     supplier's copy unless they include the cost."""
     rj = result_json or {}
-    rec = ((rj.get("decision") or {}).get("recommendation")) or {}
     basis = "asked"
     if quantity is None and fallback:
+        rec = (rj.get("decision") or {}).get("recommendation") or {}
         quantity, basis = page_quantity(rj.get("quantities") or [int(k) for k in rec if str(k).isdigit()]), "part_page"
-    if quantity is None:
-        return None
-    row = rec.get(str(quantity))
-    if not isinstance(row, dict) or row.get("unit_cost_usd") is None:
+    row = _priced_pick(rj, quantity)
+    if row is None:
         return None
     return {"quantity": quantity, "unit_cost_usd": row.get("unit_cost_usd"), "process": row.get("process"),
             "dfm_ready": row.get("dfm_ready"), "basis": basis}

@@ -239,8 +239,12 @@ def _compact_estimates(rd: dict) -> list[dict]:
     """The should-cost numbers, compacted from ``report_to_dict``'s estimates —
     the real per-quantity unit cost + DFM readiness, kept lean for an 18-part
     response. The full glass-box engine ran; this is its headline table."""
+    from src.costing.price_scope import eligible
+
     out: list[dict] = []
     for e in rd.get("estimates") or []:
+        if not eligible(e):
+            continue
         out.append({
             "process": e.get("process"),
             "material": e.get("material"),
@@ -509,6 +513,7 @@ def analyze_one_part(
         # (not at module load) so this service never creates an import cycle.
         from src.api.routes import _run_cost_engine
         from src.costing import EstimateOptions, estimate_decision, report_to_dict
+        from src.costing.price_scope import display_decision
 
         result, m, features = _run_cost_engine(mesh, f"{part.name}.step")
         options = EstimateOptions(
@@ -553,7 +558,7 @@ def analyze_one_part(
         # Prefer the cost make-now + the geometric routing pick when breaking a
         # DFM-score tie for best_process, so the DFM headline agrees with the
         # dollar route (Fix 2). Order matters: make-now first.
-        dec = rd.get("decision") or {}
+        dec = display_decision(rd) or {}
         routing = rd.get("routing") or {}
         prefer = [p for p in (dec.get("make_now_process"),
                               routing.get("recommended_process")) if p]

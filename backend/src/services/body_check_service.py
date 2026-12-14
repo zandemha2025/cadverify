@@ -105,6 +105,7 @@ def _check_design(body: part_types.Body, copies: int, *, stem: str, quantities: 
     """One distinct body shape through the single-part engine."""
     from src.api.routes import _run_cost_engine_ctx
     from src.costing import EstimateOptions, estimate_decision, report_to_dict
+    from src.costing.price_scope import priced_result
     from src.services.assembly_analysis_service import _dfm_summary
 
     row: dict[str, Any] = {
@@ -131,7 +132,7 @@ def _check_design(body: part_types.Body, copies: int, *, stem: str, quantities: 
         # dowels must not read as 5 × the shop minimum.
         min_charge_mode="order_once",
     )
-    rd = report_to_dict(estimate_decision(result, m, ctx.features, options))
+    rd = priced_result(report_to_dict(estimate_decision(result, m, ctx.features, options)))
     dec = rd.get("decision") or {}
     routing = rd.get("routing") or {}
     prefer = [p for p in (dec.get("make_now_process"), routing.get("recommended_process")) if p]

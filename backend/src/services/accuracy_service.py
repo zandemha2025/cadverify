@@ -57,6 +57,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.groundtruth import MIN_RESIDUALS
+from src.costing.price_scope import eligible, eligible_pick, scoped_estimates
 from src.services.groundtruth_service import MIN_REAL_RECORDS
 
 MIN_PARTS = MIN_REAL_RECORDS          # 8 parts give a fair picture
@@ -69,9 +70,11 @@ FACTOR_RANGE = (0.25, 4.0)
 
 
 def _num(v) -> Optional[float]:
+    if isinstance(v, bool):
+        return None
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return f if math.isfinite(f) else None
 
@@ -200,13 +203,16 @@ def estimate_at(result_json: dict, process: Optional[str], quantity: int) -> Opt
     """
     from src.costing import quantity_model
 
-    ests = [e for e in (result_json or {}).get("estimates") or [] if e.get("process") == process
-            and isinstance(e.get("quantity"), (int, float))]
+    q = max(1, int(quantity))
+    # A model may fill an unpriced lot, never a lot explicitly excluded.
+    if not eligible_pick(result_json or {}, {"process": process}, q):
+        return None
+    ests = [e for e in scoped_estimates(result_json or {}) if e.get("process") == process
+            and isinstance(e.get("quantity"), (int, float)) and eligible(e)]
     pairs = sorted(((raw_view(e), e) for e in ests), key=lambda p: p[0]["quantity"])
     views = [v for v, _ in pairs]
     if not views:
         return None
-    q = max(1, int(quantity))
     exact = next((v for v in views if v["quantity"] == q), None)
     near = exact or min(views, key=lambda v: abs(math.log(max(1, v["quantity"])) - math.log(q)))
     near_est = next(e for v, e in pairs if v is near)
@@ -371,21 +377,25 @@ def buy_price_at(result_json: dict, quantity: int) -> Optional[dict]:
     q = max(1, int(quantity))
     decision = (result_json or {}).get("decision") or {}
     options = decision.get("options") or {}
-    opt = options.get(str(q)) if isinstance(options, dict) else None
-    side = (opt or {}).get("outside") if isinstance(opt, dict) else None
-    if isinstance(side, dict) and _num(side.get("unit_cost_usd")):
-        return {"cost": _num(side["unit_cost_usd"]), "low": _num(side.get("low_usd")), "high": _num(side.get("high_usd")),
-                "process": side.get("process"), "job_shop": bool(side.get("same_process")), "quantity": q}
     if options:
-        return None  # a part one of your machines makes: only its outside side is a buy price
+        # An owned machine has a separate outside price. Never substitute another route.
+        opt = options.get(str(q), options.get(q)) if isinstance(options, dict) else None
+        side = opt.get("outside") if isinstance(opt, dict) else None
+        if not isinstance(side, dict) or not eligible_pick(result_json, side, q):
+            return None
+        cost = _num(side.get("unit_cost_usd"))
+        if cost is None or cost <= 0:
+            return None
+        return {"cost": cost, "low": _num(side.get("low_usd")), "high": _num(side.get("high_usd")),
+                "process": side.get("process"), "job_shop": bool(side.get("same_process")), "quantity": q}
     best = None
-    for e in (result_json or {}).get("estimates") or []:
-        if not isinstance(e, dict) or e.get("quantity") != q or e.get("dfm_ready") is False or e.get("spec_excluded"):
+    for e in scoped_estimates(result_json or {}):
+        if e.get("quantity") != q or e.get("dfm_ready") is False or not eligible(e):
             continue
         if _driver(e, "owned_in_house") is not None:
             continue
         v = raw_view(e)
-        if v["cost"] and (best is None or v["cost"] < best["cost"]):
+        if v["cost"] is not None and v["cost"] > 0 and (best is None or v["cost"] < best["cost"]):
             best = {"cost": v["cost"], "low": v["cost_low"], "high": v["cost_high"], "process": e.get("process"),
                     "job_shop": False, "quantity": q}
     return best

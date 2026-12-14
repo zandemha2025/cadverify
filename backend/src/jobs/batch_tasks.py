@@ -1558,7 +1558,6 @@ async def _run_cost_item(session, batch, item) -> dict:
     from src.costing import EstimateOptions, report_to_dict
     from src.services import batch_service, cost_decision_service
     from src.services.analysis_service import compute_mesh_hash
-    from src.services.catalog_service import make_now_estimate
 
     start = time.time()
 
@@ -1740,24 +1739,12 @@ async def _run_cost_item(session, batch, item) -> dict:
     batch_service.touch_batch_heartbeat(batch)
     await session.commit()
 
-    # ---- engine-number webhook extras (copied from report_to_dict) ----------
-    decision = result_dict.get("decision") or {}
-    est = make_now_estimate(result_dict)
-    unit_cost_usd = None
-    if est is not None and est.get("dfm_ready", True):
-        # Withhold the price on a DFM-blocked make-now route (catalog honesty).
-        unit_cost_usd = est.get("unit_cost_usd")
-
+    fields, _ = batch_service.cost_batch_fields(result_dict)
     logger.info(
         "BatchItem %s cost completed: decision=%s make_now=%s duration=%.1fms",
-        item.ulid, saved.ulid, decision.get("make_now_process"), duration_ms,
+        item.ulid, saved.ulid, fields["make_now_process"], duration_ms,
     )
-    return {
-        "cost_decision_id": saved.ulid,
-        "make_now_process": decision.get("make_now_process"),
-        "unit_cost_usd": unit_cost_usd,
-        "crossover_qty": decision.get("crossover_qty"),
-    }
+    return {"cost_decision_id": saved.ulid, **fields}
 
 
 # ---------------------------------------------------------------------------

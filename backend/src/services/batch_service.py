@@ -1028,6 +1028,26 @@ async def generate_results_csv(
             break
 
 
+def cost_batch_fields(result: dict) -> tuple[dict, bool | None]:
+    """Project the same finished price for the webhook and CSV from the recorded evidence."""
+    from src.costing.price_scope import display_decision
+    from src.services.catalog_service import make_now_estimate
+
+    decision = display_decision(result) or {}
+    # Keep the original order. Filtering first can substitute another lot's price.
+    estimate = make_now_estimate(result)
+    unit = validated = None
+    if estimate is not None:
+        if estimate.get("dfm_ready", True):
+            unit = estimate.get("unit_cost_usd")
+        validated = bool((estimate.get("confidence") or {}).get("validated", False))
+    return {
+        "make_now_process": decision.get("make_now_process"),
+        "unit_cost_usd": unit,
+        "crossover_qty": decision.get("crossover_qty"),
+    }, validated
+
+
 async def _generate_cost_results_csv(
     session: AsyncSession,
     batch_id: int,
@@ -1038,8 +1058,6 @@ async def _generate_cost_results_csv(
     estimate is DFM-blocked); ``validated`` is copied verbatim from the estimate's
     confidence band (never computed here).
     """
-    from src.services.catalog_service import make_now_estimate
-
     header = (
         "filename,status,make_now_process,crossover_qty,quantities,"
         "unit_cost_usd,validated,cost_decision_url,error\n"
@@ -1073,25 +1091,18 @@ async def _generate_cost_results_csv(
 
             if decision is not None:
                 result = decision.result_json or {}
-                make_now_process = decision.make_now_process or ""
-                crossover_qty = (
-                    "" if decision.crossover_qty is None
-                    else str(decision.crossover_qty)
-                )
+                fields, checked = cost_batch_fields(result)
+                make_now_process = fields["make_now_process"] or ""
+                if fields["crossover_qty"] is not None:
+                    crossover_qty = str(fields["crossover_qty"])
+                if fields["unit_cost_usd"] is not None:
+                    unit_cost_usd = str(fields["unit_cost_usd"])
+                if checked is not None:
+                    validated = str(checked)
                 qtys = decision.quantities or result.get("quantities") or []
                 if isinstance(qtys, list):
                     quantities = ";".join(str(q) for q in qtys)
                 cost_decision_url = f"/api/v1/cost-decisions/{decision.ulid}"
-
-                est = make_now_estimate(result)
-                if est is not None:
-                    blocked = not est.get("dfm_ready", True)
-                    # Withhold the price on a DFM-blocked route (catalog honesty).
-                    if not blocked and est.get("unit_cost_usd") is not None:
-                        unit_cost_usd = str(est.get("unit_cost_usd"))
-                    ci = est.get("confidence") or {}
-                    # Copied from the artifact — never computed here.
-                    validated = str(bool(ci.get("validated", False)))
 
             row_str = (
                 f"{_csv_escape(bi.filename)},"

@@ -223,8 +223,7 @@ async def get_cost_decision(
         # this value, but authenticated reviewers need it to prove the reopened
         # evidence belongs to the exact uploaded bytes rather than a same-name file.
         "mesh_hash": d.mesh_hash,
-        "make_now_process": d.make_now_process,
-        "crossover_qty": d.crossover_qty,
+        **svc.listing_prices(d, d.result_json),
         "quantities": d.quantities or [],
         **share_links.fields(d),
         **svc.governance_fields(d),
