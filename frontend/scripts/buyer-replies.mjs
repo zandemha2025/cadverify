@@ -108,8 +108,8 @@ export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
   await back.click();
   await reply.waitFor();
   assert.equal(page.url(), base + route);
-  await pageThroughReplies(page, base, frame, fits);
-  proof.checks.push({ name: proof.current, cleared: true, unitUsd: 0.004, unverified: true, simulatedRows: 26, focusedReply: 26 });
+  const copiedSearches = await pageThroughReplies(page, base, frame, fits);
+  proof.checks.push({ name: proof.current, cleared: true, unitUsd: 0.004, unverified: true, simulatedRows: 26, focusedReply: 26, copiedSearches });
 }
 
 // The real submission and readback above remain untouched. Exercise a long
@@ -117,7 +117,8 @@ export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
 async function pageThroughReplies(page, base, frame, fits) {
   const url = base + "/api/proxy/ground-truth";
   const records = Array.from({ length: 26 }, (_, i) => ({
-    id: "reply-" + i, part_id: "Bearing-" + (i + 1), unverified_quote: true,
+    id: "reply-" + i, unverified_quote: true,
+    part_id: i === 25 ? "a".repeat(56) + "b".repeat(8) : "Bearing-" + (i + 1),
     quantity: i === 25 ? 1000000 : i + 1, actual_unit_cost_usd: 0.004,
     shop: i === 25 ? "Receipt · القاهرة · 長崎" : "Fixture shop " + (i + 1),
     created_at: "2026-01-01T00:00:00Z", process: "cnc_3axis", currency: "USD",
@@ -143,6 +144,21 @@ async function pageThroughReplies(page, base, frame, fits) {
     }));
     await fits();
     await frame("reply-keyboard-390");
+
+    const quantity = await last.locator(".num p").innerText();
+    const part = await last.locator("summary bdi").innerText();
+    assert.equal(part, "Part ID aaaaaaaa…bbbbbbbb");
+    const terms = [quantity.split(" ")[0], quantity, part];
+    for (const term of terms) {
+      await panel.getByRole("searchbox").fill(term);
+      await panel.getByText("Showing 1 of 1 · Newest first", { exact: true }).waitFor();
+      assert.equal(await panel.getByRole("article").count(), 1, term);
+      assert.equal(await last.locator("summary bdi").innerText(), part);
+      assert.equal(await last.locator(".num p").innerText(), "1,000,000 parts");
+    }
+    await fits();
+    await frame("reply-search-390");
+    return terms.length;
   } finally {
     await page.unroute(url, fixture);
   }

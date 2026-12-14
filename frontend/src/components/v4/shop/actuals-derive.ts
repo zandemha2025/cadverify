@@ -40,11 +40,17 @@ export type GtRecord = {
   evidence_sha256?: string | null;
 };
 
+const countFormat = new Intl.NumberFormat("en-US");
+
+export function replyQuantity(quantity: number): string {
+  return `${countFormat.format(quantity)} ${quantity === 1 ? "part" : "parts"}`;
+}
+
 /** Search the complete reply list, newest first. Never infer a reply from free text. */
 export function supplierReplies<T extends GtRecord>(rows: T[], query: string): T[] {
   const needle = query.trim().normalize().toLowerCase();
   return rows.filter((row) => row.unverified_quote === true && (!needle ||
-    [row.shop, row.part_number, row.part_id, String(row.quantity)].some(
+    [row.shop, row.part_id, replyPartLabel(row), String(row.quantity), replyQuantity(row.quantity)].some(
       (value) => value?.normalize().toLowerCase().includes(needle),
     )));
 }

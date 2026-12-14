@@ -5,7 +5,7 @@ import Link from "next/link";
 import { listGroundTruth, type GroundTruthRecord } from "@/lib/verify/calibration-api";
 import { R } from "../routes";
 import { Content, Loading, PageHead, Panel } from "../ui";
-import { loggedUnitCost, replyPartLabel, supplierReplies } from "./actuals-derive";
+import { loggedUnitCost, replyPartLabel, replyQuantity, supplierReplies } from "./actuals-derive";
 import { ShopWorld } from "./common";
 import { longDate, procName } from "./shop-derive";
 
@@ -79,7 +79,7 @@ export function SupplierRepliesScreen() {
                     </div>
                     <div className="num">
                       <b>{loggedUnitCost(row)} each</b>
-                      <p>{row.quantity.toLocaleString("en-US")} {row.quantity === 1 ? "part" : "parts"}</p>
+                      <p>{replyQuantity(row.quantity)}</p>
                     </div>
                     <details>
                       <summary ref={index === limit - PAGE_SIZE ? firstNewReply : null}>

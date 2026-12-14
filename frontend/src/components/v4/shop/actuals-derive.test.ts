@@ -100,7 +100,10 @@ test("the replies view finds supplier responses outside the newest 25 jobs", () 
   const manual = { ...reply, source_type: "quote", unverified_quote: false };
   const rows = [...jobs, manual, reply, other];
   assert.deepEqual(supplierReplies(rows, ""), [reply, other]);
-  for (const q of ["pièce", "  長崎", "القاهرة", "1000000", "eeee"]) {
+  for (const q of [
+    "pièce", "  長崎", "القاهرة", "1000000", "1,000,000", "1,000,000 parts",
+    "eeee", "Part ID eeeeeeee…eeeeeeee", "EEEEEEEE…eeeeeeee", "e".repeat(64),
+  ]) {
     assert.deepEqual(supplierReplies(rows, q), [reply]);
   }
   assert.deepEqual(supplierReplies(rows, "wheel-03"), [other]);
