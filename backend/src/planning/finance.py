@@ -108,7 +108,9 @@ def stock_exposure(case, inventory):
     rows = []
     for row in content.get("rows", []):
         reason = None
-        if row.get("origin") != "local":
+        if row["amount"] is None:
+            reason = "Missing origin amount."
+        elif row.get("origin") != "local":
             reason = "Imported." if row.get("origin") == "imported" else "Origin unknown."
         elif not row.get("reference"):
             reason = "Missing origin record."
@@ -119,12 +121,13 @@ def stock_exposure(case, inventory):
         else:
             supported += row["amount"]
         rows.append({**row, "reason": reason})
+    complete = total is not None and all(row["amount"] is not None for row in rows)
     return {
         "currency": case["cost"]["currency"],
         "peak_gap": peak,
         "inventory_exposure_cents": peak * unit if unit is not None else None,
-        "documented_local_cents": supported if total is not None else None,
-        "excluded_origin_cents": total - supported if total is not None else None,
+        "documented_local_cents": supported if complete else None,
+        "excluded_origin_cents": total - supported if complete else None,
         "total_cents": total,
         "origins": rows,
     }

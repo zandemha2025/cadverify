@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from src.services.csv_safe import safe_cell
 
+from .assumptions import require_confirmations
 from .contracts import (
     Alternative,
     Chemistry,
@@ -177,11 +178,18 @@ def _read(table, source, request):
     return records, count
 
 
-def _apply(case, table, source):
+def _apply(case, table, source, *, replaying=False):
     target = case.get("facility", {})
     request = {key: target[key] for key in REQUEST if key in target}
     records, count = _read(table, source, request)
     receipt = {"file_sha256": source["file_sha256"], "rows": count, "unique": len(records)}
+    if table == "uses":
+        # Earlier sheets omitted blanks and fell back to the part revision. Only
+        # restore that shape when checking an existing snapshot of those rows.
+        previous = {row["id"]: row for row in case["uses"]} if replaying else {}
+        for row in records:
+            if not replaying or "fixture_revision" in previous.get(row["id"], {}):
+                row.setdefault("fixture_revision", None)
     if table == "offers":
         return "alternatives", records, receipt
     if table == "inspections":
@@ -249,13 +257,15 @@ def worksheet(sector, inputs, table, source=None):
             writer.writerow([safe_cell(_cell(row.get(k))) for k in headers])
         return {"table": table, "csv": stream.getvalue(), "synthetic": True}
     key, records, _ = _apply(case, table, source)
-    return {**inputs, sector: {**case, key: records}, "sheets": {**inputs.get("sheets", {}), table: source}}
+    updated = {**inputs, sector: {**case, key: records}, "sheets": {**inputs.get("sheets", {}), table: source}}
+    require_confirmations(updated)
+    return updated
 
 
 def reconcile_sheets(case, sources):
     receipts = {}
     for table, source in sources.items():
-        key, records, receipt = _apply(case, table, source)
+        key, records, receipt = _apply(case, table, source, replaying=True)
         if case.get(key) != records:
             raise ValueError(f"The {table} worksheet no longer matches. Replace or detach it before editing.")
         receipts[table] = receipt

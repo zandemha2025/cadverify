@@ -36,6 +36,8 @@ def portfolio():
     plan["jobs"] = [
         {
             "id": f"order-{i:03}",
+            "qualified": True,
+            "material_ready": 0,
             "resources": [f"mill-{i % 10}", f"operator-{i % 10}", f"tool-{i % 10}"],
             "ready": i // 10 * 1440,
             "due": (i // 10 + 1) * 1440,
@@ -362,6 +364,8 @@ def _tooling(name):
         case["invoice_route"] = "refurbish"
         invoice = {
             "id": "00019",
+            "cancelled": False,
+            "disputed": False,
             "order": "00042",
             "site": "Y",
             "fixture": "TOOL-8",

@@ -146,7 +146,8 @@ def score(inputs, frozen, usage):
     units = sum(int(r["accepted_pairs"]) for r in matched)
     unpriced = [r["invoice"] for r in matched if not r["final_cost"]]
     total = sum(int(Decimal(r["final_cost"]) * 100) for r in matched) if matched and not unpriced else None
-    gap = total - frozen["target_cents"] if units == expected and total is not None else None
+    target = frozen["target_cents"]
+    gap = total - target if units == expected and total is not None and target is not None else None
     delta = total - estimate if gap is not None and estimate is not None else None
     return {
         "scope": scope,

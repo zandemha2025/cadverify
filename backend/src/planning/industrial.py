@@ -40,15 +40,18 @@ def pin_sample(case):
 
 def source_issues(case, inventory, use, require_match):
     source = case.get("source", {})
+    if source is None:
+        return ["No independent source record supplied."]
     cost = case.get("cost", {})
     wrong = []
     # The basic starter compares assumptions only. A site-scoped reconciliation
     # needs independent control totals even if a column disappears in a new extract.
+    fields = ("total_cents",) if "total_cents" in source else ()
     if require_match and (case.get("evidence") or case.get("item") or case.get("baseline", {}).get("checks")):
         fields = ("opening_units", "closing_units", "movement_count", "currency", "total_cents")
-        missing = [k.replace("_", " ") for k in fields if source.get(k) is None]
-        if missing:
-            wrong.append("The source is missing " + ", ".join(missing) + ".")
+    missing = [k.replace("_", " ") for k in fields if source.get(k) is None]
+    if missing:
+        wrong.append("The source is missing " + ", ".join(missing) + ".")
     if require_match and (not use or source.get("use_sha256") != use):
         wrong.append(
             "The source cannot be tied to this exact use. Check the equipment, occurrence and revision."
@@ -59,7 +62,7 @@ def source_issues(case, inventory, use, require_match):
         wrong.append("The source unit or quantity differs.")
     if source.get("currency", cost.get("currency")) != cost.get("currency"):
         wrong.append("The source currency differs.")
-    if source.get("total_cents", cost.get("baseline_cents")) != cost.get("baseline_cents"):
+    if source.get("total_cents") is not None and source["total_cents"] != cost.get("baseline_cents"):
         wrong.append("The source lot total differs from the baseline.")
     for field, observed, label in [
         ("movement_count", "movement_count", "Movement count"),
@@ -77,6 +80,12 @@ def lot_issues(case, candidates, observations, baseline, in_scope):
     if not evidence:
         return ["No lot certificate supplied."]
     errors = []
+    required_fields = (
+        "tolerance_um", "inspection", "lot", "prepared_by", "grade", "form",
+        "instructions", "specification", "bom",
+    )
+    if any(required.get(field) is None for field in required_fields):
+        errors.append("The drawing baseline is incomplete.")
     if not in_scope:
         errors.append("The intended use is outside the exercise.")
     if evidence.get("baseline_sha256") != baseline:

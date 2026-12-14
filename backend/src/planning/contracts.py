@@ -73,7 +73,7 @@ class Job(Input):
     family: Name | None = None
     material_ready: Count | None = None
     skills: dict[Name, Name] = Field(default_factory=dict)
-    qualified: bool = True
+    qualified: bool = False
     qualified_at: Count = 0
     external: bool = False
     lead_min: Count | None = None
@@ -218,7 +218,7 @@ class Ledger(Input):
     charges: list[Charge] = Field(default_factory=list)
     allocation: dict[Name, Count] = Field(default_factory=dict)
     disputed: bool = False
-    comparable: bool = True
+    comparable: bool = False
     cancelled: bool = False
 
 
@@ -309,15 +309,15 @@ class InspectionFinding(Input):
 class Baseline(Input):
     checks: list[InspectionRequirement] = Field(default_factory=list, max_length=128)
     drawing: Name
-    tolerance_um: Positive
-    inspection: Name
-    lot: Name
-    prepared_by: Name
-    grade: Name
-    form: Name
-    instructions: Name
-    specification: Name
-    bom: Name
+    tolerance_um: Positive | None
+    inspection: Name | None
+    lot: Name | None
+    prepared_by: Name | None
+    grade: Name | None
+    form: Name | None
+    instructions: Name | None
+    specification: Name | None
+    bom: Name | None
     heat_treatment: Name | None = None
     tests: list[Name] = Field(default_factory=list)
 
@@ -331,7 +331,7 @@ class Movement(Input):
     id: Name
     day: Count
     quantity: int = Field(ge=-100_000_000, le=100_000_000)
-    confirmed: bool = True
+    confirmed: bool = False
     ordered_day: Count = 0
     reverses: Name | None = None
     consumes: Name | None = None
@@ -386,20 +386,20 @@ class SpareCost(Input):
     freight_cents: Cents | None
     qualification_cents: Cents | None
     price_cents: Cents | None
-    comparable: bool = True
+    comparable: bool = False
     other_cents: dict[Name, Cents | None] = Field(default_factory=dict)
 
 
 class Origin(Input):
     valid_through: Count | None = None
     reference: Name | None = None
-    amount: Cents
+    amount: Cents | None
     origin: Literal["local", "imported", "unknown"] = "unknown"
     reseller: Name | None = None
 
 
 class Content(Input):
-    total_cents: Cents
+    total_cents: Cents | None
     rows: list[Origin]
 
 
@@ -417,7 +417,7 @@ class Source(Input):
     unit: Name
     quantity: Count
     closing_units: int = Field(default=0, ge=-100_000_000, le=100_000_000)
-    total_cents: Cents = 0
+    total_cents: Cents | None = None
 
 
 class Lot(Input):
@@ -475,7 +475,7 @@ class Spares(Input):
     usages: list[Use] = Field(min_length=1, max_length=1000)
     baseline: Baseline
     evidence: Lot | None = None
-    source: Source
+    source: Source | None
     stock: Inventory
     movements: list[Movement] = Field(max_length=2000)
     review_day: Count
@@ -498,7 +498,7 @@ class FamilyUse(Input):
     tolerance_um: Positive | None = None
     cavity: Name | None = None
     approved_fixtures: list[Name] = Field(default_factory=list)
-    match: Literal["id", "filename", "missing"] = "id"
+    match: Literal["id", "filename", "missing"] = "missing"
     id: Name
     size: Name
     side: Literal["L", "R"]
@@ -514,7 +514,7 @@ class FamilyUse(Input):
     width: Name | None = None
     colorway: Name | None = None
     component: Name | None = None
-    fixture_revision: Name = "B"
+    fixture_revision: Name | None = None
     pieces_per_pair: Positive = 2
 
 
@@ -604,8 +604,8 @@ class Exemption(Input):
 
 class Applicability(Input):
     required: list[Literal["RSL", "MRSL"]]
-    lot: Name
-    edition: Name
+    lot: Name | None
+    edition: Name | None
     exemptions: dict[Literal["RSL", "MRSL"], Exemption] = Field(default_factory=dict)
     formulation: Name | None = None
     market: Name | None = None
@@ -632,7 +632,7 @@ class Transfer(Input):
     received_day: Count = 0
     installed_day: Count = 0
     insert: Name
-    reviewed_insert: Name
+    reviewed_insert: Name | None
     first_article: Literal["pass", "fail"] | None
     to: Name
     received: bool
@@ -682,7 +682,7 @@ class Invoice(Input):
     received: Count | None = None
     id: Name
     revision: Name
-    cents: Cents
+    cents: Cents | None
     currency: Currency
     site: Name
     order: Name
@@ -785,16 +785,16 @@ class Tooling(Input):
     tool: Tool
     evidence: list[Chemistry] = Field(max_length=1000)
     applicability: Applicability
-    transfer: Transfer
+    transfer: Transfer | None
     accepted_pairs: dict[Name, Positive] = Field(min_length=1, max_length=100)
     paired_yield_percent: Annotated[int, Field(ge=1, le=100)] | None
     shift_min: Count
     committed_min: Count
     minutes_per_start: Positive
     setup_min_per_size: Count
-    cost_cents_per_start: Cents
-    setup_cents_per_size: Cents
-    target_cents_per_pair: Cents
+    cost_cents_per_start: Cents | None
+    setup_cents_per_size: Cents | None
+    target_cents_per_pair: Cents | None
     options: list[Option] = Field(min_length=1, max_length=5)
     bid: Bid | None = None
     order: Name | None = None

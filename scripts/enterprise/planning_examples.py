@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 
+from src.planning.assumptions import require_confirmations
 from src.planning.contracts import (
     Chemistry,
     Demand,
@@ -72,7 +73,9 @@ def load(name, overrides):
         seen.add(table)
         sector[table] = rows(Path(path), table)
     validated = Preview.model_validate(body)
-    if len(json.dumps(validated.inputs.model_dump(exclude_unset=True)).encode()) > 2_000_000:
+    inputs = validated.inputs.model_dump(exclude_unset=True)
+    require_confirmations(inputs)
+    if len(json.dumps(inputs).encode()) > 2_000_000:
         raise ValueError("Reduce the scenario to two megabytes.")
     return validated.model_dump(exclude_unset=True)
 

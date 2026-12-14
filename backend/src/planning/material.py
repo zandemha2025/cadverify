@@ -67,7 +67,9 @@ def material_review(case, site):
         exempt = bool(exemption.get("reason") and exemption.get("reviewer"))
         uncovered = sorted(uses.keys() - covered) if scoped and not exempt else []
         hold = (
-            adverse
+            scope.get("lot") is None
+            or scope.get("edition") is None
+            or adverse
             or not exempt
             and (name not in required or bool(uncovered) or not (illustrated or covered))
         )

@@ -3,12 +3,15 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.rate_limit import limiter
 from src.auth.rbac import OrgAuthContext, OrgRole, require_org_role, require_org_writer
 from src.db.engine import get_db_session
 from src.planning import examples, service
+from src.planning.assumptions import validation_message
 from src.planning.contracts import Create, Preview, QuantityCheck, Review, Revision, Worksheet
 
 
@@ -16,7 +19,24 @@ def _private(response: Response) -> None:
     response.headers["Cache-Control"] = "private, no-store"
 
 
-router = APIRouter(tags=["planning"], dependencies=[Depends(_private)])
+class PlanningRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def checked(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                raise HTTPException(
+                    422,
+                    validation_message(exc.body, exc.errors()),
+                    headers={"Cache-Control": "private, no-store"},
+                ) from None
+
+        return checked
+
+
+router = APIRouter(tags=["planning"], dependencies=[Depends(_private)], route_class=PlanningRoute)
 _WRITE = [Depends(require_org_writer)]
 Version = Annotated[int | None, Query(ge=1, le=2_147_483_647)]
 PageSize = Annotated[int, Query(ge=1, le=50)]

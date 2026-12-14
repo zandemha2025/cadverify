@@ -15,12 +15,9 @@ def _money(cents):
         return f"{'-' if cents < 0 else ''}{abs(cents) // 100}.{abs(cents) % 100:02d}"
 
 
-def _spare_metrics(case, data):
+def _stock_metrics(data, scope):
     shortage = data["first_shortage"]
-    count = f"{case['cost']['quantity']} pieces"
-    currency = case["cost"]["currency"]
-    scope = f"Drawing {case['baseline']['drawing']} · day {case['review_day']}"
-    metrics = [
+    return [
         metric(
             "First shortage",
             shortage and shortage["day"],
@@ -38,6 +35,31 @@ def _spare_metrics(case, data):
             reason="No shortage during this horizon.",
         ),
         metric("Closing stock", data["end_balance"], "pieces", "Confirmed movements", scope),
+    ]
+
+
+def _spare_metrics(case, data):
+    count = f"{case['cost']['quantity']} pieces"
+    currency = case["cost"]["currency"]
+    scope = f"Drawing {case['baseline']['drawing']} · day {case['review_day']}"
+    metrics = _stock_metrics(data, scope)
+    if "assumption_cost" in data:
+        assumption = data["assumption_cost"]
+        count = "1 piece" if assumption["quantity"] == 1 else count
+        for field, label, unit in (
+            ("break_even_each_cents", "Hypothetical unit threshold", currency + " per piece"),
+            ("scenario_difference_cents", "Scenario difference", currency),
+        ):
+            amount = assumption[field]
+            if amount is not None:
+                metrics.append(metric(label, _money(amount), unit, "Entered assumptions only", scope, count))
+        return metrics
+    if not data["scope_eligible"]:
+        return []
+    incomplete = case["content"]["total_cents"] is None or any(
+        row["amount"] is None for row in case["content"]["rows"]
+    )
+    metrics += [
         metric(
             "Facilities in scope",
             len(data["eligible_plants"]),
@@ -64,7 +86,14 @@ def _spare_metrics(case, data):
             count,
             "A comparable price and full incremental costs are required.",
         ),
-        metric("Unattributed spend", _money(data["unallocated_cents"]), currency, "Origin records", scope),
+        metric(
+            "Unattributed spend",
+            _money(data["unallocated_cents"]),
+            currency,
+            "Origin records",
+            scope,
+            reason="Supply spend and origin records." if incomplete else None,
+        ),
     ]
     for key, value in data["overload_min"].items():
         metrics.append(
@@ -227,6 +256,11 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None, *, frozen=Non
     bound = reference is None or _reference_matches(sector, case, reference)
     plan = inputs["portfolio"]
     totals = portfolio(plan)
+    # Only newly entered plans allow an absent source or transfer. Earlier
+    # snapshots reported the empty sum and must retain their exact report.
+    record = "transfer" if sector == "tooling" else "source"
+    if record in case and case[record] is None and not plan.get("cash"):
+        totals["annual_gross_cents"] = None
     if sector == "tooling":
         result = tooling(case)
         metrics = _tool_metrics(case, result)
@@ -248,8 +282,14 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None, *, frozen=Non
         if result["scope_eligible"] and plan.get("finance_currency"):
             result["finance"] = stock_exposure(case, result)
         issues = list(result["blockers"])
-        metrics = _spare_metrics(case, result) if result["scope_eligible"] else []
+        metrics = _spare_metrics(case, result)
         summary = "Review supply and inventory." if result["scope_eligible"] else "Use outside this trial."
+        if "assumption_cost" in result:
+            shortage = result["first_shortage"]
+            units = shortage["units"] if shortage else result["end_balance"]
+            pieces = f"{units} piece" if units == 1 else f"{units} pieces"
+            stock = f"Short by {pieces} on day {shortage['day']}" if shortage else f"Closing stock {pieces}"
+            summary = stock + ". Supply and approvals remain on hold."
     if totals["unbooked"] or totals["conflicts"]:
         issues.append(
             blocker(

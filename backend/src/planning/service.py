@@ -17,6 +17,7 @@ from src.services.quality import planning_hold
 from src.services.supplier_evidence import query_planning_evidence
 from src.services.usage_access import lock_key, now, permitted, principal, require_usage
 
+from .assumptions import confirmation_gaps, require_confirmations
 from .common import digest
 from .contracts import Create, Preview, QuantityCheck, QuantityPlan, Review, Revision, Worksheet
 from .evaluate import evaluate
@@ -159,10 +160,19 @@ async def sample(sector):
     return {"title": TITLES[sector], **await _calculate(sector, inputs_for(sector), {})}
 
 
+def _submitted(body: Preview | Revision) -> dict:
+    inputs = body.inputs.model_dump(exclude_unset=True)
+    try:
+        require_confirmations(inputs)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return inputs
+
+
 async def preview(session: AsyncSession, ctx: OrgAuthContext, body: Preview):
     await _member(session, ctx)
     basis = await _basis(session, ctx, body.usage_id, body.usage_version, quantity=isinstance(body.inputs, QuantityPlan))
-    inputs = body.inputs.model_dump(exclude_unset=True)
+    inputs = _submitted(body)
     frozen = await _forecast(session, ctx, inputs, basis)
     return await _calculate(body.sector, inputs, basis, frozen)
 
@@ -258,6 +268,8 @@ def _item(head, revision, basis, *, intact=True):
     held_sources = sorted({s["source"] for s in basis.get("sources", []) if not s["current"] or s["held"]})
     quantity = revision.inputs.get("quantity") if intact else None
     full = intact and quantity is None
+    # Legacy assumptions stay readable and replayable, but cannot support a new review.
+    gaps = confirmation_gaps(revision.inputs) if full else {}
     # Older simulations used one common fee ceiling even when the options carried different charges.
     reprice = bool(
         full
@@ -272,7 +284,11 @@ def _item(head, revision, basis, *, intact=True):
         full
         and head.sector == "tooling"
         and (
-            ("facility_status" in revision.report["sector"] and "material_review" not in revision.report["sector"])
+            "tooling" in gaps
+            or (
+                "facility_status" in revision.report["sector"]
+                and "material_review" not in revision.report["sector"]
+            )
             or needs_tooling_review(revision.inputs["tooling"], revision.report["sector"])
         )
     )
@@ -280,7 +296,8 @@ def _item(head, revision, basis, *, intact=True):
         full
         and head.sector == "spares"
         and (
-            "source_issues" not in revision.report["sector"]
+            "spares" in gaps
+            or "source_issues" not in revision.report["sector"]
             or needs_calendar_review(revision.inputs["spares"], revision.report["sector"])
         )
     )
@@ -288,8 +305,10 @@ def _item(head, revision, basis, *, intact=True):
     if full:
         portfolio = revision.inputs["portfolio"]
         result = revision.report["portfolio"]
-        recheck_portfolio = needs_reconciliation(result) or needs_recalculation(
-            revision.inputs, revision.report
+        recheck_portfolio = (
+            "portfolio" in gaps
+            or needs_reconciliation(result)
+            or needs_recalculation(revision.inputs, revision.report)
         )
         if portfolio.get("commitments") and "reservation_conflicts" not in result:
             outage = (portfolio.get("trial") or {}).get("outage")
@@ -676,7 +695,7 @@ async def _save(session, ctx, head, inputs, basis, title, previous=None):
 
 async def create(session, ctx, body: Create):
     await _member(session, ctx, write=True)
-    inputs = body.inputs.model_dump(exclude_unset=True)
+    inputs = _submitted(body)
     if inputs.get("returns"):
         raise HTTPException(409, "Add returns as a new version of the original estimate.")
     basis = await _basis(
@@ -724,7 +743,7 @@ async def revise(session, ctx, sid, body: Revision):
     )
     if not head.usage_id and body.usage_version is not None:
         raise HTTPException(422, "This scenario has no usage link")
-    inputs = body.inputs.model_dump(exclude_unset=True)
+    inputs = _submitted(body)
     if ("quantity" in inputs) != ("quantity" in last.inputs):
         raise HTTPException(409, "Start a separate scenario to change between quantity and full planning.")
     if isinstance(body.inputs, QuantityPlan) and body.inputs.sector != head.sector:

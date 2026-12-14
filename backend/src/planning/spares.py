@@ -293,7 +293,11 @@ def _inspection(base, proof, review_day):
             status = "missing measurement"
         elif any(item[k] != found[k] for k in ("specification", "method", "unit")):
             status = "measurement scope differs"
-        elif found["reviewer"] == base["prepared_by"] or found["review_day"] > review_day:
+        elif (
+            not base["prepared_by"]
+            or found["reviewer"] == base["prepared_by"]
+            or found["review_day"] > review_day
+        ):
             status = "review unavailable"
         elif not item["low"] <= found["value"] <= item["high"] or found["disposition"] != "accepted":
             status = "outside acceptance criteria"
@@ -341,8 +345,7 @@ def _evidence(case, candidates, baseline, allowed):
     }
 
 
-def _economics(case):
-    cost = case.get("cost", {})
+def _price_limits(cost):
     count = cost.get("quantity", 0)
     base = cost.get("baseline_cents")
     price = cost.get("price_cents")
@@ -357,19 +360,27 @@ def _economics(case):
         ceiling = remaining // count if remaining >= 0 else None
         if price is not None:
             delta = remaining - count * price
+    return ceiling, delta
+
+
+def _economics(case):
+    ceiling, delta = _price_limits(case.get("cost", {}))
     content = case.get("content", {})
     rows = content.get("rows", [])
-    local = sum(r["amount"] for r in rows if r.get("origin") == "local")
-    imported = sum(r["amount"] for r in rows if r.get("origin") == "imported")
     total = content.get("total_cents")
-    if total is not None and sum(r["amount"] for r in rows) > total:
+    if total is not None and sum(r["amount"] for r in rows if r["amount"] is not None) > total:
         raise ValueError("Declared content exceeds total spend.")
+    local = imported = unallocated = None
+    if total is not None and all(r["amount"] is not None for r in rows):
+        local = sum(r["amount"] for r in rows if r.get("origin") == "local")
+        imported = sum(r["amount"] for r in rows if r.get("origin") == "imported")
+        unallocated = total - local - imported
     return {
         "break_even_each_cents": ceiling,
         "simulated_delta_cents": delta,
         "local_cents": local,
         "imported_cents": imported,
-        "unallocated_cents": None if total is None else total - local - imported,
+        "unallocated_cents": unallocated,
         "realized_savings": None,
         "official_score": None,
     }
@@ -457,6 +468,7 @@ def _load(case, calendar_plants):
         )
     windows = {r: [[0, n]] if n else [] for r, n in free.items()}
     timing = case.get("calendar") or {}
+    arithmetic_only = "source" in case and case["source"] is None
     operations = []
     orders = {}
     for i, job in enumerate(jobs):
@@ -471,11 +483,11 @@ def _load(case, calendar_plants):
             operations.append(
                 {
                     "id": key,
-                    "qualified": not timing or bool(calendar_plants),
+                    "qualified": not arithmetic_only and (not timing or bool(calendar_plants)),
                     "minutes": end - start,
                     "resources": [r for r, n in job.items() if n >= end],
                     "ready": timing.get("ready", 0),
-                    "material_ready": timing.get("material_ready", 0),
+                    "material_ready": timing.get("material_ready", None if arithmetic_only else 0),
                     "skills": timing.get("required_skills", {}) if not previous else {},
                     "setup_min": timing.get("setup_min", 0) if not previous else 0,
                     "transfer_min": timing.get("transport_min", 0) if end == elevations[-1] else 0,
@@ -517,7 +529,7 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
         for item in uses:
             if not allowed or item["key"][2] != case["baseline"]["drawing"]:
                 item["status"] = "hold"
-    source = case.get("source", {})
+    source = case.get("source") or {}
     accepted = source.get("kind") == "synthetic"
     discrepancies = source_issues(case, inventory, use_hash, require_match)
     reconciled = bool(
@@ -600,12 +612,23 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
             "official_score": None,
         }
     )
+    if "source" in case and case["source"] is None:
+        cost = case["cost"]
+        ceiling, delta = _price_limits(cost) if cost.get("comparable") is True else (None, None)
+        economics["assumption_cost"] = {
+            "currency": cost["currency"],
+            "quantity": cost["quantity"],
+            "break_even_each_cents": ceiling,
+            "scenario_difference_cents": delta,
+        }
     if allowed and not discrepancies and economics["simulated_delta_cents"] is None:
         flag(
             "No comparable supplier price.",
             "Buyer",
             "Leave the price blank to find the limit or test an assumed price.",
         )
+    if allowed and not discrepancies and economics["unallocated_cents"] is None:
+        flag("Spend is incomplete.", "Buyer", "Enter the total and the amount for each origin record.")
     if inventory["first_shortage"]:
         flag(
             "Inventory falls below the service floor.",

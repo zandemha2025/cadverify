@@ -34,6 +34,7 @@ def _portfolio() -> dict:
                 "id": key,
                 "minutes": 180,
                 "alternates": alternatives,
+                "qualified": True,
                 "material_ready": 0,
                 "priority": priority,
                 "ready": 0,
@@ -74,6 +75,9 @@ def _portfolio() -> dict:
             for name, hand in (("left", "L"), ("right", "R"))
         ],
         "ledger": {
+            "comparable": True,
+            "disputed": False,
+            "cancelled": False,
             "units": 10,
             "returned": 2,
             "baseline_each": 2000,
@@ -117,14 +121,33 @@ def _spares() -> dict:
             "specification": "DEMO-2026",
             "bom": "B1",
         },
-        "source": {"id": "DEMO-01", "kind": "synthetic", "revision": "B", "unit": "each", "quantity": 10},
+        "source": {
+            "id": "DEMO-01",
+            "kind": "synthetic",
+            "revision": "B",
+            "unit": "each",
+            "quantity": 10,
+            "total_cents": 10000,
+        },
         "stock": {"on_hand": 6, "reserved": 2, "events": []},
-        "movements": [{"id": "issue", "day": 10, "quantity": -5}, {"id": "receipt", "day": 12, "quantity": 1}],
+        "movements": [
+            {"id": "issue", "day": 10, "quantity": -5, "confirmed": True},
+            {"id": "receipt", "day": 12, "quantity": 1, "confirmed": True},
+        ],
         "review_day": 10,
         "commodity": "DEMO-COM-01",
         "plants": [
-            {"name": "X", "site": "X", "approved_for": "DEMO-COM-01", "valid_through": 9, "status": "active"},
-            {"name": "Y", "site": "Y", "approved_for": "DEMO-COM-02", "valid_through": 30, "status": "active"},
+            {
+                "name": site,
+                "site": site,
+                "approved_for": commodity,
+                "valid_through": expiry,
+                "status": "active",
+                "qualified_site": site,
+                "qualification": "DEMO-SCOPE-" + site,
+                "valid_from": 0,
+            }
+            for site, commodity, expiry in (("X", "DEMO-COM-01", 9), ("Y", "DEMO-COM-02", 30))
         ],
         "free_minutes": {"mill": 240, "operator": 300, "inspection": 60},
         "jobs": [
@@ -132,6 +155,7 @@ def _spares() -> dict:
             {"mill": 180, "operator": 160, "inspection": 20},
         ],
         "cost": {
+            "comparable": True,
             "quantity": 10,
             "baseline_cents": 10000,
             "qualification_cents": 1200,
@@ -156,6 +180,9 @@ def _tooling() -> dict:
         "uses": [
             {
                 "id": size + side + market,
+                "match": "id",
+                "fixture_revision": "B",
+                "approved_fixtures": ["B"],
                 "size": size,
                 "side": side,
                 "market": market,
@@ -171,6 +198,7 @@ def _tooling() -> dict:
         ],
         "facility": {
             "site": "Y",
+            "permissions": ["trial"],
             "qualified_site": "Y",
             "scope": "fixture",
             "expires": 15,
@@ -202,7 +230,14 @@ def _tooling() -> dict:
             for kind in ("RSL", "MRSL")
         ],
         "applicability": {"required": ["RSL", "MRSL"], "lot": "H1", "edition": "1"},
-        "transfer": {"insert": "B", "reviewed_insert": "B", "first_article": "pass", "to": "Y", "received": True},
+        "transfer": {
+            "insert": "B",
+            "reviewed_insert": "B",
+            "first_article": "pass",
+            "to": "Y",
+            "received": True,
+            "state": "received",
+        },
         "accepted_pairs": {"S": 60, "M": 120},
         "paired_yield_percent": 90,
         "shift_min": 480,

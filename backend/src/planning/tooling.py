@@ -175,7 +175,7 @@ def _uses(case, tool):
     records, conflicts = unique(case.get("uses", []))
     groups = defaultdict(set)
     changed = []
-    transfer = case.get("transfer", {})
+    transfer = case.get("transfer") or {}
     fixture = transfer.get("fixture") or tool.get("fixture")
     for use in records.values():
         ident = tuple(
@@ -235,13 +235,15 @@ def _recorded_tooling(case):
         "external_id" in case.get("facility", {})
         or "fixture" in case.get("tool", {})
         or any(
-            key in case.get("transfer", {})
+            key in (case.get("transfer") or {})
             for key in ("fixture", "from_site", "authorized_by", "receipts", "packing_day", "inspection_plan")
         )
     )
 
 
 def _missing_transfer(case):
+    if "transfer" in case and case["transfer"] is None:
+        return ["transfer record"]
     if not _recorded_tooling(case):
         return []
     data = case.get("transfer", {})
@@ -359,7 +361,8 @@ def _actuals(case, revision, site, total, estimate):
             excluded.append({"id": key, "reason": reason})
         else:
             accepted.append(row)
-    amount = sum(row["cents"] for row in accepted) if accepted else None
+    priced = bool(accepted) and all(row["cents"] is not None for row in accepted)
+    amount = sum(row["cents"] for row in accepted) if priced else None
     units = (
         sum(row["accepted"] for row in accepted)
         if accepted and all("accepted" in row for row in accepted)
@@ -373,7 +376,7 @@ def _actuals(case, revision, site, total, estimate):
         "invoice_conflicts": conflicts,
         "invoice_cents": amount,
         "target_gap_cents": amount - total * case["target_cents_per_pair"]
-        if units == total and amount is not None
+        if units == total and amount is not None and case["target_cents_per_pair"] is not None
         else None,
         "rejected_pieces": {
             side: sum(row.get("rejected_" + key, 0) for row in accepted)
@@ -387,7 +390,9 @@ def _actuals(case, revision, site, total, estimate):
             if row.get("actual_start") is not None and row.get("scheduled_start") is not None
         ),
         "accepted_actual": units,
-        "error_each_cents": (amount - estimate) / total if units == total and estimate is not None else None,
+        "error_each_cents": (amount - estimate) / total
+        if units == total and amount is not None and estimate is not None
+        else None,
         "late_shipments": sum(r["shipped"] > r["due"] for r in accepted if "shipped" in r and "due" in r),
         "discarded_cycles": sum(r.get("scrap", 0) for r in accepted),
         "validation_samples": 0,
@@ -447,13 +452,24 @@ def tooling(case: dict) -> dict:
     starts = {size: (100 * qty + rate - 1) // rate for size, qty in orders.items()}
     cycles, pairs = sum(starts.values()), sum(orders.values())
     free = max(0, case["shift_min"] - case["committed_min"])
-    target = pairs * case["target_cents_per_pair"]
+    unit_target = case["target_cents_per_pair"]
+    target = pairs * unit_target if unit_target is not None else None
     runtime = cycles * case["minutes_per_start"] + len(orders) * case["setup_min_per_size"]
-    base = cycles * case["cost_cents_per_start"] + len(orders) * case["setup_cents_per_size"]
+    run_cost, setup_cost = case["cost_cents_per_start"], case["setup_cents_per_size"]
+    base = cycles * run_cost + len(orders) * setup_cost if None not in (run_cost, setup_cost) else None
     site, tool = case.get("facility", {}), case.get("tool", {})
     extended = bool(tool)
     reserved = 0
     issues = []
+    if base is None or target is None:
+        issues.append(
+            blocker(
+                "cost",
+                "Tooling costs or target are missing.",
+                "Planner",
+                "Enter the cost per start, setup per size and target per accepted pair.",
+            )
+        )
     details = {"process_review": review, "process_gaps": process_gaps(case) if review else []}
     if review:
         issues.append(
@@ -501,7 +517,7 @@ def tooling(case: dict) -> dict:
             )
         eligibility = _facility(site, facility_request(case))
         life, reserved = _cycle_ledger(tool, site["run_day"])
-        transfer = case["transfer"]
+        transfer = case["transfer"] or {}
         if transfer.get("state") == "in_transit":
             life.update(
                 in_transit=True, available_cycles=0, cycle_sensitivity={"rating_only": 0, "with_service": 0}
@@ -556,7 +572,9 @@ def tooling(case: dict) -> dict:
             (
                 uses["affected_uses"] or not received,
                 "transfer",
-                "Transfer record missing " + ", ".join(transfer_missing) + "."
+                "No transfer record supplied."
+                if not transfer
+                else "Transfer record missing " + ", ".join(transfer_missing) + "."
                 if transfer_missing
                 else "Fixture transfer needs review.",
                 "Manufacturing",
@@ -590,9 +608,8 @@ def tooling(case: dict) -> dict:
             transfer_status="review" if received and not uses["affected_uses"] else "hold",
             transfer_differences=sorted(
                 k
-                for k in set(case.get("transfer", {}).get("sample", {}))
-                | set(case.get("transfer", {}).get("production", {}))
-                if case["transfer"].get("sample", {}).get(k) != case["transfer"].get("production", {}).get(k)
+                for k in set(transfer.get("sample", {})) | set(transfer.get("production", {}))
+                if transfer.get("sample", {}).get(k) != transfer.get("production", {}).get(k)
             ),
             bid_comparable=comparable,
             converted_bid_cents=converted,
@@ -605,13 +622,12 @@ def tooling(case: dict) -> dict:
         extras = [
             amount for key, amount in opt.get("charges", {}).items() if key not in opt.get("included", [])
         ]
-        before_fee = base + sum(extras) if None not in extras and not review else None
+        before_fee = base + sum(extras) if base is not None and None not in extras and not review else None
         total = before_fee + fee if before_fee is not None and fee is not None else None
-        ceiling = (
-            target - before_fee
-            if before_fee is not None and before_fee <= target and not opt.get("fee_included")
-            else None
-        )
+        variance = total - target if total is not None and target is not None else None
+        ceiling = None
+        if before_fee is not None and target is not None and not opt.get("fee_included"):
+            ceiling = target - before_fee if before_fee <= target else None
         life = opt["available_cycles"]
         limit = None
         if extended and opt["action"] in ("reuse", "refurbish"):
@@ -634,8 +650,8 @@ def tooling(case: dict) -> dict:
         feasible = (
             not issues
             and mins <= free
-            and total is not None
-            and total <= target
+            and variance is not None
+            and variance <= 0
             and cycles <= life
             and (calendar is None or not (calendar["unbooked"] or calendar["conflicts"] or calendar["late"]))
         )
@@ -649,8 +665,8 @@ def tooling(case: dict) -> dict:
                 "total_cents": total,
                 "each_pair_cents": total / pairs if total is not None else None,
                 "rounded_pair_cents": (2 * total + pairs) // (2 * pairs) if total is not None else None,
-                "over_target_cents": max(0, total - target) if total is not None else None,
-                "variance_cents": total - target if total is not None else None,
+                "over_target_cents": max(0, variance) if variance is not None else None,
+                "variance_cents": variance,
                 "fee_by_size_cents": allocate(fee, starts) if fee is not None else {},
                 "cycles_short": max(0, cycles - life),
                 **({"cycle_limit": limit} if limit else {}),
