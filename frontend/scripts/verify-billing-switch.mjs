@@ -1,32 +1,47 @@
 import assert from "node:assert/strict";
+import { disposable, expectStatus } from "./workspace-privacy.mjs";
 
 const base = "http://localhost:3000";
 const app = base + "/app";
 const billing = app + "/account/billing";
 const endpoint = base + "/api/proxy/billing";
 const accountHeader = "x-scalecad-account-id";
+const workspaceHeader = "x-scalecad-workspace-id";
+
+export function billingConflict(kind, marked) {
+  const problem = { code: "workspace_changed" };
+  // A conflicting reply must never open a provider, even with a valid destination.
+  const json = kind === "checkout"
+    ? { ...problem, url: "https://checkout.stripe.com/fixture" }
+    : { detail: problem, url: "https://billing.stripe.com/fixture" };
+  return marked
+    ? { status: 409, json, headers: { "x-scalecad-workspace-changed": "1", "cache-control": "no-store" } }
+    : { status: 409, json };
+}
 
 // Exercise the real account check with reads only. The browser actions below
 // use synthetic plan states and deliberately conflicting checkout responses.
-export async function verifyBillingSwitch(page, expectedUserId, capture) {
-  const { disposable } = await import("./workspace-privacy.mjs");
+export async function verifyBillingSwitch(page, { userId, orgId }, capture) {
   if (!disposable(process.env) || process.env.STRIPE_SECRET_KEY || process.env.STRIPE_API_BASE ||
       page.url() !== app || typeof capture !== "function") {
     throw new Error("Requires the isolated conversion job on its signed-in home page");
   }
-  assert(Number.isSafeInteger(expectedUserId) && expectedUserId > 0, "Missing test account");
+  assert(Number.isSafeInteger(userId) && userId > 0 && typeof orgId === "string" && orgId, "Missing test workspace");
   const context = page.context();
-  const lookup = id => context.request.get(endpoint, { headers: { [accountHeader]: String(id) }, maxRedirects: 0 });
-  const current = await lookup(expectedUserId);
+  const lookup = id => context.request.get(endpoint, {
+    headers: { [accountHeader]: String(id), [workspaceHeader]: orgId }, maxRedirects: 0,
+  });
+  const current = await lookup(userId);
   assert.equal(current.status(), 200);
   assert.equal((await current.json()).checkout_available, false);
-  const stale = await lookup(expectedUserId === 1 ? 2 : expectedUserId - 1);
+  const stale = await lookup(userId === 1 ? 2 : userId - 1);
   assert.equal(stale.status(), 409);
   assert.equal(stale.headers()["x-scalecad-workspace-changed"], "1");
   const refusal = await stale.json();
   assert((refusal.detail ?? refusal).code === "workspace_changed");
 
   let action;
+  let marked;
   let attempted = 0;
   let unexpected = 0;
   let providerRequests = 0;
@@ -38,11 +53,14 @@ export async function verifyBillingSwitch(page, expectedUserId, capture) {
       if (/(^|\.)stripe\.com$/.test(url.hostname)) providerRequests++;
       return route.abort();
     }
-    if (!url.pathname.startsWith("/api/") || !url.pathname.split("/").includes("billing")) {
+    const method = request.method();
+    if (method === "POST" && url.href === base + "/api/auth/profile" && request.headers()[accountHeader] === String(userId)) {
       return route.fallback();
     }
-    const method = request.method();
-    const bound = request.headers()[accountHeader] === String(expectedUserId);
+    if (["GET", "HEAD"].includes(method) && (!url.pathname.startsWith("/api/") || !url.pathname.split("/").includes("billing"))) {
+      return route.fallback();
+    }
+    const bound = request.headers()[accountHeader] === String(userId) && request.headers()[workspaceHeader] === orgId;
     if (method === "GET" && url.href === endpoint && bound) {
       const pro = action === "portal";
       return route.fulfill({ json: {
@@ -52,12 +70,7 @@ export async function verifyBillingSwitch(page, expectedUserId, capture) {
     }
     if (method === "POST" && url.href === endpoint + "/" + action && bound && !attempted) {
       attempted++;
-      const problem = { code: "workspace_changed" };
-      // Even a response containing an otherwise valid destination must never redirect on a conflict.
-      const json = action === "checkout"
-        ? { ...problem, url: "https://checkout.stripe.com/fixture" }
-        : { detail: problem, url: "https://billing.stripe.com/fixture" };
-      return route.fulfill({ status: 409, json });
+      return route.fulfill(billingConflict(action, marked));
     }
     unexpected++;
     return route.abort();
@@ -65,8 +78,13 @@ export async function verifyBillingSwitch(page, expectedUserId, capture) {
 
   await context.route("**/*", intercept);
   try {
-    for (const [kind, label] of [["checkout", "Upgrade to Pro"], ["portal", "Manage billing"]]) {
+    for (const [kind, label, lock] of [
+      ["checkout", "Upgrade to Pro", false],
+      ["portal", "Manage billing", false],
+      ["checkout", "Upgrade to Pro", true],
+    ]) {
       action = kind;
+      marked = lock;
       attempted = 0;
       const visit = await page.goto(billing);
       assert.equal(visit.status(), 200);
@@ -87,22 +105,36 @@ export async function verifyBillingSwitch(page, expectedUserId, capture) {
         button.click(),
       ]);
       assert.equal(response.status(), 409);
-      responses[kind] = response.status();
+      assert.equal(response.headers()["x-scalecad-workspace-changed"] === "1", marked);
+      responses[marked ? "locked" : kind] = response.status();
       assert.deepEqual(response.request().postDataJSON(), { return_to: "app" });
-      const alert = main.getByRole("alert").filter({ hasText: "The signed-in account changed." });
-      await alert.getByRole("button", { name: "Reload billing", exact: true }).waitFor();
-      assert.equal(await main.getByRole("button", { name: /Upgrade to Pro|Manage billing/ }).count(), 0);
+      const screen = marked ? page.getByRole("main") : main;
+      if (marked) {
+        await screen.getByRole("heading", { name: "Your workspace changed", exact: true }).waitFor();
+        assert.equal(await main.count(), 0);
+        assert.match(await screen.innerText(), /Check the account and organization/);
+      } else {
+        const alert = main.getByRole("alert").filter({ hasText: "The signed-in account changed." });
+        await alert.getByRole("button", { name: "Reload billing", exact: true }).waitFor();
+      }
+      assert.equal(await screen.getByRole("button", { name: /Upgrade to Pro|Manage billing/ }).count(), 0);
       assert(page.url() === billing);
-      assert(!/@|privacy-|dash_session|bearer\s|password|token=|https?:\/\//i.test(await main.innerText()));
-      assert.equal(await main.locator("input,textarea").count(), 0);
-      await capture("billing-" + kind + "-changed");
+      assert(!/@|privacy-|dash_session|bearer\s|password|token=|https?:\/\//i.test(await screen.innerText()));
+      assert.equal(await screen.locator("input,textarea").count(), 0);
+      await capture(marked ? "billing-workspace-changed" : "billing-" + kind + "-changed", screen);
       assert.equal(attempted, 1);
-      assert.equal(unexpected, 0);
-      assert.equal(providerRequests, 0);
     }
-    const home = await page.goto(app);
-    assert.equal(home.status(), 200);
+    const [, membership] = await Promise.all([
+      expectStatus(page.waitForResponse(r => r.url() === app && r.request().isNavigationRequest() && r.frame() === page.mainFrame())),
+      expectStatus(page.waitForResponse(r => r.url() === base + "/api/proxy/orgs" && r.request().method() === "GET")),
+      page.getByRole("button", { name: "Open Home", exact: true }).click(),
+    ]);
+    assert.equal(membership.request().headers()[accountHeader], String(userId));
+    assert.equal((await membership.json()).active_org_id, orgId);
+    await page.getByTestId("home-drop").waitFor();
     assert(page.url() === app);
+    assert.equal(unexpected, 0);
+    assert.equal(providerRequests, 0);
   } finally {
     await context.unroute("**/*", intercept);
   }
@@ -110,6 +142,7 @@ export async function verifyBillingSwitch(page, expectedUserId, capture) {
     staleBillingRead: stale.status(),
     simulatedCheckout: responses.checkout,
     simulatedPortal: responses.portal,
+    simulatedWorkspaceChanged: responses.locked,
     providerRequests,
   };
 }

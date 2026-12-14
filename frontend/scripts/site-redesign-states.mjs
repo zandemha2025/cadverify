@@ -96,10 +96,13 @@ async function startApp(mode) {
       tail=message.slice(-8);
     });
   }
-  for(let i=0;i<150;i++) {
+  const deadline = performance.now() + 30_000;
+  while (performance.now() < deadline) {
     if(app.exitCode!==null || app.signalCode!==null) throw new Error('Next stopped before readiness');
-    if(ready && await fetch(httpBase,{signal:AbortSignal.timeout(5000)}).then(r=>r.ok).catch(()=>false)) return;
-    await new Promise(r=>setTimeout(r,200));
+    const timeout = Math.max(1, Math.min(5000, Math.floor(deadline - performance.now())));
+    if (ready && await fetch(httpBase, { signal: AbortSignal.timeout(timeout) }).then(r => r.ok).catch(() => false)) return;
+    const remaining = deadline - performance.now();
+    if (remaining > 0) await new Promise(r => setTimeout(r, Math.min(200, remaining)));
   }
   throw new Error('Site fixture did not start');
 }

@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { assertAccount, disposable, expectStatus } from "./workspace-privacy.mjs";
 
 const root = new URL("../../", import.meta.url);
 const out = new URL(".gstack/qa-reports/website-redesign/account-landing/", root);
@@ -25,16 +26,26 @@ export function redirectOnly(body) {
   return body && Object.keys(body).length === 1 && ["/verify", "/app"].includes(body.redirect);
 }
 
-// A pass-through request keeps the exact exchange response available until
-// inspection finishes, without waiting on the navigation it triggers.
-export async function forwardExchange(route, observe) {
-  const response = await route.fetch({ maxRetries: 0, maxRedirects: 0, timeout: 30_000 });
-  observe({
-    status: response.status(),
-    noStore: !!response.headers()["cache-control"]?.includes("no-store"),
-    redirectOnly: !!redirectOnly(await response.json()),
-  });
-  await route.fulfill({ response });
+// route.fetch() would install the session in the browser's cookie jar before
+// the browser receives the response. Only the delivered reply may sign it in.
+export async function forwardExchange(route, observe, request) {
+  const isolated = await request.newContext();
+  try {
+    const response = await isolated.fetch(route.request(), { maxRetries: 0, maxRedirects: 0, timeout: 30_000 });
+    const headers = response.headers();
+    const cookies = (headers["set-cookie"] ?? "").split("\n").filter(Boolean);
+    observe({
+      status: response.status(),
+      noStore: !!headers["cache-control"]?.includes("no-store"),
+      redirectOnly: !!redirectOnly(await response.json().catch(() => null)),
+      validCookies: response.status() === 200
+        ? cookies.length === 1 && /^dash_session=[^;\s]+;/.test(cookies[0]) && /;\s*HttpOnly(?:;|$)/i.test(cookies[0])
+        : cookies.length === 0,
+    });
+    await route.fulfill({ response });
+  } finally {
+    await isolated.dispose();
+  }
 }
 
 export function safeFrame(url, text) {
@@ -70,7 +81,7 @@ async function frame(page, target, name, proof) {
   proof.frames.push({ name, sha256: createHash("sha256").update(bytes).digest("hex") });
 }
 
-async function attempt(browser, proof, email, token, stage, user) {
+async function attempt(browser, request, proof, email, token, stage, user) {
   const replay = stage === "replay";
   const mobile = stage === "new";
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 };
@@ -119,7 +130,7 @@ async function attempt(browser, proof, email, token, stage, user) {
         return route.abort();
       }
       try {
-        return await forwardExchange(route, result => { receipt = result; });
+        return await forwardExchange(route, result => { receipt = result; }, request);
       } catch {
         failures.push("exchange response unavailable");
         return route.abort();
@@ -148,14 +159,15 @@ async function attempt(browser, proof, email, token, stage, user) {
 
     proof.current = stage + " exchange";
     confirmed = true;
-    const [reply, synced] = await Promise.all([
-      page.waitForResponse(r => r.url() === exchange && r.request().method() === "POST"),
+    const [, synced] = await Promise.all([
+      expectStatus(page.waitForResponse(r => r.url() === exchange && r.request().method() === "POST"), replay ? 400 : 200).then(reply => {
+        assert(receipt?.noStore && receipt.validCookies);
+        assert.equal(reply.status(), receipt.status);
+        if (!replay) assert(receipt.redirectOnly);
+      }),
       replay ? null : page.waitForResponse(r => r.url() === profile && r.request().method() === "POST"),
       mobile ? proceed.tap() : proceed.click(),
     ]);
-    assert(receipt?.noStore);
-    assert.equal(reply.status(), receipt.status);
-    assert.equal(receipt.status, replay ? 400 : 200);
     proof.current = stage + (replay ? " refusal" : " workspace");
     if (replay) {
       await page.getByRole("heading", { name: "Link expired or used" }).waitFor();
@@ -163,11 +175,10 @@ async function attempt(browser, proof, email, token, stage, user) {
       assert.equal((await getKeys()).status(), 401);
       await frame(page, page.getByRole("region", { name: "Link expired or used" }), "replay-refused", proof);
     } else {
-      assert(receipt.redirectOnly);
       assert(synced.ok());
       await page.waitForURL(home);
       await page.getByRole("heading", { name: "Check your first part" }).waitFor();
-      await page.getByRole("button", { name: "Account: " + email, includeHidden: true }).waitFor({ state: "attached" });
+      await assertAccount(page, email);
       const drop = page.getByTestId("home-drop");
       await drop.locator('input[type="file"]:enabled').waitFor({ state: "attached" });
       assert(page.url() === home);
@@ -204,7 +215,6 @@ async function attempt(browser, proof, email, token, stage, user) {
 }
 
 async function main() {
-  const { disposable } = await import("./workspace-privacy.mjs");
   if (!disposable(process.env) || !process.env.MAGIC_LINK_SECRET || process.env.DEBUG || process.env.PWDEBUG)
     throw new Error("Isolated conversion runner required");
   const proof = { commit: process.env.GITHUB_SHA, checks: [], frames: [], current: "Prepare unsent link", passed: false };
@@ -213,17 +223,17 @@ async function main() {
   try {
     const email = "landing-" + randomBytes(16).toString("hex") + "@example.com";
     const first = fixture(email, "issue");
-    const { chromium } = await import("playwright-core");
+    const { chromium, request } = await import("playwright-core");
     browser = await chromium.launch({
       channel: "chrome", args: ["--no-sandbox", "--disable-dev-shm-usage"],
       env: { HOME: process.env.HOME, PATH: process.env.PATH },
     });
-    const user = await attempt(browser, proof, email, first, "new");
-    await attempt(browser, proof, email, first, "replay", user);
+    const user = await attempt(browser, request, proof, email, first, "new");
+    await attempt(browser, request, proof, email, first, "replay", user);
     proof.current = "Prepare returning link";
     const second = fixture(email, "issue", user);
     assert(first !== second);
-    await attempt(browser, proof, email, second, "returning", user);
+    await attempt(browser, request, proof, email, second, "returning", user);
     proof.passed = true;
   } catch (error) {
     proof.failedAt = error.stack?.match(/account-landing\.mjs:\d+:\d+/g) ?? [];

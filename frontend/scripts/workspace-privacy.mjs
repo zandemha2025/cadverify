@@ -32,6 +32,20 @@ export function safeFrame(url, path, text) {
     !/@|privacy-[a-f0-9]+|dash_session|bearer\s|password|token=|https?:\/\//i.test(text);
 }
 
+// Check the first response while the follow-up listener is armed. A refusal
+// can stop the application before it sends the next request.
+export async function expectStatus(pending, expected = 200) {
+  const response = await pending;
+  assert.equal(response.status(), expected);
+  return response;
+}
+
+export async function assertAccount(page, email) {
+  const account = page.getByRole("button", { name: /^Account:/, includeHidden: true });
+  const label = await account.getAttribute("aria-label");
+  assert(label?.split(",", 1)[0] === "Account: " + email, "Unexpected signed-in account");
+}
+
 async function run(browser, proof) {
   const { BoxGeometry, Mesh } = await import("three");
   const { STLExporter } = await import("three/addons/exporters/STLExporter.js");
@@ -192,9 +206,11 @@ async function run(browser, proof) {
       pauseUpload = undefined;
     }
   }
-  const [measured, priced] = await Promise.all([response(validate, "POST"), response(validate + "/cost", "POST"), startCheck()]);
-  assert.equal(measured.status(), 200);
-  assert.equal(priced.status(), 200);
+  const [measured, priced] = await Promise.all([
+    expectStatus(response(validate, "POST")),
+    expectStatus(response(validate + "/cost", "POST")),
+    startCheck(),
+  ]);
   for (const result of [measured, priced]) {
     assert.equal(result.request().headers()["x-scalecad-workspace-id"], home);
     assert.equal(result.request().headers()["x-scalecad-account-id"], String(ownerId));
@@ -254,11 +270,10 @@ async function run(browser, proof) {
   async function switchOrg(from, to) {
     const choice = await chooser(from);
     const [changed, doc] = await Promise.all([
-      response(orgs + "/switch", "POST"),
+      expectStatus(response(orgs + "/switch", "POST")),
       page.waitForResponse(r => r.request().isNavigationRequest() && r.frame() === page.mainFrame() && pathname(r) === "/app"),
       choice.selectOption(to),
     ]);
-    assert.equal(changed.status(), 200);
     assert.equal(changed.request().postDataJSON().org_id, to);
     assert.equal(doc.status(), 200);
     assert.equal(doc.headers()["x-proofshape-build"], proof.commit);
@@ -287,13 +302,12 @@ async function run(browser, proof) {
     verified({ source: 404, decision: 404, directPreview: 404, automaticPreviewRequests: 0, legacyOpens: 0 });
   }
   async function restored() {
-    const [status, price, preview] = await Promise.all([response(source), response(decision), response(glb), visit(link)]);
-    assert.equal(status.status(), 200);
+    const [status, price, preview] = await Promise.all([
+      expectStatus(response(source)), expectStatus(response(decision)), expectStatus(response(glb)), visit(link),
+    ]);
     const file = await status.json();
     assert(file.kept === true && file.mesh_hash === key);
-    assert.equal(price.status(), 200);
     assert.equal((await price.json()).id, saved.id);
-    assert.equal(preview.status(), 200);
     assert.equal(preview.headers()["x-mesh-face-space"], "analysis");
     assert.equal(preview.headers()["x-mesh-face-hash"], faceHash);
     assert.match(preview.headers()["cache-control"], /no-store/);
@@ -391,10 +405,9 @@ async function run(browser, proof) {
   step("Billing cannot proceed on a different account in the same browser");
   await visit("/app");
   const { verifyBillingSwitch } = await import("./verify-billing-switch.mjs");
-  verified(await verifyBillingSwitch(page, secondId, async name => {
-    const screen = page.getByRole("main", { name: "Plan and billing" });
+  const secondWorkspace = { userId: secondId, orgId: next.active_org_id };
+  verified(await verifyBillingSwitch(page, secondWorkspace, async (name, screen) => {
     assert.equal(new URL(page.url()).pathname, "/app/account/billing");
-    assert.match(await screen.innerText(), /signed-in account changed/);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     const bytes = await screen.screenshot({ animations: "disabled" });
     await writeFile(new URL(name + ".png", out), bytes);
@@ -402,7 +415,7 @@ async function run(browser, proof) {
   }));
   step("A checkout return keeps held files private and waits for a deliberate check");
   const { verifyHeldReturn } = await import("./verify-held-return.mjs");
-  verified(await verifyHeldReturn(page, { userId: secondId, orgId: next.active_org_id },
+  verified(await verifyHeldReturn(page, secondWorkspace,
     { userId: ownerId, orgId: home }, buffer, async (name, target) => {
       assert(!/@|privacy-|dash_session|bearer\s|password|token=|https?:\/\//i.test(await target.innerText()));
       assert(await target.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));

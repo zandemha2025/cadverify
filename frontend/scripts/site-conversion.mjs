@@ -7,6 +7,7 @@ import { BoxGeometry, Mesh } from "three";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
 import { checkFinishedPrice } from "./first-cost.mjs";
+import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
 
 const base = "http://localhost:3000";
 const out = new URL("../../.gstack/qa-reports/website-redesign/conversion/", import.meta.url);
@@ -658,8 +659,7 @@ async function savedPrice(file, priced) {
 }
 
 async function result(file, action) {
-  const [measured, priced] = await Promise.all([afterPost(validate), afterPost(cost), action()]);
-  assert.equal(measured.status(), 200);
+  const [measured, priced] = await Promise.all([expectStatus(afterPost(validate)), afterPost(cost), action()]);
   const { geometry, filename } = await measured.json();
   assert.equal(filename, file.name);
   assert.equal(geometry.is_watertight, true);
@@ -750,7 +750,8 @@ try {
   await page.waitForURL(base + "/signup");
   await checkPasswordSignup(page);
   assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), []);
-  await page.locator("#email").fill("part-" + randomUUID() + "@example.com");
+  const email = "part-" + randomUUID() + "@example.com";
+  await page.locator("#email").fill(email);
   await page.locator("#password").fill("Q7!" + randomBytes(16).toString("hex"));
   await page.route("**" + signup, route => route.fulfill({
     status: 503, headers: { "x-journey-test": "retry" }, json: {},
@@ -773,25 +774,23 @@ try {
   // Don't block navigation on the response body of the departing document.
   // The first authenticated membership read checks the caller against the new
   // session cookie. Use that same account for the phone handoff checks.
-  const [joined, identity] = await Promise.all([
-    page.waitForResponse(res => res.request().method() === "POST" && pathOf(res) === signup),
-    page.waitForResponse(res => res.request().method() === "GET" && pathOf(res) === "/api/proxy/orgs" &&
-      !!res.request().headers()["x-scalecad-account-id"]),
+  const [, identity] = await Promise.all([
+    expectStatus(page.waitForResponse(res => res.request().method() === "POST" && pathOf(res) === signup)),
+    expectStatus(page.waitForResponse(res => res.request().method() === "GET" && pathOf(res) === "/api/proxy/orgs")),
     account.tap(),
   ]);
-  assert.equal(joined.status(), 200);
-  assert.equal(identity.status(), 200);
   const userId = Number(identity.request().headers()["x-scalecad-account-id"]);
   assert(Number.isSafeInteger(userId) && userId > 0);
   await page.waitForURL(base + "/app");
   await page.getByRole("heading", { name: "Check your first part" }).waitFor();
+  await assertAccount(page, email);
   await page.waitForLoadState("networkidle");
   await selectButton.waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
   await fits();
   await page.getByTestId("home-drop").getByText(/starts the upload and check right away/).waitFor();
   await frame("workspace-390");
-  verified({ newAccounts: 1, mandatoryTours: 0 });
+  verified({ newAccounts: 1, mandatoryTours: 0, accountMatched: true });
 
   step("The provider return uses the existing session and always opens this workspace");
   const handoffPath = "/login/complete?next=%2Fsettings%2Fdeveloper";
@@ -802,8 +801,9 @@ try {
   await page.goto(base + handoffPath, { waitUntil: "networkidle" });
   assert.equal(page.url(), base + "/app");
   await page.getByRole("heading", { name: "Check your first part" }).waitFor();
+  await assertAccount(page, email);
   await selectButton.waitFor();
-  verified({ existingSession: true, simulatedProviderReturn: true, newSessions: 0 });
+  verified({ existingSession: true, simulatedProviderReturn: true, newSessions: 0, accountMatched: true });
 
   await proveWorkspaceAccess();
   step("A required phone check is explained before file selection and survives reload");
@@ -873,6 +873,7 @@ try {
   await entry(true).tap();
   await page.waitForURL(base + "/app");
   await page.getByRole("heading", { name: "Pick up where you left off" }).waitFor();
+  await assertAccount(page, email);
   assert.doesNotMatch(await page.locator("body").innerText(), /\b(?:try|run|check|use) (?:the |a )?sample\b/i);
   await frame("return-390");
   verified();
