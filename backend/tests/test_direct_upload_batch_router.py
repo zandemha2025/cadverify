@@ -125,6 +125,75 @@ def test_lost_response_repeated_attach_returns_same_batch_and_job_identity():
     } == {f"direct-upload-prepare:{upload.ulid}"}
 
 
+@pytest.mark.parametrize("status", ["attached", "consumed"])
+@pytest.mark.parametrize("changes", [
+    {"user_id": 43}, {"job_type": "catalog"}, {"job_type": "cost"}, {"concurrency_limit": 2},
+])
+def test_replay_conflict_never_returns_or_reschedules_the_prior_job(status, changes):
+    session, pool = AsyncMock(), AsyncMock()
+    upload, batch = _upload(status), _batch()
+    upload.batch_id = batch.id
+    for name, value in changes.items():
+        setattr(batch, name, value)
+    with patch.object(
+        direct_upload_service, "lock_for_batch_attachment", new=AsyncMock(return_value=(upload, batch))
+    ), patch.object(batch_service, "create_batch", new_callable=AsyncMock) as create, patch(
+        "src.jobs.arq_backend.get_arq_pool", new=AsyncMock(return_value=pool)
+    ):
+        response = TestClient(_app(session)).post("/api/v1/batch", data={"direct_upload_id": upload.ulid})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "batch_options_changed"
+    assert batch.ulid not in response.text
+    create.assert_not_awaited()
+    session.rollback.assert_awaited_once()
+    session.commit.assert_not_awaited()
+    pool.enqueue_job.assert_not_awaited()
+
+
+def test_single_part_cannot_be_attached_as_a_zip():
+    upload, session = _upload(), AsyncMock()
+    upload.purpose = "part"
+    with patch.object(
+        direct_upload_service, "lock_for_batch_attachment", new=AsyncMock(return_value=(upload, None))
+    ), patch.object(batch_service, "create_batch", new_callable=AsyncMock) as create:
+        response = TestClient(_app(session)).post("/api/v1/batch", data={"direct_upload_id": upload.ulid})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "DIRECT_UPLOAD_WRONG_PURPOSE"
+    create.assert_not_awaited()
+    session.rollback.assert_awaited_once()
+
+
+def test_batch_manifest_replay_checks_the_original_file_even_for_ignored_columns():
+    upload, batch, pool = _upload(), _batch(), AsyncMock()
+    lock = AsyncMock(side_effect=[(upload, None), (upload, batch), (upload, batch), (upload, batch)])
+
+    async def attach(_session, *, upload, batch, actor_id):
+        upload.status = "attached"
+        upload.batch_id = batch.id
+
+    with patch.object(direct_upload_service, "lock_for_batch_attachment", new=lock), patch.object(
+        direct_upload_service, "attach_to_batch", new=AsyncMock(side_effect=attach)
+    ), patch.object(batch_service, "create_batch", new=AsyncMock(return_value=batch)), patch(
+        "src.jobs.arq_backend.get_arq_pool", new=AsyncMock(return_value=pool)
+    ):
+        client = TestClient(_app())
+
+        def post(comment, filename="list.csv"):
+            return client.post(
+                "/api/v1/batch", data={"direct_upload_id": upload.ulid},
+                files={"manifest": (filename, f"filename,note\na.stl,{comment}\n".encode(), "text/csv")},
+            )
+
+        first, same, changed = post("one"), post("one"), post("two")
+        renamed = post("one", "replacement.csv")
+    assert first.status_code == same.status_code == 202
+    assert first.json()["batch_id"] == same.json()["batch_id"] == batch.ulid
+    for refused in (changed, renamed):
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["code"] == "batch_options_changed"
+    assert pool.enqueue_job.await_count == 2
+
+
 def test_cross_org_attachment_is_404_and_creates_no_batch():
     create = AsyncMock()
     lock = AsyncMock(
