@@ -10,7 +10,7 @@ const stories: { view: Demo; label: string; question: string; body: string; href
     question: "What needs fixing?",
     body: "A shape that prints cleanly can get stuck in a mold. See the problem on the part, which process it affects and what to change before you send out the design.",
     href: "/teams/design-engineering",
-    link: "Review a design",
+    link: "How to review a design",
   },
   {
     view: "machine",
@@ -18,7 +18,7 @@ const stories: { view: Demo; label: string; question: string; body: string; href
     question: "Can we make it here?",
     body: "Check the part against the machines and materials you have. Even when it fits, the hours it takes can make a job shop the better choice.",
     href: "/teams/in-house-manufacturing",
-    link: "Check your equipment",
+    link: "How to check machine fit",
   },
   {
     view: "quantity",
@@ -26,7 +26,7 @@ const stories: { view: Demo; label: string; question: string; body: string; href
     question: "What changes at 10,000 parts?",
     body: "Change the order size to see how the cost per part moves. The lowest number on the chart may depend on a change to the design.",
     href: "/teams/cost-engineering",
-    link: "See what goes into the cost",
+    link: "What goes into the estimate",
   },
   {
     view: "decision",
@@ -34,7 +34,7 @@ const stories: { view: Demo; label: string; question: string; body: string; href
     question: "Make it or buy it?",
     body: "Compare an in-house estimate with a job shop estimate. If you have a supplier’s quote, use that instead. Save the numbers and your reasons with the part.",
     href: "/teams/sourcing",
-    link: "Compare a supplier quote",
+    link: "How to compare a quote",
   },
 ];
 

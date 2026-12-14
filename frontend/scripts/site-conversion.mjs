@@ -185,8 +185,23 @@ async function tour(width) {
   await frame("design-" + width);
   const machine = main.locator("#machine");
   await center(machine.locator("figure"));
-  assert.match(await machine.innerText(), /113 machine hours/);
+  const time = machine.getByRole("group", { name: "Available printer hours" });
+  const hour = value => time.getByRole("button", { name: value + " h", exact: true });
+  const verdict = machine.locator("figcaption");
+  assert.match(await machine.innerText(), /256 mm cube/);
+  assert.match(await verdict.innerText(), /95 × 85 × 28 mm/);
+  assert.match(await verdict.innerText(), /100 parts take an estimated 113 machine hours/);
+  assert.match(await verdict.innerText(), /33 hours short/);
+  assert.equal(await hour(80).getAttribute("aria-pressed"), "true");
+  assert(await unobstructed(hour(120)));
   await frame("fit-" + width);
+  await hour(120).tap();
+  assert.equal(await hour(120).getAttribute("aria-pressed"), "true");
+  assert.match(await verdict.innerText(), /7 hours left/);
+  await frame("capacity-" + width);
+  await hour(80).press("Enter");
+  assert.match(await verdict.innerText(), /33 hours short/);
+  await fits();
   const volume = main.locator("#quantity");
   await center(volume.locator("figure"));
   const comparison = main.locator("#decision");
@@ -252,7 +267,7 @@ async function tour(width) {
   await frame("answers-" + width);
   await checkNoFileControls(page);
   assert.deepEqual(posts.filter(p => [signup, validate, cost].includes(p)), []);
-  verified({ compared: [100, 1000, 10000], bidirectionalOrder: true, disclosedRedesign: true, mandatoryRegistration: false });
+  verified({ availableHours: [80, 120], estimatedHours: 113, compared: [100, 1000, 10000], bidirectionalOrder: true, disclosedRedesign: true, mandatoryRegistration: false });
 
   step("Understand shared storage without choosing a file at " + width);
   const files = main.getByRole("link", { name: "How your files are handled" });
@@ -273,9 +288,25 @@ async function tour(width) {
   await fits();
   await frame("storage-locations-" + width);
   verified({ submittedFiles: 0, configurationRows: 2 });
+
+  step("Start from the sourcing comparison without losing the account action at " + width);
+  await home();
+  await center(comparison.locator("figure"));
+  const join = banner.getByRole("link", { name: "Get started", exact: true });
+  assert(await unobstructed(join), "Account action is hidden at the bottom of the tour");
+  await join.tap();
+  await page.waitForURL(base + "/signup");
+  await checkPasswordSignup(page);
+  verified({ actionsToForm: 1 });
 }
 
 async function explore() {
+  const stories = new Map([
+    ["/teams/design-engineering", ["design", "How to review a design"]],
+    ["/teams/in-house-manufacturing", ["machine", "How to check machine fit"]],
+    ["/teams/cost-engineering", ["quantity", "What goes into the estimate"]],
+    ["/teams/sourcing", ["decision", "How to compare a quote"]],
+  ]);
   for (const [route, proof] of [
     ["/platform", "img"], ["/method", "figure"],
     ["/teams", "figure"], ["/teams/design-engineering", "figure"], ["/teams/in-house-manufacturing", "figure"],
@@ -283,7 +314,18 @@ async function explore() {
     ["/security", "#contact"], ["/pilot", "#pilot"],
   ]) {
     step("Look up " + route + " before signup");
-    const response = await page.goto(base + route, { waitUntil: "networkidle" });
+    const story = stories.get(route);
+    if (story) {
+      await home();
+      const [id, title] = story;
+      const guide = main.locator("#" + id).getByRole("link", { name: title, exact: true });
+      await center(guide);
+      assert.equal(await guide.getAttribute("href"), route);
+      await guide.tap();
+      await page.waitForURL(base + route);
+    }
+    const response = story ? await page.reload({ waitUntil: "networkidle" })
+      : await page.goto(base + route, { waitUntil: "networkidle" });
     assert.equal(response.status(), 200);
     await checkPublicPage(page, route);
     await main.locator(proof).first().waitFor({ state: "attached" });
@@ -294,7 +336,7 @@ async function explore() {
       await fits();
       await frame("visit-" + label + "-" + width);
     }
-    verified();
+    verified(story ? { fromStory: story[0] } : {});
   }
 }
 

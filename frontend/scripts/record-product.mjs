@@ -7,6 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { disposable } from "./workspace-privacy.mjs";
+import { checkWorkshop } from "./check-workshop.mjs";
 import { quantityViews } from "../src/lib/site/product-demo.ts";
 
 const base = "http://localhost:3000";
@@ -86,6 +87,7 @@ async function record() {
   assert.equal(record.mesh_hash, hash(buffer));
   assert.equal(record.filename, filename);
   tour.part = { sha256: hash(buffer), volume: geometry.volume_mm3 };
+  tour.workshop = checkWorkshop(await machine.json(), geometry, estimates, record.result);
   // Compare the public price labels with the cost service and the saved record.
   // Keep only price facts about this generated housing in the evidence.
   const cents = value => {
