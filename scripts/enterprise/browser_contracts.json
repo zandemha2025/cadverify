@@ -472,7 +472,7 @@
     "artifact": "review.png"
   },
   "disruption": {
-    "minimum": 69,
+    "minimum": 71,
     "artifact": "capacity.png",
     "required": [
       "Capacity expiring before day 15 cannot supply the four missing units",
@@ -480,7 +480,9 @@
       "A previously used resolution cannot close a reopened exception",
       "A partial issue against held pieces leaves free stock unchanged",
       "Unnamed site capacity cannot duplicate a named mill",
-      "An unnamed stock pool cannot combine A and B"
+      "An unnamed stock pool cannot combine A and B",
+      "A reservation preserves 98 owned piece-days and a 32 cent carrying cost",
+      "A temporary physical deficit keeps carrying cost on hold after a reversal"
     ]
   },
   "audit": {

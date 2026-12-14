@@ -326,6 +326,11 @@ await checkWorkspace(
         orders.replenishment_scenarios[2].quantity === null &&
         orders.finance.inventory_exposure_cents === 6000,
     );
+    rec(
+      "A reservation preserves 98 owned piece-days and a 32 cent carrying cost",
+      orders.carrying_piece_days === 98 && orders.carrying_cents === 32 && orders.end_owned === 2,
+    );
+    await capture(p.getByText(/Carrying cost uses 98 piece-days/), "owned-stock");
     await txt(p, "Beyond the inventory horizon. Quantity unknown.").waitFor();
     await capture(txt(p, "6 pieces in this lot · 1 after receipt"), "lead-time");
     await save(2);
@@ -349,6 +354,13 @@ await checkWorkspace(
         returned.reconciled &&
         !returned.stock_change_authorized,
     );
+    rec(
+      "A temporary physical deficit keeps carrying cost on hold after a reversal",
+      consumed.carrying_cents === null &&
+        returned.carrying_cents === null &&
+        returned.carrying_hold === "Issues exceed the stock on hand outside quarantine.",
+    );
+    await capture(p.getByText(/Carrying cost unavailable\. Issues exceed/), "carrying-hold");
     await ready("Inspect movement IDs and holds");
     await capture(txt(p, "Reversal · 3 pieces reversing issued"), "reversal");
     const current = await save(4);

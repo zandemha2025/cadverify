@@ -179,6 +179,8 @@ def _tool_metrics(case, data):
 def _portfolio_metrics(case, data):
     ledger = case.get("ledger") or {}
     scope = f"Portfolio · {data['zone']}"
+    spend = data["exposure"]["parent"]["spend"]["denominator"]
+    no_currency = case.get("suppliers") and not data["finance"]["currency"]
     return [
         metric(
             "Jobs placed",
@@ -195,7 +197,9 @@ def _portfolio_metrics(case, data):
             "Capital divided by annual net benefit",
             scope,
             "Assigned demand only",
-            "No payback." if data["payback_status"] == "none" else "Missing capital or annual cash flow.",
+            data.get("cash_hold") or (
+                "No payback." if data["payback_status"] == "none" else "Missing capital or annual cash flow."
+            ),
         ),
         metric(
             "Parent concentration",
@@ -203,10 +207,8 @@ def _portfolio_metrics(case, data):
             "HHI (0–1)",
             "Sum of squared parent spend shares",
             scope,
-            f"{data['exposure']['parent']['spend']['denominator']} spend units"
-            if data["exposure"]["parent"]["spend"]["denominator"] is not None
-            else "No shared currency",
-            "Missing parent identity or spend.",
+            f"{spend} spend units" if spend is not None else "No shared currency",
+            "No shared currency." if no_currency else "Missing parent identity or spend.",
         ),
         metric(
             "Modeled benefit",
@@ -315,6 +317,10 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None, *, frozen=Non
                 "Design owner",
                 "Reconcile the BOM.",
             )
+        )
+    if totals.get("cash_hold"):
+        issues.append(
+            blocker("investment", totals["cash_hold"], "Finance", "Check the investment assumptions.")
         )
     if totals.get("finance") and plan.get("suppliers") and not totals["finance"]["currency"]:
         issues.append(

@@ -48,12 +48,16 @@ def _inventory(case):
     movements, conflicts = unique(case.get("movements", []))
     opening = stock["on_hand"] - stock["reserved"] - stock.get("quarantined", 0)
     changes = defaultdict(int)
+    # Holds reduce free stock. Only issues, receipts and returns change custody.
+    owned_changes = defaultdict(int)
+    unvalued = defaultdict(int)
     notes = []
     leads = []
     late = []
     locations = set()
     for day, amount in [] if movements else stock["events"]:
         changes[day] += amount
+        owned_changes[day] += amount
     posted = {}
     open_holds = {}
 
@@ -95,6 +99,7 @@ def _inventory(case):
             notes.append(key)
             continue
         delta = quantity
+        effective_kind = kind
         if original:
             prior = posted.get(original)
             if (
@@ -107,6 +112,7 @@ def _inventory(case):
             ):
                 conflicts.append(key)
                 continue
+            effective_kind = prior.get("kind")
             if prior.get("consumes"):
                 open_holds[prior["consumes"]] += quantity
                 delta = 0
@@ -123,7 +129,12 @@ def _inventory(case):
         elif kind in ("reservation", "backorder"):
             open_holds[key] = -quantity
         posted[key] = movement
-        changes[movement["day"]] += delta
+        day = movement["day"]
+        changes[day] += delta
+        if effective_kind == "obsolete":
+            unvalued[day] -= quantity
+        elif effective_kind not in ("reservation", "backorder"):
+            owned_changes[day] += quantity
     for key, movement in posted.items():
         if (
             not movement.get("reverses")
@@ -139,29 +150,62 @@ def _inventory(case):
                 late.append({"id": key, "late_days": movement["day"] - promised})
     if stock.get("expiry_day") is not None:
         changes[stock["expiry_day"]] -= stock.get("expired_units", 0)
+        unvalued[stock["expiry_day"]] += stock.get("expired_units", 0)
     horizon = stock.get("horizon_day", max([case["review_day"], *changes]))
     if horizon < max(changes, default=0):
         raise ValueError("The inventory horizon ends before the last movement.")
     floor = stock.get("minimum", 0)
     balance = opening
+    valuing = stock.get("unit_value_cents") is not None and stock.get("carrying_bps") is not None
+    owned = stock["on_hand"]
+    pending_value = stock.get("expired_units", 0) if stock.get("expiry_day") is None else 0
+    carrying_hold = None
     first = None
-    shortage = area = last = 0
+    shortage = piece_days = last = 0
     timeline = []
     for day in sorted({0, horizon, *changes}):
         delta = day - last
-        area += max(0, balance) * delta
+        if delta and owned < stock.get("quarantined", 0):
+            carrying_hold = "Issues exceed the stock on hand outside quarantine."
+        if delta and pending_value:
+            carrying_hold = "The remaining value of expired or obsolete pieces is unknown."
+        piece_days += owned * delta
         if balance < floor:
             shortage += delta
         balance += changes[day]
+        owned += owned_changes[day]
+        pending_value += unvalued[day]
         if first is None and balance < floor:
             first = {"day": day, "units": floor - balance}
         timeline.append(
-            {"day": day, "change": changes[day], "balance": balance, "gap": max(0, floor - balance)}
+            {
+                "day": day,
+                "change": changes[day],
+                "balance": balance,
+                "gap": max(0, floor - balance),
+            }
         )
+        if valuing:
+            timeline[-1]["owned"] = owned if owned >= 0 and not pending_value else None
         last = day
     carrying = None
-    if stock.get("carrying_bps") is not None and stock.get("unit_value_cents") is not None:
-        carrying = (area * stock["unit_value_cents"] * stock["carrying_bps"] + 1825000) // 3650000
+    if valuing and not carrying_hold:
+        # Round once after all intervals. Both integers must survive a JSON round trip in the browser.
+        year_basis = 365 * 10_000
+        numerator = piece_days * stock["unit_value_cents"] * stock["carrying_bps"]
+        carrying = (numerator + year_basis // 2) // year_basis
+        if max(piece_days, carrying) > 2**53 - 1:
+            carrying_hold = "The inventory horizon or value exceeds the precision of the report."
+            carrying = None
+    valuation = {}
+    if valuing:
+        valuation = {
+            "carrying_basis": "owned-stock-v1",
+            "carrying_piece_days": None if carrying_hold else piece_days,
+            "end_owned": timeline[-1]["owned"],
+        }
+        if carrying_hold:
+            valuation["carrying_hold"] = carrying_hold
     downtime = None
     if (
         shortage > 0
@@ -193,6 +237,7 @@ def _inventory(case):
         "lead_samples": len(leads),
         "median_lead_days": median(leads) if leads else None,
         "carrying_cents": carrying,
+        **valuation,
         "downtime_cents": downtime,
         "expedite_cents": stock.get("expedite_cents"),
         **({"downtime_hold": "Lost hours exceed the shortage interval."} if downtime_hold else {}),
@@ -542,6 +587,8 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
     )
     if not reconciled:
         inventory.update(carrying_cents=None, downtime_cents=None)
+        if "carrying_piece_days" in inventory:
+            inventory["carrying_piece_days"] = None
     elif allowed:
         inventory["replenishment_scenarios"] = _replenishment(case["stock"], inventory["timeline"])
     day = case.get("release_day")
@@ -575,6 +622,8 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
             "Data owner",
             "Check identity, units, duplicates and opening balance.",
         )
+    if inventory.get("carrying_hold"):
+        flag(inventory["carrying_hold"], "Inventory planner", "Review movement dates and inventory value.")
     if inventory.get("downtime_hold"):
         flag(inventory["downtime_hold"], "Asset owner", "Review the affected hours.")
     if not candidates:

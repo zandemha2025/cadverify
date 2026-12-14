@@ -3,6 +3,19 @@
 from .common import unique
 
 
+def route_cost_issue(plan):
+    for route in (plan.get("cash") or {}).get("candidates", []):
+        if not route.get("kind") and (route.get("annual_extras") or route.get("initial_extras")):
+            return "Choose a route type for each investment alternative before comparing route costs."
+
+
+def cash_hold(plan):
+    if issue := route_cost_issue(plan):
+        return issue
+    if plan.get("cash") and not plan.get("finance_currency"):
+        return "Missing cash currency."
+
+
 def spend_currency(rows, expected):
     currencies = {row.get("currency") for row in rows}
     if expected:
@@ -55,8 +68,8 @@ def finance(case, schedule, capital):
                 reason = "Order or required job is already assigned to another route."
             elif amounts.get(key) is None:
                 reason = "Missing annual estimate."
-            elif not case.get("finance_currency"):
-                reason = "Missing cash currency."
+            elif capital.get("cash_hold"):
+                reason = capital["cash_hold"]
             elif schedule["conflicts"] or capital["conflicting_candidates"]:
                 reason = "Resolve schedule or candidate conflicts."
             offers.append(

@@ -12,6 +12,7 @@ import { displayValue, Facts, SourceData } from "./facts";
 import { titleCase } from "./domain";
 import {
   describeImpact,
+  financeView,
   inspectionComparisons,
   invoiceComparison,
   calendarWeeks,
@@ -558,6 +559,8 @@ function Schedule({
 function Ledger({ plan, edit }: { plan: Simulation; edit?: EditField }) {
   const r = plan.report.portfolio;
   const amount = (value?: number | null) => (r.currency ? moneyOutput(value, r.currency) : "—");
+  const cashAmount = (value?: number | null) =>
+    r.finance?.cash_currency ? moneyOutput(value, r.finance.cash_currency) : "—";
   return (
     <>
       <Finance plan={plan} />
@@ -590,14 +593,17 @@ function Ledger({ plan, edit }: { plan: Simulation; edit?: EditField }) {
       </details>
       <section aria-label="Capital overview">
         <h3>Capital alternatives</h3>
+        {r.cash_hold && (
+          <p className="desk-warning">{r.cash_hold} Review Investment assumptions and run the scenario again.</p>
+        )}
         <CashWarning gap={r.dated_flow_gap} />
         <Facts
           values={{
-            capital: moneyOutput(r.initial_cents, r.finance?.cash_currency ?? "USD"),
-            annual_net: moneyOutput(r.annual_net_cents, r.finance?.cash_currency ?? "USD"),
+            capital: cashAmount(r.initial_cents),
+            annual_net: cashAmount(r.annual_net_cents),
             payback_status: r.payback_status,
             years_to_payback: r.payback_years?.toFixed(2),
-            net_present_value: moneyOutput(r.npv_cents, r.finance?.cash_currency ?? "USD"),
+            net_present_value: cashAmount(r.npv_cents),
             unassigned: r.unassigned_orders,
             missing_estimates: r.missing_orders,
             conflicts: r.conflicting_candidates,
@@ -617,8 +623,8 @@ function Ledger({ plan, edit }: { plan: Simulation; edit?: EditField }) {
 }
 
 export function PlanReportView({
-  plan,
-  prior,
+  plan: recorded,
+  prior: earlier,
   dirty,
   edit,
 }: {
@@ -628,9 +634,12 @@ export function PlanReportView({
   dirty: boolean;
 }) {
   const [tab, select] = useState("Result");
+  const plan = financeView(recorded);
+  const prior = earlier && financeView(earlier);
   const r = plan.report;
   const invoice = invoiceComparison(plan.inputs, r.sector);
   const filtered = invoice && invoice.sector !== r.sector ? { ...r, sector: invoice.sector } : null;
+  const hiddenFigures = plan !== recorded ? "financial" : filtered ? "invoice" : null;
   const heading =
     tab === "Schedule"
       ? "Shift and reservation review"
@@ -661,6 +670,9 @@ export function PlanReportView({
         <p className="desk-warning" role="status">
           Assumptions changed. Run the scenario to update these results before saving.
         </p>
+      )}
+      {plan !== recorded && r.sector.carrying_hold && (
+        <p className="desk-warning">{r.sector.carrying_hold}</p>
       )}
       {tab === "Result" && <MetricList rows={main} prior={prior?.report.metrics} />}
       {tab === "Result" && plan.sector === "spares" && <TrialPrice plan={plan} />}
@@ -739,14 +751,14 @@ export function PlanReportView({
             Result SHA-256 <code>{plan.result_sha256}</code>
           </div>
           <SourceData value={plan.inputs} />
-          {filtered && (
+          {hiddenFigures && (
             <p className="desk-warning">
-              This view hides invoice figures that the recorded inputs cannot support. The result hash
+              This view hides {hiddenFigures} figures that the recorded inputs cannot support. The result hash
               still identifies the original saved calculation.
             </p>
           )}
           <SourceData
-            label={filtered ? "Calculation with unsupported invoice figures hidden" : "Full calculation"}
+            label={hiddenFigures ? "Calculation with unsupported " + hiddenFigures + " figures hidden" : "Full calculation"}
             value={filtered ?? r}
           />
         </>

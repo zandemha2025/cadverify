@@ -95,6 +95,10 @@ export type Exception = {
 type MoneyLine = { id: string; amount_cents: number | null; reason: string | null };
 export type DatedFlowGap = { unassigned: string[]; uncovered: string[] };
 type PortfolioResult = CalendarResult & {
+  cash_hold?: string;
+  parent_hhi?: number | null;
+  annual_outlay_cents?: number | null;
+  discounted_schedule?: { day: number; cents: number }[];
   finance?: {
     currency: string | null;
     cash_currency: string | null;
@@ -225,6 +229,11 @@ export type SectorResult = {
   movement_count?: number;
   opening?: number;
   end_balance?: number;
+  carrying_basis?: string;
+  carrying_cents?: number | null;
+  carrying_piece_days?: number | null;
+  end_owned?: number | null;
+  carrying_hold?: string;
   open_reservations?: Record<string, number>;
   downtime_hold?: string;
   location_conflicts?: string[];
@@ -447,11 +456,69 @@ export function invoiceComparison(inputs: Inputs, sector: SectorResult) {
   return { route, hold, sector: Object.keys(masked).length ? { ...sector, ...masked } : sector };
 }
 
+export function untypedRouteCosts(route: Inputs) {
+  return !route.kind && ["annual_extras", "initial_extras"].some(
+    (key) => Object.keys((route[key] as Inputs) ?? {}).length > 0,
+  );
+}
+
+/** Older reports can include payback without a cost basis, or spend shares without a currency. */
+export function financeView(plan: Simulation): Simulation {
+  const saved = plan.report.portfolio;
+  if (!saved) return plan;
+  const stock = plan.report.sector;
+  const hideCarrying = plan.sector === "spares" && stock?.carrying_cents != null &&
+    stock.carrying_basis !== "owned-stock-v1";
+  const suppliers = rowsAt(plan.inputs, ["portfolio", "suppliers"]);
+  const hideSpend = !saved.finance?.currency && suppliers.length > 0 &&
+    Object.values(saved.exposure ?? {}).some((group) => group.spend?.denominator != null);
+  let hold: string | undefined;
+  if (!saved.cash_hold && readPath(plan.inputs, ["portfolio", "cash"])) {
+    if (rowsAt(plan.inputs, ["portfolio", "cash", "candidates"]).some(untypedRouteCosts))
+      hold = "Choose a route type for each investment alternative before comparing route costs.";
+    else if (!saved.finance?.cash_currency) hold = "Missing cash currency.";
+  }
+  if (!hold && !hideSpend && !hideCarrying) return plan;
+  const report = structuredClone(plan.report);
+  report.status = "hold";
+  if (hideCarrying) {
+    report.sector.carrying_cents = null;
+    report.sector.carrying_hold = "Run the scenario again to calculate carrying cost from owned stock.";
+  }
+  const p = report.portfolio;
+  if (hold) {
+    p.cash_hold = hold;
+    for (const row of [p, ...(p.capital_options ?? [])]) {
+      row.annual_gross_cents = row.annual_outlay_cents = row.annual_net_cents = null;
+      row.initial_cents = row.npv_cents = row.payback_years = null;
+      row.discounted_schedule = [];
+      row.payback_status = "unknown";
+    }
+    if (p.finance) {
+      p.finance.opportunity_cents = null;
+      for (const order of p.finance.orders ?? []) order.reason ??= hold;
+    }
+  }
+  if (hideSpend) {
+    p.parent_hhi = null;
+    for (const group of Object.values(p.exposure))
+      group.spend = { denominator: null, hhi: null, top: null, shares: {}, unknown_rows: suppliers.length };
+    if (p.finance) p.finance.addressable_cents = null;
+  }
+  for (const metric of report.metrics ?? []) {
+    if (metric.label === "Simple payback" && hold) metric.reason = hold;
+    else if (metric.label === "Parent concentration" && hideSpend) metric.reason = "No shared currency.";
+    else continue;
+    metric.value = metric.denominator = null;
+  }
+  return { ...plan, report };
+}
+
 /** Only the draft gains unanswered fields. Replays retain the exact saved inputs and sheet bytes. */
 function blankFields(inputs: Inputs) {
   let draft = inputs;
   function expose(path: Path, values: Inputs) {
-    const row = readPath(inputs, path);
+    const row = readPath(draft, path);
     if (!row || typeof row !== "object") return;
     for (const [key, value] of Object.entries(values)) {
       if (Object.hasOwn(row, key)) continue;
@@ -466,6 +533,24 @@ export function editableConfirmations(inputs: Inputs): Inputs {
   const { expose, result } = blankFields(inputs);
   const jobs = ["portfolio", "jobs"];
   rowsAt(inputs, jobs).forEach((_, i) => expose([...jobs, i], { qualified: null, material_ready: null }));
+  const cash = ["portfolio", "cash"];
+  if (readPath(inputs, cash)) expose(["portfolio"], { finance_currency: null });
+  const routes = rowsAt(inputs, [...cash, "candidates"]);
+  const needsTypes = routes.some(untypedRouteCosts);
+  if (needsTypes) expose(cash, { selected: null });
+  routes.forEach((route, i) => {
+    if (!route.kind && !needsTypes) return;
+    const path = [...cash, "candidates", i];
+    expose(path, { kind: null, annual_extras: {}, initial_extras: {} });
+    expose([...path, "annual_extras"], {
+      maintenance: null, staffing: null, energy: null, ramp: null, floor: null, lost_use: null,
+    });
+    expose([...path, "initial_extras"], {
+      installation: null, training: null, working_capital: null, purchase: null,
+    });
+  });
+  const suppliers = ["portfolio", "suppliers"];
+  rowsAt(inputs, suppliers).forEach((_, i) => expose([...suppliers, i], { currency: null }));
   expose(["portfolio", "ledger"], { disputed: null, cancelled: null, comparable: null });
   if (inputs.spares) {
     const moves = ["spares", "movements"];

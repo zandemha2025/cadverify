@@ -359,6 +359,17 @@ export function Replenishment({ plan }: { plan: Simulation }) {
           Reservation <b dir="auto">{id}</b> · {count} {count === 1 ? "piece" : "pieces"} still held
         </p>
       ))}
+      {sector.reconciled && sector.carrying_basis === "owned-stock-v1" && (
+        sector.carrying_hold ? (
+          <p className="desk-warning">Carrying cost unavailable. {sector.carrying_hold}</p>
+        ) : sector.carrying_piece_days != null ? (
+          <p className="desk-note">
+            Carrying cost uses {sector.carrying_piece_days.toLocaleString("en-US")} piece-days.
+            One piece held for one day counts once, even when reserved or quarantined.
+            {sector.end_owned != null && <> {sector.end_owned} {sector.end_owned === 1 ? "piece remains" : "pieces remain"} on hand.</>}
+          </p>
+        ) : null
+      )}
       {sector.downtime_hold && <p className="desk-warning">{sector.downtime_hold}</p>}
       <Facts
         values={{

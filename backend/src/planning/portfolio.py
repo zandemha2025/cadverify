@@ -5,7 +5,7 @@ from decimal import Decimal
 from graphlib import CycleError, TopologicalSorter
 
 from .common import unique
-from .finance import finance, spend_currency
+from .finance import cash_hold, finance, spend_currency
 from .ledger import ledger
 from .schedule import simulate
 
@@ -21,7 +21,7 @@ def _dated_flow_gap(cash, assigned):
     return {"unassigned": sorted(covered - funded), "uncovered": sorted(funded - covered)}
 
 
-def _cash_result(cash, assigned, conflicts, option=None):
+def _cash_result(cash, assigned, conflicts, option=None, *, hold=None):
     orders = cash.get("annual_benefit_cents", {})
     costs = [cash.get("annual_costs_cents"), *cash.get("annual_extras", {}).values()]
     initial = [cash.get("capital_cents"), *cash.get("initial_extras", {}).values()]
@@ -35,10 +35,10 @@ def _cash_result(cash, assigned, conflicts, option=None):
         if {"installation", "training", "working_capital", "purchase"} - fixed.keys():
             initial.append(None)
     unknown = sorted(key for key in assigned if orders.get(key) is None)
-    gross = None if unknown or conflicts else sum(orders[key] for key in assigned)
-    annual_cost = None if None in costs else sum(costs)
+    gross = None if hold or unknown or conflicts else sum(orders[key] for key in assigned)
+    annual_cost = None if hold or None in costs else sum(costs)
     net = None if gross is None or annual_cost is None else gross - annual_cost
-    investment = None if None in initial else sum(initial)
+    investment = None if hold or None in initial else sum(initial)
     payback = investment / net if investment is not None and net is not None and net > 0 else None
     if payback is not None and payback.is_integer():
         payback = int(payback)
@@ -78,7 +78,9 @@ def _cash_result(cash, assigned, conflicts, option=None):
     }
 
 
-def _capital(cash, schedule_result, require_booking):
+def _capital(case, schedule_result, require_booking):
+    cash = case.get("cash") or {}
+    hold = cash_hold(case)
     candidates, conflicts = unique(cash.get("candidates", []))
     selected = cash.get("selected")
     if selected and selected not in candidates:
@@ -118,7 +120,7 @@ def _capital(cash, schedule_result, require_booking):
                     "selected": active,
                     "orders": picked,
                     "qualified_in_scenario": qualified,
-                    **_cash_result(cash, picked, issues, machine if machine.get("kind") else None),
+                    **_cash_result(cash, picked, issues, machine if machine.get("kind") else None, hold=hold),
                 }
             )
         if active:
@@ -129,7 +131,8 @@ def _capital(cash, schedule_result, require_booking):
         "allocations": offers,
         "capital_options": options,
         "conflicting_candidates": conflicts,
-        **_cash_result(cash, assigned, issues, choice if choice.get("kind") else None),
+        **({"cash_hold": hold} if hold else {}),
+        **_cash_result(cash, assigned, issues, choice if choice.get("kind") else None, hold=hold),
     }
 
 
@@ -242,8 +245,7 @@ def _sourcing(case):
         uncovered[op] = left
     for row in idle:
         claim(row)
-    money = any("currency" in r for r in rows) or case.get("finance_currency")
-    suppress = money and (disputes or not spend_currency(rows, case.get("finance_currency")))
+    suppress = bool(rows) and not spend_currency(rows, case.get("finance_currency"))
     exposure = {
         field: {
             m: {
@@ -276,6 +278,8 @@ def needs_recalculation(inputs, report):
     """Older decisions may have counted expired capacity, incomplete matches or obsolete forecasts."""
     result = report["portfolio"]
     cash = inputs["portfolio"].get("cash") or {}
+    if cash_hold(inputs["portfolio"]) and not result.get("cash_hold"):
+        return True
     if cash.get("flows"):
         funded = {order for row in result.get("allocations", []) for order in row["orders"]}
         for row in [result, *result.get("capital_options", [])]:
@@ -295,6 +299,8 @@ def needs_recalculation(inputs, report):
     if "spares" not in inputs:
         return False
     inventory = report["sector"]
+    if inventory.get("carrying_cents") is not None and inventory.get("carrying_basis") != "owned-stock-v1":
+        return True
     if inventory["reconciled"] and any(
         movement.get("location") != inputs["spares"]["stock"].get("location")
         for movement in inputs["spares"].get("movements", [])
@@ -393,10 +399,10 @@ def _family(parts, occurrences, economics, anchor):
 def portfolio(case, *, require_booking=True):
     plan = simulate(case)
     risk = _sourcing(case)
-    capital = _capital(case.get("cash") or {}, plan, require_booking)
+    capital = _capital(case, plan, require_booking)
     facts = (
         finance(case, plan, capital)
-        if case.get("finance_currency") or any("currency" in row for row in case.get("suppliers", []))
+        if case.get("finance_currency") or case.get("suppliers") or case.get("cash")
         else None
     )
     family = _family(

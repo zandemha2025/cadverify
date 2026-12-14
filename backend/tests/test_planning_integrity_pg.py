@@ -267,3 +267,41 @@ async def test_dated_estimate_for_a_lost_order_is_historical_until_recalculation
     fresh = await q.u.post(owner, path + "/revisions", {"expected_version": 1, "inputs": data["inputs"]})
     assert not fresh["stale"] and fresh["report"]["portfolio"]["npv_cents"] == 100
     assert (await owner.get(path + "?version=1")).json()["report"]["portfolio"]["npv_cents"] == 300
+
+
+async def test_legacy_payback_without_cash_currency_must_be_rechecked_before_export(lots):
+    api, usage, *_ = lots
+    owner = api["owner"]
+    data = q.planning.new()
+    board = data["inputs"]["portfolio"]
+    del board["finance_currency"]
+    saved = await q.u.post(owner, scenarios, data)
+    path = scenarios + "/" + saved["id"]
+    report = saved["report"]
+    totals = report["portfolio"]
+    assert not saved["stale"] and totals["payback_years"] is None
+    # Older receipts showed a three-year payback even as the order register refused the currency.
+    totals.pop("cash_hold")
+    totals.update(
+        annual_gross_cents=30000, annual_outlay_cents=10000, annual_net_cents=20000,
+        initial_cents=60000, payback_years=3, payback_status="scenario",
+    )
+    report["blockers"] = [row for row in report["blockers"] if row["code"] != "investment"]
+    next(row for row in report["metrics"] if row["label"] == "Simple payback").update(value="3", reason=None)
+    original = service.digest(report)
+    async with get_session_factory()() as db:
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=usage["org_id"], scenario_id=saved["id"], version=1)
+            .values(report=report, result_sha256=original)
+        )
+        await db.commit()
+    old = (await owner.get(path)).json()
+    assert old["integrity"] and old["stale"] and old["recheck_portfolio"]
+    assert (await owner.get(path + "/packet")).status_code == 409
+    board["finance_currency"] = "USD"
+    fresh = await q.u.post(owner, path + "/revisions", {"expected_version": 1, "inputs": data["inputs"]})
+    assert not fresh["stale"] and fresh["report"]["portfolio"]["payback_years"] == 3
+    assert (await owner.get(path + "/packet?version=2")).status_code == 200
+    first = (await owner.get(path + "?version=1")).json()
+    assert first["result_sha256"] == original and first["report"] == report

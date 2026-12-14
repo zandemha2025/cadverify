@@ -5,6 +5,7 @@ import {
   minor,
   readPath,
   rowsAt,
+  untypedRouteCosts,
   type Change,
   type Inputs,
   type Path,
@@ -246,7 +247,7 @@ export function moneyFields(inputs: Inputs, add: Add) {
   );
   rowsAt(inputs, ["portfolio", "suppliers"]).forEach((r, i) => {
     const id = String(r.id) + " · ";
-    add(["portfolio", "suppliers", i, "spend"], id + "spend · " + r.currency, "amount", true);
+    add(["portfolio", "suppliers", i, "spend"], id + "spend · " + (r.currency ?? "currency unknown"), "amount", true);
     add(["portfolio", "suppliers", i, "currency"], id + "spend currency", "text", true);
     add(["portfolio", "suppliers", i, "reference"], id + "spend reference", "text", true);
     add(["portfolio", "suppliers", i, "expires"], id + "valid through day");
@@ -291,7 +292,10 @@ function portfolioFields(inputs: Inputs, group: GroupBuilder, stockCurrency: str
     "Compare one route at a time. Only the selected route contributes orders to the total.",
   );
   const routes = rowsAt(inputs, ["portfolio", "cash", "candidates"]);
-  const currency = String(readPath(inputs, ["portfolio", "finance_currency"]) ?? "");
+  const currency = String(readPath(inputs, ["portfolio", "finance_currency"]) ?? "currency unknown");
+  const needsTypes = routes.some(untypedRouteCosts);
+  if (readPath(inputs, ["portfolio", "cash"]))
+    cash(["portfolio", "finance_currency"], "Cash currency · three-letter code", "text", true);
   cash(
     ["portfolio", "cash", "selected"],
     "Active investment route",
@@ -333,9 +337,13 @@ function portfolioFields(inputs: Inputs, group: GroupBuilder, stockCurrency: str
     const prefix = String(route.id) + " · ";
     cash([...root, "qualified"], prefix + "qualified in this exercise", "boolean");
     cash([...root, "ready_day"], prefix + "ready day");
-    if (!route.kind) return;
+    if (needsTypes)
+      cash([...root, "kind"], prefix + "route type", "choice", false, [
+        "overtime", "outsource", "alternate", "acquisition",
+      ]);
+    if (!route.kind && !untypedRouteCosts(route)) return;
     const costs = group(
-      titleCase(String(route.kind)) + " costs · " + route.id,
+      titleCase(String(route.kind ?? "investment")) + " costs · " + route.id,
       "Operating costs repeat annually. Installation, purchase, training and working capital occur once.",
     );
     for (const phase of ["annual_extras", "initial_extras"])

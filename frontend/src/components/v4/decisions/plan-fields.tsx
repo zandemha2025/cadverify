@@ -88,7 +88,7 @@ function controls({ inputs, sector }: Simulation) {
     capacity(["spares", "calendar", "transport_min"], "Transport minutes", "count");
     for (const key of Object.keys((readPath(inputs, ["spares", "free_minutes"]) as Inputs) ?? {}))
       capacity(["spares", "free_minutes", key], titleCase(key) + " free minutes", "count", true);
-    const currency = String(readPath(inputs, ["spares", "cost", "currency"]) ?? "USD");
+    const currency = String(readPath(inputs, ["spares", "cost", "currency"]) ?? "currency unknown");
     totals(["spares", "source", "total_cents"], "Recorded lot total · " + currency, "amount", true);
     capacity(["spares", "cost", "quantity"], "Pieces in the lot");
     capacity(["spares", "cost", "comparable"], "Same scope and terms confirmed", "boolean");
@@ -227,7 +227,7 @@ function controls({ inputs, sector }: Simulation) {
     "Spend and finance",
     "Keep one currency for comparable lines. A modeled difference is a scenario, never a booked saving.",
   );
-  const currency = String(readPath(inputs, ["portfolio", "ledger", "currency"]) ?? "");
+  const currency = String(readPath(inputs, ["portfolio", "ledger", "currency"]) ?? "currency unknown");
   money(["portfolio", "ledger", "units"], "Received units");
   money(["portfolio", "ledger", "returned"], "Returned units");
   for (const [key, label] of [
@@ -238,8 +238,9 @@ function controls({ inputs, sector }: Simulation) {
   ]) {
     money(["portfolio", "ledger", key], label + " · " + currency, "amount", true);
   }
-  money(["portfolio", "cash", "annual_costs_cents"], "Annual operating costs · USD", "amount", true);
-  money(["portfolio", "cash", "capital_cents"], "Capital cost · USD", "amount", true);
+  const cashCurrency = String(readPath(inputs, ["portfolio", "finance_currency"]) ?? "currency unknown");
+  money(["portfolio", "cash", "annual_costs_cents"], "Annual operating costs · " + cashCurrency, "amount", true);
+  money(["portfolio", "cash", "capital_cents"], "Capital cost · " + cashCurrency, "amount", true);
   rowsAt(inputs, ["portfolio", "suppliers"]).forEach((r, i) => {
     money(["portfolio", "suppliers", i, "parent"], r.id + " legal parent", "text", true);
     money(["portfolio", "suppliers", i, "capacity"], r.id + " available units", "count", true);

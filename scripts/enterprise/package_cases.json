@@ -474,6 +474,8 @@
       }
     ],
     "tests": [
+      "backend/tests/test_planning_finance_basis.py::test_unknown_spend_currency_withholds_shares_not_demand_or_capacity",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::a historical unsupported figure is hidden from comparisons, measurements and sources",
       "backend/tests/test_planning_portfolio.py::test_missing_ownership_does_not_turn_sixty_percent_into_a_monopoly"
     ],
     "gap": "Reconcile supplier ownership and unattributed amounts with the finance ledger."
@@ -749,6 +751,10 @@
       }
     ],
     "tests": [
+      "backend/tests/test_planning_finance_basis.py::test_untyped_route_cannot_discard_expenses_and_turn_a_loss_into_a_payback",
+      "backend/tests/test_planning_finance_basis.py::test_missing_cash_currency_withholds_only_investments_and_marks_old_results",
+      "backend/tests/test_planning_integrity_pg.py::test_legacy_payback_without_cash_currency_must_be_rechecked_before_export",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::missing currency and route corrections are available without rewriting stored inputs",
       "backend/tests/test_planning_dated_cash.py::test_partial_booking_withholds_the_full_dated_estimate_but_keeps_known_annual_net"
     ],
     "gap": "Obtain verified demand, equipment costs and dated cash flows before making an investment decision."
@@ -764,6 +770,7 @@
       }
     ],
     "tests": [
+      "backend/tests/test_planning_finance_basis.py::test_unknown_spend_currency_withholds_shares_not_demand_or_capacity",
       "backend/tests/test_planning_portfolio.py::test_shared_resource_and_shared_subcontractor_cannot_be_counted_twice"
     ],
     "gap": "Verify supplier ownership, shared subcontractors and recovery capacity with each facility."
@@ -786,14 +793,26 @@
   "P05": {
     "title": "Stock movement and service exposure",
     "source": "docs/enterprise/product.md#L40",
-    "shows": "Reversing an issue against reserved inventory restores the reservation without increasing free stock.",
+    "shows": "Reserved pieces still incur carrying cost. Reversing an issue restores the reservation without increasing free stock.",
     "browser": [
       {
         "journey": "disruption",
         "label": "Reversing the issue restores the hold without increasing free stock"
+      },
+      {
+        "journey": "disruption",
+        "label": "A reservation preserves 98 owned piece-days and a 32 cent carrying cost"
+      },
+      {
+        "journey": "disruption",
+        "label": "A temporary physical deficit keeps carrying cost on hold after a reversal"
       }
     ],
     "tests": [
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::older carrying estimates need an owned-stock basis, including a zero estimate",
+      "backend/tests/test_planning_carrying.py::test_owned_pieces_still_cost_money_when_none_are_available",
+      "backend/tests/test_planning_carrying.py::test_a_reserved_issue_and_reversal_change_only_the_value_balance",
+      "backend/tests/test_planning_carrying.py::test_unreconciled_and_older_reports_never_offer_an_unverified_carrying_cost",
       "backend/tests/test_planning_portfolio.py::test_reserved_units_are_consumed_once_with_partial_reversal",
       "backend/tests/test_planning_entered.py::test_new_worksheet_cannot_turn_a_blank_confirmation_into_stock"
     ],
@@ -1147,6 +1166,8 @@
       }
     ],
     "tests": [
+      "backend/tests/test_planning_carrying.py::test_unconfirmed_value_never_turns_into_a_saving",
+      "backend/tests/test_planning_carrying.py::test_ordinary_receipts_issues_returns_and_reversals_apply_once",
       "backend/tests/test_planning_industrial_pg.py::test_missing_price_returns_a_limit_only_for_costed_routes",
       "backend/tests/test_planning_entered.py::test_entered_spare_comparison_is_a_threshold_not_a_supplier_or_savings_result"
     ],

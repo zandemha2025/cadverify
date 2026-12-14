@@ -1,5 +1,6 @@
 """Checks for new planning inputs. A saved snapshot still replays its original assumptions."""
 
+from .finance import route_cost_issue
 from .spares import _inventory
 
 
@@ -12,6 +13,7 @@ def _portfolio(plan):
     ledger = plan.get("ledger")
     if ledger and not {"comparable", "disputed", "cancelled"}.issubset(ledger):
         return "Confirm comparable terms, disputes and cancellations before comparing the ledger."
+    return route_cost_issue(plan)
 
 
 def _spares(case):
