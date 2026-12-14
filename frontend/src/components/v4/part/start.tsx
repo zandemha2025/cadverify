@@ -29,6 +29,8 @@ const TOOLS: [string, [string, string, string?][]][] = [
 
 export function StartScreen({
   file,
+  checkingSize,
+  sizeRefusal,
   onFile,
   onClear,
   onCheck,
@@ -37,6 +39,8 @@ export function StartScreen({
   carried,
 }: {
   file: File | null;
+  checkingSize?: boolean;
+  sizeRefusal?: { message: string; retry: boolean } | null;
   onFile: (f: File) => void;
   onClear: () => void;
   onCheck: () => void;
@@ -55,7 +59,7 @@ export function StartScreen({
   const input = React.useRef<HTMLInputElement>(null);
   const linkOn = useLinkImportEnabled() && !!onLink;
   const [linking, setLinking] = React.useState(false);
-  const issue = file ? cadChoiceIssue(file) : null;
+  const issue = file ? sizeRefusal?.message ?? cadChoiceIssue(file) : null;
   const [multiple, setMultiple] = React.useState(false);
   React.useEffect(() => {
     listMachines().then((p) => setMachines(p.machines.length)).catch(() => setMachines(null));
@@ -143,12 +147,16 @@ export function StartScreen({
             </svg>
           </span>
           <b aria-live="polite" dir="auto" style={{ overflowWrap: "anywhere", maxWidth: "100%" }}>{file ? file.name : over ? "Drop one file" : linking ? "Paste a share link" : "Drop a STEP, STL or IGES file"}</b>
-          <span role={issue ? "alert" : undefined}>{file ? (issue ? issue : <>{sizeText(file.size)} · Ready to check<br />{reviewAllowance(usage)}</>) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
+          <span role={issue ? "alert" : checkingSize ? "status" : undefined}>
+            {!file ? <>STEP, STL or IGES · {CAD_LIMIT}<br />ZIP and GZ files are measured after upload.</>
+              : issue ?? (checkingSize ? "Checking the size limit before upload…" :
+                <>{sizeText(file.size)} · Ready to check<br />{reviewAllowance(usage)}</>)}
+          </span>
           {file ? (
             <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", justifyContent: "center" }}>
-              {issue ? null : (
+              {checkingSize || (issue && !sizeRefusal?.retry) ? null : (
                 <button className="btn go" type="button" onClick={onCheck}>
-                  Check it
+                  {sizeRefusal ? "Try again" : "Check it"}
                 </button>
               )}
               <button className="btn" type="button" onClick={onClear}>

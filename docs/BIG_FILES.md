@@ -71,16 +71,23 @@ On a 4 GB web machine that is about 9 MB of STEP or IGES and 72 MB of binary
 STL, so the 20 MB rule alone would leave STEP and IGES files between about
 9 and 20 MB refused by the web path.
 
-The app therefore sends a STEP or IGES file to the worker path whenever its
-estimated memory is over the web budget, from its size alone
-(`overWebCheckMemory` in `frontend/src/lib/upload-limit.ts`: the backend's
-`STEP_MEMORY_POINTS` with its 10% headroom, against 0.6 of the 2 GB
-production web machine; a test pins both to the backend and `fly.toml`).
-When the web path still answers 413 (a web machine with less memory than
-that), the live check hands the same file to the worker path and the check
-page follows it. A file is then checked by the
-worker, or refused there with the same plain message when it is over the
-worker's own budget; never just refused by the web path.
+Before sending a part from the workspace, the browser requests
+`GET /api/v1/uploads/capabilities?purpose=part`. The request carries the
+workspace identity. The file, name, hash and size stay in the browser.
+The API reports uncompressed byte limits for STEP, IGES, binary STL and
+text STL. The browser reads the triangle count locally to distinguish the
+two STL formats. At 20 MiB and above, or when a smaller file exceeds the web
+limit, the app checks the storage and worker limits before sending it.
+Archives still need a transfer before the worker can measure the unpacked part.
+
+A worker reports its current budget with its heartbeat. The API uses the
+smallest recent report. Missing, stale or malformed reports mean worker
+capacity is unknown. The user can retry before sending the part. These
+limits describe recent reporters and cannot guarantee capacity on every
+machine. The receiving service checks memory again. If a smaller request
+receives a 413 after a change in capacity, the app can still hand the
+check over to a worker.
+
 
 ## The compute budget: what runs at once
 

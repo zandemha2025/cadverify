@@ -435,7 +435,7 @@ export function RepairView({ session, onPick, onBack }: { session: CheckSession;
                   Upload a fixed file
                 </button>
               ) : null}
-              <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{picked ? `${picked.name} · checking, uses 1 check` : `A fixed file: STEP, STL or IGES · ${CAD_LIMIT} · uses 1 check`}</span>
+              <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{picked ? `${picked.name} · checking, uses 1 check` : `A fixed STEP, STL or IGES file uses 1 check. CAD ${CAD_LIMIT}`}</span>
             </div>
           ) : null}
           <input
