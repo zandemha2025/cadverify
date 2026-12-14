@@ -264,7 +264,13 @@ async function tour(width) {
   assert(await explanation.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight),
     "File-handling answer is below the first screen");
   await frame("storage-" + width);
-  verified({ submittedFiles: 0 });
+  const hosting = main.locator("#hosting");
+  await hosting.getByText(/^Saved files · /).waitFor();
+  await hosting.getByText(/^Temporary uploads · /).waitFor();
+  await center(hosting.getByText(/^Temporary uploads · /));
+  await fits();
+  await frame("storage-locations-" + width);
+  verified({ submittedFiles: 0, configurationRows: 2 });
 }
 
 async function explore() {
@@ -721,6 +727,8 @@ try {
     assert.match(notice, /excludes passwords and CAD files/);
     assert.doesNotMatch(notice, /sign-in details/);
     await fits();
+    assert.equal(await page.locator('#v4-signup input[type="tel"]').count(), 0);
+    await page.getByText(/Previous checks count/).waitFor();
     await frame("signup-" + width);
     verified({ ...bounds, fields: 2 });
     if (width !== 390) {
@@ -795,11 +803,13 @@ try {
   // Don't block navigation on the response body of the departing document.
   // The first authenticated membership read checks the caller against the new
   // session cookie. Use that same account for the phone handoff checks.
-  const [, identity] = await Promise.all([
+  const [created, identity] = await Promise.all([
     expectStatus(page.waitForResponse(res => res.request().method() === "POST" && pathOf(res) === signup)),
     expectStatus(page.waitForResponse(res => res.request().method() === "GET" && pathOf(res) === "/api/proxy/orgs")),
     account.tap(),
   ]);
+  assert(!Object.hasOwn(created.request().postDataJSON(), "phone"));
+  assert.deepEqual(posts.filter(path => path.startsWith("/api/proxy/account/phone/")), []);
   const userId = Number(identity.request().headers()["x-scalecad-account-id"]);
   assert(Number.isSafeInteger(userId) && userId > 0);
   await page.waitForURL(base + "/app");
@@ -875,6 +885,55 @@ try {
   await fits();
   assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), [signup, signup]);
   verified({ fileRequests: 0 });
+
+  step("Compare a large STEP with the live checker limits before any file transfer");
+  await drop.getByText(/Processing limits vary by file type/).waitFor();
+  const before = posts.length;
+  const transfers = [];
+  const recordTransfer = request => {
+    const url = new URL(request.url());
+    if (url.searchParams.has("mesh_hash") || url.pathname.includes("/uploads/multipart") ||
+      url.pathname.startsWith("/api/proxy/validate") || request.method() === "PUT" ||
+      /multipart\/form-data/i.test(request.headers()["content-type"] ?? "")) transfers.push(request.method());
+  };
+  page.on("request", recordTransfer);
+  try {
+    const endpoint = base + "/api/proxy/uploads/capabilities?purpose=part";
+    const [limits] = await Promise.all([
+      page.waitForResponse(response => response.url() === endpoint),
+      drop.evaluate(zone => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(["fixture"], "مركز — 取付部品.step"));
+        Object.defineProperty(transfer.files[0], "size", { value: 1024 ** 3 });
+        zone.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+      }),
+    ]);
+    assert.equal(limits.status(), 200);
+    assert.equal(limits.request().method(), "GET");
+    assert.equal(limits.request().postData(), null);
+    assert.equal(Number(limits.request().headers()["x-scalecad-account-id"]), userId);
+    assert(limits.request().headers()["x-scalecad-workspace-id"]);
+    const caps = await limits.json();
+    assert.equal(caps.purpose, "part");
+    assert(caps.available);
+    const { web, worker } = caps.check_limits;
+    assert(web.step > 0 && worker.step > 0 && worker.step < 1024 ** 3);
+    const refusal = main.getByRole("alert").filter({ hasText: "This STEP file is too large to check" });
+    await refusal.waitFor();
+    assert.match(await refusal.innerText(), /No file was sent/);
+    await center(refusal);
+    await fits();
+    await frame("step-size-refusal-320");
+    await page.getByRole("button", { name: "Choose another", exact: true }).click();
+    await main.getByRole("button", { name: "Choose a file", exact: true }).waitFor();
+    assert.deepEqual(transfers, []);
+    assert.equal(posts.slice(before).filter(path => path.startsWith("/api/proxy/")).length, 0);
+    verified({ simulatedBytes: 1024 ** 3, fileRequests: 0, liveWorkerReport: true });
+  } finally {
+    page.off("request", recordTransfer);
+  }
+  await page.goto(base + "/app", { waitUntil: "networkidle" });
+  await selectButton.waitFor();
 
   step("Check the first file once from the workspace and read back the private record");
   await page.setViewportSize({ width: 390, height: 844 });
