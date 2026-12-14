@@ -1187,14 +1187,26 @@
   "A09": {
     "title": "Local content evidence",
     "source": "docs/enterprise/aramco.md#L44",
-    "shows": "Removing origin evidence excludes unsupported local spend from documented credit.",
+    "shows": "Removing, duplicating or expiring an origin reference withholds the affected credit. Distinct lines remain reviewable.",
     "browser": [
       {
         "journey": "planning",
         "label": "Local reference removed, no gain posted"
+      },
+      {
+        "journey": "planning",
+        "label": "Repeated origin lines preserve declared amounts and remove double credit"
+      },
+      {
+        "journey": "planning",
+        "label": "Two separate lines valid through release document sixty dollars"
       }
     ],
     "tests": [
+      "backend/tests/test_planning_origin.py::test_repeated_origin_line_withholds_both_claims_without_changing_declared_spend",
+      "backend/tests/test_planning_origin.py::test_one_reference_cannot_replace_expired_or_conflicting_evidence_in_either_order",
+      "backend/tests/test_planning_industrial_pg.py::test_duplicated_origin_credit_keeps_history_but_blocks_packet_until_recalculated",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::an earlier double credit needs fresh origin lines and leaves the saved report unchanged",
       "backend/tests/test_planning_industry.py::test_origin_reclassification_preserves_total_and_rejects_expiry",
       "backend/tests/test_planning_entered.py::test_unknown_origin_amount_cannot_be_counted_as_zero"
     ],

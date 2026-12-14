@@ -606,7 +606,7 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, his
           <>
             {editable !== calendar && (
               <p className="desk-warning">
-                This version lacks some confirmations. Answer the empty choices before running it again.
+                Review the blank fields before running the scenario. Leave optional details blank if you don’t know them.
                 Unknown material dates and unlisted fixture approvals remain unverified.
               </p>
             )}

@@ -171,3 +171,32 @@ test("an earlier comparison cannot display a dated value copied across alternati
   });
   assert.equal(financeView(plan), plan);
 });
+
+test("an earlier double credit needs fresh origin lines and leaves the saved report unchanged", () => {
+  const lines = [
+    { amount: 3000, reference: "A-01", origin: "local", reason: null },
+    { amount: 3000, reference: "A-01", origin: "local", reason: null },
+    { amount: 4000, reason: "Origin unknown." },
+  ];
+  const old = { sector: "spares", inputs: { spares: { content: { rows: lines } } },
+    report: { status: "review", portfolio: {}, sector: {
+      local_cents: 6000, finance: { documented_local_cents: 6000, excluded_origin_cents: 4000, origins: lines },
+    } },
+  } as unknown as Simulation;
+  const original = structuredClone(old);
+  const view = financeView(old);
+  assert.equal(view.report.status, "hold");
+  const credit = view.report.sector.finance!;
+  assert.equal(credit.documented_local_cents, null);
+  assert.equal(credit.excluded_origin_cents, null);
+  assert.equal(credit.origins.filter(row => row.reason?.includes("Repeated origin")).length, 2);
+  assert.equal(credit.origins[2].reason, "Origin unknown.");
+  assert.equal(financeView(view), view);
+  const draft = editableConfirmations(old.inputs);
+  assert.equal(readPath(draft, ["spares", "content", "rows", 2, "reference"]), null);
+  assert.equal(readPath(draft, ["spares", "content", "rows", 2, "origin"]), "unknown");
+  assert.equal(readPath(draft, ["spares", "content", "rows", 0, "valid_through"]), null);
+  assert.deepEqual(old, original);
+  lines[1].reference = "A-02";
+  assert.equal(financeView(old), old);
+});

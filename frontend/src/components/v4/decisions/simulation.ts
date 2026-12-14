@@ -225,7 +225,7 @@ export type SectorResult = {
     documented_local_cents: number | null;
     excluded_origin_cents: number | null;
     total_cents: number | null;
-    origins: { origin?: string; amount: number | null; reference?: string; reason: string | null }[];
+    origins: { origin?: string; amount: number | null; reference?: string; valid_through?: number | null; reason: string | null }[];
   };
   plan?: string;
   reconciled?: boolean;
@@ -470,6 +470,15 @@ export function financeView(plan: Simulation): Simulation {
   const saved = plan.report.portfolio;
   if (!saved) return plan;
   const stock = plan.report.sector;
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const row of stock?.finance?.origins ?? []) {
+    if (!row.reference) continue;
+    if (seen.has(row.reference)) repeated.add(row.reference);
+    seen.add(row.reference);
+  }
+  const hideCredit = stock?.finance?.origins?.some(row =>
+    !row.reason && row.reference && repeated.has(row.reference));
   const hideCarrying = plan.sector === "spares" && stock?.carrying_cents != null &&
     stock.carrying_basis !== "owned-stock-v1";
   const suppliers = rowsAt(plan.inputs, ["portfolio", "suppliers"]);
@@ -487,9 +496,17 @@ export function financeView(plan: Simulation): Simulation {
     rowsAt(plan.inputs, ["portfolio", "cash", "flows"]).length > 0 &&
     !readPath(plan.inputs, ["portfolio", "cash", "flow_candidate"]) &&
     [saved, ...(saved.capital_options ?? [])].some(row => row.npv_cents != null || row.discounted_schedule?.length);
-  if (!hold && !hideSpend && !hideCarrying && !unbound) return plan;
+  if (!hold && !hideSpend && !hideCarrying && !unbound && !hideCredit) return plan;
   const report = structuredClone(plan.report);
   report.status = "hold";
+  if (hideCredit && report.sector.finance) {
+    const credit = report.sector.finance;
+    credit.documented_local_cents = credit.excluded_origin_cents = null;
+    for (const row of credit.origins) {
+      if (!row.reason && row.reference && repeated.has(row.reference))
+        row.reason = "Repeated origin reference. Check each source line and run the scenario again.";
+    }
+  }
   if (hideCarrying) {
     report.sector.carrying_cents = null;
     report.sector.carrying_hold = "Run the scenario again to calculate carrying cost from owned stock.";
@@ -571,6 +588,8 @@ export function editableConfirmations(inputs: Inputs): Inputs {
   rowsAt(inputs, suppliers).forEach((_, i) => expose([...suppliers, i], { currency: null }));
   expose(["portfolio", "ledger"], { disputed: null, cancelled: null, comparable: null });
   if (inputs.spares) {
+    const origins = ["spares", "content", "rows"];
+    rowsAt(inputs, origins).forEach((_, i) => expose([...origins, i], { origin: "unknown", reference: null, valid_through: null }));
     const moves = ["spares", "movements"];
     rowsAt(inputs, moves).forEach((_, i) => expose([...moves, i], { confirmed: null }));
     expose(["spares", "cost"], { comparable: null });

@@ -260,8 +260,8 @@ export function Finance({ plan }: { plan: Simulation }) {
         }
       >
         <p>
-          Only lines with a local origin and a reference count. This simulation produces no official
-          local content score.
+          Each local amount needs its own source line. Repeated and expired references are excluded.
+          This simulation produces no official local content score.
         </p>
         <ul className="desk-list">
           {stock?.origins.map((row, i) => (
@@ -271,6 +271,7 @@ export function Finance({ plan }: { plan: Simulation }) {
               </b>
               <p>
                 {row.reference ?? "No origin record"} · {row.reason ?? "Included"}
+                {row.valid_through != null && <> · Valid through day {row.valid_through}</>}
               </p>
             </li>
           ))}

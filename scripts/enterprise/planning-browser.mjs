@@ -338,7 +338,53 @@ await checkWorkspace(async (workspace) => {
   await section(p, "Qualified opportunities").click();
   await section(p, "Realized savings").click();
   await txt(p, "DEMO-BASE-1").first().waitFor();
-  await section(p, "Origin documents").click();
+  const openOrigins = async () => {
+    const summary = section(p, "Origin documents");
+    if (!(await summary.evaluate(item => item.parentElement.open))) await summary.click();
+  };
+  const originRow = (field) => by(p, "Component 3 · " + field);
+  const claim = p.getByRole("combobox", { name: "Component 3 · origin", exact: true });
+  await openOrigins();
+  await originRow("amount · USD").fill("30.00");
+  await claim.selectOption("local");
+  await originRow("origin reference").fill("DEMO-ORIGIN-A");
+  const duplicate = (await roll()).report.sector;
+  await button(p, "Finance").click();
+  const originCard = p.locator('[data-total="Documented local spend"]');
+  await originCard.locator("summary").click();
+  const reasons = originCard.getByText(/Repeated origin reference/);
+  await reasons.first().waitFor();
+  rec(
+    "Repeated origin lines preserve declared amounts and remove double credit",
+    duplicate.local_cents === 6000 && duplicate.finance.documented_local_cents === 0 &&
+      duplicate.finance.excluded_origin_cents === 10000 && (await reasons.count()) === 2 &&
+      (await originCard.locator("strong").first().innerText()) === "$0.00",
+  );
+  await noClip(p, 320, "rtl");
+  await reasons.first().evaluate(item => item.scrollIntoView({ block: "center" }));
+  await view(p, "origin-repeated-320");
+  await noClip(p, 1280);
+  await openOrigins();
+  await originRow("origin reference").fill("DEMO-ORIGIN-B");
+  await originRow("origin valid through day").fill("11");
+  const expired = (await roll()).report.sector.finance;
+  rec("A distinct expired line earns no credit", expired.documented_local_cents === 3000 &&
+    expired.origins[2].reason === "Expired origin record.");
+  await openOrigins();
+  await originRow("origin valid through day").fill("12");
+  const valid = (await roll()).report.sector.finance;
+  await button(p, "Finance").click();
+  rec("Two separate lines valid through release document sixty dollars",
+    valid.documented_local_cents === 6000 && valid.excluded_origin_cents === 4000 &&
+      (await originCard.locator("strong").first().innerText()) === "$60.00");
+  if (!(await originCard.evaluate(card => card.open))) await originCard.locator("summary").click();
+  await originCard.evaluate(card => card.scrollIntoView({ block: "center" }));
+  await view(p, "origin-corrected");
+  await openOrigins();
+  await originRow("origin valid through day").fill("");
+  await originRow("origin reference").fill("");
+  await originRow("amount · USD").fill("35.00");
+  await claim.selectOption("unknown");
   await by(p, "Component 1 · origin reference").fill("");
   const origin = await roll();
   rec(

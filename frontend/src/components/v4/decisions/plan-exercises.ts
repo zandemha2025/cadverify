@@ -102,7 +102,7 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
     });
     const origin = group(
       "Origin documents",
-      "Leave unknown amounts blank. A reseller address alone cannot establish where a component was made.",
+      "Use a separate record and line number for each amount. A reseller address alone cannot establish origin. Leave unknown amounts and dates blank.",
     );
     origin(["spares", "content", "total_cents"], "Declared spend · " + stockCurrency, "amount", true);
     rowsAt(inputs, ["spares", "content", "rows"]).forEach((row, i) => {
@@ -114,6 +114,7 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
         "unknown",
       ]);
       origin(["spares", "content", "rows", i, "reference"], line + "origin reference", "text", true);
+      origin(["spares", "content", "rows", i, "valid_through"], line + "origin valid through day", "count", true);
     });
   }
   if (inputs.tooling) {

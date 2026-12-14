@@ -237,6 +237,9 @@
     "minimum": 160,
     "required": [
       "Qualified opportunities = $300.00",
+      "Repeated origin lines preserve declared amounts and remove double credit",
+      "A distinct expired line earns no credit",
+      "Two separate lines valid through release document sixty dollars",
       "One cent difference quarantines the duplicate",
       "Week-two worker absence removes exactly the affected job",
       "Refurbishment leaves 150 cycles after reservations and the order is 51 short",
@@ -267,6 +270,9 @@
     "required": [
       "Corrected postings restore only the modeled difference",
       "Closed version remains immutable",
+      "An unnamed forecast cannot fund the selected investment",
+      "An estimate for an extra shift cannot price a contract for the same orders",
+      "The corrected contract cash flow stays negative",
       "Only the route with both orders can use the full dated estimate",
       "Losing order-2 keeps one dollar annual net and withholds the three dollar dated estimate",
       "The explicit dated order set replays without reassignment"

@@ -668,6 +668,10 @@ jobs:
             ${{ runner.temp }}/decision-proof/planning/reserved-tool.png
             ${{ runner.temp }}/decision-proof/planning/held-job.png
             ${{ runner.temp }}/decision-proof/planning-portfolio/dated-cash-*.png
+            ${{ runner.temp }}/decision-proof/planning-portfolio/dated-route-*.png
+            ${{ runner.temp }}/decision-proof/planning/origin-*.png
+            ${{ runner.temp }}/decision-proof/disruption/owned-stock.png
+            ${{ runner.temp }}/decision-proof/disruption/carrying-hold.png
             ${{ runner.temp }}/decision-proof/commercial/results.json
             ${{ runner.temp }}/decision-proof/commercial/adjustment-link*.png
             ${{ runner.temp }}/decision-proof/commercial/report-exclusions-390.png
