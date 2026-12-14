@@ -209,7 +209,8 @@ await checkWorkspace(async (workspace) => {
   rec("The run separates saved estimates from later prices", (await basis.innerText()).includes("Later estimates"));
   await view(p, "run-original");
   const downloadPdf = button(p, "Download PDF");
-  rec("The PDF has no unscoped download link", !(await link(p, "Download PDF").count()));
+  const pdfLink = link(p, "Download PDF");
+  rec("The PDF has no unscoped download link", !(await pdfLink.count()));
   const pdfUrl = new URL("/api/proxy/actuals/report.pdf", p.url());
   pdfUrl.searchParams.set("run", fx.held_run);
   // Keep the original binary response before Chromium converts it to a Blob.

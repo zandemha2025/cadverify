@@ -681,6 +681,7 @@ jobs:
             ${{ runner.temp }}/decision-proof/disruption/carrying-hold.png
             ${{ runner.temp }}/decision-proof/commercial/results.json
             ${{ runner.temp }}/decision-proof/commercial/run-original.png
+            ${{ runner.temp }}/decision-proof/commercial/held-run-320.png
             ${{ runner.temp }}/decision-proof/commercial/failure.png
             ${{ runner.temp }}/decision-proof/commercial/adjustment-link*.png
             ${{ runner.temp }}/decision-proof/commercial/report-exclusions-390.png
