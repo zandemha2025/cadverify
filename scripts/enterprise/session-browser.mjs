@@ -37,7 +37,10 @@ await checkWorkspace(async (workspace) => {
   await picker.waitFor({ state: "attached" });
   await p.locator(".desk-geometry[data-render=ready] canvas").waitFor();
   await button(p, "Original CAD").waitFor();
-  rec("A generated drawing and its saved decision are open", (await handle.innerText()).includes(approved.design.part_number));
+  // The mobile toggle exists at both widths. A desktop role lookup excludes it even before access changes.
+  const drawingToggle = p.locator(".desk-show-drawing");
+  rec("A generated drawing and its saved decision are open",
+    (await handle.innerText()).includes(approved.design.part_number) && (await drawingToggle.count()) === 1);
   await view(p, "before-restriction");
   await change(0, false, "restricted");
   await refresh();
@@ -49,7 +52,8 @@ await checkWorkspace(async (workspace) => {
     (await req(p, "orgs")).data.upload_mode === "controlled" &&
       (await req(p, "usages/" + approved.id + "/history")).status === 200 &&
       (await handle.innerText()).includes(approved.design.part_number) &&
-      (await button(p, "Original CAD").count()) === 0 && (await button(p, "View geometry").count()) === 0 &&
+      (await button(p, "Original CAD").count()) === 0 && (await drawingToggle.count()) === 0 &&
+      (await p.locator(".desk-geometry").count()) === 0 &&
       (await picker.count()) === 0 && (await tabs.locator("a").count()) === 3 &&
       (await tabs.getByRole("link", { name: "Planning" }).count()) === 0,
   );

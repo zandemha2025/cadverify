@@ -66,6 +66,10 @@ await checkWorkspace(async ({ p, team, open, rec, view, button, noClip, req }) =
       p.waitForResponse((r) => new URL(r.url()).pathname === "/api/proxy/orgs"),
       save("Save policy", "Organization policy saved."),
     ]);
+    if (paused) {
+      // Pending checks also hide the picker. Wait for the confirmed restriction.
+      await p.locator("#v4-check-blocked").filter({ hasText: "paused uploads during an incident" }).waitFor({ state: "attached" });
+    }
     await picker.waitFor({ state: paused ? "detached" : "attached" });
     rec(
       paused ? "A saved pause removes the picker without a reload" : "Resuming restores the picker in the same tab",
