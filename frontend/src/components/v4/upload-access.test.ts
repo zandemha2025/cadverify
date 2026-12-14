@@ -7,6 +7,49 @@ const phone = { ...trial, phone_verification_required: true };
 const org = (role: string, id = "home") => ({ org_id: id, name: "الرسم 部品", org_role: role, is_active: true });
 const group = (role: string) => ({ active_org_id: "home", organizations: [org(role)] });
 const team = group("member");
+const noWorkspace = { active_org_id: null, organizations: [] };
+
+test("an account without a workspace gets invitation help, never an upload or billing confirmation", () => {
+  for (const usage of [null, phone, { ...trial, plan: "pro" }]) {
+    const access = uploadAccess(usage, noWorkspace);
+    assert.deepEqual(access, { usage: null, orgs: null, uploadAccess: "unassigned" });
+    assert.doesNotMatch(checkoutNotice(access), /Pro is active/);
+  }
+  for (const bad of [{ organizations: [] }, { active_org_id: null }, { ...team, active_org_id: null },
+    { ...team, organizations: [] }, { ...noWorkspace, active_org_id: "" }]) {
+    assert.equal(uploadAccess(trial, bad).uploadAccess, "failed");
+  }
+});
+
+test("losing the last membership drops the prior workspace and requires reopening Home", async () => {
+  let access = initialAccess;
+  let memberships = Response.json(team);
+  const reader = accessReader(next => { access = next; }, async url =>
+    url === "/api/proxy/orgs" ? memberships : Response.json(trial));
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "ready");
+  memberships = Response.json(noWorkspace);
+  await reader.refresh();
+  assert.deepEqual(access, { ...initialAccess, uploadAccess: "changed" });
+  memberships = Response.json(group("admin"));
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "changed");
+});
+
+test("only a successful membership read can show invitation help and a fresh invitation can restore access", async () => {
+  let access = initialAccess;
+  let memberships = Response.json(noWorkspace, { status: 403 });
+  const reader = accessReader(next => { access = next; }, async url =>
+    url === "/api/proxy/orgs" ? memberships : Response.json(trial));
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "failed");
+  memberships = Response.json(noWorkspace);
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "unassigned");
+  memberships = Response.json(group("viewer"));
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "viewer");
+});
 
 test("the two answers must identify one active membership and a known phone decision", () => {
   assert.equal(initialAccess.uploadAccess, "pending");

@@ -441,6 +441,27 @@ async function proveWorkspaceAccess() {
   }
   await page.unroute(memberships);
   verified({ simulated: "viewer", submittedFiles: 0 });
+
+  step("An account with no membership can reach help and recover after an invitation");
+  await page.route(memberships, route => route.fulfill({
+    status: 200, json: { active_org_id: null, organizations: [] },
+  }));
+  try {
+    await page.goto(base + "/app/check", { waitUntil: "networkidle" });
+    await main.getByRole("heading", { name: "No workspace connected" }).waitFor();
+    assert.equal(await page.locator('input[type=file],canvas').count(), 0);
+    assert.equal(await page.getByTestId("home-drop").count(), 0);
+    assert.equal(await main.getByRole("link", { name: "contact support" }).getAttribute("href"), "/contact#general");
+    await main.getByRole("button", { name: "Sign out on all devices" }).waitFor();
+    await fits();
+    await frame("no-membership");
+  } finally {
+    await page.unroute(memberships);
+  }
+  await main.getByRole("button", { name: "Check access again" }).tap();
+  await page.waitForURL(base + "/app");
+  await selectButton.waitFor();
+  verified({ simulated: "no membership", recovered: true, submittedFiles: 0 });
 }
 
 async function privacy() {

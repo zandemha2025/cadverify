@@ -96,9 +96,10 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const [shortcuts, setShortcuts] = React.useState(false);
   const [singleKeys, setSingleKeys] = React.useState(false);
   const [{ usage, orgs, uploadAccess }, setAccess] = React.useState(initialAccess);
-  const { user: me } = useAuth();
+  const { user: me, signOut } = useAuth();
   const accountId = me?.id;
   const reader = React.useMemo(() => accessReader((next) => {
+    if (next.uploadAccess === "changed") browserWorkspace.stop();
     const changed = next.orgs && (!accountId || !browserWorkspace.bind(accountId, next.orgs.active));
     setAccess(prior => prior.uploadAccess === "changed" || changed ? { ...initialAccess, uploadAccess: "changed" } : next);
   }, async (path, init) => {
@@ -216,6 +217,26 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [palette, shortcuts, singleKeys, router, workspaceId]);
+
+  if (uploadAccess === "unassigned") return (
+    <main className="ob" data-ui="v4" style={{ display: "grid", placeItems: "center", padding: 24 }}>
+      <section style={{ maxWidth: 440, minWidth: 0, overflowWrap: "anywhere" }}>
+        <h1 className="lead">No workspace connected</h1>
+        <p className="sub" role="status">
+          Open the invitation email for this account and choose <b>Accept invite</b>. If you need a new link, ask your team’s admin to send one.
+        </p>
+        <p className="sub">For help with access or billing, <Link href="/contact#general">contact support</Link>.</p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 20 }}>
+          <button className="btn ink" type="button" style={{ minHeight: 44, height: "auto", whiteSpace: "normal" }} onClick={() => window.location.replace(R.home)}>
+            Check access again
+          </button>
+          <button className="btn" type="button" style={{ minHeight: 44, height: "auto", whiteSpace: "normal" }} onClick={() => void signOut()}>
+            Sign out on all devices
+          </button>
+        </div>
+      </section>
+    </main>
+  );
 
   if (uploadAccess === "changed") return (
     <main className="ob" data-ui="v4" style={{ display: "grid", placeItems: "center", padding: 24 }}>

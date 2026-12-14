@@ -85,6 +85,10 @@ Use the signed-in website job on disposable accounts. Read the route replies alo
 
 This evidence covers the immediate check, selected account actions and the listed scenarios. It does not prove every integration, a running third-party identity service, SMS delivery, or erasure of data already sent externally.
 
+### Recover after leaving the last organization
+
+An account can have no memberships. In `site-conversion.mjs`, simulate an empty membership list with no active organization. Confirm that the workspace offers invitation instructions, support and sign-out. No file picker or saved model may be present. Restore the membership response, choose **Check access again** and wait for the signed-in picker. This proves recovery after access returns. It does not test an email delivery.
+
 ## Return from billing with a part waiting
 
 Use the isolated `workspace-privacy.mjs` job with two disposable users, two organizations and no payment credentials. Keep both the first failure and a fresh run. The billing and usage responses below include fixtures. They cannot establish that a payment succeeded.
