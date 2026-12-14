@@ -79,7 +79,8 @@ Review `conversion/finished-price.json` and the `finished-*.png` images. Require
 
 1. In **Cost**, enter **25** under **Other quantity** and choose **Price 25**. Match the process, grade and unit price to the saved response.
 2. Open **History**. When **Decision history** appears, use the browser’s Back button. Check the record, order size, price and breakdown link again. Reload and repeat the checks.
-3. Review the three `finished-repriced*.png` frames and the quantity entry in `conversion/finished-price.json`. Reopen the earlier 10,000-unit record.
+3. At 320 pixels, open a link naming both saved records. Expect **Saved price unavailable** and no price sheet. Go Back and verify the original 25-unit order again.
+4. Review `finished-ambiguous-320.png`, the `finished-repriced*.png` frames and the quantity entry in `conversion/finished-price.json`. Reopen the earlier 10,000-unit record.
 
 ### Follow a selected price
 

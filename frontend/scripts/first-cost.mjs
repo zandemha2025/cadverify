@@ -459,7 +459,7 @@ async function checkJobShop({ page, base, metal, frame, fits, visit }) {
   }
 }
 
-async function checkQuantityReturn({ page, base, metal, sheet, sizes, frame }) {
+async function checkQuantityReturn({ page, base, metal, sheet, sizes, frame, fits, visit }) {
   const part = "/app/part/" + metal.hash;
   const endpoint = "/api/proxy/parts/" + metal.hash + "/recheck";
   await sheet.getByLabel("Other quantity").fill("25");
@@ -511,7 +511,23 @@ async function checkQuantityReturn({ page, base, metal, sheet, sizes, frame }) {
   await page.reload();
   await checkPrice();
   await frame("finished-repriced-reload");
-  return { quantity: 25, unitUsd: mill.unit_cost_usd, sameRecordAfterBackAndReload: true };
+
+  await page.setViewportSize({ width: 320, height: 770 });
+  const ambiguous = new URL(page.url());
+  ambiguous.searchParams.append("record", metal.id);
+  await visit(ambiguous.pathname + ambiguous.search);
+  await page.getByRole("heading", { name: "Saved price unavailable" }).waitFor();
+  assert.equal(await sheet.count(), 0);
+  await fits();
+  await frame("finished-ambiguous-320");
+  await page.goBack();
+  await checkPrice();
+  await sheet.locator(".rank").scrollIntoViewIfNeeded();
+  await fits();
+  await frame("finished-repriced-320");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  return { quantity: 25, unitUsd: mill.unit_cost_usd, material: mill.material, sameRecordAfterBackAndReload: true,
+    ambiguousRecordRefused: true, restoredAtWidth: 320 };
 }
 
 export async function checkFinishedPrice({ page, base, proof, result, reprice, fits, frame }) {
@@ -571,7 +587,7 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   await frame("finished-cost");
   const ranking = proof.current;
   proof.current = "History, Back and reload keep the price for 25 on the new record";
-  const returned = await checkQuantityReturn({ page, base, metal, sheet, sizes, frame });
+  const returned = await checkQuantityReturn({ page, base, metal, sheet, sizes, frame, fits, visit });
   proof.checks.push({ name: proof.current, ...returned });
   proof.current = ranking;
   await visit("/app/part/" + metal.hash + "?" + new URLSearchParams({ record: metal.id, lens: "cost", qty: String(quantity) }));
