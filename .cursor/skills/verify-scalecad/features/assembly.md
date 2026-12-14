@@ -18,7 +18,7 @@ Check the source and tree in `status.json`. Compare each journey’s `results.js
 
 1. At `/app/check`, choose `as1-tu-203.stp` and select **Check it**. Compare the displayed result with `assembly/measurements.json` and the [AS1 counts](../../../../docs/enterprise/assembly-verification.md#as1-measurements).
 2. In **Positioned part**, select the plate. Check all 14 neighbors in **Measured pairs**. Follow a neighbor below the eighth row. Check that focus moves to the new heading.
-3. Return to the plate and press **N** in the selector. Select another nut. Check that the highlight moves in the rendered model and the tree path changes.
+3. Return to the plate and press **N** in the selector. Select another nut. Check that the highlight moves in the rendered model and the tree path changes. In `assembly/selection.json`, check that selection triggered WebGL draws. With automatic rotation off, the next five idle frames should need no draws.
 4. Compare `assembly/pairs.png` with `assembly/incomplete.png`. The [assembly script](../../../../scripts/enterprise/assembly-browser.mjs) simulates a partial scan after the real upload. The partial result must say **Clearance is unconfirmed**. An unpriced occurrence keeps the total **Pending**.
 5. At `/verify`, upload the same file. Select the rod and open **What this estimate includes**. Compare the grade, verdict, and rate digest in `assembly/earlier-process.png` with the priced route in the analysis response.
 

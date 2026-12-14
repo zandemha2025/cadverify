@@ -118,6 +118,7 @@ await checkWorkspace(
       await flagged.getByRole("heading", { name: new RegExp("Neighbors of " + id + "\\b") }).waitFor();
     };
     const model = main.getByRole("img", { name: /assembly with the/ });
+    const canvas = model.locator("canvas").first();
     const mask = async (part) => {
       await inspect(part.id);
       await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
@@ -126,7 +127,7 @@ await checkWorkspace(
       const until = Date.now() + 8_000;
       let prior;
       for (;;) {
-        const frame = await model.locator("canvas").first().screenshot();
+        const frame = await canvas.screenshot();
         const mark = await p.evaluate(async (encoded) => {
           const pixels = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
           const bitmap = await createImageBitmap(new Blob([pixels], { type: "image/png" }));
@@ -219,8 +220,31 @@ await checkWorkspace(
     }
     rec("Each of 32 joints is reachable from both sides", visited === 64);
     const front = await mask(first);
+    const draws = await canvas.evaluateHandle((node) => {
+      const gl = node.getContext("webgl2");
+      let count = 0;
+      const original = { drawArrays: gl.drawArrays, drawElements: gl.drawElements };
+      for (const [name, draw] of Object.entries(original)) {
+        gl[name] = (...args) => {
+          count++;
+          return draw.apply(gl, args);
+        };
+      }
+      return async () => {
+        const selectionDraws = count;
+        for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
+        Object.assign(gl, original);
+        return { selectionDraws, idleDraws: count - selectionDraws };
+      };
+    });
     const back = await mask(last);
-    writeFileSync(join(dir, "selection.json"), JSON.stringify({ front, back }));
+    const activity = await draws.evaluate((finish) => finish());
+    await draws.dispose();
+    writeFileSync(join(dir, "selection.json"), JSON.stringify({ front, back, activity }));
+    rec(
+      "The assembly redraws on selection and stops drawing at rest",
+      activity.selectionDraws > 0 && activity.idleDraws === 0,
+    );
     rec(
       "Selecting another nut moves the highlight on the rendered 3D model",
       front.pixels > 12 && back.pixels > 12 && Math.hypot(front.x - back.x, front.y - back.y) > 5,

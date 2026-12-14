@@ -270,6 +270,7 @@ export default function StageCanvas({
 
   return (
     <Canvas
+      frameloop={assemblyUrl && !autoOrbit ? "demand" : "always"}
       dpr={[1, 2]}
       gl={{ antialias: true, powerPreference: "high-performance", alpha: true }}
       camera={{ fov: 38, near: 0.05, far: 100, position: [2.1, 1.5, 2.6] }}
