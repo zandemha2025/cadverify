@@ -282,7 +282,10 @@ export async function checkWorkerReturn({ page, base, proof, frame, fits, select
   await fits();
   await frame("worker-recovered-390");
   assert(await unobstructed(methods));
-  assert.equal(page.url(), base + answer.part_url);
+  const shown = new URL(page.url());
+  assert.equal(shown.origin, base);
+  assert.equal(shown.pathname, "/app/part/" + hash);
+  assert.deepEqual(shown.searchParams.getAll("record"), [record.id]);
   assert(await sheet.evaluate(el => el === document.activeElement));
   await page.reload();
   await methods.waitFor();
