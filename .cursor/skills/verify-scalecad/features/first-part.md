@@ -84,3 +84,13 @@ Use the signed-in website job on disposable accounts. Read the route replies alo
 * In `backend/tests/test_workspace_binding.py`, try valid credentials with a different account, organization, duplicate header and two session cookies. Confirm no write and no identity in the refusal. The test also covers older clients with no expected account. In `test_customer_sync.py`, run the PostgreSQL cases to check removal of consent-bound fields. No external CRM is contacted.
 
 This evidence covers the immediate check, selected account actions and the listed scenarios. It does not prove every integration, a running third-party identity service, SMS delivery, or erasure of data already sent externally.
+
+## Return from billing with a part waiting
+
+Use the isolated `workspace-privacy.mjs` job with two disposable users, two organizations and no payment credentials. Keep both the first failure and a fresh run. The billing and usage responses below include fixtures. They cannot establish that a payment succeeded.
+
+1. Run `verify-billing-switch.mjs` through the privacy job. Check real billing reads for the current account and a different expected account. A mismatch must return 409. The checkout and portal controls must stop on a marked refusal, even after a valid plan appeared.
+2. In `verify-held-return.mjs`, open the return URL without confirmation. Expect no receipt or prompt to resume. Seed held files under a different account and a different workspace. Neither filename may appear.
+3. Return with a confirmed plan fixture and a matching held file. Open review in two tabs. Exactly one may show that file and **Check it**. Reading the review must send zero checks. The other tab can choose a file. Check the usage text before acting. The URL alone cannot establish a charge, a plan, or a check.
+4. Run `pending-part.test.ts`, `part-upload.test.ts`, `stored-check.test.ts` and `workspace-binding.test.ts`. Cover expiry, a changed command, a missing receipt and simultaneous work. Only a matching request can reuse an upload. An old tab must stop when access changes. A quota refusal must leave other uploads alone.
+5. Include `mesh-cache.test.ts`, `buy-price.test.ts`, `api-retry.test.ts`, `verify/preview-mesh.test.ts` and `workspace-file.test.ts`. Check the expected account and organization for a saved model and a price edit. In the bound workspace, refuse the membership lookup before a new preview or photo submission. Only the membership read may reach the network. Check that a refused repaired file never starts a download.
