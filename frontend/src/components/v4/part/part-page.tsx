@@ -11,6 +11,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
 import { recheckSummary } from "./recheck-words";
 import { recheckMaterial } from "./material-choice";
@@ -29,6 +30,7 @@ import { PartView, showPartAnswer, type MeshSource } from "./part-view";
 import { ProgressPanel } from "./progress";
 import { busyView } from "./busy-state";
 import { PartUrlSync } from "./url-sync";
+import { openingRecord } from "./url-state";
 import { OutOfChecks } from "./blocked";
 import { liveMesh } from "./check-page";
 import { SampleFlow } from "../home/sample-result";
@@ -56,7 +58,11 @@ function OpenedAnswer({ session, intent, onOpened }: { session: CheckSession | n
   return null;
 }
 
-export function PartPage({ partKey, initialRecordId }: { partKey: string; initialRecordId: string | null }) {
+export function PartPage({ partKey }: { partKey: string }) {
+  // Back can restore a repriced URL with the server page cached before the recheck.
+  // Read it before choosing a local upload. Later rechecks own the selection until we leave.
+  const query = useSearchParams();
+  const [initialRecordId] = React.useState(() => openingRecord(query));
   const [recordId, setRecordId] = React.useState(initialRecordId);
   // An explicit price or a recheck on this page takes precedence over another check of the same file.
   const [recheckId, setRecheckId] = React.useState<number | null>(null);
