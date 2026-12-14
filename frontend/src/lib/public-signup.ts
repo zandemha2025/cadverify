@@ -17,3 +17,8 @@ export function publicPasswordSignupEnabled(
 export function siteSignupMethod(siteKey: string, passwordSignup: boolean): "magic" | "password" | "managed" {
   return siteKey ? "magic" : passwordSignup ? "password" : "managed";
 }
+
+/** Public widget key. A server can set it at runtime or use the public build value. */
+export function challengeSiteKey(runtime: string | undefined, published: string | undefined): string {
+  return runtime?.trim() || published?.trim() || "";
+}

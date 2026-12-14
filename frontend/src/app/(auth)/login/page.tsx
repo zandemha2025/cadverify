@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { LoginForm } from "./login-form";
 import { getPlans } from "@/lib/plans";
 import { UI_V4 } from "@/lib/ui-v4-flag";
-import { publicPasswordSignupEnabled } from "@/lib/public-signup";
+import { challengeSiteKey, publicPasswordSignupEnabled } from "@/lib/public-signup";
 import { V4SignIn } from "@/components/v4/moments/sign-in";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,7 @@ export default async function LoginPage() {
   const passwordEnabled = authMode === "password" || authMode === "hybrid";
   const ssoLoginPath = (process.env.SSO_LOGIN_PATH || "").trim() || undefined;
   const siteKey = magicEnabled
-    ? (process.env.TURNSTILE_SITE_KEY || "").trim()
+    ? challengeSiteKey(process.env.TURNSTILE_SITE_KEY, process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY)
     : undefined;
   const nonce = (await headers()).get("x-nonce") || undefined;
   if (UI_V4) {

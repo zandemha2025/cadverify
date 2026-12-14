@@ -102,6 +102,13 @@ try {
   page.on("pageerror", error=>console.error("Page error:", error.message));
   page.on("console", message=>{ if(message.type()==="error") console.error("Browser error:",message.text()); });
   await page.route('https://challenges.cloudflare.com/**',r=>r.fulfill({contentType:'application/javascript',body:`window.turnstile={render(el,opts){window.__token=opts;queueMicrotask(()=>opts.callback('ui-test-token'));return 'test'},reset(){queueMicrotask(()=>window.__token.callback('ui-test-token'))},remove(){}};`}));
+  await page.goto(base+'/login');
+  const create=page.getByRole('link',{name:/Create an account/i});
+  await create.click();
+  await page.waitForURL(url=>url.pathname==='/signup');
+  await page.getByRole('textbox',{name:'Work email',exact:true}).waitFor();
+  assert.equal(await page.locator('header').count(),1,'Signup has one navigation after a client transition');
+  assert.equal(magicRequests,0,'Navigation cannot request an email');
   await page.goto(base+'/signup?next=%2Fapp%2Fmany%3Fnew%3D1');
   const email=page.getByRole('textbox',{name:'Work email',exact:true});
   await page.getByText('New accounts start with 15 free checks for work email or 3 for personal email.',{exact:true}).waitFor();
