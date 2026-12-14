@@ -125,6 +125,19 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
 
   const loadedVisitorTool = React.useRef(false);
   const inApp = isAppPath(path);
+  React.useEffect(() => {
+    if (!ready || !on.analytics || inApp) return;
+    // Count the marked signup link once, before the visitor tool's document
+    // handler can stop the click from reaching React. track rechecks consent.
+    const signup = (event: MouseEvent) => {
+      if (event.button === 0 && event.target instanceof Element && event.target.closest("a[data-site-signup]")) {
+        track("site_create_account_clicked");
+      }
+    };
+    window.addEventListener("click", signup, true);
+    return () => window.removeEventListener("click", signup, true);
+  }, [ready, on.analytics, inApp]);
+
   const visitorTracking = ready && !free && !inApp && rb2bAllowed(
     typeof location === "undefined" ? "" : location.hostname, path,
     typeof location === "undefined" ? "" : location.search,
