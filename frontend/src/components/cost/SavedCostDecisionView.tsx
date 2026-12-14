@@ -54,9 +54,9 @@ export function SavedCostDecisionView({ report }: { report: CostReport }) {
     <div className="space-y-5">
       <Card className="overflow-hidden">
         <DecisionHeadline
-          title={`Make by ${procLabel(dec.make_now_process)}`}
+          title={headEstimate ? `Make by ${procLabel(dec.make_now_process)}` : "No finished price for the original route"}
           verdict={verdict}
-          sentence={crossoverSummary(dec)}
+          sentence={crossoverSummary(dec, report)}
         />
         <CardContent compact className="space-y-3">
           {costStamp ? (

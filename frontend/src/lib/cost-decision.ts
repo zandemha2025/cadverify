@@ -18,19 +18,28 @@
  */
 import type {
   CostDecision,
+  CostReport,
   CostRecommendation,
   CostRedesigned,
   CostCompareUnitRow,
 } from "@/lib/api";
 import { procLabel } from "./status.ts";
+import { recommendedEstimate, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
 
 /** Shared by live, saved and comparison views; a low-volume pick is not a universal winner. */
-export function crossoverSummary(decision: CostDecision | null | undefined): string {
+export function crossoverSummary(decision: CostDecision | null | undefined, report?: CostReport): string {
   if (!decision) return "";
-  const processes = [...new Set(Object.values(decision.recommendation).map((r) => r.process))];
+  const picks = Object.entries(decision.recommendation);
+  if (report && picks.some(([q, pick]) => !pick || !recommendedEstimate(report.estimates, Number(q), pick))) {
+    return "Some quantities lack a finished part price. Compare only the priced routes at your quantity.";
+  }
+  const processes = [...new Set(picks.map(([, r]) => r.process))];
   const head = processes.length === 1
     ? `${procLabel(processes[0])} is the lowest-cost eligible no-tooling route at the costed quantities.`
     : "The lowest-cost no-tooling route varies by quantity.";
+  if (report && decision.crossover_qty != null && toolingCrossover(report) == null) {
+    return "Pricing is incomplete for the tooling comparison. Check the routes at your quantity.";
+  }
   if (decision.crossover_qty == null || !decision.tooling_process) {
     return `${head} No tooling crossover is identified.`;
   }

@@ -11,13 +11,12 @@
  * geometry, or a not-makeable / environment-excluded verdict) and the stages past
  * it are marked "not computed" — never faked to fill the overlay.
  *
- * PURE selectors/formatters: no React, no runtime relative imports (only type-only
- * imports, which the type-stripping runner erases), so it runs under the repo's
- * `node --test`. Unit-tested in pipeline.test.ts.
+ * Pure selectors and formatters, tested in pipeline.test.ts.
  */
 import type { VerifyResult } from "./run";
 import type { CostGeometry, CostReport, GeometryInfo } from "@/lib/api";
 import type { MakeabilityLattice, Tone, VerificationBlock } from "./verification";
+import { makeNowEstimate } from "./derive.ts";
 
 export type StageKey = "received" | "measured" | "routed" | "gates" | "record";
 export type StageState = "pending" | "done" | "blocked" | "withheld";
@@ -104,16 +103,11 @@ function usd(n: number): string {
 
 /** The make-now route's stable unit resource cost — the largest-quantity estimate
  *  of the engine's own `decision.make_now_process` pool (setup fully amortised).
- *  Selects, never fabricates: null when the engine returned no estimates. Mirrors
- *  derive.makeNowEstimate; inlined so this module stays runtime-import-free. */
+ *  Absent when no finished estimate exists for that route. */
 function makeNowUnit(cost: CostReport | null): { process: string; unit: number } | null {
   if (!cost || !Array.isArray(cost.estimates) || cost.estimates.length === 0) return null;
-  const proc = cost.decision?.make_now_process ?? null;
-  const usable = cost.estimates.filter((e) => !e.environment_excluded);
-  const scoped = proc ? usable.filter((e) => e.process === proc) : usable;
-  const pool = scoped.length > 0 ? scoped : usable;
-  if (pool.length === 0) return null;
-  const chosen = pool.reduce((a, b) => (b.quantity > a.quantity ? b : a));
+  const chosen = makeNowEstimate(cost);
+  if (!chosen) return null;
   return { process: chosen.process, unit: chosen.unit_cost_usd };
 }
 

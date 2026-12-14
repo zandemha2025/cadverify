@@ -48,7 +48,7 @@ export function CompareView({
   const rows = buildCompareRows(report, qtyA, qtyB);
   const dec = report.decision;
 
-  const crossover = crossoverSummary(dec);
+  const crossover = crossoverSummary(dec, report);
 
   return (
     <div className="space-y-4">

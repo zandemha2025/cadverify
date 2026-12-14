@@ -15,7 +15,8 @@ import { gapText, readVerification } from "../../../lib/verify/verification.ts";
 import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
-import { hasFinishedPrice } from "./operation-coverage.ts";
+import { priceSegments } from "./price-path.ts";
+import { hasFinishedPrice, toolingCrossover } from "./operation-coverage.ts";
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
 
@@ -723,7 +724,7 @@ export function biggestTypicalNote(e: CostEstimate | null | undefined, where: st
 
 export interface ChartLine {
   code: string;
-  pts: string;
+  segments: string[];
   stroke: string;
   w: number;
   dash: string;
@@ -781,14 +782,14 @@ export function chartModel(
   const lines: ChartLine[] = priced.map((m) => {
     const isSel = m.code === selected;
     const draft = m.verdict === "bad";
-    const pts = qs
-      .filter((qq) => m.prices.has(qq))
-      .map((qq) => `${x(qq).toFixed(1)},${y(m.prices.get(qq)!.unit_cost_usd).toFixed(1)}`)
-      .join(" ");
+    const segments = priceSegments(qs, (qq) => {
+      const price = priceAt(m, qq);
+      return price == null ? null : `${x(qq).toFixed(1)},${y(price).toFixed(1)}`;
+    }).map((points) => points.join(" "));
     const p = priceAt(m, q);
     return {
       code: m.code,
-      pts,
+      segments,
       stroke: isSel ? "#141414" : m.inHouse ? "#5B3FC4" : draft ? "#7A4FD6" : "#788490",
       w: isSel ? 3 : m.inHouse ? 2 : 1.6,
       dash: draft ? "5 5" : "none",
@@ -1069,14 +1070,16 @@ export function decideOptions(methods: Method[], cost: CostReport | null, q: num
   const recommendation = d?.recommendation?.[String(q)];
   const fallback = (cost?.estimates ?? []).filter((e) => e.quantity === q && e.process === (recommendation?.process ?? d?.make_now_process) && e.material === (recommendation?.material ?? d?.make_now_material));
   const defaultRoute = fallback.length === 1 && hasFinishedPrice(fallback[0]) && (!recommendation || hasFinishedPrice(recommendation)) ? route(fallback[0]) : null;
-  const toolingReady = !!tooling && d?.tooling_dfm_ready === true && isWorkable(tooling);
+  const toolingReady = !!tooling && !!toolingAtQ && d?.tooling_dfm_ready === true && isWorkable(tooling);
+  const crossover = cost ? toolingCrossover(cost) : null;
   let acquireSub: string;
   if (tooling && !isPriced(tooling)) acquireSub = `${VERDICT_LABEL[tooling.verdict]}. ${methodWhy(tooling, cost?.material_class ?? null)}`;
-  else if (tooling && d?.crossover_qty) acquireSub = `${toolingReady ? "" : "Needs redesign first. "}${tooling.name}: tooling cost crossover at about ${qtyWord(Math.round(d.crossover_qty))} parts${toolingReady ? "" : " after redesign"}. Machine purchase payback isn't calculated.`;
+  else if (d?.tooling_process && !toolingAtQ) acquireSub = `No finished part price for ${methodName(d.tooling_process).toLowerCase()} at quantity ${qtyWord(q)}.`;
+  else if (tooling && crossover != null) acquireSub = `${toolingReady ? "" : "Needs redesign first. "}${tooling.name}: tooling cost crossover at about ${qtyWord(Math.round(crossover))} parts${toolingReady ? "" : " after redesign"}. Machine purchase payback isn't calculated.`;
   else if (tooling && !toolingReady) acquireSub = `Needs redesign first. ${tooling.blockedReason ?? "This tooling route isn't ready."} Machine purchase payback isn't calculated.`;
   else if (inHouse) acquireSub = `Not needed now: your ${inHouse.inHouse} can make it. Machine purchase payback isn't calculated.`;
   else acquireSub = "Evaluate the capability to make it in-house. Machine purchase payback isn't calculated.";
-  opts.push({ id: "acquire", kind: "acquire", label: "Acquire capability", sub: acquireSub, cost: null, off: tooling ? !toolingReady : !defaultRoute, route: route(toolingAtQ) ?? defaultRoute });
+  opts.push({ id: "acquire", kind: "acquire", label: "Acquire capability", sub: acquireSub, cost: null, off: d?.tooling_process ? !toolingReady : !defaultRoute, route: d?.tooling_process ? route(toolingAtQ) : defaultRoute });
   const blocked = methods.filter((m) => m.verdict === "bad" && m.members.length === 1);
   let redesignSub: string;
   if (tooling && d && !d.tooling_dfm_ready && toolingMax) redesignSub = `Fix what blocks ${tooling.name.toLowerCase()}: ${money(toolingMax.unit_cost_usd)} each at ${qtyWord(qMax)}`;

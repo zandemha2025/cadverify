@@ -370,10 +370,12 @@ test("deriveBreakeven returns null when the report has no decision (pre-cost / G
 test("qtyMax is at least 10000 and grows with 2x the authoritative crossover", () => {
   const base = report({
     quantities: [50, 5000],
-    decision: decision({ crossover_qty: 1200 }),
+    decision: decision({ tooling_process: "sand_casting", crossover_qty: 1200 }),
     estimates: [
       est({ process: "cnc_milling", quantity: 50, unit_cost_usd: 22 }),
       est({ process: "cnc_milling", quantity: 5000, unit_cost_usd: 2.2 }),
+      est({ process: "sand_casting", quantity: 50, unit_cost_usd: 60 }),
+      est({ process: "sand_casting", quantity: 5000, unit_cost_usd: 1.9 }),
     ],
   });
   const b = deriveBreakeven(base)!;
@@ -383,10 +385,13 @@ test("qtyMax is at least 10000 and grows with 2x the authoritative crossover", (
 
   const bigCrossover = report({
     ...base,
-    decision: decision({ crossover_qty: 8000 }),
+    decision: decision({ tooling_process: "sand_casting", crossover_qty: 8000 }),
   });
   const b2 = deriveBreakeven(bigCrossover)!;
   assert.equal(b2.qtyMax, 16000, "crossover*2 (16000) beats the 10000 floor and maxCosted");
+  const unnamed = { ...base, decision: decision({ crossover_qty: 8000 }) };
+  assert.equal(deriveBreakeven(unnamed)!.crossoverQty, null);
+  assert.equal(deriveBreakeven(unnamed)!.qtyMax, 10000);
 });
 
 test("deriveBreakeven carries makeNowProcess/toolingProcess straight from the decision", () => {

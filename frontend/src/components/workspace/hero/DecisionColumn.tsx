@@ -22,6 +22,7 @@ import { issueProcesses, type IndexedIssue } from "@/lib/dfm-scope";
 import { pickEstimate, type workspaceSelection } from "@/lib/cost-views";
 import { procLabel } from "@/lib/status";
 import { costPersistUiEnabled, crossoverSummary } from "@/lib/cost-decision";
+import { decisionNote } from "@/components/v4/part/operation-coverage";
 import { Card, CardContent } from "@/components/ui/card";
 import { Slider } from "@/components/ui/slider";
 import { Odometer } from "@/components/ui/odometer";
@@ -64,6 +65,7 @@ export function DecisionColumn({
   onSeeRouting: () => void;
 }) {
   const dec = report.decision;
+  const note = decisionNote(report);
 
   const { breakeven, position: pos, quantity: qty, recommendation: rec, estimate: recEstimate, dfm } = selection;
 
@@ -87,7 +89,7 @@ export function DecisionColumn({
         <DecisionHeadline
           title={rec ? `Make by ${procLabel(rec.curve.process)}` : "—"}
           verdict={dfm.verdict}
-          sentence={crossoverSummary(dec)}
+          sentence={crossoverSummary(dec, report)}
         />
         <CardContent compact className="space-y-4">
           <NumberReadout
@@ -222,7 +224,7 @@ export function DecisionColumn({
             qty={qty}
             recommendedProcess={rec?.curve.process ?? breakeven.makeNowProcess}
           />
-          {dec.note && <p className="mt-2 text-xs text-muted-foreground">{dec.note}</p>}
+          {note && <p className="mt-2 text-xs text-muted-foreground">{note}</p>}
         </CardContent>
       </Card>
 

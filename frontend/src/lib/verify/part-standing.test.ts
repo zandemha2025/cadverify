@@ -160,6 +160,21 @@ test("deriveStanding: an environment-excluded detail estimate withholds fallback
   assert.equal(s.material, "4140");
 });
 
+test("a saved crossover cannot override an excluded lot in the loaded standing", () => {
+  const detail = detailWith({});
+  detail.result.decision!.tooling_process = "forging";
+  const tool = { ...detail.result.estimates[0], process: "forging" };
+  detail.result.estimates.push(tool);
+  assert.equal(deriveStanding(row(), detail).crossoverQty, 1962);
+  detail.result.estimates.push({ ...tool, quantity: 1, spec_excluded: true });
+  assert.equal(deriveStanding(row(), detail).crossoverQty, null);
+  detail.result.estimates.push({ ...detail.result.estimates[0], quantity: 1, spec_excluded: true });
+  const held = deriveStanding(row({ unit_cost: { ...row().unit_cost!, validated: true } }), detail);
+  assert.equal(held.unitCostUsd, null);
+  assert.equal(held.withheld, true);
+  assert.equal(held.validated, false);
+});
+
 test("deriveStanding: validated defaults false (assumption band, n=0) → hatched", () => {
   const s = deriveStanding(row(), null);
   assert.equal(s.validated, false);

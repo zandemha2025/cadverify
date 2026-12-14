@@ -6,6 +6,7 @@
  * number, and nothing here re-derives it.
  */
 import { money, wayName, findingName, SEVERITY } from "./words.ts";
+import { hasFinishedPrice, recommendedEstimate, toolingCrossover, type RoutePrice } from "../part/operation-coverage.ts";
 
 export interface SharedAssumption {
   name: string;
@@ -15,14 +16,12 @@ export interface SharedAssumption {
   source: string;
 }
 
-export interface SharedEstimate {
+export interface SharedEstimate extends RoutePrice {
   process: string;
   material: string;
   quantity: number;
-  unit_cost_usd: number;
   dfm_ready: boolean;
   dfm_blockers?: string[];
-  environment_excluded?: boolean;
   lead_time?: { low_days?: number; high_days?: number } | null;
   confidence?: { low_usd: number; high_usd: number; half_width_pct: number; validated: boolean } | null;
 }
@@ -36,6 +35,8 @@ export interface SharedCostLite {
   material_class: string | null;
   estimates: SharedEstimate[];
   decision: {
+    make_now_process?: string | null;
+    make_now_material?: string | null;
     recommendation?: Record<string, { process: string; material: string; unit_cost_usd: number; dfm_ready?: boolean } | null>;
     crossover_qty?: number | null;
     tooling_process?: string | null;
@@ -121,13 +122,14 @@ export function priceFigs(d: SharedCostLite): { k: string; v: string; s: string 
   const rec = d.decision?.recommendation ?? {};
   return d.quantities
     .map((q) => ({ q, r: rec[String(q)] }))
-    .filter((x) => x.r && Number.isFinite(x.r.unit_cost_usd))
+    .filter(({ q, r }) => r && recommendedEstimate(d.estimates, q, r))
     .slice(0, 4)
     .map(({ q, r }) => ({ k: `At ${q.toLocaleString("en-US")}`, v: money(r!.unit_cost_usd), s: wayName(r!.process) }));
 }
 
-/** The quantity the "every process" list is priced at: 10 when quoted, else the first quantity. */
-export function listQty(d: SharedCostLite): number | null {
+/** Only use a default lot when the buyer didn't request a quantity. */
+export function listQty(d: SharedCostLite, requested?: number | null): number | null {
+  if (requested != null) return requested;
   if (d.quantities.includes(10)) return 10;
   return d.quantities[0] ?? null;
 }
@@ -147,11 +149,11 @@ function firstClause(s: string): string {
 export function wayRows(d: SharedCostLite, qty: number | null): WayRow[] {
   if (qty == null) return [];
   return d.estimates
-    .filter((e) => e.quantity === qty && Number.isFinite(e.unit_cost_usd))
+    .filter((e) => e.quantity === qty && hasFinishedPrice(e))
     .sort((a, b) => a.unit_cost_usd - b.unit_cost_usd)
     .map((e) => {
       const lead = e.lead_time && e.lead_time.low_days != null && e.lead_time.high_days != null ? `${Math.round(e.lead_time.low_days)}–${Math.round(e.lead_time.high_days)} days` : "";
-      const why = e.environment_excluded ? "Ruled out by the service conditions" : !e.dfm_ready ? `Only after a design change${e.dfm_blockers?.[0] ? `: ${firstClause(e.dfm_blockers[0]).toLowerCase()}` : ""}` : "";
+      const why = !e.dfm_ready ? `Only after a design change${e.dfm_blockers?.[0] ? `: ${firstClause(e.dfm_blockers[0]).toLowerCase()}` : ""}` : "";
       return { key: `${e.process}-${e.material}`, name: `${wayName(e.process)} · ${e.material}`, note: [why, lead].filter(Boolean).join(" · "), price: money(e.unit_cost_usd) };
     });
 }
@@ -161,7 +163,7 @@ export function pickRange(d: SharedCostLite, qty: number | null): string | null 
   if (qty == null) return null;
   const r = d.decision?.recommendation?.[String(qty)];
   if (!r) return null;
-  const e = d.estimates.find((x) => x.process === r.process && x.quantity === qty && x.material === r.material) ?? d.estimates.find((x) => x.process === r.process && x.quantity === qty);
+  const e = recommendedEstimate(d.estimates, qty, r);
   const c = e?.confidence;
   if (!c || !Number.isFinite(c.low_usd) || !Number.isFinite(c.high_usd)) return null;
   return `${wayName(r.process)} at ${qty.toLocaleString("en-US")}: ${money(c.low_usd)}–${money(c.high_usd)} (±${Math.round(c.half_width_pct)}%${c.validated ? ", from real costs" : ", no real costs yet"})`;
@@ -169,8 +171,9 @@ export function pickRange(d: SharedCostLite, qty: number | null): string | null 
 
 export function crossoverLine(d: SharedCostLite): string | null {
   const x = d.decision;
-  if (!x?.crossover_qty || !x.tooling_process) return null;
-  return `${wayName(x.tooling_process)} costs less from about ${x.crossover_qty.toLocaleString("en-US")} parts${x.tooling_dfm_ready === false ? ", after a design change" : ""}`;
+  const crossover = toolingCrossover(d);
+  if (!x?.tooling_process || crossover == null) return null;
+  return `${wayName(x.tooling_process)} costs less from about ${crossover.toLocaleString("en-US")} parts${x.tooling_dfm_ready === false ? ", after a design change" : ""}`;
 }
 
 /* ---------- shared check (P9) ---------- */

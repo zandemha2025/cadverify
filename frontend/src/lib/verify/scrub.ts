@@ -60,8 +60,10 @@ export function interpUnitCost(
   material?: string,
 ): InterpPoint {
   const map = unitCostByQty(cost, process, material);
-  const qs = [...map.keys()].sort((a, b) => a - b);
-  if (qs.length === 0) return { unit: null, lo: qty, hi: qty, exact: false, clamped: false };
+  if (!map.size) return { unit: null, lo: qty, hi: qty, exact: false, clamped: false };
+  // Keep unpriced lots as boundaries. Filtering them out would interpolate
+  // straight through an explicitly withheld price.
+  const qs = [...new Set([...cost.quantities, ...map.keys()])].sort((a, b) => a - b);
 
   const exact = map.get(qty);
   if (exact != null) return { unit: exact, lo: qty, hi: qty, exact: true, clamped: false };
@@ -83,7 +85,7 @@ export function interpUnitCost(
   }
   const cLo = map.get(lo);
   const cHi = map.get(hi);
-  if (cLo == null || cHi == null) return { unit: cLo ?? cHi ?? null, lo, hi, exact: false, clamped: false };
+  if (cLo == null || cHi == null) return { unit: null, lo, hi, exact: false, clamped: false };
 
   // position of qty along the log(qty) axis between the two points
   const t = (Math.log10(qty) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo));

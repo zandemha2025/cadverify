@@ -32,6 +32,7 @@ import {
   type CostDecision,
 } from "@/lib/api";
 import { deriveCatalogMetrics } from "@/lib/catalog";
+import { hasFinishedPrice, toolingCrossover } from "@/components/v4/part/operation-coverage";
 import {
   assessPart,
   buildExceptionQueues,
@@ -143,9 +144,9 @@ export function usePortfolioParts(): UsePortfolioParts {
             id: s.id,
             label: s.label || s.filename,
             metrics,
-            crossoverQty: report?.decision?.crossover_qty ?? null,
+            crossoverQty: report ? toolingCrossover(report) : null,
             costedQuantities: costedQuantities(
-              report?.estimates?.map((e) => e.quantity) ?? []
+              report?.estimates?.filter(hasFinishedPrice).map((e) => e.quantity) ?? []
             ),
           };
           setEntries((prev) =>
