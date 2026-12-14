@@ -3,6 +3,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from src.imports.contracts import Preview
 from src.imports.reconcile import reconcile
 from src.imports.samples import sample
@@ -105,6 +106,69 @@ def test_sourcing_never_ranks_a_duplicate_supplier_or_different_pack():
     b.update(supplier_parent=a["supplier_parent"])
     report = dry("sourcing", [a, b])[1]
     assert report["summary"]["offers"][1]["parent"] == a["supplier_parent"]
+
+
+@pytest.mark.parametrize(
+    "field,first,other",
+    [
+        ("material_class", "polymer", "titanium"),
+        ("program", "Launch", "Service"),
+        ("region", "US", "DE"),
+        ("configuration", "milled", "printed"),
+        ("variant", "left", "right"),
+        ("iteration", "001", "002"),
+        ("rule", "released", "latest"),
+        ("revision_rule", "R1", "R2"),
+        ("alternative", "A", "B"),
+        ("occurrence", "01", "02"),
+        ("sha256", "a" * 64, "b" * 64),
+        ("annual_volume", "0", "10000"),
+        ("units_per_parent", "1", "2"),
+    ],
+)
+def test_sourcing_requires_matching_declared_scope_for_comparison_and_award(field, first, other):
+    a, b = unpack("sourcing")
+    a[field] = first
+    for candidate in (b, {**b, field: other}):
+        report = dry("sourcing", [a, candidate])[1]
+        assert report["publishable"]
+        assert not report["summary"]["comparable_terms"]
+        assert not report["summary"]["award_authorized"]
+        assert [offer["total"] for offer in report["summary"]["offers"]] == ["97.50", "105.00"]
+
+    award = dict(a, kind="award", source_key="awarded", parent_key=a["source_key"])
+    assert dry("sourcing", [a, award])[1]["publishable"]
+    assert not dry("sourcing", [a, {**award, field: other}])[1]["publishable"]
+    del award[field]
+    assert not dry("sourcing", [a, award])[1]["publishable"]
+
+
+def test_matching_numeric_breaks_and_sparse_withdrawals_preserve_offer_identity():
+    a, b = unpack("sourcing")
+    a.update(program="Launch", annual_volume="100", units_per_parent="2")
+    b.update(program="Launch", annual_volume="100.00", units_per_parent="2.0", revision="0002")
+    assert dry("sourcing", [a, b])[1]["summary"]["comparable_terms"]
+    notice = dict(
+        kind="withdrawal", source_key="w", parent_key=a["source_key"],
+        revision="0001", event_time=a["event_time"],
+    )
+    withdrawn = dry("sourcing", [a, b, notice])[1]
+    assert withdrawn["publishable"]
+    assert [offer["active"] for offer in withdrawn["summary"]["offers"]] == [False, True]
+    assert not dry("sourcing", [a, b, dict(notice, program="Service")])[1]["publishable"]
+
+
+@pytest.mark.parametrize("kind", ["award", "withdrawal"])
+def test_sourcing_pack_and_numeric_terms_must_match_the_parent(kind):
+    quote = unpack("sourcing")[0]
+    quote.update(pack_size="12", annual_volume="999999999999", units_per_parent="1")
+    event = dict(quote, kind=kind, parent_key=quote["source_key"], source_key="event", pack_size="12.0")
+    event.update(annual_volume="999999999999.000000", units_per_parent="1.000")
+    if kind == "withdrawal":
+        del event["quantity"]
+    assert dry("sourcing", [quote, event])[1]["publishable"]
+    for field, value in (("pack_size", "6"), ("annual_volume", "NaN"), ("units_per_parent", "1.5")):
+        assert not dry("sourcing", [quote, {**event, field: value}])[1]["publishable"]
 
 
 def test_sourcing_events_must_match_their_recipient_and_commercial_scope():

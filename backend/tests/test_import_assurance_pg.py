@@ -62,15 +62,18 @@ def packet(data, rows):
     return {**data, "content": json.dumps(rows), "expected_rows": len(rows), "format": "json"}
 
 
-@pytest.mark.parametrize("source", ["mes", "sourcing"])
-async def test_older_reconciliation_cannot_publish_replay_or_restore(exchange, monkeypatch, source):
+@pytest.mark.parametrize("source,old_version", [("mes", None), ("sourcing", None), ("sourcing", 2)])
+async def test_older_reconciliation_cannot_publish_replay_or_restore(exchange, monkeypatch, source, old_version):
     from src.imports import service
 
     owner = exchange["owner"]
     payload = sample(source)
-    # Make genuine receipts with the previous digest contract and no revision marker.
+    # Recreate the original digest contract and the earlier sourcing comparison rules marker.
     with monkeypatch.context() as old:
-        old.delitem(service.RECONCILIATION_VERSIONS, source)
+        if old_version is None:
+            old.delitem(service.RECONCILIATION_VERSIONS, source)
+        else:
+            old.setitem(service.RECONCILIATION_VERSIONS, source, old_version)
         original = await f.publish(owner, await f.stage(owner, payload))
         pending = await f.stage(owner, {**payload, "cursor": "second-preview"})
         assert pending["publishable"]

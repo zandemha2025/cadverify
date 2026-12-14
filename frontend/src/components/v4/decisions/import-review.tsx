@@ -113,9 +113,11 @@ function SourceFindings({ data }: { data: Snapshot }) {
           ) : (
             <strong>Imported prices. ScaleCAD has not verified the supplier or the quote. </strong>
           )}
-          {summary.comparable_terms
-            ? "The active quotes share a comparable basis."
-            : "Check recipient sites, active dates, quantities, finish and delivery terms before comparing prices."}{" "}
+          {!data.fresh || data.status === "blocked" || (!data.active && !data.publishable)
+            ? "Preview a current export before comparing these prices."
+            : summary.comparable_terms
+              ? "The active offers matched on the requirements supplied at export. Confirm any missing terms and current validity."
+              : "These offers cannot be compared yet. Check supplier sites, dates, program, material, configuration, volumes, finish and delivery terms in Source rows."}{" "}
           Each offer total includes quantity times unit price, lot charges and tooling. This import cannot award
           an order.
         </p>

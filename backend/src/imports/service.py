@@ -28,7 +28,7 @@ from .quality import (
 from .reconcile import reconcile
 
 # Rule changes require a new preview even when the export bytes and schema are unchanged.
-RECONCILIATION_VERSIONS = {"mes": 2, "sourcing": 2}
+RECONCILIATION_VERSIONS = {"mes": 2, "sourcing": 3}
 RECHECK = "Reconciliation rules changed. Preview the complete file again before using it."
 
 

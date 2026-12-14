@@ -133,6 +133,21 @@ def _records(body, previous, history, issues):
     return records, seen
 
 
+def _quote_terms(row):
+    """Match the buyer's requirements independently of each supplier's prices and record revision."""
+    identifiers = (
+        "site_id", "usage_id", "usage_version", "program", "region",
+        "document", "line", "part_id", "drawing", "iteration", "sha256",
+        "configuration", "variant", "rule", "revision_rule", "alternative", "occurrence",
+        "material_class", "finish", "unit", "currency", "terms", "exclusions",
+    )
+    terms = {key: row[key] for key in identifiers if key in row}
+    for key in ("quantity", "annual_volume", "units_per_parent"):
+        if key in row:
+            terms[key] = Decimal(row[key])
+    return frozenset(terms.items())
+
+
 def _links(entries, issues):
     active = {
         key: e["normalized"] for key, e in entries.items() if not e["tombstone"] and e["status"] != "rejected"
@@ -209,22 +224,16 @@ def _links(entries, issues):
                     kind != "withdrawal" or parent.get("usage_id") or row.get("usage_id")
                 ):
                     _reject(entry, "Commercial event belongs to a different usage or drawing")
-                if kind in ("award", "withdrawal") and any(
-                    row[k] != parent.get(k)
-                    for k in (
-                        "supplier_site_id",
-                        "supplier_parent",
-                        "quote_id",
-                        "line",
-                        "drawing",
-                        "finish",
-                        "terms",
-                        "exclusions",
-                        "document",
-                    )
-                    if k in row
-                ):
-                    _reject(entry, "Commercial event does not match the quote and recipient")
+                if kind in ("award", "withdrawal"):
+                    event_terms, quoted_terms = _quote_terms(row), _quote_terms(parent)
+                    # A withdrawal may name just its parent. An award must confirm the same scope.
+                    matches = event_terms == quoted_terms if kind == "award" else event_terms <= quoted_terms
+                    if not matches or any(
+                        row[k] != parent.get(k)
+                        for k in ("supplier_site_id", "supplier_parent", "quote_id")
+                        if k in row
+                    ):
+                        _reject(entry, "Commercial event does not match the quote and recipient")
                 if kind == "award":
                     if parent.get("status") != "active" or not effective(
                         parent, timestamp(row["event_time"])
@@ -232,7 +241,7 @@ def _links(entries, issues):
                         _reject(entry, "Quote was inactive at the time of award")
                     if any(
                         Decimal(row[k]) != Decimal(parent[k])
-                        for k in ("quantity", "unit_price", "lot_charge", "tooling")
+                        for k in ("unit_price", "lot_charge", "tooling")
                         if k in row
                     ):
                         _reject(entry, "Award differs from this quote's quantity or amount")
@@ -421,26 +430,7 @@ def _sourcing(rows, as_of):
             continue
         current = row["status"] == "active" and row["source_key"] not in withdrawn and effective(row, as_of)
         if current:
-            terms.add(
-                tuple(
-                    row.get(k)
-                    for k in (
-                        "site_id",
-                        "usage_id",
-                        "usage_version",
-                        "document",
-                        "part_id",
-                        "drawing",
-                        "line",
-                        "unit",
-                        "currency",
-                        "finish",
-                        "terms",
-                        "exclusions",
-                    )
-                )
-                + (Decimal(row["quantity"]), Decimal(row.get("pack_size", "1")))
-            )
+            terms.add((_quote_terms(row), Decimal(row.get("pack_size", "1"))))
         total = (
             Decimal(row["quantity"]) * Decimal(row["unit_price"])
             + Decimal(row["lot_charge"])
