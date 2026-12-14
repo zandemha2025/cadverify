@@ -489,18 +489,22 @@ jobs:
       - name: Verify homepage, account and two private part results
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
         id: first_part
+        timeout-minutes: 8
         run: node frontend/scripts/site-conversion.mjs
 
       - name: Verify email signup after a client-side sign-in transition
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.first_part.outcome != 'skipped' }}
+        timeout-minutes: 8
         run: node frontend/scripts/site-redesign-states.mjs
 
       - name: Check passwordless workspace entry, one-time use and account records
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        timeout-minutes: 8
         run: node frontend/scripts/account-landing.mjs
 
       - name: Keep private previews scoped to a workspace and test deletion
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        timeout-minutes: 8
         run: node frontend/scripts/workspace-privacy.mjs
 
       - name: Run human and enterprise browser journeys

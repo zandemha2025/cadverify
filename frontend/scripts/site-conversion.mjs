@@ -770,17 +770,18 @@ try {
     } });
   });
   await page.route("**/api/proxy/account/phone/**", route => route.abort("blockedbyclient"));
-  // Chrome can discard the old document's response body when /app commits.
-  // Hold that navigation only until we've read the real signup response.
-  const joined = page.waitForResponse(res => res.request().method() === "POST" && pathOf(res) === signup).then(async res => {
-    assert(res.ok(), "Signup failed with " + res.status());
-    return (await res.json()).user?.id;
-  });
-  await page.route(base + "/app", async route => {
-    await joined.catch(() => {});
-    await route.continue();
-  }, { times: 1 });
-  const [userId] = await Promise.all([joined, account.tap()]);
+  // Don't block navigation on the response body of the departing document.
+  // The first authenticated membership read checks the caller against the new
+  // session cookie. Use that same account for the phone handoff checks.
+  const [joined, identity] = await Promise.all([
+    page.waitForResponse(res => res.request().method() === "POST" && pathOf(res) === signup),
+    page.waitForResponse(res => res.request().method() === "GET" && pathOf(res) === "/api/proxy/orgs" &&
+      !!res.request().headers()["x-scalecad-account-id"]),
+    account.tap(),
+  ]);
+  assert.equal(joined.status(), 200);
+  assert.equal(identity.status(), 200);
+  const userId = Number(identity.request().headers()["x-scalecad-account-id"]);
   assert(Number.isSafeInteger(userId) && userId > 0);
   await page.waitForURL(base + "/app");
   await page.getByRole("heading", { name: "Check your first part" }).waitFor();

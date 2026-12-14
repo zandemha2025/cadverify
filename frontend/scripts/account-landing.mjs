@@ -25,6 +25,18 @@ export function redirectOnly(body) {
   return body && Object.keys(body).length === 1 && ["/verify", "/app"].includes(body.redirect);
 }
 
+// A pass-through request keeps the exact exchange response available until
+// inspection finishes, without waiting on the navigation it triggers.
+export async function forwardExchange(route, observe) {
+  const response = await route.fetch({ maxRetries: 0, maxRedirects: 0, timeout: 30_000 });
+  observe({
+    status: response.status(),
+    noStore: !!response.headers()["cache-control"]?.includes("no-store"),
+    redirectOnly: !!redirectOnly(await response.json()),
+  });
+  await route.fulfill({ response });
+}
+
 export function safeFrame(url, text) {
   return [verify, home].includes(url) &&
     !/@|landing-[0-9a-f]+|[A-Za-z0-9_-]{64}|cv_live_|dash_session|cv_mint_once|token=|bearer\s|api key/i.test(text);
@@ -106,12 +118,14 @@ async function attempt(browser, proof, email, token, stage, user) {
         failures.push("unexpected exchange body or order");
         return route.abort();
       }
+      try {
+        return await forwardExchange(route, result => { receipt = result; });
+      } catch {
+        failures.push("exchange response unavailable");
+        return route.abort();
+      }
     }
-    if (req.isNavigationRequest()) {
-      // Read the exchange response before Chrome discards the signing-in document.
-      if (url.href === home && receipt) await receipt.catch(() => {});
-      visits.push(url.pathname);
-    }
+    if (req.isNavigationRequest()) visits.push(url.pathname);
     return route.continue();
   });
   page.on("pageerror", () => failures.push("page error"));
@@ -134,17 +148,14 @@ async function attempt(browser, proof, email, token, stage, user) {
 
     proof.current = stage + " exchange";
     confirmed = true;
-    receipt = page.waitForResponse(r => r.url() === exchange).then(async r => ({
-      status: r.status(), noStore: r.headers()["cache-control"]?.includes("no-store"),
-      body: await r.json(),
-    }));
     const [reply, synced] = await Promise.all([
-      receipt,
+      page.waitForResponse(r => r.url() === exchange && r.request().method() === "POST"),
       replay ? null : page.waitForResponse(r => r.url() === profile && r.request().method() === "POST"),
       mobile ? proceed.tap() : proceed.click(),
     ]);
-    assert(reply.noStore);
-    assert.equal(reply.status, replay ? 400 : 200);
+    assert(receipt?.noStore);
+    assert.equal(reply.status(), receipt.status);
+    assert.equal(receipt.status, replay ? 400 : 200);
     proof.current = stage + (replay ? " refusal" : " workspace");
     if (replay) {
       await page.getByRole("heading", { name: "Link expired or used" }).waitFor();
@@ -152,7 +163,7 @@ async function attempt(browser, proof, email, token, stage, user) {
       assert.equal((await getKeys()).status(), 401);
       await frame(page, page.getByRole("region", { name: "Link expired or used" }), "replay-refused", proof);
     } else {
-      assert(redirectOnly(reply.body));
+      assert(receipt.redirectOnly);
       assert(synced.ok());
       await page.waitForURL(home);
       await page.getByRole("heading", { name: "Check your first part" }).waitFor();
@@ -183,7 +194,7 @@ async function attempt(browser, proof, email, token, stage, user) {
     const account = fixture(email, "inspect");
     assert(accountMatches(account, stage === "returning" ? 2 : 1, user));
     proof.checks.push({
-      stage, viewport, visits: [...visits], status: reply.status, session: !replay, revealSeen: false,
+      stage, viewport, visits: [...visits], status: receipt.status, session: !replay, revealSeen: false,
       profiles, provisions: account.provisions, logins: account.logins, keys: account.keys, keyEvents: account.keyEvents,
     });
     return account.user;
