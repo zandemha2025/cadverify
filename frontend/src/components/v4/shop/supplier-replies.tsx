@@ -16,6 +16,7 @@ export function SupplierRepliesScreen() {
   const [failed, setFailed] = React.useState(false);
   const [attempt, setAttempt] = React.useState(0);
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const firstNewReply = React.useRef<HTMLElement>(null);
   const [query, setQuery] = React.useState("");
   const [limit, setLimit] = React.useState(PAGE_SIZE);
 
@@ -27,6 +28,10 @@ export function SupplierRepliesScreen() {
     );
     return () => { active = false; };
   }, [attempt]);
+
+  React.useEffect(() => {
+    if (limit > PAGE_SIZE) firstNewReply.current?.focus();
+  }, [limit]);
 
   const replies = React.useMemo(() => supplierReplies(rows ?? [], query), [rows, query]);
   const visible = replies.slice(0, limit);
@@ -66,7 +71,7 @@ export function SupplierRepliesScreen() {
                     : query.trim() ? "No matching replies." : "No supplier replies yet. Prices sent through your part links will appear here."}
                 </p>
                 {query && <button className="btn sm" type="button" onClick={() => { filter(""); searchRef.current?.focus(); }}>Clear search</button>}
-                {visible.map((row) => (
+                {visible.map((row, index) => (
                   <article key={row.id}>
                     <div>
                       <h3><bdi>{row.shop || "Shop not given"}</bdi></h3>
@@ -77,7 +82,9 @@ export function SupplierRepliesScreen() {
                       <p>{row.quantity.toLocaleString("en-US")} {row.quantity === 1 ? "part" : "parts"}</p>
                     </div>
                     <details>
-                      <summary>Review reply · <bdi>{replyPartLabel(row)}</bdi></summary>
+                      <summary ref={index === limit - PAGE_SIZE ? firstNewReply : null}>
+                        Review reply · <bdi>{replyPartLabel(row)}</bdi>
+                      </summary>
                       <p>Check the supplier, revision, process and quantity before you rely on this price.</p>
                       <p>Part {row.evidence_sha256
                         ? <Link href={R.part(row.evidence_sha256)}><bdi>{row.part_id}</bdi></Link>

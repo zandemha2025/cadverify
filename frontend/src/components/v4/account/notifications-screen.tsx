@@ -188,7 +188,7 @@ export function NotificationsScreen() {
           <span key="u">Unread <b className="num">{active ? unreadRows.length : "—"}</b></span>,
           <span key="t">Total <b className="num">{active ? active.length : "—"}</b></span>,
           <span key="p">Parts <b className="num">{active ? partCount : "—"}</b></span>,
-          ...(kinds.size === 1 ? [<span key="k">Kind <b>{[...kinds][0]}</b></span>] : []),
+          ...(kinds.size === 1 ? [<span key="k">Kind <b>{noticeLabel([...kinds][0])}</b></span>] : []),
         ]}
       />
       <Content>

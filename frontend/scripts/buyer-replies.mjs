@@ -108,5 +108,42 @@ export async function checkBuyerReplies({ page, base, proof, frame, fits }) {
   await back.click();
   await reply.waitFor();
   assert.equal(page.url(), base + route);
-  proof.checks.push({ name: proof.current, cleared: true, unitUsd: 0.004, unverified: true });
+  await pageThroughReplies(page, base, frame, fits);
+  proof.checks.push({ name: proof.current, cleared: true, unitUsd: 0.004, unverified: true, simulatedRows: 26, focusedReply: 26 });
+}
+
+// The real submission and readback above remain untouched. Exercise a long
+// inbox in the browser without adding 26 records to the service.
+async function pageThroughReplies(page, base, frame, fits) {
+  const url = base + "/api/proxy/ground-truth";
+  const records = Array.from({ length: 26 }, (_, i) => ({
+    id: "reply-" + i, part_id: "Bearing-" + (i + 1), unverified_quote: true,
+    quantity: i === 25 ? 1000000 : i + 1, actual_unit_cost_usd: 0.004,
+    shop: i === 25 ? "Receipt · القاهرة · 長崎" : "Fixture shop " + (i + 1),
+    created_at: "2026-01-01T00:00:00Z", process: "cnc_3axis", currency: "USD",
+  }));
+  const fixture = route => route.fulfill({ json: { total: records.length, records } });
+  await page.route(url, fixture);
+  try {
+    await page.setViewportSize({ width: 390, height: 740 });
+    await page.goto(base + route);
+    const panel = page.getByRole("region", { name: "Unverified quotes" });
+    const more = panel.getByRole("button", { name: "Show 1 more", exact: true });
+    await more.waitFor();
+    assert.equal(await panel.getByRole("article").count(), 25);
+    await more.focus();
+    await more.press("Enter");
+    const last = panel.getByRole("article").filter({ hasText: "Receipt · القاهرة" });
+    await last.locator("summary:focus").waitFor();
+    assert(await last.getByText("1,000,000 parts", { exact: true }).isVisible());
+    assert(await last.locator("summary").evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight && el.contains(document.elementFromPoint(
+        box.left + box.width / 2, box.top + box.height / 2));
+    }));
+    await fits();
+    await frame("reply-keyboard-390");
+  } finally {
+    await page.unroute(url, fixture);
+  }
 }

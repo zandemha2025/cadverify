@@ -217,7 +217,7 @@
 .ob .shp .supplier-replies h3{margin:0;font-size:15px}
 .ob .shp .supplier-replies article .num{text-align:right}
 .ob .shp .supplier-replies details{grid-column:1 / -1}
-.ob .shp .supplier-replies summary{cursor:pointer;padding:10px 0;font-weight:600}
+.ob .shp .supplier-replies summary{cursor:pointer;padding:10px 0;font-weight:600;scroll-margin-block:96px}
 .ob .shp .supplier-replies details p{white-space:pre-wrap;margin-bottom:6px}
 .ob .shp .supplier-replies details a{text-decoration:underline}
 @media(max-width:600px){
