@@ -73,6 +73,7 @@ const entry = (signedIn = false) => main.getByRole("link", {
   name: signedIn ? "Open ScaleCAD" : "Create account", exact: true,
 }).first();
 const selectButton = page.getByTestId("home-drop").locator('input[type="file"]');
+const verifyPhone = page.getByRole("link", { name: "Verify phone", exact: true }).first();
 const account = page.getByRole("button", { name: "Create account", exact: true });
 
 async function home(signedIn = false) {
@@ -505,7 +506,46 @@ async function provePhoneHandoff(userId) {
   verified({ wrongAccountLookup: 409, simulated: "lookup, code and send conflicts", messagesSent: 0 });
 }
 
-async function proveWorkspaceAccess() {
+// Home is ready when the signed-in workspace and allowance agree with the visible action.
+async function openCheckHome(userId, {
+  phone = false,
+  open = () => page.goto(base + "/app", { waitUntil: "domcontentloaded" }),
+} = {}) {
+  const state = { expected: phone ? "phone" : "picker" };
+  async function read(path, key, matches) {
+    // A secondary /orgs read from the departing Home can still be in flight.
+    const request = await page.waitForRequest(req => req.method() === "GET" && pathOf(req) === path);
+    const check = { sameAccount: request.headers()["x-scalecad-account-id"] === String(userId) };
+    state[key] = check;
+    assert(check.sameAccount);
+    const response = await request.response();
+    check.status = response?.status() ?? "cancelled";
+    assert.equal(check.status, 200);
+    check.matches = matches(await response.json());
+    assert(check.matches);
+  }
+  async function arrive() {
+    await open();
+    await page.waitForURL(base + "/app", { waitUntil: "domcontentloaded" });
+    await Promise.all([
+      main.getByRole("heading", { name: "Check your first part", exact: true }).waitFor(),
+      (phone ? verifyPhone : selectButton).waitFor(),
+    ]);
+  }
+  try {
+    await Promise.all([
+      read("/api/proxy/orgs", "membership", orgs =>
+        !!orgs.active_org_id && orgs.organizations.some(o => o.is_active && o.org_id === orgs.active_org_id)),
+      read("/api/auth/me/usage", "usage", usage => usage.phone_verification_required === phone),
+      arrive(),
+    ]);
+  } catch (error) {
+    journey.accessFailure = { ...state, onHome: page.url() === base + "/app" };
+    throw error;
+  }
+}
+
+async function proveWorkspaceAccess(userId) {
   step("Wait for access before offering a picker, then recover from a failed lookup");
   const path = "**/api/auth/me/usage";
   let release;
@@ -567,7 +607,7 @@ async function proveWorkspaceAccess() {
     status: 200, json: { active_org_id: null, organizations: [] },
   }));
   try {
-    await page.goto(base + "/app/check", { waitUntil: "networkidle" });
+    await page.goto(base + "/app/check", { waitUntil: "domcontentloaded" });
     await main.getByRole("heading", { name: "No workspace connected" }).waitFor();
     assert.equal(await page.locator('input[type=file],canvas').count(), 0);
     assert.equal(await page.getByTestId("home-drop").count(), 0);
@@ -578,9 +618,7 @@ async function proveWorkspaceAccess() {
   } finally {
     await page.unroute(memberships);
   }
-  await main.getByRole("button", { name: "Check access again" }).tap();
-  await page.waitForURL(base + "/app");
-  await selectButton.waitFor();
+  await openCheckHome(userId, { open: () => main.getByRole("button", { name: "Check access again" }).tap() });
   verified({ simulated: "no membership", recovered: true, submittedFiles: 0 });
 }
 
@@ -987,7 +1025,7 @@ try {
   await selectButton.waitFor();
   verified({ existingSession: true, simulatedProviderReturn: true, newSessions: 0, accountMatched: true });
 
-  await proveWorkspaceAccess();
+  await proveWorkspaceAccess(userId);
   step("A required phone check is explained before file selection and survives reload");
   const usage = "**/api/auth/me/usage";
   await page.route(usage, async route => {
@@ -995,9 +1033,7 @@ try {
     assert.equal(response.status(), 200);
     await route.fulfill({ response, json: { ...await response.json(), phone_verification_required: true } });
   });
-  await page.goto(base + "/app", { waitUntil: "networkidle" });
-  const verifyPhone = page.getByRole("link", { name: "Verify phone", exact: true }).first();
-  await verifyPhone.waitFor();
+  await openCheckHome(userId, { phone: true });
   assert.equal(await page.getByTestId("home-drop").count(), 0);
   await frame("phone-required");
   await verifyPhone.tap();
@@ -1011,8 +1047,7 @@ try {
   verified({ simulated: "phone required", messagesSent: 0 });
   await provePhoneHandoff(userId);
   await page.unroute(usage);
-  await page.goto(base + "/app", { waitUntil: "networkidle" });
-  await selectButton.waitFor();
+  await openCheckHome(userId);
   finishPublic();
 
   // The visitor can now open a chooser. Reviewing the archive must still send no files.

@@ -130,7 +130,15 @@ Use the signed-in website job on disposable accounts. Read the route replies alo
 
 This evidence covers the immediate check, selected account actions and the listed scenarios. It does not prove every integration, a running third-party identity service, SMS delivery, or erasure of data already sent externally.
 
+### End a session with an open part
+
+In `workspace-privacy.mjs`, keep a generated result open at 320 pixels. Match its 3D preview to the stored file. Sign out through the account menu in a second tab. The test simulates a return to the first tab because headless tabs can all remain visible. A real membership or usage read must return 401 for the old identity. Check `session-ended-320.png`. The filename, canvas, file input and account menu must disappear. Choose **Sign in again** and verify that the stale tab sends no writes.
+
+Run `workspace-binding.test.ts` and `upload-access.test.ts`. A revoked session during a worker check closes the workspace. A permission error on a single record preserves the session. Cancelling an old request must leave the next session intact. The check covers a confirmed refusal on refresh or an authenticated request. It cannot detect a remote sign-out while a tab is idle and offline.
+
 ### Recover after leaving the last organization
+
+After a missing membership or phone check, wait for the new account’s membership and allowance replies, then verify the action the visitor can use. Inspect the safe response statuses in the first-part evidence if this step fails.
 
 An account can have no memberships. In `site-conversion.mjs`, simulate an empty membership list with no active organization. Confirm that the workspace offers invitation instructions, support and sign-out. No file picker or saved model may be present. Restore the membership response, choose **Check access again** and wait for the signed-in picker. This proves recovery after access returns. It does not test an email delivery.
 
