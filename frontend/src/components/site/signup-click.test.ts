@@ -57,6 +57,7 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false, { path = "/p
   const react = {
     createContext: () => ({}), useContext: () => session, useRef: (current: unknown) => ({ current }),
     useEffect: (effect: () => void) => effects.push(effect),
+    useSyncExternalStore: (_subscribe: unknown, snapshot: () => boolean) => snapshot(),
     useState(initial: unknown) {
       const i = index++;
       if (i === state.length) state.push(initial);
@@ -107,7 +108,8 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false, { path = "/p
     runInNewContext(source, { exports, require: (name: string) => modules[name] ?? {}, window, document, location, HTMLAnchorElement: Anchor, Element: Icon, URL, Event });
     return exports;
   }
-  modules["./processors.ts"] = load(processors);
+  const policy = load(processors) as typeof import("../../lib/processors");
+  modules["./processors.ts"] = modules["@/lib/processors"] = policy;
   const lib = load(client) as typeof import("../../lib/analytics");
   modules["@/lib/analytics"] = lib;
   const release = user === undefined ? undefined : lib.bindAccountAnalytics(user ?? undefined, "site");
@@ -134,7 +136,7 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false, { path = "/p
     if (!event.cancelBubble) props.onClick?.(event);
     return structuredClone(events);
   }
-  return { click, jumps, session, unmount, initialEvents, beforeSend, withdraw: () => { choices = null; } };
+  return { click, jumps, session, unmount, initialEvents, beforeSend, restrict: policy.restrictDocument, withdraw: () => { choices = null; } };
 }
 
 test("a restored identity is replaced before the first view and stale SDK events are dropped", () => {
@@ -173,6 +175,16 @@ test("a restricted document records neither a visit nor a signup action despite 
   assert.deepEqual(page.initialEvents, []);
   assert.deepEqual(page.click(), []);
   assert.deepEqual(page.jumps, []);
+  page.unmount();
+});
+
+test("once a refresh restricts this document even a pending SDK callback drops the event", () => {
+  const page = visit({ ...privacy.NONE, analytics: true }, false, { path: "/", user: null });
+  const capture = () => page.beforeSend({ event: "$autocapture", properties: { distinct_id: "anonymous" } });
+  assert(capture());
+  page.restrict();
+  assert.equal(capture(), null);
+  assert.deepEqual(page.click(), []);
   page.unmount();
 });
 
