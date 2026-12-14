@@ -170,3 +170,28 @@ test("a review explains the counting rule without inferring a charge from organi
   assert.match(reviewAllowance(uploadAccess({ ...trial, remaining: 0 }, team).usage), /No new checks/);
   assert.match(reviewAllowance(uploadAccess({ ...trial, unlimited: true, remaining: null, used: null, cap: null }, team).usage), /aren’t counted/);
 });
+
+test("returning to a tab keeps the picker mounted while a fresh check can remove write access", async () => {
+  const states: string[] = [];
+  let membership = team;
+  const reader = accessReader(next => states.push(next.uploadAccess), async url =>
+    Response.json(url === "/api/proxy/orgs" ? membership : trial));
+  await reader.refresh();
+  membership = group("viewer");
+  await reader.resume();
+  assert.deepEqual(states, ["pending", "ready", "viewer"]);
+});
+
+test("restoring a tab while an access check is in flight reuses it", async () => {
+  let calls = 0;
+  const states: string[] = [];
+  const reader = accessReader(next => states.push(next.uploadAccess), async url => {
+    calls++;
+    return Response.json(url === "/api/proxy/orgs" ? team : phone);
+  });
+  const initial = reader.refresh();
+  await reader.resume();
+  await initial;
+  assert.deepEqual(states, ["pending", "phone"]);
+  assert.equal(calls, 2);
+});

@@ -83,12 +83,12 @@ export function accessReader(update: (access: Access) => void, request: (path: s
     current?.abort();
     current = null;
   };
-  async function refresh() {
+  async function refresh(showPending: boolean) {
     if (last.uploadAccess === "changed") return;
     cancel();
     const controller = new AbortController();
     current = controller;
-    update({ ...last, uploadAccess: "pending" });
+    if (showPending) update({ ...last, uploadAccess: "pending" });
     const timer = setTimeout(() => controller.abort(), 15_000);
     const read = async (path: string) => {
       try {
@@ -105,5 +105,10 @@ export function accessReader(update: (access: Access) => void, request: (path: s
     last = uploadAccess(usage, orgs, last);
     update(last);
   }
-  return { refresh, cancel };
+  return {
+    refresh: () => refresh(true),
+    // Coming back from a native file picker must not unmount its input.
+    resume: () => { if (!current) return refresh(false); },
+    cancel,
+  };
 }

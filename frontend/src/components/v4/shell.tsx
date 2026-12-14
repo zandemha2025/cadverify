@@ -104,11 +104,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     setAccess(prior => prior.uploadAccess === "changed" || changed ? { ...initialAccess, uploadAccess: "changed" } : next);
   }, async (path, init) => {
     if (!accountId) return new Response(null, { status: 401 });
-    const response = await workspaceFetch(path, { ...init, headers: accountHeaders(accountId) });
-    if (response.status === 409 && response.headers.get("x-scalecad-workspace-changed") === "1") {
-      browserWorkspace.stop();
-    }
-    return response;
+    return workspaceFetch(path, { ...init, headers: accountHeaders(accountId) });
   }), [accountId]);
   const refreshUsage = reader.refresh;
 
@@ -128,12 +124,22 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       reader.cancel();
       setAccess({ ...initialAccess, uploadAccess: "changed" });
     };
+    const visible = () => {
+      if (document.visibilityState === "visible") void reader.resume();
+    };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) visible();
+    };
     window.addEventListener(WORKSPACE_CHANGED, changed);
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("pageshow", restored);
     void refreshUsage();
     window.addEventListener("proofshape:usage-changed", refreshUsage);
     return () => {
       reader.cancel();
       window.removeEventListener(WORKSPACE_CHANGED, changed);
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("pageshow", restored);
       window.removeEventListener("proofshape:usage-changed", refreshUsage);
     };
   }, [reader, refreshUsage]);
