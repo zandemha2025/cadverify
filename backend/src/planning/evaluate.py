@@ -181,6 +181,9 @@ def _portfolio_metrics(case, data):
     scope = f"Portfolio · {data['zone']}"
     spend = data["exposure"]["parent"]["spend"]["denominator"]
     no_currency = case.get("suppliers") and not data["finance"]["currency"]
+    spend_reason = "No shared currency." if no_currency else "Missing parent identity or spend."
+    if data.get("spend_conflicts"):
+        spend_reason = "Repeated spend reference. Check the source lines."
     return [
         metric(
             "Jobs placed",
@@ -207,8 +210,8 @@ def _portfolio_metrics(case, data):
             "HHI (0–1)",
             "Sum of squared parent spend shares",
             scope,
-            f"{spend} spend units" if spend is not None else "No shared currency",
-            "No shared currency." if no_currency else "Missing parent identity or spend.",
+            f"{spend} spend units" if spend is not None else "No comparable total",
+            spend_reason,
         ),
         metric(
             "Modeled benefit",
@@ -321,6 +324,15 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None, *, frozen=Non
     if totals.get("cash_hold"):
         issues.append(
             blocker("investment", totals["cash_hold"], "Finance", "Check the investment assumptions.")
+        )
+    if totals.get("spend_conflicts"):
+        issues.append(
+            blocker(
+                "spend_reference",
+                "Multiple suppliers use the same spend reference.",
+                "Finance",
+                "Remove duplicate amounts or enter a distinct source and line for each.",
+            )
         )
     if totals.get("finance") and plan.get("suppliers") and not totals["finance"]["currency"]:
         issues.append(

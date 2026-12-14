@@ -8,12 +8,23 @@ from .material import material_review
 from .schedule import schedule
 
 
+def _transfer_days(data):
+    return [
+        data[key]
+        for key in ("packing_day", "departed_day", "received_day", "installed_day")
+        if data.get(key) is not None
+    ]
+
+
 def facility_request(case):
+    transfer = case.get("transfer") or {}
     return {
         "intents": {use["intent"] for use in case["uses"]},
         "markets": {use["market"] for use in case["uses"]},
         "process": case["process"],
         "machines": set(case["tool"].get("machines", [])),
+        "destination": transfer.get("to"),
+        "transfer_days": _transfer_days(transfer),
     }
 
 
@@ -24,12 +35,14 @@ def _facility(site, request=None):
         return "denied"
     if site.get("status") != "active" or site.get("expires") is None:
         return "unknown"
-    days = [site[k] for k in ("order_day", "transfer_day", "run_day") if k in site]
+    planned = [site[k] for k in ("order_day", "transfer_day", "run_day") if k in site]
+    recorded = request["transfer_days"] if request and request["destination"] == site["site"] else []
+    days = planned + recorded
     if any(end <= start for start, end in site.get("suspensions", [])):
         raise ValueError("A suspension must have a positive duration.")
-    if days != sorted(days) or days[0] < site.get("effective_day", 0):
+    if planned != sorted(planned) or min(days) < site.get("effective_day", 0):
         return "unknown"
-    if site["expires"] < days[-1]:
+    if site["expires"] < max(days):
         return "expired"
     if any(start <= day < end for start, end in site.get("suspensions", []) for day in days):
         return "denied"
@@ -96,6 +109,12 @@ def needs_tooling_review(case, report):
             return True
     if needs_life_review(case, report):
         return True
+    if report.get("pairs") and case.get("tool"):
+        eligibility = _facility(case["facility"], facility_request(case))
+        if report.get("facility_status") != eligibility:
+            return True
+        if eligibility != "review" and report.get("transfer_status") == "review":
+            return True
     if report.get("pairs") and _missing_transfer(case) != report.get("transfer_missing", []):
         return True
     if report.get("pairs") and _missing_bid(case.get("bid")) != report.get("bid_missing", []):
@@ -292,11 +311,7 @@ def _transfer(data, site, tool):
             return False
     if "inspection" in data and data["inspection"] != "pass":
         return False
-    dates = [
-        data[key]
-        for key in ("packing_day", "departed_day", "received_day", "installed_day")
-        if data.get(key) is not None
-    ]
+    dates = _transfer_days(data)
     if dates != sorted(dates) or (dates and dates[-1] > site["run_day"]):
         return False
     sample, production = data.get("sample", {}), data.get("production", {})
@@ -592,7 +607,7 @@ def tooling(case: dict) -> dict:
                 "site",
                 "Site eligibility is " + eligibility + ".",
                 "Sourcing",
-                "Check site and run date.",
+                "Check the site approval for the order, transfer milestones and run date.",
             ),
             (
                 life["cycle_conflicts"],
@@ -644,7 +659,9 @@ def tooling(case: dict) -> dict:
             material_review=coverage,
             report_findings=findings,
             evidence_status="hold" if missing else "review",
-            transfer_status="review" if received and not uses["affected_uses"] else "hold",
+            transfer_status="review"
+            if eligibility == "review" and received and not uses["affected_uses"]
+            else "hold",
             transfer_differences=sorted(
                 k
                 for k in set(transfer.get("sample", {})) | set(transfer.get("production", {}))

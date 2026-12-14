@@ -394,6 +394,31 @@ await checkWorkspace(async (workspace) => {
   );
   await total("Documented local spend", "$0.00");
   await section(p, "Spend and finance").click();
+  const spendLine = by(p, "Two · spend reference");
+  const originalLine = await spendLine.inputValue();
+  const firstLine = await by(p, "One · spend reference").inputValue();
+  await spendLine.fill(firstLine);
+  const repeated = (await roll()).report;
+  await button(p, "Finance").click();
+  const card = p.locator('[data-total="Addressable spend"]');
+  if (!(await card.evaluate(el => el.open))) await card.locator("summary").click();
+  const heldLines = card.getByText(/Repeated spend reference/);
+  await heldLines.first().waitFor();
+  const parent = repeated.portfolio.exposure.parent;
+  rec(
+    "One repeated spend line holds money and shares while capacity remains visible",
+    repeated.status === "hold" && repeated.blockers.some(row => row.code === "spend_reference") &&
+      repeated.portfolio.finance.addressable_cents === null && repeated.portfolio.finance.currency === "USD" &&
+      parent.spend.denominator === null && parent.capacity.denominator === origin.report.portfolio.exposure.parent.capacity.denominator &&
+      parent.capacity.denominator > 0 && (await heldLines.count()) === 2 &&
+      (await card.locator("strong").first().innerText()) === "—",
+  );
+  await card.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await view(p, "spend-line-held");
+  await card.locator("summary").click();
+  const spendForm = section(p, "Spend and finance");
+  if (!(await spendForm.evaluate(el => el.parentElement.open))) await spendForm.click();
+  await spendLine.fill(originalLine);
   await by(p, "Two · spend currency").fill("EUR");
   const mixed = await roll();
   rec(

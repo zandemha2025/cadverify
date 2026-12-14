@@ -64,3 +64,68 @@ def test_confirmation_flag_does_not_replace_an_empty_receipt_list_or_a_matching_
     assert run(inputs)["transfer_status"] == "hold"
     transfer["receipts"] = [receipt, receipt]
     assert run(inputs)["transfer_status"] == "review"
+
+
+@pytest.mark.parametrize("planned,start,end", [(5, 3, 4), (4, 5, 6), (5, 6, 7), (5, 8, 9), (5, 6, 9)])
+def test_recorded_transfer_during_site_suspension_withholds_all_arrivals(planned, start, end):
+    inputs = preview_body("tooling-ramp")["inputs"]
+    case = inputs["tooling"]
+    site = case["facility"]
+    site["transfer_day"] = planned
+    original = run(inputs)
+    assert original["plan"] == "review" and original["options"][0]["calendar"]["arrival_min"] == 582
+
+    site["suspensions"] = [[start, end]]
+    held = run(inputs)
+    assert all(row["calendar"]["arrival_min"] is None for row in held["options"])
+    assert all(not row["calendar"]["assignments"] for row in held["options"])
+    assert held["facility_status"] == "denied" and held["transfer_status"] == held["plan"] == "hold"
+    assert needs_tooling_review(case, original) and not needs_tooling_review(case, held)
+
+
+def test_suspension_ending_on_installation_day_preserves_the_review():
+    inputs = preview_body("tooling-ramp")["inputs"]
+    original = run(inputs)
+    inputs["tooling"]["facility"]["suspensions"] = [[7, 8]]
+    assert run(inputs) == original
+
+
+def test_recorded_packing_before_permission_takes_effect_requires_review():
+    inputs = preview_body("tooling-ramp")["inputs"]
+    case = inputs["tooling"]
+    case["facility"]["effective_day"] = 1
+    case["transfer"]["packing_day"] = 0
+    held = run(inputs)
+    assert held["facility_status"] == "unknown"
+    assert held["plan"] == "hold" and held["options"][0]["calendar"]["arrival_min"] is None
+
+
+def test_transfer_to_a_different_site_does_not_change_the_selected_site_scope():
+    inputs = preview_body("tooling-ramp")["inputs"]
+    case = inputs["tooling"]
+    case["transfer"]["to"] = "Y-2"
+    case["facility"]["suspensions"] = [[6, 9]]
+    held = run(inputs)
+    assert held["facility_status"] == "review"
+    assert held["transfer_status"] == held["plan"] == "hold"
+
+
+def test_old_review_must_recheck_an_unavailable_destination():
+    inputs = preview_body("tooling-ramp")["inputs"]
+    case = inputs["tooling"]
+    case["facility"]["suspensions"] = [[5, 6]]
+    held = run(inputs)
+    assert held["facility_status"] == "denied"
+    assert needs_tooling_review(case, {**held, "transfer_status": "review"})
+    assert not needs_tooling_review(case, held)
+
+
+def test_prior_inspection_hold_does_not_hide_a_suspended_site():
+    inputs = preview_body("tooling-ramp")["inputs"]
+    case = inputs["tooling"]
+    case["transfer"]["inspection"] = "fail"
+    original = run(inputs)
+    assert original["transfer_status"] == "hold" and original["facility_status"] == "review"
+    case["facility"]["suspensions"] = [[6, 9]]
+    assert needs_tooling_review(case, original)
+    assert not needs_tooling_review(case, run(inputs))

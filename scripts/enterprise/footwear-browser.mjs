@@ -513,6 +513,19 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, d
       suspended.options.every((row) => !row.calendar.assignments.length && row.calendar.arrival_min === null),
   );
   await load();
+  const atReceipt = await editTooling(({ facility }) => {
+    facility.suspensions = [[6, 9]];
+  });
+  const denied = txt(p, "Site eligibility is denied.");
+  await denied.first().waitFor();
+  rec(
+    "A receiving suspension after the planned transfer blocks every arrival",
+    atReceipt.facility_status === "denied" && atReceipt.plan === "hold" &&
+      atReceipt.transfer_status === "hold" &&
+      atReceipt.options.every(row => !row.calendar.assignments.length && row.calendar.arrival_min === null),
+  );
+  await frame(denied, "transfer-site-dates");
+  await load();
   let originalTransfer;
   const unsigned = await editTooling(({ transfer }) => {
     originalTransfer = structuredClone(transfer);

@@ -138,7 +138,7 @@ export function Finance({ plan }: { plan: Simulation }) {
             : "No spend register"
         }
       >
-        <p>The total requires a reference, price and common currency on every supplier row.</p>
+        <p>Each amount needs a distinct source line and a price in the same currency. For one invoice with two lines, include the line number in each reference.</p>
         <ul className="desk-list">
           {suppliers.map((row) => (
             <li key={row.id}>

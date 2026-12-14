@@ -150,6 +150,7 @@ type PortfolioResult = CalendarResult & {
   unassigned_orders?: string[];
   supplier_holds?: Record<string, string>;
   supplier_conflicts?: string[];
+  spend_conflicts?: string[];
   allocation?: Record<string, number>;
   eligible_suppliers?: string[];
   family_members?: string[];
@@ -465,7 +466,19 @@ export function untypedRouteCosts(route: Inputs) {
   );
 }
 
-/** Older reports can include payback without a cost basis, or spend shares without a currency. */
+/** The stored supplier ledger already combines exact replays of one supplier row. */
+function repeatedSpend(ledger: PortfolioResult["finance"]) {
+  const sources = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { reference } of ledger?.suppliers ?? []) {
+    if (!reference) continue;
+    if (sources.has(reference)) repeated.add(reference);
+    sources.add(reference);
+  }
+  return repeated;
+}
+
+/** Hide older totals with incomplete sources without rewriting the saved report. */
 export function financeView(plan: Simulation): Simulation {
   const saved = plan.report.portfolio;
   if (!saved) return plan;
@@ -482,8 +495,11 @@ export function financeView(plan: Simulation): Simulation {
   const hideCarrying = plan.sector === "spares" && stock?.carrying_cents != null &&
     stock.carrying_basis !== "owned-stock-v1";
   const suppliers = rowsAt(plan.inputs, ["portfolio", "suppliers"]);
-  const hideSpend = !saved.finance?.currency && suppliers.length > 0 &&
-    Object.values(saved.exposure ?? {}).some((group) => group.spend?.denominator != null);
+  const duplicateSpend = repeatedSpend(saved.finance);
+  const ambiguous = duplicateSpend.size > 0;
+  const hideSpend = (ambiguous || (!saved.finance?.currency && suppliers.length > 0)) &&
+    (saved.finance?.addressable_cents != null || saved.parent_hhi != null ||
+      Object.values(saved.exposure ?? {}).some((group) => group.spend?.denominator != null));
   let hold: string | undefined;
   if (!saved.cash_hold && readPath(plan.inputs, ["portfolio", "cash"])) {
     if (rowsAt(plan.inputs, ["portfolio", "cash", "candidates"]).some(untypedRouteCosts))
@@ -534,13 +550,23 @@ export function financeView(plan: Simulation): Simulation {
   }
   if (hideSpend) {
     p.parent_hhi = null;
-    for (const group of Object.values(p.exposure))
+    for (const group of Object.values(p.exposure ?? {}))
       group.spend = { denominator: null, hhi: null, top: null, shares: {}, unknown_rows: suppliers.length };
-    if (p.finance) p.finance.addressable_cents = null;
+    if (p.finance) {
+      p.finance.addressable_cents = null;
+      if (ambiguous) {
+        p.spend_conflicts = [...duplicateSpend];
+        for (const line of p.finance.suppliers) {
+          if (line.reference && duplicateSpend.has(line.reference))
+            line.reason = "Repeated spend reference. Check the source lines and run the scenario again.";
+        }
+      }
+    }
   }
   for (const metric of report.metrics ?? []) {
     if (metric.label === "Simple payback" && hold) metric.reason = hold;
-    else if (metric.label === "Parent concentration" && hideSpend) metric.reason = "No shared currency.";
+    else if (metric.label === "Parent concentration" && hideSpend)
+      metric.reason = ambiguous ? "Repeated spend reference." : "No shared currency.";
     else continue;
     metric.value = metric.denominator = null;
   }

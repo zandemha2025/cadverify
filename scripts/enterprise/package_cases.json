@@ -474,12 +474,18 @@
       {
         "journey": "disruption",
         "label": "Unattributed parent spend stays in the denominator and withholds concentration"
+      },
+      {
+        "journey": "planning",
+        "label": "One repeated spend line holds money and shares while capacity remains visible"
       }
     ],
     "tests": [
       "backend/tests/test_planning_finance_basis.py::test_unknown_spend_currency_withholds_shares_not_demand_or_capacity",
       "frontend/src/components/v4/decisions/plan-finance.test.ts::a historical unsupported figure is hidden from comparisons, measurements and sources",
-      "backend/tests/test_planning_portfolio.py::test_missing_ownership_does_not_turn_sixty_percent_into_a_monopoly"
+      "backend/tests/test_planning_portfolio.py::test_missing_ownership_does_not_turn_sixty_percent_into_a_monopoly",
+      "backend/tests/test_planning_decisions.py::test_reused_spend_reference_withholds_money_without_losing_demand_or_capacity",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::a repeated spend line hides the old total and its shares while keeping the distinct rows"
     ],
     "gap": "Reconcile supplier ownership and unattributed amounts with the finance ledger."
   },
@@ -778,11 +784,17 @@
       {
         "journey": "disruption",
         "label": "An outage removes both vendors with one underlying capacity"
+      },
+      {
+        "journey": "planning",
+        "label": "One repeated spend line holds money and shares while capacity remains visible"
       }
     ],
     "tests": [
       "backend/tests/test_planning_finance_basis.py::test_unknown_spend_currency_withholds_shares_not_demand_or_capacity",
-      "backend/tests/test_planning_portfolio.py::test_shared_resource_and_shared_subcontractor_cannot_be_counted_twice"
+      "backend/tests/test_planning_portfolio.py::test_shared_resource_and_shared_subcontractor_cannot_be_counted_twice",
+      "backend/tests/test_planning_decisions.py::test_reused_spend_reference_withholds_money_without_losing_demand_or_capacity",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::a repeated spend line hides the old total and its shares while keeping the distinct rows"
     ],
     "gap": "Verify supplier ownership, shared subcontractors and recovery capacity with each facility."
   },
@@ -882,10 +894,16 @@
       {
         "journey": "footwear",
         "label": "Suspension at transfer blocks site Y even with an active sister site"
+      },
+      {
+        "journey": "footwear",
+        "label": "A receiving suspension after the planned transfer blocks every arrival"
       }
     ],
     "tests": [
-      "backend/tests/test_planning_footwear_pg.py::test_site_directory_cannot_move_job_or_lend_sister_approval"
+      "backend/tests/test_planning_footwear_pg.py::test_site_directory_cannot_move_job_or_lend_sister_approval",
+      "backend/tests/test_planning_transfer_record.py::test_recorded_transfer_during_site_suspension_withholds_all_arrivals",
+      "backend/tests/test_planning_transfer_record.py::test_old_review_must_recheck_an_unavailable_destination"
     ],
     "gap": "Confirm each factory's approved scope and effective suspension dates."
   },
@@ -971,10 +989,15 @@
       {
         "journey": "footwear",
         "label": "A receipt without a receiving inspection cannot schedule production"
+      },
+      {
+        "journey": "footwear",
+        "label": "A receiving suspension after the planned transfer blocks every arrival"
       }
     ],
     "tests": [
-      "backend/tests/test_planning_transfer_record.py::test_confirmation_flag_does_not_replace_an_empty_receipt_list_or_a_matching_receipt"
+      "backend/tests/test_planning_transfer_record.py::test_confirmation_flag_does_not_replace_an_empty_receipt_list_or_a_matching_receipt",
+      "backend/tests/test_planning_transfer_record.py::test_recorded_transfer_during_site_suspension_withholds_all_arrivals"
     ],
     "gap": "Obtain signed custody evidence and a receiving site's first-article inspection."
   },
@@ -1015,7 +1038,8 @@
       "backend/tests/test_planning_pilot.py::test_invoice_observations_distinguish_missing_measurements_from_measured_zero",
       "backend/tests/test_planning_pilot.py::test_missing_observations_withhold_partial_totals_only_across_matched_rows",
       "backend/tests/test_planning_footwear_pg.py::test_unsupported_invoice_figures_stay_in_history_but_cannot_enter_a_new_packet",
-      "frontend/src/components/v4/decisions/simulation.test.ts::invoice reconciliation leaves the route unknown until selected and preserves the saved receipt"
+      "frontend/src/components/v4/decisions/simulation.test.ts::invoice reconciliation leaves the route unknown until selected and preserves the saved receipt",
+      "backend/tests/test_planning_pilot.py::test_complete_return_measures_forecast_error_while_missing_target_holds_plan"
     ],
     "gap": "Reconcile actual production and invoice outcomes against a frozen baseline before claiming savings."
   },

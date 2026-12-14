@@ -17,3 +17,11 @@ The automatic browser loop covers sharing and supplier quotes. HTTP tests cover 
 
 * In the hosted `decision-browser.mjs` run, change the tolerance for a 250-unit order. Require no current price. Compare **Historical output** with the original unit price, lot, snapshot digest and reviews. In `backend/tests/test_usage_price_scope.py` and `test_usages_pg.py`, try an incomplete blank, a hold that exists only on one option and a changed requirements digest. None can supply a historical price. The source record still shows how the estimate was calculated.
 * In `backend/tests/test_identity_lifecycle_pg.py`, use the simulated identity provider and select **Sign out other browsers**. The replacement session must still meet the organization’s sign-in policy. Both prior sessions must fail. Race a revocation against rotation. Check that rotation cannot refresh the time of a local recovery code. This exercise cannot verify the customer’s identity provider.
+
+## Plan with incomplete records
+
+Use [planning evidence](../../../../docs/enterprise/planning-evidence.md) and the hosted planning and footwear journeys.
+
+* In **Reconcile inventory and four routes**, give the two suppliers the same spend reference. Open Finance. Both lines must explain the duplicate. Check that the total and spend shares disappear while capacity stays at 11. Look for `spend-line-held.png`.
+* In **tooling-ramp**, suspend the destination from day six through day eight. The planned transfer is day five. The actual receipt and installation fall inside the suspension. Check `transfer-site-dates.png` and confirm the result has no assignments or arrival.
+* Run `backend/tests/test_planning_pilot.py` with the complete 180-pair return, then remove its budget. Compare the one-cent forecast error, the missing budget gap and the cost hold. A partial invoice cannot establish the error for the whole order.

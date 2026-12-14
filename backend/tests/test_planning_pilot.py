@@ -119,6 +119,27 @@ def test_quarantine_does_not_change_the_denominator(change):
     assert result["accepted_pairs"] == 0 and result["invoice_cents"] is result["error_cents"] is None
 
 
+def test_complete_return_measures_forecast_error_while_missing_target_holds_plan():
+    inputs = forecast()
+    inputs["tooling"]["target_cents_per_pair"] = None
+    frozen = evaluate("tooling", inputs)["sector"]
+    inputs["returns"] = {
+        **document(invoice()),
+        "version": 1,
+        "scenario_id": "CASE",
+        "result_sha256": "a" * 64,
+    }
+
+    result = evaluate("tooling", inputs, frozen=frozen)
+    returned = result["sector"]["returned"]
+    assert (returned["estimate_cents"], returned["invoice_cents"]) == (27000, 27180)
+    assert returned["target_gap_cents"] is None
+    assert returned["error_cents"] == 180 and returned["error_cents_per_pair"] == "1.0000"
+    assert returned["reconciled"]
+    assert result["status"] == "hold"
+    assert {row["code"] for row in result["blockers"]} == {"cost"}
+
+
 def test_no_price_partial_and_conflicts_are_distinct():
     unpaid = compare(invoice(final_cost=""))
     assert (
@@ -128,6 +149,7 @@ def test_no_price_partial_and_conflicts_are_distinct():
     )
     blank = compare(invoice(), route="outsource")
     assert blank["estimate_cents"] is blank["error_cents"] is None and blank["invoice_cents"] == 27180
+    assert blank["target_gap_cents"] == 180
     half = invoice(accepted_pairs="90", final_cost="135.00")
     assert compare(half)["error_cents"] is None
     split = invoice(

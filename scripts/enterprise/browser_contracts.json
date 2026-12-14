@@ -253,7 +253,8 @@
       "An unselected invoice route keeps the invoice total and withholds the error",
       "The selected refurbishment route restores the one cent error per pair",
       "Missing observations stay unknown independently of the invoice total",
-      "Measured zero rejects and on-time shipments remain zero"
+      "Measured zero rejects and on-time shipments remain zero",
+      "One repeated spend line holds money and shares while capacity remains visible"
     ],
     "artifact": "held-job.png"
   },
@@ -555,7 +556,8 @@
       "Revoked tooling sites lose the shift assignments and arrival",
       "A received flag cannot replace the owner authorization and receipt",
       "Deleting covered uses cannot turn the bid into a generic price",
-      "Restoring the route and all eight uses recovers the 270 dollar bid"
+      "Restoring the route and all eight uses recovers the 270 dollar bid",
+      "A receiving suspension after the planned transfer blocks every arrival"
     ],
     "artifact": "uncovered.png"
   },

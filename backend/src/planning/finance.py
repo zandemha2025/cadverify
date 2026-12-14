@@ -18,16 +18,18 @@ def cash_hold(plan):
         return "Missing cash currency."
 
 
-def spend_currency(rows, expected):
+def spend_basis(rows, expected):
     currencies = {row.get("currency") for row in rows}
     if expected:
         currencies.add(expected)
-    return next(iter(currencies)) if len(currencies) == 1 else None
+    currency = next(iter(currencies)) if len(currencies) == 1 else None
+    references = Counter(row["reference"] for row in rows if row.get("reference"))
+    return currency, {ref for ref, count in references.items() if count > 1}
 
 
 def finance(case, schedule, capital):
     suppliers, conflicts = unique(case.get("suppliers", []))
-    currency = spend_currency(suppliers.values(), case.get("finance_currency"))
+    currency, repeated = spend_basis(suppliers.values(), case.get("finance_currency"))
     spend = []
     for key, row in suppliers.items():
         reason = None
@@ -39,6 +41,8 @@ def finance(case, schedule, capital):
             reason = "Missing spend."
         elif not row.get("reference"):
             reason = "Missing spend reference."
+        elif row["reference"] in repeated:
+            reason = "Repeated spend reference. Enter a unique record and line for each amount."
         spend.append(
             {
                 "id": key,

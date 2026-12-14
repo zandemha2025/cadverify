@@ -6,6 +6,7 @@ import pytest
 from src.planning.contracts import Preview
 from src.planning.evaluate import evaluate
 from src.planning.examples import preview_body
+from src.planning.portfolio import needs_recalculation
 from src.planning.samples import inputs_for
 
 
@@ -161,6 +162,56 @@ def test_spend_cannot_mix_currencies_or_count_two_assignments():
     result = exercise(data)["portfolio"]
     assert result["simulated_benefit_cents"] is None
     assert "currency" in result["ledger_hold"]
+
+
+def test_reused_spend_reference_withholds_money_without_losing_demand_or_capacity():
+    data = inputs_for("tooling")
+    rows = data["portfolio"]["suppliers"]
+    rows.append({**rows[0], "id": "One alias", "demand": 0, "reference": "DEMO-One line 2"})
+    separate = exercise(data)
+    prior = separate["portfolio"]
+    assert prior["finance"]["addressable_cents"] == 16000
+
+    rows[-1]["reference"] = rows[0]["reference"]
+    result = exercise(data)
+    current = result["portfolio"]
+    assert current["finance"]["addressable_cents"] is None
+    assert current["finance"]["currency"] == "USD"
+    assert current["finance"]["opportunity_cents"] == 30000
+    assert current["spend_conflicts"] == ["DEMO-One"]
+    assert result["status"] == "hold"
+    blocker = next(row for row in result["blockers"] if row["code"] == "spend_reference")
+    assert blocker["owner"] == "Finance" and "line" in blocker["action"]
+    metric = next(row for row in result["metrics"] if row["label"] == "Parent concentration")
+    assert metric["value"] is None and "reference" in metric["reason"]
+    assert "currency" not in metric["denominator"]
+    reasons = {row["id"]: row["reason"] for row in current["finance"]["suppliers"]}
+    assert reasons["Two"] is None
+    for key in ["One", "One alias"]:
+        assert "reference" in reasons[key] and "line" in reasons[key]
+    assert current["parent_hhi"] is None
+    for dimension, group in current["exposure"].items():
+        assert group["spend"] == {"denominator": None, "unknown_rows": 3, "shares": {}, "top": None, "hhi": None}
+        for measure in ["demand", "capacity"]:
+            assert group[measure] == prior["exposure"][dimension][measure]
+    assert current["allocation"] == {"One": 6, "Two": 4}
+    assert needs_recalculation(data, separate)
+    assert not needs_recalculation(data, result)
+
+
+def test_supplier_replay_uses_one_line_and_missing_spend_preserves_known_amounts():
+    data = inputs_for("tooling")
+    rows = data["portfolio"]["suppliers"]
+    rows.append(rows[0].copy())
+    replayed = exercise(data)["portfolio"]
+    assert replayed["finance"]["addressable_cents"] == 10000
+    assert len(replayed["finance"]["suppliers"]) == 2
+    assert replayed["exposure"]["site"]["spend"]["shares"] == {"X": 0.6, "Y": 0.4}
+    rows[1]["spend"] = None
+    incomplete = exercise(data)["portfolio"]
+    assert incomplete["finance"]["addressable_cents"] is None
+    assert incomplete["exposure"]["site"]["spend"]["denominator"] == 6000
+    assert incomplete["exposure"]["site"]["spend"]["unknown_amounts"] == 1
 
 
 def test_scope_specific_inventory_exposure_and_documented_origin():

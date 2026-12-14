@@ -200,3 +200,28 @@ test("an earlier double credit needs fresh origin lines and leaves the saved rep
   lines[1].reference = "A-02";
   assert.equal(financeView(old), old);
 });
+
+test("a repeated spend line hides the old total and its shares while keeping the distinct rows", () => {
+  const prior = earlier();
+  const lines = prior.inputs.portfolio.suppliers.map(row => ({
+    id: row.id, site: row.id, amount_cents: row.spend, currency: "USD", reason: null, reference: "Bill 1",
+  }));
+  Object.assign(prior.report.portfolio, { finance: { currency: "USD", addressable_cents: 10000, suppliers: lines } });
+  const original = structuredClone(prior);
+  const visible = financeView(prior as unknown as Simulation).report;
+  const p = visible.portfolio;
+  assert.equal(visible.status, "hold");
+  assert.equal(p.finance?.addressable_cents, null);
+  assert.deepEqual(p.finance?.suppliers.map(row => row.amount_cents), [6000, 4000]);
+  assert.ok(p.finance?.suppliers.every(row => row.reason?.includes("reference")));
+  assert.equal(p.parent_hhi, null);
+  assert.equal(p.exposure.parent.spend.denominator, null);
+  assert.equal(p.exposure.parent.capacity.denominator, 12);
+  assert.match(visible.metrics[1].reason ?? "", /reference/);
+  assert.equal(visible.metrics[1].value, null);
+  assert.deepEqual(prior, original);
+  lines[1].reference = "Bill 1 line 2";
+  const restored = financeView(prior as unknown as Simulation).report.portfolio;
+  assert.equal(restored.finance?.addressable_cents, 10000);
+  assert.equal(restored.parent_hhi, 0.52);
+});

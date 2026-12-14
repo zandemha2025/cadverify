@@ -5,7 +5,7 @@ from decimal import Decimal
 from graphlib import CycleError, TopologicalSorter
 
 from .common import unique
-from .finance import cash_hold, finance, spend_currency
+from .finance import cash_hold, finance, spend_basis
 from .ledger import ledger
 from .schedule import simulate
 
@@ -268,7 +268,8 @@ def _sourcing(case):
         uncovered[op] = left
     for row in idle:
         claim(row)
-    suppress = bool(rows) and not spend_currency(rows, case.get("finance_currency"))
+    currency, repeated = spend_basis(rows, case.get("finance_currency"))
+    suppress = bool(rows) and (not currency or bool(repeated))
     exposure = {
         field: {
             m: {
@@ -288,6 +289,7 @@ def _sourcing(case):
         "exposure": exposure,
         "parent_hhi": exposure["parent"]["spend"]["hhi"],
         "supplier_conflicts": disputes,
+        **({"spend_conflicts": sorted(repeated)} if repeated else {}),
         "supplier_holds": holds,
         "eligible_suppliers": [r["id"] for r in eligible],
         "uncovered": uncovered,
