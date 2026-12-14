@@ -12,6 +12,7 @@
  */
 import type { CostReport } from "@/lib/api";
 import { METHODS, cheapestAt, money, priceAt, qtyWord, trimNum, type Method } from "../part/model.ts";
+import { toolingCrossover } from "../part/operation-coverage.ts";
 import type { Problem, ProblemSet } from "./problems.ts";
 
 export interface Priced {
@@ -244,7 +245,8 @@ export function unlockRows(
   if (u.best && u.today && u.best.m.code !== u.today.m.code) {
     const diff = u.best.price - u.today.price;
     const d = opts.cost?.decision;
-    const cross = d?.tooling_process === u.best.m.code && d.crossover_qty ? ` ${u.best.m.name} is cheaper from about ${qtyWord(Math.round(d.crossover_qty))} parts.` : "";
+    const crossover = opts.cost ? toolingCrossover(opts.cost) : null;
+    const cross = d?.tooling_process === u.best.m.code && crossover != null ? ` ${u.best.m.name} is cheaper from about ${qtyWord(Math.round(crossover))} parts.` : "";
     rows.push({
       k: "Against today’s cheapest",
       v: `${diff < 0 ? "−" : "+"}${money(Math.abs(diff))}`,

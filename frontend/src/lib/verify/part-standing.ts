@@ -20,7 +20,7 @@ import type {
 } from "@/lib/api";
 import type { MakeabilityLattice } from "./verification";
 import { readVerification, verificationForRoute } from "./verification.ts";
-import { hasFinishedPrice } from "../../components/v4/part/operation-coverage.ts";
+import { hasFinishedPrice, toolingCrossover } from "../../components/v4/part/operation-coverage.ts";
 
 /** Check the quoted lot first, even if only a different lot has a finished price. */
 function makeNowEstimate(cost: CostReport, row: CatalogRowApi): CostEstimate | null {
@@ -130,6 +130,11 @@ export function deriveStanding(
 ): PartStanding {
   const est = detail?.result ? makeNowEstimate(detail.result, row) : null;
   const detailWithheld = !!est && !hasFinishedPrice(est);
+  const withheld = Boolean(row.unit_cost?.withheld || detailWithheld);
+  // Older summaries can carry the crossover without naming the tool.
+  const crossover = detail?.result?.decision?.tooling_process
+    ? toolingCrossover(detail.result)
+    : detail?.crossover_qty ?? null;
   const kind = detailWithheld ? "blocked" : standingKind(row);
   const conf = est?.confidence;
   const rawMakeability = verificationForRoute(
@@ -144,17 +149,14 @@ export function deriveStanding(
     process: row.recommended_route?.process ?? detail?.make_now_process ?? null,
     routeSource: row.recommended_route?.source ?? null,
     material: row.recommended_route?.material ?? est?.material ?? null,
-    unitCostUsd:
-      row.unit_cost?.withheld || detailWithheld
-        ? null
-        : row.unit_cost?.usd ?? est?.unit_cost_usd ?? null,
+    unitCostUsd: withheld ? null : row.unit_cost?.usd ?? est?.unit_cost_usd ?? null,
     costQty: row.unit_cost?.qty ?? est?.quantity ?? null,
-    withheld: Boolean(row.unit_cost?.withheld || detailWithheld),
+    withheld,
     // Prefer the record's own confidence flag; fall back to the row's.
-    validated: conf?.validated ?? row.unit_cost?.validated ?? false,
-    bandLabel: conf?.label ?? null,
-    nSamples: conf?.n_samples ?? null,
-    crossoverQty: detail?.crossover_qty ?? null,
+    validated: !withheld && (conf?.validated ?? row.unit_cost?.validated ?? false),
+    bandLabel: withheld ? null : conf?.label ?? null,
+    nSamples: withheld ? null : conf?.n_samples ?? null,
+    crossoverQty: withheld ? null : crossover,
     recordId: row.cost_decision?.id ?? null,
     updatedAt: row.updated_at,
     makeabilityVerdict,

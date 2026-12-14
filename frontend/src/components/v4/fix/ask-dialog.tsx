@@ -15,6 +15,7 @@ import { R } from "../routes";
 import { useShell } from "../shell";
 import { usePart } from "../part/ctx";
 import { money, qtyWord, trimNum } from "../part/model";
+import { toolingCrossover } from "../part/operation-coverage";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { useSession } from "../part/store";
 import { declaredMaterial } from "../part/material-choice";
@@ -894,6 +895,7 @@ function UploadBody({ P, close }: { P: Problem; close: () => void }) {
   const best = u.best;
   const e = best ? best.m.prices.get(uq) ?? null : null;
   const d = p.data.cost?.decision;
+  const crossover = p.data.cost ? toolingCrossover(p.data.cost) : null;
   const red = d?.if_redesigned?.[String(uq)];
   const kind = fx.origin.studio ? "Design Studio part" : `Uploaded ${p.data.fileType || "file"}`;
   return (
@@ -988,10 +990,10 @@ function UploadBody({ P, close }: { P: Problem; close: () => void }) {
                   <small>one-off, in the price</small>
                 </div>
               ) : null}
-              {d?.tooling_process === best.m.code && d.crossover_qty && u.today ? (
+              {d?.tooling_process === best.m.code && crossover != null && u.today ? (
                 <div className="fig">
                   <span>Pays back from</span>
-                  <b className="num">{qtyWord(Math.round(d.crossover_qty))}</b>
+                  <b className="num">{qtyWord(Math.round(crossover))}</b>
                   <small>parts, against {money(u.today.price)}</small>
                 </div>
               ) : null}

@@ -585,6 +585,7 @@ function HistorySheet({ partKey }: { partKey: string }) {
               {rows.map((r) => {
                 const d = details[r.id];
                 const det = d && d !== "error" ? d : null;
+                const crossover = det && toolingCrossover(det.result);
                 const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
                 const q = qs.includes(10) ? 10 : qs[0];
                 const previous = (det && priorStatus(det)) || priorStatus(r);
@@ -627,7 +628,7 @@ function HistorySheet({ partKey }: { partKey: string }) {
                             {r.disposition_note ? <span style={{ color: "var(--ink2)" }}>“{r.disposition_note}”</span> : null}
                             <span style={{ display: "flex", gap: 12, fontSize: 13, flexWrap: "wrap" }}>
                               <Link href={R.record(r.id)}>Open record {shortId(r.id)}</Link>
-                              <span style={{ color: "var(--ink3)" }}>{r.crossover_qty ? `crossover ≈ ${qtyWord(Math.round(r.crossover_qty))}` : "no tooling crossover"}</span>
+                              <span style={{ color: "var(--ink3)" }}>{crossover ? `crossover ≈ ${qtyWord(Math.round(crossover))}` : "no tooling crossover"}</span>
                             </span>
                           </>
                         )}

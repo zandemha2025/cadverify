@@ -90,8 +90,7 @@ export function SharedCost({ data, shortId }: { data: SupplierPart; shortId: str
 
 /** Our cost estimate, only when the buyer included it with the link. */
 function CostEstimate({ cost, quantity }: { cost: NonNullable<SupplierPart["cost"]>; quantity: number | null }) {
-  // At the quantity the supplier is asked for when it was priced; else where the record lists.
-  const qty = quantity != null && cost.quantities.includes(quantity) ? quantity : listQty(cost);
+  const qty = listQty(cost, quantity);
   const ways = wayRows(cost, qty);
   const range = pickRange(cost, qty);
   const cross = crossoverLine(cost);
@@ -132,7 +131,9 @@ function CostEstimate({ cost, quantity }: { cost: NonNullable<SupplierPart["cost
             </div>
           ) : null}
         </div>
-      ) : null}
+      ) : (
+        <p className="sp-line">No finished part price is available at this quantity.</p>
+      )}
       {cost.assumptions?.length ? (
         <div role="list" aria-label="Assumptions">
           {cost.assumptions.map((a) => {

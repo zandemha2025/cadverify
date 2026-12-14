@@ -66,7 +66,7 @@ function report(over: Partial<CostReport> = {}): CostReport {
     assumptions: [],
     decision: {
       make_now_process: "cnc_turning",
-      make_now_material: "AL",
+      make_now_material: "PP",
       tooling_process: null,
       tooling_dfm_ready: false,
       crossover_qty: null,
@@ -150,6 +150,14 @@ test("happy path: geometry ● MEASURED, routing, Σ make-now — gates WITHHELD
   // Σ = largest-qty make-now unit cost, not the qty-1 figure.
   assert.equal(m.stages[4].state, "done");
   assert.match(m.stages[4].detail, /Σ \$14\.14/);
+});
+
+test("the record withholds a price when the requested grade is absent", () => {
+  const cost = report();
+  cost.decision!.make_now_material = "AL";
+  const record = pipelineModelFrom(result({ cost }), false, null).stages[4];
+  assert.equal(record.state, "withheld");
+  assert.doesNotMatch(record.detail, /\$/);
 });
 
 test("broken geometry: measured is the failed gate; everything past it is not computed", () => {

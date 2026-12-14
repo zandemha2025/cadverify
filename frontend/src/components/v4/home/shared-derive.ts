@@ -6,7 +6,7 @@
  * number, and nothing here re-derives it.
  */
 import { money, wayName, findingName, SEVERITY } from "./words.ts";
-import { hasFinishedPrice, recommendedEstimate, type RoutePrice } from "../part/operation-coverage.ts";
+import { hasFinishedPrice, recommendedEstimate, toolingCrossover, type RoutePrice } from "../part/operation-coverage.ts";
 
 export interface SharedAssumption {
   name: string;
@@ -35,6 +35,8 @@ export interface SharedCostLite {
   material_class: string | null;
   estimates: SharedEstimate[];
   decision: {
+    make_now_process?: string | null;
+    make_now_material?: string | null;
     recommendation?: Record<string, { process: string; material: string; unit_cost_usd: number; dfm_ready?: boolean } | null>;
     crossover_qty?: number | null;
     tooling_process?: string | null;
@@ -125,8 +127,9 @@ export function priceFigs(d: SharedCostLite): { k: string; v: string; s: string 
     .map(({ q, r }) => ({ k: `At ${q.toLocaleString("en-US")}`, v: money(r!.unit_cost_usd), s: wayName(r!.process) }));
 }
 
-/** The quantity the "every process" list is priced at: 10 when quoted, else the first quantity. */
-export function listQty(d: SharedCostLite): number | null {
+/** Only use a default lot when the buyer didn't request a quantity. */
+export function listQty(d: SharedCostLite, requested?: number | null): number | null {
+  if (requested != null) return requested;
   if (d.quantities.includes(10)) return 10;
   return d.quantities[0] ?? null;
 }
@@ -168,8 +171,9 @@ export function pickRange(d: SharedCostLite, qty: number | null): string | null 
 
 export function crossoverLine(d: SharedCostLite): string | null {
   const x = d.decision;
-  if (!x?.crossover_qty || !x.tooling_process || !d.estimates.some((e) => e.process === x.tooling_process && hasFinishedPrice(e))) return null;
-  return `${wayName(x.tooling_process)} costs less from about ${x.crossover_qty.toLocaleString("en-US")} parts${x.tooling_dfm_ready === false ? ", after a design change" : ""}`;
+  const crossover = toolingCrossover(d);
+  if (!x?.tooling_process || crossover == null) return null;
+  return `${wayName(x.tooling_process)} costs less from about ${crossover.toLocaleString("en-US")} parts${x.tooling_dfm_ready === false ? ", after a design change" : ""}`;
 }
 
 /* ---------- shared check (P9) ---------- */

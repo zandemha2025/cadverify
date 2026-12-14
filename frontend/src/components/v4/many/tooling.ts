@@ -5,9 +5,11 @@
  * tooling route's DFM state. No machine or mold price exists, so none is shown.
  */
 import type { CostReport } from "@/lib/api";
-import { makeNowEstimate, unitCostByQty } from "../../../lib/verify/derive.ts";
+import { unitCostByQty } from "../../../lib/verify/derive.ts";
 import { machineFor, procName, routeName, type Machine } from "./makeability.ts";
 import { machineKind } from "../process-names.ts";
+import { decisionNote, makeForComparison, toolingCrossover } from "../part/operation-coverage.ts";
+import { pricePath } from "../part/price-path.ts";
 
 export const Q_MIN = 1;
 export const Q_MAX = 10000;
@@ -18,6 +20,7 @@ export interface ToolingView {
   toolProc: string | null;
   ready: boolean;
   crossover: number | null;
+  incomplete: boolean;
   quantities: number[];
   draftDeg: number | null;
   /** Make-now unit cost at each costed quantity (the engine's pick for that quantity). */
@@ -34,23 +37,25 @@ export function toolingView(cost: CostReport | null | undefined): ToolingView | 
   const quantities = [...new Set((cost.quantities ?? []).filter((q) => Number.isFinite(q) && q > 0))].sort((a, b) => a - b);
   const make = new Map<number, number>();
   for (const q of quantities) {
-    const e = makeNowEstimate(cost, q);
+    const e = makeForComparison(cost, q);
     if (e && Number.isFinite(e.unit_cost_usd)) make.set(q, e.unit_cost_usd);
   }
   const tool = d.tooling_process ? unitCostByQty(cost, d.tooling_process) : new Map<number, number>();
-  const crossover = d.crossover_qty != null && Number.isFinite(d.crossover_qty) ? d.crossover_qty : null;
+  const crossover = toolingCrossover(cost);
   return {
     makeProc: d.make_now_process ?? null,
     makeMat: d.make_now_material ?? null,
     toolProc: d.tooling_process ?? null,
     ready: !!d.tooling_dfm_ready,
     crossover,
+    incomplete: !!d.tooling_process && crossover == null &&
+      (d.crossover_qty != null || quantities.some((q) => !make.has(q) || !tool.has(q))),
     quantities,
     draftDeg: draftOf(cost, d.tooling_process),
     make,
     tool,
     materialClass: cost.material_class ?? null,
-    note: d.note ?? null,
+    note: decisionNote(cost),
   };
 }
 
@@ -101,14 +106,17 @@ export function chartOf(v: ToolingView, q: number): Chart {
   const hi = vals.length ? Math.log10(Math.max(...vals)) : 1;
   const Y = (u: number) => 128 - ((Math.log10(Math.max(u, 1e-6)) - lo) / Math.max(0.1, hi - lo)) * 118;
   const pts = (m: Map<number, number>) => [...m.entries()].filter(([, u]) => u > 0).sort((a, b) => a[0] - b[0]).map(([x, u]) => [X(x), Y(u)] as [number, number]);
-  const path = (p: [number, number][]) => p.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+  const path = (prices: Map<number, number>) => pricePath(v.quantities, (qty) => {
+    const unit = prices.get(qty);
+    return unit != null && unit > 0 ? `${X(qty).toFixed(1)} ${Y(unit).toFixed(1)}` : null;
+  });
   const md = pts(v.make);
   const td = pts(v.tool);
   const line = (x: number) => `M${X(x).toFixed(1)} 8 L${X(x).toFixed(1)} 132`;
   return {
     grid: [1, 10, 100, 1000, 10000].map(line).join(" "),
-    makePath: md.length > 1 ? path(md) : "",
-    toolPath: td.length > 1 ? path(td) : "",
+    makePath: md.length > 1 ? path(v.make) : "",
+    toolPath: td.length > 1 ? path(v.tool) : "",
     xLine: v.crossover != null && v.crossover >= Q_MIN && v.crossover <= Q_MAX ? line(v.crossover) : null,
     qLine: line(q),
     makeDots: md,

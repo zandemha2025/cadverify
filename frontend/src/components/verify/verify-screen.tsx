@@ -31,6 +31,8 @@ import {
 import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
 import { fetchCostDecision, setCostDecisionDisposition } from "@/lib/api";
 import type { CostReport, CostComparison } from "@/lib/api";
+import { decisionNote, toolingCrossover } from "@/components/v4/part/operation-coverage";
+import { pairAt } from "@/components/v4/part/choice";
 import {
   COST_DISPOSITION_NOTE_MAX_LENGTH,
   COST_DISPOSITIONS,
@@ -769,7 +771,7 @@ function Walk({
   const selection = cost ? scrubSelection(cost, scrubFrac) : null;
   const makeNow = selection?.estimate ?? null;
   const selectedVerification = verificationForRoute(verification, makeNow?.process);
-  const crossover = cost?.decision?.crossover_qty ?? null;
+  const crossover = cost ? toolingCrossover(cost) : null;
 
   const toolAtQty = cost && selection ? toolingEstimate(cost, selection.computedQuantity) : null;
 
@@ -1481,7 +1483,7 @@ function VerdictBanner({
   if (routeVerification) {
     const m = verdictBannerModel(routeVerification.verdict);
     const color = toneColor(m.tone);
-    const pair = selection ? cost?.decision?.options?.[String(selection.computedQuantity)] ?? null : null;
+    const pair = selection ? pairAt(cost, selection.computedQuantity) : null;
     const ownedSub = ownedAlternativeSub(routeVerification.verdict, verification, pair?.basis, pair ? USD(pair.in_house.unit_cost_usd) : null);
     return (
       <BannerFrame borderColor={color} bg="rgba(23,24,26,0.015)">
@@ -1914,6 +1916,7 @@ function ResourceCost({
   nav: Nav;
 }) {
   const { estimate: makeAtQty, quantity: scrubQty, computedQuantity: snappedQty, price: makeInterp, confidence: conf } = selection;
+  const note = decisionNote(cost);
   const makeProcess = makeAtQty?.process ?? null;
   const toolInterp = toolAtQty ? interpUnitCost(cost, toolAtQty.process, scrubQty, toolAtQty.material) : null;
   // The machine-specific MARGINAL rate: when a PASSING owned machine re-costs this
@@ -2007,7 +2010,7 @@ function ResourceCost({
               {procLabel(toolingProcess)} — TOOLING ALTERNATIVE
             </p>
             <p style={{ margin: "8px 0 0", fontSize: 26, fontWeight: 300, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" }}>
-              {USD(toolInterp?.unit ?? toolAtQty.unit_cost_usd)} <span style={{ fontSize: 13, color: C.ink45 }}>/unit incl. tooling</span>
+              {USD(toolInterp?.unit)} <span style={{ fontSize: 13, color: C.ink45 }}>/unit incl. tooling</span>
             </p>
             {toolInterp && <p style={{ margin: "3px 0 0", fontFamily: MONO, fontSize: 9.5, color: C.ink40 }}>{interpNote(toolInterp)}</p>}
             <p style={{ margin: "6px 0 0", fontFamily: MONO, fontSize: 10, lineHeight: 1.7, color: C.ink45 }}>
@@ -2020,9 +2023,9 @@ function ResourceCost({
           </div>
         )}
       </div>
-      {cost.decision?.note && (
+      {note && (
         <p style={{ margin: "10px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.ink40, lineHeight: 1.6 }}>
-          engine note: {cost.decision.note}
+          engine note: {note}
         </p>
       )}
     </>

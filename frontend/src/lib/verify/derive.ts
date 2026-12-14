@@ -18,6 +18,12 @@ function normProv(p: string | null | undefined): Prov {
   return "DEFAULT";
 }
 
+function makeRoutePrices(cost: CostReport): CostEstimate[] {
+  const d = cost.decision;
+  return cost.estimates.filter((e) => hasFinishedPrice(e) && (!d?.make_now_process ||
+    (e.process === d.make_now_process && (!d.make_now_material || e.material === d.make_now_material))));
+}
+
 /** The engine's recommended estimate at a quantity; absent qty retains the
  * prototype process's amortized read for existing record summaries. */
 export function makeNowEstimate(
@@ -28,11 +34,7 @@ export function makeNowEstimate(
     const pick = recommendationForQty(cost.decision, qty);
     return pick ? recommendedEstimate(cost.estimates, qty, pick) ?? null : null;
   }
-  const proc = cost.decision?.make_now_process;
-  const estimates = cost.estimates.filter(hasFinishedPrice);
-  const pool = proc
-    ? estimates.filter((e) => e.process === proc)
-    : estimates;
+  const pool = makeRoutePrices(cost);
   if (pool.length === 0) return null;
   if (qty != null) {
     return pool.find((e) => e.quantity === qty) ?? null;
@@ -49,11 +51,7 @@ export function makeNowEstimate(
  * amortized read for the scrub and catalog.
  */
 export function prototypeEstimate(cost: CostReport): CostEstimate | null {
-  const proc = cost.decision?.make_now_process;
-  const estimates = cost.estimates.filter(hasFinishedPrice);
-  const pool = proc
-    ? estimates.filter((e) => e.process === proc)
-    : estimates;
+  const pool = makeRoutePrices(cost);
   if (pool.length === 0) return null;
   return pool.reduce((a, b) => (b.quantity < a.quantity ? b : a));
 }
@@ -119,9 +117,8 @@ export function toolingEstimate(
 ): CostEstimate | null {
   const proc = cost.decision?.tooling_process;
   if (!proc) return null;
-  const rows = cost.estimates.filter((e) => e.process === proc);
-  const exact = rows.filter((e) => e.quantity === qty);
-  const pool = (exact.length ? exact : rows).filter(hasFinishedPrice);
+  const pool = cost.estimates.filter((e) =>
+    e.process === proc && (qty == null || e.quantity === qty) && hasFinishedPrice(e));
   if (pool.length === 0) return null;
   return pool.reduce((a, b) => (b.quantity > a.quantity ? b : a));
 }

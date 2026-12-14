@@ -60,6 +60,50 @@ test("a shared summary cannot restore a withheld route or confidence range", () 
   assert.equal(crossoverLine(blocked), null);
 });
 
+test("a requested supplier lot cannot borrow another quantity's prices", () => {
+  const qty = listQty(COST, 17);
+  assert.equal(qty, 17);
+  assert.deepEqual(wayRows(COST, qty), []);
+  assert.equal(pickRange(COST, qty), null);
+  assert.equal(listQty(COST, null), 10);
+});
+
+test("a missing or excluded pick cannot borrow a different grade's price or range", () => {
+  const [pick, tool, high] = COST.estimates;
+  const alternate = { ...pick, material: "Other grade", unit_cost_usd: 130 };
+  for (const held of [
+    { ...pick, spec_excluded: true },
+    { ...pick, environment_excluded: true },
+    { ...pick, unit_cost_usd: -1 },
+    { ...pick, unit_cost_usd: NaN },
+    { ...pick, finish_machining_excluded: { once_usd: 96.25, per_part_usd: 13.37, source: "Upper bound" } },
+  ]) {
+    const report = { ...COST, estimates: [held, alternate, tool, high] };
+    assert.deepEqual(wayRows(report, 10).map((w) => w.price), ["$130.00", "$1,083.86"]);
+    assert.deepEqual(priceFigs(report).map((f) => f.v), ["$108.50"]);
+    assert.equal(pickRange(report, 10), null);
+    assert.equal(crossoverLine(report), null);
+  }
+  const missing = { ...COST, estimates: [alternate, tool, high] };
+  assert.equal(pickRange(missing, 10), null);
+  assert.equal(crossoverLine(missing), null);
+});
+
+test("a crossover requires both routes, even when another lot of the tool is priced", () => {
+  const [pick, tool, high] = COST.estimates;
+  const held = { ...tool, quantity: 100, spec_excluded: true };
+  const mixed = { ...COST, estimates: [...COST.estimates, held] };
+  assert.equal(crossoverLine(mixed), null);
+  assert.deepEqual(wayRows(mixed, 100).map((w) => w.price), ["$108.50"]);
+  assert.equal(crossoverLine({ ...COST, estimates: [pick, high] }), null);
+  assert.equal(crossoverLine({ ...COST, estimates: [tool] }), null);
+  const other = { ...held, process: "wire_edm" };
+  assert.equal(crossoverLine({ ...COST, estimates: [...COST.estimates, other] }), crossoverLine(COST));
+  for (const crossover_qty of [-1, Infinity, NaN]) {
+    assert.equal(crossoverLine({ ...COST, decision: { ...COST.decision, crossover_qty } }), null);
+  }
+});
+
 test("shared check: can-make ways first by score, then can't; facts", () => {
   const d = {
     filename: "b.iges",

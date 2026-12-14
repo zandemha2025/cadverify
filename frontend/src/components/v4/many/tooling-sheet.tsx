@@ -77,7 +77,7 @@ export function ToolingSheet({
   const near = v ? nearestCosted(v.quantities, qv) : null;
   const mu = v && near != null ? v.make.get(near) ?? null : null;
   const tu = v && near != null ? v.tool.get(near) ?? null : null;
-  const mkWins = mu != null && tu != null && mu <= tu;
+  const mkWins = mu != null && tu != null && mu < tu;
   const tlWins = mu != null && tu != null && tu < mu;
   const chart = v?.toolProc ? chartOf(v, qv) : null;
   const toolName = v?.toolProc ? procName(v.toolProc).toLowerCase() : "";
@@ -93,7 +93,7 @@ export function ToolingSheet({
           <p className="smeta">{metaBits.join(" · ")}</p>
           {v?.toolProc ? (
             <Figs>
-              <Fig k="Pays off near" v={v.crossover != null ? Math.round(v.crossover).toLocaleString("en-US") : "No crossover"} sub={v.crossover != null ? "parts" : "in the costed quantities"} />
+              <Fig k="Pays off near" v={v.crossover != null ? Math.round(v.crossover).toLocaleString("en-US") : v.incomplete ? "Unknown" : "No crossover"} sub={v.crossover != null ? "parts" : v.incomplete ? "incomplete pricing" : "in the costed quantities"} />
               <Fig k="Tooling" v={v.ready ? "Ready as drawn" : "Needs redesign"} tone={v.ready ? "ok" : "warn"} />
             </Figs>
           ) : null}
@@ -173,7 +173,7 @@ export function ToolingSheet({
                   width="100%"
                   viewBox="0 0 420 150"
                   role="img"
-                  aria-label={`Make now and tooling cost each at the costed quantities${v.crossover != null ? `; tooling pays off near ${Math.round(v.crossover).toLocaleString("en-US")}` : "; no crossover"}.`}
+                  aria-label={`Make now and tooling cost each at the costed quantities${v.crossover != null ? `; tooling pays off near ${Math.round(v.crossover).toLocaleString("en-US")}` : v.incomplete ? ". Crossover unknown because pricing is incomplete" : "; no crossover"}.`}
                   style={{ display: "block", margin: "8px 0 0" }}
                 >
                   <path d={chart.grid} stroke="rgba(20,24,31,.08)" fill="none" />
@@ -216,7 +216,9 @@ export function ToolingSheet({
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 {v.crossover != null
                   ? `Tooling pays back near ${Math.round(v.crossover).toLocaleString("en-US")} parts. No machine or mold price in ScaleCAD.`
-                  : "No payback point in the costed quantities. No machine or mold price in ScaleCAD."}
+                  : v.incomplete
+                    ? "The record needs finished part prices for both routes to show when tooling pays off."
+                    : "No payback point in the costed quantities. No machine or mold price in ScaleCAD."}
               </p>
             </div>
           )}

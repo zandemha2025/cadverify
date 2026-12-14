@@ -10,7 +10,7 @@ import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
 import { cx } from "../ui";
 import { usePart } from "./ctx";
-import { hasFinishedPrice } from "./operation-coverage";
+import { hasFinishedPrice, toolingCrossover } from "./operation-coverage";
 import { days, decideOptions, isWorkable, methodName, money, qtyWord, shortId, type DecideOption } from "./model";
 import { putDisposition, reloadDecision } from "./api";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
@@ -281,7 +281,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     if (out?.cost != null) figs.push({ k: "Cheapest outside", v: money(out.cost), s: out.sub.split(" · ")[0] });
   }
   const owner = user?.email ?? "you";
-  const crossover = p.data.cost?.decision?.crossover_qty;
+  const crossover = p.data.cost ? toolingCrossover(p.data.cost) : null;
   const enabled = opts.filter((o) => !o.off && !offAt);
   const roving = (e: React.KeyboardEvent, o: Option) => {
     const d = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;

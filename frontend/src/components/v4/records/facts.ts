@@ -9,7 +9,7 @@
  * and the screen says so. Pure, so it runs under `node --test` (facts.test.ts).
  */
 import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostReport } from "@/lib/api";
-import { hasFinishedPrice, recommendedEstimate } from "../part/operation-coverage.ts";
+import { hasFinishedPrice, makeForComparison, recommendedEstimate, toolingCrossover } from "../part/operation-coverage.ts";
 import { currentlyApproved, priceHeld, priorStatus } from "./standing.ts";
 import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
@@ -511,15 +511,16 @@ export function toolingChart(r: CostReport | null | undefined): ToolingChart | n
   const tp = r?.decision?.tooling_process;
   if (!r || !tp) return null;
   const qs = quantitiesOf(r);
-  const make = qs.map((q) => cheapestAt(r, q)?.usd ?? null);
-  const makeWay = qs.map((q) => cheapestAt(r, q)?.process ?? null);
+  const picks = qs.map((q) => makeForComparison(r, q));
+  const make = picks.map((e) => e?.unit_cost_usd ?? null);
+  const makeWay = picks.map((e) => e?.process ?? null);
   const tool = qs.map((q) => {
     const c = wayCell(r, tp, q);
     return c && c.usd != null ? c.usd : null;
   });
   if (!make.some((v) => v != null) || !tool.some((v) => v != null)) return null;
   const toolNeedsRedesign = qs.some((q) => wayCell(r, tp, q)?.state === "redesign") || r.decision?.tooling_dfm_ready === false;
-  return { qs, make, makeWay, tool, toolWay: tp, toolNeedsRedesign, crossover: r.decision?.crossover_qty ?? null };
+  return { qs, make, makeWay, tool, toolWay: tp, toolNeedsRedesign, crossover: toolingCrossover(r) };
 }
 
 /** SVG paths for the chart (log quantity × log price) in a 600×190 box. */
