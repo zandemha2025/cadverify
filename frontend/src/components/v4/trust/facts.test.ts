@@ -195,6 +195,8 @@ test("public and workspace notices separate the locations of temporary uploads a
 
 test("sign-in and access state only what the code enforces", () => {
   const text = ACCESS.rows.map((r) => r.v).join(" ");
+  assert.match(text, /Sign in.*available/);
+  assert.doesNotMatch(text, /Google/);
   assert.match(text, /authenticator app/);
   assert.match(text, /admin can require it/);
   assert.match(text, /30, 90 or 365 days/);

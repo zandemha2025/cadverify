@@ -6,7 +6,7 @@ import { Suspense } from "react";
 import { AuthFrame, AuthTextLink } from "@/components/auth/auth-frame";
 import { challengeSiteKey, passwordAccess } from "@/lib/public-signup";
 import { SignupForm } from "./signup-form";
-import { getPlans } from "@/lib/plans";
+import { getSignupLimits } from "@/lib/plans";
 import { UI_V4 } from "@/lib/ui-v4-flag";
 import { V4ManagedAccess, V4SignUp } from "@/components/v4/moments/sign-up";
 
@@ -20,7 +20,7 @@ export default async function SignupPage() {
   if (magicEnabled && !publicPasswordSignup) {
     const signup = (
       <section className="cv-signup-page cv-wrap">
-        <h1>Try ScaleCAD free.</h1>
+        <h1>Get started with ScaleCAD.</h1>
         <p>Enter your email and we’ll send you a link to sign in. No password needed.</p>
         <SignupEmailForm />
       </section>
@@ -35,15 +35,15 @@ export default async function SignupPage() {
   }
   if (UI_V4) {
     if (publicPasswordSignup) {
-      const { free } = await getPlans();
+      const freeChecks = await getSignupLimits();
       const phoneNeeded = ["1", "true", "yes", "on"].includes((process.env.SMS_VERIFICATION_REQUIRED || "").trim().toLowerCase());
-      return <Suspense fallback={null}><V4SignUp freeChecks={{ work: free.work_checks, personal: free.personal_checks }} ssoLoginPath={ssoLoginPath || undefined} phoneNeeded={phoneNeeded} /></Suspense>;
+      return <Suspense fallback={null}><V4SignUp freeChecks={freeChecks} ssoLoginPath={ssoLoginPath || undefined} phoneNeeded={phoneNeeded} /></Suspense>;
     }
     return <V4ManagedAccess ssoLoginPath={ssoLoginPath || undefined} />;
   }
   if (publicPasswordSignup) {
-    const { free } = await getPlans();
-    return <Suspense fallback={<p>Loading account form…</p>}><SignupForm freeChecks={{ work: free.work_checks, personal: free.personal_checks }} /></Suspense>;
+    const freeChecks = await getSignupLimits();
+    return <Suspense fallback={<p>Loading account form…</p>}><SignupForm freeChecks={freeChecks} /></Suspense>;
   }
 
   return (

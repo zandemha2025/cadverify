@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowRight, Check, Mail } from "lucide-react";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
 import { authErrorMessage } from "@/lib/api-recovery";
-import { emailTier, freeCheckLimits, tierHint } from "@/components/v4/moments/email-tier";
+import { emailTier, freeCheckLimits, offersFreeChecks, tierHint } from "@/components/v4/moments/email-tier";
 import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import { siteSignupMethod } from "@/lib/public-signup";
 import { loginHrefForReturnPath, safeLocalPath } from "@/lib/safe-return-path";
@@ -30,6 +30,7 @@ export function SignupEmailForm() {
   const [reset, setReset] = useState(0);
   const tier = emailTier(email);
   const hint = tierHint(email, freeChecks);
+  const hasFreeChecks = offersFreeChecks(freeChecks, tier);
 
   function showEmailError() {
     setError(null);
@@ -77,7 +78,7 @@ export function SignupEmailForm() {
   if (siteSignupMethod(siteKey, passwordSignup) !== "magic") return <div className="cv-signup-card">
     {passwordSignup ? <>
       <p>Create your account with an email and password. {freeCheckLimits(freeChecks)}</p>
-      <Link className="cv-button" href={signupHref(next)}>Try ScaleCAD free<ArrowRight size={16} aria-hidden="true" /></Link>
+      <Link className="cv-button" href={signupHref(next)}>{hasFreeChecks ? "Try ScaleCAD free" : "Create account"}<ArrowRight size={16} aria-hidden="true" /></Link>
       <p className="cv-signup-terms">No credit card. <SignupDataNote /></p>
     </> : <p>Contact your organization administrator to create an account.</p>}
     {links}
@@ -102,13 +103,13 @@ export function SignupEmailForm() {
           aria-describedby={emailError ? `${id}-error` : `${id}-tier`}
         />
         {emailError && <p role="alert" id={`${id}-error`}>{emailError}</p>}
-        <p id={`${id}-tier`} className="cv-email-tier" data-tier={tier || "empty"} aria-live="polite">
-          {tier === "work" && <Check size={16} aria-hidden="true" />}
+        <p id={`${id}-tier`} className="cv-email-tier" data-tier={hasFreeChecks && tier || "empty"} aria-live="polite">
+          {hint.tone === "ok" && <Check size={16} aria-hidden="true" />}
           <span><strong>{hint.chip}.</strong> {hint.text}</span>
         </p>
         {siteKey ? <TurnstileWidget siteKey={siteKey} nonce={nonce} resetSignal={reset} onToken={setToken} /> : <p>Email sign-up is unavailable in this environment. <Link href={login}>Log in</Link> or <Link href="/contact">contact us</Link>.</p>}
         {error && <p role="alert">{error}</p>}
-        <button className="cv-button" type="submit" disabled={!siteKey || !token || busy}>{busy ? "Sending…" : "Try ScaleCAD free"}<ArrowRight size={16} aria-hidden="true" /></button>
+        <button className="cv-button" type="submit" disabled={!siteKey || !token || busy}>{busy ? "Sending…" : hasFreeChecks ? "Try ScaleCAD free" : "Send sign-in link"}<ArrowRight size={16} aria-hidden="true" /></button>
         <p className="cv-signup-terms">No password. No credit card. <SignupDataNote /></p>
       </form>
       {links}

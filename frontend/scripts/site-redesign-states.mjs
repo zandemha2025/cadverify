@@ -14,6 +14,7 @@ import { checkNoFileControls, checkPublicPage, watchPublicFiles } from '../../sc
 // Deliberate boundary fixtures: exercise Next's real server/session/proxy code;
 // never send email or grant an actual account during a marketing UI check.
 let sendStatus = 503;
+let plansReady = false;
 let logoutStatus = 503;
 let receivedEmail;
 let receivedNext;
@@ -25,6 +26,10 @@ const backend = createServer(async (req, res) => {
     if (!req.headers.cookie?.includes('dash_session=site-test')) { res.statusCode=401; res.end('{}'); return; }
     res.end(JSON.stringify({ id: 1, email: 'engineer@factory.example', role: 'member', auth_provider: 'magic_link' }));
   } else if (req.url === '/auth/me/usage') res.end(JSON.stringify({ cap: 15, remaining: 12 }));
+  else if (req.url === '/billing/plans') {
+    res.statusCode = plansReady ? 200 : 503;
+    res.end(plansReady ? JSON.stringify({free:{work_checks:15,personal_checks:3,catalog_parts:50}}) : '{}');
+  }
   else if (req.url === '/auth/logout-all') { res.statusCode=logoutStatus; res.end(logoutStatus===200 ? '{"ok":true,"session_version":2}' : '{}'); }
   else if (req.url === '/auth/magic/start') {
     magicRequests++;
@@ -310,6 +315,16 @@ try {
     }, csp);
     assert(present, "The new challenge script must carry this document’s nonce");
   }
+  await page.goto(base+'/signup');
+  await blocked.waitFor();
+  const unknown=page.locator('.cv-email-tier');
+  await unknown.filter({hasText:'Check your workspace for your allowance.'}).waitFor();
+  assert.doesNotMatch(await unknown.innerText(), /free|\d+ checks/i);
+  await page.getByRole('button',{name:'Send sign-in link',exact:true}).waitFor();
+  await emptyFrame('unknown-checks-320');
+  assert.equal(magicRequests,0);
+  evidence.checks.push('When plan lookup fails, signup offers a sign-in link without promising free checks');
+  plansReady=true;
   const signInPage = await page.goto(base+'/login');
   await blocked.waitFor();
   await companyLink(companyLogin);

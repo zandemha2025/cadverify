@@ -26,6 +26,7 @@ import { SignupDataNote } from "@/components/site/signup-data-note";
 import { twoStepHref } from "@/components/two-step/href";
 import { adoptTyped } from "./early-typing";
 import { tierHint } from "./email-tier";
+import type { SignupLimits } from "@/lib/plans";
 import { V4_HOME, v4Landing } from "./landing";
 import { inviteNext } from "./invite-next";
 import { fetchInviteSummary, inviteTokenFrom, inviterLine, roleMeans, roleWord, type InviteSummary } from "./invite-summary";
@@ -37,7 +38,7 @@ export function V4SignUp({
   ssoLoginPath,
   phoneNeeded,
 }: {
-  freeChecks: { work: number; personal: number };
+  freeChecks: SignupLimits;
   ssoLoginPath?: string;
   phoneNeeded: boolean;
 }) {

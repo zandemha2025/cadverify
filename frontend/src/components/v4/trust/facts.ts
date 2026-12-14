@@ -162,7 +162,7 @@ export const ACCESS: FactSection = {
   title: "Sign-in and access",
   short: "Organizations can assign roles, require two-step sign-in and manage API keys.",
   rows: [
-    { k: "Sign-in", v: "Options include a password of 8 to 128 characters, a single-use email link and Google. ScaleCAD stores passwords as Argon2id hashes. Single sign-on through SAML or OIDC is set up with ScaleCAD support for your organization." },
+    { k: "Sign-in", v: "Open Sign in to see the methods available on this site. These can include a password or a single-use email link. ScaleCAD stores passwords of 8 to 128 characters as Argon2id hashes. Single sign-on through SAML or OIDC is set up with ScaleCAD support for your organization." },
     { k: "Two-step sign-in", v: "An admin can require it for members. Use an authenticator app or one of ten single-use recovery codes. After five wrong codes, entry pauses for at least 15 minutes. Single sign-on uses the identity provider’s checks." },
     { k: "Sessions", v: "A signed session cookie lasts up to 30 days. Use Security to sign out other browsers or every browser." },
     { k: "Roles", v: "Admins manage the organization. Members can check parts and edit records. Viewers can read records." },

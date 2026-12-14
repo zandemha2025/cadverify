@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { AuthField, AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
 import { freeCheckLimits } from "@/components/v4/moments/email-tier";
+import type { SignupLimits } from "@/lib/plans";
 import { AUTH_HOME, authLanding } from "@/lib/auth-landing";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { twoStepHref } from "@/components/two-step/href";
@@ -23,7 +24,7 @@ export function LoginForm({
   passwordEnabled: boolean;
   ssoLoginPath?: string;
   canRegister: boolean;
-  freeChecks?: { work: number; personal: number };
+  freeChecks?: SignupLimits;
 }) {
   const router = useRouter();
   const params = useSearchParams();

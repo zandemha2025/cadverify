@@ -1,3 +1,5 @@
+import type { SignupLimits } from "@/lib/plans";
+
 /**
  * Which free-check tier an email address falls in, for the live hint on the
  * sign-in and sign-up forms. Mirrors backend/src/auth/email_tiers.py (the
@@ -32,19 +34,33 @@ export function emailTier(email: string): EmailTier | null {
   return PERSONAL_EMAIL_DOMAINS.has(domain) ? "personal" : "work";
 }
 
-type Limits = { work: number; personal: number };
+const UNKNOWN = "Check your workspace for your allowance.";
 
-export function freeCheckLimits(free: Limits): string {
-  return `Up to ${free.work} free checks per work email or ${free.personal} per personal email. Previous checks count.`;
+export function offersFreeChecks(free: SignupLimits, tier: EmailTier | null = null): boolean {
+  return Boolean(tier ? free[tier] : free.work && free.personal);
+}
+
+function upTo(count: number) {
+  return `Up to ${count} free check${count === 1 ? "" : "s"}`;
+}
+
+export function freeCheckLimits({ work, personal }: SignupLimits): string {
+  if (work === null || personal === null) return UNKNOWN;
+  if (!work && !personal) return "New accounts don’t include free part checks.";
+  if (!work || !personal) return `${upTo(work || personal)} per ${work ? "work" : "personal"} email only. Previous checks count.`;
+  return `${upTo(work)} per work email or ${personal} per personal email. Previous checks count.`;
 }
 
 /** The email predicts a limit. Only the signed-in account knows the balance. */
-export function tierHint(email: string, free: Limits): { tone: "ok" | "warn" | "unk"; chip: string; text: string } {
+export function tierHint(email: string, free: SignupLimits): { tone: "ok" | "warn" | "unk"; chip: string; text: string } {
   const tier = emailTier(email);
-  if (!tier) return { tone: "unk", chip: "Free to start", text: freeCheckLimits(free) };
+  if (!tier) return { tone: "unk", chip: offersFreeChecks(free) ? "Free to start" : "Part checks", text: freeCheckLimits(free) };
+  const limit = free[tier];
+  if (limit === null) return { tone: "unk", chip: "Part checks", text: UNKNOWN };
+  if (limit === 0) return { tone: "warn", chip: "No free checks", text: `This applies to new accounts with a ${tier} email.` };
   return {
     tone: tier === "work" ? "ok" : "warn",
-    chip: `Up to ${free[tier]} free checks`,
+    chip: upTo(limit),
     text: `${tier === "work" ? "Work" : "Personal"} email. Previous checks count.`,
   };
 }

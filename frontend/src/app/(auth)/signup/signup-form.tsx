@@ -6,10 +6,12 @@ import { useSearchParams } from "next/navigation";
 import { authLanding } from "@/lib/auth-landing";
 import { AuthField, AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
 import { SignupDataNote } from "@/components/site/signup-data-note";
+import { freeCheckLimits } from "@/components/v4/moments/email-tier";
+import type { SignupLimits } from "@/lib/plans";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { identifyAccount, signupMetadata, track } from "@/lib/analytics";
 
-export function SignupForm({ freeChecks }: { freeChecks?: { work: number; personal: number } }) {
+export function SignupForm({ freeChecks }: { freeChecks: SignupLimits }) {
   const next = authLanding(useSearchParams().get("next"));
   const [hydrated, setHydrated] = React.useState(false);
   const [email, setEmail] = React.useState("");
@@ -48,9 +50,9 @@ export function SignupForm({ freeChecks }: { freeChecks?: { work: number; person
 
   return (
     <AuthFrame
-      eyebrow="Free account"
+      eyebrow="Sign up"
       title="Create your account"
-      body={`Start with ${freeChecks?.work ?? 15} checks with a work email, ${freeChecks?.personal ?? 3} with a personal one. No credit card.`}
+      body={`${freeCheckLimits(freeChecks)} No credit card.`}
       footer={<>Already have an account? <AuthTextLink href={`/login?next=${encodeURIComponent(next)}`}>Log in</AuthTextLink><span style={{ display: "block", marginTop: 10, fontSize: 12, lineHeight: 1.5 }}><SignupDataNote /></span></>}
     >
       <form onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>

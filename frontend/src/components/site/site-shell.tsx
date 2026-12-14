@@ -6,14 +6,15 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Menu, UserRound, X } from "lucide-react";
 import { SITE_TAGLINE, SITE_NAV, accountEntry, SIGNUP_HREF } from "@/lib/site/navigation";
 import { UI_V4 } from "@/lib/ui-v4-flag";
+import type { SignupLimits } from "@/lib/plans";
 import { R } from "@/components/v4/routes";
 import { accountLogout, type LogoutNotice } from "@/lib/account-logout";
 import { ANALYTICS_PREFERENCES_EVENT, bindAccountAnalytics, resetAccountAnalytics } from "@/lib/analytics";
 import { clearSignupPhone } from "@/components/v4/moments/signup-phone";
 export { SITE_TAGLINE, SITE_NAV, PILOT_HREF } from "@/lib/site/navigation";
 
-export type SiteSession = { user: { id: number; email: string } | null; usage: { cap: number; remaining: number } | null; siteKey: string; passwordSignup: boolean; nonce?: string; ssoLoginPath: string; freeChecks: { work: number; personal: number } };
-const SiteSessionContext = createContext<SiteSession>({ user: null, usage: null, siteKey: "", passwordSignup: false, ssoLoginPath: "", freeChecks: { work: 15, personal: 3 } });
+export type SiteSession = { user: { id: number; email: string } | null; usage: { cap: number; remaining: number } | null; siteKey: string; passwordSignup: boolean; nonce?: string; ssoLoginPath: string; freeChecks: SignupLimits };
+const SiteSessionContext = createContext<SiteSession>({ user: null, usage: null, siteKey: "", passwordSignup: false, ssoLoginPath: "", freeChecks: { work: null, personal: null } });
 export function SiteSessionProvider({ value, children }: { value: SiteSession; children: React.ReactNode }) {
   useEffect(() => bindAccountAnalytics(value.user?.id, "site"), [value.user?.id]);
   return <SiteSessionContext.Provider value={value}>{children}</SiteSessionContext.Provider>;
