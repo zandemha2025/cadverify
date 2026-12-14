@@ -319,17 +319,16 @@ async function run(browser, proof) {
     await pending.setFiles({ name: "waiting.stl", mimeType: "model/stl", buffer });
     const start = button("Check it", drop);
     await start.waitFor();
-    return async (change, expected) => {
+    return async change => {
       step("A second tab's " + change + " stops a pending file before transfer");
       const [check] = await Promise.all([
         tab.waitForResponse(r => pathname(r) === orgs && r.request().method() === "GET" &&
           r.request().headers()["x-scalecad-workspace-id"] === home),
         start.click(),
       ]);
-      assert.equal(check.status(), expected);
+      assert.equal(check.status(), 409);
       assert.equal(check.request().headers()["x-scalecad-account-id"], String(ownerId));
-      if (expected === 409) assert.equal(check.headers()["x-scalecad-workspace-changed"], "1");
-      else assert.equal((await check.json()).active_org_id, other);
+      assert.equal(check.headers()["x-scalecad-workspace-changed"], "1");
       const headline = tab.getByRole("heading", { name: "Your workspace changed" });
       await headline.waitFor();
       assert.equal(await tab.locator('input[type=file]').count(), 0);
@@ -350,14 +349,14 @@ async function run(browser, proof) {
       await tab.getByTestId("home-drop").waitFor();
       assert.deepEqual(submissions, []);
       await tab.close();
-      verified({ membership: expected, fileRequests: 0, reopened: true });
+      verified({ membership: check.status(), fileRequests: 0, reopened: true });
     };
   }
 
   const changingWorkspace = await stageInAnotherTab();
   await seedLegacy();
   await switchOrg(home, other);
-  await changingWorkspace("organization", 200);
+  await changingWorkspace("organization");
   step("The other workspace loses access to the saved link and legacy copies");
   await denied("other-workspace");
   step("Returning to the original workspace reopens the authorized model");
@@ -386,9 +385,31 @@ async function run(browser, proof) {
   assert.equal(next.organizations.length, 1);
   assert(next.active_org_id && ![home, other].includes(next.active_org_id));
   await page.setViewportSize({ width: 390, height: 844 });
-  await changingAccount("account", 409);
+  await changingAccount("account");
   step("A different sign-in in this browser cannot open the old model");
   await denied("different-account-phone");
+  step("Billing cannot proceed on a different account in the same browser");
+  await visit("/app");
+  const { verifyBillingSwitch } = await import("./verify-billing-switch.mjs");
+  verified(await verifyBillingSwitch(page, secondId, async name => {
+    const screen = page.getByRole("main", { name: "Plan and billing" });
+    assert.equal(new URL(page.url()).pathname, "/app/account/billing");
+    assert.match(await screen.innerText(), /signed-in account changed/);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    const bytes = await screen.screenshot({ animations: "disabled" });
+    await writeFile(new URL(name + ".png", out), bytes);
+    proof.frames.push({ name, sha256: hash(bytes) });
+  }));
+  step("A checkout return keeps held files private and waits for a deliberate check");
+  const { verifyHeldReturn } = await import("./verify-held-return.mjs");
+  verified(await verifyHeldReturn(page, { userId: secondId, orgId: next.active_org_id },
+    { userId: ownerId, orgId: home }, buffer, async (name, target) => {
+      assert(!/@|privacy-|dash_session|bearer\s|password|token=|https?:\/\//i.test(await target.innerText()));
+      assert(await target.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      const bytes = await target.screenshot({ animations: "disabled" });
+      await writeFile(new URL(name + ".png", out), bytes);
+      proof.frames.push({ name, sha256: hash(bytes) });
+    }));
   await page.setViewportSize(desktop);
   await signOut();
 
