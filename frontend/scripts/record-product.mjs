@@ -160,7 +160,7 @@ async function record() {
       await turn.click();
       await shot("location-" + index);
     }
-    await button("All problems", sheet).click();
+    await button(/^All \d+ problems$/, sheet).click();
     await entries.first().waitFor();
   }
   assert.deepEqual(errors, []);
