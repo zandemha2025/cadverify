@@ -4,12 +4,12 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Menu, UserRound, X } from "lucide-react";
-import { SITE_TAGLINE, SITE_NAV, APP_HOME_HREF, SIGNUP_HREF } from "@/lib/site/navigation";
+import { SITE_TAGLINE, SITE_NAV, accountEntry, SIGNUP_HREF } from "@/lib/site/navigation";
 import { UI_V4 } from "@/lib/ui-v4-flag";
 import { R } from "@/components/v4/routes";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { ANALYTICS_PREFERENCES_EVENT } from "@/lib/analytics";
-export { SITE_TAGLINE, SITE_NAV, PILOT_HREF, UPLOAD_HREF } from "@/lib/site/navigation";
+export { SITE_TAGLINE, SITE_NAV, PILOT_HREF } from "@/lib/site/navigation";
 
 export type SiteSession = { user: { email: string } | null; usage: { cap: number; remaining: number } | null; siteKey: string; passwordSignup: boolean; nonce?: string; ssoLoginPath: string; freeChecks: { work: number; personal: number } };
 const SiteSessionContext = createContext<SiteSession>({ user: null, usage: null, siteKey: "", passwordSignup: false, ssoLoginPath: "", freeChecks: { work: 15, personal: 3 } });
@@ -22,12 +22,10 @@ export function SiteMark() {
 
 export function SiteCta({ className = "cv-button", children }: { className?: string; children?: React.ReactNode }) {
   const { user, passwordSignup, siteKey } = useSiteSession();
-  const canJoin = passwordSignup || !!siteKey;
-  const href = user ? (UI_V4 ? R.home : APP_HOME_HREF) : canJoin ? SIGNUP_HREF : "/login";
-  const label = user ? "Open ScaleCAD" : canJoin ? "Get started" : "Sign in";
+  const { href, label } = accountEntry(!!user, passwordSignup, !!siteKey, UI_V4);
   return (
     <Link className={className} href={href}>
-      {!user && canJoin && children ? children : <>{label} <ArrowRight size={16} aria-hidden="true" /></>}
+      {href === SIGNUP_HREF && children ? children : <>{label} <ArrowRight size={16} aria-hidden="true" /></>}
     </Link>
   );
 }
@@ -106,7 +104,7 @@ export function SiteNav({ activeHref }: SiteNavProps) {
         {usage && <span className="cv-checks">{usage.remaining} of {usage.cap} checks left</span>}
         <SiteCta className="cv-button cv-button-small cv-button-ink" />
         <details className="cv-account"><summary aria-label="Account"><UserRound size={18} aria-hidden="true" /></summary><div><span>{user.email}</span><Link href={UI_V4 ? R.org : "/settings"}>Account settings</Link><button type="button" onClick={logout}>Log out</button>{logoutError && <p role="alert">{logoutError}</p>}</div></details>
-      </> : <>{canJoin && <Link href="/login" className="cv-login-link">Sign in</Link>}<SiteCta className="cv-button cv-button-small cv-button-ink" /></>}
+      </> : <>{canJoin && <Link href="/login" className="cv-login-link">Sign in</Link>}<SiteCta className="cv-button cv-button-small cv-button-ink">Get started <ArrowRight size={16} aria-hidden="true" /></SiteCta></>}
       <button ref={toggle} className="cv-menu-toggle" type="button" aria-label={open ? "Close navigation" : "Open navigation"} aria-expanded={open} aria-controls="site-navigation" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
     </div>
     {open && navigation}

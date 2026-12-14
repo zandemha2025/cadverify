@@ -10,8 +10,6 @@ import {
 } from "@/components/ui/dialog";
 import { C, MONO } from "@/lib/verify/tokens";
 
-export const WELCOME_STORAGE_KEY = "proofshape_welcome_v2";
-
 export function WelcomeGuide({
   open,
   onOpenChange,

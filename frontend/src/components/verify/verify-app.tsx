@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { C, MONO, SANS } from "@/lib/verify/tokens";
 import {
   QTY_LADDER,
@@ -40,7 +41,7 @@ import { PartScreen } from "./part-screen";
 import { ToastProvider } from "./toast";
 import { ShortcutsOverlay } from "./shortcuts-overlay";
 import { CalibrationSwitcher } from "./calibration-switcher";
-import { WelcomeGuide, WELCOME_STORAGE_KEY } from "./welcome-guide";
+import { WelcomeGuide } from "./welcome-guide";
 import { designIdFromSearch, designRevisionFromSearch, importDesignStep } from "@/lib/verify/design-import";
 import {
   workspaceScreenFromSearch,
@@ -94,6 +95,7 @@ export function VerifyApp({
 }: {
   organizationAccess: OrganizationAccess | null;
 }) {
+  const router = useRouter();
   const activeOrganization = organizationAccess?.organizations.find(
     (org) => org.orgId === organizationAccess.activeOrgId,
   ) ?? null;
@@ -443,18 +445,9 @@ export function VerifyApp({
     return { ok: saved.ok, error: saved.error };
   }, [result]);
 
-  const rememberWelcomeSeen = useCallback(() => {
-    try {
-      window.localStorage.setItem(WELCOME_STORAGE_KEY, "1");
-    } catch {
-      // Private browsing can disable storage. The guide still works this visit.
-    }
-  }, []);
-
   const closeWelcome = useCallback(() => {
-    rememberWelcomeSeen();
     setWelcomeOpen(false);
-  }, [rememberWelcomeSeen]);
+  }, []);
 
   const startOwnUpload = useCallback(() => {
     closeWelcome();
@@ -462,9 +455,8 @@ export function VerifyApp({
   }, [closeWelcome, pickOwnFile]);
 
   const startDesign = useCallback(() => {
-    rememberWelcomeSeen();
-    window.location.assign("/designs");
-  }, [rememberWelcomeSeen]);
+    router.push("/designs");
+  }, [router]);
 
   const startMachines = useCallback(() => {
     closeWelcome();
@@ -474,14 +466,8 @@ export function VerifyApp({
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const forced = params.get("welcome") === "1";
-    let seen = false;
-    try {
-      seen = window.localStorage.getItem(WELCOME_STORAGE_KEY) === "1";
-    } catch {
-      seen = false;
-    }
-    if (forced || !seen) setWelcomeOpen(true);
     if (forced) {
+      setWelcomeOpen(true);
       params.delete("welcome");
       const next = params.toString();
       window.history.replaceState(null, "", `${window.location.pathname}${next ? `?${next}` : ""}`);

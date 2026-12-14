@@ -17,3 +17,14 @@ test("primary navigation answers the four questions people ask before starting",
     ["Company", "/company"],
   ]);
 });
+
+test("the first action opens an account or the workspace without a public upload", async () => {
+  const { accountEntry } = await import("./navigation.ts");
+  for (const password of [false, true]) for (const magic of [false, true]) {
+    assert.deepEqual(accountEntry(true, password, magic, true), { label: "Open ScaleCAD", href: "/app" });
+    assert.deepEqual(accountEntry(true, password, magic, false), { label: "Open ScaleCAD", href: "/verify" });
+    assert.deepEqual(accountEntry(false, password, magic, true), password || magic
+      ? { label: "Create account", href: "/signup" }
+      : { label: "Sign in", href: "/login" });
+  }
+});
