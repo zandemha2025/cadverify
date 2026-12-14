@@ -16,7 +16,7 @@ from unittest.mock import patch
 import httpx
 import operations_report
 from operations_drill import PHASES, release_checks
-from release_drill import prior_migration_refusal, proxy_result, startup_sweep, verify, verify_sweeps, web_environment
+from release_drill import prior_migration_refusal, proxy_result, startup_sweep, verify, verify_sweeps, wait_until_empty, web_environment
 from release_identity import (
     INTERMEDIATE_SCHEMA,
     PRIOR,
@@ -204,6 +204,28 @@ class ReleaseReviewTests(unittest.TestCase):
         issues = release_checks(data, SHA)
         self.assertIn("web_identity:aligned", issues)
         self.assertIn("worker_identity:aligned", issues)
+
+    def test_handoff_waits_for_a_second_quiet_period_after_new_work(self):
+        depths = iter([0, 0, 5, 1, 0, 0, 0, 0])
+        queue = SimpleNamespace(zcard=lambda _: next(depths))
+
+        def until_empty(probe, issue):
+            self.assertEqual([probe() for _ in range(8)], [False] * 7 + [True])
+
+        with (patch("release_drill.wait", side_effect=until_empty),
+              patch("release_drill.time.monotonic", side_effect=[0, .35, .4, .7, 1, 1.1, 1.2, 1.6])):
+            wait_until_empty(queue, "outage")
+
+        with patch("release_drill.wait", side_effect=RuntimeError("timeout")):
+            with self.assertRaisesRegex(RuntimeError, "did not drain before outage"):
+                wait_until_empty(queue, "outage")
+
+    def test_outage_starts_empty_and_cannot_take_credit_for_queued_startup_tasks(self):
+        data = example()
+        # A stopped worker left five startup jobs behind, then one upload.
+        data["observations"]["stopped"]["depth"] = 5
+        data["observations"]["backlog"]["depth"] = 6
+        self.assertIn("queue", release_checks(data, SHA))
 
     def test_altered_phases_are_rejected(self):
         original = example()

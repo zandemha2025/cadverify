@@ -142,7 +142,8 @@ def release_checks(receipt, sha):
             issues.append("traffic:" + phase)
         last = when
     rollback = observations["rollback"]
-    if observations["backlog"]["depth"] < 1 or observations["drained"]["depth"] != 0 or rollback["depth"] != 0:
+    if (observations["stopped"]["depth"] != 0 or observations["backlog"]["depth"] < 1
+            or observations["drained"]["depth"] != 0 or rollback["depth"] != 0):
         issues.append("queue")
     startup = receipt.get("rollback_startup")
     if (

@@ -81,6 +81,36 @@ def wait(probe, issue, seconds=120):
     raise RuntimeError(issue)
 
 
+def wait_until_empty(queue, phase):
+    """Let workers finish their scheduled jobs before a clean handoff.
+
+    A single sample can precede the startup jobs scheduled by the first
+    worker poll. Require continuous quiet over several polls. Never discard
+    queued work to advance a rehearsal.
+    """
+    empty_since = None
+    remaining = None
+
+    def observe():
+        nonlocal empty_since, remaining
+        try:
+            remaining = queue.zcard("arq:queue")
+        except redis.ConnectionError:
+            empty_since = None
+            raise
+        now = time.monotonic()
+        if remaining != 0:
+            empty_since = None
+        elif empty_since is None:
+            empty_since = now
+        return empty_since is not None and now - empty_since >= 0.5
+
+    try:
+        wait(observe, "Queue did not drain")
+    except RuntimeError as exc:
+        raise RuntimeError(f"Queue did not drain before {phase} ({remaining} jobs remaining)") from exc
+
+
 def port():
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -429,15 +459,19 @@ def transitions(root, env, queue, report, before, after):
             report["expanded_read"] = read_result(old, prior_path, sql)
             check(report["expanded_read"] == report["prior_result"], "Migration changed an earlier result")
             report["expanded_write"] = read_result(old, upload(old, 18), sql)
+            wait_until_empty(queue, "the first candidate worker")
         seed_watch(sql)
         with candidate_worker() as next_worker:
             observe("new_worker_prior_api", old, previous_web, next_worker, after, expanded, admit=False)
             report["sweeps"] = verify_sweeps(queue, sql, env["REDIS_URL"])
             report["compatible_result"] = read_result(old, upload(old, 15), sql)
+            wait_until_empty(queue, "the previous worker starts again")
     with after.api() as current, after.web(current) as (candidate_web, candidate_proxy):
         with before.worker(simulate_outage=True) as prior_worker:
             observe("stale_worker", current, candidate_web, prior_worker, after, expanded, admit=False)
+            wait_until_empty(queue, "the outage")
         stopped = observe("stopped", current, candidate_web, None, after, expanded, admit=False)
+        check(stopped["depth"] == 0 and queue.zcard("arq:queue") == 0, "Outage inherited work from an earlier phase")
         minute = datetime.now(UTC).replace(second=0, microsecond=0)
         start = time.monotonic()
         path = upload(current, 16)
@@ -451,7 +485,7 @@ def transitions(root, env, queue, report, before, after):
             elapsed = int((time.monotonic() - start) * 1000)
             report["candidate_result"] = result
             report["proxy"]["candidate"] = proxy_result(candidate_proxy, current, path, result)
-            wait(lambda: queue.zcard("arq:queue") == 0, "Queue did not drain")
+            wait_until_empty(queue, "rollback")
             drained = observe("drained", current, candidate_web, next_worker, after, expanded)
             check(drained["depth"] == 0, "Queue still occupied")
             queue_ms = int(sql("SELECT floor(extract(epoch from (started_at-created_at))*1000) "
@@ -461,6 +495,7 @@ def transitions(root, env, queue, report, before, after):
                       "admitted": stopped["admitted"], "duration_ms": elapsed, "queue_ms": queue_ms}
             report["diagnostic"] = sample
             report["illustrative_window"] = window([sample], minute + timedelta(minutes=1), 60000)
+            wait_until_empty(queue, "the candidate worker stops")
     depth = queue.zcard("arq:queue")
     check(depth == 0, "Candidate work remains queued at rollback")
     refusal = prior_migration_refusal(before)
