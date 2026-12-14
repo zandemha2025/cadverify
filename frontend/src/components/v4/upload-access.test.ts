@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accessReader, allowanceNote, initialAccess, uploadAccess } from "./upload-access.ts";
+import { accessReader, allowanceNote, checkoutNotice, initialAccess, uploadAccess } from "./upload-access.ts";
 
 const trial = { plan: "trial", unlimited: false, used: 1, cap: 5, remaining: 4, phone_verification_required: false };
 const phone = { ...trial, phone_verification_required: true };
@@ -101,4 +101,17 @@ test("role lookup failures leave a selection waiting until access is restored", 
   memberships = Response.json(team);
   await reader.refresh();
   assert.equal(access.uploadAccess, "ready");
+});
+
+test("a checkout return only confirms a plan the account actually has", () => {
+  assert.equal(checkoutNotice(initialAccess), "Checking your plan…");
+  for (const usage of [null, trial, { ...trial, plan: "pilot" }, { ...trial, plan: "pro", remaining: -1 }]) {
+    const text = checkoutNotice(uploadAccess(usage, team));
+    assert.doesNotMatch(text, /on Pro|Pro is active|receipt|checks are ready/i);
+    assert.match(text, /billing/i);
+  }
+  const pro = uploadAccess({ ...trial, plan: "pro", cap: 120 }, team);
+  assert.equal(checkoutNotice(pro), "Pro is active. 120 checks a month.");
+  assert.equal(checkoutNotice({ ...pro, uploadAccess: "pending" }), "Checking your plan…");
+  assert.doesNotMatch(checkoutNotice(uploadAccess(pro.usage, null)), /Pro is active/);
 });

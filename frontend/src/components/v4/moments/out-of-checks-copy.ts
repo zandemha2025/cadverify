@@ -1,6 +1,6 @@
 /**
  * Out of checks (X3), the words: Pro's price and monthly checks from the
- * public plans (GET /billing/plans, the same facts the pricing page shows), and
+ * public plans (GET /billing/plans), and
  * what happens to the file that was just refused. Pure, for node --test.
  */
 import { formatProPrice, type Plans } from "../../../lib/billing.ts";
@@ -12,7 +12,7 @@ export function outOfChecksCopy(plans: Plans | null, loaded: boolean, fileName: 
   const price = formatted ? formatted.replace(/\/mo$/, " / month").replace(/\/yr$/, " / year") : loaded ? "Price shown at checkout" : "…";
   const monthly = plans ? `${plans.pro.monthly_checks} checks every month` : loaded ? "Checks every month" : "…";
   const kept = fileName
-    ? `${fileName} wasn’t checked and used no check. It waits on this device for 2 hours and checks as soon as you upgrade.`
+    ? `No check was used for ${fileName}. This browser can reopen it for up to 2 hours in the same account and workspace. After upgrading, review the file and choose “Check it” to send it.`
     : null;
   return { price, monthly, kept };
 }

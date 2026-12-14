@@ -113,7 +113,7 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
     started.current = true;
     if (recoverHeld) {
       window.history.replaceState(window.history.state, "", R.check);
-      if (held.file) begin(held.file);
+      if (held.file) setPicked(held.file);
       return;
     }
     const ctx = checkContext(search);
@@ -206,7 +206,7 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
   if (f?.kind === "quota")
     return (
       <>
-        {/* The refused file stays picked here and waits on this device; it checks after an upgrade. */}
+        {/* A file held on this device still needs confirmation after checkout. */}
         <StartScreen file={picked ?? session.file} onFile={(file) => setPicked(file)} onClear={() => setPicked(null)} onCheck={() => begin(picked ?? session.file)} onLink={beginLink} carried={carried} />
         <OutOfChecks message={f.message} file={session.sample ? null : session.file} />
       </>

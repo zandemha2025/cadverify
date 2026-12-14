@@ -9,6 +9,20 @@ export function accountHeaders(userId: number): Record<string, string> {
 export const WORKSPACE_CHANGED = "scalecad:workspace-changed";
 export const UNCONFIRMED_WORKSPACE = "We couldn’t confirm the active workspace. No file was sent. Reopen Home and try again.";
 
+// Sign-in challenges can run before a workspace exists. Only these
+// authenticated settings routes accept a tab's expected identity.
+const sessionPaths = new Set([
+  "/api/auth/me/usage",
+  "/api/auth/password/initialize",
+  "/api/auth/two-step/status",
+  "/api/auth/two-step/enrol",
+  "/api/auth/two-step/enrol-confirm",
+  "/api/auth/two-step/disable",
+  "/api/auth/two-step/recovery-codes",
+  "/api/auth/two-step/org",
+  "/api/auth/two-step/sign-out-others",
+]);
+
 type RequestFn = (path: string, init?: RequestInit) => Promise<Response>;
 
 // The shell changes organizations by reloading the page. Until then, a fresh
@@ -21,7 +35,7 @@ export function workspaceBinding(
   function firstParty(path: string) {
     try {
       const url = new URL(path, origin);
-      return url.origin === origin && url.pathname.startsWith("/api/proxy/");
+      return url.origin === origin && (url.pathname.startsWith("/api/proxy/") || sessionPaths.has(url.pathname));
     } catch {
       return false;
     }

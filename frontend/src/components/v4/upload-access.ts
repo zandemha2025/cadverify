@@ -22,6 +22,14 @@ export const accessNotice = {
   viewer: null, phone: null, ready: null,
 };
 
+export function checkoutNotice({ usage, uploadAccess }: Access): string {
+  if (uploadAccess === "pending") return "Checking your plan…";
+  if (usage?.plan !== "pro" || uploadAccess === "failed" || uploadAccess === "changed") {
+    return "We couldn’t confirm a new plan. Check billing before trying again.";
+  }
+  return usage.cap ? `Pro is active. ${usage.cap} checks a month.` : "Pro is active.";
+}
+
 export function allowanceNote(usage: Usage | null): string | null {
   if (usage?.unlimited) return "Checks aren’t counted on your plan.";
   if (usage?.remaining === 0) return "No new checks left. You can still recheck a file you’ve already checked.";

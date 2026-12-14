@@ -25,7 +25,7 @@ export const WHERE: FactSection = {
     { k: "Saved parts", v: "A check can save the original CAD file and a copy in millimetres for costing. Repairs create a new part and leave the original unchanged." },
     { k: "3D views", v: "The workspace loads saved parts from the server and can keep previews in memory. For large files ScaleCAD can also save a 3D preview in GLB format alongside the part." },
     { k: "Failed checks", v: "A failed check can leave a file name, error details or files already saved. Temporary uploads can remain until cleanup succeeds." },
-    { k: "In this browser", v: "During verification or billing, this browser can store a small file with your account email. ScaleCAD stops using that copy after 2 hours." },
+    { k: "In this browser", v: "If you run out of checks, this browser can save a file with your account and workspace IDs. ScaleCAD can reopen it for up to 2 hours. Expired copies and older files linked by email can remain until the next successful lookup or save." },
     { k: "Large uploads", v: "To resume an upload, the browser stores the file name, size, modification time and fingerprint. Resume details expire after 23 hours. Expired data can remain on the device until cleared." },
     { k: "Older previews", v: "Older versions saved file names and 3D previews in this browser. The workspace tries to remove that cache when you open it. Other tabs can delay removal." },
   ],

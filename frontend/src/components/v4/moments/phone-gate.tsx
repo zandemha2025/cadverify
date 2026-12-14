@@ -18,7 +18,7 @@
  *
  * `<PhoneGate>` is the sheet (an `<aside class="sheet">`) around the steps.
  * `<PhoneGateView>` is the whole screen: the waiting part on the stage plus the sheet.
- * Same props, plus `fileName` (the part that checks after verification, if any).
+ * Same props, plus `fileName` (the part waiting for verification, if any).
  */
 import * as React from "react";
 import { accountPhone, PHONE_WORKSPACE_CHANGED } from "@/lib/account-phone";
@@ -378,7 +378,7 @@ export function PhoneGateView({
               <PartGlyph />
             </div>
             <b className="ph-no-capture" data-private dir="auto">{fileName}</b>
-            <span>{done ? "Ready to check" : "Checks after verification"}</span>
+            <span>{done ? "Ready to check" : "Waiting for verification"}</span>
           </div>
         ) : (
           <div className="wait swap">

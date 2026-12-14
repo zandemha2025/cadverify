@@ -12,9 +12,8 @@
  * - `usage`    pass a usage object if you already have one; otherwise the shell's is used
  *              (or it is read once).
  * - `plans`    the public plan facts (`getPlans()` on the server) for the Pro price.
- *              Without it they are read from /api/billing/plans (the pricing page's source).
- * - `file`     the file that was just refused. It waits on this device for this
- *              account and checks after an upgrade (Checkout returns to the app).
+ *              Without it they are read from /api/billing/plans.
+ * - `file`     the refused file, which can wait here for review after an upgrade.
  *
  * Focus moves into the dialog, Tab stays inside, Esc closes, focus returns.
  */
@@ -23,7 +22,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/ui/auth-provider";
 import { parsePlans, SALES_MAILTO, type Plans } from "@/lib/billing";
-import { browserPendingPartStore, holdPendingPart } from "@/lib/pending-part";
+import { browserPendingPartStore, holdPendingPart, type PendingPartOwner } from "@/lib/pending-part";
 import { UpgradeButton } from "@/components/billing/upgrade-button";
 import { accountHeaders } from "@/lib/workspace-binding";
 import { useShell } from "../shell";
@@ -31,6 +30,7 @@ import { R } from "../routes";
 import { cx } from "../ui";
 import { PILOT_HREF } from "./pilot-gate";
 import { useFocusTrap } from "./focus";
+import { useHeldOwner } from "./held-part";
 import { outOfChecksCopy, plainRefusal } from "./out-of-checks-copy";
 import "./moments.css";
 
@@ -108,29 +108,30 @@ export function OutOfChecks({
   file?: File | null;
 }) {
   const router = useRouter();
-  const { user } = useAuth();
+  const owner = useHeldOwner();
   const usage = useUsage(given);
   const { plans, loaded } = usePlans(givenPlans);
   const ref = React.useRef<HTMLElement>(null);
   const close = React.useCallback(() => (onClose ? onClose() : router.push(R.parts)), [onClose, router]);
   const onKeyDown = useFocusTrap(ref, close);
-  const [held, setHeld] = React.useState(false);
+  const [held, setHeld] = React.useState<{ file: File; owner: PendingPartOwner } | null>(null);
 
-  // The refused file waits for this account; after Checkout the app checks it.
   React.useEffect(() => {
-    if (!file || !user?.email) return;
+    if (!file || !owner) return;
     let live = true;
-    void holdPendingPart(browserPendingPartStore(), file, user.email).then((ok) => live && setHeld(ok));
+    void holdPendingPart(browserPendingPartStore(), file, owner).then((ok) => {
+      if (live) setHeld(ok ? { file, owner } : null);
+    });
     return () => {
       live = false;
     };
-  }, [file, user?.email]);
+  }, [file, owner]);
 
   const pro = usage?.plan === "pro";
   const cap = usage?.cap ?? 0;
   const used = usage?.used ?? cap;
   const checkout = plans ? plans.pro.checkout_available : undefined;
-  const copy = outOfChecksCopy(plans, loaded, file && held ? file.name : null);
+  const copy = outOfChecksCopy(plans, loaded, file && held?.file === file && held.owner === owner ? file.name : null);
   const why = plainRefusal(message);
 
   return (
@@ -162,9 +163,9 @@ export function OutOfChecks({
             <p className="smeta" role="status" style={{ marginTop: 8, overflowWrap: "anywhere" }}>
               {copy.kept}
             </p>
-          ) : file ? (
+          ) : file && owner ? (
             <p className="smeta" style={{ marginTop: 8, overflowWrap: "anywhere" }}>
-              {file.name} wasn’t checked and used no check. It stays picked on this page.
+              No check was used for {file.name}. You may need to choose it again if you leave this page.
             </p>
           ) : null}
         </div>

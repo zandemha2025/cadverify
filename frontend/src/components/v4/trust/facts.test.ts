@@ -42,7 +42,11 @@ test("the upload notice covers failed checks, retained previews and each separat
   assert.match(text, /failed check.*file name.*upload/i);
   assert.match(text, /large files.*3D preview.*GLB/i);
   assert.match(text, /older.*preview.*other tabs/i);
-  assert.match(text, /verification or billing.*file.*email/i);
+  const local = WHERE.rows.find(row => row.k === "In this browser")!.v;
+  assert.match(local, /out of checks.*account and workspace IDs/i);
+  assert.match(local, /reopen.*up to 2 hours/i);
+  assert.match(local, /expired.*older.*email.*remain.*lookup or save/i);
+  assert.doesNotMatch(local, /store.*with your account email|deleted after 2 hours/i);
   assert.ok(text.includes(PENDING_PART_TTL_MS / 3_600_000 + " hours"));
   assert.match(text, /resume.*file name.*fingerprint/i);
   assert.ok(text.includes(RESUME_TTL_MS / 3_600_000 + " hours"));

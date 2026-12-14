@@ -51,8 +51,7 @@ import type { OrganizationAccess } from "@/lib/organization-access";
 import { isLifetimeQuotaErrorMessage, isPhoneVerificationMessage } from "@/lib/api-recovery";
 import { useAuth } from "@/components/ui/auth-provider";
 import { UpgradeButton } from "@/components/billing/upgrade-button";
-import { browserPendingPartStore, takePendingPart } from "@/lib/pending-part";
-import { createHeldPartReader } from "./held-part";
+import { accountHeaders } from "@/lib/workspace-binding";
 import { PhoneGate } from "./phone-gate";
 import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
 import type { ServiceEnvironment } from "@/lib/verify/part-context";
@@ -143,15 +142,6 @@ export function VerifyApp({
   const { user } = useAuth();
   const [phoneRequired, setPhoneRequired] = useState(false);
   const [upgradedNotice, setUpgradedNotice] = useState(false);
-  // A part held through sign-in, waiting on phone verification if required.
-  const heldPart = useRef<{ email: string; file: File | null } | null>(null);
-  const [readHeldPart] = useState(() => createHeldPartReader(
-    async () => {
-      const usage = await fetch("/api/auth/me/usage").then((res) => (res.ok ? res.json() : null)).catch(() => null);
-      return usage?.phone_verification_required === true;
-    },
-    (email) => takePendingPart(browserPendingPartStore(), email),
-  ));
   const workspaceDestinationApplied = useRef(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   // The last part the user verified — so a material or inventory change can re-run
@@ -516,17 +506,19 @@ export function VerifyApp({
       });
   }, [hasActiveOrganization, runVerify]);
 
-  // Password and email-link sign-ins both arrive here after authentication.
   useEffect(() => {
-    const email = user?.email;
-    if (!hasActiveOrganization || !email) return;
-    return readHeldPart(email, (held, required) => {
-      if (held) setWelcomeOpen(false);
-      heldPart.current = required ? { email, file: held } : null;
-      setPhoneRequired(required);
-      if (!required && held) void runVerify(held);
-    });
-  }, [hasActiveOrganization, user?.email, readHeldPart, runVerify]);
+    if (!hasActiveOrganization || !user?.id) return;
+    const controller = new AbortController();
+    void fetch("/api/auth/me/usage", {
+      headers: accountHeaders(user.id), signal: controller.signal, cache: "no-store",
+    })
+      .then((res) => res.ok ? res.json() : null)
+      .then((usage) => {
+        if (!controller.signal.aborted) setPhoneRequired(usage?.phone_verification_required === true);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [hasActiveOrganization, user?.id]);
 
   // Back from Stripe Checkout: the webhook may land a moment later.
   useEffect(() => {
@@ -549,12 +541,8 @@ export function VerifyApp({
     setPhoneRequired(false);
     setUploadRejection(null);
     window.dispatchEvent(new Event("proofshape:usage-changed"));
-    const pending = heldPart.current;
-    heldPart.current = null;
-    if (pending && pending.email !== user?.email) return;
-    const next = pending?.file ?? latestFile.current;
-    if (next) void runVerify(next);
-  }, [runVerify, user?.email]);
+    if (latestFile.current) void runVerify(latestFile.current);
+  }, [runVerify]);
 
   // Recompute the retained file when returning from a changed machine inventory.
   useEffect(() => {
@@ -754,8 +742,8 @@ export function VerifyApp({
         {phoneBlocked && <PhoneGate onVerified={onPhoneVerified} />}
         {upgradedNotice && (
           <div role="status" style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 12, padding: "10px 20px", borderBottom: `1px solid ${C.hair}`, background: "#eef7f1", color: C.ink, fontSize: 13 }}>
-            <span style={{ fontWeight: 650 }}>You&apos;re on Pro.</span>
-            <span style={{ color: C.ink55 }}>Your monthly checks are ready. Your receipt is on its way by email.</span>
+            <span style={{ fontWeight: 650 }}>Back from checkout.</span>
+            <span style={{ color: C.ink55 }}>Review your plan and remaining checks in <Link href="/history">History</Link>.</span>
             <button type="button" aria-label="Dismiss" onClick={() => setUpgradedNotice(false)} style={{ marginLeft: "auto", border: 0, background: "transparent", cursor: "pointer", fontSize: 18, color: "inherit" }}>×</button>
           </div>
         )}

@@ -152,3 +152,42 @@ test("an upload identity lives only within one unchanged browser workspace", () 
   assert.equal(tab.identity(), null);
   assert.equal(tab.bind(12, "plant"), false);
 });
+
+test("plan and phone checks use this tab's account", async () => {
+  const sent: Headers[] = [];
+  const tab = workspaceBinding(() => {}, async (_, init) => {
+    sent.push(new Headers(init?.headers));
+    return Response.json({});
+  });
+  assert.equal((await tab.required("/api/auth/me/usage")).status, 409);
+  tab.bind(11, "first");
+  for (const path of ["/api/auth/me/usage", "/api/auth/me/usage?check=1"]) {
+    assert.equal((await tab.required(path)).status, 200);
+  }
+  for (const path of ["/api/auth/me/usage-extra", "https://other.example/api/auth/me/usage", "/api/auth/login"]) {
+    assert.equal((await tab.required(path)).status, 409);
+  }
+  assert.deepEqual(sent.map(h => h.get(ACCOUNT_HEADER)), ["11", "11"]);
+});
+
+test("only exact session settings routes take bound account headers", async () => {
+  const calls: Headers[] = [];
+  const tab = workspaceBinding(() => {}, async (_, init) => {
+    calls.push(new Headers(init?.headers));
+    return Response.json({});
+  });
+  tab.bind(47, "second");
+  for (const action of [
+    "two-step/status", "two-step/enrol", "two-step/enrol-confirm", "two-step/disable",
+    "two-step/recovery-codes", "two-step/org", "two-step/sign-out-others", "password/initialize",
+  ]) {
+    assert.equal((await tab.required("/api/auth/" + action)).status, 200);
+    assert.equal(calls.at(-1)?.get(ACCOUNT_HEADER), "47");
+    assert.equal(calls.at(-1)?.get(WORKSPACE_HEADER), "second");
+  }
+  for (const path of ["two-step/setup", "two-step/setup-confirm", "two-step/challenge",
+    "two-step/enrol-more", "password/initialize/", "password/reset", "signup", "logout"]) {
+    assert.equal((await tab.required("/api/auth/" + path)).status, 409);
+  }
+  assert.equal(calls.length, 8);
+});
