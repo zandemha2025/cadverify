@@ -123,9 +123,13 @@ async def get_upload_capabilities(
     except service.DirectUploadError as exc:
         raise _http_error(exc) from exc
     if purpose == service.PURPOSE_PART:
+        from src.api.routes import _max_upload_bytes
+
         budget = await recent_check_budget()
+        web = sizing.check_size_limits(sizing.check_memory_budget_bytes())
+        ceiling = _max_upload_bytes()
         capabilities["check_limits"] = {
-            "web": sizing.check_size_limits(sizing.check_memory_budget_bytes()),
+            "web": {name: min(size, ceiling) for name, size in web.items()},
             "worker": sizing.check_size_limits(budget) if budget is not None else None,
         }
     return capabilities

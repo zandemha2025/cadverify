@@ -238,12 +238,13 @@ async function tour(width) {
   await fits();
   await frame("make-buy-" + width);
   const faq = main.locator("details");
-  assert.equal(await faq.count(), 5);
+  const sizeAnswer = faq.filter({ hasText: "How large can my file be?" });
   for (const item of await faq.all()) {
     await item.locator("summary").tap();
     await item.locator("p").waitFor();
     await fits();
   }
+  assert.match(await sizeAnswer.innerText(), /2 GB.*lower limit.*before sending it.*unpacked first/s);
   await center(main.locator("#before").locator(".."));
   assert.match(await main.innerText(), /Members can delete.*only if no one else.*Viewers can’t delete/);
   await frame("trust-" + width);

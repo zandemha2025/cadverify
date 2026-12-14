@@ -83,7 +83,8 @@ def _client(role="analyst"):
     return TestClient(app)
 
 
-def test_only_authorized_part_capabilities_include_memory_limits(reports):
+def test_only_authorized_part_capabilities_include_memory_limits(reports, monkeypatch):
+    monkeypatch.setenv("MAX_UPLOAD_MB", "100")
     assert _client("viewer").get(PART).status_code == 403
     client = _client()
     assert "check_limits" not in client.get("/api/v1/uploads/capabilities").json()
@@ -92,9 +93,17 @@ def test_only_authorized_part_capabilities_include_memory_limits(reports):
     body = client.get(PART).json()
     assert body["purpose"] == "part" and body["resumable"] and body["checksum_required"]
     assert body["check_limits"] == {
-        "web": {k: sizing.largest_checkable_bytes(k, 3072 * MIB) for k in FORMATS},
+        "web": {k: min(100 * MIB, sizing.largest_checkable_bytes(k, 3072 * MIB)) for k in FORMATS},
         "worker": None,
     }
+
+
+def test_lower_request_cap_can_send_an_otherwise_small_part_to_the_worker(reports, monkeypatch):
+    monkeypatch.setenv("MAX_UPLOAD_MB", "2")
+    reports.zrangebyscore.return_value = [(str(3072 * MIB).encode(), NOW.timestamp())]
+    limits = _client().get(PART).json()["check_limits"]
+    assert limits["web"] == dict.fromkeys(FORMATS, 2 * MIB)
+    assert limits["worker"]["step"] > 2 * MIB
 
 
 def test_worker_reports_group_equal_budgets_and_publish_the_smallest_recent_one(reports, monkeypatch):
