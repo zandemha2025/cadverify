@@ -7,7 +7,7 @@ Use the **Website to first part (v4)** job on the pull request. It starts a disp
 1. At 320, 390 and 1440 pixels, check that **Create account** is visible without scrolling. One tap must reach the email and password fields. Sign in, sign up and switch forms without selecting a file. A managed deployment offers the company sign-in instead.
 2. Turn the bearing housing by dragging, tapping the controls and using the arrow keys. Change to X-ray. Open the video, close it with Escape and check focus. Block the video and follow **Explore the steps**.
 3. Reveal the highlighted walls, inspect the machine hours and compare 100, 1,000 and 10,000 parts. The lowest molding price requires a design change. The make-or-buy comparison returns to 100 parts. Check all five questions, the workflow pages, file policy and pilot path. Decline tracking. Require no file controls or file submissions.
-4. Use the form after a failed request. With file storage unavailable, a new account must still reach the workspace without a setup tour. Simulate a phone check, reload and verify that it precedes file selection. Do not send a text.
+4. Use the form after a failed request. With file storage unavailable, a new account must still reach the workspace without a setup tour. Delay the account lookup, fail it and retry. Confirm a viewer cannot choose a file. Simulate a phone check, reload and verify that it precedes file selection. Do not send a text.
 
 ## Check a part in the workspace
 
@@ -33,3 +33,12 @@ node frontend/scripts/encode-tour.mjs "$recording"
 ```
 
 The scripts check the capture manifest, frame hashes and displayed rates. Review the WebP crops, decoded movie, English captions, visible assumptions and `frontend/src/lib/site/product-demo.ts` against the recording before publishing.
+
+## Distinguish outcomes from clicks
+
+Use the existing analytics project only when the person opts in. In that population count unique visitors who reach the homepage, choose **Create account**, complete signup and open a saved result for their own part. Filter out visitors who signed in to an existing account. Use a fixed time window and report the window and counts alongside any percentage. Check phones separately from desktops. Never treat a missing event as proof someone abandoned the product.
+
+* `site_create_account_clicked`, `signup_completed` and `saved_part_result_opened` mark the main sequence. For the last event the v4 check must finish successfully, have a validation and save receipt, and focus the answer after **Open result**. This covers the immediate single-part check. It excludes other viewers of a record, stored worker jobs, historical visits and ineligible or failed results.
+* `site_demo_started` and `site_order_size_changed` describe optional exploration. Neither is required for signup. Compare visitors with and without those steps without assuming the demo caused the difference.
+* Count `pilot_request_received` separately. It records a request with a receipt, not a booked meeting. No form fields or receipt values go in this event.
+* Refuse analytics on Do Not Track and before consent. The visitor tool and session replay stay off the homepage, signup, workspace and supplier links. Never append file or part metadata, prices, email, receipt IDs or other user fields to the new event calls.

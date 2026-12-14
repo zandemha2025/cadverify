@@ -33,10 +33,13 @@ page.setDefaultTimeout(20_000);
 page.on("pageerror", error => { errors.push(error.name); });
 page.on("request", request => {
   if (request.method() === "POST") posts.push(pathOf(request));
-  if (/(posthog\.com|rb2b\.com|reb2b\.com)$/.test(new URL(request.url()).hostname)) errors.push("Unconsented analytics");
+  const url = new URL(request.url());
+  if (/(^|\.)(posthog\.com|rb2b\.com|reb2b\.com|ddwl4m2hdecbv\.cloudfront\.net)$/.test(url.hostname)) {
+    errors.push("Unconsented analytics");
+  }
 });
 page.on("response", response => {
-  if (response.status() >= 500 && !(response.status() === 503 && pathOf(response) === signup && response.headers()["x-journey-test"] === "retry")) errors.push("HTTP " + response.status());
+  if (response.status() >= 500 && !(response.status() === 503 && [signup, "/api/auth/me/usage"].includes(pathOf(response)) && response.headers()["x-journey-test"] === "retry")) errors.push("HTTP " + response.status());
 });
 
 function step(name) {
@@ -217,6 +220,59 @@ async function explore() {
 async function select(file, button = selectButton) {
   const [picker] = await Promise.all([page.waitForEvent("filechooser"), button.tap()]);
   await picker.setFiles(file);
+}
+
+async function proveWorkspaceAccess() {
+  step("Wait for access before offering a picker, then recover from a failed lookup");
+  const path = "**/api/auth/me/usage";
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route(path, async route => {
+    await pending;
+    await route.fulfill({ status: 503, headers: { "x-journey-test": "retry" }, json: {} });
+  });
+  const top = page.locator(".check-action");
+  try {
+    await page.goto(base + "/app", { waitUntil: "domcontentloaded" });
+    await main.getByText("Checking upload access…", { exact: true }).first().waitFor();
+    assert(await top.getByRole("button", { name: "Check a part", exact: true }).isDisabled());
+    assert.equal(await page.getByTestId("home-drop").count(), 0);
+    await frame("access-pending");
+  } finally {
+    release();
+  }
+  const retry = main.getByRole("button", { name: "Retry access", exact: true }).first();
+  await retry.waitFor();
+  assert.equal(await page.getByTestId("home-drop").count(), 0);
+  assert.equal(await top.getByRole("button", { name: "Check a part", exact: true }).count(), 0);
+  await fits();
+  await frame("access-failed");
+  await page.unroute(path);
+  await retry.tap();
+  await selectButton.waitFor();
+  assert(await top.getByRole("button", { name: "Check a part", exact: true }).isEnabled());
+  verified({ simulated: "delayed and refused usage", submittedFiles: 0 });
+
+  step("Viewers get an explanation before choosing or dropping a file");
+  const memberships = "**/api/proxy/orgs";
+  await page.route(memberships, async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    const current = await response.json();
+    current.organizations = current.organizations.map(o => ({ ...o, org_role: "viewer" }));
+    await route.fulfill({ response, json: current });
+  });
+  for (const screen of ["/app", "/app/check"]) {
+    await page.goto(base + screen, { waitUntil: "networkidle" });
+    await main.getByText(/Ask an admin for member access/).first().waitFor();
+    assert(await top.getByRole("button", { name: "Check a part", exact: true }).isDisabled());
+    assert.equal(await page.getByTestId("home-drop").count(), 0);
+    assert.equal(await main.locator('input[type=file]').count(), 0);
+    await fits();
+    await frame(screen === "/app" ? "viewer-home" : "viewer-check");
+  }
+  await page.unroute(memberships);
+  verified({ simulated: "viewer", submittedFiles: 0 });
 }
 
 async function privacy() {
@@ -539,6 +595,7 @@ try {
   await frame("workspace-390");
   verified({ newAccounts: 1, mandatoryTours: 0 });
 
+  await proveWorkspaceAccess();
   step("A required phone check is explained before file selection and survives reload");
   const usage = "**/api/auth/me/usage";
   await page.route(usage, async route => {
