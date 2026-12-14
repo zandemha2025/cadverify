@@ -88,11 +88,12 @@ async function checkMillingEvidence({ sheet, metal, decision, frame, fits }) {
       assert.doesNotMatch(await sheet.innerText(), /0 of \d+ (?:inputs )?from your file or shop/);
     }
     await toggle.click();
-    const detail = sheet.locator(".sure-d");
+    const detail = sheet.locator(".sure-d:visible");
     await detail.waitFor();
     assert((await detail.innerText()).includes(range + " · Based on cost assumptions"));
     if (axes === 5) {
-      await sheet.locator(".sure").evaluate(el => el.scrollIntoView({ block: "center" }));
+      assert.equal(await toggle.getAttribute("aria-controls"), await detail.getAttribute("id"));
+      await detail.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
       await fits();
       await frame(decision ? "finished-decision-evidence-320" : "finished-cost-evidence-1440");
     }

@@ -17,6 +17,7 @@ import {
   chartModel,
   compareByQty,
   compareByRates,
+  costedQtys,
   costsAt,
   crossText,
   decadeTicks,
@@ -25,6 +26,7 @@ import {
   defaultQty,
   displayQty,
   driverValue,
+  estimateFor,
   findingRows,
   formToOptions,
   governance,
@@ -32,7 +34,6 @@ import {
   historyRows,
   methodMatrix,
   methodsAt,
-  costedQtys,
   breakdownChoice,
   breakdownQuantity,
   nearestQty,
@@ -542,6 +543,20 @@ test("Summary, chart, and Compare use the same material, order size and range", 
     assert.deepEqual(compareByRates([{ id: "base", report: r }, { id: "shop", report: shop }], 100)
       .map(m => [m.material, ...m.cells.map(c => c.unit)]), [["PP", 8, null], ["PA12", 13, 11]]);
   }
+});
+
+test("a held, ambiguous or absent grade at a checked size cannot borrow another order’s price", () => {
+  const ten = est("wire_edm", 10, 17);
+  const hundred = est("wire_edm", 100, 9);
+  const unfinished = { ...ten, finish_machining_excluded: { per_part_usd: 4, once_usd: 100, source: "Upper bound" } };
+  for (const rows of [[unfinished], [ten, { ...ten, unit_cost_usd: 19 }], [{ ...ten, material: "SS316L" }]]) {
+    const r = report({ estimates: [...rows, hundred] });
+    assert.equal(estimateFor(r, "wire_edm", 10, hundred.material), null);
+    assert.equal(estimateFor(r, "wire_edm", 100, hundred.material), hundred);
+  }
+  const r = report({ estimates: [unfinished, hundred] });
+  assert.equal(estimateFor(r, "wire_edm", 10), null);
+  assert.equal(estimateFor(report({ estimates: [ten, hundred] }), "wire_edm", 12), ten);
 });
 
 test("Summary cannot interpolate a duplicate or a missing grade into an order we checked", () => {

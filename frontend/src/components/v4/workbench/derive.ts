@@ -207,6 +207,7 @@ export function breakdownQuantity(qs: readonly number[], param: string | null, i
 export function estimateFor(report: CostReport, process: string, qty: number, material?: string | null): CostEstimate | null {
   const rows = [...finishedRows(report).values()].filter((e): e is CostEstimate => !!e && e.process === process && (!material || e.material === material));
   const exact = rows.filter((e) => e.quantity === qty);
+  if (!exact.length && report.estimates.some((e) => e.process === process && e.quantity === qty)) return null;
   const pool = exact.length ? exact : rows;
   if (!pool.length) return null;
   const near = nearestQty([...new Set(pool.map((e) => e.quantity))], qty);
