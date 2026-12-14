@@ -262,3 +262,48 @@ test("a phone outage discovered after navigation retires a pending grant", async
   await reader.refresh();
   assert.equal(active.uploadAccess, "phone");
 });
+
+test("a new membership limit stops optional tools in the open tab while usage is still loading", async (t) => {
+  const dataset = { processors: "on" };
+  for (const [key, value] of Object.entries({ document: { documentElement: { dataset } }, window: new EventTarget() })) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => {
+      if (prior) Object.defineProperty(globalThis, key, prior);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+
+  let policy: unknown = { ...team, nonessential_processors: true };
+  let delay: Promise<void> | undefined;
+  const reader = accessReader(() => {}, async (path) => {
+    if (path.endsWith("/orgs")) return Response.json(policy);
+    await delay;
+    return Response.json(trial);
+  });
+  t.after(reader.cancel);
+
+  await reader.refresh();
+  assert.equal(dataset.processors, "on");
+  let finish!: () => void;
+  delay = new Promise<void>((resolve) => { finish = resolve; });
+  // A protected membership outside the active workspace can also limit this account.
+  policy = { ...team, nonessential_processors: false };
+  const pending = reader.refresh();
+  await new Promise((done) => setImmediate(done));
+  const whilePending = dataset.processors;
+  finish();
+  await pending;
+  assert.equal(whilePending, "off");
+  policy = { ...team, nonessential_processors: true };
+  await reader.refresh();
+  assert.equal(dataset.processors, "off", "only the next document may restore optional tools");
+
+  for (policy of [team, null, { ...team, nonessential_processors: "on" },
+    { ...team, nonessential_processors: true, upload_mode: "paused" },
+    { ...team, nonessential_processors: true, upload_mode: "controlled" }]) {
+    dataset.processors = "on";
+    await reader.refresh();
+    assert.equal(dataset.processors, "off");
+  }
+});

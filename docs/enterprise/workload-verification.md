@@ -36,6 +36,7 @@ run_workload_check -m pytest -p no:cacheprovider -q --tb=short \
     tests/test_compute_budget.py tests/test_compute_budget_api.py \
     tests/test_compute_budget_worker.py tests/test_single_flight_parse.py \
     tests/test_tenant_processors.py tests/test_validation_caps.py \
+    tests/test_processor_policy_pg.py tests/test_workspace_entry.py \
     tests/test_catalog_allowance.py > "$proof/tests.log" 2>&1 || rc=$?
 echo "$rc" > "$proof/tests.exit"
 tail -20 "$proof/tests.log"
@@ -59,6 +60,12 @@ A successful run exits zero with no skipped tests. The four counts after fixture
 | Resume an old retry or refresh a heartbeat during cleanup | The active job stays running. The sweep ends only the stopped worker, even with a one-job limit and an older healthy job. |
 
 The [cross-process test](../../backend/tests/test_tenant_workload_pg.py) starts a second interpreter. A cancelled caller's compute thread keeps its permit until the thread returns. The [processor check](../../backend/tests/test_tenant_processors.py) captures one permitted mock request and checks that synthetic filename and note markers are absent. Restricted requests produce no captured payload.
+
+## Check an open tab
+
+Run the [session journey](../../scripts/enterprise/session-browser.mjs) in the hosted workspace tests. Start with an unrestricted viewer. Keep Home open while the owner restricts the workspace in a separate session. Request a membership refresh in the viewer's tab. Verify that the same document now reports optional tools off. The [account test](../../backend/tests/test_processor_policy_pg.py) compares the refreshed policy with the one used on the next page load.
+
+From the repository root, run `cd frontend && node --test src/components/v4/upload-access.test.ts src/lib/analytics.test.ts src/lib/diagnostics-policy.test.ts` in a subshell. Delay the allowance response and confirm the membership result alone can stop new events. A failed or incomplete membership read also turns off the tools until the next full page load. Saved privacy choices stay intact. The check covers a refresh in the current app. An idle tab has no notice of the change until it contacts the service. The test does not inspect a third party's delivery queue.
 
 ## Interpret a failure
 

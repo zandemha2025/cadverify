@@ -36,7 +36,7 @@ from src.auth.rate_limit import limiter
 from src.auth.rbac import OrgAuthContext, OrgRole, Role, require_org_role, require_role
 from src.auth.require_api_key import SCOPE_READ_WRITE, AuthedUser
 from src.db.engine import get_db_session
-from src.services import org_service as svc
+from src.services import org_service as svc, tenant_processors
 from src.services import org_saml_service as saml_svc
 from src.services.tenant_ingress import workspace_upload_mode
 
@@ -242,7 +242,15 @@ async def list_orgs(
     mode = await workspace_upload_mode(request, session, memberships["active_org_id"])
     # The active membership alone cannot grant analyst access to a viewer.
     account_can_write = user.scope == SCOPE_READ_WRITE and Role(user.role).rank >= Role.analyst.rank
-    return {**memberships, "upload_mode": mode, "account_can_write": account_can_write}
+    # A protected membership outside the active workspace also stops optional tools.
+    processors = (
+        mode == "standard" and tenant_processors.destination_allowed("analytics")
+        and await tenant_processors.account_allowed(session, user.user_id)
+    )
+    return {
+        **memberships, "upload_mode": mode, "account_can_write": account_can_write,
+        "nonessential_processors": processors,
+    }
 
 
 @router.post("/switch", dependencies=[Depends(require_kill_switch_open)])

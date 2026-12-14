@@ -3,7 +3,8 @@
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import posthog from "posthog-js";
-import { ANALYTICS_PREFERENCES_EVENT, campaignForPage, clearCampaign, matchesAnalyticsAccount, optionalAnalytics, resetAccountAnalytics, signedOutSite, track } from "@/lib/analytics";
+import { inEnabledDocument, watchDocumentPolicy } from "@/lib/processors";
+import { ANALYTICS_PREFERENCES_EVENT, analyticsAllowed, campaignForPage, clearCampaign, matchesAnalyticsAccount, optionalAnalytics, resetAccountAnalytics, signedOutSite, track } from "@/lib/analytics";
 import { analyticsSurface, cleanAnalyticsEvent, isolatedMeasurement, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
 import {
   CHOICES_EVENT,
@@ -40,7 +41,8 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
   const [asked, setAsked] = React.useState(false);
   const [issue, setIssue] = React.useState<keyof typeof SAVE_WARNINGS | null>(null);
   const [showNotice, setShowNotice] = React.useState(false);
-  const free = blocked || trackingFreePath(path);
+  const permitted = React.useSyncExternalStore(watchDocumentPolicy, inEnabledDocument, () => !blocked);
+  const free = blocked || !permitted || trackingFreePath(path);
   const on = free ? NONE : effectiveChoices(choices);
 
   React.useEffect(() => {
@@ -97,7 +99,7 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
           maskCapturedNetworkRequestFn: () => null,
         },
         before_send: event => {
-          if (!effectiveChoices().analytics || trackingFreePath(location.pathname)) return null;
+          if (!analyticsAllowed()) return null;
           if (!matchesAnalyticsAccount(event?.properties.distinct_id)) return null;
           if (event?.event === "$snapshot" && (!effectiveChoices().recordings || !publicReplayAllowed(location.pathname, location.search, location.hash))) return null;
           const cleaned = cleanAnalyticsEvent(event, campaignForPage());

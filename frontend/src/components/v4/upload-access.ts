@@ -1,4 +1,5 @@
 import { phonePageAccess } from "./moments/phone-page-access.ts";
+import { restrictDocument } from "../../lib/processors.ts";
 import { API_BASE } from "../../lib/api-base.ts";
 
 export type Usage = {
@@ -121,7 +122,14 @@ export function accessReader(update: (access: Access) => void, request: (path: s
         return null;
       }
     };
-    const [usage, orgs] = await Promise.all([read("/api/auth/me/usage"), read(API_BASE + "/orgs")]);
+    const quota = read("/api/auth/me/usage");
+    const membership = read(API_BASE + "/orgs").then((reply) => {
+      if (current === controller && (reply?.nonessential_processors !== true || reply.upload_mode !== "standard")) {
+        restrictDocument();
+      }
+      return reply;
+    });
+    const [usage, orgs] = await Promise.all([quota, membership]);
     clearTimeout(timer);
     if (current !== controller) return;
     current = null;

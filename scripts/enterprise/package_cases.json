@@ -289,10 +289,17 @@
   "S07": {
     "title": "CAD isolation and external processing",
     "source": "docs/enterprise/trust.md#L67",
-    "shows": "In restricted mode, the test blocks tracing, SMS verification and customer record sync.",
-    "browser": [],
+    "shows": "The test blocks tracing, SMS and customer record sync in restricted mode. An open tab turns off optional tools when its membership refresh confirms a restriction.",
+    "browser": [
+      {
+        "journey": "session",
+        "label": "An open viewer tab stops optional tools on a restricted membership refresh"
+      }
+    ],
     "tests": [
       "backend/tests/test_tenant_processors.py::test_restricted_processor_block_and_allowed_capture",
+      "backend/tests/test_processor_policy_pg.py::test_browser_assignment_follows_most_restrictive_membership",
+      "frontend/src/components/v4/upload-access.test.ts::a new membership limit stops optional tools in the open tab while usage is still loading",
       "backend/tests/test_workspace_entry.py::test_sms_availability_does_not_waive_verification",
       "frontend/src/components/v4/upload-access.test.ts::a required phone check cannot be waived or started when messages are unavailable",
       "frontend/src/components/v4/moments/phone-page-access.test.ts::the phone page checks current SMS availability even if Home offered verification",

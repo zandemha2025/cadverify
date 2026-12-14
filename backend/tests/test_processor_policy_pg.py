@@ -16,15 +16,22 @@ async def test_browser_assignment_follows_most_restrictive_membership(lab, monke
     _, users, clients, _, _ = lab
     monkeypatch.delenv("ENTERPRISE_RESTRICTED", raising=False)
     monkeypatch.delenv("ENTERPRISE_PROCESSORS", raising=False)
-    assert (await me(users["owner"]))["nonessential_processors"] is True
+
+    async def check(role, expected):
+        assert (await me(users[role]))["nonessential_processors"] is expected
+        refreshed = await clients[role].get("/api/v1/orgs")
+        assert refreshed.status_code == 200
+        assert refreshed.json()["nonessential_processors"] is expected
+
+    await check("owner", True)
     await put(clients["owner"], 0, evidence(users))
     for role in ("owner", "viewer", "engineering"):
-        assert (await me(users[role]))["nonessential_processors"] is False
-    assert (await me(users["other"]))["nonessential_processors"] is True
+        await check(role, False)
+    await check("other", True)
     await put(clients["owner"], 1, profile(users, incident_hold=True))
-    assert (await me(users["owner"]))["nonessential_processors"] is False
+    await check("owner", False)
     monkeypatch.setenv("ENTERPRISE_PROCESSORS", "off")
-    assert (await me(users["other"]))["nonessential_processors"] is False
+    await check("other", False)
 
 
 async def test_restricted_membership_blocks_a_delayed_profile_opt_in(lab, monkeypatch):  # noqa: F811

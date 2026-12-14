@@ -42,7 +42,20 @@ await checkWorkspace(async (workspace) => {
   rec("A generated drawing and its saved decision are open",
     (await handle.innerText()).includes(approved.design.part_number) && (await drawingToggle.count()) === 1);
   await view(p, "before-restriction");
+  const viewerDocument = await colleague.locator("html").elementHandle();
+  const viewerPolicy = () => colleague.locator("html").getAttribute("data-processors");
+  const allowed = await viewerPolicy();
   await change(0, false, "restricted");
+  const [refreshed] = await Promise.all([
+    colleague.waitForResponse((r) => new URL(r.url()).pathname === "/api/proxy/orgs"),
+    colleague.evaluate(() => window.dispatchEvent(new Event("proofshape:usage-changed"))),
+  ]);
+  await colleague.locator('html[data-processors="off"]').waitFor({ state: "attached" });
+  rec("An open viewer tab stops optional tools on a restricted membership refresh",
+    allowed === "on" && refreshed.ok() && (await refreshed.json()).nonessential_processors === false &&
+      (await viewerPolicy()) === "off" && (await viewerDocument.evaluate((html) => html === document.documentElement)),
+  );
+  await viewerDocument.dispose();
   await refresh();
   await p.locator(".desk-geometry").waitFor({ state: "detached" });
   await button(p, "History").click();

@@ -79,8 +79,9 @@
     "artifact": "audit.png"
   },
   "session": {
-    "minimum": 21,
+    "minimum": 22,
     "required": [
+      "An open viewer tab stops optional tools on a restricted membership refresh",
       "Incident hold blocks owner",
       "Resolved hold restores standard account eligibility",
       "Owner can reach controls without a file picker",

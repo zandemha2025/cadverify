@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 
 from src.api import billing, org_routes
 from src.auth import phone_verify, validation_caps
+from src.services import tenant_processors
 from src.auth.dashboard_session import bind_boundary
 from src.auth.models import SessionUserRow
 from src.auth.require_api_key import AuthedUser, require_api_key
@@ -32,7 +33,11 @@ async def test_memberships_report_only_the_authenticated_workspace_policy(
     monkeypatch, restricted, incident, dedicated, active, mode, account_role, scope, may_write,
 ):
     monkeypatch.setenv("ENTERPRISE_RESTRICTED", "on" if dedicated else "off")
+    monkeypatch.setenv("ENTERPRISE_PROCESSORS", "on")
     monkeypatch.setattr(org_routes.limiter, "enabled", False)
+    unrestricted = not restricted and not incident
+    eligibility = AsyncMock(return_value=unrestricted)
+    monkeypatch.setattr(tenant_processors, "account_allowed", eligibility)
     memberships = {
         "active_org_id": active,
         "organizations": [{"org_id": key, "org_role": "admin", "is_active": key == active} for key in ("my-org", "other-org")],
@@ -56,7 +61,12 @@ async def test_memberships_report_only_the_authenticated_workspace_policy(
         assert response.headers["x-scalecad-workspace-changed"] == "1"
     else:
         assert response.status_code == 200
-        assert response.json() == {**memberships, "upload_mode": mode, "account_can_write": may_write}
+        assert response.json() == {
+            **memberships, "upload_mode": mode, "account_can_write": may_write,
+            "nonessential_processors": unrestricted and not dedicated,
+        }
+        if mode == "standard":
+            eligibility.assert_awaited_once_with(None, 7)
 
 
 @pytest.mark.asyncio

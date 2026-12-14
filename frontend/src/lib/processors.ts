@@ -14,3 +14,18 @@ export function allowForSession(deployment: boolean, signedIn: boolean, authoriz
 export function inEnabledDocument() {
   return typeof document !== "undefined" && document.documentElement.dataset.processors === "on";
 }
+
+const DISABLED = "scalecad:processors-disabled";
+
+export function watchDocumentPolicy(changed: () => void) {
+  window.addEventListener(DISABLED, changed);
+  return () => window.removeEventListener(DISABLED, changed);
+}
+
+// Only a fresh server-rendered document may enable tools. A restriction takes
+// effect before the next SDK callback, without changing the visitor's choices.
+export function restrictDocument() {
+  if (!inEnabledDocument()) return;
+  document.documentElement.dataset.processors = "off";
+  window.dispatchEvent(new Event(DISABLED));
+}
