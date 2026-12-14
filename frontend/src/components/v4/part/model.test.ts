@@ -251,6 +251,25 @@ test("the chart places quantities on a log axis and snaps drags to computed poin
   assert.equal(c.lines.find((l) => l.code === "mjf")!.stroke, "#5B3FC4");
 });
 
+test("a narrow price chart keeps every quantity selectable while making room for axis labels", () => {
+  const methods = buildMethods(fixture());
+  const qs = [1, 100, 1000, 2000, 5000, 10000];
+  for (const size of [{ width: 324, height: 232 }, { width: 692, height: 315 }, { width: 960, height: 400 }]) {
+    const c = chartModel(methods, qs, 100, "dlp", 4064, size);
+    assert.deepEqual([c.width, c.height], [size.width, size.height]);
+    for (const q of qs) {
+      assert(c.x(q) > 0 && c.x(q) < size.width);
+      assert.equal(c.qFromX(c.x(q)), q);
+    }
+    assert(c.crossoverX! > c.x(2000) && c.crossoverX! < c.x(5000));
+    assert.equal(c.gridX.at(0)?.label, "1");
+    assert.equal(c.gridX.at(-1)?.label, "10,000");
+    for (let i = 1; i < c.gridX.length; i++) assert(c.gridX[i].x - c.gridX[i - 1].x >= 52);
+    for (let i = 1; i < c.gridY.length; i++) assert(c.gridY[i - 1].y - c.gridY[i].y >= 18);
+    assert(c.lines.every((line) => line.cy === null || line.cy > 0 && line.cy < size.height));
+  }
+});
+
 test("machines say whether they can make it, and why not", () => {
   const f = fixture();
   const methods = buildMethods(f);

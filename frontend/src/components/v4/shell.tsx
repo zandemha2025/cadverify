@@ -204,7 +204,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             ))}
           </nav>
           <button className="find" type="button" onClick={() => palette.setOpen(true)} aria-keyshortcuts="Meta+K Control+K">
-            {searchWords(palette.extra).button}
+            <span className="find-copy">{searchWords(palette.extra).button}</span>
             <span className="kbd" aria-hidden="true">⌘K</span>
           </button>
           <span className="check-action" title={checkBlocked ?? undefined}>

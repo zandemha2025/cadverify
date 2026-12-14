@@ -138,9 +138,50 @@
 .ob .pv .tick{display:flex;flex-direction:column;gap:4px}
 .ob .pv .gate{margin:6px 12px 0;color:var(--warn);font-size:12.5px}
 .ob .pv .ptoast{position:absolute;left:calc(33% - 200px);bottom:104px;width:400px;z-index:8}
-.ob .pv .crossover{position:absolute;top:18px;width:max-content;max-width:42%;font-size:11.5px;line-height:1.4;background:rgba(255,255,255,.94);color:#663abf;overflow-wrap:anywhere}
-.ob .pv .layer .lbl{max-width:30%;white-space:normal;overflow-wrap:anywhere}
-.ob .pv .chart-hit{position:absolute;left:0;top:0;width:760px;height:400px;cursor:ew-resize;touch-action:none}
+/* The part, chart and process sheet have separate space. A short screen can scroll
+   the chart column without moving the sheet or covering the quantity controls. */
+.ob .pv .cost-phone,.ob .pv .cost-plot.off{display:none}
+.ob .pv .cost-quantities{flex-wrap:wrap;border-radius:16px}
+.ob .pv .cost-chart-head,.ob .pv .cost-readout,.ob .pv .cost-key{
+  display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap
+}
+.ob .pv .cost-readout{font-size:12.5px;line-height:1.45;overflow-wrap:anywhere}
+.ob .pv .cost-selected{font-weight:600}
+.ob .pv .crossover{color:#663abf}
+.ob .pv .crossover::before{content:"";display:inline-block;height:12px;margin-right:7px;border-left:2px dotted currentColor;vertical-align:-1px}
+.ob .pv .cost-key{justify-content:flex-start;gap:4px 14px;font-size:12px;color:var(--ink2)}
+.ob .pv .cost-key span:last-child{margin-left:auto}
+.ob .pv .cost-key span:not(:last-child)::before{content:"";display:inline-block;width:16px;border-top:3px solid var(--ink);margin-right:5px;vertical-align:3px}
+.ob .pv .cost-key span:nth-child(2)::before{border-top:2px solid #5B3FC4}
+.ob .pv .cost-key span:nth-child(3)::before{border-top:2px dashed #7A4FD6}
+.ob .pv .cost-plot .card{display:grid;grid-template-rows:auto auto minmax(220px,1fr) auto;gap:10px;padding:14px;min-height:100%}
+.ob .pv .cost-surface{position:relative;min-width:0}
+.ob .pv .cost-surface svg{position:absolute;inset:0}
+.ob .pv .chart-hit{position:absolute;inset:0;cursor:ew-resize;touch-action:none}
+@media (width > 900px){
+  .ob .pv .stage:has(>.cost-plot:not(.off)){
+    right:480px;bottom:94px;display:grid;grid-template-columns:minmax(0,1fr) clamp(124px,13vw,178px);
+    grid-template-rows:auto auto minmax(min-content,1fr);align-content:start;gap:10px;padding:16px;
+    overflow-y:auto;overflow-x:hidden
+  }
+  .ob .pv .stage:has(>.cost-plot:not(.off))>.hud{position:relative;inset:auto;grid-area:1/1;min-width:0;max-width:none}
+  .ob .pv .stage:has(>.cost-plot:not(.off))>.ptools{position:relative;inset:auto;grid-area:2/1/3/-1;justify-content:flex-start}
+  .ob .pv .stage:has(>.cost-plot:not(.off))>.obj.l-cost{
+    position:relative;inset:auto;grid-area:1/2;align-self:center;width:100%;height:auto;aspect-ratio:1;transform:none
+  }
+  .ob .pv .stage:has(>.cost-plot:not(.off))>.no3d.l-cost{
+    position:relative;inset:auto;grid-area:1/2;width:100%;height:auto;padding:10px;overflow-wrap:anywhere;transform:none
+  }
+  .ob .pv .stage:has(>.cost-plot:not(.off))>.no3d.l-cost svg,.ob .pv .stage:has(>.cost-plot:not(.off))>.floor{display:none}
+  .ob .pv .cost-plot{position:relative;grid-area:3/1/4/-1;min-width:0;max-width:1024px}
+  .ob .pv>.dial{left:max(18px,calc(33% - 330px));width:min(660px,calc(100% - 36px))}
+  .ob .pv>.dial button small{font-size:11px}
+}
+@media (max-width:900px){
+  .ob .pv .cost-phone{display:grid;gap:8px;padding:10px 8px}
+  .ob .pv .cost-phone .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ob .pv .cost-phone .seg button{padding:0 2px;text-align:center;overflow-wrap:anywhere;min-height:44px;height:auto}
+}
 .ob .pv .chart-hit:focus-visible{outline:2px solid var(--file);outline-offset:2px;border-radius:12px}
 .ob .pv .askchips{display:flex;gap:6px;padding:0 12px 6px;overflow-x:auto;scrollbar-width:none}
 .ob .pv .askchips .btn{height:28px;padding:0 10px;font-size:12.5px;flex:none}
@@ -188,7 +229,7 @@
 @media (max-width:900px){.ob .pv .on-desk{display:none}.ob .pv .on-phone{display:inline}}
 @media (prefers-reduced-motion:reduce){.ob .pv .st.now .m::after{animation:none}}
 .ob .pv .rank .mr>span:first-child{min-width:0}
-@media (min-width:901px){
+@media (width > 900px){
 /* On large screens the ranked rows slide between fixed positions. */
 .ob .pv .rank{height:var(--rank-height)}
 .ob .pv .rank .mr{height:52px;transform:translateY(var(--rank-top))}

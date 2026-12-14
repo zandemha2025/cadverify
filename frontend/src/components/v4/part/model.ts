@@ -743,12 +743,18 @@ export interface ChartModel {
 
 const NICE = [0.1, 0.3, 1, 3, 10, 30, 100, 300, 1000, 3000, 10000, 30000, 100000, 300000];
 
-export function chartModel(methods: Method[], qs: number[], q: number, selected: string | null, crossover: number | null): ChartModel {
-  const width = 760;
-  const top = 16;
-  const bottom = 340;
-  const left = 90;
-  const right = 690;
+export function chartModel(
+  methods: Method[],
+  qs: number[],
+  q: number,
+  selected: string | null,
+  crossover: number | null,
+  { width, height } = { width: 760, height: 400 },
+): ChartModel {
+  const top = 14;
+  const bottom = height - 32;
+  const left = Math.max(64, Math.min(90, width * 0.15));
+  const right = width - Math.max(38, Math.min(70, width * 0.1));
   const priced = methods.filter(isPriced);
   const vals = priced.flatMap((m) => [...m.prices.values()].map((e) => e.unit_cost_usd)).filter((v) => v > 0);
   const lo = vals.length ? Math.min(...vals) * 0.8 : 1;
@@ -758,8 +764,20 @@ export function chartModel(methods: Method[], qs: number[], q: number, selected:
   const span = lqMax - lqMin || 1;
   const x = (qq: number) => left + ((Math.log10(Math.max(qq, 1e-9)) - lqMin) / span) * (right - left);
   const y = (v: number) => top + ((Math.log(hi) - Math.log(Math.max(v, lo))) / (Math.log(hi) - Math.log(lo) || 1)) * (bottom - top);
-  const gridY = NICE.filter((v) => v >= lo && v <= hi).map((v) => ({ y: y(v), label: "$" + v.toLocaleString("en-US") }));
-  const gridX = qs.map((qq) => ({ x: x(qq), label: qtyWord(qq) }));
+  // Prune labels only. The line geometry, pointer snapping and keyboard order use every quantity.
+  const gridY: ChartModel["gridY"] = [];
+  for (const v of NICE) {
+    if (v < lo || v > hi) continue;
+    const last = gridY.at(-1);
+    if (!last || last.y - y(v) >= 18) gridY.push({ y: y(v), label: "$" + v.toLocaleString("en-US") });
+  }
+  const gridX: ChartModel["gridX"] = [];
+  for (const qq of qs) {
+    const last = gridX.at(-1);
+    const end = qs[qs.length - 1];
+    if (last && (x(qq) - last.x < 52 || (qq !== end && x(end) - x(qq) < 52))) continue;
+    gridX.push({ x: x(qq), label: qtyWord(qq) });
+  }
   const lines: ChartLine[] = priced.map((m) => {
     const isSel = m.code === selected;
     const draft = m.verdict === "bad";
@@ -785,7 +803,7 @@ export function chartModel(methods: Method[], qs: number[], q: number, selected:
     for (const qq of qs) if (Math.abs(x(qq) - px) < Math.abs(x(best) - px)) best = qq;
     return best;
   };
-  return { width, height: 400, x, y, gridY, gridX, lines, crossoverX, qFromX };
+  return { width, height, x, y, gridY, gridX, lines, crossoverX, qFromX };
 }
 
 /** The model's own price for a method at ``target`` parts (ce-06): read from the structure

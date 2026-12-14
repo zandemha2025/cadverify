@@ -176,23 +176,32 @@ async function openCosts(result, mobile) {
   const sheet = page.getByRole("complementary", { name: "The answer" });
   const group = sheet.getByText(/^At [\d,]+, cheapest first$/);
   await group.waitFor();
-  const quantity = Number((await group.innerText()).match(/[\d,]+/)[0].replaceAll(",", ""));
-  const values = result.estimates.filter(row => row.quantity === quantity)
-    .map(row => row.unit_cost_usd).filter(Number.isFinite).map(value => value.toLocaleString("en-US",
-      { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-  const ranking = sheet.locator(".rank .mr .c.num");
-  await ranking.first().scrollIntoViewIfNeeded();
-  const displayed = (await ranking.allInnerTexts()).map(v => v.trim());
-  assert(displayed.length > 0, "Expected unit costs");
-  let prior = -1;
-  for (const value of displayed) {
-    const index = values.indexOf(value);
-    assert.notEqual(index, -1, "Displayed unit cost differs from the estimate at the shown quantity");
-    values.splice(index, 1);
-    const amount = Number(value.replace(/[$,]/g, ""));
-    assert(amount >= prior, "The lowest cost must appear first");
-    prior = amount;
+  async function verifyPrices() {
+    const quantity = Number((await group.innerText()).match(/[\d,]+/)[0].replaceAll(",", ""));
+    const values = result.estimates.filter(row => row.quantity === quantity)
+      .map(row => row.unit_cost_usd).filter(Number.isFinite).map(value => value.toLocaleString("en-US",
+        { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+    const ranking = sheet.locator(".rank .mr .c.num");
+    await ranking.first().waitFor();
+    const displayed = (await ranking.allInnerTexts()).map(v => v.trim());
+    assert(displayed.length > 0, "Expected unit costs");
+    let prior = -1;
+    for (const value of displayed) {
+      const index = values.indexOf(value);
+      assert.notEqual(index, -1, "Displayed unit cost differs from the estimate at the shown quantity");
+      values.splice(index, 1);
+      const amount = Number(value.replace(/[$,]/g, ""));
+      assert(amount >= prior, "The lowest cost must appear first");
+      prior = amount;
+    }
+    return { quantity, displayedCostsMatched: displayed.length };
   }
+  const initial = await verifyPrices();
+  const orders = page.getByRole("group", { name: "Quantity", exact: true });
+  const sizes = orders.getByRole("button");
+  const counts = await sizes.count();
+  assert(counts > 1, "Expected multiple measured quantities");
+  await orders.evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
   await fits();
   await frame(mobile ? "cost-320" : "cost-1440");
   if (mobile) {
@@ -202,8 +211,18 @@ async function openCosts(result, mobile) {
       && row.querySelector("small").scrollWidth <= row.querySelector("small").clientWidth + 1
       && (i === 0 || row.getBoundingClientRect().top >= els[i-1].getBoundingClientRect().bottom - 1)));
     assert(fullNames, "Process names and route details must fit without overlap");
+    for (const choice of await sizes.all()) {
+      assert(await unobstructed(choice), "Covered phone quantity");
+    }
+    await sizes.last().tap();
+    const updated = await verifyPrices();
+    assert.equal(updated.quantity, Number((await sizes.last().innerText()).replaceAll(",", "")));
+    assert.notEqual(updated.quantity, initial.quantity);
+    await frame("cost-quantity-320");
+    await orders.getByRole("button", { name: initial.quantity.toLocaleString("en-US"), exact:true }).tap();
+    assert.deepEqual(await verifyPrices(), initial);
     await rows.first().focus();
-    for (let i = 1; i < displayed.length; i++) {
+    for (let i = 1; i < initial.displayedCostsMatched; i++) {
       await page.keyboard.press("Tab");
       assert(await rows.nth(i).evaluate(btn => btn === document.activeElement), "Price order is also tab order");
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -217,7 +236,22 @@ async function openCosts(result, mobile) {
     const slider = page.getByRole("slider", { name: "Quantity", exact: true });
     for (const [width, height] of [[1280, 720], [1024, 768], [901, 768], [1440, 900]]) {
       await page.setViewportSize({width, height});
+      await orders.evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
+      await page.waitForFunction(() => {
+        const plot = document.querySelector(".cost-surface");
+        return plot && Math.abs(plot.querySelector("svg").width.baseVal.value - plot.clientWidth) <= 1;
+      });
       await frame("chart-" + width);
+      for (const choice of await sizes.all()) {
+        assert(await unobstructed(choice), "The answer covers a quantity at " + width);
+      }
+      const panelBox = await sheet.boundingBox();
+      const plotBox = await slider.boundingBox();
+      assert(plotBox.x + plotBox.width < panelBox.x, "The chart runs under the answer");
+      await sizes.first().tap();
+      assert.equal((await verifyPrices()).quantity, Number((await sizes.first().innerText()).replaceAll(",", "")));
+      await sizes.last().tap();
+      assert.equal((await verifyPrices()).quantity, Number((await sizes.last().innerText()).replaceAll(",", "")));
     }
     for (const key of ["Home", "End"]) {
       await slider.press(key);
@@ -226,17 +260,18 @@ async function openCosts(result, mobile) {
       await slider.evaluate(el => Promise.all(el.parentElement.getAnimations({ subtree:true }).map(a => a.finished)));
       await frame("cost-" + key.toLowerCase());
       assert(await slider.evaluate(el => {
-        const edge = el.getBoundingClientRect();
-        const labels = [...el.parentElement.querySelectorAll(".crossover, .lbl")];
+        const card = el.closest(".card");
+        const edge = card.getBoundingClientRect();
+        const labels = [...card.querySelectorAll(".crossover, .cost-selected")];
         return labels.length === 2 && labels.every(label => {
           const r = label.getBoundingClientRect();
-          return r.left >= edge.left && r.right <= edge.right && r.top >= edge.top && r.bottom <= edge.bottom;
+          return r.left >= edge.left && r.right <= edge.right && r.top >= edge.top && r.bottom <= el.getBoundingClientRect().top && label.scrollWidth <= label.clientWidth + 1;
         });
       }), "Selected cost and crossover must stay within the chart at either quantity limit");
       assert.match(await slider.getAttribute("aria-valuetext"), /selected/);
     }
   }
-  return { quantity, displayedCostsMatched: displayed.length };
+  return { ...initial, quantityButtons: counts, changedQuantityMatched: true };
 }
 
 async function result(file, action) {
