@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 from fastapi import FastAPI, Response
 from httpx import ASGITransport, AsyncClient
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from ulid import ULID
 
 from src.auth import keys_api
@@ -266,8 +266,8 @@ async def test_rotate_audit_failure_never_commits_revocation(monkeypatch):
 
     session = AsyncMock()
     session.execute.side_effect = [
+        Result(("org-1", "member")),
         Result(("rotate-me", "org-1", "oldpref", "read", None)),
-        Result(("member",)),
         Result((99,)),
     ]
 
@@ -292,3 +292,69 @@ async def test_rotate_audit_failure_never_commits_revocation(monkeypatch):
         await keys_api.rotate_key(7, Response(), user_id=1)
 
     session.commit.assert_not_awaited()
+
+
+_ENDPOINTS = (
+    ("GET", "", None),
+    ("GET", "/org", None),
+    ("POST", "", {"name": "New connection"}),
+    ("POST", "/7/rotate", None),
+    ("PATCH", "/7", {"name": "Changed"}),
+    ("DELETE", "/7", None),
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,path,body", _ENDPOINTS)
+async def test_key_settings_refuse_a_stale_workspace_before_any_write(monkeypatch, method, path, body):
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    row = MagicMock()
+    row.first.return_value = ("current", "admin")
+    session.execute.return_value = row
+    monkeypatch.setattr(keys_api, "_session", lambda: lambda: session)
+    async with _client(1) as client:
+        r = await client.request(method, "/api/v1/keys" + path, json=body,
+                                 headers={"X-ScaleCAD-Workspace-ID": "previous"})
+    assert r.status_code == 409
+    assert r.headers["X-ScaleCAD-Workspace-Changed"] == "1"
+    assert r.json()["detail"]["code"] == "workspace_changed"
+    session.commit.assert_not_awaited()
+    assert all(str(c.args[0]).lstrip().startswith("SELECT") for c in session.execute.await_args_list)
+
+
+@_requires_pg
+@pytest.mark.asyncio
+async def test_stale_key_actions_leave_the_current_workspace_unchanged(org):
+    async with _client(org.users["admin"]) as client:
+        path = "/api/v1/keys"
+        current = {"X-ScaleCAD-Workspace-ID": org.id}
+        created = await client.post(path, headers=current, json={"name": "Workshop"})
+        assert created.status_code == 200
+        key_id = created.json()["id"]
+        stale = {"X-ScaleCAD-Workspace-ID": org.other_id}
+        for method, suffix, body in _ENDPOINTS:
+            url = path + suffix.replace("/7", f"/{key_id}")
+            refused = await client.request(method, url, headers=stale, json=body)
+            assert refused.status_code == 409 and refused.headers["X-ScaleCAD-Workspace-Changed"] == "1"
+        listed = (await client.get(path, headers=current)).json()
+        assert [(k["id"], k["name"], k["revoked_at"]) for k in listed] == [(key_id, "Workshop", None)]
+
+
+@pytest.mark.asyncio
+async def test_key_read_pins_the_verified_membership_and_rejects_multiple_hints(monkeypatch):
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    member, keys = MagicMock(), MagicMock()
+    member.first.return_value = ("shop", "member")
+    keys.all.return_value = []
+    session.execute.side_effect = [member, keys]
+    monkeypatch.setattr(keys_api, "_session", lambda: lambda: session)
+    expected = ("X-ScaleCAD-Workspace-ID", "shop")
+    async with _client(1) as client:
+        response = await client.get("/api/v1/keys", headers=[expected, expected])
+        assert response.status_code == 409
+        session.execute.assert_not_called()
+        response = await client.get("/api/v1/keys", headers=[expected])
+        assert response.status_code == 200 and response.json() == []
+    assert session.execute.await_args_list[1].args[1] == {"o": "shop", "u": 1}
