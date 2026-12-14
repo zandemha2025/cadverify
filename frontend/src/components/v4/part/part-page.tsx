@@ -285,7 +285,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
     arrival.current = null;
     const price = saved?.latest;
     if (session || recordId !== initialRecordId || !price?.result || price.id !== recordId || price.mesh_hash !== partKey) return;
-    if (getStoredCheck(id)) showPartAnswer(() => track("saved_part_result_opened"));
+    showPartAnswer(() => track("saved_part_result_opened"), () => getStoredCheck(id) !== null);
   }, [lens, partKey, initialRecordId, recordId, state, saved, session]);
 
   if (!lens) return null;
