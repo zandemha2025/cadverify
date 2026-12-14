@@ -1,16 +1,7 @@
 /**
- * The signed-in account supplies its own number through GET /account/phone.
- * Only the result of sending a code crosses the sign-up redirect in this tab.
- *
- * When free checks need a verified phone, creating the account sends the code
- * to the number typed there at once, and the phone check opens on "Enter code"
- * instead of asking for the number again. Another account in the same tab
- * must never inherit this step or the previous account's error.
- *
- * Why a code didn't go is shown only on the way from sign-up to the phone
- * check (ERROR_FRESH_MS): a refusal such as "Try again in 9 minutes" is true
- * when it's said, not on a visit an hour later. After that, Send code asks the
- * server again and shows its current answer.
+ * Older sign-up pages could request a code before opening the workspace.
+ * Only resume a recent request for the same signed-in account. The number
+ * comes from GET /account/phone. New accounts start verification in the app.
  */
 
 export type SignupPhone = {
@@ -30,15 +21,6 @@ export const CODE_FRESH_MS = 10 * 60 * 1000;
 export const RESEND_S = 30;
 /** A sign-up's reason for not sending is shown on the phone check only this soon after. */
 export const ERROR_FRESH_MS = 60 * 1000;
-
-export function rememberSignupPhone(store: KV | null, userId: number, value: SignupPhone, now = Date.now()): void {
-  if (!Number.isSafeInteger(userId) || userId <= 0) return clearSignupPhone(store);
-  try {
-    store?.setItem(KEY, JSON.stringify({ userId, sentAt: value.sentAt, error: value.error, at: now }));
-  } catch {
-    clearSignupPhone(store);
-  }
-}
 
 export function readSignupPhone(store: KV | null, userId: number, now = Date.now()): SignupPhone | null {
   try {
