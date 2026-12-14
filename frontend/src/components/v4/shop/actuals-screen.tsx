@@ -30,6 +30,7 @@ import {
   bandPos,
   countRecords,
   loggedUnitCost,
+  replyPartLabel,
   parseJob,
   rangeOf,
   type GtRecord,
@@ -508,14 +509,14 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
               <div style={{ minWidth: 0 }}>
                 {r.evidence_sha256 ? (
                   <Link href={R.part(r.evidence_sha256)} style={{ fontWeight: 600, overflowWrap: "anywhere", color: "inherit" }}>
-                    {r.part_id}
+                    <bdi>{r.unverified_quote ? replyPartLabel(r) : r.part_id}</bdi>
                   </Link>
                 ) : (
-                  <b style={{ overflowWrap: "anywhere" }}>{r.part_id}</b>
+                  <b style={{ overflowWrap: "anywhere" }}><bdi>{r.unverified_quote ? replyPartLabel(r) : r.part_id}</bdi></b>
                 )}
                 <small>
                   {[
-                    r.part_number,
+                    r.unverified_quote ? null : r.part_number,
                     procName(r.process),
                     r.machine ? `on ${r.machine}` : null,
                     r.source && !/STAND-IN/i.test(r.source) ? r.source : null,
@@ -529,7 +530,8 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
                 </small>
                 {r.unverified_quote ? (
                   <details style={{ overflowWrap: "anywhere" }}>
-                    <summary>Review reply · {r.shop || "Shop not given"}</summary>
+                    <summary>Review reply · <bdi>{r.shop || "Shop not given"}</bdi></summary>
+                    <small>Part <bdi>{r.part_id}</bdi></small>
                     <small style={{ whiteSpace: "pre-wrap" }}>{r.notes}</small>
                     <small>Confirm the supplier, revision, process, and quantity before logging a verified quote.</small>
                   </details>

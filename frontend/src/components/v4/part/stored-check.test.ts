@@ -44,7 +44,7 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
   const cleared: string[] = [];
   const work: string[] = [];
   const links: string[] = [];
-  let openStoredCheck: (() => void) | undefined;
+  let onOpen: (() => void) | undefined;
   const send = async (path: string, init: RequestInit = {}) => {
     const h = new Headers(init.headers);
     calls.push([path, h.get(binding.ACCOUNT_HEADER), h.get(binding.WORKSPACE_HEADER)].join("/"));
@@ -70,10 +70,10 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
     "../routes": routes, "./checked-record": checked, "./stored-check-model": steps,
     "../home/cache": cache, "./material-choice": material,
     "../work/work-bar": {
-      registerWork: (entry: { state: string; href: string; openStoredCheck?: () => void }) => {
+      registerWork: (entry: { state: string; href: string; onOpen?: () => void }) => {
         work.push(entry.state);
         links.push(entry.href);
-        openStoredCheck = entry.openStoredCheck;
+        onOpen = entry.onOpen;
       },
       removeWork: () => {}, markWorkSeen: () => {}, pausedUploadKey: String,
     },
@@ -91,7 +91,7 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
     window: new EventTarget(), Event, AbortSignal, AbortController,
     setTimeout: (run: () => void) => { if (++waits < 4) run(); },
   });
-  return { api, calls, cleared, work, links, events, openFromBar: () => openStoredCheck?.(), flush: () => new Promise(resolve => setImmediate(resolve)) };
+  return { api, calls, cleared, work, links, events, openFromBar: () => onOpen?.(), flush: () => new Promise(resolve => setImmediate(resolve)) };
 }
 
 test("a lost reply can recover an existing job only for the intended upload", async () => {
@@ -233,11 +233,11 @@ test("the exact saved price gets one arrival after a check begun in this tab", a
   const id = s.api.startStoredCheck(pick());
   await s.flush();
   assert.equal(s.api.getStoredCheck(id)?.phase, "done");
-  assert.equal(s.api.takeStoredArrival(hash, "price-A"), null, "a background completion cannot take focus");
+  assert.equal(checked.takeSavedAnswer(hash, "price-A"), null, "a background completion cannot take focus");
   s.api.markStoredOpened(id);
-  assert.equal(s.api.takeStoredArrival(hash, "price-A"), id);
+  assert.equal(checked.takeSavedAnswer(hash, "price-A")?.isCurrent(), true);
   s.api.markStoredOpened(id);
-  assert.equal(s.api.takeStoredArrival(hash, "price-A"), null, "History never replays a first visit");
+  assert.equal(checked.takeSavedAnswer(hash, "price-A"), null, "History never replays a first visit");
 });
 
 test("opening the completed bar item claims the same saved answer exactly once", async () => {
@@ -246,9 +246,9 @@ test("opening the completed bar item claims the same saved answer exactly once",
   await s.flush();
   s.openFromBar();
   assert.equal(s.api.getStoredCheck(id)?.opened, true);
-  assert.equal(s.api.takeStoredArrival(hash, "price-A"), id);
+  assert.equal(checked.takeSavedAnswer(hash, "price-A")?.isCurrent(), true);
   s.openFromBar();
-  assert.equal(s.api.takeStoredArrival(hash, "price-A"), null);
+  assert.equal(checked.takeSavedAnswer(hash, "price-A"), null);
   s.api.forgetStoredChecks();
   assert.equal(s.api.getStoredCheck(id), null);
 });
@@ -263,9 +263,9 @@ test("worker focus excludes mismatches, old jobs, cleared work and incomplete an
     assert.equal(s.api.getStoredCheck(id)?.phase, "done");
     s.api.markStoredOpened(id);
     if (scenario === "cleared") s.api.forgetStoredChecks();
-    assert.equal(s.api.takeStoredArrival(scenario === "other part" ? "7a".repeat(32) : hash,
+    assert.equal(checked.takeSavedAnswer(scenario === "other part" ? "7a".repeat(32) : hash,
       scenario === "other price" ? "price-B" : "price-A"), null, scenario);
-    assert.equal(s.api.takeStoredArrival(hash, "price-A"), null, scenario + " must not leave a pending focus");
+    assert.equal(checked.takeSavedAnswer(hash, "price-A"), null, scenario + " must not leave a pending focus");
   }
 });
 

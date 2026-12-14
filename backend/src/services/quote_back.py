@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -20,13 +19,6 @@ from src.services import groundtruth_service, notification_service, share_links,
 
 _MAX_NOTE = 500
 _MAX_TEXT = 120
-
-
-def _quote_dollars(unit_cost: float) -> str:
-    """Match the buyer's supplierDollars display without rounding the stored quote."""
-    amount = Decimal(str(unit_cost)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
-    whole, fraction = f"{amount:,f}".split(".")
-    return f"${whole}.{fraction.rstrip('0').ljust(2, '0')}"
 
 
 def _clean_text(value: Any, limit: int) -> Optional[str]:
@@ -121,7 +113,7 @@ async def submit_quote_back(
         vendor_quote_id=receipt,
         notes=notes,
     ))
-    price = _quote_dollars(unit_cost)
+    price = notification_service.quote_dollars(unit_cost)
     await notification_service.emit_notification(
         session,
         org_id=d.org_id,

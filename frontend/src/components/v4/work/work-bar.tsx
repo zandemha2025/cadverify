@@ -19,7 +19,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { listBatches } from "@/lib/api/batch";
 import { runCounts, runCountsLine, runWork } from "../many/batch-model";
 import { API_BASE } from "@/lib/api-base";
@@ -29,7 +29,7 @@ import { completedCheck, type CheckReceipt } from "../part/checked-record";
 import { keptWorkLine, type KeptJobStatus } from "../part/kept-job-model";
 import { pendingUploads } from "@/lib/api/part-upload";
 import { NEW_RUN_HREF } from "../many/catalog-routes";
-import { pausedUpload, rememberedKeys } from "./work-resume";
+import { pausedUpload, rememberedKeys, showWork } from "./work-resume";
 import "./work.css";
 
 export type WorkState = "running" | "done" | "stopped";
@@ -47,7 +47,7 @@ export interface WorkItem {
   /** Keep across reloads and tabs. */
   persist?: boolean;
   /** This tab follows the job itself. Never save the callback with the job key. */
-  openStoredCheck?: () => void;
+  onOpen?: () => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -288,7 +288,7 @@ function useStoredChecks(pathname: string) {
           const name = c.part_filename ?? c.filename ?? "part";
           const known = items.get(key);
           // Its own poll verifies the upload and job together. A list update can be older.
-          if (known?.openStoredCheck) continue;
+          if (known?.onOpen) continue;
           const followed = known ? known.state === "running" : previous.has(key);
           if (followed && c.status === "done") invalidateSavedParts();
           if (c.source === "kept") {
@@ -335,15 +335,17 @@ function useStoredChecks(pathname: string) {
 /* ------------------------------------------------------------------ */
 
 export function WorkBar() {
+  return <React.Suspense fallback={null}><WorkList /></React.Suspense>;
+}
+
+function WorkList() {
+  const records = useSearchParams().getAll("record");
   const pathname = usePathname() ?? "";
   const all = useWorkItems();
   useCatalogRuns(pathname);
   useStoredChecks(pathname);
   usePausedUploads();
-  const shown = all.filter((i) => {
-    const path = i.href.split("?")[0];
-    return path !== pathname && !pathname.startsWith(`${path}/`);
-  });
+  const shown = all.filter(i => showWork(i.href, pathname, records));
   if (!shown.length) return null;
   const first = shown.slice(0, 2);
   return (
@@ -364,7 +366,7 @@ export function WorkBar() {
           ) : null}
           <Link className="btn sm ink" href={i.href} onNavigate={() => {
             if (i.state === "running") return;
-            if (i.openStoredCheck) i.openStoredCheck();
+            if (i.onOpen) i.onOpen();
             else markWorkSeen(i.key);
           }}>
             Open

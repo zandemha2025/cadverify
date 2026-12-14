@@ -23,6 +23,33 @@ export function completedCheck(check: CheckReceipt) {
   return { priceHref, analysisHref, detail };
 }
 
+export type AnswerArrival = {
+  isCurrent: () => boolean;
+  report: () => void;
+};
+
+// A tab can navigate to only one result at a time. The arriving page owns
+// the callback through a failed read and Retry. No link carries this intent.
+let pending: { href: string; arrival: AnswerArrival } | null = null;
+
+export function openSavedAnswer(href: string, isCurrent: () => boolean, report: () => void) {
+  let counted = false;
+  pending = { href, arrival: {
+    isCurrent,
+    report() {
+      if (counted || !isCurrent()) return;
+      counted = true;
+      report();
+    },
+  } };
+}
+
+export function takeSavedAnswer(key: string, record: string | null): AnswerArrival | null {
+  const intent = pending;
+  pending = null;
+  return record && intent?.href === R.part(key, record) && intent.arrival.isCurrent() ? intent.arrival : null;
+}
+
 type Price = { id: string; mesh_hash: string };
 type Listed = { id: string; what_if?: string | null };
 

@@ -11,17 +11,15 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { track } from "@/lib/analytics";
-import { openedSavedResult } from "@/lib/site/activation";
 import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
 import { recheckSummary } from "./recheck-words";
 import { recheckMaterial } from "./material-choice";
 import { setStoredRecheck } from "./recheck-state";
-import { getStoredCheck, takeStoredArrival } from "./stored-check";
+import { takeSavedAnswer, type AnswerArrival } from "./checked-record";
 import { keptToastLine } from "./kept-job-model";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { invalidateSavedParts } from "../home/cache";
-import { type CheckSession, markCheckOpened, previewFromFile, retryPreview, retryPrices, setPanel, startCheck, useSession, useSessionForKey } from "./store";
+import { type CheckSession, markCheckOpened, recordSavedResult, previewFromFile, retryPreview, retryPrices, setPanel, startCheck, useSession, useSessionForKey } from "./store";
 import { liveData, savedData } from "./data";
 import { openingQty, qtyWord, quantitiesOf, withQuantity } from "./model";
 import { urlSlot, type UrlSlot } from "./mesh-url";
@@ -46,16 +44,14 @@ import "./part.css";
 const LENS_KEYS: Lens[] = ["make", "cost", "use", "shop", "decide"];
 const MATERIAL_WORD: Record<string, string> = { polymer: "plastic", aluminum: "aluminum", steel: "steel", stainless: "stainless steel", titanium: "titanium" };
 
-const recordSavedResult = openedSavedResult(track);
-
 // Mount inside PriceAccess. A pending or refused record has no answer to
 // focus and must not count as an opened result.
-function OpenedAnswer({ session, worker, onOpened }: { session: CheckSession | null; worker?: number; onOpened: () => void }) {
+function OpenedAnswer({ session, intent, onOpened }: { session: CheckSession | null; intent?: AnswerArrival; onOpened: () => void }) {
   React.useEffect(() => showPartAnswer(() => {
     if (session) recordSavedResult(session);
-    else track("saved_part_result_opened");
+    else intent?.report();
     onOpened();
-  }, () => worker === undefined || getStoredCheck(worker) !== null), [session, worker, onOpened]);
+  }, intent?.isCurrent), [session, intent, onOpened]);
   return null;
 }
 
@@ -66,9 +62,9 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
   const local = useSession(recheckId);
   const current = useSessionForKey(recordId === null && recheckId === null ? partKey : null);
   const session = local ?? current;
-  const [loaded, setLoaded] = React.useState<{ record: string | null; part: SavedPart; retryWorker: boolean } | null>(null);
+  const [loaded, setLoaded] = React.useState<{ record: string | null; part: SavedPart; retryAnswer: boolean } | null>(null);
   const saved = loaded?.record === recordId ? loaded.part : null;
-  const [opening, setOpening] = React.useState<number | { worker: number; record: string } | null>(null);
+  const [opening, setOpening] = React.useState<number | { intent: AnswerArrival; record: string } | null>(null);
   const opened = React.useCallback(() => setOpening(null), []);
   const [state, setState] = React.useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = React.useState<string | null>(null);
@@ -107,23 +103,23 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
   }, []);
 
   // The page keeps the arrival across Retry. History gets a new page without that claim.
-  const arrival = React.useRef<number | null | undefined>(undefined);
+  const arrival = React.useRef<AnswerArrival | null | undefined>(undefined);
   React.useEffect(() => {
-    if (arrival.current === undefined) arrival.current = takeStoredArrival(partKey, initialRecordId);
+    if (arrival.current === undefined) arrival.current = takeSavedAnswer(partKey, initialRecordId);
     let live = true;
     setState((s) => (saved ? s : "loading"));
     loadSavedPart(partKey, recordId)
       .then((p) => {
         if (!live) return;
-        const retryWorker = !!p.latestError && recordId === initialRecordId &&
-          arrival.current != null && getStoredCheck(arrival.current) !== null;
-        setLoaded({ record: recordId, part: p, retryWorker });
+        const retryAnswer = !!p.latestError && recordId === initialRecordId &&
+          arrival.current?.isCurrent() === true;
+        setLoaded({ record: recordId, part: p, retryAnswer });
         // Keep the one-time intent until PriceAccess mounts the exact saved answer.
         if (!p.latestError && arrival.current != null) {
-          const id = arrival.current;
+          const intent = arrival.current;
           arrival.current = null;
           if (recordId === initialRecordId && p.latest?.result && p.latest.id === recordId &&
-              p.latest.mesh_hash === partKey) setOpening({ worker: id, record: p.latest.id });
+              p.latest.mesh_hash === partKey) setOpening({ intent, record: p.latest.id });
         }
         setState("ready");
         // A finished re-check's button reads "Re-checking…" until its record is on the page.
@@ -296,6 +292,8 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
             return;
           }
           invalidateSavedParts();
+          // Even an unchanged price needs a successful refresh before showing success.
+          setLoaded(null);
           recheckLanding.current = true;
           setStored({ s: "done", text: recheckSummary(before, r.cost, pageQty, answered, knownIds.has(answered)) });
           openPrice();
@@ -339,7 +337,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
       </main>
     );
   }
-  if (!session && saved && !loaded?.retryWorker && !saved.latest && !saved.validation && !saved.decisions.length) {
+  if (!session && saved && !loaded?.retryAnswer && !saved.latest && !saved.validation && !saved.decisions.length) {
     return <PartUses hash={partKey} />;
   }
   if (recordId !== null && saved?.latestError) {
@@ -359,7 +357,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
   const overlay = (
     <>
       {!session && opening && typeof opening === "object" && data.decisionId === opening.record
-        ? <OpenedAnswer session={null} worker={opening.worker} onOpened={opened} />
+        ? <OpenedAnswer session={null} intent={opening.intent} onOpened={opened} />
         : null}
       {session && session.id === opening && !session.panel && !running ? <OpenedAnswer session={session} onOpened={opened} /> : null}
       {session?.sample && !running ? <SampleFlow status={session.status} result={session.result} /> : null}

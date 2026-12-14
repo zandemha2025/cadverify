@@ -205,6 +205,9 @@
 .ob .shp .draftform .dact{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 
 .ob .shp #logged-actuals .ph{flex-wrap:wrap}
+@media (max-width:900px){
+  .ob .shp #logged-actuals .tr .num>.sr{position:static;width:auto;height:auto;margin:0;clip:auto;white-space:normal;overflow:visible;color:var(--ink3)}
+}
 .ob .shp #supplier-replies{width:100%;max-width:960px;align-self:center}
 .ob .shp .supplier-replies{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;padding:16px;line-height:1.5;overflow-wrap:anywhere}
 .ob .shp .supplier-replies p{margin:0;max-width:74ch;color:var(--ink2)}
@@ -214,11 +217,12 @@
 .ob .shp .supplier-replies h3{margin:0;font-size:15px}
 .ob .shp .supplier-replies article .num{text-align:right}
 .ob .shp .supplier-replies details{grid-column:1 / -1}
-.ob .shp .supplier-replies summary{cursor:pointer;padding:10px 0;font-weight:600}
+.ob .shp .supplier-replies summary{cursor:pointer;padding:10px 0;font-weight:600;scroll-margin-block:96px}
 .ob .shp .supplier-replies details p{white-space:pre-wrap;margin-bottom:6px}
 .ob .shp .supplier-replies details a{text-decoration:underline}
 @media(max-width:600px){
-  .ob .shp .supplier-replies article{grid-template-columns:minmax(0,1fr)}
-  .ob .shp .supplier-replies article .num{text-align:left}
+  .ob .shp .supplier-replies{gap:8px;padding:12px}
+  .ob .shp .supplier-replies article{grid-template-columns:minmax(0,1fr);padding-top:10px}
+  .ob .shp .supplier-replies article .num{grid-row:1;display:flex;flex-wrap:wrap;gap:4px 14px;text-align:left}
   .ob .shp .supplier-replies .btn,.ob .shp .supplier-replies summary{min-height:44px}
 }

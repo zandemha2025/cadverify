@@ -36,13 +36,31 @@ export type GtRecord = {
   evidence_sha256?: string | null;
 };
 
+const countFormat = new Intl.NumberFormat("en-US");
+
+export function replyQuantity(quantity: number): string {
+  return `${countFormat.format(quantity)} ${quantity === 1 ? "part" : "parts"}`;
+}
+
 /** Search the complete reply list, newest first. Never infer a reply from free text. */
 export function supplierReplies<T extends GtRecord>(rows: T[], query: string): T[] {
   const needle = query.trim().normalize().toLowerCase();
-  return rows.filter((row) => row.unverified_quote === true && (!needle ||
-    [row.shop, row.part_number, row.part_id, String(row.quantity)].some(
+  const quantity = /^(\d+|\d{1,3}(?:,\d{3})+)(?:\s+parts?)?$/.exec(needle)?.[1].replaceAll(",", "");
+  return rows.filter((row) => {
+    if (row.unverified_quote !== true) return false;
+    if (!needle || String(row.quantity) === quantity) return true;
+    // A formatted count or unit is explicit. Bare digits might also be part of a shop name or ID.
+    if (quantity && needle !== quantity) return false;
+    return [row.shop, row.part_id, replyPartLabel(row)].some(
       (value) => value?.normalize().toLowerCase().includes(needle),
-    )));
+    );
+  });
+}
+
+export function replyPartLabel({ part_number, part_id }: Pick<GtRecord, "part_number" | "part_id">): string {
+  return part_number?.trim() || (/^[a-f0-9]{64}$/i.test(part_id)
+    ? `Part ID ${part_id.slice(0, 8)}…${part_id.slice(-8)}`
+    : part_id);
 }
 
 export function loggedUnitCost({

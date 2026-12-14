@@ -190,11 +190,11 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
               </Link>
             ) : null}
             {priceHref ? (
-              <Link className="btn ink sm" href={priceHref} onClick={() => markStoredOpened(id)}>
+              <Link className="btn ink sm" href={priceHref} onNavigate={() => markStoredOpened(id)}>
                 Open result
               </Link>
             ) : unpriced && c.answer?.analysisHref ? (
-              <Link className="btn ink sm" href={c.answer.analysisHref} onClick={() => markStoredOpened(id)}>
+              <Link className="btn ink sm" href={c.answer.analysisHref} onNavigate={() => markStoredOpened(id)}>
                 Open measurements
               </Link>
             ) : null}

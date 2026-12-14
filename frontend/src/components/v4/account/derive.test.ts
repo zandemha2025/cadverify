@@ -200,6 +200,8 @@ test("a supplier reply opens the replies view without putting quote details in t
     metadata: { vendor_quote_id: "private-id", quantity: 50, unit_cost_usd: 0.004 },
   });
   assert.equal(notificationHref(quote), "/app/shop/actuals?view=replies");
+  const hyphen = "Unverified quote: Taller - Sur — $0.004 each at 1,000,000";
+  assert.equal(kindName({ kind: "quote.received", title: hyphen }), hyphen);
   assert.equal(notificationHref(row({ ...quote, is_read: true })), "/app/shop/actuals?view=replies");
   assert.equal(notificationHref(row({ title: "Unverified quote: Fixture", metadata: quote.metadata })),
     "/app/parts/records/01M58203TBNNKPS71E5ZA2EF31");

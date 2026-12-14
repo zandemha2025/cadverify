@@ -359,3 +359,39 @@ def test_supplier_price_never_scores_against_another_process():
     row = compare(quote, decision)
     assert row["cost"] is None and "process" in row["note"]
     assert compare({**quote, "process": "cnc_3axis"}, decision)["cost"]["estimate"] == 24
+
+
+@pytest.mark.parametrize("kind,cost,expected", [
+    ("quote.received", 0.004, "$0.004"),
+    ("quote.received", 0.0001, "$0.0001"),
+    ("quote.received", 42.1253455, "$42.125346"),
+    ("quote.received", 1250.0, "$1,250.00"),
+    ("decision.created", 0.004, "$0.00"),
+    ("quote.received", None, "$0.00"),
+    ("quote.received", True, "$0.00"),
+])
+def test_existing_alert_uses_stored_quote_without_rewriting_it(kind, cost, expected):
+    from src.db.models import Notification
+    from src.services.notification_service import serialize_notification
+
+    rounded = f"${cost:,.2f}" if type(cost) in (float, int) else "$0.00"
+    prefix = "Unverified quote: $0.00 Tools - South — "
+    part = "fixture-$0.00.step: sheet_metal via share link, "
+    title = f"{prefix}{rounded} each at 1,000,000"
+    body = f"{part}{rounded} per part at quantity 1,000,000, lead 7 days. Review the reply in Shop, Actual costs."
+    row = Notification(kind=kind, title=title, body=body, metadata_json={"unit_cost_usd": cost, "quantity": 1_000_000})
+    result = serialize_notification(row)
+    assert result["title"] == f"{prefix}{expected} each at 1,000,000"
+    assert result["body"] == f"{part}{expected} per part at quantity 1,000,000, lead 7 days. Review the reply in Shop, Actual costs."
+    assert (row.title, row.body) == (title, body)
+    assert result["metadata"] == row.metadata_json
+
+
+def test_an_unrecognized_alert_stays_as_written():
+    from src.db.models import Notification
+    from src.services.notification_service import serialize_notification
+
+    row = Notification(kind="quote.received", title="Historical text $0.00", body=None,
+                       metadata_json={"unit_cost_usd": 0.004, "quantity": 1})
+    assert serialize_notification(row)["title"] == row.title
+    assert serialize_notification(row)["body"] is None

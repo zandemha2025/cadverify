@@ -8,6 +8,7 @@ import { BoxGeometry, Mesh } from "three";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
 import { checkWorkerAnswer, checkWorkerReturn } from "./first-worker.mjs";
+import { checkDirectReturn } from "./direct-return.mjs";
 import { checkFinishedPrice, finishedEstimate } from "./first-cost.mjs";
 import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
 
@@ -209,6 +210,7 @@ async function tour(width) {
   const volume = main.locator("#quantity");
   await center(volume.locator("figure"));
   const comparison = main.locator("#decision");
+  assert.match(await comparison.innerText(), /compare [^.]*supplier quote.*separate from what you pay today/i);
   const confirmComparison = async (n, cost, outside, difference) => {
     const selected = comparison.getByRole("button", { name: n.toLocaleString("en-US"), exact: true });
     assert.equal(await selected.getAttribute("aria-pressed"), "true");
@@ -370,6 +372,7 @@ async function explore() {
       await center(figure);
       await frame("guide-" + id);
       await checkNoFileControls(page);
+      assert.equal(await entry().getAttribute("href"), "/signup", route);
     }
     const response = story ? await page.reload({ waitUntil: "networkidle" })
       : await page.goto(base + route, { waitUntil: "networkidle" });
@@ -387,6 +390,16 @@ async function explore() {
       if (proof === "figure") await center(main.locator(proof).first());
       await fits();
       await frame("visit-" + label + "-" + width);
+    }
+    if (story) {
+      const join = entry();
+      await center(join);
+      assert(await unobstructed(join), "Account action is covered on " + route);
+      await frame("guide-account-" + story[0]);
+      await join.tap();
+      await page.waitForURL(base + "/signup");
+      await checkPasswordSignup(page);
+      await frame("guide-signup-" + story[0]);
     }
     verified(story ? { fromStory: story[0], selectionCarried: true } : {});
   }
@@ -1548,12 +1561,13 @@ try {
       await checkFinishedPrice({ page, base, proof, frame, fits, result, reprice });
       await checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, waitForPriceAccess, file: makePart("Rotor.stl", 41) });
       await checkWorkerReturn({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Collar.stl", 43) });
-      assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost]);
+      await checkDirectReturn({ page, base, proof, frame, fits, select, unobstructed, savedPrice, file: makePart("Collar B.stl", 47) });
+      assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost, validate, cost]);
       assert.deepEqual(errors, []);
       proof.passed = true;
     } catch (error) {
-      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker)\.mjs:\d+:\d+/g) };
-      if (new URL(page.url()).origin === base && /^\/app\/(check$|part\/|parts\/compare$)/.test(new URL(page.url()).pathname)) {
+      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker|direct-return)\.mjs:\d+:\d+/g) };
+      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/compare$)/.test(new URL(page.url()).pathname)) {
         await frame("finished-failure").catch(() => {});
       }
       console.error(proof.current, proof.failed);

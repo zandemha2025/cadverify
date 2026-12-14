@@ -431,6 +431,7 @@ export function notificationHref(row: Pick<NotificationRow, "kind" | "dest" | "s
 }
 
 export function kindName(row: Pick<NotificationRow, "kind" | "title">): string {
+  if (row.kind === "quote.received") return row.title || "Unverified quote";
   if (row.kind === "decision.created") return "Check recorded";
   if (row.kind === "catalog.run_finished") return "Catalog run finished";
   if (row.kind === "governance.change_requested") return "Change needs review";

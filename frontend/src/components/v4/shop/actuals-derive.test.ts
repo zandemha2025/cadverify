@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { bandPos, countRecords, loggedUnitCost, methodRows, parseJob, rangeOf, supplierReplies, type GtRecord, type JobForm } from "./actuals-derive.ts";
+import { bandPos, countRecords, loggedUnitCost, methodRows, parseJob, rangeOf, replyPartLabel, supplierReplies, type GtRecord, type JobForm } from "./actuals-derive.ts";
 import type { EstimateRow } from "./shop-api.ts";
 
 const rec = (process: string, stand_in = false): GtRecord => ({ part_id: "a.stl", process, quantity: 10, actual_unit_cost_usd: 30, stand_in, calibration_eligible: !stand_in, source: "PO-1", created_at: null });
@@ -104,11 +104,38 @@ test("the replies view finds supplier responses outside the newest 25 jobs", () 
   const manual = { ...reply, source_type: "quote", unverified_quote: false };
   const rows = [...jobs, manual, reply, other];
   assert.deepEqual(supplierReplies(rows, ""), [reply, other]);
-  for (const q of ["pièce", "  長崎", "القاهرة", "1000000", "eeee"]) {
+  for (const q of [
+    "pièce", "  長崎", "القاهرة", "1000000", "1,000,000", "1,000,000 parts",
+    "eeee", "Part ID eeeeeeee…eeeeeeee", "EEEEEEEE…eeeeeeee", "e".repeat(64),
+  ]) {
     assert.deepEqual(supplierReplies(rows, q), [reply]);
   }
   assert.deepEqual(supplierReplies(rows, "wheel-03"), [other]);
   assert.deepEqual(supplierReplies(rows, "internal note"), []);
   assert.deepEqual(supplierReplies(jobs, ""), []);
   assert.deepEqual(supplierReplies([manual], ""), []);
+});
+
+test("order sizes match whole quantities while shop and part searches still accept fragments", () => {
+  const rows = [1, 2, 12, 22, 2000, 12000, 20000].map(quantity => ({
+    ...rec("cnc"), unverified_quote: true, quantity, shop: "North works", part_id: "hub.step",
+  }));
+  const search = (query: string) => supplierReplies(rows, query).map(row => row.quantity);
+  assert.deepEqual(search("1 part"), [1]);
+  assert.deepEqual(search("2 parts"), [2]);
+  for (const term of ["2000", "2,000", " 2,000 PARTS ", "2000 parts"]) assert.deepEqual(search(term), [2000]);
+  assert.deepEqual(search("20 parts"), []);
+  assert.deepEqual(search("2,00 parts"), []);
+
+  const named = { ...rows[2], shop: "Station 42 Parts", part_number: "Bracket-206" };
+  assert.deepEqual(supplierReplies([named], "42"), [named]);
+  assert.deepEqual(supplierReplies([named], "ket-20"), [named]);
+  assert.deepEqual(supplierReplies([named], "2 parts"), []);
+});
+
+test("a reply identifies an unknown part by its own abbreviated ID", () => {
+  const row = { part_id: "a".repeat(56) + "b".repeat(8), part_number: null };
+  assert.equal(replyPartLabel(row), "Part ID aaaaaaaa…bbbbbbbb");
+  assert.equal(replyPartLabel({ ...row, part_number: "AB-123" }), "AB-123");
+  assert.equal(replyPartLabel({ part_id: "bracket.step" }), "bracket.step");
 });
