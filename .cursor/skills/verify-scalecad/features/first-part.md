@@ -109,7 +109,9 @@ Run `frontend/scripts/site-redesign-states.mjs` against the disposable build. Th
 
 ## Keep the first check in the right account
 
-Run `check-workspace.test.ts` in both `app/api/proxy` and `components/ui`. Try an older tab with neither workspace header, then one missing header at a time. For dashboard checks with a check ID, fit and repair, part uploads, link import, catalog runs and package creation, the proxy must return 409 before reading the body or calling the API. The browser checks include an account action after a workspace change. Inspect the no-file controls in `workspace-privacy/evidence.json`. The direct API and classic batch client have separate contracts.
+Run `check-workspace.test.ts` in both `app/api/proxy` and `components/ui`. Try an older tab with neither workspace header, then one missing header at a time. For dashboard checks with a check ID, fit and repair, part uploads, link import, catalog runs, the parts library, bill of materials import and package creation, the proxy must return 409 before reading the body or calling the API. The browser checks include an account action after a workspace change. Inspect the no-file controls in `workspace-privacy/evidence.json`. The direct API and classic batch client have separate contracts.
+
+Run `lib/verify/inventory-workspace.test.ts` with two generated parts, a mapping and a bill of materials. Before the workspace is known or after a failed check, no file may leave the tab. A retry must send each file once with the expected account and workspace. Switch organizations, then confirm the tab stops uploads and reads before showing the other library.
 
 Run `backend/tests/test_auth_client_ip.py` to verify that a signed dashboard signup cannot copy a verification number into a customer contact. Keep the explicit direct-contact test. These cases use invented numbers and no external delivery.
 

@@ -91,7 +91,8 @@ async function handle(
       { status: 401, headers: { "cache-control": "no-store" } },
     );
   }
-  const target = backendUrl(`/api/v1/${path.join("/")}${req.nextUrl.search}`);
+  const endpoint = path.join("/");
+  const target = backendUrl(`/api/v1/${endpoint}${req.nextUrl.search}`);
 
   const method = req.method;
   const hasBody = method !== "GET" && method !== "HEAD";
@@ -106,6 +107,8 @@ async function handle(
       (path[1] === "multipart" && req.headers.get("idempotency-key")?.startsWith("part-"))
     )) ||
     path[0] === "catalog-runs" ||
+    endpoint === "identity/library/onboard" ||
+    endpoint === "manifest/import" ||
     // Earlier package forms attached CAD by default. Require the updated UI.
     (path[0] === "rfq-packages" && path.length === 1)
   );

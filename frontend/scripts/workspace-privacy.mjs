@@ -182,6 +182,8 @@ async function run(browser, proof) {
     ["uploads/multipart", { "idempotency-key": "part-" + randomUUID() }],
     ["uploads/from-link", {}],
     ["catalog-runs/parts-list", {}],
+    ["identity/library/onboard", {}],
+    ["manifest/import", {}],
   ];
   for (const [route, markers] of olderTab) {
     // An empty request cannot create anything if this check regresses.

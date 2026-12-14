@@ -27,6 +27,8 @@ const checks: [string, Record<string, string>][] = [
   ["uploads/from-link", {}],
   ["catalog-runs", {}],
   ["catalog-runs/parts-list", {}],
+  ["manifest/import", {}],
+  ["identity/library/onboard", {}],
 ];
 
 function submit(path: string, headers: Record<string, string>, read = () => {}) {
