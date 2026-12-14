@@ -7,7 +7,8 @@
  * result without fetching it back. These previews live only in this tab.
  */
 import { track } from "@/lib/analytics";
-import { reportDirectResult } from "@/lib/site/activation";
+import { openedSavedResult, reportDirectResult, savedAnswer } from "@/lib/site/activation";
+import { openSavedAnswer } from "./checked-record";
 import { browserWorkspace, UNCONFIRMED_WORKSPACE } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import type { ValidationResult } from "@/lib/api";
@@ -146,16 +147,19 @@ function patch(id: number, p: Partial<CheckSession> | ((s: CheckSession) => Part
   const next = { ...s, ...(typeof p === "function" ? p(s) : p) };
   sessions.set(id, next);
   reportDirectResult(s, next, track);
-  if (next.key) byKey.set(next.key, id);
+  // A late mesh or panel update from an older check must not select its price.
+  if (next.key && id > (byKey.get(next.key) ?? 0)) byKey.set(next.key, id);
   const receipt = next.result?.cost?.saved;
   if (!next.sample && receipt?.id && receipt !== s.result?.cost?.saved) invalidateSavedParts();
-  if (next.status !== s.status || next.key !== s.key || !!next.validation !== !!s.validation) syncWork(next);
+  if (next.status !== s.status || next.key !== s.key || !!next.validation !== !!s.validation ||
+      savedAnswer(next) !== savedAnswer(s)) syncWork(next);
   emit();
 }
 
 /* ── the work bar: a check you leave stays one click away ──────────────── */
 
 const workKey = (id: number) => `check:${id}`;
+export const recordSavedResult = openedSavedResult(track);
 
 /** Forget just the deleted parts, or this tab's workspace on deletion of the organization/account. */
 export function forgetPartSessions(keys?: readonly string[]) {
@@ -182,7 +186,18 @@ function syncWork(s: CheckSession) {
   if (s.opened && s.status !== "running") return markWorkSeen(workKey(s.id));
   const name = s.sample ? "the sample bracket" : s.file.name;
   const handed = !!s.key && (s.validation?.geometry.is_watertight === true || readsAsBodies(s.validation, s.file.name));
-  const href = handed ? R.part(s.key!) : R.check;
+  const receipt = handed ? savedAnswer(s) : null;
+  const href = handed ? R.part(s.key!, receipt?.id) : R.check;
+  const { id } = s;
+  const onOpen = receipt ? () => {
+    const current = () => {
+      const check = sessions.get(id);
+      return !!check && savedAnswer(check) === receipt;
+    };
+    if (!current()) return;
+    openSavedAnswer(href, current, () => recordSavedResult(sessions.get(id)!));
+    markCheckOpened(id);
+  } : undefined;
   const item = s.status === "running"
     ? { label: `Checking ${name}`, detail: s.validation ? "Measured · pricing" : "Measuring", state: "running" as const }
     : s.status === "done" || s.status === "assembly"
@@ -190,7 +205,7 @@ function syncWork(s: CheckSession) {
       : s.status === "stopped"
         ? { label: `${name}: not a closed solid`, detail: "Nothing priced · repair it or upload a fixed file", state: "stopped" as const }
         : { label: `${name}: not checked`, detail: s.failure?.kind === "busy" ? "Still busy · the file is kept" : s.failure?.kind === "server" ? "Stopped on our side · the file is kept" : s.failure && "title" in s.failure ? s.failure.title : "The check didn’t finish", state: "stopped" as const };
-  registerWork({ key: workKey(s.id), href, persist: false, progress: null, ...item });
+  registerWork({ key: workKey(id), href, onOpen, persist: false, progress: null, ...item });
 }
 
 /** The check's result is on screen: the work bar lets a finished one go. */

@@ -27,7 +27,7 @@ import { sizeText } from "@/lib/upload-limit";
 import { LINK_FAILURE_TITLE, readLink } from "@/lib/link-import";
 import { markWorkSeen, pausedUploadKey, registerWork, removeWork } from "../work/work-bar";
 import { R } from "../routes";
-import { completedCheck, type CheckReceipt } from "./checked-record";
+import { completedCheck, openSavedAnswer, type CheckReceipt } from "./checked-record";
 import { invalidateSavedParts } from "../home/cache";
 import { trackLocalWork } from "./store-activity";
 import { WAITING_FOR_ROOM_ON_CHECKER, type StoredPhaseName } from "./stored-check-model";
@@ -82,7 +82,6 @@ const transfers = new Map<number, AbortController>();
 const byServer = new Map<string, number>();
 const subs = new Set<() => void>();
 let nextId = 1;
-let openingId: number | null = null;
 
 function emit() {
   for (const s of subs) s();
@@ -96,7 +95,6 @@ export function forgetStoredChecks(keys?: readonly string[]) {
     if (keys && (!c.key || !keys.includes(c.key))) continue;
     transfers.get(id)?.abort();
     checks.delete(id);
-    if (openingId === id) openingId = null;
     removeWork(localWorkKey(id));
     if (c.checkId) {
       byServer.delete(c.checkId);
@@ -144,21 +142,21 @@ function workItem(c: StoredCheck) {
     return;
   }
   const { id } = c;
-  const openStoredCheck = () => markStoredOpened(id);
+  const onOpen = () => markStoredOpened(id);
   const name = c.partName ?? c.name;
   const browser = c.phase === "hashing" || c.phase === "uploading" || c.phase === "finishing";
   const fetching = !!c.linkLabel && (c.phase === "starting" || c.phase === "queued" || c.phase === "fetching");
   const href = c.answer?.priceHref ?? (c.checkId ? `${R.check}?job=${encodeURIComponent(c.checkId)}` : R.check);
   if (c.phase === "done") {
-    registerWork({ key, href, openStoredCheck, persist: true, state: "done", label: `Checked ${name}`, detail: c.answer?.detail ?? "No confirmed price record", progress: 1 });
+    registerWork({ key, href, onOpen, persist: true, state: "done", label: `Checked ${name}`, detail: c.answer?.detail ?? "No confirmed price record", progress: 1 });
   } else if (c.phase === "failed") {
     const unknown = c.failure?.unconfirmed;
-    registerWork({ key, href, openStoredCheck, persist: !unknown, state: "stopped", label: unknown ? "Check not confirmed" : `${name}: not checked`, detail: c.failure?.title ?? "The check didn’t finish", progress: null });
+    registerWork({ key, href, onOpen, persist: !unknown, state: "stopped", label: unknown ? "Check not confirmed" : `${name}: not checked`, detail: c.failure?.title ?? "The check didn’t finish", progress: null });
   } else {
     registerWork({
       key,
       href,
-      openStoredCheck,
+      onOpen,
       // Until the server has the check it lives in this tab only; then it outlives the tab.
       persist: !!c.checkId,
       state: "running",
@@ -518,17 +516,13 @@ export function markStoredOpened(id: number) {
   const c = checks.get(id);
   if (!c || c.opened || (c.phase !== "done" && c.phase !== "failed")) return;
   checks.set(id, { ...c, opened: true });
-  openingId = c.phase === "done" && (c.file || c.link) && c.answer?.priceHref && c.answer.analysisHref ? id : null;
+  if (c.phase === "done" && (c.file || c.link) && c.answer?.priceHref && c.answer.analysisHref) {
+    const href = c.answer.priceHref;
+    openSavedAnswer(href, () => checks.get(id)?.answer?.priceHref === href, () => track("saved_part_result_opened"));
+  }
   if (c.checkId) markWorkSeen(storedWorkKey(c.checkId));
   markWorkSeen(localWorkKey(id));
   emit();
-}
-
-/** The arriving page owns the check ID until it shows the answer or leaves. */
-export function takeStoredArrival(partKey: string, recordId: string | null): number | null {
-  const id = openingId;
-  openingId = null;
-  return recordId && getStoredCheck(id)?.answer?.priceHref === R.part(partKey, recordId) ? id : null;
 }
 
 export function getStoredCheck(id: number | null): StoredCheck | null {

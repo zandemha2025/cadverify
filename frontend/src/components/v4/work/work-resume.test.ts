@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pausedUpload, rememberedKeys } from "./work-resume.ts";
+import { pausedUpload, rememberedKeys, showWork } from "./work-resume.ts";
 import { browserWorkspace } from "../../../lib/workspace-binding.ts";
 
 test("restore only opaque server IDs from legacy work rows, never labels, URLs or tab-local activity", () => {
@@ -34,4 +34,19 @@ test("paused file and catalog labels require a matching resumable upload in the 
   }
   fetchStatus.mock.mockImplementationOnce(async () => { throw new Error("offline"); });
   assert.equal(await pausedUpload("upload_1"), null);
+});
+
+test("a completed price stays reachable while reading another price or the same part’s history", () => {
+  const part = "/app/part/" + "4e".repeat(32);
+  const href = part + "?record=price-A";
+  for (const ids of [[], ["price-B"], [""], ["price-A", "price-A"], ["price-A", "price-B"]]) {
+    assert.equal(showWork(href, part, ids), true, JSON.stringify(ids));
+  }
+  assert.equal(showWork(href, part, ["price-A"]), false);
+  assert.equal(showWork(href, part + "/history", ["price-A"]), true);
+  assert.equal(showWork(href, "/app", []), true);
+  assert.equal(showWork(href, "/app/part/other", ["price-A"]), true);
+  assert.equal(showWork("/app/many/1", "/app/many/1/items", []), false);
+  assert.equal(showWork("/app/many/1", "/app/many/11", []), true);
+  assert.equal(showWork("/app/check?job=abc", "/app/check", []), false);
 });

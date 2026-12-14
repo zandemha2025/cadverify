@@ -10,7 +10,7 @@ type Check = {
   } | null;
 };
 
-function savedAnswer({ status, sample, result, costRetrying }: Check) {
+export function savedAnswer({ status, sample, result, costRetrying }: Check) {
   if (sample || status !== "done" || costRetrying || !result?.validation || result.validationError || result.costError) return null;
   const receipt = result.cost?.saved;
   return receipt?.id ? receipt : null;
