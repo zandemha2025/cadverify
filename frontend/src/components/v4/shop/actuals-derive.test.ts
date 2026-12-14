@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { bandPos, countRecords, methodRows, parseJob, rangeOf, type GtRecord, type JobForm } from "./actuals-derive.ts";
+import { bandPos, countRecords, loggedUnitCost, methodRows, parseJob, rangeOf, type GtRecord, type JobForm } from "./actuals-derive.ts";
 import type { EstimateRow } from "./shop-api.ts";
 
 const rec = (process: string, stand_in = false): GtRecord => ({ part_id: "a.stl", process, quantity: 10, actual_unit_cost_usd: 30, stand_in, calibration_eligible: !stand_in, source: "PO-1", created_at: null });
+
+test("logged unit prices preserve supplier precision, currency and missing amounts", () => {
+  const show = (actual_unit_cost_usd: number | null, currency?: string) => loggedUnitCost({ actual_unit_cost_usd, currency });
+  assert.equal(show(0.0001, "USD"), "$0.0001");
+  assert.equal(show(0.004), "$0.004");
+  assert.equal(show(0.1256755), "$0.125676");
+  assert.equal(show(12.75), "$12.75");
+  assert.equal(show(1250), "$1,250.00");
+  assert.equal(show(0.004, "EUR"), "EUR 0.004");
+  assert.equal(show(0), "$0.00");
+  assert.equal(show(null), "—");
+  assert.equal(show(NaN), "—");
+});
 
 test("stand-ins never count as real records", () => {
   assert.deepEqual(countRecords([rec("cnc_3axis"), rec("cnc_3axis", true), rec("sls")]), { real: 2, standIn: 1 });

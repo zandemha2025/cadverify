@@ -314,6 +314,41 @@ def test_sharing_rejects_coerced_cad_and_quantity():
             ShareOptions(**bad)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("price,quantity,display", [
+    (0.0001, 1, "$0.0001"),
+    (0.004, 1_000_000, "$0.004"),
+    (0.1256755, 12, "$0.125676"),
+    (12.75, 50, "$12.75"),
+    (1250, 1, "$1,250.00"),
+])
+async def test_quote_notification_keeps_unit_price(monkeypatch, price, quantity, display):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from src.services import quote_back
+
+    session = MagicMock(spec=AsyncSession)
+    result = session.execute.return_value = MagicMock()
+    result.scalar_one_or_none.return_value = quote_back.CostDecision(
+        share_short_id="example", is_public=True, mesh_hash="a" * 64, filename="plate.step",
+        result_json={"material_class": "steel"},
+        share_options={"request_v1": {"process": "sheet_metal", "material": "Steel", "quantity": quantity}},
+    )
+    result.first.return_value = None
+    monkeypatch.setattr(quote_back.supplier_links, "require_record", AsyncMock())
+    emit = AsyncMock()
+    monkeypatch.setattr(quote_back.notification_service, "emit_notification", emit)
+
+    await quote_back.submit_quote_back(session, "example", {"unit_cost_usd": price})
+
+    notice = emit.await_args.kwargs
+    assert f"{display} each at {quantity:,}" in notice["title"]
+    assert f"{display} per part at quantity {quantity:,}" in notice["body"]
+    assert session.add.call_args.args[0].actual_unit_cost_usd == notice["metadata"]["unit_cost_usd"] == price
+
+
 def test_supplier_price_never_scores_against_another_process():
     from src.services.accuracy_service import compare
 

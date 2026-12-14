@@ -29,6 +29,7 @@ import {
   MATERIAL_CLASSES,
   bandPos,
   countRecords,
+  loggedUnitCost,
   parseJob,
   rangeOf,
   type GtRecord,
@@ -539,9 +540,7 @@ function LoggedJobs({ records, error }: { records: GtRecord[] | null; error: str
               </span>
               <span className="num">
                 <span className="sr">Cost each </span>
-                {r.actual_unit_cost_usd == null ? "—" : r.currency && r.currency !== "USD"
-                  ? r.currency + " " + r.actual_unit_cost_usd.toLocaleString("en-US", { maximumFractionDigits: 6 })
-                  : usd(r.actual_unit_cost_usd)}
+                {loggedUnitCost(r)}
               </span>
               <span className={cx("chip", r.calibration_eligible ? "c-ok" : "c-unk")} style={{ justifySelf: "start" }}>
                 <i aria-hidden="true" />

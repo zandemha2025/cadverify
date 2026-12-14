@@ -3,6 +3,7 @@
  * per-method calibration rows, the "Log a job" form, and the range shown for
  * one part.
  */
+import { supplierDollars } from "../part/buy-price.ts";
 import type { EstimateRow, GroundTruthIn } from "./shop-api";
 
 export type GtRecord = {
@@ -34,6 +35,14 @@ export type GtRecord = {
   match_basis?: string | null;
   evidence_sha256?: string | null;
 };
+
+export function loggedUnitCost({
+  actual_unit_cost_usd: cost, currency,
+}: Pick<GtRecord, "actual_unit_cost_usd" | "currency">): string {
+  if (cost == null || !Number.isFinite(cost)) return "—";
+  if (currency && currency !== "USD") return currency + " " + cost.toLocaleString("en-US", { maximumFractionDigits: 6 });
+  return supplierDollars(cost);
+}
 
 export function countRecords(records: GtRecord[] | null): { real: number; standIn: number } {
   const real = (records ?? []).filter((r) => r.calibration_eligible === true).length;
