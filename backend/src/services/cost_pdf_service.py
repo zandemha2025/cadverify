@@ -173,8 +173,8 @@ def build_cost_pdf_context(decision: CostDecision, outbound: dict | None = None,
     ("11.81 × 7.874 × 3.937 in (300 × 200 × 100 mm)"): the drawing is in mm.
     """
     from src.services import length_units as lu
+    from src.costing.price_scope import priced_result
     from src.services.cost_decision_service import governance_fields
-    from src.costing.route_scope import exportable
 
     unit = length_unit if length_unit in ("mm", "in") else "mm"
     with_mm = outbound is not None and unit == "in"
@@ -194,7 +194,7 @@ def build_cost_pdf_context(decision: CostDecision, outbound: dict | None = None,
         "label": decision.label,
         "created_at": decision.created_at.isoformat() if decision.created_at else "",
         "material_class": (decision.result_json or {}).get("material_class"),
-        "result": exportable(decision.result_json or {}),
+        "result": priced_result(decision.result_json or {}),
         "engine_version": decision.engine_version or _app_version,
         "mesh_hash": "" if outbound is not None else (decision.mesh_hash or "")[:12],
         "governance": gov,

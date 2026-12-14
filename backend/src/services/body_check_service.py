@@ -105,6 +105,7 @@ def _check_design(body: part_types.Body, copies: int, *, stem: str, quantities: 
     """One distinct body shape through the single-part engine."""
     from src.api.routes import _run_cost_engine_ctx
     from src.costing import EstimateOptions, estimate_decision, report_to_dict
+    from src.costing.price_scope import priced_result
     from src.services.assembly_analysis_service import _dfm_summary
 
     row: dict[str, Any] = {
@@ -131,7 +132,7 @@ def _check_design(body: part_types.Body, copies: int, *, stem: str, quantities: 
         # dowels must not read as 5 × the shop minimum.
         min_charge_mode="order_once",
     )
-    rd = report_to_dict(estimate_decision(result, m, ctx.features, options))
+    rd = priced_result(report_to_dict(estimate_decision(result, m, ctx.features, options)))
     resolved_material = rd.get("material_class") or material_class
     dec = rd.get("decision") or {}
     routing = rd.get("routing") or {}
@@ -170,11 +171,9 @@ def _check_design(body: part_types.Body, copies: int, *, stem: str, quantities: 
     row["by_quantity"] = by_q
     if weldment and (body.stock or {}).get("kind") in ("plate", "sheet"):
         # A plate member is a cut blank: the engine's sheet-metal route prices that when it can.
-        from src.costing.route_scope import complete
-
         cut = {}
         for e in rd.get("estimates") or []:
-            if complete(e) and e.get("process") == "sheet_metal" and e.get("dfm_ready") and _num(e.get("unit_cost_usd")) is not None:
+            if e.get("process") == "sheet_metal" and e.get("dfm_ready") and _num(e.get("unit_cost_usd")) is not None:
                 for q in quantities:
                     if int(e.get("quantity") or 0) == max(1, int(q) * copies):
                         cut[str(q)] = {"unit_cost_usd": _num(e["unit_cost_usd"]), "material": e.get("material")}

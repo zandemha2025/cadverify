@@ -127,16 +127,7 @@ def eligible_pick(result: dict, pick: dict, quantity) -> bool:
 
 
 def exportable(result):
-    """Preserve incomplete routes as exclusions, never a finished-price total."""
-    rows = result.get("estimates") or []
-    excluded = [e for e in rows if not complete(e)]
-    if not excluded:
-        return result
-    copy = {**result, "estimates": [e for e in rows if complete(e)], "incomplete_routes": [
-        {"process": e.get("process"), "quantity": e.get("quantity"),
-         "missing_operations": omissions(e)} for e in excluded]}
-    dec = result.get("decision") or {}
-    if any(not str(q).isdigit() or not eligible_pick(result, pick, int(q))
-           for q, pick in (dec.get("recommendation") or {}).items()):
-        copy["decision"] = None
-    return copy
+    """Keep the same price exclusions as reports, comparisons and exports."""
+    from src.costing.price_scope import priced_result
+
+    return priced_result(result)

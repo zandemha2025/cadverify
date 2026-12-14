@@ -39,6 +39,7 @@ from sqlalchemy import and_, literal_column, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.costing.price_scope import eligible, priced_result
 from src.db.models import Analysis, Batch, BatchItem, CostDecision
 from src.services.direct_upload_service import DirectUploadPreparationValidationError
 from src.services.parts_list_specs import SPEC_COLUMN_NAMES, plain_cell, spec_columns
@@ -490,19 +491,9 @@ def _num(v: Any) -> Optional[float]:
 def _estimate(result: dict, process: Optional[str], qty: int) -> Optional[dict]:
     if not process:
         return None
-    from src.costing.route_scope import complete, eligible_pick
-
-    if not eligible_pick(result, {"process": process}, qty):
-        return None
-    best = None
-    for e in result.get("estimates") or []:
-        if e.get("process") != process or not complete(e):
-            continue
-        if e.get("quantity") == qty:
-            return e
-        if best is None:
-            best = e
-    return best
+    return next((e for e in result.get("estimates") or []
+                 if isinstance(e, dict) and e.get("process") == process
+                 and e.get("quantity") == qty and eligible(e)), None)
 
 
 def _driver(est: Optional[dict], name: str) -> Optional[dict]:
@@ -680,7 +671,8 @@ def derive_part_row(
     price = current_price(meta, buy_price)
     status = item.get("status")
     error = item.get("error_message")
-    result = (decision or {}).get("result_json") or {}
+    saved = (decision or {}).get("result_json") or {}
+    result = priced_result(saved)
     verification = result.get("verification")
     if not isinstance(verification, dict):
         verification = {}
@@ -791,9 +783,13 @@ def derive_part_row(
 
     bucket = _BUCKET_OF_VERDICT.get(verdict or "")
     decision_block = result.get("decision") or {}
-    rec = (decision_block.get("recommendation") or {}).get(str(qty)) or {}
-    opt = (decision_block.get("options") or {}).get(str(qty)) or None
-    make_now = rec.get("process") or decision_block.get("make_now_process")
+    recs = decision_block.get("recommendation") or {}
+    rec = recs.get(str(qty), recs.get(qty)) or {}
+    options = decision_block.get("options") or {}
+    opt = options.get(str(qty), options.get(qty)) or None
+    make_now = rec.get("process")
+    if str(qty) not in recs and qty not in recs:
+        make_now = decision_block.get("make_now_process")
     if bucket is None:
         row["bucket"] = "not_sorted"
         row["reason"] = ("Not checked against machines: add your machines in Your shop"
@@ -834,6 +830,14 @@ def derive_part_row(
 
     row["bucket"] = row["bucket"] or bucket
     est = _estimate(result, process, qty) if process else None
+    # A physical fit can name a machine even when the pick itself (rather
+    # than the underlying estimate) excludes this process at this quantity.
+    if process and not rec:
+        original = (saved.get("decision") or {}).get("recommendation") or {}
+        pick = original.get(str(qty), original.get(qty)) or {}
+        if pick.get("process") == process:
+            est = None
+            row["price_withheld"] = "No comparable finished-part price for this quantity."
 
     # --- the reason, in one line ---------------------------------------
     if bucket == "in_house":
@@ -1645,8 +1649,11 @@ async def reserve_prepared_run(session: AsyncSession, batch: Batch) -> None:
 # reads the same as from the whole record (tests/test_catalog_run_e2e.py
 # compares them).
 _BOARD_DECISION_KEYS = ("status", "reason", "verification", "geometry", "specs")
-_BOARD_DECISION_BLOCK_KEYS = ("recommendation", "make_now_process", "options")
-_BOARD_ESTIMATE_KEYS = ("process", "quantity", "material", "unit_cost_usd", "dfm_ready", "dfm_blockers", "material_mass")
+_BOARD_DECISION_BLOCK_KEYS = ("recommendation", "make_now_process", "make_now_material", "options")
+_BOARD_ESTIMATE_KEYS = (
+    "process", "quantity", "material", "unit_cost_usd", "dfm_ready", "dfm_blockers", "material_mass",
+    "spec_excluded", "environment_excluded", "route_complete", "missing_operations", "finish_machining_excluded",
+)
 _BOARD_DRIVERS = ("cycle_time", "machine_cost", "owned_in_house", "material_cost")
 
 
@@ -1671,6 +1678,12 @@ CASE WHEN cost_decisions.result_json IS NULL THEN NULL ELSE
        SELECT jsonb_agg(
          COALESCE((SELECT jsonb_object_agg(k, v) FROM jsonb_each(e) AS t(k, v)
                    WHERE k IN ({_sql_names(_BOARD_ESTIMATE_KEYS)})), '{{}}'::jsonb)
+         || CASE WHEN e ? 'operation_scope' THEN jsonb_build_object(
+              'operation_scope', CASE WHEN jsonb_typeof(e -> 'operation_scope') = 'object' THEN
+                (SELECT jsonb_object_agg(k, v) FROM jsonb_each(e -> 'operation_scope') AS scope(k, v)
+                 WHERE k IN ('required', 'output', 'rate_sha256')) END,
+              'line_items', e -> 'line_items')
+            ELSE '{{}}'::jsonb END
          || CASE WHEN e ? 'drivers' THEN jsonb_build_object('drivers', COALESCE((
               SELECT jsonb_agg(jsonb_build_object('name', d -> 'name', 'value', d -> 'value')
                 || CASE WHEN d ->> 'name' = 'material_cost' AND jsonb_typeof(d -> 'source') = 'string'

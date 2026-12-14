@@ -173,6 +173,8 @@
       {% if dec.get('crossover_qty') %}
         &asymp; {{ dec.get('crossover_qty') }} units &mdash; above this the tooling/production
         route becomes the cheaper per-unit choice.
+      {% elif result.get('incomplete_routes') %}
+        not established for the eligible routes.
       {% elif outbound is not none %}
         not stated in this copy.
       {% else %}
@@ -214,8 +216,8 @@
   <!-- ============================================================= -->
   <h2>Per-Process Estimates (should-cost, USD)</h2>
   {% for row in result.get('incomplete_routes', []) %}
-  <p>{{ row.process | process_name }} at {{ row.quantity }} lacks {{ row.missing_operations | join(', ') }}.
-     The finished-part total is unavailable.</p>
+  <p>{{ row.process | process_name }} at {{ row.quantity }} is excluded from price comparisons
+     ({{ row.exclusions | join(", ") | replace("_", " ") }}). The finished-part total is unavailable.</p>
   {% endfor %}
   {% set estimates = result.get('estimates', []) %}
   {% if estimates %}
