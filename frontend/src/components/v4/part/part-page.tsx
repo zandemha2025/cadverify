@@ -16,7 +16,7 @@ import { openedSavedResult } from "@/lib/site/activation";
 import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
 import { recheckSummary } from "./recheck-words";
 import { setStoredRecheck } from "./recheck-state";
-import { takeStoredArrival } from "./stored-check";
+import { getStoredCheck, takeStoredArrival } from "./stored-check";
 import { keptToastLine } from "./kept-job-model";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { invalidateSavedParts } from "../home/cache";
@@ -275,12 +275,18 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
     [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, session?.materialClass, session?.sample, data?.cost, askedQty, shownOrientation],
   );
 
+  // Keep the one-time arrival on this page through a failed read and Retry.
+  // A later history visit, a different price or a cleared workspace cannot use it.
+  const arrival = React.useRef<number | null | undefined>(undefined);
   React.useEffect(() => {
-    if (!lens || state === "loading" || !takeStoredArrival(partKey, recordId)) return;
+    if (arrival.current === undefined) arrival.current = takeStoredArrival(partKey, initialRecordId);
+    if (arrival.current === null || !lens || state !== "ready" || saved?.latestError) return;
+    const id = arrival.current;
+    arrival.current = null;
     const price = saved?.latest;
-    if (state !== "ready" || !price?.result || price.id !== recordId || price.mesh_hash !== partKey) return;
-    showPartAnswer(() => track("saved_part_result_opened"));
-  }, [lens, partKey, recordId, state, saved]);
+    if (session || recordId !== initialRecordId || !price?.result || price.id !== recordId || price.mesh_hash !== partKey) return;
+    if (getStoredCheck(id)) showPartAnswer(() => track("saved_part_result_opened"));
+  }, [lens, partKey, initialRecordId, recordId, state, saved, session]);
 
   if (!lens) return null;
   if (!data) {
@@ -308,7 +314,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
       </main>
     );
   }
-  if (!session && saved && !saved.latest && !saved.validation && !saved.decisions.length) {
+  if (!session && saved && !saved.latestError && !saved.latest && !saved.validation && !saved.decisions.length) {
     return (
       <main className="world pv" aria-label="Part">
         <div className="pagehead wide">

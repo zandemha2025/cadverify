@@ -143,19 +143,22 @@ function workItem(c: StoredCheck) {
     removeWork(localWorkKey(c.id));
     return;
   }
+  const { id } = c;
+  const openStoredCheck = () => markStoredOpened(id);
   const name = c.partName ?? c.name;
   const browser = c.phase === "hashing" || c.phase === "uploading" || c.phase === "finishing";
   const fetching = !!c.linkLabel && (c.phase === "starting" || c.phase === "queued" || c.phase === "fetching");
   const href = c.answer?.priceHref ?? (c.checkId ? `${R.check}?job=${encodeURIComponent(c.checkId)}` : R.check);
   if (c.phase === "done") {
-    registerWork({ key, href, persist: true, state: "done", label: `Checked ${name}`, detail: c.answer?.detail ?? "No confirmed price record", progress: 1 });
+    registerWork({ key, href, openStoredCheck, persist: true, state: "done", label: `Checked ${name}`, detail: c.answer?.detail ?? "No confirmed price record", progress: 1 });
   } else if (c.phase === "failed") {
     const unknown = c.failure?.unconfirmed;
-    registerWork({ key, href, persist: !unknown, state: "stopped", label: unknown ? "Check not confirmed" : `${name}: not checked`, detail: c.failure?.title ?? "The check didn’t finish", progress: null });
+    registerWork({ key, href, openStoredCheck, persist: !unknown, state: "stopped", label: unknown ? "Check not confirmed" : `${name}: not checked`, detail: c.failure?.title ?? "The check didn’t finish", progress: null });
   } else {
     registerWork({
       key,
       href,
+      openStoredCheck,
       // Until the server has the check it lives in this tab only; then it outlives the tab.
       persist: !!c.checkId,
       state: "running",
@@ -521,11 +524,11 @@ export function markStoredOpened(id: number) {
   emit();
 }
 
-/** Only the redirect from this tab's completed upload can move focus to a saved answer. */
-export function takeStoredArrival(partKey: string, recordId: string | null): boolean {
-  const check = getStoredCheck(openingId);
+/** The arriving page owns the check ID until it shows the answer or leaves. */
+export function takeStoredArrival(partKey: string, recordId: string | null): number | null {
+  const id = openingId;
   openingId = null;
-  return !!recordId && check?.answer?.priceHref === R.part(partKey, recordId);
+  return recordId && getStoredCheck(id)?.answer?.priceHref === R.part(partKey, recordId) ? id : null;
 }
 
 export function getStoredCheck(id: number | null): StoredCheck | null {

@@ -198,3 +198,95 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   await page.getByText(record.filename, { exact: true }).filter({ visible: true }).first().waitFor();
   proof.checks.push({ name: proof.current, syntheticFailure: true, measurementsOpened: true, unrelatedReads: 0 });
 }
+
+// Delay only the start request so the visitor can leave before the real worker finishes.
+export async function checkWorkerReturn({ page, base, proof, frame, fits, select, unobstructed, file }) {
+  if (base !== "http://localhost:3000" || !disposable(process.env)) throw new Error("Requires isolated conversion job");
+  proof.current = "Open a background check from Home and recover its exact answer after Retry";
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base + "/app/check");
+  const drop = page.getByRole("group", { name: "Drop a CAD file here" });
+  await select({ name: file.name + ".gz", mimeType: "application/gzip", buffer: gzipSync(file.buffer) },
+    drop.getByRole("button", { name: "Choose a file", exact: true }));
+  const jobs = base + "/api/proxy/checks";
+  const start = request => request.url() === jobs && request.method() === "POST";
+  let resume;
+  const home = new Promise(resolve => { resume = resolve; });
+  const hold = async route => { await home; await route.continue(); };
+  await page.route(jobs, hold);
+  const leave = async () => {
+    try {
+      await Promise.all([
+        page.waitForRequest(start, { timeout: 45_000 }),
+        drop.getByRole("button", { name: "Check it", exact: true }).click(),
+      ]);
+      await page.getByRole("navigation", { name: "Main", exact: true }).getByRole("link", { name: "Home", exact: true }).click();
+      await page.waitForURL(base + "/app");
+      await drop.waitFor({ state: "detached" });
+    } finally {
+      resume();
+    }
+  };
+  const [started] = await Promise.all([
+    page.waitForResponse(r => start(r.request()), { timeout: 65_000 }), leave(),
+  ]).finally(() => page.unroute(jobs, hold));
+  assert.equal(started.status(), 202);
+  const job = await started.json();
+  assert.match(job.check_id, /^[a-zA-Z0-9_-]+$/);
+  assert.equal(job.upload_id, started.request().postDataJSON().direct_upload_id);
+  const hash = createHash("sha256").update(file.buffer).digest("hex");
+  const bar = page.getByRole("region", { name: "Work in progress" });
+  const open = bar.locator(`a[href^="/app/part/${hash}?record="]`);
+  await open.waitFor({ timeout: 120_000 });
+  const read = await page.context().request.get(jobs + "/" + job.check_id, { maxRedirects: 0 });
+  assert.equal(read.status(), 200);
+  const answer = await read.json();
+  assert.equal(answer.status, "done");
+  assert.equal(answer.check_id, job.check_id);
+  assert.equal(answer.upload_id, job.upload_id);
+  assert.equal(answer.mesh_hash, hash);
+  assert(answer.analysis_id && answer.cost_decision_id && !answer.cost_error);
+  assert.equal(answer.part_url, "/app/part/" + hash + "?record=" + answer.cost_decision_id);
+  assert.equal(await open.getAttribute("href"), answer.part_url);
+  assert.equal((await open.innerText()).trim(), "Open");
+  await fits();
+  await frame("worker-bar-390");
+
+  const price = base + "/api/proxy/cost-decisions/" + answer.cost_decision_id;
+  const unavailable = route => route.fulfill({ status: 404, json: { detail: "Synthetic missing record" } });
+  await page.route(price, unavailable);
+  const sheet = page.getByRole("complementary", { name: "The answer" });
+  try {
+    await open.click();
+    await page.waitForURL(base + answer.part_url);
+    await page.getByRole("heading", { name: "Saved price unavailable" }).waitFor();
+    assert.equal(await sheet.count(), 0);
+    await fits();
+    await frame("worker-retry-390");
+  } finally {
+    await page.unroute(price, unavailable);
+  }
+  const [fetched] = await Promise.all([
+    page.waitForResponse(price),
+    page.getByRole("alert").getByRole("button", { name: "Retry", exact: true }).click(),
+  ]);
+  assert.equal(fetched.status(), 200);
+  const record = await fetched.json();
+  assert.equal(record.id, answer.cost_decision_id);
+  assert.equal(record.mesh_hash, hash);
+  assert.equal(record.is_public, false);
+  await page.getByRole("heading", { name: record.filename, exact: true }).waitFor();
+  const methods = sheet.getByRole("heading", { name: "Ways to make it", exact: true });
+  await methods.waitFor();
+  await sheet.and(page.locator(":focus")).waitFor();
+  await fits();
+  await frame("worker-recovered-390");
+  assert(await unobstructed(methods));
+  assert.equal(page.url(), base + answer.part_url);
+  assert(await sheet.evaluate(el => el === document.activeElement));
+  await page.reload();
+  await methods.waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert(await sheet.evaluate(el => el !== document.activeElement), "Reload cannot claim the arrival again");
+  proof.checks.push({ name: proof.current, background: true, simulatedRead: 404, openedAfterRetry: true, repeatFocus: false });
+}

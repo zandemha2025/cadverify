@@ -7,7 +7,7 @@ import { storedZip } from "../src/components/v4/many/catalog-zip.ts";
 import { BoxGeometry, Mesh } from "three";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
-import { checkWorkerAnswer } from "./first-worker.mjs";
+import { checkWorkerAnswer, checkWorkerReturn } from "./first-worker.mjs";
 import { checkFinishedPrice } from "./first-cost.mjs";
 import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
 
@@ -1377,6 +1377,7 @@ try {
     try {
       await checkFinishedPrice({ page, base, proof, frame, fits, result, reprice });
       await checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Rotor.stl", 41) });
+      await checkWorkerReturn({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Collar.stl", 43) });
       assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost]);
       assert.deepEqual(errors, []);
       proof.passed = true;
