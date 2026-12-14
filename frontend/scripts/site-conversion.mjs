@@ -52,12 +52,12 @@ function verified(evidence = {}) {
   journey.checks.push({ name: journey.current, ...evidence });
 }
 
-async function frame(name) {
-  await page.evaluate(() => document.fonts.ready);
+async function frame(name, source = page) {
+  await source.evaluate(() => document.fonts.ready);
   // Only capture an empty form or synthetic geometry. Never persist typed credentials.
-  assert.equal(await page.locator('input[type="password"],input[type="email"]').evaluateAll(
+  assert.equal(await source.locator('input[type="password"],input[type="email"]').evaluateAll(
     inputs => inputs.some(input => input.value.length > 0)), false);
-  await page.screenshot({ path: new URL(name + ".png", out).pathname, animations: "disabled" });
+  await source.screenshot({ path: new URL(name + ".png", out).pathname, animations: "disabled" });
 }
 
 async function fits() {

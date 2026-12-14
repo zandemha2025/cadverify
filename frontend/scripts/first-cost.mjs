@@ -150,4 +150,94 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   await fits();
   await frame("finished-breakdown");
   proof.checks.push({ name: proof.current });
+  await checkHandoff({ page, base, metal, proof, frame });
+}
+
+// Compare against the original persisted result. CSV repeats a process per cost line.
+export function assertTransfer(rows, prices) {
+  const mill = rows.filter(row => row.process === "cnc_3axis" && Number(row.quantity) === prices.quantity);
+  assert(mill.length > 0);
+  for (const row of mill) assert.equal(Number(row.unit_cost_usd), prices.millingUsd);
+  assert(!rows.some(row => row.process === "investment_casting" && row.unit_cost_usd != null));
+}
+
+async function checkHandoff({ page, base, metal, proof, frame }) {
+  const { disposable } = await import("./workspace-privacy.mjs");
+  assert(disposable(process.env));
+  const owner = page.context().request;
+  const record = base + "/api/proxy/cost-decisions/" + encodeURIComponent(metal.id);
+  const direct = { maxRedirects: 0 };
+  const change = { ...direct, headers: { origin: base } };
+
+  proof.current = "Private JSON retains exclusions and the cost CSV omits the unfinished blank";
+  const raw = await owner.get(record + "/export.json", direct);
+  assert.equal(raw.status(), 200);
+  assert.deepEqual((await raw.json()).estimates, metal.stored.estimates);
+  const csv = await owner.get(record + "/export.csv", direct);
+  assert.equal(csv.status(), 200);
+  const rows = JSON.parse(execFileSync("python3", ["-ISB", "-c",
+    "import csv, json, sys; json.dump(list(csv.DictReader(sys.stdin)), sys.stdout)"], {
+    input: await csv.body(), stdio: ["pipe", "pipe", "pipe"], timeout: 5_000, maxBuffer: 4_194_304,
+  }));
+  assertTransfer(rows, proof.prices);
+  proof.checks.push({ name: proof.current, costLines: rows.length });
+
+  const browser = page.context().browser();
+  for (const n of [quantity, 17]) {
+    proof.current = "Open a cost-only link at " + n + " outside the buyer's account";
+    const supplier = await browser.newContext({ viewport: { width: 320, height: 740 }, hasTouch: true });
+    try {
+      await supplier.route("**/*", route =>
+        new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+      const issued = await owner.post(record + "/share", {
+        ...change, data: { include_cost: true, include_cad: false, quantity: n, expires_in_days: 1 },
+      });
+      assert.equal(issued.status(), 200);
+      let publicUrl;
+      try {
+        const { share_short_id: id } = await issued.json();
+        assert(/^[a-zA-Z0-9]{12}$/.test(id));
+        const path = "/s/cost/" + id;
+        publicUrl = base + "/api/public-share" + path;
+        const copy = await supplier.request.get(publicUrl, direct);
+        assert.equal(copy.status(), 200);
+        const body = await copy.json();
+        assert.equal(body.quantity, n);
+        assert.equal(body.includes_cost_estimate, true);
+        assert.equal(body.cad, null);
+        assertTransfer(body.cost.estimates, proof.prices);
+        assert.equal((await supplier.request.get(publicUrl + "/cad", direct)).status(), 404);
+        const guest = await supplier.newPage();
+        guest.setDefaultTimeout(12_000);
+        const errors = [];
+        guest.on("pageerror", err => errors.push(err.name));
+        const response = await guest.goto(base + path, { waitUntil: "networkidle", timeout: 30_000 });
+        assert.equal(response.status(), 200);
+        assert(guest.url() === base + path);
+        const ways = guest.getByRole("list", { name: "The buyer's cost estimate", exact: true });
+        const target = n === quantity
+          ? ways.getByRole("listitem").filter({ hasText: /3-axis milling/i })
+          : guest.getByText("No finished part price is available at this quantity.", { exact: true });
+        await target.scrollIntoViewIfNeeded();
+        if (n === quantity) {
+          assert.equal(await target.locator("b").innerText(), money(proof.prices.millingUsd));
+          assert.doesNotMatch(await ways.innerText(), /Investment casting|Sand casting|Forging/i);
+        } else {
+          assert.equal(await ways.count(), 0);
+        }
+        assert.equal(await guest.locator("a[download]").count(), 0);
+        assert.deepEqual(errors, []);
+        assert(await target.evaluate(el => el.getBoundingClientRect().left >= 0 &&
+          el.getBoundingClientRect().right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1));
+        await frame("finished-supplier-" + n, guest);
+      } finally {
+        const revoked = await owner.delete(record + "/share", change);
+        assert.equal(revoked.status(), 200);
+      }
+      assert.equal((await supplier.request.get(publicUrl, direct)).status(), 410);
+      proof.checks.push({ name: proof.current, priceShown: n === quantity, cadStatus: 404, revokedStatus: 410 });
+    } finally {
+      await supplier.close();
+    }
+  }
 }

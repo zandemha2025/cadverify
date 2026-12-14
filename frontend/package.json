@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test $(find src -name '*.test.ts' -print | sort)",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test $(find src -name '*.test.ts' -print | sort) scripts/*.test.mjs",
     "test:e2e": "node scripts/e2e-smoke.mjs",
     "test:e2e:human": "node ../scripts/e2e/human-e2e-runner.mjs",
     "test:e2e:design-studio": "node ../scripts/e2e/design-studio-human-e2e.mjs",
