@@ -650,9 +650,11 @@ export interface PackagePreviewItem {
   specs: string[];
   /** Our price and the engine's pick at that quantity, for the buyer (null when that quantity wasn't priced). */
   price: { quantity: number; unit_cost_usd: number; process: string | null; dfm_ready: boolean | null; basis?: "asked" | "part_page" } | null;
-  /** null when not looked at (cad: false). */
+  /** Eligibility for the package. False can mean a saved file over the cap. Null skips the check. */
   cad_kept: boolean | null;
   cad_too_large: boolean;
+  cad_unavailable_reason?: "not_kept" | "too_large" | "unreadable" | "mismatch" | null;
+  cad_package_only?: boolean;
 }
 
 export interface Requester {
@@ -667,18 +669,21 @@ export async function previewPackage(ids: string[], cad = true): Promise<{ items
   return { items: b.items ?? [], requested_by: b.requested_by ?? null };
 }
 
-/** A record's facts for the Share dialog: the quantity it would ask for, its specs, whether its CAD is kept. */
+/** A record's quantity, specs and CAD availability for the Share dialog. */
 export async function partFacts(id: string) {
   const [preview, link] = await Promise.all([
     previewPackage([id]),
     json<ShareLinkFields>(`/cost-decisions/${encodeURIComponent(id)}`),
   ]);
-  const [x] = preview.items;
+  const x = preview.items.find(item => item.id === id);
   return x ? {
     quantity: x.quantity,
     process: x.process,
     specs: x.specs,
-    cadKept: x.cad_kept === true,
+    cadKept: x.cad_kept,
+    cadTooLarge: x.cad_too_large,
+    cadUnavailableReason: x.cad_unavailable_reason,
+    cadPackageOnly: x.cad_package_only,
     currentLink: link.share_status === "active" ? { expiresAt: link.share_expires_at } : null,
   } : null;
 }

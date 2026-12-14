@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } from "@/lib/api";
 import { partFacts, shareRecord } from "../records/api";
+import { cadNotice, draftNext, isDraft, singlePartPackage } from "../records/package-cad";
 import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
 import { cx } from "../ui";
@@ -247,16 +248,25 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   };
   // Share opens the Share dialog: who, how long, what the supplier sees (never an instant link).
   const [sharing, setSharing] = React.useState(false);
+  const [cadFor, setCadFor] = React.useState<string | null>(null);
+  const [receipt, setReceipt] = React.useState<{ record: string; id: string; text: string } | null>(null);
+  const download = gov?.approval_status === "approved" && gov.is_stale === false;
   const pkg = async () => {
-    if (!id) return;
+    if (!id || busy || readOnly) return;
     setBusy("zip");
+    setErr(null);
+    setReceipt(null);
     try {
-      // The supplier's copy: the part, its specs and quantity, and the CAD ScaleCAD kept; none of our cost.
-      const made = await createRfqPackage({ decisionIds: [id], title: `RFQ package - ${p.data.fileName}`, includeRawCad: true });
+      const made = await createRfqPackage(singlePartPackage(id, p.data.fileName, cadFor));
+      const draft = isDraft(made);
+      const text = (draft ? draftNext + " " : "") + cadNotice(made);
+      setReceipt({ record: id, id: made.id, text });
+      setCadFor(null);
+      if (draft || !download) return;
       await downloadRfqPackage(made.id, made.title);
-      p.toast({ text: "RFQ package downloaded.", link: { label: "RFQ packages", href: R.pkg(made.id) } });
+      p.toast({ text: "RFQ package downloaded. Check the contents before sending.", link: { label: "RFQ packages", href: R.pkg(made.id) } });
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "The package wasn't made.");
+      setErr(e instanceof Error ? e.message : "The ZIP didn’t download. Check RFQ packages before trying again.");
     } finally {
       setBusy(null);
     }
@@ -307,7 +317,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
       : chosen.kind === "inhouse"
         ? { text: `make it on your ${inHouseName}, then log the hours and cost so the estimate is checked against the job.`, link: "Log a finished job", href: R.actuals }
         : chosen.kind === "outside"
-          ? { text: "download the RFQ package below, or share a link, and send it for quotes. ScaleCAD doesn’t send it." }
+          ? { text: "prepare a request for a quote below. You choose whether to include your CAD file." }
           : chosen.kind === "supplier"
             ? { text: "nothing changes with your supplier. The record keeps the quantity and what you pay today, so the answer can be checked again when either changes." }
             : chosen.kind === "acquire"
@@ -485,12 +495,22 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
             </div>
             <div className="note" style={{ marginTop: 2 }}>
               <span>
-                ZIP: the part, material, quantity, {specsMust.length ? "specs, " : ""}your note and the CAD file. None of your cost. Not sent by ScaleCAD; replies aren&apos;t tracked.
+                The ZIP includes the saved requirements. Your cost estimate stays private. You send the request yourself.
+                {!download && <span style={{ display: "block", marginTop: 4 }}>The record needs to be current and approved before you can download a ZIP.</span>}
                 {specsMust.length ? <b style={{ display: "block", fontWeight: 600, marginTop: 4 }}>The supplier must hold {specsMust.join(", ")}.</b> : null}
+                <label style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                  <input type="checkbox" checked={!!id && cadFor === id} disabled={!id || !!busy || !!readOnly} onChange={e => setCadFor(e.target.checked ? id : null)} />
+                  Include the CAD file in the ZIP
+                </label>
+                {receipt && receipt.record === id ? (
+                  <span role="status" style={{ display: "block", marginTop: 6 }}>
+                    {receipt.text} <Link href={R.pkg(receipt.id)}>Review package</Link>
+                  </span>
+                ) : null}
               </span>
               <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button className="btn sm" type="button" disabled={!id || busy === "zip"} onClick={() => void pkg()}>
-                  {busy === "zip" ? "Building…" : "Download package (ZIP)"}
+                <button className="btn sm" type="button" disabled={!id || !!busy || !!readOnly} onClick={() => void pkg()}>
+                  {busy === "zip" ? "Building…" : download ? "Download package (ZIP)" : "Build package"}
                 </button>
                 <button className="btn sm" type="button" disabled={!id} onClick={() => setSharing(true)}>
                   Share a link

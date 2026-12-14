@@ -13,6 +13,8 @@
 import * as React from "react";
 import Link from "next/link";
 import { R } from "../routes";
+import { previewCad } from "../records/package-cad";
+import type { PackagePreviewItem } from "../records/api";
 import {
   COST_WARNING,
   DEFAULT_LINK_DAYS,
@@ -44,7 +46,10 @@ export interface ShareTarget {
 export interface PartFacts {
   quantity: number | null;
   specs: string[];
-  cadKept: boolean;
+  cadKept: boolean | null;
+  cadTooLarge?: boolean;
+  cadUnavailableReason?: PackagePreviewItem["cad_unavailable_reason"];
+  cadPackageOnly?: boolean;
   currentLink?: { expiresAt: string | null } | null;
   process?: string | null;
 }
@@ -53,6 +58,7 @@ export interface PartFacts {
 export interface PackageFacts {
   parts: number;
   cadParts: number;
+  cadNote?: string;
   hasCost: boolean;
 }
 
@@ -61,7 +67,12 @@ export interface MadeLink {
   share_expires_at: string | null;
 }
 
-export function ShareDialog({
+/** A different record needs a fresh preview and a fresh choice of what to share. */
+export function ShareDialog(props: React.ComponentProps<typeof ShareForm>) {
+  return <ShareForm key={`${props.target.kind}-${props.target.id}`} {...props} />;
+}
+
+function ShareForm({
   target,
   current,
   part: givenPart,
@@ -113,6 +124,11 @@ export function ShareDialog({
     };
   }, [givenPart]);
   const part = givenPart ?? loaded;
+  const cad = part?.cadPackageOnly
+    ? { state: "package", label: "CAD available only in an RFQ package." }
+    : previewCad(part?.cadKept, part?.cadTooLarge, part?.cadUnavailableReason);
+  const canIncludeCad = !reading && cad.state === "available";
+  const selection = { ...shows, includeCad: canIncludeCad && shows.includeCad };
   const existing = part?.currentLink === undefined ? current : part.currentLink;
   const unavailable = target.kind === "record" && !!loadPart && !reading && !part;
 
@@ -145,7 +161,7 @@ export function ShareDialog({
   };
   const submit = async () => {
     if (unavailable || reading) return;
-    const p = linkPayload(target.kind, choice, target.kind === "record" ? shows : null);
+    const p = linkPayload(target.kind, choice, target.kind === "record" ? selection : null);
     if (!p.ok) {
       setErr(p.error);
       return;
@@ -166,10 +182,10 @@ export function ShareDialog({
   const sees = seesLines({
     kind: target.kind,
     name: target.name,
-    shows,
+    shows: selection,
     specs: part?.specs,
     process: part?.process,
-    cadKept: part?.cadKept,
+    cadKept: canIncludeCad,
     parts: pkg?.parts,
     cadParts: pkg?.cadParts,
     packageHasCost: pkg?.hasCost,
@@ -227,6 +243,10 @@ export function ShareDialog({
               {copied === false ? "Copy didn't work. Select the link and copy it."
                 : copied ? madeText(made.share_expires_at) : "Link created."}
             </p>
+            {target.kind === "record" && !selection.includeCad ? (
+              <p className="shd-line">No CAD shared. {!canIncludeCad && cad.label}</p>
+            ) : null}
+            {pkg?.cadNote ? <p className="shd-line">{pkg.cadNote}</p> : null}
             <div className="shd-acts">
               <button type="button" className="btn sm ink" onClick={() => full && void copy(full)}>
                 {copied ? "Copied" : "Copy link"}
@@ -300,11 +320,11 @@ export function ShareDialog({
                     <textarea maxLength={2000} placeholder="Reply-by date, tolerances, your contact" value={shows.note} onChange={(e) => setShows({ ...shows, note: e.target.value })} />
                   </label>
                 </div>
-                <label className={`shd-chk${part && !part.cadKept ? " off" : ""}`}>
-                  <input type="checkbox" checked={shows.includeCad} disabled={reading || !part?.cadKept} onChange={(e) => setShows({ ...shows, includeCad: e.target.checked })} />
+                <label className={`shd-chk${!canIncludeCad ? " off" : ""}`}>
+                  <input type="checkbox" checked={selection.includeCad} disabled={busy || !canIncludeCad} onChange={(e) => setShows({ ...shows, includeCad: e.target.checked })} />
                   <span>
                     Include the CAD file
-                    <small>{reading ? "Looking for the file ScaleCAD kept…" : !part ? "Couldn’t confirm a retained file." : !part.cadKept ? "ScaleCAD has no copy of this file." : "Anyone with this link can download the original file if you select this."}</small>
+                    <small>{reading ? "Checking CAD availability…" : canIncludeCad ? "Anyone with this link can download the original file if you select it and the file remains available." : cad.label}</small>
                   </span>
                 </label>
                 <label className="shd-chk">
@@ -329,6 +349,7 @@ export function ShareDialog({
                   <li key={l}>{l}</li>
                 ))}
               </ul>
+              {pkg?.cadNote ? <small>{pkg.cadNote}</small> : null}
               <small>{NEVER_SHOWN}</small>
             </div>
 

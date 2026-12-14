@@ -40,6 +40,7 @@ import {
 import { normalizeSpecs, specLines } from "../part/specs";
 import { Confirm, FileIcon, Glyph, LoadFailed, NoneYet, NotFound, RecSheet, RecWorld, Skeleton, useToast } from "./common";
 import { groupByPart } from "./facts";
+import { builtCad, cadNotice, isDraft, mergePreview, omittedCad, previewCad, previewCounts } from "./package-cad";
 import { QTY_FROM, pickerLine } from "./package-words";
 import { num, plural, short, stampUtc } from "./words";
 import "./packages.css";
@@ -74,8 +75,7 @@ function usePreviews(ids: string[], cad: boolean): { byId: Map<string, PackagePr
         const chunk = want.slice(i, i + 100);
         try {
           const r = await previewPackage(chunk.length ? chunk : ids.slice(0, 1), cad);
-          // A list read (cad: false) never forgets what a picked read learned about the kept file.
-          for (const x of r.items) previewCache.set(x.id, { ...x, cad_kept: x.cad_kept ?? previewCache.get(x.id)?.cad_kept ?? null });
+          for (const x of r.items) previewCache.set(x.id, cad ? x : mergePreview(x, previewCache.get(x.id)));
           if (r.requested_by) requesterCache = r.requested_by;
         } catch {
           /* the list still works without prices */
@@ -352,12 +352,9 @@ export function PackagesScreen() {
   );
 }
 
-function isDraft(p: RfqPackageSummary) {
-  return p.release_ready === false || p.stale_count > 0 || p.approved_count !== p.item_count;
-}
-
 function PackageRow({ p, on, onOpen, toast }: { p: RfqPackageSummary; on: boolean; onOpen: () => void; toast: (m: string) => void }) {
   const [busy, setBusy] = React.useState(false);
+  const [downloaded, setDownloaded] = React.useState(false);
   const draft = isDraft(p);
   const link = p as RfqPackageSummary & { share_status?: LinkStatus | null };
   return (
@@ -372,6 +369,9 @@ function PackageRow({ p, on, onOpen, toast }: { p: RfqPackageSummary; on: boolea
             {plural(p.item_count, "part")}
             {p.supplier_name ? ` · ${p.supplier_name}` : ""} · {stampUtc(p.created_at)}
           </small>
+          {downloaded || p.warnings?.some(w => w.code === "raw_cad_unavailable") ? (
+            <small style={{ whiteSpace: "normal" }}>{cadNotice(p)}</small>
+          ) : null}
         </span>
       </button>
       <Chip tone={!draft && link.share_status === "active" ? "ok" : "unk"}>{draft ? "Draft" : link.share_status === "active" ? "Link on" : "Not sent"}</Chip>
@@ -383,7 +383,9 @@ function PackageRow({ p, on, onOpen, toast }: { p: RfqPackageSummary; on: boolea
         onClick={async () => {
           setBusy(true);
           try {
-            toast(`Downloaded ${await downloadPackage(p.id, p.title)}`);
+            const name = await downloadPackage(p.id, p.title);
+            setDownloaded(true);
+            toast(`Downloaded ${name}. Check the package contents before sending.`);
           } catch (e) {
             toast(errorText(e, "The ZIP didn't download."));
           } finally {
@@ -436,8 +438,13 @@ function Builder({
   const off = !n || busy || !canEdit;
   const asker = who ?? { name: requester?.name ?? "", company: requester?.company ?? "", email: requester?.email ?? "" };
   const qtyOf = (id: string) => qty[id] ?? (previews.get(id)?.quantity != null ? String(previews.get(id)?.quantity) : "");
-  const cadKept = chosen.filter((r) => previews.get(r.id)?.cad_kept === true).length;
-  const cadMissing = chosen.filter((r) => previews.get(r.id)?.cad_kept === false).length;
+  const files = previewCounts(chosen.map(r => previews.get(r.id)), missing);
+  const cadWarnings = cad ? [
+    files.oversize ? `${plural(files.oversize, "saved CAD file")} over the package size limit. Attach separately if needed.` : null,
+    files.absent ? `No CAD file found for ${plural(files.absent, "record")}. Attach separately if needed.` : null,
+    files.unavailable ? `CAD unavailable for ${plural(files.unavailable, "record")}. Check the package before sending.` : null,
+    files.unknown ? `CAD availability unconfirmed for ${plural(files.unknown, "record")}. Check the package before sending.` : null,
+  ].filter(Boolean) : [];
   const noQty = chosen.filter((r) => !qtyOf(r.id).trim()).length;
   const notApproved = chosen.filter((r) => r.approval_status !== "approved").length;
   const stale = chosen.filter((r) => r.is_stale).length;
@@ -481,8 +488,8 @@ function Builder({
           </div>
           <div className="fig">
             <span>CAD</span>
-            <b className="num">{!cad || !chosen.length ? "—" : cadKept + cadMissing < chosen.length ? "…" : `${cadKept} of ${chosen.length}`}</b>
-            <small>{cad ? "files ScaleCAD kept" : "Not included"}</small>
+            <b className="num">{!cad || !n ? "—" : `${files.available} of ${n}`}</b>
+            <small>{cad ? "confirmed available" : "Not included"}</small>
           </div>
           <div className="fig">
             <span>Our cost</span>
@@ -542,7 +549,8 @@ function Builder({
                     <span style={{ minWidth: 0 }}>
                       <b>{r.filename}</b>
                       <small>
-                        {[p?.material, p?.specs.filter((x) => !x.startsWith("Supplier must hold")).join(" · ") || null, p ? (p.cad_kept ? "CAD kept" : p.cad_kept === false ? "no CAD kept" : null) : null].filter(Boolean).join(" · ") || "Reading the part…"}
+                        {[p?.material, p?.specs.filter((x) => !x.startsWith("Supplier must hold")).join(" · ") || null,
+                          previewCad(p?.cad_kept, p?.cad_too_large, p?.cad_unavailable_reason).label].filter(Boolean).join(" · ")}
                       </small>
                       {from && qty[r.id] == null ? <small>Quantity from {from}</small> : null}
                     </span>
@@ -562,7 +570,7 @@ function Builder({
             <input type="checkbox" checked={cad} onChange={(e) => setCad(e.target.checked)} disabled={!canEdit} />
             <span>
               Include the CAD files
-              <small>{chosen.length && cadKept + cadMissing === chosen.length ? `ScaleCAD kept the file for ${cadKept} of ${plural(chosen.length, "part")}.` : "The file you checked, for each part ScaleCAD kept it for."}</small>
+              <small>{n ? `CAD confirmed available for ${files.available} of ${plural(n, "part")}.` : "Only available CAD files within the package size limit can be included."}</small>
             </span>
           </label>
           <label className="chk">
@@ -588,7 +596,7 @@ function Builder({
             ["Request for quote", "supplier-brief.pdf"],
             ["One line per part", "line-items.csv"],
             ["What is in it", "package_manifest.json"],
-            ...(cad ? [["Each part's CAD file", "parts/…/file"]] : []),
+            ...(cad && (files.available || files.unknown) ? [["CAD files where available", "parts/…/file"]] : []),
             ...(cost
               ? [
                   ["Each part, our cost estimate", "should-cost-report.pdf"],
@@ -611,7 +619,7 @@ function Builder({
           ) : null}
         </div>
 
-        {notApproved || stale || missing || noQty || (cad && cadMissing) ? (
+        {notApproved || stale || missing || noQty || cadWarnings.length ? (
           <>
             <div className="gh">
               <span>Before you send</span>
@@ -623,12 +631,12 @@ function Builder({
                 <span>{plural(noQty, "part")} without a quantity. The supplier is asked without one.</span>
               </div>
             ) : null}
-            {cad && cadMissing ? (
-              <div className="pk-warn">
+            {cadWarnings.map(text => (
+              <div className="pk-warn" key={text}>
                 <i aria-hidden="true">!</i>
-                <span>{plural(cadMissing, "part")} without a kept CAD file. Attach it yourself.</span>
+                <span>{text}</span>
               </div>
-            ) : null}
+            ))}
             {notApproved ? (
               <div className="pk-warn">
                 <i aria-hidden="true">!</i>
@@ -718,7 +726,8 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
   }
   const meta = (pkg.metadata ?? {}) as { raw_cad_requested?: boolean; include_cost_estimate?: boolean; reply_by?: string | null; requested_by?: Requester | null; note?: string | null };
   const withCost = meta.include_cost_estimate === true;
-  const cadKept = pkg.items.filter((i) => i.raw_cad?.included).length;
+  const cadCount = pkg.items.filter((i) => i.raw_cad?.included === true).length;
+  const notice = cadNotice(pkg);
   const draft = isDraft(pkg);
   const linkOn = pkg.share_status === "active" && pkg.share_url;
   const full = linkOn && typeof window !== "undefined" ? window.location.origin + pkg.share_url : null;
@@ -734,7 +743,7 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
           <div className="fig">
             <span>Parts</span>
             <b className="num">{pkg.item_count}</b>
-            <small>{cadKept ? `CAD for ${cadKept}` : "no CAD"}</small>
+            <small>{cadCount ? `CAD for ${cadCount}` : meta.raw_cad_requested === false ? "No CAD requested" : "No confirmed CAD"}</small>
           </div>
           <div className="fig">
             <span>Our cost</span>
@@ -757,7 +766,7 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
             onClick={async () => {
               setDl("busy");
               try {
-                toast(`Downloaded ${await downloadPackage(pkg.id, pkg.title)}`);
+                toast(`Downloaded ${await downloadPackage(pkg.id, pkg.title)}. Check the package contents before sending.`);
                 setDl("done");
               } catch (e) {
                 toast(errorText(e, "The ZIP didn't download."));
@@ -776,6 +785,7 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
             New package
           </Link>
         </div>
+        {dl === "done" ? <p className="ro-note" role="status">{notice}</p> : null}
         {draft ? (
           <p className="ro-note">
             Internal draft. Check the latest specs and approvals, then rebuild to share or download.
@@ -859,7 +869,7 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
               <span style={{ minWidth: 0 }}>
                 {i.request?.name || i.decision.filename}
                 <small style={{ display: "block" }}>
-                  {[i.request?.material, i.request?.quantity != null ? `quantity ${num(i.request.quantity)}` : "no quantity", i.raw_cad?.included ? "CAD included" : "no CAD", `#${short(i.decision.id)}`].filter(Boolean).join(" · ")}
+                  {[i.request?.material, i.request?.quantity != null ? `quantity ${num(i.request.quantity)}` : "no quantity", builtCad(i.raw_cad), `#${short(i.decision.id)}`].filter(Boolean).join(" · ")}
                 </small>
                 {/* The specs the supplier is asked for, as the brief says them (buyer-17). */}
                 {specLines(normalizeSpecs(i.part_context?.part_specs ?? null)).length ? (
@@ -876,12 +886,16 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
               <span>For you</span>
               <span>not in the package</span>
             </div>
-            {pkg.warnings.map((w, k) => (
-              <div className="pk-warn" key={`${w.code}-${k}`}>
-                <i aria-hidden="true">!</i>
-                <span>{w.message}</span>
-              </div>
-            ))}
+            {pkg.warnings.map((w, k) => {
+              const item = w.code === "raw_cad_unavailable" ? pkg.items.find(i => i.decision.id === w.decision_id) : undefined;
+              return (
+                <div className="pk-warn" key={`${w.code}-${k}`}>
+                  <i aria-hidden="true">!</i>
+                  <span style={{ overflowWrap: "anywhere" }}>{w.code !== "raw_cad_unavailable" ? w.message : item
+                    ? `${item.request?.name || item.decision.filename} · ${omittedCad(item.raw_cad)}` : notice}</span>
+                </div>
+              );
+            })}
           </>
         ) : null}
         <div className="gh">
@@ -892,7 +906,7 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
           <span>Brief</span>
           <b>supplier-brief.pdf and .md, line-items.csv, package_manifest.json</b>
           <span>CAD</span>
-          <b>{cadKept ? `For ${plural(cadKept, "part")}` : meta.raw_cad_requested ? "Asked for; ScaleCAD has none of these files" : "Not asked for"}</b>
+          <b>{cadCount ? `For ${cadCount} of ${plural(pkg.item_count, "part")}. ` : ""}{notice}</b>
           <span>Our cost</span>
           <b>{withCost ? "Included: should-cost-report.pdf and cost-drivers.csv per part" : "Not included"}</b>
         </div>
@@ -900,7 +914,7 @@ function PackageSheet({ id, toast, canEdit, onChanged }: { id: string; toast: (m
       {sharing ? (
         <ShareDialog
           target={{ kind: "package", id: pkg.id, name: pkg.title || "RFQ package" }}
-          pkg={{ parts: pkg.item_count, cadParts: cadKept, hasCost: withCost }}
+          pkg={{ parts: pkg.item_count, cadParts: cadCount, cadNote: notice, hasCost: withCost }}
           current={linkOn ? { expiresAt: pkg.share_expires_at ?? null } : null}
           create={async (link) => {
             const m = await sharePackage(pkg.id, link);

@@ -22,6 +22,7 @@ import { fileExt } from "@/lib/cad-file";
 import { parseCalibration } from "@/lib/cost-views";
 import { R } from "../routes";
 import { partFacts, shareRecord } from "../records/api";
+import { cadNotice, draftNext, isDraft, singlePartPackage } from "../records/package-cad";
 import { ShareDialog } from "../share/share-dialog";
 import { Empty, cx } from "../ui";
 import {
@@ -80,6 +81,8 @@ function SavedCard({ filename }: { filename: string }) {
   const toast = useToast();
   const [busy, setBusy] = React.useState<string | null>(null);
   const [pkgBusy, setPkgBusy] = React.useState(false);
+  const [cadFor, setCadFor] = React.useState<string | null>(null);
+  const [receipt, setReceipt] = React.useState<{ id: string; text: string } | null>(null);
   const [share, setShare] = React.useState<{ url: string; msg: string; bad: boolean; copied: boolean } | null>(null);
   const [dialog, setDialog] = React.useState(false);
   const id = s.decision?.id ?? null;
@@ -119,9 +122,13 @@ function SavedCard({ filename }: { filename: string }) {
     if (pkgBusy) return;
     setPkgBusy(true);
     try {
-      const pkg = await createRfqPackage({ decisionIds: [id], title: `RFQ package - ${filename}`, includeRawCad: true });
+      const pkg = await createRfqPackage(singlePartPackage(id, filename, cadFor));
+      const draft = isDraft(pkg);
+      const text = (draft ? draftNext + " " : "") + cadNotice(pkg);
+      setReceipt({ id: pkg.id, text });
+      setCadFor(null);
       setPackage(pkg.id);
-      toast(pkg.raw_cad_included ? "RFQ package built: the part, its specs and the CAD file. None of your cost." : "RFQ package built: the part and its specs. ScaleCAD has no copy of the CAD file. None of your cost.");
+      toast(draft ? draftNext : "RFQ package built without your cost estimate. Check its contents before sending.");
     } catch (e) {
       toast(e instanceof Error ? e.message : "The package didn’t build.");
     } finally {
@@ -177,7 +184,14 @@ function SavedCard({ filename }: { filename: string }) {
           Share
         </button>
       </div>
-      {s.pkgId ? <div className="pkg">Package built for this decision · building again opens it</div> : null}
+      {s.pkgId ? (
+        <div className="pkg" role="status">{receipt?.id === s.pkgId ? receipt.text : "Open the package to check its contents."}</div>
+      ) : (
+        <label className="pkg">
+          <input type="checkbox" checked={cadFor === id} disabled={pkgBusy} onChange={e => setCadFor(e.target.checked ? id : null)} />
+          Include the CAD file in the ZIP
+        </label>
+      )}
       <p style={{ margin: 0, color: "var(--ink3)", fontSize: 12.5 }}>{label ? label[0].toUpperCase() + label.slice(1) + "." : "Assumption-based, not yet validated."}</p>
       {dialog ? (
         <ShareDialog
