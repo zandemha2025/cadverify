@@ -311,6 +311,23 @@ test("glass box pieces: methods at a quantity, sum check, governance, rate chips
   assert.equal(assumptionValue("complexity", 0, "very_complex"), "Very complex");
 });
 
+test("Compare includes a selected intermediate order, even if only that size has its grade", () => {
+  const ten = est("wire_edm", 10, 20);
+  const hundred = est("wire_edm", 100, 13, { material: "SS316L" });
+  const large = est("wire_edm", 1000, 8);
+  const r = report({ estimates: [large, hundred, ten] });
+  const t = compareByQty(r, 100);
+  assert.deepEqual(t.sizes, [10, 100, 1000]);
+  assert.deepEqual(t.rows.map(row => row.cells.map(c => c.unit)), [[20, null, 8], [null, 13, null]]);
+  assert.equal(t.rows[0].change, -60);
+  assert.equal(t.rows[1].change, null);
+  for (const q of [null, 10, 99, 1000]) assert.deepEqual(compareByQty(r, q).sizes, [10, 1000]);
+  assert.deepEqual(compareByQty(report({ estimates: [hundred] }), 100).sizes, [100]);
+  const held = report({ estimates: [ten, { ...hundred, route_complete: false }, large] });
+  assert.deepEqual(compareByQty(held, 100).sizes, [10, 1000]);
+  assert.equal(breakdownChoice(methodsAt(held, 100), hundred.process, hundred.material), null);
+});
+
 test("compare tables: change across quantity, one column per rate set", () => {
   const r = report();
   const t = compareByQty(r);

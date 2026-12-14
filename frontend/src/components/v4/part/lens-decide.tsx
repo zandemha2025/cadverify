@@ -17,7 +17,6 @@ import { decisionEstimate, matchDecision, pricedDecisions } from "./decision-sel
 import { days, methodName, money, qtyWord, shortId, type DecideOption } from "./model";
 import { putDisposition, reloadDecision } from "./api";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
-import { useMachineViews } from "./lens-shop";
 import { enginePick, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice";
 import { SignOff } from "./signoff";
 import { mustHold, normalizeSpecs } from "./specs";
@@ -172,7 +171,6 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const p = usePart();
   const { user } = useAuth();
   const { opts, gov, chosen, picked, keepBuying, isSaved, setPick } = useDecideState();
-  const views = useMachineViews();
   const resOf = useRouteRes();
   const noteDirty = note !== (gov?.disposition_note ?? "");
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -257,29 +255,29 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     }
   };
 
-  const ih = views.find((v) => v.tone === "ok" && v.cost != null);
-  const out = opts.find((o) => o.kind === "outside" && !o.off);
   const pair = pairAt(p.data.cost, p.q);
   const usingSupplierPrice = (p.data.context?.buy_price?.usd_each ?? 0) > 0;
-  const outsideLabel = usingSupplierPrice ? "Outside estimate" : "Cheapest outside";
+  const estimate = offAt ? null : decisionEstimate(p.data.cost, chosen, p.q);
   const figs: FigItem[] = [];
-  if (pair && !p.costOff) {
-    // The engine's own comparison: the cheapest route on a machine of yours next to the cheapest outside one.
-    const mine = pair.in_house;
-    const mr = resOf({ process: mine.process, quantity: p.q, material: mine.material });
-    const pickNote = !usingSupplierPrice && pair.pick === "in_house" ? " · ScaleCAD’s pick" : "";
-    if (mr?.hoursRun != null) {
-      const mat = mr.kgRun != null ? ` · ${massText(mr.kgRun)} ${mr.grade}` : "";
-      figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: hoursText(mr.hoursRun), s: `machine time on your ${mine.machine ?? methodName(mine.process)}${mat} · ${money(mine.unit_cost_usd)} each · ${days(mine.lead_low_days, mine.lead_high_days)}${pickNote}`, tone: "ok" });
-    } else figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: money(mine.unit_cost_usd), s: `${mine.machine ?? methodName(mine.process)} · ${days(mine.lead_low_days, mine.lead_high_days)}${pickNote}`, tone: "ok" });
-    if (pair.outside) figs.push({ k: outsideLabel, v: money(pair.outside.unit_cost_usd), s: `${methodName(pair.outside.process)} · ${days(pair.outside.lead_low_days, pair.outside.lead_high_days)}${!usingSupplierPrice && pair.pick === "outside" ? " · ScaleCAD’s pick" : ""}` });
-  } else {
-    const ihr = ih ? resOf({ process: ih.process, quantity: p.q }) : null;
-    if (ih && ihr?.hoursRun != null) figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: hoursText(ihr.hoursRun), s: `machine time on your ${ih.name}${ihr.kgRun != null ? ` · ${massText(ihr.kgRun)} ${ihr.grade}` : ""} · ${money(ih.cost)} each` });
-    else if (ih) figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: money(ih.cost), s: ih.name });
-    else if (views.some((v) => v.verdict === "Can't confirm")) figs.push({ k: "In-house", v: "Can't confirm", s: "a machine of yours may fit; declare what it needs on Your shop" });
-    else figs.push({ k: "In-house", v: "None", s: p.data.machines.length ? "nothing of yours can make it" : "no machines declared", tone: "bad" });
-    if (out?.cost != null) figs.push({ k: outsideLabel, v: money(out.cost), s: out.sub.split(" · ")[0] });
+  if (estimate && chosen) {
+    figs.push({
+      k: `Estimate per part at ${qtyWord(p.q)}`,
+      v: optionPrice(chosen),
+      s: `${methodName(estimate.process)} · ${estimate.material}`,
+    });
+    const run = chosen.kind === "inhouse" ? resOf(chosen.route) : null;
+    const lead = days(estimate.lead_time?.low_days, estimate.lead_time?.high_days);
+    if (run?.hoursRun != null) {
+      figs.push({ k: "Machine time", v: hoursText(run.hoursRun), s: chosen.sub.split(" · ")[0] });
+    } else if (lead !== "—") {
+      figs.push({ k: "Estimated lead time", v: lead });
+    }
+  } else if (!offAt && chosen?.kind === "supplier" && chosen.cost != null) {
+    figs.push({
+      k: "Supplier price each",
+      v: optionPrice(chosen),
+      s: p.data.context?.buy_price?.source === "you" ? "You entered it" : "From your parts list",
+    });
   }
   const owner = user?.email ?? "you";
   const crossover = p.data.cost ? toolingCrossover(p.data.cost) : null;
@@ -318,7 +316,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     : "";
   return (
     <>
-      <SheetTop title="Decision" meta={`Owner ${owner} · ${isSaved ? "recorded on this part’s record" : "selection not recorded"}`} figs={figs} sure="decide" estimate={offAt ? null : decisionEstimate(p.data.cost, chosen, p.q)} />
+      <SheetTop title="Decision" meta={`Owner ${owner} · ${isSaved ? "recorded on this part’s record" : "selection not recorded"}`} figs={figs} sure="decide" estimate={estimate} />
       <div className="scroll">
         <RunNotice />
         {p.interrupted ? null : (

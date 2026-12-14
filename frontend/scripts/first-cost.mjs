@@ -77,6 +77,9 @@ async function checkMillingEvidence({ sheet, metal, decision, frame, fits }) {
     assert(summary.includes("Shape from your file") && summary.includes("Typical cost assumptions"));
     assert(summary.includes("Assumed range " + range), name + " expected " + range + " in " + summary);
     if (decision) {
+      const headline = sheet.locator(".top:visible .fig").filter({ hasText: "Estimate per part at " + lot });
+      assert.equal(await headline.locator("b").innerText(), money(unitUsd));
+      assert.equal(await headline.locator("small").innerText(), name + " · " + material);
       assert(summary.includes(name) && summary.includes(material));
       assert(summary.includes(money(unitUsd) + " each at " + lot));
     } else {
@@ -134,17 +137,43 @@ async function checkBreakdown({ page, base, metal, target, selected, frame, fits
   assert.deepEqual(await check(100), changed);
   await fits();
   await frame("finished-breakdown-reopened-1440");
-  await button(quantities, "10,000").click();
-  assert.deepEqual(await check(quantity), first);
   const tabs = page.getByRole("navigation", { name: "Cost breakdown", exact: true });
-  const openTab = async (name, tab) => {
+  const openTab = async (name, tab, count = quantity, proc = selected.process) => {
     const link = tabs.getByRole("link", { name, exact: true });
     const url = new URL(await link.getAttribute("href"), base);
     assert.equal(url.pathname, target.pathname);
-    assert.deepEqual(Object.fromEntries(url.searchParams), { ...Object.fromEntries(target.searchParams), tab });
+    assert.deepEqual(Object.fromEntries(url.searchParams), { ...Object.fromEntries(target.searchParams), tab, q: String(count), proc });
     await link.click();
     await page.waitForURL(url.href);
   };
+
+  const cell = page.getByRole("complementary", { name: "This cell, line by line" });
+  const copy = page.getByRole("complementary", { name: "Decision summary", exact: true });
+  await openTab("Compare", "compare", 100);
+  await cell.getByRole("heading", { name: "5-axis milling at 100", exact: true }).waitFor();
+  assert.equal(await cell.locator(".fig").first().locator("b").innerText(), money(changed.price));
+  assert.equal(await button(page, "Open 5-axis milling at 100 in the sheet").getAttribute("aria-pressed"), "true");
+  await fits();
+  await frame("finished-compare-middle-1440");
+
+  // A new selection must also change the text a buyer can take into a review.
+  const other = metal.stored.estimates.filter(e =>
+    e.process === "cnc_3axis" && e.material === selected.material && e.quantity === quantity);
+  assert.equal(other.length, 1);
+  const switched = other[0];
+  await button(page, "Open 3-axis milling at 10,000 in the sheet").click();
+  await cell.getByRole("heading", { name: "3-axis milling at 10,000", exact: true }).waitFor();
+  await openTab("History", "history", quantity, switched.process);
+  const changedText = await copy.locator(".sum").innerText();
+  assert(changedText.includes("3-axis milling") && changedText.includes(switched.material));
+  assert(changedText.includes("10,000") && changedText.includes(money(switched.unit_cost_usd)));
+  assert(!changedText.includes("5-axis milling"));
+  await frame("finished-compare-history-1440");
+  await openTab("Compare", "compare", quantity, switched.process);
+  await button(page, "Open 5-axis milling at 10,000 in the sheet").click();
+  await cell.getByRole("heading", { name: "5-axis milling at 10,000", exact: true }).waitFor();
+  await openTab("Line by line", "lines");
+  assert.deepEqual(await check(quantity), first);
 
   await openTab("Summary", "summary");
   const summary = page.getByRole("complementary", { name: "The decision" });
@@ -154,7 +183,6 @@ async function checkBreakdown({ page, base, metal, target, selected, frame, fits
   await fits();
   await frame("finished-selected-summary-1440");
   await openTab("Compare", "compare");
-  const cell = page.getByRole("complementary", { name: "This cell, line by line" });
   await cell.getByRole("heading", { name: "5-axis milling at 10,000", exact: true }).waitFor();
   assert((await cell.innerText()).includes(money(first.price)));
   const edit = cell.getByRole("link", { name: "Edit line by line", exact: true });
@@ -162,7 +190,6 @@ async function checkBreakdown({ page, base, metal, target, selected, frame, fits
   await edit.click();
   assert.deepEqual(await check(quantity), first);
   await openTab("History", "history");
-  const copy = page.getByRole("complementary", { name: "Decision summary", exact: true });
   const answer = await copy.locator(".sum").innerText();
   assert(answer.includes("5-axis milling") && answer.includes(selected.material));
   assert(answer.includes("10,000") && answer.includes(money(first.price)));
@@ -187,7 +214,8 @@ async function checkBreakdown({ page, base, metal, target, selected, frame, fits
   assert.equal(new URL(page.url()).searchParams.get("decision"), metal.id);
   assert.equal(new URL(page.url()).searchParams.get("q"), "100");
   return { process: selected.process, material: selected.material, initial: first, reopened: changed,
-    tabs: ["summary", "compare", "lines", "history", "lines"], unpriced: 99, recovery: 100 };
+    switched: { from: changed.count, process: switched.process, price: switched.unit_cost_usd, to: quantity },
+    tabs: ["compare", "history", "compare", "lines", "summary", "compare", "lines", "history", "lines"], unpriced: 99, recovery: 100 };
 }
 
 export async function checkFinishedPrice({ page, base, proof, result, reprice, fits, frame }) {
@@ -380,7 +408,13 @@ async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit })
     assert.equal(await supplier.getAttribute("aria-checked"), "true");
     assert.equal(await supplier.locator(".c.num").innerText(), "$6.20");
     assert.equal(await sheet.getByRole("button", { name: /^How sure is this/ }).count(), 0);
-    assert.doesNotMatch(await sheet.locator(".top").innerText(), /Assumed range|Based on \d+ real jobs|±/);
+    const top = sheet.locator(".top:visible");
+    assert.equal(await top.locator(".fig b").innerText(), "$6.20");
+    assert((await top.innerText()).includes("You entered it"));
+    assert.doesNotMatch(await top.innerText(), /Assumed range|Based on \d+ real jobs|±/);
+    await top.scrollIntoViewIfNeeded();
+    await fits();
+    await frame("finished-supplier-price-320");
     assert.equal(writes, 1);
     proof.checks.push({ name: proof.current, writes, eachUsd: 6.2, per: 2, evidence, supplierRange: false });
   } finally {

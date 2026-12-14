@@ -876,7 +876,7 @@ function compareRows(columns: Column[], byQuantity: boolean): CompareRow[] {
       const estimate = prices[i].get(key) ?? null;
       return { process, qty, run, estimate, unit: estimate?.unit_cost_usd ?? null, band: bandPct(estimate) };
     });
-    const start = cells[0]?.estimate, end = cells[1]?.estimate;
+    const start = cells[0]?.estimate, end = cells[cells.length - 1]?.estimate;
     const change = byQuantity && start && end && readyToMake(start) === readyToMake(end) && start.unit_cost_usd > 0
       ? ((end.unit_cost_usd - start.unit_cost_usd) / start.unit_cost_usd) * 100 : null;
     const blocked = cells.some(c => c.estimate && !readyToMake(c.estimate));
@@ -887,12 +887,13 @@ function compareRows(columns: Column[], byQuantity: boolean): CompareRow[] {
   return rows.sort((a, b) => (a.cells[at].unit ?? Infinity) - (b.cells[at].unit ?? Infinity));
 }
 
-export function compareByQty(report: CostReport): { qa: number | null; qb: number | null; rows: CompareRow[] } {
-  const qs = costedQtys(report);
-  if (!qs.length) return { qa: null, qb: null, rows: [] };
-  const qa = qs[0], qb = qs[qs.length - 1];
-  const sizes = qa === qb ? [qa] : [qa, qb];
-  return { qa, qb, rows: compareRows(sizes.map(qty => ({ qty, run: "base", report })), true) };
+/** Keep the first-to-last change and include the order the buyer opened. */
+export function compareByQty(report: CostReport | null, selected?: number | null) {
+  const qs = report ? costedQtys(report) : [];
+  const qa = qs[0] ?? null, qb = qs[qs.length - 1] ?? null;
+  const sizes = qs.filter(q => q === qa || q === qb || q === selected);
+  const rows = compareRows(sizes.map(qty => ({ qty, run: "base", report })), true);
+  return { qa, qb, sizes, rows };
 }
 
 export function compareByRates(runs: { id: string; report: CostReport | null }[], qty: number): CompareRow[] {
