@@ -10,13 +10,13 @@ Use disposable local data. Keep invitation IDs, cookies and public links out of 
 ## Reproduce
 
 1. At the repository root run `scripts/enterprise/prove.sh`. It checks the digest of TLC 1.7.4. Set `TLA2TOOLS` to an offline copy or use the default Java 11+, curl and shasum setup.
-2. In the printed evidence directory, read `fixed.log`, `named.log` and `authority.log`. Require no errors and an empty queue in all three. Each of fifteen broken configurations must violate its own invariant.
+2. In the printed evidence directory, read `fixed.log`, `named.log` and `authority.log`. Require no errors and an empty queue in all three. Each of eighteen broken configurations must violate its own invariant.
 3. Set `PROOF` to that directory. Generate the charts with PStack statechart.
 
 ```sh
 cd "$PROOF"
 for cfg in Release Broken RetireLink CheckArchive NamedRelease CheckIdentity CheckAgain CheckDuplicate CheckTarget CheckSlot \
-  ReleaseAuthority CheckReviewer CheckIssuer CheckCurrent CheckEvidence CheckPractice CheckSeen CheckGrant
+  ReleaseAuthority CheckReviewer CheckIssuer CheckCurrent CheckEvidence CheckPractice CheckSeen CheckGrant CheckRoute CheckExpiry CheckBinding
 do
   case "$cfg" in
     Release|Broken|RetireLink|CheckArchive) model=Release; view=release ;;
@@ -33,12 +33,13 @@ done
 
 ## Source map and limits
 
-Last reviewed source is `3fa2bf070e6610240201b6c8927ccaf6e69172b9`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
+Last reviewed source is `b3b6466c8abf0f67e94be62076943848da2cec99`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
 
 ```sh
-git diff 3fa2bf070e6610240201b6c8927ccaf6e69172b9 -- \
+git diff b3b6466c8abf0f67e94be62076943848da2cec99 -- \
   backend/src/api/{rfq_packages,supplier_evidence,tenant_controls,usages}.py \
-  backend/src/imports/{contracts,parse,practice,samples,service}.py backend/src/config/production.py \
+  backend/src/imports/{contracts,parse,practice,samples,service,quality,reconcile}.py backend/src/config/production.py \
+  backend/src/costing/{price_scope,route_scope}.py \
   backend/src/services/{supplier_inbox,supplier_links,rfq_package_service,share_links,share_service,quote_back}.py \
   backend/src/services/{release_programs,tenant_controls,part_context_service,part_signature_service}.py \
   backend/src/services/{usage_access,usage_service,usage_reviews,quality}.py backend/src/jobs/release_tasks.py
@@ -70,19 +71,24 @@ git diff 3fa2bf070e6610240201b6c8927ccaf6e69172b9 -- \
 
 ### ReleaseAuthority
 
-`IndependentAndCurrent` covers a strict independent issuer, one previous editor, three candidate reviewers and three seats on one decision. One loss may follow a complete chain. A new chain starts another run.
+`IndependentAndCurrent` covers a strict independent issuer, one previous editor, three candidate reviewers and three seats on one decision. A run starts with one eligible or excluded estimate. A complete chain can lose one condition. If the inspection reviewer loses access, the same person may receive a new assignment in a second step. A new chain starts another run.
 
 | Step | Implementation |
 | --- | --- |
+| Init | `costing.price_scope.scoped_estimates` carries exclusions across copies of one selection. `usage_reviews._route_hold` checks that exactly one eligible, priced estimate covers the process and quantity. Three recorded reviews do not clear an excluded route. |
 | Approve | `usage_reviews.review` excludes contributors and enforces distinct actors. `_live_reviewers` and `_evaluate` match the grant to the actor, seat and usage. |
 | Change | `ReviewForm` sends the displayed assignment and review ID. `usages.Review` validates the pair. `usage_reviews.review` compares both values with the current seat before recording a change. |
 | Lapse | `_evaluate` checks revision, expiry, authority and policy. `quality.release_assessments` and `_quality_hold` compare the live lot and signed evidence. |
+| ExpireDeviation | `imports.quality.quality_holds` checks the deviation deadline through `imports.contracts.effective`. At the deadline, the failed inspection blocks the lot again. |
+| Lapse, Regrant | `services.quality._imports_held` compares the signed row, parent revision and grant IDs with current records. A new assignment for the same reviewer cannot revive the old review. |
 | LeaveSandbox | `imports.practice.is_example` identifies marked examples and the old `local-YYYY-MM-DD` cursor. `quality._evidence` reads both the active file and the original inspection event. `_inspection` and `_describe` hold the lot when local practice is disabled. The same three signatures then fail `usage_reviews.require_release`. |
 | Release, Held | `require_release` rechecks the chain and the issuer's independence. `jobs.release_tasks` alerts the owner separately. |
 
 The Change step models the current browser form after three approvals. The service also accepts legacy requests without either ID for a first review, a first withdrawal by its original reviewer, or a new review after expiry or withdrawal under the same assignment. The model makes no claim about those requests. Exercise them in [the signed review test](../../../backend/tests/test_usages_pg.py).
 
 LeaveSandbox assumes a practice inspection for the signed lot. It models one switch out of the sandbox with the original inspection and approvals intact. The database tests separately check a legacy file, an earlier event reused by a later file and an ordinary inspection that stays eligible. No test authenticates the contents of an independently supplied file. Unmarked records with a changed cursor cannot establish whether someone copied practice data.
+
+The inspection model assumes a single exact parent and a single independently approved deviation. The time transition represents the first invalid instant. Other lots, overlapping events, eligibility arithmetic and the order of simultaneous edits require separate tests. Use `test_release_quality_pg.py` to exercise preview, sibling lots, named file delivery and bids.
 
 The models omit SQL implementation, exact time, access outside locked rows, notifications, pricing, single-record links, provider identity, byte-level redaction, redistribution and recall. Test these boundaries separately. A counterexample must also be tried against the real route or service.
 
@@ -107,5 +113,8 @@ In an isolated archive disable one guard at a time. Require the indicated test t
 | CheckPractice | Three approvals, leave the sandbox, release | In `quality._inspection`, replace the example detection expression with `False`. `test_published_inspection_rechecked_when_leaving_the_lab[practice]` then authorizes the independent issuer instead of returning 409. Repeat for `old_example` and `old_event`. The `ordinary` control must remain eligible. |
 | CheckSeen | Three approvals, edit using an old signature | The bounded counterexample accepts a change from the earlier form. `test_review_pins_its_current_delegation_and_the_last_event` expects a conflict and only one accepted concurrent edit. |
 | CheckGrant | Three approvals, edit from a previous assignment | The model accepts an outdated form after reassignment. The same PostgreSQL case verifies that the replacement delegation signs explicitly. |
+| CheckRoute | Excluded estimate, three approvals, release | Ignore the environment exclusion in `_route_hold`. `test_three_approvals_cannot_override_a_declared_environment_exclusion` detects a price and `test_environment_excluded_estimate_cannot_authorize_an_unpriced_invitation` checks both invitation routes. |
+| CheckExpiry | Three approvals, deviation expires, release | Ignore the deadline in `quality_holds`. `test_deviation_covers_only_the_reviewed_parent_revision` must catch acceptance at the deadline. Run the expired case in `test_imported_deviation_lapse_closes_signed_supplier_package_for_its_lot` with both live time checks active. |
+| CheckBinding | Three approvals, revoke, reassign, release | Ignore grant equality in `_imports_held`. The same service test must detect the reissued assignment, and the regranted PostgreSQL case must refuse the old package. |
 
 As a separate HTTP control, omit the last `_public_package` call in `package_zip`. `test_expiry_during_public_file_preparation_never_returns_bytes[package]` must catch the 200 response.
