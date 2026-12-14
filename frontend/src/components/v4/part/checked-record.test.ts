@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { R } from "../routes.ts";
 import { completedCheck, readPartPrice } from "./checked-record.ts";
 
 const key = "a".repeat(64);
@@ -52,4 +53,14 @@ test("a measurement stays available when pricing failed or no receipt was return
     assert.doesNotMatch(result.detail, /Ready|private detail/);
   }
   assert.equal(completedCheck({ mesh_hash: null, analysis_id: "../" }).analysisHref, null);
+});
+
+test("open a specific recheck or preserve the named record when changing the view", () => {
+  assert.equal(completedCheck({ mesh_hash: key, cost_decision_id: first.id }).priceHref, "/app/part/" + key + "?record=FIRST");
+  for (const bad of [undefined, null, "", "old&record=SECOND"]) assert.equal(completedCheck({ mesh_hash: key, cost_decision_id: bad }).priceHref, null);
+  assert.equal(R.part(key, first.id, { lens: "cost" }), "/app/part/" + key + "?record=FIRST&lens=cost");
+  assert.equal(R.part(key, null, { lens: "make" }), "/app/part/" + key + "?lens=make");
+  const url = new URL(R.part(key, first.id, { problem: "holes?&record=OTHER", method: "mill" }), "https://test.invalid");
+  assert.deepEqual(url.searchParams.getAll("record"), [first.id]);
+  assert.equal(url.searchParams.get("problem"), "holes?&record=OTHER");
 });

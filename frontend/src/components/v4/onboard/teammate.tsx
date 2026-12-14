@@ -82,7 +82,7 @@ export function JoinedWelcome() {
   const { checkBlocked } = useShell();
   const [org, setOrg] = React.useState<string | null>(null);
   const [machines, setMachines] = React.useState<string[] | null>(null);
-  const [newest, setNewest] = React.useState<{ key: string; file: string; checks: number } | null>(null);
+  const [newest, setNewest] = React.useState<{ key: string; record: string; file: string; checks: number } | null>(null);
   React.useEffect(() => {
     setOn(new URLSearchParams(window.location.search).get("joined") === "1");
   }, []);
@@ -94,7 +94,7 @@ export function JoinedWelcome() {
     api.records().then((b) => {
       const r = b.cost_decisions[0];
       if (!live || !r?.mesh_hash) return;
-      setNewest({ key: r.mesh_hash, file: r.label || r.filename, checks: b.cost_decisions.filter((x) => x.mesh_hash === r.mesh_hash).length });
+      setNewest({ key: r.mesh_hash, record: r.id, file: r.label || r.filename, checks: b.cost_decisions.filter((x) => x.mesh_hash === r.mesh_hash).length });
     }, () => undefined);
     return () => {
       live = false;
@@ -134,7 +134,7 @@ export function JoinedWelcome() {
       </div>
       <div className="nb-firsts">
         {newest ? (
-          <Link className="lrow" href={R.part(newest.key)}>
+          <Link className="lrow" href={R.part(newest.key, newest.record)}>
             <PartThumb size={44} />
             <span>
               <b>Open {newest.file}</b>

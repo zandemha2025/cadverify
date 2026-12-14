@@ -8,7 +8,17 @@ export const R = {
   check: "/app/check",
   phone: "/app/phone",
   notices: "/app/notices",
-  part: (key: string, record?: string) => `/app/part/${encodeURIComponent(key)}${record ? "?record=" + encodeURIComponent(record) : ""}`,
+  part: (key: string, record?: string | null, view?: { lens: string } | { problem: string; method: string }) => {
+    const params = new URLSearchParams();
+    if (record) params.set("record", record);
+    if (view && "lens" in view) params.set("lens", view.lens);
+    if (view && "problem" in view) {
+      params.set("problem", view.problem);
+      params.set("method", view.method);
+    }
+    const query = params.toString();
+    return `/app/part/${encodeURIComponent(key)}${query ? "?" + query : ""}`;
+  },
   partHistory: (key: string) => `/app/part/${encodeURIComponent(key)}/history`,
   /** The part's cost breakdown (it used to be /app/make/workbench?part=…, which redirects here). */
   cost: (key: string) => `/app/part/${encodeURIComponent(key)}/cost`,

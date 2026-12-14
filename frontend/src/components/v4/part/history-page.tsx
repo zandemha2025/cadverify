@@ -23,6 +23,8 @@ import { computeMeshHash } from "@/lib/verify/part-context";
 import { CAD_ACCEPT } from "../pending-file";
 import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "./operation-coverage";
 import { R } from "../routes";
+import { completedCheck, readPartPrice } from "./checked-record";
+import { invalidateSavedParts } from "../home/cache";
 import { ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
 import { startCheck } from "./store";
 import { loadPartMesh, recheckStored } from "./api";
@@ -129,7 +131,10 @@ export function HistoryPage({ partKey }: { partKey: string }) {
       setRow(mine);
       setCtx(context.context);
       const id = list.cost_decisions[0]?.id ?? mine?.cost_decision?.id ?? null;
-      const [d, a] = await Promise.all([id ? fetchCostDecision(id).catch(() => null) : Promise.resolve(null), mine?.analysis?.id ? fetchAnalysis(mine.analysis.id).then((x) => x.result_json).catch(() => null) : Promise.resolve(null)]);
+      const [{ latest: d }, a] = await Promise.all([
+        readPartPrice(partKey, id, [], fetchCostDecision),
+        mine?.analysis?.id ? fetchAnalysis(mine.analysis.id).then((x) => x.result_json).catch(() => null) : Promise.resolve(null),
+      ]);
       if (!live) return;
       setLatest(d);
       setValidation(a);
@@ -181,8 +186,11 @@ export function HistoryPage({ partKey }: { partKey: string }) {
     setRechecking(true);
     try {
       const machines = await listMachines().then((x) => x.machines).catch(() => []);
-      await recheckStored(partKey, { materialClass: latest?.result.material_class ?? null, qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
-      router.push(R.part(partKey));
+      const { cost } = await recheckStored(partKey, { materialClass: latest?.result.material_class ?? null, qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
+      const { priceHref } = completedCheck({ mesh_hash: partKey, cost_decision_id: cost.saved?.id });
+      if (!priceHref) throw new Error("We couldn’t confirm a saved price. The result on this page hasn’t changed.");
+      invalidateSavedParts();
+      router.push(priceHref);
     } catch (e) {
       setRecheckErr(e instanceof Error ? e.message : "The re-check didn’t finish.");
       setRechecking(false);
@@ -255,7 +263,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                     </b>
                   </div>
                   <span style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-                    <Link className="btn ink sm" href={R.part(partKey)}>
+                    <Link className="btn ink sm" href={R.part(partKey, latest?.id)}>
                       Open the part
                     </Link>
                     <button className="btn sm" type="button" disabled={rechecking} onClick={() => (kept ? void recheckKept() : picker.current?.click())}>
@@ -282,8 +290,8 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                   </span>
                   <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>
                     {kept
-                      ? "Re-check prices this part again with today’s machines and rates, from the file kept with the record · nothing to pick · no check used"
-                      : "Re-check runs this part again with today’s machines and rates · choose its file · the same file doesn’t use another check"}
+                      ? "We’ll use the saved file with today’s machines and rates. This won’t use another check."
+                      : "Choose the original file to use today’s machines and rates. Checking the same file won’t use another check."}
                   </span>
                   {recheckErr ? (
                     <span role="alert" style={{ color: "var(--bad)", fontSize: 12.5 }}>
@@ -320,7 +328,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                   <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     {latest ? (
                       <>
-                        <Link className="btn sm ink" href={st.verdict === "Ruled out" ? `${R.part(partKey)}?lens=use` : R.part(partKey)}>
+                        <Link className="btn sm ink" href={R.part(partKey, latest.id, st.verdict === "Ruled out" ? { lens: "use" } : undefined)}>
                           {st.verdict === "Ruled out" ? "Change the conditions or material" : "Open the part"}
                         </Link>
                         <Link className="btn sm" href={R.record(latest.id)}>
