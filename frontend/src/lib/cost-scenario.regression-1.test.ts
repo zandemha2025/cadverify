@@ -57,7 +57,13 @@ test("continuous quantities remain approximate on recall and stale/excluded rout
     { process: "excluded", material: "ABS", quantity: 5000 },
     { process: "cnc_3axis", material: "missing", quantity: 5000 },
     { process: "cnc_3axis", material: "ABS", quantity: NaN },
-  ]) assert.equal(workspaceSelection(report, null, undefined, route).selectedRoute, false);
+  ]) {
+    const unavailable = workspaceSelection(report, null, undefined, route);
+    assert.equal(unavailable.selectedRoute, false);
+    assert.equal(unavailable.recommendation, null);
+    assert.equal(unavailable.estimate, null);
+    assert.equal(captureCostScenario(unavailable, options), null);
+  }
   assert.equal(captureCostScenario(workspaceSelection(null, null), options), null);
 });
 

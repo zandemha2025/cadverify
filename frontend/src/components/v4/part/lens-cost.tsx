@@ -11,6 +11,7 @@ import Link from "next/link";
 import { R } from "../routes";
 import { Empty, cx } from "../ui";
 import { usePart } from "./ctx";
+import { toolingCrossover } from "./operation-coverage";
 import {
   VERDICT_LABEL,
   biggestTypicalNote,
@@ -65,9 +66,10 @@ export function CostLayer() {
     return () => resize.disconnect();
   }, [on]);
   const d = p.data.cost?.decision ?? null;
+  const crossover = d?.tooling_process && p.data.cost ? toolingCrossover(p.data.cost) : null;
   const chart = React.useMemo(
-    () => chartModel(p.methods, p.qs, p.q, sel?.code ?? null, d?.tooling_process && d.crossover_qty ? d.crossover_qty : null, size),
-    [p.methods, p.qs, p.q, sel, d, size],
+    () => chartModel(p.methods, p.qs, p.q, sel?.code ?? null, crossover, size),
+    [p.methods, p.qs, p.q, sel, crossover, size],
   );
   const drag = React.useRef(false);
   const fromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -154,9 +156,9 @@ export function CostLayer() {
           <span>Selected</span>
           {priced.some(m => m.inHouse) ? <span className="owned">On your machine</span> : null}
           {priced.some(m => m.verdict === "bad") ? <span className="redesign">Requires a design change</span> : null}
-          {chart.crossoverX != null && d?.crossover_qty ? (
+          {chart.crossoverX != null && crossover != null ? (
             <span className="num crossover">
-              {crossName} tooling crossover ≈ {qtyWord(Math.round(d.crossover_qty))}{d.tooling_dfm_ready ? "" : " · after redesign"}
+              {crossName} tooling crossover ≈ {qtyWord(Math.round(crossover))}{d?.tooling_dfm_ready ? "" : " · after redesign"}
             </span>
           ) : null}
         </div>
@@ -355,7 +357,8 @@ export function CostSheet() {
   const fx = useFix();
   const insight = cost ? insightOf(p, fx) : null;
   const d = cost?.decision ?? null;
-  const tooling = d?.tooling_process ? p.methods.find((m) => m.code === d.tooling_process) ?? null : null;
+  const tooling = d?.tooling_process ? priced.find((m) => m.code === d.tooling_process) ?? null : null;
+  const hasBlanks = cost?.estimates.some((e) => e.quantity === p.q && e.finish_machining_excluded);
   const qMax = p.qs[p.qs.length - 1];
   const tMax = tooling?.prices.get(qMax) ?? null;
   const cheapest = cheapestAt(p.methods, p.q);
@@ -435,6 +438,7 @@ export function CostSheet() {
                 );
               })}
             </div>
+            {hasBlanks ? <p className="note">Blank prices exclude finish machining. They’re left out of the finished-part comparison.</p> : null}
             {pf.length ? (
               <>
                 <div className="gh" style={{ marginTop: 4 }}>

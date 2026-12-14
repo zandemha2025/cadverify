@@ -12,6 +12,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { R, TABS } from "../routes";
+import { hasFinishedPrice } from "../part/operation-coverage";
 import { Content, PageHead, cx } from "../ui";
 import { useRecordList, usePartContext, useRecords } from "./api";
 import { Glyph, LoadFailed, NoneYet, RecSheet, RecWorld, Skeleton } from "./common";
@@ -440,11 +441,11 @@ export function CompareScreen() {
 
 function Cell({ c }: { c: ReturnType<typeof wayTable>[number]["a"] }) {
   if (!c) return <span>—</span>;
-  if (c.state === "out")
+  if (c.state === "out" || c.state === "incomplete")
     return (
       <span>
-        <b className="x">Ruled out</b>
-        <small>conditions</small>
+        <b className="x">{c.state === "out" ? "Ruled out" : "No finished price"}</b>
+        <small>{c.state === "out" ? "conditions or specs" : "incomplete cost"}</small>
       </span>
     );
   return (
@@ -484,7 +485,7 @@ function ToolingPanel({
   const qAt = chart ? chart.qs[i] : null;
   const mk = chart ? chart.make[i] : null;
   const tl = chart ? chart.tool[i] : null;
-  const anyPrice = d ? d.result.estimates.some((e) => !e.environment_excluded) : false;
+  const anyPrice = d?.result.estimates.some(hasFinishedPrice);
   return (
     <section className="panel" aria-label="Make now or tooling">
       <div className="ph">
@@ -543,7 +544,7 @@ function ToolingPanel({
       ) : (
         <div className="empty" style={{ padding: "18px 24px" }}>
           <b>No tooling route</b>
-          <span>{!anyPrice ? "No process without tooling is priced: its conditions rule every process out." : "The engine found no tooling process for this record."}</span>
+          <span>{!anyPrice ? "No finished price is available for this record." : "No complete tooling comparison is available."}</span>
         </div>
       )}
     </section>

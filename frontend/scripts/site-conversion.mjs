@@ -6,6 +6,7 @@ import { chromium } from "playwright-core";
 import { BoxGeometry, Mesh } from "three";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { checkPublicPage } from "../../scripts/e2e/public-site-journey.mjs";
+import { checkFinishedPrice } from "./first-cost.mjs";
 
 const base = "http://localhost:3000";
 const out = new URL("../../.gstack/qa-reports/website-redesign/conversion/", import.meta.url);
@@ -300,18 +301,16 @@ async function openCosts(result, mobile) {
   return { ...initial, quantityButtons: counts, changedQuantityMatched: true };
 }
 
-async function result(file, action) {
+const afterPost = path => page.waitForResponse(
+  res => res.request().method() === "POST" && new URL(res.url()).origin === base && pathOf(res) === path,
+  { timeout: 120_000 });
+
+async function savedPrice(file, priced) {
   const hash = createHash("sha256").update(file.buffer).digest("hex");
-  const afterPost = path => page.waitForResponse(
-    res => res.request().method() === "POST" && pathOf(res) === path, { timeout: 120_000 });
-  const [measured, priced] = await Promise.all([afterPost(validate), afterPost(cost), action()]);
-  assert.equal(measured.status(), 200);
   assert.equal(priced.status(), 200);
-  const { geometry, filename } = await measured.json();
-  assert.equal(filename, file.name);
-  assert.equal(geometry.is_watertight, true);
-  const { saved, estimates } = await priced.json();
+  const { saved, estimates, material_class } = await priced.json();
   assert(saved?.id, "Expected a saved decision");
+  assert.match(saved.id, /^[0-9A-HJKMNP-TV-Z]{26}$/);
   const stored = await context.request.get(base + "/api/proxy/cost-decisions/" + encodeURIComponent(saved.id));
   assert.equal(stored.status(), 200);
   const record = await stored.json();
@@ -319,6 +318,17 @@ async function result(file, action) {
   assert.equal(record.mesh_hash, hash);
   assert.equal(record.filename, file.name);
   assert.equal(record.is_public, false);
+  return { id: saved.id, hash, estimates, material: material_class, stored: record.result };
+}
+
+async function result(file, action) {
+  const [measured, priced] = await Promise.all([afterPost(validate), afterPost(cost), action()]);
+  assert.equal(measured.status(), 200);
+  const { geometry, filename } = await measured.json();
+  assert.equal(filename, file.name);
+  assert.equal(geometry.is_watertight, true);
+  const receipt = await savedPrice(file, priced);
+  const { hash } = receipt;
   await page.waitForURL(url => url.pathname === "/app/part/" + hash);
   await page.getByText(file.name, { exact: false }).filter({ visible: true }).first().waitFor();
   await page.waitForLoadState("networkidle");
@@ -328,7 +338,7 @@ async function result(file, action) {
   assert.doesNotMatch(summary, /Held on this device|same file, same result|not saved/i);
   assert.match(summary, /Prices depend on material and quantity\./);
   await fits();
-  return { id: saved.id, volume: geometry.volume_mm3, estimates };
+  return { ...receipt, volume: geometry.volume_mm3 };
 }
 
 try {
@@ -546,7 +556,35 @@ try {
     endpointCounts: [signup, validate, cost].map(path => posts.filter(p => p === path).length), errors };
   console.error(journey.current, journey.failed);
   process.exitCode = 1;
-} finally {
+}
+
+try {
   await writeFile(new URL("evidence.json", out), JSON.stringify(journey, null, 2) + "\n");
+  if (journey.passed) {
+    // Keep conversion's two-file evidence intact, even if the pricing check fails.
+    const start = posts.length;
+    const proof = { commit, checks: [], passed: false };
+    const reprice = async (file, action) => {
+      const [priced] = await Promise.all([afterPost(cost), action()]);
+      return savedPrice(file, priced);
+    };
+    try {
+      await checkFinishedPrice({ page, base, proof, frame, fits, result, reprice });
+      assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost]);
+      assert.deepEqual(errors, []);
+      proof.passed = true;
+    } catch (error) {
+      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost)\.mjs:\d+:\d+/g) };
+      if (new URL(page.url()).origin === base && /^\/app\/(check$|part\/|parts\/compare$)/.test(new URL(page.url()).pathname)) {
+        await frame("finished-failure").catch(() => {});
+      }
+      console.error(proof.current, proof.failed);
+      process.exitCode = 1;
+    }
+    const count = path => posts.slice(start).filter(p => p === path).length;
+    proof.endpointCounts = { accounts: count(signup), validations: count(validate), estimates: count(cost) };
+    await writeFile(new URL("finished-price.json", out), JSON.stringify(proof, null, 2) + "\n");
+  }
+} finally {
   await browser.close();
 }

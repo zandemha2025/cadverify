@@ -14,3 +14,13 @@ Download the conversion job artifact and review `conversion/evidence.json` and t
 Use Tab from the open menu button at 320, 390 and 1000 pixels. Traverse all four links. Check focus after Escape, an outside click and a resize to desktop width. In the email-link fixture, switch forms with a selected part. Confirm the server-provided address, check the warning before company sign-in and remove the file.
 
 The **Browser E2E (human + enterprise)** job exercises public links, redirects, email-link behavior and service failures through `frontend/scripts/site-journey.mjs` and `site-redesign-states.mjs`. The v4 job also runs the email-link check. Open Sign in first and follow Create an account without reloading. Require the Work email input and one header. Both jobs use fixtures for email, CAPTCHA and refusal paths. They do not demonstrate email or SMS delivery. Neither job measures a visitor conversion rate.
+
+## Finished prices on a saved part
+
+The job writes the two-file receipt first. Then [first-cost.mjs](../../../../frontend/scripts/first-cost.mjs) opens **Check a part** in the signed-in workspace. It uses the [synthetic T-slot block](../../../../backend/tests/test_mechanical_disconnects.py) and the runner’s Python environment.
+
+1. Check the 90,800 mm³ block. When the plastic price arrives, choose **Aluminum** in the Checked panel. Expect two private records with distinct IDs and the same file digest. This stage sends one validation and two price requests.
+2. Open **Cost** and select **10,000**. Read the saved and returned amounts for 3-axis milling and investment casting. The casting must be cheaper and explicitly exclude finish machining. Require milling to win among the complete, workable routes. Check its price and the explanation for omitted prices.
+3. In **Compare**, put aluminum in A and plastic in B. Switch from 100 to 10,000 by click at 1440 pixels and tap at 320. Check the milling amount against the API. The casting cell must read **No finished price** with a dash for the difference. Open the milling cell in the cost breakdown and check its unit cost again.
+
+Review `conversion/finished-price.json` and the `finished-*.png` images. Require both JSON receipts to pass. This checks how the app displays a modeled price. A shop still needs to confirm the process and the cost of finishing the part.

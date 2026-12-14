@@ -981,6 +981,7 @@ export interface CostLeadTime {
 }
 
 export interface CostEstimate {
+  finish_machining_excluded?: { per_part_usd: number; once_usd: number; source: string };
   process: string;
   material: string;
   quantity: number;

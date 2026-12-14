@@ -15,6 +15,7 @@
  * which is approximate: minimum charges and batch rounding need a fresh run.
  */
 import type { CostReport, CostEstimate } from "@/lib/api";
+import { hasFinishedPrice, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
 import { unitCostAt as modelUnitCostAt } from "./qty-model.ts";
 
 export interface ProcessCurve {
@@ -29,6 +30,8 @@ export interface ProcessCurve {
   leadHigh: number | null;
   /** the actually-costed (qty, unit) points, for reference dots */
   points: { qty: number; unit: number }[];
+  /** An omitted operation at a specific lot must not be filled in by interpolation. */
+  excludedQuantities?: number[];
   /** An estimate carrying the model's own structure: the curve is then exact between points. */
   model?: Pick<CostEstimate, "qty_model"> | null;
 }
@@ -74,6 +77,7 @@ export function unitCostAt(c: ProcessCurve, q: number): number {
   if (q <= 0) return Infinity;
   const exact = c.points.find((p) => p.qty === q);
   if (exact) return exact.unit;
+  if (c.excludedQuantities?.includes(q)) return Infinity;
   const modeled = c.model ? modelUnitCostAt(c.model, q) : null;
   if (modeled != null) return modeled;
   const upper = c.points.findIndex((p) => p.qty > q);
@@ -130,8 +134,14 @@ export function deriveBreakeven(report: CostReport): Breakeven | null {
   if (!dec) return null;
 
   const byProc = new Map<string, CostEstimate[]>();
+  const excluded = new Map<string, number[]>();
   for (const e of report.estimates) {
-    if (e.environment_excluded) continue;
+    if (!hasFinishedPrice(e)) {
+      const quantities = excluded.get(e.process) ?? [];
+      quantities.push(e.quantity);
+      excluded.set(e.process, quantities);
+      continue;
+    }
     const arr = byProc.get(e.process) ?? [];
     arr.push(e);
     byProc.set(e.process, arr);
@@ -149,6 +159,7 @@ export function deriveBreakeven(report: CostReport): Breakeven | null {
       dfmReady: rep.dfm_ready,
       leadLow: rep.lead_time?.low_days ?? null,
       leadHigh: rep.lead_time?.high_days ?? null,
+      excludedQuantities: excluded.get(proc),
       points: ests
         .map((e) => ({ qty: e.quantity, unit: e.unit_cost_usd }))
         .sort((a, b) => a.qty - b.qty),
@@ -160,7 +171,7 @@ export function deriveBreakeven(report: CostReport): Breakeven | null {
   const qs = report.quantities.length ? report.quantities : [1];
   const qtyMin = 1;
   const maxCosted = Math.max(...qs);
-  const crossover = dec.crossover_qty ?? null;
+  const crossover = toolingCrossover(report);
   const qtyMax = Math.ceil(
     Math.max(maxCosted, crossover ? crossover * 2 : 0, 10000)
   );
@@ -184,7 +195,9 @@ export function recommendAt(b: Breakeven, q: number): Recommendation | null {
   if (!b.curves.length) return null;
   const scored = b.curves
     .map((c) => ({ c, u: unitCostAt(c, q) }))
+    .filter(({ u }) => Number.isFinite(u))
     .sort((x, y) => x.u - y.u);
+  if (!scored.length) return null;
   const ready = scored.find((s) => s.c.dfmReady);
   const pick = ready ?? scored[0];
   return { curve: pick.c, unitCost: pick.u, dfmReady: pick.c.dfmReady };
@@ -213,6 +226,6 @@ export function sampleQuantities(b: Breakeven, n = 48): number[] {
   for (let i = 0; i < n; i++) {
     out.push(Math.round(Math.exp(lo + ((hi - lo) * i) / (n - 1))));
   }
-  return Array.from(new Set([...out, ...b.curves.flatMap((c) => c.points.map((p) => p.qty))]))
-    .sort((a, b) => a - b);
+  for (const c of b.curves) out.push(...c.points.map((p) => p.qty), ...(c.excludedQuantities ?? []));
+  return [...new Set(out)].sort((a, b) => a - b);
 }
