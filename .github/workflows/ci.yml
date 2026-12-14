@@ -659,6 +659,7 @@ jobs:
             ${{ runner.temp }}/decision-proof/weldment/weldment-*.png
 
       - name: Start full local app
+        id: enterprise_app
         if: matrix.suite == 'app' || matrix.suite == 'conversion'
         env:
           NEXT_PUBLIC_UI_V4: ${{ matrix.suite == 'conversion' && '1' || '0' }}
@@ -691,13 +692,33 @@ jobs:
         run: node frontend/scripts/site-conversion.mjs
 
       - name: Check quantities as an ordinary member with exercises disabled
-        if: matrix.suite == 'conversion'
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
         env:
           APP_URL: http://localhost:3000
           API_URL: http://127.0.0.1:8000
           DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
           E2E_ARTIFACT_DIR: ${{ github.workspace }}/.gstack/qa-reports/website-redesign/quantities
         run: node scripts/enterprise/ordinary-planning.mjs
+
+      - name: Verify member plans without supplier data or exercises
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        env:
+          PYTHON: ${{ github.workspace }}/backend/.venv/bin/python
+          APP_URL: http://localhost:3000
+          API_URL: http://127.0.0.1:8000
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          E2E_ARTIFACT_DIR: ${{ github.workspace }}/.gstack/qa-reports/website-redesign/simulations
+        run: node scripts/enterprise/ordinary-simulation.mjs
+
+      - name: Verify that losing usage access removes drafts and saved results
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        env:
+          PYTHON: ${{ github.workspace }}/backend/.venv/bin/python
+          APP_URL: http://localhost:3000
+          API_URL: http://127.0.0.1:8000
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          E2E_ARTIFACT_DIR: ${{ github.workspace }}/.gstack/qa-reports/website-redesign/revocation
+        run: node scripts/enterprise/ordinary-revocation.mjs
 
       - name: Run human and enterprise browser journeys
         if: matrix.suite == 'app'

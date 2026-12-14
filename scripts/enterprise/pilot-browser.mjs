@@ -254,20 +254,27 @@ await checkWorkspace(
     const matched = await clickFor(p, "Match part reference", "/planning/preview");
     rec("Matched paired fixture", matched.report.sector.reference_matches);
     await section(p, "Prepare a frozen estimate").click();
+    await by(p, "Pilot order line").fill("00042");
     await p.getByRole("combobox", { name: "Estimated route" }).selectOption("refurbish");
     const estimate = await clickFor(p, "Run estimate", "/planning/preview");
     rec("Clear static example invoices before prediction", !estimate.inputs.tooling.invoices.length);
     const anchor = await save(1);
-    const template = await download("Download practice CSV");
-    const [header, row] = template.trimEnd().split("\r\n");
+    const template = await download("Download return template");
+    const [header, blank] = template.trimEnd().split("\r\n");
     rec(
       "Template includes the exact use and order",
-      row.includes(pair.id + ",1,Y,TOOL-8,B,USD") && row.endsWith(",,paid"),
+      blank === ",00042," + pair.id + ",1,Y,TOOL-8,B,USD" + ",".repeat(16),
     );
+    const row = [
+      "00019", ...blank.split(",").slice(1, 8), "MES-1", "Q-1",
+      "2026-05-12T00:00:00Z", "2026-05-09T12:00:00Z", "2026-05-09T12:30:00Z",
+      "2026-05-10T23:59:00Z", "2026-05-11T00:00:00Z", "2026-05-11T11:00:00Z",
+      180, 2, 3, 11, 13, 5, "", "paid",
+    ].join(",");
     await p.getByLabel(/Returned records CSV/).setInputFiles({
       name: "invalid.csv",
       mimeType: "text/csv",
-      buffer: Buffer.from(template.replace(",,paid", ",4.321,paid")),
+      buffer: Buffer.from(header + "\r\n" + row.replace(",,paid", ",4.321,paid") + "\r\n"),
     });
     await clickFor(p, "Compare returned file", "/planning/preview", 422);
     await p

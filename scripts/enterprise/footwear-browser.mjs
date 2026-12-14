@@ -359,15 +359,28 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, d
       !s.demand_conflicts.length && s.demand_by_size.S === 880 && s.demand_by_size.M === 120 && s.ramp.hold,
   );
   await open("Prepare a frozen estimate");
+  await by(p, "Pilot order line").fill("00042");
   await p.getByRole("combobox", { name: "Estimated route" }).selectOption("refurbish");
   await clickFor(p, "Run estimate", "/planning/preview");
   const anchor = await save(1);
-  const returns = generate(await download("Download practice CSV"), 1000, (_, i) => ({
+  const returns = generate(await download("Download return template"), 1000, (_, i) => ({
     invoice: "I-" + i,
     production_ref: "P-" + i,
     inspection_ref: "Q-" + i,
+    event_at: "2026-05-12T00:00:00Z",
+    scheduled_start: "2026-05-09T12:00:00Z",
+    actual_start: "2026-05-09T12:30:00Z",
+    due_at: "2026-05-10T23:59:00Z",
+    shipped_at: "2026-05-11T00:00:00Z",
+    received_at: "2026-05-11T11:00:00Z",
     accepted_pairs: 1,
+    rejected_left: 2,
+    rejected_right: 3,
+    rework_minutes: 11,
+    downtime_minutes: 13,
+    discarded_cycles: 5,
     final_cost: "",
+    status: "paid",
   }));
   await time(
     "returns",

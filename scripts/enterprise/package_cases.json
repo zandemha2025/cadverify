@@ -194,7 +194,8 @@
     ],
     "tests": [
       "backend/tests/test_queue_pg.py::test_receipt_reads_exact_uses_across_filters_and_applies_current_grants",
-      "backend/tests/test_own_plans_pg.py::test_linked_quantity_rechecks_live_grants_without_loading_prices"
+      "backend/tests/test_own_plans_pg.py::test_linked_quantity_rechecks_live_grants_without_loading_prices",
+      "backend/tests/test_planning_revocation_pg.py::test_revoke_read_only_on_the_authors_linked_spare_plan"
     ],
     "gap": "Validate the buyer's program and site permissions against its actual user roster."
   },
@@ -695,7 +696,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_planning_decisions.py::test_shared_window_cannot_take_both_jobs_and_alternate_does_not_consume_original_slot"
+      "backend/tests/test_planning_decisions.py::test_shared_window_cannot_take_both_jobs_and_alternate_does_not_consume_original_slot",
+      "backend/tests/test_planning_entered_pg.py::test_incomplete_confirmations_and_private_validation_errors_never_write"
     ],
     "gap": "Check the schedule against actual shifts, tooling, staffing and existing bookings at each plant."
   },
@@ -755,7 +757,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_planning_portfolio.py::test_reserved_units_are_consumed_once_with_partial_reversal"
+      "backend/tests/test_planning_portfolio.py::test_reserved_units_are_consumed_once_with_partial_reversal",
+      "backend/tests/test_planning_entered.py::test_new_worksheet_cannot_turn_a_blank_confirmation_into_stock"
     ],
     "gap": "Reconcile stock movements, reservations and quarantines with the buyer's warehouse records."
   },
@@ -884,7 +887,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_planning_tool_bid.py::test_omission_of_a_scoped_route_withholds_the_converted_bid"
+      "backend/tests/test_planning_tool_bid.py::test_omission_of_a_scoped_route_withholds_the_converted_bid",
+      "backend/tests/test_planning_entered.py::test_missing_tool_prices_suppress_dependent_comparisons_but_not_known_totals"
     ],
     "gap": "Confirm quotes, freight, duties and exchange rates for the actual route."
   },
@@ -922,7 +926,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_planning_acceptance.py::test_invoice_includes_matched_quality_and_production_only"
+      "backend/tests/test_planning_acceptance.py::test_invoice_includes_matched_quality_and_production_only",
+      "backend/tests/test_planning_entered.py::test_unknown_invoice_amount_never_counts_as_paid_zero_or_a_priced_comparison"
     ],
     "gap": "Reconcile actual production and invoice outcomes against a frozen baseline before claiming savings."
   },
@@ -1006,7 +1011,8 @@
     ],
     "tests": [
       "backend/tests/test_planning_acceptance.py::test_synchronized_spare_records_and_single_source_removal",
-      "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples"
+      "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples",
+      "backend/tests/test_planning_entered_pg.py::test_private_full_plan_keeps_unknowns_through_revision_and_replay"
     ],
     "gap": "Reconcile stock movements and shortage dates with an approved inventory ledger."
   },
@@ -1063,7 +1069,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_planning_calendar_site.py::test_the_second_plant_needs_its_own_calendar_even_when_both_are_qualified"
+      "backend/tests/test_planning_calendar_site.py::test_the_second_plant_needs_its_own_calendar_even_when_both_are_qualified",
+      "backend/tests/test_planning_entered.py::test_workshop_only_books_explicitly_qualified_jobs_with_known_readiness"
     ],
     "gap": "Compare plant calendars and transit assumptions with actual work center availability."
   },
@@ -1082,7 +1089,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_planning_industrial_pg.py::test_missing_price_returns_a_limit_only_for_costed_routes"
+      "backend/tests/test_planning_industrial_pg.py::test_missing_price_returns_a_limit_only_for_costed_routes",
+      "backend/tests/test_planning_entered.py::test_entered_spare_comparison_is_a_threshold_not_a_supplier_or_savings_result"
     ],
     "gap": "Obtain comparable delivered quotes and confirm terms with purchasing."
   },
@@ -1097,7 +1105,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_planning_industry.py::test_origin_reclassification_preserves_total_and_rejects_expiry"
+      "backend/tests/test_planning_industry.py::test_origin_reclassification_preserves_total_and_rejects_expiry",
+      "backend/tests/test_planning_entered.py::test_unknown_origin_amount_cannot_be_counted_as_zero"
     ],
     "gap": "Have the responsible authority validate origin records and the applicable local-content calculation."
   },
@@ -1115,7 +1124,9 @@
         "label": "Prior approval was not inherited"
       }
     ],
-    "tests": [],
+    "tests": [
+      "backend/tests/test_planning_entered_pg.py::test_implicit_historical_assumptions_replay_but_cannot_be_reviewed_or_resubmitted"
+    ],
     "gap": "Confirm reviewer appointments and the customer's separate production release authority."
   },
   "A11": {

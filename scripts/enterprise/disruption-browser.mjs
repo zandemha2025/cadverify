@@ -279,6 +279,7 @@ await checkWorkspace(
       await box("Movement type", kind);
       await fill("Movement ID", id);
       await fill("Movement day", day);
+      await box("Movement confirmed", "yes");
       if (pieces) await fill("Movement pieces", pieces);
     };
     await ready("Source stock totals");
