@@ -17,6 +17,7 @@ export interface SharedAssumption {
 }
 
 export interface SharedEstimate extends RoutePrice {
+  dfm_verdict?: string;
   process: string;
   material: string;
   quantity: number;
@@ -135,6 +136,7 @@ export function listQty(d: SharedCostLite, requested?: number | null): number | 
 }
 
 export interface WayRow {
+  redesign: boolean;
   key: string;
   name: string;
   note: string;
@@ -145,16 +147,21 @@ function firstClause(s: string): string {
   return s.split(/(?<=\.)\s/)[0].replace(/\s*\(\d+(\.\d+)?% of [^)]*\)/g, "").replace(/\s+for [a-z0-9_]+\.?$/i, "").replace(/\.$/, "");
 }
 
-/** Every priced way at the list quantity, cheapest first; a way that needs a design change says so. */
+function needsRedesign(e: SharedEstimate) {
+  return !e.dfm_ready || e.dfm_verdict === "fail" || !!e.dfm_blockers?.length;
+}
+
+/** The cheapest workable method leads. Price alternatives that need a design change separately. */
 export function wayRows(d: SharedCostLite, qty: number | null): WayRow[] {
   if (qty == null) return [];
   return d.estimates
     .filter((e) => e.quantity === qty && hasFinishedPrice(e))
-    .sort((a, b) => a.unit_cost_usd - b.unit_cost_usd)
+    .sort((a, b) => Number(needsRedesign(a)) - Number(needsRedesign(b)) || a.unit_cost_usd - b.unit_cost_usd)
     .map((e) => {
       const lead = e.lead_time && e.lead_time.low_days != null && e.lead_time.high_days != null ? `${Math.round(e.lead_time.low_days)}–${Math.round(e.lead_time.high_days)} days` : "";
-      const why = !e.dfm_ready ? `Only after a design change${e.dfm_blockers?.[0] ? `: ${firstClause(e.dfm_blockers[0]).toLowerCase()}` : ""}` : "";
-      return { key: `${e.process}-${e.material}`, name: `${wayName(e.process)} · ${e.material}`, note: [why, lead].filter(Boolean).join(" · "), price: money(e.unit_cost_usd) };
+      const redesign = needsRedesign(e);
+      const why = redesign ? `Only after a design change${e.dfm_blockers?.[0] ? `: ${firstClause(e.dfm_blockers[0]).toLowerCase()}` : ""}` : "";
+      return { redesign, key: `${e.process}-${e.material}`, name: `${wayName(e.process)} · ${e.material}`, note: [why, lead].filter(Boolean).join(" · "), price: money(e.unit_cost_usd) };
     });
 }
 
