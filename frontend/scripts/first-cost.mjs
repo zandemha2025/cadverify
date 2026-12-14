@@ -163,6 +163,81 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   await frame("finished-breakdown");
   proof.checks.push({ name: proof.current });
   await checkHandoff({ page, base, metal, proof, frame });
+  await checkTypedPrice({ page, base, metal, proof, frame, fits, visit });
+}
+
+async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit }) {
+  proof.current = "Reject ambiguous supplier amounts before saving anything";
+  const path = "/app/part/" + metal.hash + "?" + new URLSearchParams({ record: metal.id, lens: "decide" });
+  const context = base + "/api/proxy/part-context/" + metal.hash;
+  const isSave = request => request.method() === "PUT" && request.url() === context;
+  let writes = 0;
+  const count = request => { if (isSave(request)) writes++; };
+  const shown = page.getByText("$12.40 per 2 ($6.20 each) · you entered it", { exact: true });
+  await page.setViewportSize({ width: 320, height: 765 });
+  await visit(path);
+  await button(page, "Add a price").click();
+  const form = page.locator(".bp-form");
+  const price = form.getByLabel("Price, US dollars", { exact: true });
+  const per = form.getByLabel("Per", { exact: true });
+  const save = button(form, "Save");
+  page.on("request", count);
+  try {
+    for (const [amount, countText, warning] of [
+      ["12,40", "2", /Use up to four decimal places/],
+      ["12.40", "1,5", /how many parts/],
+      ["0.0001", "10000000", /0\.000001 per part/],
+    ]) {
+      await price.fill(amount);
+      await per.fill(countText);
+      await save.click();
+      const error = form.getByRole("alert").filter({ hasText: warning });
+      await error.waitFor();
+      assert.equal(writes, 0);
+      await fits();
+      if (amount === "12,40") {
+        await error.evaluate(el => el.scrollIntoView({ block: "center" }));
+        await frame("finished-price-warning-320");
+      }
+    }
+    proof.checks.push({ name: proof.current, refused: 3, writes });
+    proof.current = "Save a price per two in the active workspace";
+    await price.fill("12.40");
+    await per.fill("2");
+    const [saved] = await Promise.all([page.waitForResponse(r => isSave(r.request())), save.click()]);
+    assert.equal(saved.status(), 200);
+    const request = saved.request();
+    for (const header of ["x-scalecad-account-id", "x-scalecad-workspace-id"]) assert(request.headers()[header]);
+    assert.deepEqual(request.postDataJSON(), { buy_price: { price_usd: 12.4, per: 2 } });
+    const declared = await saved.json();
+    assert.equal(declared.buy_price.usd_each, 6.2);
+    assert.equal(declared.buy_price.price_usd, 12.4);
+    assert.equal(declared.buy_price.per, 2);
+    assert.equal(declared.buy_price.source, "you");
+    assert.equal(declared.decisions_marked_stale ?? 0, 0);
+    await shown.waitFor();
+    await shown.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await fits();
+    await frame("finished-price-saved-320");
+    assert.equal(writes, 1);
+    proof.checks.push({ name: proof.current, writes, eachUsd: 6.2, per: 2 });
+  } finally {
+    page.off("request", count);
+  }
+
+  proof.current = "Reopen the supplier amount and verify the original estimate is unchanged";
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await visit(path);
+  await shown.waitFor();
+  await shown.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await fits();
+  await frame("finished-price-saved-1440");
+  const original = await page.context().request.get(base + "/api/proxy/cost-decisions/" + metal.id, { maxRedirects: 0 });
+  assert.equal(original.status(), 200);
+  const record = await original.json();
+  assert.equal(record.id, metal.id);
+  assert.deepEqual(record.result.estimates, metal.stored.estimates);
+  proof.checks.push({ name: proof.current, unchangedEstimates: true });
 }
 
 // Compare against the original persisted result. CSV repeats a process per cost line.
