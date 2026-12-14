@@ -30,11 +30,8 @@ export function LoginForm({
   const params = useSearchParams();
   const next = authLanding(params.get("next"));
   const [hydrated, setHydrated] = React.useState(false);
-  const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const submission = useAuthSubmission();
-  const [magicEmail, setMagicEmail] = React.useState("");
   const [magicError, setMagicError] = React.useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = React.useState<string | null>(null);
   const [turnstileReset, setTurnstileReset] = React.useState(0);
@@ -43,8 +40,12 @@ export function LoginForm({
     setHydrated(true);
   }, []);
 
-  async function onSubmit(e: React.FormEvent) {
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // The browser may have filled these fields before React started.
+    const fields = new FormData(e.currentTarget);
+    const email = fields.get("email");
+    const password = fields.get("password");
     setError(null);
     try {
       const res = await submission.post("password", () => fetch("/api/auth/login", {
@@ -65,18 +66,19 @@ export function LoginForm({
     }
   }
 
-  async function onMagicSubmit(e: React.FormEvent) {
+  async function onMagicSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!turnstileToken) {
       setMagicError("Complete the security check first.");
       return;
     }
+    const email = new FormData(e.currentTarget).get("magic-email");
     setMagicError(null);
     try {
       const res = await submission.post("link", () => fetch("/api/auth/magic/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: magicEmail, turnstileToken, ...(next !== AUTH_HOME ? { next } : {}) }),
+        body: JSON.stringify({ email, turnstileToken, ...(next !== AUTH_HOME ? { next } : {}) }),
       }));
       if (!res) return;
       const data = await res.json().catch(() => ({}));
@@ -134,7 +136,7 @@ export function LoginForm({
         </div>
       )}
 
-      {passwordEnabled && <form onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {passwordEnabled && <form method="post" onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <AuthField
           id="email"
           name="email"
@@ -143,8 +145,6 @@ export function LoginForm({
           autoComplete="email"
           required
           placeholder="you@company.com"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
         />
         <AuthField
           id="password"
@@ -154,9 +154,7 @@ export function LoginForm({
           autoComplete="current-password"
           required
           placeholder="Your password"
-          value={password}
           error={error}
-          onChange={(e) => setPassword(e.target.value)}
         />
         <AuthSubmit loading={submission.method === "password"} disabled={!hydrated || submission.busy}>Log in</AuthSubmit>
         <div style={{ textAlign: "center", fontSize: 13 }}>
@@ -171,7 +169,7 @@ export function LoginForm({
             {passwordEnabled || ssoLoginPath ? "OR USE A ONE-TIME LINK" : "USE A ONE-TIME LINK"}
             <span style={{ height: 1, flex: 1, background: "#dbe1da" }} />
           </div>
-          <form onSubmit={onMagicSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <form method="post" onSubmit={onMagicSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <AuthField
               id="magic-email"
               name="magic-email"
@@ -180,9 +178,7 @@ export function LoginForm({
               autoComplete="email"
               required
               placeholder="you@company.com"
-              value={magicEmail}
               error={magicError}
-              onChange={(e) => setMagicEmail(e.target.value)}
               hint={freeChecks && !magicError ? `New here? ${freeCheckLimits(freeChecks)} No credit card.` : undefined}
             />
             <TurnstileWidget

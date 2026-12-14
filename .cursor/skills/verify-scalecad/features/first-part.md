@@ -29,6 +29,10 @@ In the email-only form, try an empty address, an address with no full domain and
 2. Check the session and the first workspace. The account must have one login and no API key. Reusing the link in a new browser must fail without a session. A second link must open the same account with a second login and no new keys.
 3. Inspect the five frames and the receipt in `account-landing/`. The checks exclude token values, session cookies and email addresses. Keep a separate test for an explicit request to create a key in Account.
 
+## Start typing before the page finishes loading
+
+In the classic browser job, `scripts/e2e/training-guide-e2e.mjs` holds the signup scripts. Fill both visible fields while **Create account** is disabled. Let the scripts run. Check that both values survive, submit once and reach Verify with no required tutorial. The receipt should report `typedBeforeScripts` and `fieldsPreserved`. A screenshot must mask both fields. Repeat with autofill on classic password login and the email link form, using a disposable account and intercepted responses.
+
 ## Check a part in the workspace
 
 1. Choose an empty file and a file with the wrong extension. Exercise the 2 GB limit with a simulated file size. None should start a check. Set the size of a synthetic STEP file to 1 GiB, below the transfer ceiling. Inspect the authenticated capability response from the test worker. When that limit is lower, the browser must offer a different file without transmitting CAD, a filename or a hash. Check `step-size-refusal-320.png`. Pick a generated solid, read back the saved record and match its filename, private status and SHA-256 digest. Verify the volume independently. Check that the summary reports the save and explains that material and quantity affect prices.

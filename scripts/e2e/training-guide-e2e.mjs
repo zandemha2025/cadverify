@@ -515,7 +515,10 @@ async function main() {
 
   async function shot(name) {
     const file = path.join(screenshotDir, `${String(screenshots.length + 1).padStart(2, "0")}-${slug(name)}.png`);
-    await page.screenshot({ path: file, fullPage: true });
+    await page.screenshot({
+      path: file, fullPage: true,
+      mask: [page.locator('input[type="password"], input[type="email"]')],
+    });
     screenshots.push(file);
     return file;
   }
@@ -534,7 +537,7 @@ async function main() {
   }
 
   const email = uniqueEmail();
-  const password = "ScaleCad123";
+  const password = "T1!" + randomBytes(16).toString("hex");
   const rfqTitle = `Training guide RFQ ${runId}`;
   const rfqSupplier = "Training guide supplier";
   const rfqNote = "Pinned cube decision for semantic RFQ package validation.";
@@ -548,15 +551,42 @@ async function main() {
 
   try {
     await step("zero-instruction signup reaches Day Zero", async () => {
-      await page.goto("/signup", { waitUntil: "domcontentloaded", timeout: 30_000 });
-      await page.getByLabel("Email").fill(email);
-      await page.getByLabel("Password", { exact: true }).fill(password);
-      await page.getByRole("button", { name: /^Create account$/ }).click();
+      // A fast visitor or password manager can fill the server HTML before the
+      // first render. Hold the app scripts, then release them without a timer.
+      const chunks = "**/_next/static/chunks/**";
+      const gate = Promise.withResolvers();
+      let delayed = false;
+      const hold = async route => {
+        if (route.request().resourceType() === "script") {
+          delayed = true;
+          await gate.promise;
+        }
+        await route.continue();
+      };
+      const address = page.getByLabel("Email", { exact: true });
+      const secret = page.getByLabel("Password", { exact: true });
+      const submit = page.getByRole("button", { name: "Create account", exact: true });
+      await page.route(chunks, hold);
+      try {
+        await page.goto("/signup", { waitUntil: "commit", timeout: 30_000 });
+        await address.fill(email);
+        await secret.fill(password);
+        assert(await submit.isDisabled(), "Expected to type before signup became interactive");
+      } finally {
+        gate.resolve();
+      }
+      await page.waitForLoadState("domcontentloaded");
+      await page.unroute(chunks, hold);
+      await page.waitForFunction(() => document.querySelector("form button[type=submit]")?.disabled === false);
+      assert(delayed, "Signup loaded without exercising the slow script path");
+      assert((await address.inputValue()) === email, "Signup lost the email during startup");
+      assert((await secret.inputValue()) === password, "Signup lost the password during startup");
+      await submit.click();
       await page.waitForURL((url) => url.pathname === "/verify", { timeout: 20_000 });
       await page.getByText("MAKE THE ESTIMATES YOURS").waitFor({ timeout: 12_000 });
       assert(!(await page.getByRole("dialog", { name: /What do you want ScaleCAD to help you do/i }).isVisible()), "Unexpected guide after signup");
       await grantLocalPaidAccess(email);
-      return { url: page.url(), screenshot: await shot("signup-day-zero") };
+      return { url: page.url(), typedBeforeScripts: true, fieldsPreserved: true, screenshot: await shot("signup-day-zero") };
     });
 
     await step("real STEP verification creates a durable cost decision", async () => {
