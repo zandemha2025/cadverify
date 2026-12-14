@@ -16,6 +16,7 @@
  * and exhaust the frontend process before the backend could reject the upload.
  */
 import { type NextRequest } from "next/server";
+import { uploadPlanOrigin } from "@/lib/direct-upload-csp";
 import { backendUrl } from "@/lib/api-base";
 import { getSessionToken } from "@/lib/session";
 import { prepareProxyRequestBody } from "@/lib/proxy-request-body";
@@ -151,6 +152,8 @@ async function handle(
   const res = await fetch(target, init);
 
   const relayed = new Headers();
+  const origin = uploadPlanOrigin(method, path, res.status, process.env.DIRECT_UPLOAD_ORIGIN, process.env.RELEASE);
+  if (origin) relayed.set("X-ScaleCAD-Upload-Origin", origin);
   for (const h of RELAY_HEADERS) {
     // Fetch decodes compression, so its original byte count no longer frames
     // the response body. Preserve lengths for unencoded downloads only.

@@ -41,3 +41,10 @@ export function directUploadConnectOrigin(
 
   return parsed.origin;
 }
+
+/** Bind a browser upload plan to the same destination the site permits in CSP. */
+export function uploadPlanOrigin(method: string, path: string[], status: number, configured?: string, release?: string) {
+  if (method !== "POST" || status < 200 || status >= 300 ||
+    path.length !== 2 || path[0] !== "uploads" || path[1] !== "multipart") return null;
+  return directUploadConnectOrigin(configured, release);
+}

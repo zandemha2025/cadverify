@@ -26,7 +26,10 @@ export function workspaceBinding(
       return false;
     }
   }
-  const refuse = () => Response.json({ code: "workspace_changed" }, { status: 409 });
+  const refuse = () => Response.json({
+    code: "workspace_changed",
+    message: "Your workspace changed. Reopen Home and check your account before continuing.",
+  }, { status: 409, headers: { "X-ScaleCAD-Workspace-Changed": "1", "Cache-Control": "no-store" } });
   let account: number | undefined;
   let organization: string | undefined;
   let changed = false;
@@ -88,7 +91,11 @@ export function workspaceBinding(
       return false;
     }
   }
-  return { bind, request, required, confirmUpload };
+  function identity() {
+    if (changed || account === undefined || organization === undefined) return null;
+    return { userId: account, orgId: organization };
+  }
+  return { bind, identity, stop, request, required, confirmUpload };
 }
 
 export const browserWorkspace = workspaceBinding(() => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));

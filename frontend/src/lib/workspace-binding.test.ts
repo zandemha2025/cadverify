@@ -139,3 +139,16 @@ test("a late reply never replaces the workspace-changed notice", async () => {
   assert.equal(blocked.status, 409);
   assert.equal((await blocked.json()).code, "workspace_changed");
 });
+
+test("an upload identity lives only within one unchanged browser workspace", () => {
+  let changes = 0;
+  const tab = workspaceBinding(() => { changes++; });
+  assert.equal(tab.identity(), null);
+  assert(tab.bind(12, "plant"));
+  assert.deepEqual(tab.identity(), { userId: 12, orgId: "plant" });
+  tab.stop();
+  tab.stop();
+  assert.equal(changes, 1);
+  assert.equal(tab.identity(), null);
+  assert.equal(tab.bind(12, "plant"), false);
+});
