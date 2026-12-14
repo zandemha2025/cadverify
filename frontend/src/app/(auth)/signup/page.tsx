@@ -36,8 +36,7 @@ export default async function SignupPage() {
   if (UI_V4) {
     if (publicPasswordSignup) {
       const freeChecks = await getSignupLimits();
-      const phoneNeeded = ["1", "true", "yes", "on"].includes((process.env.SMS_VERIFICATION_REQUIRED || "").trim().toLowerCase());
-      return <Suspense fallback={null}><V4SignUp freeChecks={freeChecks} ssoLoginPath={ssoLoginPath || undefined} phoneNeeded={phoneNeeded} /></Suspense>;
+      return <Suspense fallback={null}><V4SignUp freeChecks={freeChecks} ssoLoginPath={ssoLoginPath || undefined} /></Suspense>;
     }
     return <V4ManagedAccess ssoLoginPath={ssoLoginPath || undefined} />;
   }

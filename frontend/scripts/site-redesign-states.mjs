@@ -28,7 +28,7 @@ const backend = createServer(async (req, res) => {
   } else if (req.url === '/auth/me/usage') res.end(JSON.stringify({ cap: 15, remaining: 12 }));
   else if (req.url === '/billing/plans') {
     res.statusCode = plansReady ? 200 : 503;
-    res.end(plansReady ? JSON.stringify({free:{work_checks:15,personal_checks:3,catalog_parts:50}}) : '{}');
+    res.end(plansReady ? JSON.stringify({free:{work_checks:15,personal_checks:3,catalog_parts:50,phone_verification_required:true}}) : '{}');
   }
   else if (req.url === '/auth/logout-all') { res.statusCode=logoutStatus; res.end(logoutStatus===200 ? '{"ok":true,"session_version":2}' : '{}'); }
   else if (req.url === '/auth/magic/start') {
@@ -320,6 +320,7 @@ try {
   const unknown=page.locator('.cv-email-tier');
   await unknown.filter({hasText:'Check your workspace for your allowance.'}).waitFor();
   assert.doesNotMatch(await unknown.innerText(), /free|\d+ checks/i);
+  assert.match(await unknown.innerText(), /Phone verification may apply/);
   await page.getByRole('button',{name:'Send sign-in link',exact:true}).waitFor();
   await emptyFrame('unknown-checks-320');
   assert.equal(magicRequests,0);
@@ -400,6 +401,9 @@ try {
   assert.equal(magicRequests,0);
   evidence.checks.push('Switching from signup to sign-in and back preserves the requested workspace page');
   await page.locator('.cv-email-tier').filter({hasText:'Free to start. Up to 15 free checks per work email or 3 per personal email. Previous checks count.'}).waitFor();
+  // The API can require the check even when the web process has no SMS setting.
+  await page.locator('.cv-email-tier').filter({hasText:'Verify your phone before your first free check.'}).waitFor();
+  await emptyFrame('phone-notice-320');
   const invalid = page.getByRole('alert').filter({hasText:'email address'});
   for (const [width,value] of [[1440,'engineering+production-planning@workshop'],[320,'المشتريات@مصنع'],[320,''],[320,'buyer@plant']]) {
     await page.setViewportSize({width,height:740});

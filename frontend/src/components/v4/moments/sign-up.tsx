@@ -36,11 +36,9 @@ import "./moments.css";
 export function V4SignUp({
   freeChecks,
   ssoLoginPath,
-  phoneNeeded,
 }: {
   freeChecks: SignupLimits;
   ssoLoginPath?: string;
-  phoneNeeded: boolean;
 }) {
   const params = useSearchParams();
   const asked = params.get("next");
@@ -171,7 +169,6 @@ export function V4SignUp({
           <p className="chipline" aria-live="polite">
             <Chip tone={hint.tone}>{hint.chip}</Chip>
             {hint.text}
-            {phoneNeeded ? " You may need to verify a mobile number before your first free check." : null}
           </p>
         )}
         {/* HTML counts UTF-16 units; allow two per server-validated code point. */}

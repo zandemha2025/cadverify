@@ -44,7 +44,18 @@ function upTo(count: number) {
   return `Up to ${count} free check${count === 1 ? "" : "s"}`;
 }
 
-export function freeCheckLimits({ work, personal }: SignupLimits): string {
+function phoneNotice(free: SignupLimits) {
+  if (free.phoneRequired === true) return " Verify your phone before your first free check.";
+  if (free.phoneRequired === null) return " Phone verification may apply.";
+  return "";
+}
+
+export function freeCheckLimits(free: SignupLimits): string {
+  const limits = allowanceText(free);
+  return free.work === 0 && free.personal === 0 ? limits : limits + phoneNotice(free);
+}
+
+function allowanceText({ work, personal }: SignupLimits): string {
   if (work === null || personal === null) return UNKNOWN;
   if (!work && !personal) return "New accounts don’t include free part checks.";
   if (!work || !personal) return `${upTo(work || personal)} per ${work ? "work" : "personal"} email only. Previous checks count.`;
@@ -56,11 +67,11 @@ export function tierHint(email: string, free: SignupLimits): { tone: "ok" | "war
   const tier = emailTier(email);
   if (!tier) return { tone: "unk", chip: offersFreeChecks(free) ? "Free to start" : "Part checks", text: freeCheckLimits(free) };
   const limit = free[tier];
-  if (limit === null) return { tone: "unk", chip: "Part checks", text: UNKNOWN };
+  if (limit === null) return { tone: "unk", chip: "Part checks", text: UNKNOWN + phoneNotice(free) };
   if (limit === 0) return { tone: "warn", chip: "No free checks", text: `This applies to new accounts with a ${tier} email.` };
   return {
     tone: tier === "work" ? "ok" : "warn",
     chip: upTo(limit),
-    text: `${tier === "work" ? "Work" : "Personal"} email. Previous checks count.`,
+    text: `${tier === "work" ? "Work" : "Personal"} email. Previous checks count.` + phoneNotice(free),
   };
 }

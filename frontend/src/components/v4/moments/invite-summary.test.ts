@@ -45,7 +45,7 @@ test("sign-up from an invite locks the address and drops the free-check pitch an
   const src = readFileSync(new URL("./sign-up.tsx", import.meta.url), "utf8");
   assert.match(src, /readOnly=\{!!invite\}/);
   assert.match(src, /\{inviteToken \? null : \(\s*<p className="chipline"/);
-  assert.match(src, /phoneNeeded \? " You may need to verify a mobile number/);
+  assert.match(src, /\{hint\.text\}/);
   assert.doesNotMatch(src, /type="tel"|name="phone"|\bphone\s*:|accountPhone\(/);
   assert.match(src, /invite_token: inviteToken/);
 });
