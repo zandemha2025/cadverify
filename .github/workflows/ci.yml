@@ -453,6 +453,13 @@ jobs:
           frontend/node_modules/.bin/playwright-core install --only-shell chromium
           scripts/enterprise/verify.sh "$RUNNER_TEMP/supplier-proof"
 
+      - name: Create a temporary email-link secret for the disposable app
+        if: matrix.mode == 'conversion'
+        run: |
+          secret="$(openssl rand -base64 32)"
+          printf '::add-mask::%s\n' "$secret"
+          printf 'MAGIC_LINK_SECRET=%s\n' "$secret" >> "$GITHUB_ENV"
+
       - name: Start full local app
         id: local_app
         run: |
@@ -487,6 +494,10 @@ jobs:
       - name: Verify email signup after a client-side sign-in transition
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.first_part.outcome != 'skipped' }}
         run: node frontend/scripts/site-redesign-states.mjs
+
+      - name: Check passwordless workspace entry, one-time use and account records
+        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        run: node frontend/scripts/account-landing.mjs
 
       - name: Keep private previews scoped to a workspace and test deletion
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}

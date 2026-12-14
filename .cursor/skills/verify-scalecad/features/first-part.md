@@ -9,6 +9,14 @@ Use the **Website to first part (v4)** job on the pull request. It starts a disp
 3. Reveal the highlighted walls, inspect the machine hours and compare 100, 1,000 and 10,000 parts. The lowest molding price requires a design change. The make-or-buy comparison returns to 100 parts. Check all five questions, the workflow pages, file policy and pilot path. Decline tracking. Require no file controls or file submissions.
 4. Use the form after a failed request. With file storage unavailable, a new account must still reach the workspace without a setup tour. Delay the account lookup, fail it and retry. Confirm a viewer cannot choose a file. Simulate a phone check, reload and verify that it precedes file selection. Do not send a text.
 
+## Check email sign-in
+
+The hosted conversion job uses [account-landing.mjs](../../../../frontend/scripts/account-landing.mjs) with a fresh signing secret and a [disposable recipient](../../../../scripts/e2e/account-landing.py). It signs and rotates a link locally on the runner. It skips the email provider and does not establish delivery.
+
+1. At the confirmation screen, check that the token has gone from the URL. Confirm that no account exists until Continue.
+2. Check the session and the first workspace. The account must have one login and no API key. Reusing the link in a new browser must fail without a session. A second link must open the same account with a second login and no new keys.
+3. Inspect the five frames and the receipt in `account-landing/`. The checks exclude token values, session cookies and email addresses. Keep a separate test for an explicit request to create a key in Account.
+
 ## Check a part in the workspace
 
 1. Choose an empty file and a file with the wrong extension. Exercise the 2 GB limit with a simulated file size. None should start a check. Pick a generated solid, read back the saved record and match its filename, private status and SHA-256 digest. Verify the volume independently. Check that the summary reports the save and explains that material and quantity affect prices.
