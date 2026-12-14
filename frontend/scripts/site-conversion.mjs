@@ -201,7 +201,11 @@ async function openCosts(result, mobile) {
   const sizes = orders.getByRole("button");
   const counts = await sizes.count();
   assert(counts > 1, "Expected multiple measured quantities");
-  await orders.evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
+  if (mobile) {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await frame("arrival-cost-320");
+    assert(await unobstructed(orders), "Cost must lead to order sizes without another scroll");
+  }
   await fits();
   await frame(mobile ? "cost-320" : "cost-1440");
   if (mobile) {
@@ -221,6 +225,8 @@ async function openCosts(result, mobile) {
     await frame("cost-quantity-320");
     await orders.getByRole("button", { name: initial.quantity.toLocaleString("en-US"), exact:true }).tap();
     assert.deepEqual(await verifyPrices(), initial);
+    await rows.first().evaluate(row => row.scrollIntoView({block:"center", behavior:"instant"}));
+    await frame("cost-rows-320");
     await rows.first().focus();
     for (let i = 1; i < initial.displayedCostsMatched; i++) {
       await page.keyboard.press("Tab");
@@ -238,8 +244,8 @@ async function openCosts(result, mobile) {
       await page.setViewportSize({width, height});
       await orders.evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
       await page.waitForFunction(() => {
-        const plot = document.querySelector(".cost-surface");
-        return plot && Math.abs(plot.querySelector("svg").width.baseVal.value - plot.clientWidth) <= 1;
+        const plot = document.querySelector(".cost-plot");
+        return plot && Math.abs(plot.querySelector("svg").viewBox.baseVal.width - plot.clientWidth) <= 1;
       });
       await frame("chart-" + width);
       for (const choice of await sizes.all()) {
@@ -262,13 +268,14 @@ async function openCosts(result, mobile) {
       assert(await slider.evaluate(el => {
         const card = el.closest(".card");
         const edge = card.getBoundingClientRect();
-        const labels = [...card.querySelectorAll(".crossover, .cost-selected")];
+        const labels = [...card.querySelectorAll(".crossover, .cost-caption b")];
         return labels.length === 2 && labels.every(label => {
           const r = label.getBoundingClientRect();
-          return r.left >= edge.left && r.right <= edge.right && r.top >= edge.top && r.bottom <= el.getBoundingClientRect().top && label.scrollWidth <= label.clientWidth + 1;
+          return r.left >= edge.left && r.right <= edge.right && r.top >= edge.top && r.bottom <= edge.bottom + 1 && label.scrollWidth <= label.clientWidth + 1
+            && (r.bottom <= el.getBoundingClientRect().top || r.top >= el.getBoundingClientRect().bottom);
         });
       }), "Selected cost and crossover must stay within the chart at either quantity limit");
-      assert.match(await slider.getAttribute("aria-valuetext"), /selected/);
+      assert.match(await slider.getAttribute("aria-valuetext"), /selected/i);
     }
   }
   return { ...initial, quantityButtons: counts, changedQuantityMatched: true };

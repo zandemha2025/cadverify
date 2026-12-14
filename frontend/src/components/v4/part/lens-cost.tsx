@@ -48,47 +48,23 @@ export function useChartSel(): Method | null {
   return picked ?? follows ?? cheapestAt(p.methods, p.q) ?? p.methods.find((m) => isPriced(m) && m.prices.has(p.q)) ?? null;
 }
 
-function QuantityButtons({ enabled = true }: { enabled?: boolean }) {
-  const { q, qs, oq, setQ, setOq } = usePart();
-  return (
-    <div className="seg cost-quantities" role="group" aria-label="Quantity">
-      {qs.map((value) => {
-        const selected = value === q && !oq;
-        return (
-          <button
-            key={value}
-            type="button"
-            className={cx("num", selected && "on")}
-            aria-pressed={selected}
-            tabIndex={enabled ? 0 : -1}
-            onClick={() => { setQ(value); setOq(""); }}
-          >
-            {qtyWord(value)}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 export function CostLayer() {
   const p = usePart();
   const sel = useChartSel();
-  const on = p.lens === "cost" && !p.costOff && !p.interrupted && !!p.data.cost;
-  const d = p.data.cost?.decision ?? null;
-  const surface = React.useRef<HTMLDivElement>(null);
-  const [size, resize] = React.useState({ width: 760, height: 400 });
-  React.useEffect(() => {
-    const plot = surface.current;
-    if (!on || !plot) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = Math.floor(entry.contentRect.width);
-      const height = Math.floor(entry.contentRect.height);
-      if (width && height) resize((prev) => prev.width === width && prev.height === height ? prev : { width, height });
+  const on = p.lens === "cost" && !p.costOff && !p.interrupted && !!p.data.cost && p.qs.length > 0;
+  const plot = React.useRef<HTMLDivElement>(null);
+  const [size, setSize] = React.useState<{ width: number; height: number }>();
+  React.useLayoutEffect(() => {
+    const el = plot.current;
+    if (!on || !el) return;
+    const resize = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width && height) setSize({ width, height });
     });
-    observer.observe(plot);
-    return () => observer.disconnect();
+    resize.observe(el);
+    return () => resize.disconnect();
   }, [on]);
+  const d = p.data.cost?.decision ?? null;
   const chart = React.useMemo(
     () => chartModel(p.methods, p.qs, p.q, sel?.code ?? null, d?.tooling_process && d.crossover_qty ? d.crossover_qty : null, size),
     [p.methods, p.qs, p.q, sel, d, size],
@@ -99,35 +75,34 @@ export function CostLayer() {
     const x = ((e.clientX - r.left) * chart.width) / Math.max(1, r.width);
     return chart.qFromX(x);
   };
+  if (!on) return null;
   const qi = p.qs.indexOf(p.q);
-  const priced = p.methods.filter((m) => isPriced(m) && m.prices.has(p.q));
+  const priced = p.methods.filter(m => isPriced(m) && m.prices.has(p.q));
+  const price = sel ? priceAt(sel, p.q) : null;
+  const choice = sel && price != null ? `${sel.name} · ${money(price)} each` : "No price for this process";
   const selHours = routeResources(sel?.prices.get(p.q), null)?.hoursEach ?? null;
   const crossName = d?.tooling_process ? p.methods.find((m) => m.code === d.tooling_process)?.name.toLowerCase() ?? "tooling" : "tooling";
   return (
-    <div className={cx("layer cost-plot", !on && "off")} aria-hidden={!on}>
-      <div className="card">
-        <div className="cost-chart-head">
+    <div className="layer cost-layer card">
+        <div className="cost-heading">
           <b>Cost per part by order size</b>
-          <QuantityButtons enabled={on} />
+          <span className="seg" role="group" aria-label="Quantity">
+            {p.qs.map((qq) => (
+              <button key={qq} type="button" className={cx("num", qq === p.q && !p.oq && "on")} aria-pressed={qq === p.q && !p.oq} tabIndex={0} onClick={() => { p.setQ(qq); p.setOq(""); }}>
+                {qtyWord(qq)}
+              </button>
+            ))}
+          </span>
         </div>
-        <div className="cost-readout">
-          {sel && priceAt(sel, p.q) != null && (
-            <span className="cost-selected num">
-              {sel.name} · {selHours != null ? `${hoursText(selHours)} · ` : ""}
-              {money(priceAt(sel, p.q))}
-            </span>
-          )}
-          {chart.crossoverX != null && d?.crossover_qty ? (
-            <span className="num crossover">
-              {crossName} tooling crossover ≈ {qtyWord(Math.round(d.crossover_qty))}{d.tooling_dfm_ready ? "" : " · after redesign"}
-            </span>
-          ) : null}
+        <div className="cost-caption">
+          <b className="num">{choice}{price != null && selHours != null ? ` · ${hoursText(selHours)}` : ""}</b>
+          <span>Parts per order · log scale</span>
         </div>
-        <div ref={surface} className="cost-surface">
-          <svg width={chart.width} height={chart.height} aria-hidden="true">
-            <path d={chart.gridY.map((g) => `M54 ${g.y.toFixed(1)} H${chart.width - 12}`).join(" ")} stroke="#E3E6EA" strokeWidth="1" fill="none" />
-            {chart.crossoverX != null ? <line x1={chart.crossoverX} x2={chart.crossoverX} y1="14" y2={chart.height - 32} stroke="#7A4FD6" strokeOpacity="0.7" strokeWidth="1" strokeDasharray="2 4" /> : null}
-            <line x1={chart.x(p.q)} x2={chart.x(p.q)} y1="14" y2={chart.height - 32} stroke="#141414" strokeOpacity="0.18" strokeWidth="2" />
+        <div className="cost-plot" ref={plot} dir="ltr">
+          <svg width="100%" height="100%" viewBox={`0 0 ${chart.width} ${chart.height}`} aria-hidden="true">
+            <path d={chart.gridY.map((g) => `M62 ${g.y.toFixed(1)} H${chart.width - 6}`).join(" ")} stroke="#D3D7DC" strokeWidth="1" fill="none" />
+            {chart.crossoverX != null ? <line x1={chart.crossoverX} x2={chart.crossoverX} y1="12" y2={chart.height - 30} stroke="#7A4FD6" strokeWidth="1" strokeDasharray="2 4" /> : null}
+            <line x1={chart.x(p.q)} x2={chart.x(p.q)} y1="12" y2={chart.height - 30} stroke="#141414" strokeOpacity="0.23" strokeWidth="2" />
             {chart.lines.map((l) => (
               <g key={l.code}>
                 <polyline points={l.pts} fill="none" stroke={l.stroke} strokeWidth={l.w} strokeDasharray={l.dash} strokeLinejoin="round" strokeLinecap="round" />
@@ -136,24 +111,20 @@ export function CostLayer() {
             ))}
           </svg>
           {chart.gridY.map((g) => (
-            <span key={g.label} className="num" style={{ position: "absolute", right: chart.width - 48, top: g.y - 8, fontSize: 11.5, color: "var(--ink3)" }}>
-              {g.label}
-            </span>
+            <span key={g.label} className="num tick-price" style={{ top: g.y }}>{g.label}</span>
           ))}
           {chart.gridX.map((g) => (
-            <span key={g.label} className="num" style={{ position: "absolute", left: g.x, top: chart.height - 23, transform: "translateX(-50%)", fontSize: 12, color: "var(--ink3)" }}>
-              {g.label}
-            </span>
+            <span key={g.label} className="num tick-count" style={{ left: g.x }}>{g.label}</span>
           ))}
           <div
             className="chart-hit"
             role="slider"
-            tabIndex={on ? 0 : -1}
+            tabIndex={0}
             aria-label="Quantity"
             aria-valuemin={p.qs[0]}
             aria-valuemax={p.qs[p.qs.length - 1]}
             aria-valuenow={p.q}
-            aria-valuetext={`${qtyWord(p.q)} parts; selected ${sel && priceAt(sel, p.q) != null ? `${sel.name.toLowerCase()} at ${money(priceAt(sel, p.q))}` : "none"}; ${priced.length} methods priced`}
+            aria-valuetext={`${qtyWord(p.q)} ${p.q === 1 ? "part" : "parts"}. Selected ${choice}. ${priced.length} methods priced.`}
             onPointerDown={(e) => {
               drag.current = true;
               e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -168,6 +139,7 @@ export function CostLayer() {
             }}
             onPointerUp={() => (drag.current = false)}
             onPointerCancel={() => (drag.current = false)}
+            onLostPointerCapture={() => (drag.current = false)}
             onKeyDown={(e) => {
               const step = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 0;
               if (!step && e.key !== "Home" && e.key !== "End") return;
@@ -178,13 +150,16 @@ export function CostLayer() {
             }}
           />
         </div>
-        <div className="cost-key">
+        <div className="cost-legend">
           <span>Selected</span>
-          <span>On your machine</span>
-          <span>Needs a design change</span>
-          <span>Parts per order · log scale</span>
+          {priced.some(m => m.inHouse) ? <span className="owned">On your machine</span> : null}
+          {priced.some(m => m.verdict === "bad") ? <span className="redesign">Requires a design change</span> : null}
+          {chart.crossoverX != null && d?.crossover_qty ? (
+            <span className="num crossover">
+              {crossName} tooling crossover ≈ {qtyWord(Math.round(d.crossover_qty))}{d.tooling_dfm_ready ? "" : " · after redesign"}
+            </span>
+          ) : null}
         </div>
-      </div>
     </div>
   );
 }
@@ -426,17 +401,13 @@ export function CostSheet() {
           </Empty>
         ) : (
           <div className="swap">
-            <div className="cost-phone">
-              <b>Parts per order</b>
-              <QuantityButtons />
-            </div>
             <div className="gh">
               <span>At {qtyWord(p.q)}, cheapest first</span>
               <span>price each</span>
             </div>
-            <div className="rank" style={{ "--rank-height": `${ranked.length * 56}px` } as React.CSSProperties}>
+            <div className="rank">
               {/* me-20: the rows are in price order on the page itself (read aloud, copied, tabbed through), not only drawn in it. */}
-              {ranked.map((m, i) => {
+              {ranked.map((m) => {
                 const line = inText(rowLine(m, routeResources(m.prices.get(p.q), vol), m.prices.get(p.q)!.material), unit);
                 return (
                 <button
@@ -448,7 +419,6 @@ export function CostSheet() {
                     p.setCostPick(m.code);
                     p.setSel(m.code);
                   }}
-                  style={{ "--rank-top": `${i * 56}px` } as React.CSSProperties}
                 >
                   <span>
                     <b>{m.name}</b>

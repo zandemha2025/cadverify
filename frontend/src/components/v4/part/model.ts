@@ -744,17 +744,15 @@ export interface ChartModel {
 const NICE = [0.1, 0.3, 1, 3, 10, 30, 100, 300, 1000, 3000, 10000, 30000, 100000, 300000];
 
 export function chartModel(
-  methods: Method[],
-  qs: number[],
-  q: number,
-  selected: string | null,
-  crossover: number | null,
-  { width, height } = { width: 760, height: 400 },
+  methods: Method[], qs: number[], q: number, selected: string | null, crossover: number | null,
+  viewport?: { width: number; height: number },
 ): ChartModel {
-  const top = 14;
-  const bottom = height - 32;
-  const left = Math.max(64, Math.min(90, width * 0.15));
-  const right = width - Math.max(38, Math.min(70, width * 0.1));
+  const { width, height } = viewport ?? { width: 760, height: 400 };
+  const top = 12;
+  const bottom = height - 30;
+  const left = viewport ? 66 : 90;
+  const endLabel = qtyWord(qs.at(-1) ?? 1);
+  const right = width - (viewport ? Math.max(26, endLabel.length * 4 + 2) : 70);
   const priced = methods.filter(isPriced);
   const vals = priced.flatMap((m) => [...m.prices.values()].map((e) => e.unit_cost_usd)).filter((v) => v > 0);
   const lo = vals.length ? Math.min(...vals) * 0.8 : 1;
@@ -762,21 +760,20 @@ export function chartModel(
   const lqMin = Math.log10(qs[0] ?? 1);
   const lqMax = Math.log10(qs[qs.length - 1] ?? 10);
   const span = lqMax - lqMin || 1;
-  const x = (qq: number) => left + ((Math.log10(Math.max(qq, 1e-9)) - lqMin) / span) * (right - left);
+  const x = (qq: number) => qs.length === 1 ? (left + right) / 2 : left + ((Math.log10(Math.max(qq, 1e-9)) - lqMin) / span) * (right - left);
   const y = (v: number) => top + ((Math.log(hi) - Math.log(Math.max(v, lo))) / (Math.log(hi) - Math.log(lo) || 1)) * (bottom - top);
-  // Prune labels only. The line geometry, pointer snapping and keyboard order use every quantity.
+  // Thin only the printed ticks. A drag or arrow key can still reach every priced quantity.
   const gridY: ChartModel["gridY"] = [];
   for (const v of NICE) {
-    if (v < lo || v > hi) continue;
-    const last = gridY.at(-1);
-    if (!last || last.y - y(v) >= 18) gridY.push({ y: y(v), label: "$" + v.toLocaleString("en-US") });
+    if (v < lo || v > hi || (gridY.at(-1)?.y ?? Infinity) - y(v) < 19) continue;
+    gridY.push({ y: y(v), label: "$" + v.toLocaleString("en-US") });
   }
   const gridX: ChartModel["gridX"] = [];
+  const spacing = Math.max(48, endLabel.length * 8 + 4);
   for (const qq of qs) {
-    const last = gridX.at(-1);
-    const end = qs[qs.length - 1];
-    if (last && (x(qq) - last.x < 52 || (qq !== end && x(end) - x(qq) < 52))) continue;
-    gridX.push({ x: x(qq), label: qtyWord(qq) });
+    const pos = x(qq);
+    if (qq !== qs.at(-1) && gridX.length && (pos - gridX.at(-1)!.x < spacing || right - pos < spacing)) continue;
+    gridX.push({ x: pos, label: qtyWord(qq) });
   }
   const lines: ChartLine[] = priced.map((m) => {
     const isSel = m.code === selected;
@@ -789,7 +786,7 @@ export function chartModel(
     return {
       code: m.code,
       pts,
-      stroke: isSel ? "#141414" : m.inHouse ? "#5B3FC4" : draft ? "#7A4FD6" : "#BFC5CC",
+      stroke: isSel ? "#141414" : m.inHouse ? "#5B3FC4" : draft ? "#7A4FD6" : "#788490",
       w: isSel ? 3 : m.inHouse ? 2 : 1.6,
       dash: draft ? "5 5" : "none",
       cx: x(q),
