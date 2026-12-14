@@ -1,9 +1,8 @@
 """Atomic authenticated-user provisioning and session audit boundary.
 
-Federated/email authentication paths use this one transaction for user/org/key
-state, optional IdP group assignment, and required audit rows. A database or
-audit failure therefore leaves no partially provisioned identity or credential
-and no signed session may be issued by the caller.
+Federated and email sign-ins commit the user, organization, group assignments
+and audit records together. A failure prevents session issuance. Creating an
+API key requires a separate authenticated request.
 """
 from __future__ import annotations
 
@@ -17,7 +16,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.disposable import normalize_email
-from src.auth.hashing import hmac_index, mint_token
 from src.auth.models import _account_deactivated, _session
 from src.auth.org_context import ensure_personal_org, resolve_org
 from src.auth.sso_org import sso_org_id
@@ -43,9 +41,6 @@ class ProvisionedLogin:
     session_version: int
     created: bool
     group_assignment: SamlGroupAssignment
-    key_id: int | None = None
-    key_prefix: str | None = None
-    key_token: str | None = None
 
 
 def _auth_error(status: int, code: str, message: str) -> HTTPException:
@@ -331,110 +326,10 @@ async def _saml_may_bind_existing(
     return member is not None
 
 
-# A sign-in mints an API key only where it can show the secret once: the
-# email-link sign-in lands on the developer page with it. A SAML or OIDC
-# sign-in has nowhere to show it, and a key nobody received must not stay
-# live, so those never mint one; people make keys in Account, API and keys.
-_KEY_SHOWING_PROVIDERS = frozenset({"magic_link"})
-# A key minted at sign-in gets the same least-privilege defaults as one made on
-# the API page: read only, expiring in 90 days.
-_LOGIN_KEY_SCOPE = "read"
-_LOGIN_KEY_DAYS = 90
-
-
-async def _ensure_key(
-    session: AsyncSession,
-    *,
-    user_id: int,
-    org_id: str,
-    key_name: str,
-) -> tuple[int | None, str | None, str | None]:
-    active = (
-        await session.execute(
-            text(
-                "SELECT id FROM api_keys WHERE user_id = :user_id "
-                "AND org_id = :org_id "
-                "AND revoked_at IS NULL LIMIT 1 FOR UPDATE"
-            ),
-            {"user_id": user_id, "org_id": org_id},
-        )
-    ).first()
-    if active is not None:
-        return None, None, None
-
-    token, prefix, secret_hash = mint_token()
-    key_id = await insert_login_key(
-        session,
-        user_id=user_id,
-        org_id=org_id,
-        key_name=key_name,
-        prefix=prefix,
-        hmac_idx=hmac_index(token),
-        secret_hash=secret_hash,
-    )
-    return key_id, prefix, token
-
-
-async def insert_login_key(
-    session: AsyncSession,
-    *,
-    user_id: int,
-    org_id: str,
-    key_name: str,
-    prefix: str,
-    hmac_idx: str,
-    secret_hash: str,
-) -> int:
-    """Store and audit a key made at sign-in, with the least-privilege defaults
-    (read only, expiring in 90 days). Every sign-in path that makes a key uses
-    this: email link here, Google through ``models.create_api_key``. The caller
-    commits."""
-    row = (
-        await session.execute(
-            text(
-                "INSERT INTO api_keys "
-                "(user_id, org_id, name, prefix, hmac_index, secret_hash, scope, expires_at) "
-                "VALUES (:user_id, :org_id, :name, :prefix, :hmac_index, :secret_hash, "
-                ":scope, now() + make_interval(days => :days)) "
-                "RETURNING id"
-            ),
-            {
-                "user_id": user_id,
-                "org_id": org_id,
-                "name": key_name,
-                "prefix": prefix,
-                "hmac_index": hmac_idx,
-                "secret_hash": secret_hash,
-                "scope": _LOGIN_KEY_SCOPE,
-                "days": _LOGIN_KEY_DAYS,
-            },
-        )
-    ).first()
-    if row is None:
-        raise RuntimeError("API key insert returned no row")
-    key_id = int(row[0])
-    await append_audit_entry(
-        session,
-        user_id,
-        "api_key.created",
-        "api_key",
-        str(key_id),
-        {
-            "key_prefix": prefix,
-            "provisioned_with_login": True,
-            "scope": _LOGIN_KEY_SCOPE,
-            "expires_in_days": _LOGIN_KEY_DAYS,
-        },
-        org_id=org_id,
-    )
-    return key_id
-
-
 async def provision_authenticated_login(
     *,
     email: str | None,
     provider: str,
-    key_name: str,
     default_role: str,
     identity: FederatedIdentity | None = None,
     group_attributes: dict[str, list[str]] | None = None,
@@ -478,14 +373,6 @@ async def provision_authenticated_login(
             # ``current_org_id`` before this read; an existing multi-org user
             # without group claims retains their already-selected live org.
             effective_org_id = await resolve_org(session, user_id) or org_id
-            key_id = key_prefix = key_token = None
-            if provider in _KEY_SHOWING_PROVIDERS:
-                key_id, key_prefix, key_token = await _ensure_key(
-                    session,
-                    user_id=user_id,
-                    org_id=effective_org_id,
-                    key_name=key_name,
-                )
             if created:
                 await append_audit_entry(
                     session,
@@ -528,9 +415,6 @@ async def provision_authenticated_login(
                 session_version=session_version,
                 created=created,
                 group_assignment=assignment,
-                key_id=key_id,
-                key_prefix=key_prefix,
-                key_token=key_token,
             )
         except Exception:
             await session.rollback()

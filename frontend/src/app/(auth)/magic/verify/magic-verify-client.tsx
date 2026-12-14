@@ -4,7 +4,6 @@ import * as React from "react";
 import { AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { twoStepHref } from "@/components/two-step/href";
-import { browserPendingPartStore, peekPendingPart } from "@/lib/pending-part";
 // The one post-sign-in path check (it refuses what normalises to another site).
 import { safeLocalPath } from "@/lib/safe-return-path";
 
@@ -46,9 +45,7 @@ export function MagicVerifyClient() {
         setError(authErrorMessage(res.status, data, "Magic link invalid or expired."));
         return;
       }
-      // A part held from sign-in checks itself first; then the page they came from.
-      const heldPart = await peekPendingPart(browserPendingPartStore());
-      const redirect = heldPart ? "/verify" : next ?? safeLocalPath(data?.two_step ? null : data?.redirect);
+      const redirect = next ?? safeLocalPath(data?.two_step ? null : data?.redirect);
       window.history.replaceState(null, "", "/magic/verify");
       // Two-step sign-in: the link was right; the code comes next.
       window.location.href = data?.two_step ? twoStepHref(redirect) : redirect;

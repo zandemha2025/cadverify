@@ -329,8 +329,6 @@ async def test_old_db_failure_cannot_resurrect_after_newer_link_is_consumed(
         return SimpleNamespace(
             user_id=22,
             session_version=1,
-            key_token=None,
-            key_prefix=None,
         )
 
     first_generation = await m._rotate_magic_token(
@@ -379,8 +377,6 @@ async def test_consume_provisions_each_verified_email_not_redis_generation(
         return SimpleNamespace(
             user_id=101 if email == "alice@example.com" else 202,
             session_version=1,
-            key_token=None,
-            key_prefix=None,
         )
 
     monkeypatch.setattr(m, "_r", lambda: redis)
@@ -460,9 +456,7 @@ def test_magic_exchange_returns_no_store_server_session(monkeypatch):
     result = MagicLogin(
         user_id=7,
         session_version=2,
-        redirect="/settings/developer?new=1&prefix=cv_live_test",
-        key_prefix="cv_live_test",
-        mint_once="cv_live_secret",
+        redirect="/verify",
     )
     with patch(
         "src.auth.magic_link._consume", new_callable=AsyncMock, return_value=result
@@ -475,8 +469,9 @@ def test_magic_exchange_returns_no_store_server_session(monkeypatch):
     assert response.headers["cache-control"] == "no-store"
     body = response.json()
     assert body["session"]
-    assert body["mint_once"] == "cv_live_secret"
-    assert body["key_prefix"] == "cv_live_test"
+    assert body["redirect"] == "/verify"
+    assert set(body) == {"session", "redirect"}
+    assert "cv_mint_once" not in response.headers.get("set-cookie", "")
 
 
 def test_production_magic_exchange_rejects_unsigned_direct_callers(monkeypatch):

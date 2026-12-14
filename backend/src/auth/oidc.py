@@ -17,8 +17,8 @@ group-assignment model that SAML already uses:
 
 Identity binding is immutable: ``(issuer, sub)`` maps through
 ``auth_identities`` and verified email can bootstrap only a brand-new account;
-it cannot silently attach a new subject to an existing email. User/org/key
-state, group→role assignment, and audit evidence commit in one transaction
+it cannot silently attach a new subject to an existing email. The user,
+organization, assigned roles and audit evidence commit in one transaction
 before the session is signed. The per-org ``SamlGroupMapping`` rows still govern
 OIDC groups exactly as they govern SAML.
 
@@ -678,11 +678,10 @@ async def _oidc_provision_login(
     subject: str,
     groups: dict[str, list[str]] | None,
 ) -> ProvisionedLogin:
-    """Single transaction for immutable identity binding, key, groups, and audit."""
+    """Single transaction for identity binding, group assignment and audit."""
     return await provision_authenticated_login(
         email=email,
         provider="oidc",
-        key_name="OIDC Default",
         default_role="viewer",
         identity=FederatedIdentity(
             provider="oidc",

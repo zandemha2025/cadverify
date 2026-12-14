@@ -34,7 +34,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from src.auth.client_ip import client_ip, client_user_agent, require_auth_proxy_if_enabled
-from src.auth.dashboard_session import session_cookie_domain, set_session_cookie, sign
+from src.auth.dashboard_session import set_session_cookie, sign
 from src.auth.disposable import classify, normalize_email
 from src.auth.disposable_list import get_soft_flag_set
 from src.auth.magic_keys import (
@@ -101,8 +101,6 @@ class MagicLogin:
     user_id: int
     session_version: int
     redirect: str
-    key_prefix: str | None = None
-    mint_once: str | None = None
     # Two-step sign-in owed: "verify" or "setup", with its signed challenge.
     two_step: str | None = None
     challenge: str | None = None
@@ -111,9 +109,7 @@ class MagicLogin:
 async def _two_step_login(email_norm: str) -> MagicLogin | None:
     """An existing account that owes a code gets a challenge, not provisioning.
 
-    Such an account already has its org and keys, so nothing is provisioned
-    (no key is minted whose secret could only be shown before the code), and
-    auth.login is written once the code is checked.
+    The code check records auth.login and issues the session.
     """
     from src.auth.models import _account_deactivated
     from src.auth.two_step import make_challenge, requirement_for_email
@@ -326,24 +322,14 @@ async def _consume(token: str, request: Request | None = None) -> MagicLogin:
         login = await provision_authenticated_login(
             email=email_norm,
             provider="magic_link",
-            key_name="Default",
             default_role="analyst",
             ip_address=client_ip(request) if request is not None else None,
             user_agent=client_user_agent(request),
         )
-        if login.key_token is None:
-            return MagicLogin(
-                user_id=login.user_id,
-                session_version=login.session_version,
-                redirect="/verify",
-            )
-
         return MagicLogin(
             user_id=login.user_id,
             session_version=login.session_version,
-            redirect=f"/settings/developer?new=1&prefix={quote(login.key_prefix or '')}",
-            key_prefix=login.key_prefix,
-            mint_once=login.key_token,
+            redirect="/verify",
         )
     except HTTPException:
         # Account deactivation is intentional and must not make the token
@@ -486,8 +472,6 @@ async def magic_exchange(
             session_version=result.session_version,
         ),
         "redirect": result.redirect,
-        "key_prefix": result.key_prefix,
-        "mint_once": result.mint_once,
     }
 
 
@@ -548,15 +532,4 @@ async def magic_verify(
         result.user_id,
         session_version=result.session_version,
     )
-    if result.mint_once is not None:
-        resp.set_cookie(
-            "cv_mint_once",
-            result.mint_once,
-            max_age=60,
-            secure=True,
-            httponly=False,
-            samesite="lax",
-            domain=session_cookie_domain(),
-            path="/settings/developer",
-        )
     return resp

@@ -201,7 +201,8 @@ def test_first_party_auth_proxy_and_magic_exchange_are_production_gated():
     assert 'decoded.toString("base64") !== raw' in auth_proxy
     assert 'decoded.toString("base64") !== raw' in read("frontend/instrumentation.ts")
     assert "await setSession(data.session)" in magic_exchange
-    assert "await setRevealOnce(data.mint_once)" in magic_exchange
+    assert "mint_once" not in magic_exchange
+    assert "/settings/developer" not in magic_exchange
     assert "session: data.session" not in magic_exchange
     assert "/magic/verify#token=" in magic_backend
     assert "/magic/verify?token=" not in magic_backend

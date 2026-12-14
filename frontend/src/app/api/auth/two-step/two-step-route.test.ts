@@ -7,7 +7,7 @@ import { mock, test } from "node:test";
 const sessionStub =
   "data:text/javascript,export const jar={session:null,token:'live-session-token-0123456789abcdef'};" +
   "export async function setSession(t){jar.session=t};export async function getSessionToken(){return jar.token};" +
-  "export async function setRevealOnce(){};export async function clearSession(){jar.session='cleared'}";
+  "export async function clearSession(){jar.session='cleared'}";
 const challengeStub =
   "data:text/javascript,export const jar={challenge:null,cleared:0};" +
   "export function isChallenge(v){return typeof v==='string'&&v.startsWith('ts1.')&&v.length>=16};" +
@@ -208,5 +208,73 @@ test("step-up: joining an org that requires two-step swaps the session for a set
     assert.equal(session.jar.session, null);
   } finally {
     keep.mock.restore();
+  }
+});
+
+test("first sign-in ignores obsolete reveal fields and goes straight to the product", async () => {
+  process.env.API_BASE = "http://127.0.0.1:8000";
+  session.jar.session = null;
+  const fetchMock = mock.method(globalThis, "fetch", async () =>
+    Response.json({ session: SESSION, mint_once: "cv_unused", key_prefix: "fixture" }),
+  );
+  try {
+    const response = await exchange.POST(req("/api/auth/magic/exchange", "POST", { token: "t".repeat(64) }));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await response.json(), { redirect: "/verify" });
+    assert.equal(session.jar.session, SESSION);
+  } finally {
+    fetchMock.mock.restore();
+  }
+});
+
+test("a refused exchange or an incomplete challenge cannot disclose secrets or establish a session", async () => {
+  process.env.API_BASE = "http://127.0.0.1:8000";
+  for (const [status, extra] of [
+    [403, { detail: { message: "private marker" } }],
+    [200, { challenge: CHALLENGE }],
+    [200, { two_step: "verify" }],
+    [200, { two_step: "suspended", challenge: CHALLENGE }],
+    [200, { two_step: "verify", challenge: CHALLENGE }],
+    [200, { session: "s".repeat(4097) }],
+  ] as const) {
+    session.jar.session = null;
+    challenge.jar.challenge = null;
+    const fetchMock = mock.method(globalThis, "fetch", async () =>
+      Response.json({ session: SESSION, ...extra }, { status }),
+    );
+    try {
+      const response = await exchange.POST(req("/api/auth/magic/exchange", "POST", { token: "t".repeat(64) }));
+      assert.equal(response.status, status === 403 ? 403 : 502);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      const result = await response.text();
+      assert.doesNotMatch(result, /private marker|sssss|ts1\./);
+      if (status === 403) {
+        assert.match(result, /contact your administrator/i);
+        assert.doesNotMatch(result, /expired/i);
+      }
+      assert.equal(session.jar.session, null);
+      assert.equal(challenge.jar.challenge, null);
+    } finally {
+      fetchMock.mock.restore();
+    }
+  }
+});
+
+test("invalid email tokens stop before the sign-in service and leave the cookies alone", async () => {
+  session.jar.session = null;
+  challenge.jar.challenge = null;
+  const fetchMock = mock.method(globalThis, "fetch", async () => Response.json({ session: SESSION }));
+  try {
+    for (const value of [null, [], { token: null }, { token: 9 }, { token: "x".repeat(31) }, { token: "t".repeat(4097) }]) {
+      const response = await exchange.POST(req("/api/auth/magic/exchange", "POST", value));
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+    }
+    assert.equal(fetchMock.mock.callCount(), 0);
+    assert.equal(session.jar.session, null);
+    assert.equal(challenge.jar.challenge, null);
+  } finally {
+    fetchMock.mock.restore();
   }
 });

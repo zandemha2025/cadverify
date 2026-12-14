@@ -1,11 +1,11 @@
 /**
- * Consume a one-time email token server-to-server, then set first-party
- * session/reveal cookies. Neither secret is returned to browser JavaScript.
+ * Consume a one-time email token server-to-server, then set the first-party
+ * dashboard session cookie. Keep session and challenge values out of the body.
  */
 import { NextResponse } from "next/server";
 import { backendUrl } from "@/lib/api-base";
 import { signedAuthProxyHeaders } from "@/lib/auth-proxy";
-import { setRevealOnce, setSession } from "@/lib/session";
+import { setSession } from "@/lib/session";
 import { crossSiteRefusal } from "@/lib/same-origin-request";
 import { isChallenge, isPurpose, setTwoStepChallenge } from "@/lib/two-step-cookie";
 
@@ -14,9 +14,9 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const crossSite = crossSiteRefusal(req);
   if (crossSite) return crossSite;
-  const body = (await req.json().catch(() => ({}))) as { token?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { token?: unknown } | null;
   if (
-    typeof body.token !== "string" ||
+    typeof body?.token !== "string" ||
     body.token.length < 32 ||
     body.token.length > 4096
   ) {
@@ -36,30 +36,36 @@ export async function POST(req: Request) {
       },
       body: JSON.stringify({ token: body.token }),
       cache: "no-store",
+      signal: AbortSignal.timeout(55_000),
     });
-    const data = (await res.json().catch(() => ({}))) as {
+    if (!res.ok) {
+      const message = res.status === 429
+        ? "Too many attempts. Wait a moment and try again."
+        : res.status >= 500
+          ? "Sign-in is temporarily unavailable. Please try again."
+          : res.status === 403
+            ? "This account can’t sign in with an email link. Contact your administrator."
+            : "The link is invalid or expired. Request a new link.";
+      return NextResponse.json(
+        { detail: { message } },
+        { status: res.status, headers: { "cache-control": "no-store" } },
+      );
+    }
+    const data = (await res.json().catch(() => null)) as {
       session?: unknown;
-      mint_once?: unknown;
-      key_prefix?: unknown;
-      detail?: unknown;
       two_step?: unknown;
       challenge?: unknown;
-    };
-    if (!res.ok) {
-      return NextResponse.json(data, {
-        status: res.status,
-        headers: { "cache-control": "no-store" },
-      });
-    }
-    // Two-step sign-in owed: keep the challenge server-side, ask for the code.
-    if (isPurpose(data.two_step) && isChallenge(data.challenge)) {
+    } | null;
+    // A mixed or incomplete response must never bypass the code check.
+    if (data && typeof data === "object" && !("session" in data) && isPurpose(data.two_step) && isChallenge(data.challenge)) {
       await setTwoStepChallenge(data.challenge);
       return NextResponse.json(
         { two_step: data.two_step, redirect: "/login/two-step" },
         { headers: { "cache-control": "no-store" } },
       );
     }
-    if (typeof data.session !== "string" || data.session.length < 32) {
+    if (!data || typeof data.session !== "string" || data.session.length < 32 ||
+        data.session.length > 4096 || "two_step" in data || "challenge" in data) {
       return NextResponse.json(
         { detail: { message: "Could not establish a secure session." } },
         { status: 502, headers: { "cache-control": "no-store" } },
@@ -67,19 +73,8 @@ export async function POST(req: Request) {
     }
 
     await setSession(data.session);
-    let redirect = "/verify";
-    if (
-      typeof data.mint_once === "string" &&
-      data.mint_once.startsWith("cv_") &&
-      data.mint_once.length <= 512 &&
-      typeof data.key_prefix === "string" &&
-      data.key_prefix.length <= 128
-    ) {
-      await setRevealOnce(data.mint_once);
-      redirect = `/settings/developer?new=1&prefix=${encodeURIComponent(data.key_prefix)}`;
-    }
     return NextResponse.json(
-      { redirect },
+      { redirect: "/verify" },
       { headers: { "cache-control": "no-store" } },
     );
   } catch {

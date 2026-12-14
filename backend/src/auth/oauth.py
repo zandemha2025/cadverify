@@ -1,16 +1,8 @@
-"""Google OAuth via authlib.
-
-Mounted under /auth:
-  GET /google/start    → 302 to Google with state + nonce
-  GET /google/callback → validates state, upserts user (a Google account opens
-                          an existing one only on its exact address or its own
-                          linked subject), mints a read-only API key that expires
-                          in 90 days when none is active, 303 to
-                          /settings/developer?new=1 with cv_mint_once cookie
-"""
+"""Google OAuth via authlib. A verified sign-in establishes a session or
+starts a required second step. API keys are created separately in Account."""
 from __future__ import annotations
 
-from src.config.public_urls import api_origin, error_doc_url
+from src.config.public_urls import api_origin, dashboard_origin, error_doc_url
 
 import os
 
@@ -20,13 +12,7 @@ from fastapi.responses import RedirectResponse
 
 from src.auth.dashboard_session import session_cookie_domain, set_session_cookie
 from src.auth.disposable import normalize_email
-from src.auth.hashing import hmac_index, mint_token
-from src.auth.models import (
-    create_api_key,
-    get_user_session_version,
-    upsert_user,
-    user_has_active_api_key,
-)
+from src.auth.models import get_user_session_version, upsert_user
 from src.auth.signup_limits import ip_signup_limit_enabled, per_ip_signup_limit
 
 oauth = OAuth()
@@ -102,13 +88,11 @@ async def google_callback(request: Request):
 
     # Google is a consumer sign-in, not the organization's identity provider:
     # an account with two-step on (or in an org that requires it) is asked for
-    # its code exactly as after a password. No session and no key until then.
+    # its code exactly as after a password. Only issue a session after the code check.
     from src.auth.two_step import CHALLENGE_TTL, make_challenge, sign_in_requirement_for
 
     two_step = await sign_in_requirement_for(user_id)
     if two_step is not None:
-        from src.config.public_urls import dashboard_origin
-
         resp = RedirectResponse(url=f"{dashboard_origin()}/login/two-step", status_code=303)
         resp.set_cookie(
             "cv_two_step",
@@ -139,40 +123,10 @@ async def google_callback(request: Request):
         user_agent=client_user_agent(request),
     )
 
-    # Mint a key only when the account has none active (S3). A returning user
-    # keeps their existing key(s) — logging in must not spawn a fresh key nor
-    # attempt a one-time reveal of a secret we can no longer show.
-    if await user_has_active_api_key(user_id):
-        resp = RedirectResponse(url="/settings/developer", status_code=303)
-        set_session_cookie(
-            resp,
-            user_id,
-            session_version=await get_user_session_version(user_id),
-        )
-        return resp
-
-    # Read only, expiring in 90 days: the rules for every key made at sign-in.
-    full_token, prefix, secret_hash = mint_token()
-    await create_api_key(
-        user_id, "Default", prefix, hmac_index(full_token), secret_hash
-    )
-    resp = RedirectResponse(
-        url=f"/settings/developer?new=1&prefix={prefix}", status_code=303
-    )
-    # 30-day dashboard session cookie (HMAC-signed, HttpOnly, Secure, SameSite=Lax).
+    resp = RedirectResponse(url=f"{dashboard_origin()}/verify", status_code=303)
     set_session_cookie(
         resp,
         user_id,
         session_version=await get_user_session_version(user_id),
-    )
-    resp.set_cookie(
-        "cv_mint_once",
-        full_token,
-        max_age=60,
-        secure=True,
-        httponly=False,
-        samesite="lax",
-        domain=session_cookie_domain(),
-        path="/settings/developer",
     )
     return resp

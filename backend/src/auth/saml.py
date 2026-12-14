@@ -309,7 +309,7 @@ async def _saml_provision_login(
     *,
     issuer: str,
 ) -> ProvisionedLogin:
-    """Provision, group-map, key, and audit a SAML login atomically.
+    """Provision a SAML login, map its groups and record the audit entry atomically.
 
     The sign-in is bound to its IdP identity (issuer + NameID) in
     ``auth_identities``, like OIDC: it reaches only an account already bound to
@@ -334,7 +334,6 @@ async def _saml_provision_login(
     login = await provision_authenticated_login(
         email=email,
         provider="saml",
-        key_name="SAML Default",
         default_role="viewer",
         # The NameID is the IdP-asserted email of a signed assertion; it is the
         # subject, compared case-insensitively like an email.

@@ -545,7 +545,6 @@ async def test_saml_provision_delegates_one_atomic_login(mock_provision):
     mock_provision.assert_awaited_once_with(
         email="User@Example.com",
         provider="saml",
-        key_name="SAML Default",
         default_role="viewer",
         identity=FederatedIdentity(
             provider="saml",

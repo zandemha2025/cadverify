@@ -8,7 +8,7 @@ import { registerHooks } from "node:module";
 import { mock, test } from "node:test";
 
 const sessionStub =
-  "data:text/javascript,export let sets=0;export async function setSession(){sets++};export async function setRevealOnce(){};export async function clearSession(){};export async function getSessionToken(){return null};export function reset(){sets=0}";
+  "data:text/javascript,export let sets=0;export async function setSession(){sets++};export async function clearSession(){};export async function getSessionToken(){return null};export function reset(){sets=0}";
 // Two-step challenge cookie helpers (next/headers): never reached in these cases.
 const twoStepStub =
   "data:text/javascript,export function isChallenge(){return false};export function isPurpose(){return false};export async function setTwoStepChallenge(){}";

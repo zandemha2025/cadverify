@@ -716,7 +716,7 @@ async def test_email_link_and_google_ask_for_the_code(env, clock, monkeypatch):
 
         gapp = FastAPI()
         gapp.include_router(oauth_router, prefix="/auth")
-        with patch("src.auth.oauth.oauth") as mock_oauth, patch("src.auth.oauth.create_api_key", new_callable=AsyncMock) as mint:
+        with patch("src.auth.oauth.oauth") as mock_oauth:
             mock_oauth.google.authorize_access_token = AsyncMock(
                 return_value={"userinfo": {"email": email, "sub": f"g-{w.tag}", "email_verified": True}}
             )
@@ -724,7 +724,7 @@ async def test_email_link_and_google_ask_for_the_code(env, clock, monkeypatch):
         assert resp.status_code == 303 and resp.headers["location"].endswith("/login/two-step")
         cookies = resp.headers.get("set-cookie", "")
         assert "cv_two_step=" in cookies and "dash_session" not in cookies and "HttpOnly" in cookies
-        mint.assert_not_awaited()
+        assert "cv_mint_once" not in cookies
     finally:
         await _cleanup(w)
 

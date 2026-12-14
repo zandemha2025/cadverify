@@ -789,7 +789,7 @@ async def _pg(sql: str, *args, fetch: bool = False):
 @_requires_pg
 def test_oidc_end_to_end_real_provisioning_and_group_role_pg(app, oidc_env, monkeypatch):
     """Full OIDC callback against a real DB: the user is provisioned via the SAME
-    ``upsert_user`` path SAML uses, a default API key is minted, and the OIDC
+    transactional path SAML uses, no API key is minted, and the OIDC
     ``groups`` claim grants an org role through the shared ``SamlGroupMapping``.
     """
     from ulid import ULID
