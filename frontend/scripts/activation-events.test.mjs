@@ -3,7 +3,7 @@ import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { decodeEvents, verifyConversion } from "./activation-events.mjs";
 
-const capture = { base: "http://127.0.0.1:3123", consentedAt: 100, focusedAt: 1000 };
+const capture = { base: "http://127.0.0.1:3123", consentedAt: 100, selectedAt: 1000, requestedAt: 1000, focusedAt: 1000 };
 const at = (row, time) => ({ ...row, timestamp: new Date(time).toISOString() });
 const event = (event, id, more = {}) => ({
   event, timestamp: new Date(1000).toISOString(),
@@ -17,6 +17,8 @@ const ready = event("saved_part_result_ready", "member");
 const open = event("saved_part_result_opened", "member");
 const sync = event("account_context_synced", "member");
 const good = [view, click, identify, signup, ready, open, sync];
+const visit = [at(view, 100), at(click, 200), at(identify, 300), at(signup, 400), at(ready, 700), at(open, 1100), at(sync, 1200)];
+const timing = { ...capture, selectedAt: 600, requestedAt: 900 };
 
 test("one consented homepage, password signup and result can be joined despite batched delivery", () => {
   const proof = verifyConversion([signup, open, view, sync, identify, click, ready], ["private-id"], capture);
@@ -25,27 +27,34 @@ test("one consented homepage, password signup and result can be joined despite b
 });
 
 test("capture follows consent, the visit, signup and focus even when account updates arrive late", () => {
-  const visit = [at(view, 100), at(click, 200), at(identify, 300), at(signup, 400), open, at(sync, 1100), at(ready, 700)];
-  assert(verifyConversion(visit.toReversed(), [], capture).joined);
-  assert(verifyConversion([...visit.with(2, at(identify, 520)), at(sync, 1200)], [], capture).joined);
-  for (const [index, time] of [[0, 99], [0, 201], [1, 401], [3, 1001], [4, 999]]) {
-    assert.throws(() => verifyConversion(visit.with(index, at(visit[index], time)), [], capture));
+  assert(verifyConversion(visit.toReversed(), [], timing).joined);
+  assert(verifyConversion([...visit.with(2, at(identify, 520)), at(sync, 1300)], [], timing).joined);
+  for (const [index, time] of [[0, 99], [0, 201], [1, 401], [3, 601], [5, 999]]) {
+    assert.throws(() => verifyConversion(visit.with(index, at(visit[index], time)), [], timing));
   }
-  assert.throws(() => verifyConversion([...visit, at(event("other", "visitor"), 99)], [], capture));
-  assert.throws(() => verifyConversion(visit, [], { ...capture, consentedAt: undefined }));
-  assert.throws(() => verifyConversion(visit, [], { ...capture, consentedAt: 0 }));
+  assert.throws(() => verifyConversion([...visit, at(event("other", "visitor"), 99)], [], timing));
+  assert.throws(() => verifyConversion(visit, [], { ...timing, consentedAt: undefined }));
+  assert.throws(() => verifyConversion(visit, [], { ...timing, consentedAt: 0 }));
 });
 
 test("one ready event belongs to this signup and precedes focus regardless of delivery order", () => {
-  const visit = [at(view, 100), at(click, 200), at(identify, 300), at(signup, 400), at(ready, 700), at(open, 1100), sync];
-  assert.equal(verifyConversion(visit.toReversed(), [], capture).resultsReady, 1);
-  assert.throws(() => verifyConversion([...visit, ready], [], capture));
+  assert.equal(verifyConversion(visit.toReversed(), [], timing).resultsReady, 1);
+  assert.throws(() => verifyConversion([...visit, ready], [], timing));
   for (const other of [
     event(ready.event, "another"),
     event(ready.event, "member", { $current_url: "https://example.invalid/" }),
-    at(ready, 399),
-    at(ready, 1001),
-  ]) assert.throws(() => verifyConversion(visit.with(4, other), [], capture));
+    at(ready, 599),
+    at(ready, 901),
+  ]) assert.throws(() => verifyConversion(visit.with(4, other), [], timing));
+});
+
+test("a queued opening cannot claim a later click on Open result", () => {
+  for (const selectedAt of [undefined, 399, 701]) {
+    assert.throws(() => verifyConversion(visit, [], { ...timing, selectedAt }));
+  }
+  for (const requestedAt of [undefined, 699, 1001, 1200]) {
+    assert.throws(() => verifyConversion(visit, [], { ...timing, requestedAt }));
+  }
 });
 
 test("the consent update belongs to the account opening the answer", () => {

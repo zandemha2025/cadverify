@@ -20,7 +20,7 @@ export function decodeEvents(buffer) {
 
 // A good total can still mix one visitor's signup with another person's result.
 // Batches can arrive out of order. Verify the SDK's actual identity handoff.
-export function verifyConversion(events, privateValues, { base, consentedAt, focusedAt }) {
+export function verifyConversion(events, privateValues, { base, consentedAt, selectedAt, requestedAt, focusedAt }) {
   const serialized = JSON.stringify(events);
   assert(!privateValues.some(value => value && serialized.includes(value)), "Private data in telemetry");
   assert(!events.some(e => e.event === "$snapshot"), "Recording without permission");
@@ -50,7 +50,9 @@ export function verifyConversion(events, privateValues, { base, consentedAt, foc
   }
   const [visited, clicked, created, saved, answered] = [home, click, signup, ready, opened].map(row => Date.parse(row.timestamp));
   assert(visited <= clicked && clicked <= created, "Signup preceded the visit or click");
-  assert(created <= saved && saved <= focusedAt, "The result must be ready between signup and focus");
-  assert(Number.isSafeInteger(focusedAt) && focusedAt <= answered, "The answer must receive focus before activation");
+  assert([selectedAt, requestedAt, focusedAt].every(Number.isSafeInteger), "Missing file selection, open action or focus");
+  assert(created <= selectedAt && selectedAt <= saved, "File selection must follow signup and precede the saved answer");
+  assert(saved <= requestedAt && requestedAt <= focusedAt && focusedAt <= answered,
+    "The saved answer must be requested and focused before activation");
   return { signedOutVisits: 1, accountClicks: 1, passwordSignups: 1, joined: true, resultsReady: 1, resultsOpened: 1 };
 }

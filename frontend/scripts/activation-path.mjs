@@ -101,7 +101,7 @@ try {
     document.addEventListener("focusin", event => {
       if (event.target.getAttribute?.("aria-label") === "The answer")
         window.firstAnswerFocus ??= Date.now();
-    });
+    }, true);
   });
   const page = await context.newPage();
   page.setDefaultTimeout(25000);
@@ -156,9 +156,13 @@ try {
   const buffer = Buffer.from(new STLExporter().parse(mesh, { binary: true }).buffer);
   const hash = createHash("sha256").update(buffer).digest("hex");
   const name = "confidential-" + randomUUID() + ".stl";
+  const input = page.getByTestId("home-drop").locator('input[type="file"]');
+  await input.evaluate(element => element.addEventListener("change", () => {
+    if (element.files?.length === 1) window.firstSelection = Date.now();
+  }, { capture: true, once: true }));
   const [validation, cost] = await Promise.all([
     post("/api/proxy/validate"), post("/api/proxy/validate/cost"),
-    page.getByTestId("home-drop").locator('input[type="file"]').setInputFiles({ name, mimeType: "model/stl", buffer }),
+    input.setInputFiles({ name, mimeType: "model/stl", buffer }),
   ]);
   assert(validation.ok() && cost.ok(), "Check or pricing failed");
   const saved = (await cost.json()).saved?.id;
@@ -182,12 +186,18 @@ try {
   report.unopenedResultsCounted = 0;
 
   report.stage = "Verify the delivered events against the matching focused answer";
-  await button(panel, "Open result").tap();
+  const show = button(panel, "Open result");
+  await show.evaluate(element => element.addEventListener("click", event => {
+    if (event.isTrusted && window.firstAnswerFocus === undefined) window.answerRequested = Date.now();
+  }, { capture: true, once: true }));
+  await show.tap();
   await page.waitForURL(url => url.pathname === "/app/part/" + hash);
   const answer = page.getByRole("complementary", { name: "The answer" });
   await answer.getByRole("heading", { name: "Ways to make it", exact: true }).waitFor();
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "The answer");
-  const focusedAt = await page.evaluate(() => window.firstAnswerFocus);
+  const actions = await page.evaluate(() => ({
+    selectedAt: window.firstSelection, requestedAt: window.answerRequested, focusedAt: window.firstAnswerFocus,
+  }));
   await Promise.all([waitForEvent("account_context_synced"), waitForEvent("saved_part_result_opened")]);
   assert(profiles.some(response => response.ok()) && profiles.every(response =>
     response.request().headers()["x-scalecad-account-id"] === id &&
@@ -197,7 +207,7 @@ try {
   // Navigate normally to flush any queued events before checking duplicates.
   await page.goto(base + "/app", { waitUntil: "networkidle" });
   assert(!faults.size, "Untrusted or unreadable request");
-  report.signals = verifyConversion(events, [email, password, name, hash, saved], { base, consentedAt, focusedAt });
+  report.signals = verifyConversion(events, [email, password, name, hash, saved], { base, consentedAt, ...actions });
   report.stage = "Checked the join and excluded private values";
   report.passed = true;
 } catch (error) {
