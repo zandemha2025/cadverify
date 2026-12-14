@@ -22,6 +22,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { computeLayeredHighlightVertexColors } from "@/lib/highlight-colors";
 import { probeWebGlSupport } from "@/lib/site/webgl";
+import { workspaceFetch } from "@/lib/workspace-binding";
 
 export type StageSource = { kind: "stl-url"; url: string } | { kind: "glb-url"; url: string } | { kind: "glb-b64"; data: string };
 
@@ -88,7 +89,7 @@ async function load(s: StageSource): Promise<Loaded> {
     const bytes = Uint8Array.from(atob(s.data), (c) => c.charCodeAt(0));
     return fromGlb(bytes.buffer);
   }
-  const res = await fetch(s.url, { cache: "no-store" });
+  const res = await workspaceFetch(s.url, { cache: "no-store" });
   if (!res.ok) throw new Error(`The mesh didn’t load (${res.status}).`);
   const buffer = await res.arrayBuffer();
   if (s.kind === "glb-url") return fromGlb(buffer);

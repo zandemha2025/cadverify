@@ -18,6 +18,7 @@
  */
 import * as React from "react";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { apiProblemDetail } from "@/lib/api-recovery";
 import { cx } from "../ui";
 import { usePart } from "../part/ctx";
@@ -108,7 +109,7 @@ function useOptions(key: string | null, units: "mm" | "inch", picked: number[] |
     let live = true;
     const q = new URLSearchParams({ units });
     if (down) q.set("down", down);
-    fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/orientations?${q}`, { cache: "no-store" })
+    workspaceFetchRequired(`${API_BASE}/parts/${encodeURIComponent(key)}/orientations?${q}`, { cache: "no-store" })
       .then(async (r) => {
         const body = await r.json().catch(() => null);
         if (!live) return;

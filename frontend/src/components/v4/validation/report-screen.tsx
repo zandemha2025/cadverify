@@ -13,6 +13,7 @@ import * as React from "react";
 import Link from "next/link";
 import { R } from "../routes";
 import { Empty, Loading } from "../ui";
+import { WorkspaceDownload } from "../make/workspace-download";
 import { getReport, reportPdfUrl, type Report } from "./api";
 import { reportHref } from "./routes";
 import { absPct, dateWord, factorWord, hoursWord, methodWord, moneyWord, pctWord, statsLine, summaryLine } from "./words";
@@ -96,9 +97,9 @@ export function ReportScreen({ run }: { run: string | null }) {
           ) : null}
         </span>
         <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <a className="btn sm" href={reportPdfUrl(run)} download>
+          <WorkspaceDownload url={reportPdfUrl(run)} filename="scalecad-pilot-report.pdf">
             Download PDF
-          </a>
+          </WorkspaceDownload>
           <button className="btn sm ink" type="button" onClick={() => window.print()}>
             Print
           </button>

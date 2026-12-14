@@ -23,6 +23,7 @@ import { usePathname } from "next/navigation";
 import { listBatches } from "@/lib/api/batch";
 import { runCounts, runCountsLine, runWork } from "../many/batch-model";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { keptWorkLine, type KeptJobStatus } from "../part/kept-job-model";
 import { pendingUploads } from "@/lib/api/part-upload";
 import { NEW_RUN_HREF } from "../many/catalog-routes";
@@ -272,7 +273,7 @@ function useStoredChecks(pathname: string) {
     const tick = async () => {
       let next = 30_000;
       try {
-        const res = await fetch(`${API_BASE}/checks?limit=10`, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
+        const res = await workspaceFetchRequired(`${API_BASE}/checks?limit=10`, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
         if (!res.ok) throw new Error(String(res.status));
         const body = (await res.json()) as { checks: ServerCheckRow[] };
         if (!live) return;

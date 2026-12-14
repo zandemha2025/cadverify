@@ -9,7 +9,7 @@
  * measurement of the machine. Absent inventory → an empty list, byte-identical to
  * the feature unused.
  */
-import { workspaceFetch } from "../workspace-binding.ts";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch } from "../workspace-binding.ts";
 import { API_BASE } from "@/lib/api-base";
 
 /** Where a saved value came from when it isn't the shop's own: the maker's
@@ -156,6 +156,7 @@ export async function deleteMachine(id: string): Promise<void> {
 export async function importMachinesCsv(
   file: File
 ): Promise<MachineImportSummary> {
+  if (browserWorkspace.identity() && !(await browserWorkspace.confirmUpload())) throw new Error(UNCONFIRMED_WORKSPACE);
   const form = new FormData();
   form.append("file", file);
   const res = await workspaceFetch(`${BASE}/import`, { method: "POST", body: form });

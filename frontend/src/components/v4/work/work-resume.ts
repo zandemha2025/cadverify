@@ -1,4 +1,5 @@
 import { API_BASE } from "../../../lib/api-base.ts";
+import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 
 /** Previews, filenames and destinations must come from the active workspace.
  * Older clients saved whole rows. Recover only their opaque server IDs. */
@@ -18,7 +19,7 @@ export function rememberedKeys(value: unknown): Set<string> {
 export async function pausedUpload(uploadId: string, signal?: AbortSignal): Promise<{ name: string; batch: boolean } | null> {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(uploadId)) return null;
   try {
-    const response = await fetch(`${API_BASE}/uploads/${uploadId}`, { cache: "no-store", signal });
+    const response = await workspaceFetchRequired(`${API_BASE}/uploads/${uploadId}`, { cache: "no-store", signal });
     if (!response.ok) return null;
     const upload = await response.json();
     if (upload?.direct_upload_id !== uploadId || !["initiated", "completing", "completed"].includes(upload.status)) return null;

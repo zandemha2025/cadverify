@@ -1,4 +1,5 @@
 import { API_BASE } from "./api-base";
+import { workspaceFetch } from "./workspace-binding.ts";
 import {
   apiRecoveryMessage,
   networkRecoveryMessage,
@@ -238,7 +239,7 @@ export async function listDesignRevisions(id: string): Promise<DesignRevision[]>
 }
 
 export async function archiveDesign(id: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/designs/${encodeURIComponent(id)}`, {
+  const response = await workspaceFetch(`${API_BASE}/designs/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
   if (!response.ok) throw await apiError(response);

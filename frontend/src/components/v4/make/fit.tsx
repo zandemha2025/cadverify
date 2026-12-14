@@ -18,6 +18,7 @@ import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { measureContextFit, type FitResult, type FitUnits } from "@/lib/verify/context-fit";
 import { fetchPreviewMesh, type PreviewMesh } from "@/lib/verify/preview-mesh";
 import { R } from "../routes";
@@ -54,7 +55,7 @@ type Role = "part" | "context";
 type Pv = { url: string; decimated: boolean; faces: number | null; revoke: () => void };
 
 async function getCapability(signal: AbortSignal): Promise<CapabilityAnswer> {
-  const res = await fetch(`${API_BASE}/validate/fit/capability`, { cache: "no-store", signal });
+  const res = await workspaceFetchRequired(`${API_BASE}/validate/fit/capability`, { cache: "no-store", signal });
   if (res.status === 404) return { kind: "missing" };
   const body = await res.json().catch(() => null);
   if (!res.ok) {
