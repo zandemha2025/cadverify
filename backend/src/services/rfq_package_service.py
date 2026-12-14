@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import hashlib
 import html
 import io
 import json
@@ -131,7 +132,8 @@ def _cad_max_bytes() -> int:
         mb = float(os.getenv("RFQ_CAD_MAX_MB", str(DEFAULT_CAD_MAX_MB)))
     except ValueError:
         mb = DEFAULT_CAD_MAX_MB
-    return int(max(0.0, mb) * 1024 * 1024)
+    limit = mb * 1024 * 1024
+    return int(limit) if math.isfinite(limit) and limit > 0 else 0
 
 
 def _day(value: Any) -> str | None:
@@ -341,67 +343,104 @@ def _cad_name(decision_filename: str | None, suffix: str) -> str:
     return f"{stem}{suffix}"
 
 
+def _read_checked_cad(
+    store: Any, key: str, digest: str, size: int, limit: int, keep: bool,
+) -> tuple[bytes | None, str | None]:
+    """Verify the exact bytes being sent. Allow one byte to detect growth after stat."""
+    sha = hashlib.sha256()
+    output = io.BytesIO() if keep else None
+    count = 0
+    with store.open(key) as body:
+        while chunk := body.read(min(1024 * 1024, size + 1 - count)):
+            count += len(chunk)
+            if count > size:
+                return None, "too_large" if count > limit else "mismatch"
+            sha.update(chunk)
+            if output is not None:
+                output.write(chunk)
+    if count != size or sha.hexdigest() != digest:
+        return None, "mismatch"
+    return output.getvalue() if output is not None else None, None
+
+
 async def _raw_cad_payload(
-    session: AsyncSession, decision: CostDecision, include_requested: bool, *, read: bool = True
+    session: AsyncSession | None, decision: CostDecision, include_requested: bool, *, read: bool = True
 ) -> tuple[str | None, bytes | None, dict[str, Any]]:
     """The part's CAD for the supplier: ``(file name, bytes, what the package says)``.
 
-    The organization's kept source first (every check and cost run keeps it),
-    else, for a part from before files were kept, its catalog run's ZIP.
-    ``read=False`` only says whether it is there (building the package doesn't
-    read the file; the download does).
+    Package-only fallback: the completed ZIP item that produced this decision.
+    A single-record link passes no session and never gains that fallback.
+    Preview checks metadata on the hash-addressed source and verifies legacy
+    ZIP contents without retaining the body. Delivery always checks the bytes.
     """
-    if not include_requested:
+    if include_requested is not True:
         return None, None, {"included": False, "reason": "not_requested"}
 
-    from src.services import kept_part_jobs
-    from src.services.source_artifact_service import read_source_artifact
+    from src.services import kept_part_jobs, source_artifact_service as sources
 
+    digest = (decision.mesh_hash or "").lower()
+    if not decision.org_id or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return None, None, {"included": False, "reason": "mismatch"}
+    unavailable = {"included": False, "reason": "unreadable"}
     try:
-        info = await kept_part_jobs.kept_source_info(decision.org_id, decision.mesh_hash)
-    except Exception:  # noqa: BLE001 - a storage error reads as "not kept", never a crash
-        info = None
-    if info is not None:
-        name = _cad_name(decision.filename, info.suffix)
-        if info.size > _cad_max_bytes():
-            return None, None, {"included": False, "reason": "too_large", "filename": name, "bytes": info.size}
-        meta = {"included": True, "source": "kept_source", "filename": name, "bytes": info.size}
-        if not read:
-            return name, None, meta
-        try:
-            data, _suffix = await read_source_artifact(decision.org_id, decision.mesh_hash, info.suffix)
-        except Exception:  # noqa: BLE001
-            return None, None, {"included": False, "reason": "kept_source_unreadable", "filename": name}
-        return name, data, meta
-
-    row = (
-        await session.execute(
-            select(BatchItem, Batch)
-            .join(Batch, Batch.id == BatchItem.batch_id)
-            .where(
-                BatchItem.org_id == decision.org_id,
-                BatchItem.cost_decision_id == decision.id,
-                Batch.input_mode == "zip",
-                BatchItem.status == "completed",
+        suffix = await sources.find_source_artifact_suffix(decision.org_id, digest)
+    except Exception:  # noqa: BLE001 - a storage failure is not evidence of absence
+        return None, None, unavailable
+    row = None
+    if suffix is None:
+        if session is None or not decision.id:
+            return None, None, {"included": False, "reason": "not_kept"}
+        row = (
+            await session.execute(
+                select(BatchItem, Batch)
+                .join(Batch, Batch.id == BatchItem.batch_id)
+                .where(
+                    BatchItem.org_id == decision.org_id,
+                    Batch.org_id == decision.org_id,
+                    BatchItem.cost_decision_id == decision.id,
+                    Batch.input_mode == "zip",
+                    BatchItem.status == "completed",
+                )
+                .order_by(BatchItem.completed_at.desc().nullslast(), BatchItem.id.desc())
+                .limit(1)
             )
-            .order_by(BatchItem.completed_at.desc().nullslast(), BatchItem.id.desc())
-        )
-    ).first()
-    if row is None:
-        return None, None, {"included": False, "reason": "not_kept"}
-    item, batch = row
+        ).first()
+        if row is None:
+            return None, None, {"included": False, "reason": "not_kept"}
     try:
-        from src.services.batch_service import read_batch_blob
+        if suffix is not None:
+            source = "kept_source"
+            name = _cad_name(decision.filename, suffix)
+            store = sources._store()
+            key = sources.artifact_key(decision.org_id, digest, suffix)
+        elif row is not None:
+            from src.services import batch_service
 
-        data = await asyncio.to_thread(read_batch_blob, batch.ulid, item.filename)
-    except (OSError, KeyError):
-        return None, None, {"included": False, "reason": "not_kept", "filename": item.filename}
-    return item.filename, data, {
-        "included": True,
-        "source": "same_org_batch_zip_blob",
-        "filename": item.filename,
-        "bytes": len(data),
-    }
+            item, batch = row
+            source = "same_org_batch_zip_blob"
+            name = _cad_name(item.filename, sources.normalize_suffix(item.filename))
+            store = batch_service._batch_store()
+            key = batch_service._batch_key(batch.ulid, item.filename)
+        else:
+            return None, None, unavailable
+        # Both supported stores expose size metadata. Do not invoke the
+        # worker's unlimited counting pass on a stream-only adapter.
+        if not any(callable(getattr(store, method, None)) for method in ("stat", "local_path")):
+            return None, None, unavailable
+        size = await asyncio.to_thread(kept_part_jobs._size, store, key)
+        limit = _cad_max_bytes()
+        if size > limit:
+            return None, None, {"included": False, "reason": "too_large", "filename": name, "bytes": size}
+        if size <= 0:
+            return None, None, {"included": False, "reason": "mismatch"}
+        data = None
+        if read or suffix is None:
+            data, reason = await asyncio.to_thread(_read_checked_cad, store, key, digest, size, limit, read)
+            if reason:
+                return None, None, {"included": False, "reason": reason}
+        return name, data, {"included": True, "source": source, "filename": name, "bytes": size}
+    except Exception:  # noqa: BLE001 - no provider details or fallback on a failed read
+        return None, None, unavailable
 
 
 async def _requester(session: AsyncSession, user_id: int, org_id: str) -> dict[str, str | None]:
@@ -794,8 +833,11 @@ async def _decision_item(
         warnings.append({"code": "confidence_unvalidated", "decision_id": decision.ulid,
                          "message": f"{name}: the cost estimate you're sending is a stated range, not measured."})
     if include_raw_cad and not raw_meta.get("included"):
-        why = ("it is over the package's CAD size limit" if raw_meta.get("reason") == "too_large"
-               else "ScaleCAD has no copy of the file")
+        why = {
+            "too_large": "it is over the package's CAD size limit",
+            "not_kept": "ScaleCAD has no copy of the file",
+            "mismatch": "the file does not match the checked part",
+        }.get(raw_meta.get("reason"), "ScaleCAD could not read the file")
         warnings.append({"code": "raw_cad_unavailable", "decision_id": decision.ulid,
                          "message": f"{name}: no CAD in the package, {why}. Attach it yourself."})
     if item["request"]["quantity"] is None:
@@ -955,7 +997,8 @@ async def preview_items(
     """What the builder shows for each picked record before the package is built:
     the part as the supplier would be asked to quote it (quantity prefilled,
     editable), our price and pick at that quantity (for the buyer only), and
-    whether ScaleCAD has its CAD (``cad=False`` skips that look at the store)."""
+    whether its CAD is eligible at preview time (``cad=False`` skips storage).
+    The actual download checks the size and hash again."""
     ids = list(dict.fromkeys(d.strip() for d in decision_ids if d and d.strip()))[:PREVIEW_MAX]
     if not ids:
         return []
@@ -989,6 +1032,8 @@ async def preview_items(
             "price": price_at(d.result_json, req["quantity"], fallback=True),
             "cad_kept": bool(kept.get("included")) if cad else None,
             "cad_too_large": kept.get("reason") == "too_large",
+            "cad_unavailable_reason": kept.get("reason"),
+            "cad_package_only": kept.get("source") == "same_org_batch_zip_blob",
         })
     return out
 
@@ -1122,18 +1167,58 @@ async def _live_decision(session: AsyncSession, org_id: str, ulid: Any) -> CostD
     ).scalars().first()
 
 
-async def part_cad(session: AsyncSession, package: RfqPackage, item: dict[str, Any]) -> tuple[str, bytes] | None:
-    """One part's CAD file as the package holds it, or None when it isn't there (any more)."""
+async def _package_cad(
+    session: AsyncSession, package: RfqPackage, item: dict[str, Any], *, read: bool,
+) -> tuple[str, bytes | None, int] | None:
+    """Check current availability against the buyer's frozen selection."""
     raw = item.get("raw_cad") or {}
-    if not raw.get("included"):
+    if raw.get("included") is not True or package.raw_cad_included is not True:
+        return None
+    if (package.metadata_json or {}).get("raw_cad_requested", True) is not True:
         return None
     decision = await _live_decision(session, package.org_id, (item.get("decision") or {}).get("id"))
     if decision is None:
         return None
-    name, data, _meta = await _raw_cad_payload(session, decision, True)
-    if not (name and data):
+    name, data, meta = await _raw_cad_payload(session, decision, True, read=read)
+    if not name or not meta.get("included"):
         return None
-    return raw.get("filename") or name, data
+    size = meta["bytes"]
+    if raw.get("bytes") is not None and (type(raw["bytes"]) is not int or raw["bytes"] != size):
+        return None
+    # Preserve the chosen basename, never a path from a historical snapshot.
+    return _cad_name(raw.get("filename") or name, Path(name).suffix), data, size
+
+
+async def part_cad(session: AsyncSession, package: RfqPackage, item: dict[str, Any]) -> tuple[str, bytes] | None:
+    """The exact checked file of a package line, when still available."""
+    cad = await _package_cad(session, package, item, read=True)
+    if cad is None or cad[1] is None:
+        return None
+    return cad[0], cad[1]
+
+
+async def resolve_package_cad(
+    session: AsyncSession, package: RfqPackage, items: list[dict[str, Any]], *, read: bool,
+) -> dict[int, bytes | None]:
+    """Update the outbound copies before rendering the brief, manifest or links.
+
+    For a ZIP, reuse exactly the bytes we checked. A None entry marks a
+    previously included file that needs an omission notice in its folder.
+    """
+    files: dict[int, bytes | None] = {}
+    for index, item in enumerate(items):
+        if not (item.get("raw_cad") or {}).get("included"):
+            continue
+        cad = await _package_cad(session, package, item, read=read)
+        if cad is None:
+            item["raw_cad"] = {"included": False}
+            files[index] = None
+        else:
+            name, data, size = cad
+            item["raw_cad"] = {"included": True, "filename": name, "bytes": size}
+            if data is not None:
+                files[index] = data
+    return files
 
 
 async def supplier_files(session: AsyncSession, package: RfqPackage) -> list[tuple[str, bytes]]:
@@ -1141,6 +1226,7 @@ async def supplier_files(session: AsyncSession, package: RfqPackage) -> list[tup
     unit = await _supplier_unit(session, package)
     terms = await outbound.org_names(session, package.org_id)
     items = [outbound.rfq_item(item, terms=terms) for item in package.items_json or []]
+    cad_files = await resolve_package_cad(session, package, items, read=True)
     view = supplier_view(package, items, unit)
     try:
         brief_pdf = ("supplier-brief.pdf", await _supplier_brief_pdf(package, items, unit))
@@ -1154,15 +1240,15 @@ async def supplier_files(session: AsyncSession, package: RfqPackage) -> list[tup
         ("package_manifest.json", json.dumps(_manifest(view), indent=2, default=str).encode()),
     ]
     with_cost = includes_cost(package)
-    for item, part in zip(items, view["parts"]):
+    for index, (item, part) in enumerate(zip(items, view["parts"])):
         folder = part["folder"]
-        if part.get("cad"):
-            cad = await part_cad(session, package, item)
+        if index in cad_files:
+            cad = cad_files[index]
             if cad is not None:
-                files.append((part["cad"]["path"], cad[1]))
+                files.append((part["cad"]["path"], cad))
             else:
                 files.append((f"{folder}/cad-not-included.txt",
-                              b"ScaleCAD no longer holds this part's CAD file. Ask the buyer for it.\n"))
+                              b"The checked CAD file could not be included. Ask the buyer for it.\n"))
         if not with_cost:
             continue
         files.append((f"{folder}/cost-decision.json",
