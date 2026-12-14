@@ -9,46 +9,54 @@ Render, all with auto-deploy **off**:
 | `cadverify-api` | `srv-daibaifqj5pc739cvas0` | Starter 1 CPU / 2 GB |
 | `cadverify-worker` | `srv-dajgag0ae00c739s91h0` | Starter 2 CPU / 4 GB |
 
-## One command, one commit
+## Release one commit
 
-```
-scripts/deploy_prod.sh            # deploys origin/main's tip to all three
-scripts/deploy_prod.sh <sha>      # any commit that is on origin/main
-```
+Use this sequence when the new worker can run on the current schema. This
+release keeps Alembic revision `0065`. The API image runs migrations before
+it binds, so a worker that needs a newer schema requires a separate plan.
 
-It deploys worker → api → web (the worker first, so it never lags the API
-that enqueues onto it), then verifies `GET /api/health` until `build_id`
-equals the deployed SHA with `status: ok` and a live worker heartbeat, and
-that the web answers 200. `/health`'s `version` field reports the same
-`build_id` (`backend/src/api/health.py`), so a stale deploy is visible in the
-API itself — this is how the Nov 2 frontend / Oct 24 API drift was caught.
+Keep auto-deploy off on all three services. Build the web app with
+`NEXT_PUBLIC_UI_V4=1` and the full `RENDER_GIT_COMMIT`. From the repository
+root, run `scripts/deploy_prod.sh <sha>` for a commit on `origin/main`.
+Omitting the argument selects the tip of `origin/main`.
 
-Before deploying, the script prints each service's current **live deploy ID
-and commit** — the rollback anchor. Rolling back is
-`render deploys create <service> --commit <old-sha>` (or the dashboard's
-Deploy button on that row). The old API image is kept by Render for this.
+Save the three live deploy IDs and full commits the script prints before
+it changes anything. Each service must have one live deploy and no pending
+transition. A failure stops the script. Earlier changes remain in place.
 
-## Why auto-deploy stays off
+1. The script rolls out the worker. It checks the live commit in Render
+   before starting the API.
+2. The script waits up to 60 minutes for the worker and API commits to match
+   and for the API to serve the new build. `GET /health` must return HTTP 200,
+   matching `build_id` and `version`, healthy PostgreSQL and Redis, and
+   `async.worker` set to `ok`. The previous API lacks the size limits the new
+   web app needs to start a file check.
+3. The script rolls out the web app. It waits up to 10 minutes for
+   `GET https://scalecad.ai/login` to return HTTP 200 with one
+   `X-ProofShape-Build` header matching the full commit. It rechecks all three
+   live commits and API health before reporting success.
 
-Render's auto-deploy triggers per service when a push touches the repo, so
-the three services roll at different times — exactly the partial-version
-window the atomic script exists to close. Migrations run in the API image's
-CMD before it binds (`backend/Dockerfile`); an auto-deployed worker can start
-against a not-yet-migrated schema. `main` has received pushes whose CI later
-failed, and a rollback pin ("deploy exactly this SHA to all three") is much
-harder to state when deploys also follow every push. If push-to-deploy is
-wanted later, prefer Render's "After CI passes" mode on all three services —
-it still deploys them one by one, so pair it with the `/health` `build_id`
-check, which the script already models.
+## Verify file checks
 
-## The health contract
+Render identifies the worker commit. The API checks the shared queue's
+health signal. To confirm processing limits, use an authorized test account
+to read `GET /api/proxy/uploads/capabilities?purpose=part` on the website.
+Check `check_limits.web` and `check_limits.worker` for each file type.
+The worker limit reflects recent reports and can miss other workers.
+A null worker limit leaves large, uncompressed files on hold.
+Archives still need a size check after unpacking.
 
-`GET https://cadverify-api.onrender.com/health` reports `build_id`
-(`RENDER_GIT_COMMIT` et al.), `status`, `postgres`, and
-`async.worker` (the ARQ worker's heartbeat). `/health/deep` additionally
-proves the CAD runtime (gmsh) and the check pipeline load. Verify a deploy
-with: same `build_id` on every deploy listed by `render deploys list`, health
-ok, and the version field equal to `build_id`.
+Run `python3 -m pytest -q scripts/ci/tests/test_deploy_prod.py` for the
+offline ordering checks. These use fake Git, Render and HTTP responses.
+
+## Roll back a partial release
+
+Check the live deploys first. Restore only the services that changed, in
+**web → API → worker** order. Use the saved deploy for each service in Render,
+or run `render deploys create <service> --commit <old-sha> --wait --confirm`
+with that service's saved commit. Verify the served web build before
+reverting the API. Recheck API health and the live worker commit afterward.
+Reload existing browser tabs so they use the restored app.
 
 ## Render one-off jobs run the start command with no shell
 
