@@ -51,6 +51,13 @@ export function supportsPick(report: CostReport, q: number, pick: PricePick): bo
   return report.estimates?.length ? !!recommendedEstimate(report.estimates, q, pick) : hasFinishedPrice(pick);
 }
 
+/** Old progress entries can name a process without a price. Only the label
+ * may use that evidence. Comparisons and totals still require a priced row. */
+export function supportsProcessLabel(report: CostReport, q: number, pick: PricePick): boolean {
+  if (report.estimates?.length || Object.hasOwn(pick, "unit_cost_usd")) return supportsPick(report, q, pick);
+  return !pick.environment_excluded && !pick.spec_excluded && !missingOperations(pick).length;
+}
+
 /** Keep a historical crossover unless the record explicitly excludes every tooling price. */
 export function toolingCrossover(report: CostReport): number | null {
   const decision = report.decision;

@@ -16,6 +16,19 @@ test("the progress panel names the pick the part page opens with, not the router
   assert.equal(chosenLine(null), null);
 });
 
+test("a label-only recommendation never revives a blocked or contradictory route", () => {
+  const pick = { process: "fdm", material: "PLA" };
+  const label = (over: Record<string, unknown>, estimates: unknown[] = []) =>
+    chosenLine({ decision: { recommendation: { "10": { ...pick, ...over } } }, estimates } as never, 10);
+  assert.equal(label({ finish_machining_excluded: {} }), null);
+  assert.equal(label({ spec_excluded: true }), null);
+  assert.equal(label({ environment_excluded: true }), null);
+  assert.equal(label({ unit_cost_usd: null }), null);
+  assert.equal(label({ unit_cost_usd: -1 }), null);
+  assert.equal(label({}, [{ ...pick, quantity: 10, unit_cost_usd: 2, spec_excluded: true }]), null);
+  assert.equal(label({ unit_cost_usd: 2 }, [{ ...pick, quantity: 10, material: "ABS", unit_cost_usd: 2 }]), null);
+});
+
 test("one row carries the pick; the design-score best and the usual route aren't called picks", () => {
   const fdm = { code: "fdm", members: [1], geometryPick: false, routePick: false };
   const sls = { code: "sls", members: [1], geometryPick: true, routePick: false };

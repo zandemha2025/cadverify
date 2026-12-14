@@ -55,17 +55,19 @@ export function workspaceSelection(report: CostReport | null, validation: Valida
     e.process === route.process && e.material === route.material);
   const selectedCurve = routeRows?.length && breakeven
     ? deriveBreakeven({ ...report!, estimates: routeRows })?.curves[0] : null;
-  const selectedRoute = !!routeRows?.length && !!route && Number.isFinite(route.quantity) && route.quantity > 0;
-  const pos = selectedRoute && breakeven ? qtyToPos(breakeven, route!.quantity) : position ?? (breakeven
+  const requestedQty = route && Number.isFinite(route.quantity) && route.quantity > 0 ? route.quantity : null;
+  const pos = requestedQty != null && breakeven ? qtyToPos(breakeven, requestedQty) : position ?? (breakeven
     ? qtyToPos(breakeven, breakeven.crossoverQty ?? Math.max(...(report?.quantities.length ? report.quantities : [1])))
     : 1);
-  const quantity = selectedRoute ? route!.quantity : breakeven ? posToQty(breakeven, pos) : null;
-  const selectedPrice = selectedCurve && quantity != null ? unitCostAt(selectedCurve, quantity) : null;
-  const recommendation = selectedRoute
+  const quantity = requestedQty ?? (breakeven ? posToQty(breakeven, pos) : null);
+  const selectedPrice = selectedCurve && requestedQty != null ? unitCostAt(selectedCurve, requestedQty) : null;
+  // A stale selection must never borrow another route's price, even on recall.
+  const recommendation = route
     ? selectedCurve && selectedPrice != null && Number.isFinite(selectedPrice)
       ? { curve: selectedCurve, unitCost: selectedPrice, dfmReady: selectedCurve.dfmReady }
       : null
     : breakeven && quantity != null ? recommendAt(breakeven, quantity) : null;
+  const selectedRoute = !!route && !!recommendation;
   const estimate = report && recommendation && quantity != null
     ? pickEstimate(report, recommendation.curve.process, quantity, recommendation.curve.material) : null;
   const dfm = workspaceDfmSummary(report, validation, breakeven
