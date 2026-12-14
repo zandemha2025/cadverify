@@ -105,6 +105,14 @@ For a seven-day cohort, start with each consenting visitor’s first homepage `$
 
 Run `components/site/signup-click.test.ts` with the consent and analytics tests. It uses the real signup link and click handlers with inert substitutes for the analytics services. With analytics consent, count one click even if visitor identification also forces a full page change. Require zero after consent withdrawal. These checks do not verify vendor delivery.
 
+### Verify one consented conversion
+
+Read `measurement/receipt.json` from the hosted conversion job. `frontend/scripts/activation-path.mjs` starts the same production web build in an isolated process. It uses a new disposable account and a random analytics project key. The browser intercepts requests before they can reach an external service. Leave recording and visitor identification off. Only the loopback process with the disposable test key accepts automated analytics events. The live project keeps its user agent filter.
+
+Check that zero requests precede consent, including while the dialog is open. Verify that both the signup and the authenticated profile request retain the choice. The homepage view and signup click must have the same visitor. The SDK’s identity event must connect that visitor to the account that opens the result. Look for exactly one identity link, one password signup and one answer for the checked file. Each stage needs the same site origin. The recorded visit, click, signup and opening must be in that order. Profile synchronization and delivery may finish later. The event time must follow focus on the answer, even if the network delivers earlier events late. A saved price alone must count zero. A recording or any tested private value in the captured event bodies fails the run. The receipt contains counts and statuses only.
+
+`activation-events.test.mjs` exercises missing, duplicate, cross-account and private events plus the request encodings. These checks prove what the browser attempted to send in the isolated configuration. The vendor’s ingestion, identity resolution and production conversion rate remain unverified.
+
 ## Revoke consent with limited browser storage
 
 Run `frontend/scripts/site-redesign-states.mjs` against the disposable build. The fixture maps the site hostname to the loopback server and intercepts the business visitor script. Never run this test against a live visitor session.

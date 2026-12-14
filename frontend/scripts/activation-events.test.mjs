@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { gzipSync } from "node:zlib";
+import { decodeEvents, verifyConversion } from "./activation-events.mjs";
+
+const capture = { base: "http://127.0.0.1:3123", consentedAt: 100, focusedAt: 1000 };
+const at = (row, time) => ({ ...row, timestamp: new Date(time).toISOString() });
+const event = (event, id, more = {}) => ({
+  event, timestamp: new Date(1000).toISOString(),
+  properties: { distinct_id: id, $current_url: capture.base + "/", ...more },
+});
+const view = event("$pageview", "visitor", { surface: "site", $pathname: "/", status: "signed_out" });
+const click = event("site_create_account_clicked", "visitor");
+const identify = event("$identify", "member", { $anon_distinct_id: "visitor" });
+const signup = event("signup_completed", "member", { auth_provider: "password" });
+const open = event("saved_part_result_opened", "member");
+const sync = event("account_context_synced", "member");
+const good = [view, click, identify, signup, open, sync];
+
+test("one consented homepage, password signup and result can be joined despite batched delivery", () => {
+  const proof = verifyConversion([signup, open, view, sync, identify, click], ["private-id"], capture);
+  assert.deepEqual(proof, { signedOutVisits: 1, accountClicks: 1, passwordSignups: 1, joined: true, resultsOpened: 1 });
+  assert.doesNotMatch(JSON.stringify(proof), /visitor|member/);
+});
+
+test("capture follows consent, the visit, signup and focus even when account updates arrive late", () => {
+  const visit = [at(view, 100), at(click, 200), at(identify, 300), at(signup, 400), open, at(sync, 1100)];
+  assert(verifyConversion(visit.toReversed(), [], capture).joined);
+  assert(verifyConversion([...visit.with(2, at(identify, 520)), at(sync, 1200)], [], capture).joined);
+  for (const [index, time] of [[0, 99], [0, 201], [1, 401], [3, 1001], [4, 999]]) {
+    assert.throws(() => verifyConversion(visit.with(index, at(visit[index], time)), [], capture));
+  }
+  assert.throws(() => verifyConversion([...visit, at(event("other", "visitor"), 99)], [], capture));
+  assert.throws(() => verifyConversion(visit, [], { ...capture, consentedAt: undefined }));
+  assert.throws(() => verifyConversion(visit, [], { ...capture, consentedAt: 0 }));
+});
+
+test("the consent update belongs to the account opening the answer", () => {
+  assert.throws(() => verifyConversion(good.slice(0, -1), [], capture));
+  assert.throws(() => verifyConversion([...good, event(sync.event, "previous")], [], capture));
+});
+
+test("a missing or duplicate outcome, another member or a split anonymous session fails", () => {
+  for (const step of good) {
+    assert.throws(() => verifyConversion(good.filter(e => e !== step), [], capture));
+  }
+  for (const step of [view, click, signup, open]) assert.throws(() => verifyConversion([...good, step], [], capture));
+  for (const change of [
+    [0, event("$pageview", "visitor", { surface: "site", $pathname: "/" })],
+    [0, event("$pageview", "visitor", { surface: "site", $pathname: "/pilot", status: "signed_out" })],
+    [1, event(click.event, "previous")],
+    [2, event("$identify", "member", { $anon_distinct_id: "previous" })],
+    [3, event(signup.event, "member", { auth_provider: "sso" })],
+    [4, event(open.event, "previous")],
+  ]) assert.throws(() => verifyConversion(good.with(...change), [], capture));
+});
+
+test("a file, account detail or recording in any event fails without printing the value", () => {
+  const trap = "private-design.step";
+  for (const extra of [event("other", "member", { filename: trap }), event("$snapshot", "member"),
+    { ...open, $set: { value: trap } }]) {
+    assert.throws(() => verifyConversion([...good, extra], [trap], capture), error => !error.message.includes(trap));
+  }
+});
+
+test("the browser collector reads the SDK request bodies and rejects unreadable input", () => {
+  const plain = Buffer.from(JSON.stringify(good));
+  for (const payload of [plain, gzipSync(plain), Buffer.from(JSON.stringify({ batch: good })),
+    Buffer.from(new URLSearchParams({ data: plain.toString("base64") }).toString())]) {
+    assert.deepEqual(decodeEvents(payload), good);
+  }
+  assert.deepEqual(decodeEvents(Buffer.from(JSON.stringify(open))), [open]);
+  for (const bad of [null, Buffer.alloc(0), Buffer.from("not JSON"), Buffer.from("{}")]) {
+    assert.throws(() => decodeEvents(bad));
+  }
+});
+
+test("late delivery cannot turn an unopened or unrelated result into an answer", () => {
+  const early = { ...open, timestamp: new Date(999).toISOString() };
+  assert.throws(() => verifyConversion([early, sync, ...good.slice(0, 4)], [], capture));
+  assert.throws(() => verifyConversion([...good, event("$identify", "other", { $anon_distinct_id: "visitor" })], [], capture));
+  for (const bad of ["https://example.invalid/", undefined]) {
+    assert.throws(() => verifyConversion(good.with(1, event(click.event, "visitor", { $current_url: bad })), [], capture));
+  }
+  assert.throws(() => verifyConversion(good, [], { ...capture, focusedAt: 0 }));
+});

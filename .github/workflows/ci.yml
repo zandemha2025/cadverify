@@ -758,6 +758,16 @@ jobs:
           REDIS_URL: redis://localhost:6379
         run: node frontend/scripts/workspace-privacy.mjs
 
+      - name: Follow a consented signup to a saved answer with isolated analytics
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+        run: |
+          node --test frontend/scripts/activation-events.test.mjs
+          node frontend/scripts/activation-path.mjs
+
       - name: Check quantities as an ordinary member with exercises disabled
         if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
         env:

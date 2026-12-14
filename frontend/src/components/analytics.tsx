@@ -4,7 +4,7 @@ import * as React from "react";
 import { usePathname } from "next/navigation";
 import posthog from "posthog-js";
 import { ANALYTICS_PREFERENCES_EVENT, campaignForPage, clearCampaign, matchesAnalyticsAccount, optionalAnalytics, resetAccountAnalytics, signedOutSite, track } from "@/lib/analytics";
-import { analyticsSurface, cleanAnalyticsEvent, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
+import { analyticsSurface, cleanAnalyticsEvent, isolatedMeasurement, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
 import {
   CHOICES_EVENT,
   CHOICES_KEY,
@@ -81,6 +81,7 @@ export function Analytics({ token, nonce, blocked = false }: { token: string; no
       if (!posthog.__loaded) posthog.init(token, {
         api_host: "https://us.i.posthog.com", ui_host: "https://us.posthog.com",
         defaults: "2026-05-30", person_profiles: "identified_only",
+        opt_out_useragent_filter: isolatedMeasurement(location.hostname, token),
         save_campaign_params: false, save_referrer: false,
         capture_pageview: false, capture_pageleave: true,
         autocapture: { dom_event_allowlist: ["click"], element_allowlist: ["a", "button"] },

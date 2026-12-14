@@ -16,6 +16,11 @@ export function routeLabel(path: string): string {
   return path.split("?")[0].split("#")[0].split("/").map(p => ROUTES.has(p) ? p : ":id").join("/");
 }
 
+/** Only the disposable loopback browser can send automated events to the test collector. */
+export function isolatedMeasurement(host: string, project: string) {
+  return host === "127.0.0.1" && /^phc_CIOnly[a-f0-9]{36}$/.test(project);
+}
+
 export function publicReplayAllowed(path: string, search: string, hash: string): boolean {
   // Exclude the account-entry page even when public replay is enabled.
   return path !== "/" && PUBLIC_PAGES.has(path) && !search && !hash;
