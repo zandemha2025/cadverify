@@ -112,3 +112,16 @@ test("shared check: can-make ways first by score, then can't; facts", () => {
   assert.deepEqual(w[2].findings, ["Not a round part (must change)", "Walls near the limit, unconfirmed (advisory)"]);
   assert.deepEqual(checkFacts(d), { can: 2, cant: 1, total: 3 });
 });
+
+test("a cheaper redesign cannot look like the first price for the part as drawn", () => {
+  const mill = COST.estimates[0];
+  const casting = { ...COST.estimates[1], unit_cost_usd: 8.9 };
+  const held = { ...casting, process: "injection_molding", dfm_ready: true, unit_cost_usd: 8.1 };
+  const steps = wayRows({ ...COST, estimates: [casting, held, mill] }, 10);
+  assert.deepEqual(steps.map(r => r.price), ["$118.74", "$8.10", "$8.90"]);
+  assert.equal(steps[0].redesign, false);
+  for (const s of steps.slice(1)) {
+    assert.equal(s.redesign, true);
+    assert.match(s.note, /Only after a design change/);
+  }
+});

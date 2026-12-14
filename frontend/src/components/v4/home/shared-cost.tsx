@@ -104,7 +104,7 @@ function CostEstimate({ cost, quantity }: { cost: NonNullable<SupplierPart["cost
       {ways.length ? (
         <div role="list" aria-label="The buyer's cost estimate">
           {ways.map((w) => (
-            <div className="h-way" role="listitem" key={w.key}>
+            <div className={w.redesign ? "h-way h-redesign" : "h-way"} role="listitem" key={w.key}>
               <span>
                 {w.name}
                 {w.note ? <small>{w.note}</small> : null}

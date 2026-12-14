@@ -124,6 +124,18 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
     const table = page.getByRole("region", { name: "Cost of each process for A and B" });
     const picked = table.locator(".tr.pick").filter({ hasText: "3-axis milling" });
     assert.equal(await picked.locator(":scope > span").nth(1).locator("b").innerText(), price);
+    const data = table.getByRole("table");
+    assert.equal(await data.getByRole("columnheader").count(), 4);
+    assert(await data.getByRole("row").evaluateAll((rows, size) => rows.slice(1).every(row => {
+      const [heading, a, b, delta] = [...row.children];
+      const rect = el => el.getBoundingClientRect();
+      const cells = [a, b, delta];
+      const room = [heading, ...cells].every(el => el.scrollWidth <= el.clientWidth + 1);
+      if (!room || rect(a).right + 5 > rect(b).left || rect(b).right + 5 > rect(delta).left) return false;
+      if (size > 500) return rect(heading).right + 5 <= rect(a).left;
+      return rect(heading).bottom + 4 <= rect(a).top &&
+        cells.every((el, i) => getComputedStyle(el, "::before").content.includes(["A", "B", "B vs A"][i]));
+    }), width), "Price text must stay clear of process names and adjacent amounts");
     const casting = table.locator(".tr").filter({ hasText: "Investment casting" });
     const cell = casting.locator(":scope > span").nth(1);
     assert.equal(await cell.locator("b").innerText(), "No finished price");
@@ -221,6 +233,11 @@ async function checkHandoff({ page, base, metal, proof, frame }) {
         await target.scrollIntoViewIfNeeded();
         if (n === quantity) {
           assert.equal(await target.locator("b").innerText(), money(proof.prices.millingUsd));
+          const ranked = ways.getByRole("listitem");
+          assert.match(await ranked.first().innerText(), /3-axis milling/i);
+          const change = ranked.filter({ hasText: /die casting/i });
+          assert.match(await change.innerText(), /only after a design change/i);
+          assert(await change.evaluate(item => item.classList.contains("h-redesign")));
           assert.doesNotMatch(await ways.innerText(), /Investment casting|Sand casting|Forging/i);
         } else {
           assert.equal(await ways.count(), 0);
