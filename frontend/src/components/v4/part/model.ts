@@ -16,7 +16,7 @@ import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
 import { priceSegments } from "./price-path.ts";
-import { hasFinishedPrice, toolingCrossover } from "./operation-coverage.ts";
+import { hasFinishedPrice, toolingCrossover, unfinished } from "./operation-coverage.ts";
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
 
@@ -272,8 +272,10 @@ export function buildMethods(input: PartInputs): Method[] {
     const bySpecs = excluded && all.every((e) => e.spec_excluded && !e.environment_excluded);
     // The engine withheld every price for this process (a 20 mm block is under wire-arc printing's
     // size floor, or no setup fits the work area): ruled out in its words, not "Can make" with no price.
-    const withheld = !excluded && !prices.size && all.some((e) => e.finish_machining_excluded)
-      ? "The blank price excludes finish machining."
+    const withheld = !excluded && !prices.size && all.some(unfinished)
+      ? all.some((e) => e.finish_machining_excluded)
+        ? "The blank price excludes finish machining."
+        : "The estimate does not cover all required operations."
       : !excluded && all.length === 0 ? feas?.cost_exclusion_reason ?? null : null;
     const fit = verification?.per_route?.[code] ?? null;
     const dfm = (ps?.verdict ?? (feas?.verdict as ProcessScore["verdict"] | undefined) ?? null) as Method["dfm"];

@@ -1,12 +1,24 @@
 import type { CostEstimate, CostReport } from "@/lib/api";
 
-export type RoutePrice = Pick<CostEstimate, "unit_cost_usd" | "environment_excluded" | "spec_excluded" | "finish_machining_excluded">;
+type PriceEvidence = Pick<CostEstimate,
+  "environment_excluded" | "spec_excluded" | "finish_machining_excluded" | "route_complete" | "missing_operations"
+>;
+export type RoutePrice = PriceEvidence & Pick<CostEstimate, "unit_cost_usd">;
 type PricePick = RoutePrice & Pick<CostEstimate, "process" | "material">;
 
-/** A near-net blank excludes finish machining. Its add-on is only an upper bound. */
+/** Older reports may lack an operations list. Respect every explicit hold. */
+export function unfinished(e: PriceEvidence): boolean {
+  return !!e.finish_machining_excluded ||
+    (e.route_complete !== undefined && e.route_complete !== true) ||
+    (e.missing_operations !== undefined && (!Array.isArray(e.missing_operations) || e.missing_operations.length > 0));
+}
+
+function inScope(e: PriceEvidence): boolean {
+  return !e.environment_excluded && !e.spec_excluded && !unfinished(e);
+}
+
 export function hasFinishedPrice(e: RoutePrice): boolean {
-  return Number.isFinite(e.unit_cost_usd) && e.unit_cost_usd >= 0 &&
-    !e.environment_excluded && !e.spec_excluded && !e.finish_machining_excluded;
+  return Number.isFinite(e.unit_cost_usd) && e.unit_cost_usd >= 0 && inScope(e);
 }
 
 /** Verify a saved recommendation against the matching estimate before displaying its price. */
@@ -27,7 +39,7 @@ export function supportsPick(report: CostReport, q: number, pick: PricePick): bo
  * may use that evidence. Comparisons and totals still require a priced row. */
 export function supportsProcessLabel(report: CostReport, q: number, pick: PricePick): boolean {
   if (report.estimates?.length || Object.hasOwn(pick, "unit_cost_usd")) return supportsPick(report, q, pick);
-  return !pick.environment_excluded && !pick.spec_excluded && !pick.finish_machining_excluded;
+  return inScope(pick);
 }
 
 type CrossoverReport = {

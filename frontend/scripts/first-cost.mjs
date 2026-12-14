@@ -28,8 +28,11 @@ export function expectedPrices({ material, estimates, stored }) {
     const matches = list => list.filter(row => row.process === process && row.quantity === quantity);
     const found = matches(rows);
     assert.equal(found.length, 1);
-    assert.deepEqual(matches(stored.estimates), found);
     const [row] = found;
+    const reopened = process === "investment_casting"
+      ? { ...row, route_complete: false, missing_operations: ["finish_machining"] }
+      : row;
+    assert.deepEqual(matches(stored.estimates), [reopened]);
     assert(Number.isFinite(row.unit_cost_usd) && row.unit_cost_usd > 0);
     assert(!row.environment_excluded && !row.spec_excluded);
     return row;
@@ -259,7 +262,7 @@ async function checkHandoff({ page, base, metal, proof, frame }) {
   proof.current = "Private JSON retains exclusions and the cost CSV omits the unfinished blank";
   const raw = await owner.get(record + "/export.json", direct);
   assert.equal(raw.status(), 200);
-  assert.deepEqual((await raw.json()).estimates, metal.stored.estimates);
+  assert.deepEqual((await raw.json()).estimates, metal.estimates);
   const csv = await owner.get(record + "/export.csv", direct);
   assert.equal(csv.status(), 200);
   const rows = JSON.parse(execFileSync("python3", ["-ISB", "-c",

@@ -210,7 +210,7 @@ def test_explicit_exclusions_survive_denormalization_when_price_rows_lost_the_fl
 
 
 def test_an_explicitly_different_shop_or_grade_keeps_its_own_price():
-    from src.costing.price_scope import priced_result
+    from src.costing.price_scope import priced_result, saved_detail
 
     source = report()
     decision = source["decision"]
@@ -224,6 +224,10 @@ def test_an_explicitly_different_shop_or_grade_keeps_its_own_price():
     assert safe["estimates"] == source["estimates"][:1]
     source["estimates"].append(row("cnc_3axis", 15, material="Steel", spec_excluded=True))
     assert priced_result(source)["decision"]["recommendation"]["10000"] == mill
+    reopened = saved_detail(source)
+    assert reopened["decision"]["recommendation"]["10000"] == mill
+    assert reopened["decision"]["options"]["10000"] is None
+    assert reopened["estimates"][0] == source["estimates"][0]
 
 
 def test_replayed_blank_markers_are_enough_even_without_the_legacy_flag():
@@ -311,3 +315,49 @@ def test_a_missing_grade_cannot_take_another_material_price():
     source["estimates"][0]["material"] = "Steel"
     assert make_now_estimate(source, at_opening_qty=True) is None
     assert make_now_estimate(source) is None
+
+
+@pytest.mark.parametrize("copy", ["recommendation", "in_house", "outside", "route"])
+@pytest.mark.asyncio
+async def test_reopening_saved_prices_checks_all_copies_without_rewriting_the_archive(monkeypatch, copy):
+    from inspect import unwrap
+    from unittest.mock import AsyncMock
+
+    from src.api import cost_decisions as api
+    from src.services import rate_card_basis
+
+    source = report()
+    source["quantities"] = [20, 10000]
+    small = row("cnc_3axis", 43.75, quantity=20)
+    source["estimates"].append(small)
+    selected = source["decision"]["recommendation"]
+    selected["20"] = pick(small)
+    if copy == "recommendation":
+        selected["10000"]["spec_excluded"] = True
+    elif copy == "route":
+        source["estimates"][0]["missing_operations"] = ["setup"]
+    else:
+        denied = {**selected["10000"], "environment_excluded": True}
+        source["decision"]["options"] = {"10000": {copy: denied, "pick": copy}}
+    before = deepcopy(source)
+    saved = record(source)
+    saved.org_id = "workshop"
+    saved.quantities = source["quantities"]
+    monkeypatch.setattr(api.svc, "get_owned", AsyncMock(return_value=saved))
+    monkeypatch.setattr(rate_card_basis, "basis_for", AsyncMock(return_value={saved.ulid: {}}))
+    monkeypatch.setattr(api, "_signoff_fields", AsyncMock(return_value={}))
+    reply = await unwrap(api.get_cost_decision)(
+        saved.ulid, None, None, user=SimpleNamespace(user_id=1), session=object(),
+    )
+    assert source == before
+    detail = reply["result"]
+    # Keep the excluded row visible with its reason. Its amount is not an offer.
+    at_lot = detail["estimates"][0]
+    if copy == "route":
+        assert at_lot["route_complete"] is False and at_lot["missing_operations"] == ["setup"]
+    else:
+        assert at_lot["spec_excluded" if copy == "recommendation" else "environment_excluded"]
+    assert detail["decision"]["recommendation"]["10000"] is None
+    assert detail["decision"]["recommendation"]["20"] == pick(small)
+    assert detail["estimates"][-1] == small
+    assert detail["decision"]["crossover_qty"] is None and reply["crossover_qty"] is None

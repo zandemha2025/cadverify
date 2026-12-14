@@ -985,6 +985,8 @@ export interface CostLeadTime {
 }
 
 export interface CostEstimate {
+  route_complete?: boolean;
+  missing_operations?: string[];
   finish_machining_excluded?: { per_part_usd: number; once_usd: number; source: string };
   process: string;
   material: string;

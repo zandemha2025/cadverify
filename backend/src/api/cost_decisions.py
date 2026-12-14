@@ -13,7 +13,7 @@ Routes (mounted at /api/v1/cost-decisions):
   GET    ""                      list (cursor paginated; filter part/process/date)
   GET    /latest-per-part        newest decision per part + the shop screens' fields
   GET    /compare?ids=a,b        structured diff of two owned decisions
-  GET    /{id}                   full result_json envelope (owner-scoped, 404)
+  GET    /{id}                   scoped results with diagnostics (owner-scoped, 404)
   PUT    /{id}/disposition       persist/withdraw the four-way human outcome
   POST   /{id}/approve           approve/sign off a decision
   DELETE /{id}/approve           reopen approval
@@ -44,6 +44,7 @@ from src.auth.org_context import caller_org_subquery
 from src.auth.rate_limit import limiter
 from src.auth.rbac import Role, require_org_writer, require_role
 from src.auth.require_api_key import AuthedUser, require_api_key
+from src.costing.price_scope import saved_detail
 from src.db.engine import get_db_session
 from src.db.models import CostDecision
 from src.services import cost_decision_service as svc
@@ -205,7 +206,7 @@ async def get_cost_decision(
     user: AuthedUser = Depends(require_role(Role.viewer)),
     session: AsyncSession = Depends(get_db_session),
 ):
-    """Full saved cost decision by id (own decisions only; 404 for others)."""
+    """Saved prices and exclusions for review. The JSON export retains the original."""
     d = await svc.get_owned(session, decision_id, user.user_id)
     from src.services.rate_card_basis import basis_for
 
@@ -228,7 +229,7 @@ async def get_cost_decision(
         **share_links.fields(d),
         **svc.governance_fields(d),
         **(await _signoff_fields(session, d)),
-        "result": d.result_json,
+        "result": saved_detail(d.result_json or {}),
     }
 
 

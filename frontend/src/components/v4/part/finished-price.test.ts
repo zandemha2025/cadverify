@@ -82,3 +82,18 @@ test("a valid lot cannot restore a blocked price at a different quantity", () =>
   assert.ok(sampleQuantities(curve, 2).includes(25));
   assert.equal(recommendAt(curve, quantity)?.unitCost, 19.03);
 });
+
+test("Reopened work keeps missing operations out of the chart and sourcing choices", () => {
+  for (const hold of [{ route_complete: false }, { missing_operations: ["setup"] }]) {
+    const cost = saved({ ...forging, ...hold });
+    const methods = buildMethods({ cost, validation: null, machines: [] });
+    assert.equal(cheapestAt(methods, quantity)?.code, mill.process);
+    assert.deepEqual(chartModel(methods, [quantity], quantity, null, null).lines.map((l) => l.code), [mill.process]);
+    assert.equal(enginePick(cost, quantity), null);
+    assert.equal(pairAt(cost, quantity), null);
+    assert.equal(cheapestWorkableAt(cost, quantity)?.usd, 27.84);
+    const withheld = methods.find((m) => m.code === "forging")!;
+    assert.equal(withheld.verdict, "out");
+    assert.match(methodWhy(withheld, "steel"), /required operations/i);
+  }
+});
