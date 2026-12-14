@@ -2,6 +2,12 @@
 
 Keep the [production acceptance contract](../PRODUCTION_ACCEPTANCE_CONTRACT.md) in force. Run this exercise on a trusted local checkout with synthetic files. Keep customer data and private signing keys out of the checkout.
 
+## Check what a receipt establishes
+
+A CI build identifies images on the runner. A public reference part tests the parser. Neither identifies an image deployed for a buyer or qualifies an estimate. Keep those outputs with the technical review. For customer data approval, record current measurements or provider records for the actual release, scope and environment.
+
+The intake and final assessment reject the repository’s rehearsal markers, including earlier build and upload reports with no authority field. They also inspect the manifest and report fields used by the repository’s audit exports. Human reviewers must still check source, scope, expiry and limitations for other document formats.
+
 ## Verify tenant recovery and incident response in hosted CI
 
 The rollback runner checks S09 and S10 separately from the [S11 upgrade and rollback](../enterprise/release-verification.md). It needs a clean checkout at the workflow commit, the backend test environment, Git, PostgreSQL 16 server and client tools, and `shasum`. Use a non-root runner. The database accepts connections on a private socket. The exercise uses generated files and identities and sends no notices.

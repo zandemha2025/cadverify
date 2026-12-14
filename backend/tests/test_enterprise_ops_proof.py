@@ -54,6 +54,25 @@ def test_image_security_gates_prs_and_preserves_evidence_on_scan_failure():
         assert "github.event_name" not in steps[name]["if"]
 
 
+def test_ci_image_manifest_reports_a_build_without_deployment_authority():
+    import json
+    import subprocess
+
+    steps = load_yaml(".github/workflows/ci.yml")["jobs"]["docker-build"]["steps"]
+    write = next(step["run"] for step in steps if step.get("name") == "Write source-bound container build manifest")
+    expression = next(line.split("'")[1] for line in write.splitlines() if "CI_BUILD_PROOF" in line)
+    inputs = {
+        "source_sha": "a" * 40,
+        "backend_local_image_id": "sha256:" + "b" * 64,
+        "frontend_local_image_id": "sha256:" + "c" * 64,
+    }
+    args = [arg for key, value in inputs.items() for arg in ("--arg", key, value)]
+    raw = subprocess.check_output(["jq", "-n", *args, expression], text=True)
+    manifest = json.loads(raw)
+    assert manifest.get("authority") is False
+    assert manifest == {"claim": "CI_BUILD_PROOF", "authority": False, **inputs}
+
+
 def test_ci_build_proof_and_aws_promotion_use_one_exact_artifact_set():
     workflow = load_yaml(".github/workflows/ci.yml")
     promotion = load_yaml(".github/workflows/aws-commercial-promote.yml")

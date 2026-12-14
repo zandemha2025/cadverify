@@ -131,6 +131,23 @@ def load(path):
     return json.loads(path.read_bytes(), object_pairs_hook=_unique)
 
 
+def _local_receipt(data):
+    """Recognize the original CI and reference reports, including those predating the authority flag."""
+    return isinstance(data, dict) and (
+        data.get("authority") is False
+        or data.get("simulation_only") is True
+        or data.get("format") == DRAFT
+        or str(data.get("kind")).strip().casefold() in {"simulation", "planned", "practice"}
+        or data.get("claim") == "CI_BUILD_PROOF"
+        or (
+            data.get("qualified_estimates") == 0
+            and isinstance(data.get("cases"), list)
+            and "manifest_sha256" in data and "schema" in data
+            and ("revision" in data or "parser_revision" in data)
+        )
+    )
+
+
 def _ineligible(content):
     """Prevent the supplied local rehearsal receipts being relabeled for approval."""
     if (
@@ -143,12 +160,14 @@ def _ineligible(content):
         data = json.loads(content, object_pairs_hook=_unique)
     except (UnicodeDecodeError, json.JSONDecodeError):
         return False  # Other artifact formats still need independent inspection.
-    return isinstance(data, dict) and (
-        str(data.get("kind")).strip().casefold() in {"simulation", "planned", "practice"}
-        or data.get("format") == DRAFT
+    if not isinstance(data, dict):
+        return False
+    # The repository's audit exports embed a single manifest or report. Inspect only these slots.
+    wrappers = ("manifest", "image_manifest", "build_manifest", "report")
+    return (
+        _local_receipt(data)
+        or any(_local_receipt(data.get(key)) for key in wrappers)
         or data.get("environment") == "disposable loopback"
-        or data.get("simulation_only") is True
-        or data.get("authority") is False
         or data.get("outcome") in ("fixture_pass", "hold")
         or (isinstance(data.get("checks"), list) and isinstance(data.get("errors"), list))
         or bool(data.get("checks_failed"))

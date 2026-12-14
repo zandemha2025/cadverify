@@ -78,7 +78,7 @@ def run(output, revision):
             wait(ready, "Private Redis unavailable", 5)
             with release.api() as client:
                 rows = exercise(client, sql)
-        result = {"revision": release.sha, "schema": schema, "manifest_sha256": corpus.PINNED,
+        result = {"authority": False, "revision": release.sha, "schema": schema, "manifest_sha256": corpus.PINNED,
                   "cases": rows, "qualified_estimates": 0}
         path = output / f"upload-{env['E2E_RUN_ID']}.json"
         path.write_text(json.dumps(result, indent=2) + "\n")

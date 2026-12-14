@@ -43,7 +43,7 @@ def row_for(case, control):
 
 def example_summary(revision, tree, run_id, attempt):
     cases = corpus.read_manifest()["cases"]
-    report = dict(schema=2, parser_revision=revision, worker_image="sha256:" + "8" * 64, platform="Linux-fixture",
+    report = dict(schema=2, authority=False, parser_revision=revision, worker_image="sha256:" + "8" * 64, platform="Linux-fixture",
                   archive_sha256=nist.EXPECTED, manifest_sha256=corpus.PINNED, probe_sha256=receipt.probe_hashes(),
                   versions={"python": "3.12", "gmsh": "4", "cadquery-ocp": "7", "trimesh": "4", "numpy": "2"},
                   annotation_review="unreviewed", qualified_estimates=0, outcome="pass", blocked_families=[],
@@ -77,7 +77,8 @@ class NativeReceiptTests(unittest.TestCase):
                        {"parser_revision": "a" * 40}, {"manifest_sha256": "f" * 64}, {"archive_sha256": None},
                        {"cases": rows[:-1]}, {"cases": rows[:-1] + rows[:1]}, {"cases": [*rows, rows[0]]},
                        {"outcome": "hold"}, {"native_exits": 1}, {"blocked_families": ["FTC07"]},
-                       {"annotation_review": "approved"}, {"qualified_estimates": 1}):
+                       {"annotation_review": "approved"}, {"qualified_estimates": 1},
+                       {"authority": True}, {"authority": 0}, {"authority": None}):
             with self.subTest(field=next(iter(change))), self.assertRaises(ValueError):
                 receipt.summary(report | change, *self.identity)
 

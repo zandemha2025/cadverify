@@ -408,6 +408,7 @@ def run(path, family):
         json.dumps(
             {
                 "schema": 2,
+                "authority": False,
                 "manifest_sha256": PINNED,
                 "archive_sha256": nist.EXPECTED if path else None,
                 "probe_sha256": {f.name: sha(f.read_bytes()) for f in (Path(__file__), Path(nist.__file__))},

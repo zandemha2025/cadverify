@@ -1038,7 +1038,7 @@ jobs:
             --arg source_sha "$GITHUB_SHA" \
             --arg backend_local_image_id "$BACKEND_IMAGE_ID" \
             --arg frontend_local_image_id "$FRONTEND_IMAGE_ID" \
-            '{claim: "CI_BUILD_PROOF", source_sha: $source_sha, backend_local_image_id: $backend_local_image_id, frontend_local_image_id: $frontend_local_image_id}' \
+            '{claim: "CI_BUILD_PROOF", authority: false, source_sha: $source_sha, backend_local_image_id: $backend_local_image_id, frontend_local_image_id: $frontend_local_image_id}' \
             > outputs/security-proof/build-manifest.json
 
       - name: Upload container build and security evidence

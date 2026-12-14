@@ -352,6 +352,9 @@
     "shows": "The intake check catches missing and expired files. Neither a local rehearsal nor a CI report can establish provider approval.",
     "browser": [],
     "tests": [
+      "backend/tests/test_enterprise_ops_proof.py::test_ci_image_manifest_reports_a_build_without_deployment_authority",
+      "scripts/enterprise/test_acceptance.py::IntakeTests.test_local_images_and_uploads_cannot_enter_a_frozen_review",
+      "scripts/enterprise/test_release_policy.py::AcceptanceTests.test_local_build_and_upload_outputs_cannot_be_relabelled",
       "scripts/enterprise/test_acceptance.py::IntakeTests.test_detect_missing_files_rehearsals_and_expiry_together",
       "scripts/enterprise/test_release_policy.py::AcceptanceTests.test_ci_stage_and_combined_receipts_are_not_acceptance_evidence"
     ],

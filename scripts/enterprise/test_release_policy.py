@@ -214,6 +214,54 @@ class AcceptanceTests(unittest.TestCase):
                     self.packet["evidence"]["S09"].update(kind=kind, digest=sha)
                     self.assertEqual(self.evaluate(), {"decision": "hold", "issues": ["evidence:S09"]})
 
+    def test_local_build_and_upload_outputs_cannot_be_relabelled(self):
+        build = {
+            "claim": "CI_BUILD_PROOF",
+            "source_sha": SHA,
+            "backend_local_image_id": "sha256:" + "1" * 64,
+            "frontend_local_image_id": "sha256:" + "2" * 64,
+        }
+        upload = {
+            "revision": SHA, "schema": WORKER_SCHEMA, "manifest_sha256": "3" * 64,
+            "cases": [{"case": "warm-box", "status": 200, "decisions": 1}], "qualified_estimates": 0,
+        }
+        corpus = {
+            "schema": 2, "parser_revision": SHA, "manifest_sha256": "3" * 64, "outcome": "pass",
+            "cases": [{"id": "warm-box", "issues": []}], "qualified_estimates": 0, "annotation_review": "unreviewed",
+        }
+        for slot, record in (
+            ("image_digests", build),
+            ("build_provenance", {"manifest": build}),
+            ("build_provenance", {"image_manifest": build}),
+            ("build_provenance", {"build_manifest": build}),
+            ("S07", upload),
+            ("S07", corpus),
+            ("S07", {"report": corpus}),
+            ("S07", {"report": {"authority": False, "revision": SHA}}),
+            ("S11", {"report": {"kind": "simulation", "completed": True, "decision": "hold"}}),
+        ):
+            raw = json.dumps(record).encode()
+            sha = policy.digest(raw)
+            self.records[sha] = raw
+            for kind in ("measured", "provider"):
+                with self.subTest(slot=slot, kind=kind, fields=list(record)):
+                    packet = deepcopy(self.packet)
+                    packet["evidence"][slot].update(kind=kind, digest=sha)
+                    self.assertEqual(self.evaluate(packet), {"decision": "hold", "issues": ["evidence:" + slot]})
+
+    def test_unrelated_provider_manifests_and_measurements_remain_reviewable(self):
+        deployed = {"claim": "DEPLOYED_IMAGES", "source_sha": SHA, "digest": "sha256:" + "1" * 64}
+        for slot, record in (
+            ("image_digests", {"manifest": deployed}),
+            ("S07", {"report": {"manifest_sha256": "2" * 64, "cases": [{"status": 200}]}}),
+        ):
+            raw = json.dumps(record).encode()
+            sha = policy.digest(raw)
+            self.records[sha] = raw
+            self.packet["evidence"][slot].update(kind="provider", digest=sha)
+        self.assertEqual(self.evaluate()["decision"], "eligible")
+        self.assertEqual(self.evaluate(approvals={})["decision"], "hold")
+
     def setUp(self):
         self.private = {name: Ed25519PrivateKey.generate() for name in policy.ROLES}
         self.pins = {name: (f"{name}-reviewer", key.public_key()) for name, key in self.private.items()}

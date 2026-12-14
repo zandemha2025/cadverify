@@ -168,6 +168,19 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.prepare(1)["issues"], ["evidence:S01", "evidence:S08", "evidence:S11"])
         self.assertFalse(self.bundle.exists())
 
+    def test_local_images_and_uploads_cannot_enter_a_frozen_review(self):
+        build = {"claim": "CI_BUILD_PROOF", "source_sha": self.request["release"],
+                 "backend_local_image_id": "sha256:" + "b" * 64, "frontend_local_image_id": "sha256:" + "c" * 64}
+        upload = {"schema": "0076_test", "revision": self.request["release"], "manifest_sha256": "d" * 64,
+                  "cases": [{"case": "warm-box", "status": 200}], "qualified_estimates": 0}
+        (self.files / "image_digests.txt").write_text(json.dumps(build))
+        (self.files / "build_provenance.txt").write_text(json.dumps({"build_manifest": build}))
+        (self.files / "S07.txt").write_text(json.dumps(upload))
+        self.assertEqual(
+            self.prepare(1)["issues"], ["evidence:S07", "evidence:build_provenance", "evidence:image_digests"]
+        )
+        self.assertFalse(self.bundle.exists())
+
     def test_invalid_time_ranges_have_actionable_scope_issues(self):
         for field in ("starts_at", "ends_at"):
             self.draft["scope"][field] = "yesterday"

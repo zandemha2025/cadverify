@@ -42,7 +42,8 @@ def check_probe(probe):
 
 
 def check_report(report, revision):
-    expected = dict(schema=2, parser_revision=revision, archive_sha256=nist.EXPECTED, manifest_sha256=corpus.PINNED,
+    expected = dict(schema=2, authority=False, parser_revision=revision, archive_sha256=nist.EXPECTED,
+                    manifest_sha256=corpus.PINNED,
                     probe_sha256=probe_hashes(), outcome="pass", blocked_families=[], native_exits=0,
                     qualified_estimates=0, annotation_review="unreviewed")
     image = report["worker_image"]
