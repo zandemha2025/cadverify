@@ -79,12 +79,13 @@ export function uploadAccess(usageReply: unknown, orgReply: unknown, prior: Acce
 export function accessReader(update: (access: Access) => void, request: (path: string, init: RequestInit) => Promise<Response> = fetch) {
   let current: AbortController | null = null;
   let last = initialAccess;
+  let suspended = false;
   const cancel = () => {
     current?.abort();
     current = null;
   };
   async function refresh(showPending: boolean) {
-    if (last.uploadAccess === "changed") return;
+    if (suspended || last.uploadAccess === "changed") return;
     cancel();
     const controller = new AbortController();
     current = controller;
@@ -107,8 +108,16 @@ export function accessReader(update: (access: Access) => void, request: (path: s
   }
   return {
     refresh: () => refresh(true),
+    // Only the two access reads belong to this visit. Uploads can keep running.
+    suspend: () => {
+      suspended = true;
+      cancel();
+    },
     // Coming back from a native file picker must not unmount its input.
-    resume: () => { if (!current) return refresh(false); },
+    resume: () => {
+      suspended = false;
+      if (!current) return refresh(false);
+    },
     cancel,
   };
 }

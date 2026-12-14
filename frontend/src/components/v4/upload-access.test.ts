@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { workspaceBinding } from "../../lib/workspace-binding.ts";
 import { accessReader, allowanceNote, checkoutNotice, reviewAllowance, initialAccess, uploadAccess } from "./upload-access.ts";
 
 const trial = { plan: "trial", unlimited: false, used: 1, cap: 5, remaining: 4, phone_verification_required: false };
@@ -194,4 +195,52 @@ test("restoring a tab while an access check is in flight reuses it", async () =>
   await initial;
   assert.deepEqual(states, ["pending", "phone"]);
   assert.equal(calls, 2);
+});
+
+test("returning after sign-out or a workspace switch ignores both delayed grants from the previous visit", async () => {
+  for (const outcome of ["ended", "changed", "ready"]) {
+    const states: string[] = [];
+    const delayed = Promise.withResolvers<void>();
+    const oldSignals: AbortSignal[] = [];
+    let visit = "initial";
+    const calls: string[] = [];
+    const tab = workspaceBinding(() => {
+      reader.cancel();
+      states.push(tab.sessionEnded() ? "ended" : "changed");
+    }, async (url, init) => {
+      calls.push(visit);
+      const reply = Response.json(url.endsWith("/orgs") ? team : trial);
+      if (visit === "old") {
+        if (init?.signal) oldSignals.push(init.signal);
+        await delayed.promise;
+        return reply;
+      }
+      if (visit === "returned" && outcome === "ended") return Response.json({ code: "session_revoked" }, { status: 401 });
+      if (visit === "returned" && outcome === "changed") {
+        return new Response(null, { status: 409, headers: { "x-scalecad-workspace-changed": "1" } });
+      }
+      return reply;
+    });
+    const reader = accessReader(next => {
+      if (next.orgs) tab.bind(7, next.orgs.active);
+      states.push(next.uploadAccess);
+    }, tab.request);
+    await reader.refresh();
+    visit = "old";
+    const stale = reader.resume();
+    try {
+      reader.suspend();
+      visit = "hidden";
+      await reader.refresh(); // A job can finish while this tab is hidden.
+      visit = "returned";
+      await Promise.all([reader.resume(), reader.resume()]);
+    } finally {
+      delayed.resolve();
+      await stale;
+    }
+    assert.deepEqual(calls, ["initial", "initial", "old", "old", "returned", "returned"]);
+    assert.deepEqual(oldSignals.map(signal => signal.aborted), [true, true]);
+    assert.deepEqual(states, ["pending", "ready", outcome]);
+    assert.equal(tab.identity() !== null, outcome === "ready");
+  }
 });

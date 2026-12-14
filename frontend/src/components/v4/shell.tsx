@@ -124,21 +124,24 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       reader.cancel();
       setAccess({ ...initialAccess, uploadAccess: "changed" });
     };
-    const visible = () => {
-      if (document.visibilityState === "visible") void reader.resume();
+    const visibility = () => {
+      if (document.visibilityState === "hidden") reader.suspend();
+      else void reader.resume();
     };
     const restored = (event: PageTransitionEvent) => {
-      if (event.persisted) visible();
+      if (event.persisted) visibility();
     };
     window.addEventListener(WORKSPACE_CHANGED, changed);
-    document.addEventListener("visibilitychange", visible);
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", reader.suspend);
     window.addEventListener("pageshow", restored);
-    void refreshUsage();
+    visibility();
     window.addEventListener("proofshape:usage-changed", refreshUsage);
     return () => {
       reader.cancel();
       window.removeEventListener(WORKSPACE_CHANGED, changed);
-      document.removeEventListener("visibilitychange", visible);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", reader.suspend);
       window.removeEventListener("pageshow", restored);
       window.removeEventListener("proofshape:usage-changed", refreshUsage);
     };
