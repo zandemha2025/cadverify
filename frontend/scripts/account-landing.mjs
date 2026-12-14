@@ -12,6 +12,7 @@ const base = "http://localhost:3000";
 const verify = base + "/magic/verify";
 const exchange = base + "/api/auth/magic/exchange";
 const home = base + "/app";
+const profile = base + "/api/auth/profile";
 
 export function accountMatches(account, count, user) {
   if (count === 0) return account === null;
@@ -27,6 +28,14 @@ export function redirectOnly(body) {
 export function safeFrame(url, text) {
   return [verify, home].includes(url) &&
     !/@|landing-[0-9a-f]+|[A-Za-z0-9_-]{64}|cv_live_|dash_session|cv_mint_once|token=|bearer\s|api key/i.test(text);
+}
+
+// AuthProvider records timezone and consent after a session is established.
+// Without consent no campaign, link, email, key or session data belongs here.
+export function limitedProfile(body) {
+  return body && Object.keys(body).sort().join(",") === "analytics_consent,timezone,utm_campaign,utm_medium,utm_source" &&
+    body.analytics_consent === false && body.utm_campaign === "" && body.utm_medium === "" && body.utm_source === "" &&
+    body.timezone === "UTC";
 }
 
 function fixture(email, action, expectedUser = null) {
@@ -54,12 +63,14 @@ async function attempt(browser, proof, email, token, stage, user) {
   const mobile = stage === "new";
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 };
   const context = await browser.newContext({
-    baseURL: base, viewport, hasTouch: mobile, reducedMotion: "reduce", serviceWorkers: "block",
+    baseURL: base, timezoneId: "UTC", viewport, hasTouch: mobile, reducedMotion: "reduce", serviceWorkers: "block",
   });
   const page = await context.newPage();
   page.setDefaultTimeout(45_000);
-  let confirmed = false, posts = 0, errors = 0;
+  let confirmed = false, posts = 0, profiles = 0;
+  const failures = [];
   const visits = [];
+  proof.failures = failures;
   // Remember even an immediately dismissed reveal across the document change.
   await page.addInitScript(() => {
     new MutationObserver(changes => {
@@ -76,24 +87,33 @@ async function attempt(browser, proof, email, token, stage, user) {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== base) return route.abort();
+    if (url.href === profile && req.method() === "POST" && confirmed && !replay &&
+        visits.at(-1) === "/app" && !req.headers().referer?.includes(token) &&
+        !req.postData()?.includes(token) && limitedProfile(req.postDataJSON())) {
+      profiles++;
+      return route.continue();
+    }
     if (url.pathname.includes(token) || url.search.includes(token) ||
         req.headers().referer?.includes(token) || url.pathname.startsWith("/api/proxy/keys") ||
         (url.pathname.startsWith("/api/auth/") && req.method() === "POST" && url.href !== exchange)) {
-      errors++;
+      failures.push("unexpected request or unsafe URL");
       return route.abort();
     }
     if (url.href === exchange) {
       posts++;
       if (!confirmed || posts !== 1 || req.method() !== "POST" || req.postData() !== JSON.stringify({ token })) {
-        errors++;
+        failures.push("unexpected exchange body or order");
         return route.abort();
       }
     }
     if (req.isNavigationRequest()) visits.push(url.pathname);
     return route.continue();
   });
-  page.on("pageerror", () => errors++);
-  page.on("response", r => { if (r.status() >= 500) errors++; });
+  page.on("pageerror", () => failures.push("page error"));
+  page.on("response", r => {
+    if (r.status() >= 500) failures.push("service error");
+    if (r.url() === profile && !r.ok()) failures.push("profile refused");
+  });
   const getKeys = () => context.request.get("/api/proxy/keys", { maxRedirects: 0 });
   try {
     proof.current = stage + " link confirmation";
@@ -108,6 +128,7 @@ async function attempt(browser, proof, email, token, stage, user) {
     if (!replay) await frame(page, page.getByRole("region", { name: "Finish signing in" }), stage + "-continue", proof);
 
     proof.current = stage + " exchange";
+    const synced = replay ? null : page.waitForResponse(r => r.url() === profile && r.request().method() === "POST");
     confirmed = true;
     const [reply] = await Promise.all([
       page.waitForResponse(r => r.url() === exchange).then(async r => ({
@@ -126,6 +147,7 @@ async function attempt(browser, proof, email, token, stage, user) {
       await frame(page, page.getByRole("region", { name: "Link expired or used" }), "replay-refused", proof);
     } else {
       assert(redirectOnly(reply.body));
+      assert((await synced).ok());
       await page.waitForURL(home);
       await page.getByRole("heading", { name: "Check your first part" }).waitFor();
       await page.getByRole("button", { name: "Account: " + email, includeHidden: true }).waitFor({ state: "attached" });
@@ -150,12 +172,13 @@ async function attempt(browser, proof, email, token, stage, user) {
         Object.values(store).some(value => value.includes("cv_live_")))));
     assert.deepEqual(visits, replay ? ["/magic/verify"] : ["/magic/verify", "/app"]);
     assert.equal(posts, 1);
-    assert.equal(errors, 0);
+    assert.deepEqual(failures, []);
+    assert(replay ? profiles === 0 : profiles >= 1);
     const account = fixture(email, "inspect");
     assert(accountMatches(account, stage === "returning" ? 2 : 1, user));
     proof.checks.push({
       stage, viewport, visits: [...visits], status: reply.status, session: !replay, revealSeen: false,
-      provisions: account.provisions, logins: account.logins, keys: account.keys, keyEvents: account.keyEvents,
+      profiles, provisions: account.provisions, logins: account.logins, keys: account.keys, keyEvents: account.keyEvents,
     });
     return account.user;
   } finally {
