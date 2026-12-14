@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
-import { DemoOrder, ProductDemo, type Demo } from "./product-demo";
+import { OrderUpdate, ProductDemo, type Demo } from "./product-demo";
 import styles from "./product-demo.module.css";
 
 const stories: { view: Demo; label: string; question: string; body: string; href: string; link: string }[] = [
@@ -24,7 +24,7 @@ const stories: { view: Demo; label: string; question: string; body: string; href
     view: "quantity",
     label: "Cost estimating",
     question: "What changes at 10,000 parts?",
-    body: "Change the order size to see how the cost per part moves. The lowest number on the chart may depend on a change to the design.",
+    body: "Pick an order size. We assume three parts per print bed, so setup costs the same per part. The savings depend on how much faster the team gets at finishing them.",
     href: "/teams/cost-engineering",
     link: "What goes into the estimate",
   },
@@ -45,19 +45,18 @@ export function ProductStories() {
         <h2 id="explore">One part, four decisions.</h2>
         <p>Follow a bearing housing through ScaleCAD. These results use one printer and typical rates. Your design and shop settings will change the answers.</p>
       </header>
-      <DemoOrder>
-        {stories.map(({ view, label, question, body, href, link }, index) => (
-          <article className={styles.story} key={view} id={view}>
-            <div className={styles.words}>
-              <p className={styles.step}><span>0{index + 1}</span> {label}</p>
-              <h3>{question}</h3>
-              <p>{body}</p>
-              <Link href={href}>{link} <ArrowUpRight size={17} aria-hidden="true" /></Link>
-            </div>
-            <ProductDemo view={view} />
-          </article>
-        ))}
-      </DemoOrder>
+      {stories.map(({ view, label, question, body, href, link }, index) => (
+        <article className={styles.story} key={view} id={view}>
+          <div className={styles.words}>
+            <p className={styles.step}><span>0{index + 1}</span> {label}</p>
+            <h3>{question}</h3>
+            <p>{body}</p>
+            <Link href={href}>{link} <ArrowUpRight size={17} aria-hidden="true" /></Link>
+          </div>
+          <ProductDemo view={view} />
+        </article>
+      ))}
+      <OrderUpdate />
     </section>
   );
 }

@@ -46,6 +46,8 @@ export interface WorkItem {
   progress?: number | null;
   /** Keep across reloads and tabs. */
   persist?: boolean;
+  /** This tab follows the job itself. Never save the callback with the job key. */
+  openStoredCheck?: () => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -285,6 +287,8 @@ function useStoredChecks(pathname: string) {
           const from = c.source === "link" ? c.link?.label ?? null : null;
           const name = c.part_filename ?? c.filename ?? "part";
           const known = items.get(key);
+          // Its own poll verifies the upload and job together. A list update can be older.
+          if (known?.openStoredCheck) continue;
           const followed = known ? known.state === "running" : previous.has(key);
           if (followed && c.status === "done") invalidateSavedParts();
           if (c.source === "kept") {
@@ -358,7 +362,11 @@ export function WorkBar() {
               <i style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, i.progress))})` }} />
             </span>
           ) : null}
-          <Link className="btn sm ink" href={i.href} onClick={() => i.state !== "running" && markWorkSeen(i.key)}>
+          <Link className="btn sm ink" href={i.href} onNavigate={() => {
+            if (i.state === "running") return;
+            if (i.openStoredCheck) i.openStoredCheck();
+            else markWorkSeen(i.key);
+          }}>
             Open
           </Link>
           {i.state !== "running" ? (

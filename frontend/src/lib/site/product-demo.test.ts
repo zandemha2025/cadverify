@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { availableTime, workshop, dragToFrame, turn, framePosition, costContext, quantityViews } from "./product-demo.ts";
+import { printingCosts, availableTime, workshop, dragToFrame, turn, framePosition, costContext, quantityViews } from "./product-demo.ts";
 
 test("a turn is reversible across both ends of the rotation", () => {
   assert.equal(turn(35, 1), 0);
@@ -36,7 +36,7 @@ test("demo costs compare one process on the same design and identify a condition
   assert.equal(last.units, 10000);
   assert.equal(last.unitCents, 1242);
   assert.equal(last.redesignCents, 366);
-  assert.match(costContext(last), /redesign/i);
+  assert.match(costContext(last), /requires a redesign and a switch from PLA to polypropylene/);
   assert.match(costContext(last), /3\.66/);
   assert.doesNotMatch(costContext(quantityViews[0]), /redesign/i);
 });
@@ -49,4 +49,18 @@ test("estimated printer time is independent of the size check and limited to the
   assert.equal(availableTime(120), "About 7 hours left.");
   assert.equal(availableTime(113), "The run would use all available time.");
   assert.equal(availableTime(112), "About 1 hour short.");
+});
+
+test("only labor changes with quantity for this recorded PLA housing", () => {
+  assert.deepEqual(printingCosts, { machine: 588, setup: 292, material: 90 });
+  assert.deepEqual(quantityViews.map(row => row.laborCents), [467, 379, 272]);
+  assert.deepEqual(quantityViews.map(row => [row.lowCents, row.highCents]), [
+    [1177, 1697], [1096, 1603], [994, 1491],
+  ]);
+  for (const row of quantityViews) {
+    const costs = Object.values(printingCosts).reduce((sum, value) => sum + value, row.laborCents);
+    assert.equal(costs, row.unitCents);
+    assert(row.lowCents < row.unitCents && row.unitCents < row.buyCents && row.buyCents < row.highCents);
+    assert.doesNotMatch(costContext(row), /spreads the setup cost/);
+  }
 });
