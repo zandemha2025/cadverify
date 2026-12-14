@@ -346,6 +346,18 @@ async function select(file, button = selectButton) {
   await picker.setFiles(file);
 }
 
+function watchFileTransfers() {
+  const transfers = [];
+  const recordTransfer = request => {
+    const url = new URL(request.url());
+    if (url.searchParams.has("mesh_hash") || url.pathname.includes("/uploads/multipart") ||
+      url.pathname.startsWith("/api/proxy/validate") || request.method() === "PUT" ||
+      /multipart\/form-data/i.test(request.headers()["content-type"] ?? "")) transfers.push(request.method());
+  };
+  page.on("request", recordTransfer);
+  return { transfers, recordTransfer };
+}
+
 async function checkArchiveChoice(usage) {
   const zip = await storedZip(["housing.stl", "工場/spacer.stl"].map((name, i) => ({
     name, data: new Blob([makePart(name, 20 + i).buffer]),
@@ -364,9 +376,10 @@ async function checkArchiveChoice(usage) {
       assert.equal(response.status(), 200);
       await route.fulfill({ response, json: { ...await response.json(), plan: "free", catalog } });
     });
+    await page.goto(base + "/app", { waitUntil: "networkidle" });
+    await selectButton.waitFor();
+    const { transfers, recordTransfer } = watchFileTransfers();
     try {
-      await page.goto(base + "/app", { waitUntil: "networkidle" });
-      await selectButton.waitFor();
       const before = posts.length;
       await select(file);
       const hint = drop.getByRole("status").filter({ hasText: "2 CAD files" });
@@ -392,8 +405,10 @@ async function checkArchiveChoice(usage) {
         assert.equal(await hint.count(), 0);
       }
       assert.equal(posts.slice(before).filter(p => p.startsWith("/api/proxy/")).length, 0);
+      assert.deepEqual(transfers, []);
       verified({ width, simulatedAllowance: catalog.cap, cadEntries: 2, reviewed: eligible, fileRequests: 0 });
     } finally {
+      page.off("request", recordTransfer);
       await page.unroute(usage);
     }
   }
@@ -959,10 +974,14 @@ try {
   verified({ simulated: "phone required", messagesSent: 0 });
   await provePhoneHandoff(userId);
   await page.unroute(usage);
-  await checkArchiveChoice(usage);
   await page.goto(base + "/app", { waitUntil: "networkidle" });
   await selectButton.waitFor();
   finishPublic();
+
+  // The visitor can now open a chooser. Reviewing the archive must still send no files.
+  await checkArchiveChoice(usage);
+  await page.goto(base + "/app", { waitUntil: "networkidle" });
+  await selectButton.waitFor();
 
   step("Reject empty, unsupported and oversized files inside the workspace without uploading");
   await page.setViewportSize({ width: 320, height: 568 });
@@ -989,14 +1008,7 @@ try {
   step("Compare a large STEP with the live checker limits before any file transfer");
   await drop.getByText(/Processing limits vary by file type/).waitFor();
   const before = posts.length;
-  const transfers = [];
-  const recordTransfer = request => {
-    const url = new URL(request.url());
-    if (url.searchParams.has("mesh_hash") || url.pathname.includes("/uploads/multipart") ||
-      url.pathname.startsWith("/api/proxy/validate") || request.method() === "PUT" ||
-      /multipart\/form-data/i.test(request.headers()["content-type"] ?? "")) transfers.push(request.method());
-  };
-  page.on("request", recordTransfer);
+  const { transfers, recordTransfer } = watchFileTransfers();
   try {
     const endpoint = base + "/api/proxy/uploads/capabilities?purpose=part";
     const [limits] = await Promise.all([
