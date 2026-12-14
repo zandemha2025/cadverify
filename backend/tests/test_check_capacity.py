@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 from fastapi import FastAPI
@@ -106,19 +106,26 @@ def test_lower_request_cap_can_send_an_otherwise_small_part_to_the_worker(report
     assert limits["worker"]["step"] > 2 * MIB
 
 
-def test_worker_reports_group_equal_budgets_and_publish_the_smallest_recent_one(reports, monkeypatch):
+@pytest.mark.parametrize("revision", [None, "7f2a" * 10], ids=["unversioned", "release"])
+def test_worker_reports_group_equal_budgets_and_publish_the_smallest_recent_one(reports, monkeypatch, revision):
+    monkeypatch.setenv("PROOFSHAPE_BUILD_ID", revision or "unknown")
     entries = {}
+    expected_ticks = []
     pipe = reports.pipeline.return_value
     for mb, age in [(1024, 15), (4096, 3), (4096, 0)]:
         monkeypatch.setenv("CHECK_MEMORY_BUDGET_MB", str(mb))
         stamp = NOW - timedelta(seconds=age)
         assert asyncio.run(heartbeat.write_heartbeat(reports, now=stamp)) == stamp.isoformat()
+        expected_ticks.append(call("test:heartbeat", stamp.isoformat(), ex=120))
+        if revision:
+            expected_ticks.append(call("test:heartbeat:build", f"{stamp.isoformat()}|{revision}", ex=120))
         key, mapping = pipe.zadd.call_args.args
         entries.update(mapping)
         assert key != "test:heartbeat"
         assert pipe.expire.call_args.args == (key, 90)
         assert pipe.zremrangebyscore.call_args.args == (key, "-inf", stamp.timestamp() - 90)
-    assert reports.set.await_count == pipe.execute.await_count == 3
+    assert reports.set.await_args_list == expected_ticks
+    assert pipe.execute.await_count == 3
     assert len(entries) == 2
     monkeypatch.setenv("CHECK_MEMORY_BUDGET_MB", "8192")
     reports.zrangebyscore.return_value = [(b.encode(), ts) for b, ts in entries.items()]
