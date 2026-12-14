@@ -32,10 +32,19 @@ export function emailTier(email: string): EmailTier | null {
   return PERSONAL_EMAIL_DOMAINS.has(domain) ? "personal" : "work";
 }
 
-/** The chip and line shown under an email field. */
-export function tierHint(email: string, free: { work: number; personal: number }): { tone: "ok" | "warn" | "unk"; chip: string; text: string } {
+type Limits = { work: number; personal: number };
+
+export function freeCheckLimits(free: Limits): string {
+  return `Up to ${free.work} free checks per work email or ${free.personal} per personal email. Previous checks count.`;
+}
+
+/** The email predicts a limit. Only the signed-in account knows the balance. */
+export function tierHint(email: string, free: Limits): { tone: "ok" | "warn" | "unk"; chip: string; text: string } {
   const tier = emailTier(email);
-  if (tier === "work") return { tone: "ok", chip: `${free.work} free checks`, text: "Work email" };
-  if (tier === "personal") return { tone: "warn", chip: `${free.personal} free checks`, text: `Personal email · work email gets ${free.work}` };
-  return { tone: "unk", chip: "Free checks", text: `Work email ${free.work} · personal ${free.personal}` };
+  if (!tier) return { tone: "unk", chip: "Free to start", text: freeCheckLimits(free) };
+  return {
+    tone: tier === "work" ? "ok" : "warn",
+    chip: `Up to ${free[tier]} free checks`,
+    text: `${tier === "work" ? "Work" : "Personal"} email. Previous checks count.`,
+  };
 }

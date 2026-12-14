@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowRight, Check, Mail } from "lucide-react";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
 import { authErrorMessage } from "@/lib/api-recovery";
-import { emailTier } from "@/components/v4/moments/email-tier";
+import { emailTier, freeCheckLimits, tierHint } from "@/components/v4/moments/email-tier";
 import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import { siteSignupMethod } from "@/lib/public-signup";
 import { loginHrefForReturnPath, safeLocalPath } from "@/lib/safe-return-path";
@@ -27,6 +27,7 @@ export function SignupEmailForm() {
   const [token, setToken] = useState<string | null>(null);
   const [reset, setReset] = useState(0);
   const tier = emailTier(email);
+  const hint = tierHint(email, freeChecks);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -66,7 +67,7 @@ export function SignupEmailForm() {
   );
   if (siteSignupMethod(siteKey, passwordSignup) !== "magic") return <div className="cv-signup-card">
     {passwordSignup ? <>
-      <p>Create your account with an email and password. New accounts start with {freeChecks.work} free checks for work email or {freeChecks.personal} for personal email.</p>
+      <p>Create your account with an email and password. {freeCheckLimits(freeChecks)}</p>
       <Link className="cv-button" href={signupHref(next)}>Try ScaleCAD free<ArrowRight size={16} aria-hidden="true" /></Link>
       <p className="cv-signup-terms">No credit card. <SignupDataNote /></p>
     </> : <p>Contact your organization administrator to create an account.</p>}
@@ -82,12 +83,11 @@ export function SignupEmailForm() {
       </div>
     ) : <>
       <form onSubmit={submit}>
-        <label htmlFor={id}>Work email</label>
+        <label htmlFor={id}>Email</label>
         <input id={id} name="email" type="email" autoComplete="email" required readOnly={busy} maxLength={320} placeholder="you@company.com" value={email} onChange={event => setEmail(event.target.value)} aria-describedby={`${id}-tier`} />
         <p id={`${id}-tier`} className="cv-email-tier" data-tier={tier || "empty"} aria-live="polite">
-          {tier === "personal" ? <><strong>New personal accounts start with {freeChecks.personal} free checks.</strong> Use your work email to start with {freeChecks.work}.</>
-            : tier === "work" ? <><Check size={16} aria-hidden="true" /><strong>New work accounts start with {freeChecks.work} free checks.</strong></>
-              : `New accounts start with ${freeChecks.work} free checks for work email or ${freeChecks.personal} for personal email.`}
+          {tier === "work" && <Check size={16} aria-hidden="true" />}
+          <span><strong>{hint.chip}.</strong> {hint.text}</span>
         </p>
         {siteKey ? <TurnstileWidget siteKey={siteKey} nonce={nonce} resetSignal={reset} onToken={setToken} /> : <p>Email sign-up is unavailable in this environment. <Link href={login}>Log in</Link> or <Link href="/contact">contact us</Link>.</p>}
         {error && <p role="alert">{error}</p>}

@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AuthField, AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
+import { freeCheckLimits } from "@/components/v4/moments/email-tier";
 import { AUTH_HOME, authLanding } from "@/lib/auth-landing";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { twoStepHref } from "@/components/two-step/href";
@@ -181,7 +182,7 @@ export function LoginForm({
               value={magicEmail}
               error={magicError}
               onChange={(e) => setMagicEmail(e.target.value)}
-              hint={freeChecks && !magicError ? `New here? A work email gets ${freeChecks.work} free checks, a personal one ${freeChecks.personal}. No credit card.` : undefined}
+              hint={freeChecks && !magicError ? `New here? ${freeCheckLimits(freeChecks)} No credit card.` : undefined}
             />
             <TurnstileWidget
               siteKey={turnstileSiteKey}

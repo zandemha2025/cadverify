@@ -14,9 +14,9 @@ test("not an address yet", () => {
   for (const v of ["", "austin", "austin@", "austin@acme", "a b@acme.com", "@acme.com"]) assert.equal(emailTier(v), null, v);
 });
 
-test("hint text uses the live allowance sizes", () => {
+test("the limit follows each email and includes earlier checks", () => {
   const free = { work: 15, personal: 3 };
-  assert.deepEqual(tierHint("a@acme-aero.com", free), { tone: "ok", chip: "15 free checks", text: "Work email" });
-  assert.deepEqual(tierHint("a@gmail.com", free), { tone: "warn", chip: "3 free checks", text: "Personal email · work email gets 15" });
-  assert.deepEqual(tierHint("a", { work: 20, personal: 5 }), { tone: "unk", chip: "Free checks", text: "Work email 20 · personal 5" });
+  assert.deepEqual(tierHint("a@acme-aero.com", free), { tone: "ok", chip: "Up to 15 free checks", text: "Work email. Previous checks count." });
+  assert.deepEqual(tierHint("a@gmail.com", free), { tone: "warn", chip: "Up to 3 free checks", text: "Personal email. Previous checks count." });
+  assert.deepEqual(tierHint("a", { work: 20, personal: 5 }), { tone: "unk", chip: "Free to start", text: "Up to 20 free checks per work email or 5 per personal email. Previous checks count." });
 });

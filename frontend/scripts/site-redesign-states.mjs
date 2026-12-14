@@ -340,7 +340,7 @@ try {
   }
   await create.click();
   await page.waitForURL(url=>url.pathname==='/signup');
-  await page.getByRole('textbox',{name:'Work email',exact:true}).waitFor();
+  await page.getByRole('textbox',{name:'Email',exact:true}).waitFor();
   assert.equal(await page.locator('header').count(),1,'Signup has one navigation after a client transition');
   await companyLink('Sign in with your company account');
   assert.equal(magicRequests,0,'Navigation cannot request an email');
@@ -349,7 +349,7 @@ try {
   const directedSignup='/signup?next='+encodeURIComponent(destination);
   blockChallenge=true;
   const signUpPage = await page.goto(base+directedSignup);
-  const email=page.getByRole('textbox',{name:'Work email',exact:true});
+  const email=page.getByRole('textbox',{name:'Email',exact:true});
   const send=page.getByRole('button',{name:'Try ScaleCAD free',exact:true});
   await blocked.waitFor();
   assert(await send.isDisabled());
@@ -384,11 +384,11 @@ try {
   await email.waitFor();
   assert.equal(magicRequests,0);
   evidence.checks.push('Switching from signup to sign-in and back preserves the requested workspace page');
-  await page.getByText('New accounts start with 15 free checks for work email or 3 for personal email.',{exact:true}).waitFor();
+  await page.locator('.cv-email-tier').filter({hasText:'Free to start. Up to 15 free checks per work email or 3 per personal email. Previous checks count.'}).waitFor();
   await email.fill('person@gmail.com');
-  await page.getByText('New personal accounts start with 3 free checks.',{exact:true}).waitFor();
+  await page.locator('.cv-email-tier').filter({hasText:'Up to 3 free checks. Personal email. Previous checks count.'}).waitFor();
   await email.fill('Engineer+cell@factory.example');
-  await page.getByText('New work accounts start with 15 free checks.',{exact:true}).waitFor();
+  await page.locator('.cv-email-tier').filter({hasText:'Up to 15 free checks. Work email. Previous checks count.'}).waitFor();
   await page.getByRole('button',{name:'Try ScaleCAD free',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'Email delivery is temporarily unavailable.'}).waitFor();
   assert.equal(receivedEmail,'Engineer+cell@factory.example');
