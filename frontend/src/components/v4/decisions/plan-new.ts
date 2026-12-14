@@ -6,6 +6,9 @@ type Entry = [name: string, label: string, format?: Format, optional?: boolean];
 type Section = { title: string; hint: string; fields: Entry[]; together?: boolean };
 
 const yesNo = { yes: "Yes", no: "No" };
+export const toolingActions = {
+  reuse: "Reuse", refurbish: "Refurbish", replace: "Replace", "second tool": "Second tool", outsource: "Outsource",
+};
 const title: Entry = ["title", "Scenario name"];
 const schedule: Section = {
   title: "Shared equipment · optional",
@@ -71,7 +74,7 @@ export const planSections: Record<Sector, Section[]> = {
   tooling: [
     {
       title: "Product and size",
-      hint: "Plan one size in usable pairs. Each side needs its own use ID and a reference to its geometry.",
+      hint: "Start with one size. Each side needs its own use ID and geometry reference. Add sizes and alternatives after preview.",
       fields: [
         title, ["style", "Style"], ["season", "Season"], ["market", "Market"], ["size", "Size"],
         ["revision", "Design revision"],
@@ -105,11 +108,9 @@ export const planSections: Record<Sector, Section[]> = {
     },
     {
       title: "Tooling option and costs",
-      hint: "Compare one option with your shift. Use US dollars for any known costs. An empty amount stays unknown.",
+      hint: "Start with one option. Leave unknown costs and targets blank. Enter known amounts in US dollars.",
       fields: [
-        ["action", "Option to check", {
-          reuse: "Reuse", refurbish: "Refurbish", replace: "Replace", "second tool": "Second tool", outsource: "Outsource",
-        }],
+        ["action", "Option to check", toolingActions],
         ["stop_min", "Stopped minutes", "count"], ["available_cycles", "Cycles available for this option", "count"],
         ["start_cost", "Cost per start · USD", "amount", true], ["setup_cost", "Setup cost per size · USD", "amount", true],
         ["target", "Target per pair · USD", "amount", true], ["fee", "Option fee · USD", "amount", true],
@@ -119,7 +120,7 @@ export const planSections: Record<Sector, Section[]> = {
   ],
 };
 
-function invalid(format: Format, text: string): string | null {
+export function planValueError(format: Format, text: string): string | null {
   if (typeof format === "object") return Object.hasOwn(format, text) ? null : "Choose a listed option.";
   if (format === "text") return validScenarioName(text) ? null : "Enter up to 160 characters on one line.";
   if (format === "currency") return /^[a-zA-Z]{3}$/.test(text) ? null : "Use three letters for the currency.";
@@ -239,7 +240,7 @@ export function fullPlan(sector: Sector, data: FormData, usage: { id: string; ve
         if (optional) continue;
         return issue(name, "Complete “" + label + "” to continue.");
       }
-      const error = invalid(format, text);
+      const error = planValueError(format, text);
       if (error) return issue(name, label + " — " + error);
     }
   }

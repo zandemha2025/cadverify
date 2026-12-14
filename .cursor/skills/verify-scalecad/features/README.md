@@ -22,6 +22,7 @@ The automatic browser loop covers sharing and supplier quotes. HTTP tests cover 
 
 Use [planning evidence](../../../../docs/enterprise/planning-evidence.md) and the hosted planning and footwear journeys.
 
+* In `planning-guide-browser.mjs`, clear the target. Check the $280.80 total and the missing fee limit. Start a separate unpriced plan. Add size M and replacement. At 90% yield, 60 and 120 pairs require 201 starts. Check the two time gaps (102 and zero minutes) and unknown costs at 320 and 1280 pixels. Reload and replay version 1. Match the saved inputs and result hash to the preview. Adding demand must leave the original two uses intact.
 * In **Reconcile inventory and four routes**, give the two suppliers the same spend reference. Open Finance. Both lines must explain the duplicate. Check that the total and spend shares disappear while capacity stays at 11. Look for `spend-line-held.png`.
 * In **tooling-ramp**, suspend the destination from day six through day eight. The planned transfer is day five. The actual receipt and installation fall inside the suspension. Check `transfer-site-dates.png` and confirm the result has no assignments or arrival.
 * Run `backend/tests/test_planning_pilot.py` with the complete 180-pair return, then remove its budget. Compare the one-cent forecast error, the missing budget gap and the cost hold. A partial invoice cannot establish the error for the whole order.

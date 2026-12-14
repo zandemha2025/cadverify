@@ -6,6 +6,8 @@ import { detachWorksheets, worksheetChoices, worksheetLabels } from "./plan-file
 import { StockChange, OccurrenceChange } from "./plan-changes";
 import { ShiftChange } from "./plan-shift";
 import { Trial, applyTrial } from "./plan-trial";
+import { toolingActions } from "./plan-new";
+import { editToolingRows, toolingRows } from "./plan-tooling";
 import { Field, Save } from "./components";
 import { titleCase } from "./domain";
 import {
@@ -486,6 +488,98 @@ function PagedFields({
   );
 }
 
+type Addition = { id: number; kind: "size" | "alternative" };
+
+function ToolingChanges({ inputs, mark }: { inputs: Inputs; mark: () => void }) {
+  const [pending, change] = useState<Addition[]>([]);
+  const sequence = useRef(0);
+  const rows = toolingRows(inputs);
+  if (!rows) return null;
+  const sizes = pending.filter((row) => row.kind === "size").length;
+  function add(kind: Addition["kind"]) {
+    change([...pending, { id: sequence.current++, kind }]);
+    mark();
+  }
+  return (
+    <>
+      <div className="desk-actions">
+        <button type="button" className="btn sm" disabled={sizes >= rows.sizeSlots} onClick={() => add("size")}>
+          Add size
+        </button>
+        <button
+          type="button"
+          className="btn sm"
+          disabled={pending.length - sizes >= rows.available.length}
+          onClick={() => add("alternative")}
+        >
+          Add alternative
+        </button>
+      </div>
+      {rows.invoiceLock && <p className="desk-note">Alternatives are fixed until invoices have a comparison route.</p>}
+      {pending.map(({ id, kind }, index) => (
+        <fieldset key={id} className="desk-stack">
+          <legend>New {kind} · {index + 1}</legend>
+          {kind === "size" ? (
+            <>
+              <p className="desk-note">This adds demand only. Match the left and right parts separately.</p>
+              <div className="desk-grid">
+                <Field label="Size">
+                  <input name="new_size" required autoFocus dir="auto" />
+                </Field>
+                <Field label="Usable pairs">
+                  <input name="new_pairs" type="number" min="1" max="100000000" required />
+                </Field>
+              </div>
+            </>
+          ) : (
+            <div className="desk-grid">
+              <Field label="Alternative">
+                <select name="new_action" defaultValue="" required autoFocus>
+                  <option value="">Choose</option>
+                  {Object.entries(toolingActions).map(([action, label]) =>
+                    rows.available.includes(action) && <option key={action} value={action}>{label}</option>
+                  )}
+                </select>
+              </Field>
+              <Field label="Stopped minutes">
+                <input name="new_stop" type="number" min="0" max="100000000" required />
+              </Field>
+              <Field label="Available cycles">
+                <input name="new_cycles" type="number" min="0" max="100000000" required />
+              </Field>
+              <Field label="Optional fee · USD">
+                <input name="new_fee" type="number" min="0" max="10000000000" step="0.01" placeholder="Unknown" />
+              </Field>
+            </div>
+          )}
+          <div className="desk-actions">
+            <button type="button" className="btn ghost sm" onClick={() => change(pending.filter((row) => row.id !== id))}>
+              Cancel {kind}
+            </button>
+          </div>
+        </fieldset>
+      ))}
+      {(rows.removableSizes.length > 0 || rows.removableActions.length > 0) && (
+        <details className="desk-fold">
+          <summary>Remove sizes or alternatives</summary>
+          <p>Keep at least one size and one alternative. Linked rows stay in the order.</p>
+          {rows.removableSizes.map((size) => (
+            <label className="desk-check" key={size}>
+              <input type="checkbox" name="drop_size" value={size} />
+              <span>Remove size <bdi>{size}</bdi></span>
+            </label>
+          ))}
+          {rows.removableActions.map((action) => (
+            <label className="desk-check" key={action}>
+              <input type="checkbox" name="drop_action" value={action} /> Remove alternative {titleCase(action)}
+            </label>
+          ))}
+        </details>
+      )}
+    </>
+  );
+}
+
 export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, historical, fieldRef }: Props) {
   const calendar = editableCalendar(plan.inputs);
   const editable = editableConfirmations(calendar);
@@ -526,6 +620,7 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, his
       const edits = fieldEdits(groups, editable, data, (g, i) => pages.current[g]?.(i));
       const detach = worksheets.filter((name) => data.has("detach_" + name));
       const draft = applyEdits(detachWorksheets(editable, detach), edits);
+      editToolingRows(draft, data);
       applyWindow(draft, data);
       addStockMovement(draft, data);
       const timing = finishCalendar(draft, plan.inputs);
@@ -626,6 +721,7 @@ export function PlanFields({ plan, preview, mark, dirty, busy, savedVersion, his
             )}
             <ShiftChange inputs={plan.inputs} />
             <StockChange plan={plan} />
+            {plan.sector === "tooling" && <ToolingChanges inputs={editable} mark={mark} />}
             <OccurrenceChange plan={plan} />
             {groups.map((group, index) => (
               <PagedFields

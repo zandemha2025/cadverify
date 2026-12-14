@@ -89,3 +89,41 @@ test("the library withholds the same outdated recommendation as the opened resul
   assert.doesNotMatch(html, /fits the modeled limits/);
   assert.match(render({ ...record, stale: false, recheck_footwear: false, status: "review" }, true), /fits the modeled limits/);
 });
+
+function optionCard(costs: Record<string, unknown>, target: number | null = null) {
+  const current = structuredClone(record);
+  current.stale = current.recheck_footwear = false;
+  Object.assign(current.inputs.tooling, { target_cents_per_pair: target });
+  Object.assign(current.report.sector.options[0], {
+    plan: "hold", required_min: 552, short_min: 102, cycles_short: 0,
+    total_cents: null, rounded_pair_cents: null, fee_ceiling_cents: null, over_target_cents: null,
+    fee_by_size_cents: {}, ...costs,
+  });
+  const card = render(current).match(/<article class="plan-choice">[\s\S]*?<\/article>/);
+  assert.ok(card);
+  return card[0];
+}
+
+test("unknown option costs keep the timing visible and omit empty fee details", () => {
+  const card = optionCard({});
+  assert.match(card, /Cost unknown/);
+  assert.match(card, /552 min required · 102 min short/);
+  assert.doesNotMatch(card, /Fee by size|Maximum separate fee|per accepted pair|\$0\.00/);
+  const known = optionCard({ total_cents: 28080, rounded_pair_cents: 156 });
+  assert.match(known, /\$280\.80/);
+  assert.match(known, /\$1\.56 per accepted pair/);
+  assert.match(known, /No target entered/);
+  assert.doesNotMatch(known, /Cost unknown|matches the target/);
+});
+
+test("confirmed zeroes keep the option fee, allocation, pair cost and exact target comparison", () => {
+  const card = optionCard({
+    total_cents: 0, rounded_pair_cents: 0, fee_ceiling_cents: 0, over_target_cents: 0,
+    variance_cents: 0, fee_by_size_cents: { S: 0 },
+  }, 0);
+  assert.match(card, /Maximum separate fee · \$0\.00/);
+  assert.match(card, /\$0\.00 per accepted pair/);
+  assert.match(card, /Fee by size/);
+  assert.match(card, /Order cost matches the target/);
+  assert.doesNotMatch(card, /Cost unknown|No target entered/);
+});

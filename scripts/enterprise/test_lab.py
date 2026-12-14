@@ -60,6 +60,45 @@ class ScenarioTests(unittest.TestCase):
         tools["options"][0]["available_cycles"] = 200
         self.assertEqual(lab.tooling(tools)["options"][0]["plan"], "hold")
 
+    def test_timing_without_prices_or_budget(self):
+        tools = self.case["tooling"]
+        tools["shift_min"] = tools["committed_min"] + 450
+        tools["target_cents_per_pair"] = None
+        del tools["cost_cents_per_start"], tools["setup_cents_per_size"]
+        for option in tools["options"]:
+            del option["fee_cents"]
+        report = lab.run(self.case)["tooling"]
+        self.assertEqual(report["starts"], {"S": 67, "M": 134})
+        self.assertEqual([o["required_min"] for o in report["options"]], [552, 432])
+        self.assertEqual([o["short_min"] for o in report["options"]], [102, 0])
+        for option in report["options"]:
+            self.assertEqual(option["plan"], "hold")
+            for key in ("total_cents", "variance_cents", "over_target_cents", "each_pair_cents"):
+                self.assertIsNone(option[key])
+        self.assertNotIn("cost_cents_per_start", tools)
+        self.assertNotIn("fee_cents", tools["options"][0])
+
+    def test_unknown_target_preserves_total_and_zero_is_a_price(self):
+        tools = self.case["tooling"]
+        tools["shift_min"] = 1000
+        del tools["target_cents_per_pair"]
+        first = lab.tooling(tools)["options"][0]
+        self.assertEqual(first["total_cents"], 28080)
+        self.assertIsNone(first["variance_cents"])
+        self.assertEqual(first["plan"], "hold")
+        tools.update(cost_cents_per_start=0, setup_cents_per_size=0, target_cents_per_pair=0)
+        tools["options"][0]["fee_cents"] = 0
+        first = lab.tooling(tools)["options"][0]
+        self.assertEqual((first["total_cents"], first["variance_cents"], first["plan"]), (0, 0, "review"))
+        for key in ("cost_cents_per_start", "setup_cents_per_size", "target_cents_per_pair"):
+            for bad in (-1, "0", False, 1.25):
+                with self.subTest(key=key, value=bad), self.assertRaises(ValueError):
+                    lab.tooling({**tools, key: bad})
+        for key in ("cost_cents_per_start", "setup_cents_per_size"):
+            first = lab.tooling({**tools, key: None})["options"][0]
+            self.assertIsNone(first["total_cents"])
+            self.assertEqual(first["plan"], "hold")
+
     def test_bad_yield(self):
         for y in (0, -1, 101, True, "90"):
             with self.assertRaises(ValueError):

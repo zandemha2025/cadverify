@@ -34,22 +34,20 @@ def spares(case):
 def tooling(case):
     for qty in case["accepted_pairs"].values():
         _count(qty, 1)
-    for key in (
-        "shift_min",
-        "committed_min",
-        "target_cents_per_pair",
-        "minutes_per_start",
-        "setup_min_per_size",
-        "cost_cents_per_start",
-        "setup_cents_per_size",
-    ):
-        _count(case[key], 1 if key == "minutes_per_start" else 0)
-    for option in case["options"]:
+    for key in ("shift_min", "committed_min", "setup_min_per_size"):
+        _count(case[key])
+    _count(case["minutes_per_start"], 1)
+    prices = {key: case.get(key) for key in ("target_cents_per_pair", "cost_cents_per_start", "setup_cents_per_size")}
+    for value in prices.values():
+        if value is not None:
+            _count(value)
+    options = [{"fee_cents": None, **option} for option in case["options"]]
+    for option in options:
         _count(option["stop_min"])
         _count(option["available_cycles"])
         if option["fee_cents"] is not None:
             _count(option["fee_cents"])
-    return compute_tooling(case)
+    return compute_tooling({**case, **prices, "options": options})
 
 
 def run(case):

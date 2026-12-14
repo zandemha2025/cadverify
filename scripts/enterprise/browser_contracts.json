@@ -265,11 +265,14 @@
     "artifact": "held-job.png"
   },
   "planning-guide": {
-    "minimum": 31,
+    "minimum": 41,
     "required": [
       "Blank freight is unknown",
       "Price and time permit internal review only",
-      "A yield shock changes starts, time and fee"
+      "A yield shock changes starts, time and fee",
+      "A known total stays visible without a target",
+      "Two sizes need 201 starts and both unpriced options stay on hold",
+      "Reopening preserves the quantities and unknown costs without adding any part matches"
     ],
     "artifact": "guide-1280.png"
   },

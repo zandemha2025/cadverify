@@ -241,6 +241,7 @@ function Stock({ plan }: { plan: Simulation }) {
 function Tools({ plan, invoice }: { plan: Simulation; invoice: ReturnType<typeof invoiceComparison> }) {
   const result = invoice?.sector ?? plan.report.sector;
   const hasBid = !!readPath(plan.inputs, ["tooling", "bid"]);
+  const noTarget = readPath(plan.inputs, ["tooling", "target_cents_per_pair"]) === null;
   const unscoped = !!readPath(result, ["bid_missing"]) && readPath(result, ["converted_bid_cents"]) != null;
   return (
     <>
@@ -368,12 +369,14 @@ function Tools({ plan, invoice }: { plan: Simulation; invoice: ReturnType<typeof
               <b>{titleCase(row.action)}</b>
               <Badge status={row.plan} />
             </div>
-            <strong>{moneyOutput(row.total_cents)}</strong>
-            {row.fee_ceiling_cents !== undefined && (
+            <strong>{row.total_cents == null ? "Cost unknown" : moneyOutput(row.total_cents)}</strong>
+            {row.fee_ceiling_cents != null && (
               <p>Maximum separate fee · {moneyOutput(row.fee_ceiling_cents)}</p>
             )}
-            <p>{moneyOutput(row.rounded_pair_cents)} per accepted pair</p>
-            <p dir="auto">{orderTarget(row)?.text ?? "Target comparison unavailable"}</p>
+            {row.rounded_pair_cents != null && <p>{moneyOutput(row.rounded_pair_cents)} per accepted pair</p>}
+            <p dir="auto">
+              {noTarget ? "No target entered." : orderTarget(row)?.text ?? "Target comparison unavailable"}
+            </p>
             {row.calendar ? (
               <details className="desk-fold">
                 <summary>{titleCase(row.action)} calendar</summary>
@@ -398,7 +401,7 @@ function Tools({ plan, invoice }: { plan: Simulation; invoice: ReturnType<typeof
                 Even after service, at most {row.cycle_limit.available} cycles remain for this order.
               </p>
             )}
-            {row.fee_by_size_cents && (
+            {row.fee_by_size_cents && Object.keys(row.fee_by_size_cents).length > 0 && (
               <details className="desk-fold">
                 <summary>Fee by size</summary>
                 <Facts

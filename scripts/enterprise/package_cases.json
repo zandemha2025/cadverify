@@ -957,11 +957,20 @@
       {
         "journey": "footwear",
         "label": "Week one stays 120 pairs short even though the final total is 180"
+      },
+      {
+        "journey": "planning-guide",
+        "label": "Two sizes need 201 starts and both unpriced options stay on hold"
+      },
+      {
+        "journey": "planning-guide",
+        "label": "Reopening preserves the quantities and unknown costs without adding any part matches"
       }
     ],
     "tests": [
       "backend/tests/test_planning_weekly_demand.py::test_later_production_cannot_erase_the_first_missed_week",
-      "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples"
+      "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples",
+      "scripts/enterprise/test_lab.py::ScenarioTests.test_timing_without_prices_or_budget"
     ],
     "gap": "Compare the weekly plan with staffed shifts, observed yields and actual delivery dates."
   },
@@ -996,11 +1005,16 @@
       {
         "journey": "footwear",
         "label": "Restoring the route and all eight uses recovers the 270 dollar bid"
+      },
+      {
+        "journey": "planning-guide",
+        "label": "A known total stays visible without a target"
       }
     ],
     "tests": [
       "backend/tests/test_planning_tool_bid.py::test_omission_of_a_scoped_route_withholds_the_converted_bid",
-      "backend/tests/test_planning_entered.py::test_missing_tool_prices_suppress_dependent_comparisons_but_not_known_totals"
+      "backend/tests/test_planning_entered.py::test_missing_tool_prices_suppress_dependent_comparisons_but_not_known_totals",
+      "scripts/enterprise/test_lab.py::ScenarioTests.test_unknown_target_preserves_total_and_zero_is_a_price"
     ],
     "gap": "Confirm quotes, freight, duties and exchange rates for the actual route."
   },

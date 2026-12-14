@@ -1,3 +1,5 @@
+import { titleCase } from "./domain";
+import { toolingCostNote } from "./plan-tooling";
 import {
   applyEdits,
   moneyOutput,
@@ -87,41 +89,33 @@ function spareExample(plan: Simulation) {
 function toolingExample(plan: Simulation) {
   const result = plan.report.sector;
   const options = rowsAt(plan.inputs, ["tooling", "options"]);
-  const index = options.findIndex((row) => row.action === "refurbish");
-  const repair = result.options?.find((row) => row.action === "refurbish");
+  const choice = result.options?.find((row) => row.action === "refurbish") ?? result.options?.[0];
+  const index = options.findIndex((row) => row.action === choice?.action);
   const trials: Trial[] = [];
-  const shift = repair?.shift_needed_min;
-  if (shift && shift <= 100000000 && !repair?.calendar)
+  const shift = choice?.shift_needed_min;
+  if (shift && shift <= 100000000 && !choice?.calendar)
     trials.push({ label: "Test a " + shift + "-minute shift", changes: [[["tooling", "shift_min"], shift]] });
   const fee = ["tooling", "options", index, "fee_cents"];
-  if (index >= 0 && repair?.fee_ceiling_cents != null)
+  if (index >= 0 && choice?.fee_ceiling_cents != null)
     trials.push({
-      label: "Try the " + moneyOutput(repair.fee_ceiling_cents) + " fee limit",
-      changes: [[fee, repair.fee_ceiling_cents]],
+      label: "Try the " + moneyOutput(choice.fee_ceiling_cents) + " fee limit",
+      changes: [[fee, choice.fee_ceiling_cents]],
     });
   trials.push({ label: "Test 80% paired yield", changes: [[["tooling", "paired_yield_percent"], 80]] });
-  if (index >= 0 && !options[index].fee_included)
-    trials.push({ label: "Clear the refurbish fee", changes: [[fee, null]] });
+  if (choice && index >= 0 && !options[index].fee_included)
+    trials.push({ label: "Clear the " + choice.action + " fee", changes: [[fee, null]] });
   const heading =
     result.cycles == null
       ? "Enter the expected share of usable pairs."
       : result.pairs + " usable pairs require " + result.cycles + " starts.";
-  const note = repair
-    ? "Refurbishment needs " +
-      repair.required_min +
+  const note = choice
+    ? (choice.action === "refurbish" ? "Refurbishment" : titleCase(choice.action)) + " needs " +
+      choice.required_min +
       " minutes including setup and downtime. The shift has " +
       result.free_min +
       " minutes after commitments."
-    : "Check the yield and the refurbishment option before comparing time.";
-  const money =
-    repair?.over_target_cents == null
-      ? "Cost stays unknown until the fee and all separate charges have values."
-      : repair.over_target_cents > 0
-        ? "The total is " +
-          moneyOutput(repair.over_target_cents) +
-          " above target. Extra time alone cannot close that gap."
-        : "The total meets the cost target. Check the time and tool life separately.";
-  return { heading, note, money, trials };
+    : "Check the yield before comparing time.";
+  return { heading, note, money: toolingCostNote(choice), trials };
 }
 
 type Props = { plan: Simulation; preview: (values: Inputs) => void; busy: boolean; dirty: boolean };

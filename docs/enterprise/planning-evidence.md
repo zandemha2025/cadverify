@@ -38,6 +38,12 @@ Open **Decisions → Planning** in the isolated workshop. These two examples use
 
 ### Can the shop refurbish the fixture in time and on budget?
 
+**If you have no quote**, choose **Plan footwear tooling**. Start with size S, 60 accepted pairs and 90% paired yield. Enter 540 shift minutes, 90 committed minutes, two minutes per start and 15 minutes of setup per size. Choose refurbishment with 120 minutes of downtime and 360 available cycles. Leave prices and the target blank.
+
+After the first preview, choose **Assumptions** on a phone. **Add size** M with 120 pairs. **Add alternative** for replacement with zero downtime and 500 available cycles. Run the scenario. Rounding each size up takes 67 + 134 starts. The two setups add 30 minutes. Refurbishment needs 552 minutes and misses by 102. Replacement needs 432 of the 450 free minutes. Both costs stay unknown. Adding demand for M supplies neither a CAD match nor a fixture approval. Save the plan and reopen it to check the quantities.
+
+**If you have costs but no budget**, choose **Try footwear tooling** and clear **Target per pair**. Run the scenario. The $280.80 total remains visible. Reset the assumptions before testing these changes.
+
 1. Choose **Try footwear tooling**. In **Tool life and alternatives**, change additional freight for refurbishment from $0 to $10. Run again. The fee limit falls from $79.20 to $69.20. Replacement still allows $79.20. Clear the freight amount and run again. With that charge unknown, the refurbishment total and suggested fee disappear.
 2. Choose **Reset assumptions**, then **Discard changes**. At 90% yield, 60 small and 120 medium pairs need 67 and 134 starts respectively. **Test a 642-minute shift** allows 552 minutes for refurbishment after 90 minutes of earlier commitments. Cost still exceeds the target by $10.80.
 3. Choose **Try the $79.20 fee limit**. The total reaches the $270 target. The option passes to internal review. A shift calculation cannot promise a shipment date.
