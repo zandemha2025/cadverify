@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { accessReader, allowanceNote, initialAccess, uploadAccess } from "./upload-access.ts";
+
+const trial = { plan: "trial", unlimited: false, used: 1, cap: 5, remaining: 4, phone_verification_required: false };
+const phone = { ...trial, phone_verification_required: true };
+const org = (role: string, id = "home") => ({ org_id: id, name: "الرسم 部品", org_role: role, is_active: true });
+const group = (role: string) => ({ active_org_id: "home", organizations: [org(role)] });
+const team = group("member");
+
+test("the two answers must identify one active membership and a known phone decision", () => {
+  assert.equal(initialAccess.uploadAccess, "pending");
+  for (const missing of [null, {}, { ...trial, phone_verification_required: undefined },
+    { ...trial, phone_verification_required: "false" }, { ...trial, remaining: -1 }, { ...trial, remaining: 6 }]) {
+    assert.equal(uploadAccess(missing, team).uploadAccess, "failed");
+  }
+  for (const broken of [null, {}, group("unknown"), { ...team, active_org_id: "another" },
+    { ...team, organizations: [org("admin"), org("viewer")] },
+    { ...team, organizations: [org("admin"), org("viewer", "other")] }]) {
+    assert.equal(uploadAccess(trial, broken).uploadAccess, "failed");
+  }
+});
+
+test("only active members and admins pass, including a counted part at zero remaining and a genuine unlimited plan", () => {
+  const mixed = { ...team, organizations: [{ ...org("admin", "other"), is_active: false }, org("viewer")] };
+  assert.equal(uploadAccess(trial, mixed).uploadAccess, "viewer");
+  assert.equal(uploadAccess(phone, mixed).uploadAccess, "viewer");
+  assert.equal(uploadAccess(phone, team).uploadAccess, "phone");
+  assert.equal(uploadAccess({ ...trial, used: 5, remaining: 0 }, team).uploadAccess, "ready");
+  const pilot = { ...trial, plan: "pilot", unlimited: true, cap: null, used: null, remaining: null };
+  assert.equal(uploadAccess(pilot, group("admin")).uploadAccess, "ready");
+});
+
+test("a refresh in another workspace never transfers a waiting file to it", () => {
+  const first = uploadAccess(trial, team);
+  const failed = uploadAccess(trial, null, first);
+  const different = uploadAccess(trial, { active_org_id: "new", organizations: [org("member", "new")] }, failed);
+  assert.equal(different.uploadAccess, "changed");
+  assert.equal(uploadAccess(trial, team, different).uploadAccess, "changed");
+});
+
+test("the picker never promises a check from an empty or unlimited allowance", () => {
+  assert.equal(allowanceNote(null), null);
+  assert.equal(allowanceNote(uploadAccess(trial, team).usage), null);
+  const empty = uploadAccess({ ...trial, used: 5, remaining: 0 }, team);
+  assert.match(allowanceNote(empty.usage) ?? "", /No new checks left.*recheck a file/);
+  const unlimited = uploadAccess({ ...trial, plan: "pilot", unlimited: true, cap: null, used: null, remaining: null }, team);
+  assert.equal(allowanceNote(unlimited.usage), "Checks aren’t counted on your plan.");
+});
+
+test("a departed page cannot unlock files after either lookup finishes", async () => {
+  const roles = Promise.withResolvers<Response>();
+  const seen: string[] = [];
+  const reader = accessReader(next => seen.push(next.uploadAccess), async url =>
+    url === "/api/proxy/orgs" ? roles.promise : Response.json(trial));
+  const pending = reader.refresh();
+  reader.cancel();
+  roles.resolve(Response.json(team));
+  await pending;
+  assert.deepEqual(seen, ["pending"]);
+});
+
+test("a late grant cannot overtake the new phone requirement, failed read or retry", async () => {
+  const grant = Promise.withResolvers<Response>();
+  const submissions: string[] = [];
+  let response = grant.promise;
+  const reader = accessReader(s => submissions.push(s.uploadAccess), async (url, init) => {
+    assert.equal(init?.cache, "no-store");
+    assert(init?.signal);
+    if (url === "/api/proxy/orgs") return Response.json(team);
+    assert.equal(url, "/api/auth/me/usage");
+    return response;
+  });
+  const first = reader.refresh();
+  assert.deepEqual(submissions, ["pending"]);
+  response = Promise.resolve(Response.json(phone));
+  await reader.refresh();
+  grant.resolve(Response.json(trial));
+  await first;
+  assert.deepEqual(submissions, ["pending", "pending", "phone"]);
+  response = Promise.resolve(new Response("", { status: 503 }));
+  await reader.refresh();
+  response = Promise.resolve(Response.json(trial));
+  await reader.refresh();
+  assert.deepEqual(submissions.slice(-4), ["pending", "failed", "pending", "ready"]);
+});
+
+test("role lookup failures leave a selection waiting until access is restored", async () => {
+  let memberships = Response.json(team);
+  let access = initialAccess;
+  const reader = accessReader(next => { access = next; }, async url =>
+    url === "/api/proxy/orgs" ? memberships : Response.json(trial));
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "ready");
+  memberships = new Response("bad json");
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "failed");
+  memberships = Response.json(group("viewer"));
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "viewer");
+  memberships = Response.json(team);
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "ready");
+});

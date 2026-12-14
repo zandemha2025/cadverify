@@ -3,15 +3,17 @@
 /**
  * /app/part/[key]: the part by its mesh hash. A check that just ran is shown from
  * memory (and keeps updating while it runs); otherwise the latest saved record,
- * its analysis and the part's context are loaded. 3D comes from the check, from
- * this browser's own copy, from the file the organization kept, or from dropping
+ * its analysis and the part's context are loaded. 3D comes from the current
+ * check, from the file the organization kept, or from dropping
  * the same file again. With no file in this browser, a re-check (another
  * material, your machines, your conditions) runs on the kept file
  * (POST /parts/{hash}/recheck): nothing to pick, no check used.
  */
 import * as React from "react";
 import Link from "next/link";
-import { fetchRevisions, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
+import { track } from "@/lib/analytics";
+import { openedSavedResult } from "@/lib/site/activation";
+import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
 import { recheckSummary } from "./recheck-words";
 import { setStoredRecheck } from "./recheck-state";
 import { keptToastLine } from "./kept-job-model";
@@ -21,7 +23,7 @@ import { liveData, savedData } from "./data";
 import { openingQty, qtyWord, quantitiesOf, withQuantity } from "./model";
 import { urlSlot, type UrlSlot } from "./mesh-url";
 import { revisionForSession, type Revisions } from "./revision-link";
-import { PartView, type MeshSource } from "./part-view";
+import { PartView, showPartAnswer, type MeshSource } from "./part-view";
 import { ProgressPanel } from "./progress";
 import { busyView } from "./busy-state";
 import { PartUrlSync } from "./url-sync";
@@ -40,12 +42,14 @@ import "./part.css";
 const LENS_KEYS: Lens[] = ["make", "cost", "use", "shop", "decide"];
 const MATERIAL_WORD: Record<string, string> = { polymer: "plastic", aluminum: "aluminum", steel: "steel", stainless: "stainless steel", titanium: "titanium" };
 
+const recordSavedResult = openedSavedResult(track);
+
 export function PartPage({ partKey }: { partKey: string }) {
   const session = useSessionForKey(partKey);
   const [saved, setSaved] = React.useState<SavedPart | null>(null);
   const [state, setState] = React.useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = React.useState<string | null>(null);
-  const [cache, setCache] = React.useState<{ url: string; faceHash: string | null; faceSpace: "analysis" | "preview"; origin: "cache" | "stored" } | null | undefined>(undefined);
+  const [cache, setCache] = React.useState<{ url: string; faceHash: string | null; faceSpace: "analysis" | "preview"; origin: "stored" } | null | undefined>(undefined);
   const [kept, setKept] = React.useState<boolean | null>(null);
   const [storedError, setStoredError] = React.useState<string | null>(null);
   const [meshTick, setMeshTick] = React.useState(0);
@@ -133,13 +137,17 @@ export function PartPage({ partKey }: { partKey: string }) {
     };
   }, [partKey, sessionDone]);
 
-  // 3D: this browser's copy, else the kept source file built on the server. Re-asked once a live check finishes.
+  // Still verify source retention when this tab already has the current check's 3D view.
+  const hasLivePreview = !!session?.preview.url;
   // The URL on screen stays valid until a new one replaces it: a re-check starting must not pull it away.
   const meshSlot = React.useRef<UrlSlot | null>(null);
   React.useEffect(() => {
     let live = true;
     setStoredError(null);
-    loadPartMesh(partKey, null, (k) => live && setKept(k)).then((r) => {
+    const request = hasLivePreview
+      ? fetchSourceKept(partKey).then((kept) => ({ mesh: null, kept, error: null }))
+      : loadPartMesh(partKey, null, (k) => live && setKept(k));
+    request.then((r) => {
       if (!live) return;
       setKept(r.kept);
       setStoredError(r.error);
@@ -155,7 +163,7 @@ export function PartPage({ partKey }: { partKey: string }) {
     return () => {
       live = false;
     };
-  }, [partKey, sessionDone, meshTick]);
+  }, [partKey, sessionDone, meshTick, hasLivePreview]);
   React.useEffect(() => () => meshSlot.current?.clear(), [partKey]);
 
   // A re-check that stopped before any answer (out of checks) leaves the saved answers in place.
@@ -323,7 +331,10 @@ export function PartPage({ partKey }: { partKey: string }) {
           onOpenChange={(o) => setPanel(session.id, o)}
           action={
             !running ? (
-              <button className="btn ink sm" type="button" onClick={() => setPanel(session.id, false)}>
+              <button className="btn ink sm" type="button" onClick={() => {
+                setPanel(session.id, false);
+                showPartAnswer(() => recordSavedResult(session));
+              }}>
                 Open result
               </button>
             ) : undefined

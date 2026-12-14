@@ -5,23 +5,16 @@
  * POST /api/auth/login (password, when AUTH_MODE allows it), POST
  * /api/auth/magic/start (email link, only with a Turnstile site key and a
  * passed security check), the SSO path when one is configured, safe `next`
- * return paths, and any previously selected part (IndexedDB, keyed to the
- * email, picked up once after sign-in).
+ * return paths.
  */
 import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { authErrorMessage } from "@/lib/api-recovery";
-import { isSupportedCad } from "@/lib/cad-file";
-import { PENDING_PART_MAX_BYTES } from "@/lib/pending-part";
-import { usePartSubmission } from "@/components/auth/use-part-submission";
+import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import { safeLocalPath } from "@/lib/safe-return-path";
-import { FORM_MAX_MB } from "@/lib/upload-limit";
-import { setPendingFile, takePendingFile } from "../pending-file";
-import { Chip } from "../ui";
 import { adoptTyped } from "./early-typing";
-import { tierHint } from "./email-tier";
-import { V4_HELD_PART, V4_HOME, v4Landing } from "./landing";
+import { V4_HOME, v4Landing } from "./landing";
 import { twoStepHref } from "@/components/two-step/href";
 import { SecurityCheck } from "./turnstile";
 import "./moments.css";
@@ -35,27 +28,18 @@ const MAIL = (
   </svg>
 );
 
-function partProblem(file: File): string | null {
-  if (!isSupportedCad(file.name)) return "Use a STEP, STL or IGES file.";
-  if (!file.size) return "That file is empty.";
-  if (file.size > PENDING_PART_MAX_BYTES) return `Parts up to ${FORM_MAX_MB} MB can wait here. Add it after you sign in.`;
-  return null;
-}
-
 export function V4SignIn({
   turnstileSiteKey,
   nonce,
   passwordEnabled,
   ssoLoginPath,
-  freeChecks,
+  canRegister,
 }: {
   turnstileSiteKey?: string;
   nonce?: string;
   passwordEnabled: boolean;
   ssoLoginPath?: string;
-  freeChecks: { work: number; personal: number };
-  /** Sign-up's own page says whether it takes a password or starts from an email link. */
-  passwordSignup?: boolean;
+  canRegister: boolean;
 }) {
   const params = useSearchParams();
   const asked = params.get("next");
@@ -70,15 +54,12 @@ export function V4SignIn({
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
-  const submission = usePartSubmission();
+  const submission = useAuthSubmission();
   const busy = submission.busy;
   const [token, setToken] = React.useState<string | null>(null);
   const [resetSignal, setResetSignal] = React.useState(0);
-  const [part, setPart] = React.useState<File | null>(null);
-  const [heldSent, setHeldSent] = React.useState(false);
   // The address the API mailed the link to (lowercased, "+tag" dropped), never the typed one.
   const [sentTo, setSentTo] = React.useState<string | null>(null);
-  const handed = React.useRef(false);
   const emailRef = React.useRef<HTMLInputElement>(null);
   const passwordRef = React.useRef<HTMLInputElement>(null);
   const formRef = React.useRef<HTMLFormElement>(null);
@@ -87,18 +68,11 @@ export function V4SignIn({
     // Anything typed while the page was still loading stays.
     adoptTyped(formRef.current, { email: setEmail, password: setPassword });
     setHydrated(true);
-    if (handed.current) return;
-    handed.current = true;
-    const file = takePendingFile();
-    if (file && !partProblem(file)) setPart(file);
   }, []);
-
-  const hint = tierHint(email, freeChecks);
-  const tierShort = hint.tone === "warn" ? `${freeChecks.personal}, personal email` : hint.tone === "ok" ? `${freeChecks.work}, work email` : null;
 
   async function signInWithPassword() {
     try {
-      const res = await submission.post("password", part, email, () => fetch("/api/auth/login", {
+      const res = await submission.post("password", () => fetch("/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, password }),
@@ -109,10 +83,8 @@ export function V4SignIn({
         setError(authErrorMessage(res.status, data, "Invalid email or password."));
         return;
       }
-      // A previously selected part checks first, for this account only.
-      const landing = part ? V4_HELD_PART : next;
       // Two-step sign-in: the password was right; the code comes next.
-      window.location.href = data?.two_step ? twoStepHref(landing) : landing;
+      window.location.href = data?.two_step ? twoStepHref(next) : next;
     } catch {
       setError("Could not reach the server. Please try again.");
     }
@@ -124,7 +96,7 @@ export function V4SignIn({
       return;
     }
     try {
-      const res = await submission.post("link", part, email, () => fetch("/api/auth/magic/start", {
+      const res = await submission.post("link", () => fetch("/api/auth/magic/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, turnstileToken: token, ...(explicitNext ? { next: explicitNext } : {}) }),
@@ -136,7 +108,6 @@ export function V4SignIn({
         setError(authErrorMessage(res.status, data, "Could not send a sign-in link."));
         return;
       }
-      setHeldSent(!!part);
       setSentTo(typeof data?.sent_to === "string" && data.sent_to ? data.sent_to : null);
       setStep("sent");
     } catch {
@@ -145,8 +116,8 @@ export function V4SignIn({
     }
   }
 
-  async function returnToEmail(resend: boolean) {
-    if (!await submission.reset()) return;
+  function returnToEmail(resend: boolean) {
+    submission.reset();
     setStep("link");
     setToken(null);
     setError(null);
@@ -175,8 +146,8 @@ export function V4SignIn({
   const signupHref = `/signup${explicitNext ? `?next=${encodeURIComponent(explicitNext)}` : ""}`;
   const meta =
     !canSignIn
-      ? ["Through your organization’s identity provider"]
-      : step === "password" && !linkOn
+      ? [ssoLoginPath ? "Through your organization’s identity provider" : "Sign-in is unavailable here"]
+      : step === "password"
         ? ["Email and password"]
         : ["A new email creates an account", "No credit card"];
 
@@ -204,12 +175,6 @@ export function V4SignIn({
               ) : null}
               {canSignIn ? (
                 <>
-                  {part ? (
-                    <div className="heldrow ph-no-capture" data-private>
-                      <span><b dir="auto">{part.name}</b> · checks after sign-in</span>
-                      <button className="btn ghost sm" type="button" disabled={busy} onClick={async () => { if (await submission.reset()) setPart(null); }}>Remove</button>
-                    </div>
-                  ) : null}
                   <label className="field">
                     Email
                     <input
@@ -230,10 +195,6 @@ export function V4SignIn({
                       }}
                     />
                   </label>
-                  <p className="tier" aria-live="polite">
-                    <Chip tone={hint.tone}>{hint.chip}</Chip>
-                    <span>{hint.text}</span>
-                  </p>
                   {step === "password" ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       <label className="field">
@@ -272,9 +233,9 @@ export function V4SignIn({
                       />
                     </>
                   )}
-                  {submission.problem || error ? (
+                  {error ? (
                     <p id="signin-error" className="err" role="alert">
-                      {submission.problem ?? error}
+                      {error}
                     </p>
                   ) : notice ? (
                     <p className="smeta" role="status" style={{ margin: 0 }}>
@@ -294,19 +255,19 @@ export function V4SignIn({
                         onClick={() => {
                           setStep(step === "password" ? "link" : "password");
                           setError(null);
+                          setNotice(null);
                         }}
                       >
                         {step === "password" ? "Use email link" : "Use password"}
                       </button>
                     </>
                   ) : null}
-                  <span className="links">
-                    {/* A previously selected part comes along to sign-up. */}
-                    <Link href={signupHref} onNavigate={() => { if (!busy && part) setPendingFile(part); }}>
-                      New here? Create an account
-                    </Link>
-                  </span>
                 </>
+              ) : null}
+              {canRegister ? (
+                <span className="links">
+                  <Link href={signupHref}>New here? Create an account</Link>
+                </span>
               ) : (
                 <p className="smeta" style={{ margin: 0 }}>
                   Access is managed by your organization administrator.
@@ -314,7 +275,7 @@ export function V4SignIn({
               )}
             </form>
             <p className="fine">
-              Work email: {freeChecks.work} free checks. Personal: {freeChecks.personal}. Parts are visible to your team only. <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link>
+              <Link href="/security#who">Who can see your files?</Link> · <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link>
             </p>
           </div>
         ) : (
@@ -334,20 +295,10 @@ export function V4SignIn({
                 <span>Expires in 15 min</span>
               </p>
               <p className="smeta">
-                If that address can sign in, the link is on its way. Open it on this device.{heldSent ? " Your part checks after sign-in." : ""}
+                If that address can sign in, the link is on its way. Open it on this device.
               </p>
             </div>
             <div className="sent">
-              <div className="kv" style={{ padding: 0 }}>
-                {heldSent ? <><span>Part</span><b>Held on this device</b></> : null}
-                {tierShort ? (
-                  <>
-                    <span>Free checks</span>
-                    <b>{tierShort}</b>
-                  </>
-                ) : null}
-              </div>
-              {submission.problem && <p role="alert" className="err">{submission.problem}</p>}
               <button
                 className="btn big"
                 type="button"

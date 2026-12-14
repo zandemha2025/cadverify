@@ -24,6 +24,7 @@ import { sizeText } from "@/lib/upload-limit";
 import { LINK_FAILURE_TITLE, readLink } from "@/lib/link-import";
 import { markWorkSeen, pausedUploadKey, registerWork, removeWork } from "../work/work-bar";
 import { R } from "../routes";
+import { trackLocalWork } from "./store-activity";
 import { WAITING_FOR_ROOM_ON_CHECKER, type StoredPhaseName } from "./stored-check-model";
 
 export type StoredPhase = StoredPhaseName;
@@ -79,6 +80,19 @@ function emit() {
 
 export const storedWorkKey = (checkId: string) => `stored:${checkId}`;
 const localWorkKey = (id: number) => `stored-local:${id}`;
+
+export function forgetStoredChecks(keys?: readonly string[]) {
+  for (const [id, c] of checks) {
+    if (keys && (!c.key || !keys.includes(c.key))) continue;
+    checks.delete(id);
+    removeWork(localWorkKey(id));
+    if (c.checkId) {
+      byServer.delete(c.checkId);
+      removeWork(storedWorkKey(c.checkId));
+    }
+  }
+  emit();
+}
 
 const STAGE_WORD: Record<StoredPhase, string> = {
   hashing: "Reading the file",
@@ -260,6 +274,7 @@ async function run(id: number) {
     patch(id, { phase: "failed", failure: failureOf(e), finishedAt: Date.now() });
     return;
   }
+  if (!checks.has(id)) return;
   patch(id, { phase: "starting", uploadId, sent: file.size });
   try {
     const res = await fetch(`${API_BASE}/checks`, {
@@ -351,7 +366,7 @@ export function startLinkCheck(url: string, opts: { filename?: string | null; ma
   });
   workItem(checks.get(id)!);
   emit();
-  void runLink(id);
+  void trackLocalWork(() => runLink(id));
   return id;
 }
 
@@ -385,7 +400,7 @@ export function startStoredCheck(file: File, opts: { materialClass?: string; ori
   });
   workItem(checks.get(id)!);
   emit();
-  void run(id);
+  void trackLocalWork(() => run(id));
   return id;
 }
 

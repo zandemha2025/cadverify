@@ -24,6 +24,7 @@ import { apiProblemDetail } from "@/lib/api-recovery";
 import { AuthCard } from "./auth-card";
 import { V4_HOME } from "./landing";
 import { R } from "../routes";
+import { switchBlockReason } from "../part/store-activity";
 import { switchTo, teamInfo, useTeamSetup } from "../onboard/teammate";
 import { inviteNext } from "./invite-next";
 import { fetchInviteSummary, inviterLine, roleMeans, roleWord, type InviteSummary } from "./invite-summary";
@@ -125,6 +126,8 @@ export function V4InviteAccept() {
 
   async function accept() {
     if (busy) return;
+    const wait = switchBlockReason();
+    if (wait) return setState({ kind: "failed", message: wait, retry: true, otherAccount: false });
     setBusy(true);
     const preview = state.kind === "confirm" ? state.preview : null;
     // Pressing Accept is choosing to work there: join and make it the active org (N6).
@@ -315,9 +318,9 @@ export function V4InviteAccept() {
           meta={[`Role: ${role(state.role)}`, state.switched ? "Now your active organization" : "Not switched yet"]}
           info={state.switched ? teamInfo(team, state.role) : undefined}
           actions={
-            <Link className="btn ink" href={state.switched ? next ?? `${R.parts}?joined=1` : V4_HOME}>
+            <a className="btn ink" href={state.switched ? next ?? `${R.parts}?joined=1` : V4_HOME}>
               {state.switched ? (next ? nextLabel : `Open ${state.org ?? "the organization"}`) : "Open ScaleCAD"}
-            </Link>
+            </a>
           }
           note={
             state.switched

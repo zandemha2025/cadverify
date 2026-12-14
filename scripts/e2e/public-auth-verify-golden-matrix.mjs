@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkPublicNavigation, checkPublicPage, publicRoutes } from "./public-site-journey.mjs";
+import { checkNoFileControls, checkPasswordSignup, checkPublicNavigation, checkPublicPage, publicRoutes, watchPublicFiles } from "./public-site-journey.mjs";
 import { captureBuildIdentity } from "./human-sim-release-evidence.mjs";
 import {
   captureVisualStep,
@@ -192,6 +192,7 @@ class Matrix {
   }
 
   async publicEvaluation() {
+    const finishPublicEntry = watchPublicFiles(this.page);
     await this.path("PUB-01", async () => {
       const observed = [];
       let homeScreenshot = null;
@@ -211,7 +212,7 @@ class Matrix {
           homeScreenshot = await this.shot("PUB-01", this.page, true);
           await this.page.getByRole("banner").getByRole("link", { name: "Get started", exact: true }).click();
           await this.page.waitForURL((url) => url.pathname === "/signup");
-          await this.page.getByLabel("Email", { exact: true }).waitFor({ state: "visible" });
+          await checkPasswordSignup(this.page);
         }
       }
       assert(homeScreenshot, "public home screenshot was not captured");
@@ -253,6 +254,8 @@ class Matrix {
       await this.page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
       await this.page.waitForURL((url) => url.pathname === "/login");
       await this.page.getByLabel("Email", { exact: true }).waitFor({ state: "visible" });
+      await checkNoFileControls(this.page);
+      finishPublicEntry();
       const destination = new URL(this.page.url()).pathname;
       await this.page.setViewportSize({ width: 1440, height: 960 });
       return {
@@ -447,7 +450,7 @@ class Matrix {
     const weakEmail = uniqueEmail("weak-password");
     await this.path("AUTH-02", async () => {
       await this.page.goto("/signup", { waitUntil: "domcontentloaded" });
-      await this.page.getByLabel("Full name", { exact: true }).fill("ScaleCad QA User");
+      await checkPasswordSignup(this.page);
       await this.page.getByLabel("Email").fill(weakEmail);
       await this.page.getByLabel("Password").fill("short");
       await this.page.getByRole("button", { name: /^Create account$/ }).click();
@@ -490,12 +493,14 @@ class Matrix {
     const email = uniqueEmail("golden-user");
     const password = "GoldenPass123";
     await this.path("AUTH-04", async () => {
+      const finishSignup = watchPublicFiles(this.page);
       await this.page.goto("/signup", { waitUntil: "domcontentloaded" });
-      await this.page.getByLabel("Full name", { exact: true }).fill("ScaleCad QA User");
+      await checkPasswordSignup(this.page);
       await this.page.getByLabel("Email").fill(email);
       await this.page.getByLabel("Password").fill(password);
       await this.page.getByRole("button", { name: /^Create account$/ }).click();
       await this.page.waitForURL((url) => url.pathname === "/verify", { timeout: 20_000 });
+      finishSignup();
       await this.page.getByText("MAKE THE ESTIMATES YOURS").waitFor();
       const userRows = sqlCount(`select count(*) from users where lower(email) = lower(${sqlLiteral(email)})`);
       const membershipRows = sqlCount(`select count(*) from memberships m join users u on u.id = m.user_id where lower(u.email) = lower(${sqlLiteral(email)})`);

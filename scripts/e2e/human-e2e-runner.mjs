@@ -159,12 +159,6 @@ class HumanE2E {
       baseURL: baseUrl,
       reducedMotion: "reduce",
     });
-    await this.context.addInitScript(() => {
-      // Pre-seed the first-run WelcomeGuide seen-flag: these runners create
-      // fresh contexts (empty localStorage) and drive /verify directly; the
-      // guide's full-screen dialog overlay would otherwise intercept clicks.
-      try { window.localStorage.setItem("proofshape_welcome_v2", "1"); } catch {}
-    });
     this.page = await this.context.newPage();
     this.page.on("console", (msg) => {
       if (msg.type() === "error") {
@@ -345,7 +339,6 @@ class HumanE2E {
 
     await this.step("signup rejects weak password", async () => {
       await this.goto("/signup", "signup");
-      await this.page.getByLabel("Full name", { exact: true }).fill("ScaleCad QA User");
       await this.page.getByLabel("Email").fill(uniqueEmail("weak"));
       await this.page.getByLabel("Password", { exact: true }).fill("short");
       const consoleStart = this.consoleErrors.length;

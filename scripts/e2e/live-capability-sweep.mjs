@@ -19,15 +19,18 @@
 import { createRequire } from "node:module";
 import { writeFile } from "node:fs/promises";
 
+import { liveAccount } from "./live-account.mjs";
+
+const CREDS = {
+  pilot: liveAccount("PILOT"),
+};
+
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
 const pw = require("playwright-core");
 
 const BASE = process.env.BASE || "https://scalecad.ai";
 const API = process.env.API_BASE || "https://cadverify-api.onrender.com";
 const MAP = process.env.MAP || "/tmp/scalecad_capabilities.json";
-const CREDS = {
-  pilot: { email: process.env.PILOT_EMAIL || "nazeem.acceptance.20261114@scalecad.ai", pass: process.env.PILOT_PASS || "AcceptancePass2026" },
-};
 
 const map = require_map();
 function require_map() { return JSON.parse(require("node:fs").readFileSync(MAP, "utf8")); }

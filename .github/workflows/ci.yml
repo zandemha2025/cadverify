@@ -7,6 +7,11 @@ name: CI / Build Proof
 
 on:
   workflow_dispatch:
+    inputs:
+      record_product:
+        description: Record the disposable workspace for the marketing site
+        type: boolean
+        default: false
   push:
     branches: [main, dev]
   pull_request:
@@ -449,6 +454,7 @@ jobs:
           scripts/enterprise/verify.sh "$RUNNER_TEMP/supplier-proof"
 
       - name: Start full local app
+        id: local_app
         run: |
           set -euo pipefail
           bash scripts/run-local-app.sh > e2e-app.log 2>&1 &
@@ -469,9 +475,22 @@ jobs:
           echo "Timed out waiting for local app."
           exit 1
 
-      - name: Verify homepage, account and two private part results
+      - name: Verify the demo prices against a new check of the housing
         if: matrix.mode == 'conversion'
+        run: node frontend/scripts/record-product.mjs ${{ inputs.record_product && '--record' || '--prices-only' }}
+
+      - name: Verify homepage, account and two private part results
+        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        id: first_part
         run: node frontend/scripts/site-conversion.mjs
+
+      - name: Verify email signup after a client-side sign-in transition
+        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.first_part.outcome != 'skipped' }}
+        run: node frontend/scripts/site-redesign-states.mjs
+
+      - name: Keep private previews scoped to a workspace and test deletion
+        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        run: node frontend/scripts/workspace-privacy.mjs
 
       - name: Run human and enterprise browser journeys
         if: matrix.mode == 'legacy'

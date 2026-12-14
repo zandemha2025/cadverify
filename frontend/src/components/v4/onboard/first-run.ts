@@ -18,6 +18,8 @@ import { readVerification } from "../../../lib/verify/verification.ts";
 
 /* ── N1: what will it be made of ───────────────────────────────────────── */
 
+export const PRICE_BASIS_NOTE = "Prices depend on material and quantity.";
+
 /** The engine's material classes, in the order the question offers them. */
 export const MATERIALS: [string, string][] = [
   ["polymer", "Plastic"],
@@ -42,25 +44,36 @@ export function askCopy(
   pricedWith: string | null,
   done: boolean,
   inferred: { material_class: string; reason: string } | null = null,
+  retrying = false,
 ): { state: string; note: string } {
-  if (!picked && done) {
-    if (inferred && inferred.material_class !== "polymer") {
+  if (retrying) {
+    return {
+      state: picked ? `Re-pricing in ${materialWord(picked)}` : "Updating prices",
+      note: "A different material can change the price and the recommended process.",
+    };
+  }
+  if (done) {
+    if (!pricedWith) return { state: "Prices unavailable", note: "This check didn’t return an estimate." };
+    if (!picked && inferred?.material_class === pricedWith && pricedWith !== "polymer") {
       return {
-        state: `Priced in ${materialWord(inferred.material_class)} (inferred)`,
-        note: "Inferred from the part's own shape; not a promise. Pick one to re-price this part without another check.",
+        state: `Priced in ${materialWord(pricedWith)} (inferred)`,
+        note: "ScaleCAD inferred the material from the part. Pick another to update prices without another check.",
       };
     }
-    return { state: "Priced in plastic", note: "Not chosen, so prices use plastic, the default. Pick one to re-price this part without another check." };
+    return {
+      state: `Priced in ${materialWord(pricedWith)}`,
+      note: !picked && pricedWith === "polymer"
+        ? "Prices use plastic, the default. Pick another material to update prices without another check."
+        : "Change the material to update prices without another check.",
+    };
   }
   if (!picked) {
     return {
       state: "Not chosen",
-      note: "For a single part, prices use plastic, the default, unless the check infers another material.",
+      note: "For a single part, prices use plastic, the default, unless the file or check suggests another material.",
     };
   }
-  const w = materialWord(picked);
-  if (done && pricedWith && pricedWith !== picked) return { state: `Re-pricing in ${w}`, note: "Same file, same check: only the prices change." };
-  return { state: `Prices use ${w}`, note: done ? "Change it any time; a change re-prices this part without another check." : "Change it any time; a later change re-prices without another check." };
+  return { state: `Prices use ${materialWord(picked)}`, note: "You can change the material without another check." };
 }
 
 /* ── N2: three tips, once per person ───────────────────────────────────── */
@@ -771,8 +784,8 @@ export function allowanceLines(i: {
   const kind = i.plan === "pro" ? "Pro" : "free";
   const uses = (i.checksLeft == null ? "Uses 1 check" : `Uses 1 of ${i.checksLeft} ${kind} ${i.checksLeft === 1 ? "check" : "checks"}`) + (i.phoneFirst ? " · phone check first" : "");
   const drop = i.phoneFirst
-    ? "Drop a part here. Verify your phone first (we text you a code once), then it checks and opens on its own page."
-    : "Drop a part here. It checks right away and opens on its own page.";
+    ? "Verify your phone before choosing a file. We’ll text you a code."
+    : "Choosing or dropping one part starts the upload and check right away.";
   const c = i.catalog;
   let batch: string | null = null;
   if (c?.cap != null) {

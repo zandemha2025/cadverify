@@ -24,18 +24,33 @@ export const CHOICES_EVENT = "scalecad:privacy-choices";
 
 export const NONE: PrivacyChoices = { analytics: false, recordings: false, visitors: false };
 
-type KV = Pick<Storage, "getItem" | "setItem">;
+type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+const PAUSE_KEY = "scalecad_privacy_paused";
+const blockedHere = new WeakSet<KV | Window>();
 
-function store(): KV | null {
+function store(session = false): KV | null {
+  if (typeof window === "undefined") return null;
   try {
+    if (session) return typeof sessionStorage === "undefined" ? null : sessionStorage;
     return typeof localStorage === "undefined" ? null : localStorage;
   } catch {
     return null;
   }
 }
 
+export function privacyPause(kv = store(), tab = store(true)): "page" | "tab" | null {
+  const page = typeof window === "undefined" ? kv : window;
+  if (page && blockedHere.has(page)) return "page";
+  try {
+    return tab?.getItem(PAUSE_KEY) === "off" ? "tab" : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The stored choices, or null when the person hasn't chosen yet. */
-export function readChoices(kv: KV | null = store()): PrivacyChoices | null {
+export function readChoices(kv = store(), tab = store(true)): PrivacyChoices | null {
+  if (privacyPause(kv, tab)) return { ...NONE };
   try {
     const raw = kv?.getItem(CHOICES_KEY);
     if (raw) {
@@ -52,17 +67,45 @@ export function readChoices(kv: KV | null = store()): PrivacyChoices | null {
   return null;
 }
 
-export function saveChoices(next: PrivacyChoices, kv: KV | null = store()): PrivacyChoices {
-  const clean = { analytics: next.analytics, recordings: next.analytics && next.recordings, visitors: next.visitors };
+function persist(clean: PrivacyChoices, kv: KV): "saved" | "cleared" | "blocked" {
+  const raw = JSON.stringify({ ...clean, at: new Date().toISOString() });
+  const legacy = clean.analytics && clean.recordings && clean.visitors ? "yes" : "no";
   try {
-    kv?.setItem(CHOICES_KEY, JSON.stringify({ ...clean, at: new Date().toISOString() }));
-    // Keep the old key in step for any tab still running the earlier page.
-    kv?.setItem(LEGACY_KEY, clean.analytics && clean.recordings && clean.visitors ? "yes" : "no");
-  } catch {
-    // Private modes: the choice holds for this page only.
+    kv.setItem(CHOICES_KEY, raw);
+    kv.setItem(LEGACY_KEY, legacy);
+    if (kv.getItem(CHOICES_KEY) === raw && kv.getItem(LEGACY_KEY) === legacy) return "saved";
+  } catch { /* A full store may still allow removal. */ }
+
+  // Clear v2 first so removing v3 never exposes a previous bundled opt-in.
+  try {
+    kv.removeItem(LEGACY_KEY);
+    if (kv.getItem(LEGACY_KEY) === null) {
+      kv.removeItem(CHOICES_KEY);
+      if (kv.getItem(CHOICES_KEY) === null) return "cleared";
+    }
+  } catch { /* Both writing and removal can be blocked. */ }
+
+  return "blocked";
+}
+
+export function saveChoices(next: PrivacyChoices, kv = store(), tab = store(true)): PrivacyChoices | null {
+  const clean = { analytics: next.analytics, recordings: next.analytics && next.recordings, visitors: next.visitors };
+  const status = kv ? persist(clean, kv) : "blocked";
+  const page = typeof window === "undefined" ? kv : window;
+  // The visitor tool requires a reload. Only a verified denial survives it.
+  if (page) blockedHere.delete(page);
+  try {
+    if (status === "blocked") tab?.setItem(PAUSE_KEY, "off");
+    else if (tab?.getItem(PAUSE_KEY) === "off") tab.removeItem(PAUSE_KEY);
+  } catch { /* Check whether the tab accepted the change below. */ }
+  const pause = privacyPause(kv, tab);
+  if (page && status === "blocked" && !pause) blockedHere.add(page);
+  const accepted = status === "saved" || (status === "cleared" && !clean.analytics && !clean.visitors);
+  const saved = accepted && !pause ? clean : null;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(CHOICES_EVENT, { detail: saved ?? NONE }));
   }
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(CHOICES_EVENT, { detail: clean }));
-  return clean;
+  return saved;
 }
 
 function doNotTrack(): boolean {

@@ -14,7 +14,7 @@ import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import { sizeText } from "@/lib/upload-limit";
 import { R } from "../routes";
 import { cx } from "../ui";
-import { MATERIALS } from "../onboard/first-run";
+import { MATERIALS, PRICE_BASIS_NOTE } from "../onboard/first-run";
 import { importingLabel, markStoredOpened, retryStoredCheck, setStoredMaterial, stageWord, useStoredCheck } from "./stored-check";
 import { WAITING_FOR_ROOM_ON_CHECKER, overallFraction, storedSteps } from "./stored-check-model";
 import { Banner } from "../moments";
@@ -30,7 +30,7 @@ function StoredMaterial({ id, current, open }: { id: number; current: string; op
     <div className="nb-ask set" role="group" aria-labelledby={`sc-mat-${id}`}>
       <div className="q">
         <b id={`sc-mat-${id}`}>What will it be made of?</b>
-        <span aria-live="polite">{open ? `Prices in ${(MATERIAL[current] ?? current).toLowerCase()}` : `Priced in ${(MATERIAL[current] ?? current).toLowerCase()}`}</span>
+        <span aria-live="polite">{MATERIAL[current] ?? current}</span>
       </div>
       <span className="seg" role="radiogroup" aria-label="Material class">
         {MATERIALS.map(([k, label]) => (
@@ -39,7 +39,7 @@ function StoredMaterial({ id, current, open }: { id: number; current: string; op
           </button>
         ))}
       </span>
-      <p>{open ? "The shape checks don’t depend on it; the prices do. You can change it until the upload finishes." : "Another material later: re-check it from the part’s page."}</p>
+      <p>{open ? "You can change the material until the upload finishes." : "You can change the material on the part page."}</p>
     </div>
   );
 }
@@ -98,8 +98,8 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
             <span style={{ overflowWrap: "anywhere" }}>{c.name}</span>
             {c.size ? <span>{sizeText(c.size)}</span> : null}
             {c.linkLabel ? <span>From {c.linkLabel}</span> : null}
-            <span>{MATERIAL[c.materialClass] ?? c.materialClass}</span>
-            <span>Checked on the worker</span>
+            {(c.file || c.link) && <span>{MATERIAL[c.materialClass] ?? c.materialClass}</span>}
+            <span>Server check</span>
           </p>
         </div>
 
@@ -230,9 +230,9 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
               </ul>
             </details>
           ) : null}
-          {failed ? null : <StoredMaterial id={id} current={c.materialClass} open={!c.checkId && !c.link} />}
+          {!failed && (c.file || c.link) && <StoredMaterial id={id} current={c.materialClass} open={!c.checkId && !c.link} />}
           <div className="ft">
-            <span>{failed ? (c.failure?.code === "CHECK_TOO_LARGE" || c.failure?.code?.startsWith("LINK_") || !c.checkId ? "Nothing was charged." : "Nothing after this step ran.") : "The same file always gets the same result."}</span>
+            <span>{failed ? (c.failure?.code === "CHECK_TOO_LARGE" || c.failure?.code?.startsWith("LINK_") || !c.checkId ? "Nothing was charged." : "Nothing after this step ran.") : PRICE_BASIS_NOTE}</span>
           </div>
         </section>
       </section>

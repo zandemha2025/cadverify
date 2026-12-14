@@ -1,8 +1,10 @@
 import { SignupEmailForm } from "@/components/site/signup-email-form";
 import { SiteShell } from "@/components/site/site-shell";
+import { SiteSessionBoundary } from "@/components/site/site-session";
+import { siteFonts } from "@/lib/site/fonts";
 import { Suspense } from "react";
 import { AuthFrame, AuthTextLink } from "@/components/auth/auth-frame";
-import { publicPasswordSignupEnabled } from "@/lib/public-signup";
+import { challengeSiteKey, passwordAccess } from "@/lib/public-signup";
 import { SignupForm } from "./signup-form";
 import { getPlans } from "@/lib/plans";
 import { UI_V4 } from "@/lib/ui-v4-flag";
@@ -11,13 +13,26 @@ import { V4ManagedAccess, V4SignUp } from "@/components/v4/moments/sign-up";
 export const dynamic = "force-dynamic";
 
 export default async function SignupPage() {
-  const publicPasswordSignup = publicPasswordSignupEnabled(
-    process.env.PUBLIC_PASSWORD_SIGNUP_ENABLED,
-    process.env.RELEASE,
-  );
-  const magicEnabled = process.env.MAGIC_LINK_UI_ENABLED === "1";
+  const { signUp: publicPasswordSignup } = passwordAccess(process.env);
+  const magicEnabled = process.env.MAGIC_LINK_UI_ENABLED === "1" &&
+    Boolean(challengeSiteKey(process.env.TURNSTILE_SITE_KEY, process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY));
   const ssoLoginPath = (process.env.SSO_LOGIN_PATH || "").trim();
-  if (magicEnabled && !publicPasswordSignup) return <SiteShell><section className="cv-signup-page cv-wrap"><h1>Try ScaleCAD free.</h1><p>Enter your email and we’ll send you a link to sign in. No password needed. Then upload a part and see the answer.</p><SignupEmailForm /></section></SiteShell>;
+  if (magicEnabled && !publicPasswordSignup) {
+    const signup = (
+      <section className="cv-signup-page cv-wrap">
+        <h1>Try ScaleCAD free.</h1>
+        <p>Enter your email and we’ll send you a link to sign in. No password needed.</p>
+        <SignupEmailForm />
+      </section>
+    );
+    // The parent layout persists when the visitor follows a link from /login.
+    if (UI_V4) return (
+      <SiteSessionBoundary>
+        <main id="main" className={`cv-site ${siteFonts}`}>{signup}</main>
+      </SiteSessionBoundary>
+    );
+    return <SiteShell>{signup}</SiteShell>;
+  }
   if (UI_V4) {
     if (publicPasswordSignup) {
       const { free } = await getPlans();

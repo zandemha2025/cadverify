@@ -9,10 +9,12 @@ import { fetchCostDecisions } from "@/lib/api";
 import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import { R } from "../routes";
 import { cx } from "../ui";
-import { useShell } from "../shell";
+import { UploadAccessNotice, useShell } from "../shell";
+import { accessNotice, allowanceNote } from "../upload-access";
 import { checkedBefore } from "../onboard/checked";
 import { FileTrustLine } from "../trust/file-line";
-import { CAD_LIMIT, needsStoredCheck, overCadLimit, overCadLimitText } from "@/lib/upload-limit";
+import { CAD_LIMIT, needsStoredCheck } from "@/lib/upload-limit";
+import { cadChoiceIssue } from "@/lib/cad-choice";
 import { contextLine, type CheckContext } from "./check-context";
 import { LENSES } from "./ctx";
 import { LinkForm, useLinkImportEnabled } from "./link-field";
@@ -48,7 +50,7 @@ export function StartScreen({
   /** What the cost breakdown's Check another part (or an old issue link) carried. */
   carried?: CheckContext;
 }) {
-  const { usage, checkBlocked } = useShell();
+  const { usage, checkBlocked, uploadAccess } = useShell();
   const [over, setOver] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [machines, setMachines] = React.useState<number | null>(null);
@@ -57,19 +59,19 @@ export function StartScreen({
   const input = React.useRef<HTMLInputElement>(null);
   const linkOn = useLinkImportEnabled() && !!onLink;
   const [linking, setLinking] = React.useState(false);
-  // Over the API's limit: say so now instead of after the upload.
-  const tooBig = !!file && overCadLimit(file.size);
+  const issue = file ? cadChoiceIssue(file) : null;
+  const [multiple, setMultiple] = React.useState(false);
   // A file checked before doesn't use another check (a check means a part).
   const [seen, setSeen] = React.useState<{ file: File; checked: boolean | null } | null>(null);
   React.useEffect(() => {
     // A big or compressed file isn't read here: its fingerprint is taken on the worker.
-    if (!file || needsStoredCheck(file)) return;
+    if (uploadAccess !== "ready" || !file || issue || needsStoredCheck(file)) return;
     let live = true;
     void checkedBefore(file).then((checked) => live && setSeen({ file, checked }));
     return () => {
       live = false;
     };
-  }, [file]);
+  }, [file, issue, uploadAccess]);
   React.useEffect(() => {
     listMachines().then((p) => setMachines(p.machines.length)).catch(() => setMachines(null));
     fetchCostDecisions({ limit: 1 }).then((p) => setChecked(p.cost_decisions.length)).catch(() => setChecked(null));
@@ -85,7 +87,8 @@ export function StartScreen({
     </span>
   );
   const before = file && seen?.file === file && seen.checked === true;
-  const uses = before ? " · checked before, so it doesn’t use another check" : usage && !usage.unlimited ? ` · uses 1 of ${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} checks` : " · uses 1 check";
+  const uses = before ? "checked before, so it doesn’t use another check" : allowanceNote(usage) ??
+    (usage ? `uses 1 of ${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} ${usage.remaining === 1 ? "check" : "checks"}` : "");
   const steps: [string, string, boolean | null, string | null][] = [
     ["First part", "A STEP, STL or IGES file.", checked == null ? null : checked > 0, null],
     ["Service conditions", "Rules out materials that won't survive heat, pressure or chemicals.", null, R.setup],
@@ -109,11 +112,13 @@ export function StartScreen({
           </p>
         </div>
         {notice ? <div style={{ position: "absolute", left: "calc(33% - 300px)", width: 600, top: 96, zIndex: 3 }}>{notice}</div> : null}
-        {checkBlocked ? (
+        {accessNotice[uploadAccess] ? (
+          <div className="plinth"><UploadAccessNotice /></div>
+        ) : checkBlocked ? (
           // An org viewer: the org's parts and records are open, new checks are not.
           <div className="plinth" role="note" aria-label="Read-only access">
             <b>Read-only access</b>
-            <span>{checkBlocked}</span>
+            <span style={{ overflowWrap: "anywhere" }}>{checkBlocked}</span>
             <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap", justifyContent: "center" }}>
               <Link className="btn ink" href={R.parts}>
                 Open your parts
@@ -122,6 +127,11 @@ export function StartScreen({
                 Cost records
               </Link>
             </span>
+          </div>
+        ) : uploadAccess === "phone" ? (
+          <div className="plinth">
+            <b>Verify your phone before choosing a file.</b>
+            <Link className="btn ink" href={R.phone + "?next=" + encodeURIComponent(R.check + (typeof window === "undefined" ? "" : window.location.search))}>Verify phone</Link>
           </div>
         ) : (
         <div
@@ -139,6 +149,9 @@ export function StartScreen({
           onDrop={(e) => {
             e.preventDefault();
             setOver(false);
+            const many = e.dataTransfer.files.length > 1;
+            setMultiple(many);
+            if (many) { onClear(); return; }
             const f = e.dataTransfer?.files?.[0];
             if (f) onFile(f);
           }}
@@ -148,11 +161,11 @@ export function StartScreen({
               <path d="M10 13V3.5M6 7.5l4-4 4 4M3.5 12.5v2.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-2.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </span>
-          <b aria-live="polite">{file ? file.name : over ? "Drop to check it" : linking ? "Paste a share link" : "Drop a STEP, STL or IGES file"}</b>
-          <span role={tooBig ? "alert" : undefined}>{file ? (tooBig ? overCadLimitText(file.size) : `${mb(file.size)} · ready to check${uses}`) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
+          <b aria-live="polite" dir="auto" style={{ overflowWrap: "anywhere", maxWidth: "100%" }}>{file ? file.name : over ? "Drop one file" : linking ? "Paste a share link" : "Drop a STEP, STL or IGES file"}</b>
+          <span role={issue ? "alert" : undefined}>{file ? (issue ? issue : `${mb(file.size)} · ready to check · ${uses}`) : `STEP, STL or IGES, ${CAD_LIMIT} · .zip or .gz too`}</span>
           {file ? (
             <span className="swap" style={{ display: "flex", gap: 8, marginTop: 6 }}>
-              {tooBig ? null : (
+              {issue ? null : (
                 <button className="btn go" type="button" onClick={onCheck}>
                   Check it
                 </button>
@@ -180,6 +193,7 @@ export function StartScreen({
               <b>Issue link · {carried.issue}</b> Check the same file to open that problem on its part. The link doesn’t contain the file.
             </span>
           ) : null}
+          {multiple && <span role="alert">Choose one file at a time or start a batch.</span>}
           <FileTrustLine />
           <input
             ref={input}
@@ -191,7 +205,7 @@ export function StartScreen({
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
-              if (f) onFile(f);
+              if (f) { setMultiple(false); onFile(f); }
             }}
           />
         </div>

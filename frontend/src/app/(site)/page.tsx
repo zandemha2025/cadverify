@@ -1,31 +1,45 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowUpRight, Clock3, ScanLine, Workflow } from "lucide-react";
-import { HeroUpload } from "@/components/site/hero-upload";
-import { SiteShell } from "@/components/site/site-shell";
+import { ArrowUpRight, ShieldCheck } from "lucide-react";
+import { EntryNote, PartSpin, WatchDemo } from "@/components/site/product-intro";
+import { ProductStories } from "@/components/site/product-stories";
+import { SiteCta, SiteShell } from "@/components/site/site-shell";
 import styles from "./home.module.css";
 
 export const metadata: Metadata = {
-  title: "ScaleCAD — Check your part before you make it",
-  description: "Upload a 3D model to spot design problems, compare manufacturing methods and see how much your part might cost to make.",
+  title: "ScaleCAD — See what it takes to make your part",
+  description: "ScaleCAD checks your 3D design for manufacturing problems, compares production methods and estimates cost at different order sizes.",
   alternates: { canonical: "/" },
 };
 
-const results = [
+const questions = [
   {
-    icon: ScanLine,
-    title: "What needs fixing?",
-    detail: "Find features that can cause trouble, like walls that are too thin or holes a tool can’t reach.",
+    title: "Which file do I need?",
+    detail: "Export one part from your design software as STEP, STL or IGES. After you sign in, you can upload it in your workspace. If you don’t have a file yet, you can draw a simple part in Design Studio.",
+    href: "/platform",
+    link: "Explore the platform",
   },
   {
-    icon: Workflow,
-    title: "How can I make it?",
-    detail: "Compare manufacturing methods. Add your machines to check whether the part fits your equipment.",
+    title: "What happens the first time I sign in?",
+    detail: "You’ll open your workspace. If your account requires phone verification, you’ll be asked for a code before your first check. You can add machines, shop rates and team members later.",
   },
   {
-    icon: Clock3,
-    title: "What might it cost?",
-    detail: "See estimated time and cost for your quantity, including the assumptions behind each number.",
+    title: "Can I start without shop rates or a supplier quote?",
+    detail: "Start with the part. ScaleCAD uses typical rates where your own are missing. Review the assumptions behind an estimate, then replace them as you learn more.",
+    href: "/method",
+    link: "How the estimate works",
+  },
+  {
+    title: "Can I use an estimate as a quote?",
+    detail: "A supplier still needs to confirm the price and delivery date. Use the estimate to choose what to ask about, then compare the reply with the original calculation.",
+    href: "/teams/sourcing",
+    link: "How sourcing teams use it",
+  },
+  {
+    title: "Can we review a whole parts list?",
+    detail: "Yes. Catalog checks are available with an eligible work account or a pilot. Start with one part or talk to us about a larger review.",
+    href: "/pilot",
+    link: "Plan a pilot",
   },
 ];
 
@@ -33,39 +47,62 @@ export default function HomePage() {
   return (
     <SiteShell>
       <div className={styles.home}>
-        <section className={styles.start} aria-labelledby="check-title">
+        <section className={styles.start} aria-labelledby="site-title">
           <div className={styles.intro}>
-            <h1 id="check-title">Check your part before you make it<span>.</span></h1>
-            <p>Upload a 3D model to spot design problems, compare ways to make it and see what each might cost.</p>
-          </div>
-          <HeroUpload />
-        </section>
-        <section aria-label="What you’ll learn" className={styles.outcomes}>
-          {results.map(({ icon: Icon, title, detail }) => (
-            <div key={title}>
-              <Icon size={26} strokeWidth={1.65} aria-hidden="true" />
-              <h2>{title}</h2>
-              <p>{detail}</p>
+            <h1 id="site-title">See what it takes to make your part<span>.</span></h1>
+            <p>ScaleCAD checks your 3D design for problems and estimates cost per part at different order sizes. Add your machines to check fit.</p>
+            <div className={styles.actions}>
+              <SiteCta className={"cv-button " + styles.primary} />
+              <WatchDemo />
             </div>
-          ))}
+            <EntryNote />
+          </div>
+          <PartSpin priority />
         </section>
-        <section className={styles.questions} aria-labelledby="questions">
-          <h2 id="questions">Before you start</h2>
+        <ProductStories />
+      </div>
+      <section className={styles.trust} aria-labelledby="before">
+        <div className={styles.home}>
           <div>
-            <details>
-              <summary>Which file do I need?</summary>
-              <p>Export one part from your design software as STEP, STL or IGES. Choose the file here, or sign in first for files over 100 MB.</p>
-            </details>
-            <details>
-              <summary>What happens to my file?</summary>
-              <p>You sign in before ScaleCAD receives your part. The check runs on the server and saves the part and its results in your workspace. Only use files you have permission to share there.</p>
-              <Link href="/security">How we handle your files <ArrowUpRight size={16} aria-hidden="true" /></Link>
-            </details>
-            <details>
-              <summary>Is the estimate a quote?</summary>
-              <p>No. It’s a calculation based on your model, quantity and rates. You can review the assumptions and replace them with your own numbers before asking a supplier for a quote.</p>
-              <Link href="/method">How the check works <ArrowUpRight size={16} aria-hidden="true" /></Link>
-            </details>
+            <ShieldCheck size={34} aria-hidden="true" />
+            <h2 id="before">Before you share a design.</h2>
+            <p>You can open your workspace without uploading a file. Only upload designs you have permission to share with your organization and ScaleCAD.</p>
+            <Link href="/security">File handling and security <ArrowUpRight size={18} aria-hidden="true" /></Link>
+          </div>
+          <dl>
+            <div>
+              <dt>Who can see it?</dt>
+              <dd>Members of your organization can see saved parts. Anyone with a public link can open what it shares. Server operators can access storage.</dd>
+            </div>
+            <div>
+              <dt>What does ScaleCAD keep?</dt>
+              <dd>The service processes files on its servers and saves parts and results in your workspace. Your CAD files aren’t used to train models.</dd>
+            </div>
+            <div>
+              <dt>Can I delete a part?</dt>
+              <dd>Admins can delete any part. Members can delete a part only if no one else checked or priced it. Viewers can’t delete parts. File cleanup can take longer. Backups, audit records and downloaded copies have separate limits.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+      <div className={styles.home}>
+        <section className={styles.questions} aria-labelledby="questions">
+          <h2 id="questions">Getting started</h2>
+          <div>
+            {questions.map(({ title, detail, href, link }) => (
+              <details key={title}>
+                <summary>{title}</summary>
+                <p>{detail}</p>
+                {href && <Link href={href}>{link} <ArrowUpRight size={16} aria-hidden="true" /></Link>}
+              </details>
+            ))}
+          </div>
+        </section>
+        <section className={styles.close} aria-labelledby="next">
+          <h2 id="next">Start with a part you know.</h2>
+          <div className={styles.actions}>
+            <SiteCta />
+            <Link href="/pilot" className={styles.pilot}>Plan a team pilot <ArrowUpRight size={18} aria-hidden="true" /></Link>
           </div>
         </section>
       </div>

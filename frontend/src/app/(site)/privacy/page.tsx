@@ -4,12 +4,13 @@ import { factSection, servicesSection } from "@/components/site/fact-sections";
 import { ACCOUNT, CHOICES, DELETING, USE, hostingSection } from "@/components/v4/trust/facts";
 import { getDeploymentFacts } from "@/lib/deployment-facts";
 
-export const metadata: Metadata = {"title": "Privacy — ScaleCAD", "description": "What ScaleCAD collects at sign-up and where it goes, your three separate privacy choices, every outside service that receives data, and how deleting works.", "alternates": {"canonical": "/privacy"}};
+export const metadata: Metadata = {"title": "Privacy — ScaleCAD", "description": "What ScaleCAD collects at sign-up, which services can receive your data, how to change your privacy choices and how deletion works.", "alternates": {"canonical": "/privacy"}};
 export const revalidate = 300;
 
 export default async function Page() {
   const hosting = hostingSection(await getDeploymentFacts());
-  return <DocumentPage label="Privacy" title="What we collect, where it goes, and what you choose." intro="The same facts as the Files and data page inside the app, stated before you sign up. Uploaded CAD files are used only to check, cost and fix your parts for your organization." sections={[
+  const retention = factSection(DELETING, { id: "retention", href: "#contact", link: "Privacy requests" });
+  return <DocumentPage label="Privacy" title="What we collect, where it goes, and what you choose." intro="You can sign in without uploading a file. If you check a part, members of your organization can see the saved design and results." sections={[
     factSection(ACCOUNT, { id: "collect" }),
     factSection(CHOICES, { id: "analytics" }),
     {
@@ -21,7 +22,8 @@ export default async function Page() {
     },
     servicesSection(),
     factSection(USE),
-    { ...factSection(DELETING, { id: "retention" }), bullets: [...(factSection(DELETING).bullets ?? []), `Backups (this deployment): ${hosting.rows.find((r) => r.k === "Backups")!.v}`] },
+    { id: "files", title: "Files and sharing", body: "Checks can save original files, results and 3D previews. People with a share link can open it without signing in.", href: "/security#where", link: "Review file storage, access and sharing" },
+    { ...retention, bullets: [...(retention.bullets ?? []), `Backup settings · ${hosting.rows.find((r) => r.k === "Backups")!.v}`] },
     { id: "contact", title: "Privacy requests", body: "For a copy of your data, a correction, or deletion you can’t do in the app, email nazeem@scalecad.ai from your account’s address.", href: "mailto:nazeem@scalecad.ai", link: "Contact the privacy team" },
   ]} cta={false} />;
 }

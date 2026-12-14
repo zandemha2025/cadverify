@@ -24,6 +24,7 @@ import {
 } from "@/app/(app)/settings/organization/actions";
 import { Chip, Content, Failed, KV, Loading, Panel, Sheet, cx } from "../ui";
 import { R } from "../routes";
+import { switchBlockReason } from "../part/store-activity";
 import { useShell } from "../shell";
 import { DeleteOrgPanel } from "../datacontrol/delete-org";
 import { SignoffPanel } from "./signoff-panel";
@@ -168,6 +169,8 @@ export function OrgScreen({ authMode, magicLink }: { authMode: string; magicLink
         await load();
       } else if (ask.kind === "remove") {
         const self = ask.userId === me;
+        const wait = self && switchBlockReason();
+        if (wait) return setAskErr(wait);
         const r = await removeMember(ask.userId);
         if (!r.ok) {
           setAskErr(/last admin/i.test(r.error) ? "You’re the only admin. Make another member admin first." : r.error);
@@ -175,8 +178,7 @@ export function OrgScreen({ authMode, magicLink }: { authMode: string; magicLink
         }
         setAsk(null);
         if (self) {
-          router.push(R.home);
-          router.refresh();
+          window.location.replace(R.home);
           return;
         }
         setDone("Member removed.");
@@ -239,12 +241,7 @@ export function OrgScreen({ authMode, magicLink }: { authMode: string; magicLink
                 }}
               />
             ) : null}
-            <SwitchPanel orgs={orgs} activeId={active.org_id} onSwitched={async () => {
-              setSelected(null);
-              setAsk(null);
-              await load();
-              router.refresh();
-            }} />
+            <SwitchPanel orgs={orgs} activeId={active.org_id} />
             <Panel title="Members" note={members ? String(members.length) : undefined}>
               {!members ? (
                 accessErr ? null : <Loading rows={2} label="Loading members" />
@@ -387,7 +384,7 @@ export function OrgScreen({ authMode, magicLink }: { authMode: string; magicLink
   );
 }
 
-function SwitchPanel({ orgs, activeId, onSwitched }: { orgs: api.OrgList; activeId: string; onSwitched: () => Promise<void> }) {
+function SwitchPanel({ orgs, activeId }: { orgs: api.OrgList; activeId: string }) {
   const [pick, setPick] = React.useState(activeId);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState<string | null>(null);
@@ -412,12 +409,19 @@ function SwitchPanel({ orgs, activeId, onSwitched }: { orgs: api.OrgList; active
           disabled={pick === activeId || busy}
           aria-busy={busy}
           onClick={async () => {
+            const wait = switchBlockReason();
+            if (wait) return setErr(wait);
             setBusy(true);
             setErr(null);
-            const r = await switchOrganization(pick);
-            if (!r.ok) setErr(r.error);
-            else await onSwitched();
-            setBusy(false);
+            try {
+              const r = await switchOrganization(pick);
+              if (!r.ok) return setErr(r.error);
+              window.location.replace(R.home);
+            } catch {
+              setErr("Couldn’t confirm the active organization. Reload this page before continuing.");
+            } finally {
+              setBusy(false);
+            }
           }}
         >
           {busy ? "Switching…" : "Switch"}
