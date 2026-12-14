@@ -62,7 +62,7 @@ class ReturnBody(BaseModel):
 
 
 _RETURN_PATHS = {
-    "verify": {"success": "/verify?upgraded=1", "cancel": "/pricing?checkout=cancelled", "portal": "/history"},
+    "verify": {"success": "/verify?upgraded=1", "cancel": "/history?checkout=cancelled", "portal": "/history"},
     "app": {"success": "/app?upgraded=1", "cancel": "/app/account/billing?checkout=cancelled", "portal": "/app/account/billing"},
 }
 

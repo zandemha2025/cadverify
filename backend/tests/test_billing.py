@@ -121,7 +121,7 @@ async def test_checkout_creates_one_customer_and_a_subscription_session(db):
     assert form["line_items[0][price]"] == [PRICE]
     assert form["line_items[0][quantity]"] == ["1"]
     assert form["success_url"] == ["https://app.example.test/verify?upgraded=1"]
-    assert form["cancel_url"] == ["https://app.example.test/pricing?checkout=cancelled"]
+    assert form["cancel_url"] == ["https://app.example.test/history?checkout=cancelled"]
     assert status.json()["checkout_available"] is True and status.json()["manage_available"] is True
 
 
@@ -146,7 +146,7 @@ async def test_checkout_and_portal_return_to_the_v4_app_only_when_asked(db):
     assert first["cancel_url"] == ["https://app.example.test/app/account/billing?checkout=cancelled"]
     second = parse_qs(sessions.calls[1].request.content.decode())
     assert second["success_url"] == ["https://app.example.test/verify?upgraded=1"]
-    assert second["cancel_url"] == ["https://app.example.test/pricing?checkout=cancelled"]
+    assert second["cancel_url"] == ["https://app.example.test/history?checkout=cancelled"]
     assert sessions.call_count == 2
     assert portal_v4.status_code == 200 and portal_legacy.status_code == 200
     assert parse_qs(portal.calls[0].request.content.decode())["return_url"] == ["https://app.example.test/app/account/billing"]

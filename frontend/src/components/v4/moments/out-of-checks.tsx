@@ -24,7 +24,8 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/ui/auth-provider";
 import { parsePlans, SALES_MAILTO, type Plans } from "@/lib/billing";
 import { browserPendingPartStore, holdPendingPart } from "@/lib/pending-part";
-import { billingLink } from "../account/api";
+import { UpgradeButton } from "@/components/billing/upgrade-button";
+import { accountHeaders } from "@/lib/workspace-binding";
 import { useShell } from "../shell";
 import { R } from "../routes";
 import { cx } from "../ui";
@@ -48,21 +49,22 @@ export type CheckUsage = {
 /** The shell's usage when present, else one read of /auth/me/usage. */
 export function useUsage(given?: CheckUsage | null): CheckUsage | null {
   const shell = useShell();
+  const userId = useAuth().user?.id;
   const fromShell = (shell.usage as CheckUsage | null) ?? null;
-  const [own, setOwn] = React.useState<CheckUsage | null>(null);
+  const [own, setOwn] = React.useState<{ userId: number; usage: CheckUsage | null } | null>(null);
   const need = given === undefined && !fromShell;
   React.useEffect(() => {
-    if (!need) return;
+    if (!need || !userId) return;
     let live = true;
-    fetch("/api/auth/me/usage", { cache: "no-store" })
+    fetch("/api/auth/me/usage", { cache: "no-store", headers: accountHeaders(userId) })
       .then((r) => (r.ok ? r.json() : null))
-      .then((u) => live && setOwn(u))
+      .then((usage) => live && setOwn({ userId, usage }))
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [need]);
-  return given !== undefined ? given : fromShell ?? own;
+  }, [need, userId]);
+  return given !== undefined ? given : fromShell ?? (own && own.userId === userId ? own.usage : null);
 }
 
 function resetText(u: CheckUsage | null, pro: boolean): string {
@@ -90,42 +92,6 @@ function usePlans(given: Plans | null | undefined): { plans: Plans | null; loade
     };
   }, [given]);
   return given ? { plans: given, loaded: true } : own;
-}
-
-/** Checkout from inside the app, so Stripe sends the person back here (/app?upgraded=1). */
-function UpgradeHere() {
-  const router = useRouter();
-  const [working, setWorking] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  return (
-    <>
-      <button
-        className="btn ink"
-        type="button"
-        disabled={working}
-        aria-busy={working}
-        onClick={async () => {
-          setWorking(true);
-          setError(null);
-          const out = await billingLink("checkout");
-          if (out.kind === "redirect") window.location.assign(out.url);
-          else if (out.kind === "manage") router.push(R.billing);
-          else if (out.kind === "sign_in") router.push(`/login?next=${encodeURIComponent(R.billing)}`);
-          else {
-            setError(out.message);
-            setWorking(false);
-          }
-        }}
-      >
-        {working ? "Opening checkout…" : "Upgrade"}
-      </button>
-      {error ? (
-        <p className="honest" role="alert">
-          {error} <a href={SALES_MAILTO}>Email us</a>
-        </p>
-      ) : null}
-    </>
-  );
 }
 
 export function OutOfChecks({
@@ -225,15 +191,16 @@ export function OutOfChecks({
               <b>Pro</b>
               <span className="p num">{copy.price}</span>
             </span>
-            {checkout === false ? (
+            {!loaded ? <span role="status">Checking availability…</span> : !checkout ? (
               <a className="btn ink" href={SALES_MAILTO}>
                 Email us
               </a>
             ) : (
-              <UpgradeHere />
+              <UpgradeButton className="btn ink" label="Upgrade" checkoutAvailable={checkout} />
             )}
             <p>{copy.monthly} · your machines and prices · cancel anytime</p>
-            {checkout === false ? <p className="honest">Checkout is unavailable right now. Email us for more checks.</p> : null}
+            {loaded && !checkout ? <p className="honest">Checkout is unavailable right now. Email us for more checks.</p> : null}
+            {checkout ? <p className="honest">Review the recurring price in Stripe before subscribing.</p> : null}
             <p className="honest">More checks. Batch runs, assemblies and other pilot tools aren&apos;t included.</p>
           </div>
         ) : null}

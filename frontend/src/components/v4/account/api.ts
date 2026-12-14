@@ -6,7 +6,8 @@
  * use ./actions so the one-time secret reaches this page (see there).
  */
 import { API_BASE } from "@/lib/api-base";
-import { isStripeUrl } from "@/lib/billing";
+import { requestBillingLink, type BillingStatus } from "@/lib/billing";
+import { accountHeaders } from "@/lib/workspace-binding";
 import type { OrgRole } from "./derive";
 
 export class HttpError extends Error {
@@ -37,11 +38,11 @@ export function isGated(e: unknown): boolean {
   return e instanceof HttpError && (e.status === 401 || e.status === 403);
 }
 
-async function call<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+async function call<T>(path: string, init?: { method?: string; body?: unknown; headers?: Record<string, string> }): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: init?.method ?? "GET",
     cache: "no-store",
-    headers: init?.body !== undefined ? { "content-type": "application/json" } : undefined,
+    headers: init?.body !== undefined ? { ...init.headers, "content-type": "application/json" } : init?.headers,
     body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
   if (!res.ok) {
@@ -176,36 +177,6 @@ export async function downloadAuditCsv(range: { start: string; end: string }): P
 }
 
 // ── billing ────────────────────────────────────────────────────────────────
-export type BillingStatus = {
-  checkout_available: boolean;
-  plan: string;
-  status: string | null;
-  current_period_end: string | null;
-  manage_available: boolean;
-  pro_monthly_checks: number;
-};
-export const getBilling = () => call<BillingStatus>("/billing");
-
-/**
- * Start Checkout or open the portal. `return_to: "app"` asks the backend to send
- * the person back into this app (Checkout success → /app?upgraded=1, cancel and
- * portal → Plan and billing); a backend without that field ignores it.
- */
-export async function billingLink(kind: "checkout" | "portal"): Promise<{ kind: "redirect"; url: string } | { kind: "manage" } | { kind: "sign_in" } | { kind: "error"; message: string }> {
-  try {
-    const res = await fetch(`${API_BASE}/billing/${kind}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ return_to: "app" }),
-    });
-    const body = await res.json().catch(() => null);
-    if (res.status === 401) return { kind: "sign_in" };
-    const code = body && typeof body === "object" && body.detail && typeof body.detail === "object" ? (body.detail as { code?: unknown }).code : null;
-    if (kind === "checkout" && res.status === 409 && code === "already_pro") return { kind: "manage" };
-    const url = body && typeof body === "object" ? (body as { url?: unknown }).url : null;
-    if (res.ok && typeof url === "string" && isStripeUrl(url)) return { kind: "redirect", url };
-    return { kind: "error", message: messageFrom(body) ?? (kind === "checkout" ? "Checkout didn’t open." : "Billing didn’t open.") };
-  } catch {
-    return { kind: "error", message: "Check your connection and try again." };
-  }
-}
+export type { BillingStatus };
+export const getBilling = (userId: number) => call<BillingStatus>("/billing", { headers: accountHeaders(userId) });
+export const billingLink = (kind: "checkout" | "portal", userId: number) => requestBillingLink(kind, userId, "app");

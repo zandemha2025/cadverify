@@ -158,7 +158,8 @@ export function zoneLabel(at: Date = new Date(), timeZone?: string): string {
 export type Usage = { plan: string; tier?: string; unlimited: boolean; used: number | null; cap: number | null; remaining: number | null };
 
 export function planName(usage: Usage | null | undefined, billingPlan?: string | null): string | null {
-  const plan = billingPlan ?? usage?.plan ?? null;
+  // A lapsed subscription can still say Pro until Stripe's update arrives.
+  const plan = usage?.plan ?? billingPlan ?? null;
   if (plan === "pro") return "Pro";
   if (plan === "pilot") return "Pilot";
   if (usage?.unlimited) return "Pilot";
