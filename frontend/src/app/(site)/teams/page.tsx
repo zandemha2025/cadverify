@@ -12,6 +12,7 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <DocumentPage
+      preview="spin"
       label="Workflows"
       title="Start with the work you need to move forward."
       intro={intro}

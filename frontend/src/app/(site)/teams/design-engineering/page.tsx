@@ -12,6 +12,7 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <DocumentPage
+      preview="design"
       label="Design engineering"
       title="Find the manufacturing issue before the next review."
       intro={intro}

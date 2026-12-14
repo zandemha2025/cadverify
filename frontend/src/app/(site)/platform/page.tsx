@@ -12,6 +12,7 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <DocumentPage
+      preview="workspace"
       label="Platform"
       title="Keep the part, the decision and the evidence together."
       intro={intro}
@@ -33,12 +34,12 @@ export default function Page() {
         {
           id: "catalog",
           title: "Review several parts together.",
-          body: "Check a group of files and see which parts need attention. You can return to failed or incomplete checks to see what’s missing.",
+          body: "An eligible work account or pilot lets you check a folder or ZIP. Review failed or incomplete checks to see which parts need attention.",
         },
         {
           id: "record",
           title: "Save the reasons for a decision.",
-          body: "Keep the estimate with its assumptions and compare alternatives. Share the record so a colleague can see how material, setup and machine time affected the result.",
+          body: "Keep the estimate with its assumptions and compare alternatives. Review the saved part with colleagues in your organization. Anyone with a public share link can open what it shows.",
         },
         {
           id: "fit",
