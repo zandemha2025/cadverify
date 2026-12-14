@@ -170,6 +170,7 @@ The [two-order example](../../backend/tests/test_planning_dated_cash.py) has $1 
 ```json
 {
   "selected": "both",
+  "flow_candidate": "both",
   "candidates": [
     { "id": "both", "orders": ["order-1", "order-2"], "qualified": true },
     { "id": "first", "orders": ["order-1"], "qualified": true }
@@ -184,7 +185,9 @@ The [two-order example](../../backend/tests/test_planning_dated_cash.py) has $1 
 
 1. Under **Shared schedule**, shorten the first workstation window to minute 330. The second job drops out. **Finance** shows $1 annual net and names the missing order. It withholds net present value and the dated schedule.
 2. Restore the end to 480. Under **Dated cash estimate**, set the day 365 amount to 275 minor units. Net present value is now $2.75.
-3. In **Edit all inputs**, set `portfolio.cash.selected` to `"first"`. Add `flow_orders` with the value `["order-1"]` and replace `flows` with `[{"day":365,"cents":100}]`. Only that route can use the new $1 estimate. Save and replay the revision.
+3. In **Edit all inputs**, set both `portfolio.cash.selected` and `portfolio.cash.flow_candidate` to `"first"`. Add `flow_orders` with the value `["order-1"]` and replace `flows` with `[{"day":365,"cents":100}]`. Only that route can use the new $1 estimate. Save and replay the revision.
+
+When comparing alternatives, use **Route covered by this estimate** to identify the source of the amounts. Changing the active route leaves the estimate with its original route. A contract and an extra shift may cover the same orders at different costs. Enter a separate forecast for each comparison. Without a match the annual figures remain available and net present value stays blank.
 
 If `flow_orders` is absent, a dated estimate covers every order in `annual_benefit_cents`. A narrower estimate requires distinct IDs from that list and new amounts for that scope. The calculation never prorates a dated total. Annual projections using `horizon_years` still use the annual net for assigned orders. Recalculate any older result that included an unmatched dated estimate before seeking review.
 

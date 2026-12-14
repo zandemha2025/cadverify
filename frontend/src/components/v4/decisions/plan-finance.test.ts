@@ -111,3 +111,63 @@ test("quantity checks and older summaries without finance pass through unchanged
     assert.equal(financeView(saved), saved);
   }
 });
+
+function earlierForecast() {
+  const row = { annual_net_cents: 1500, npv_cents: 1440, discounted_schedule: [{ day: 365, cents: 1500 }] };
+  const other = { id: "other", ...row, annual_net_cents: -2100 };
+  return {
+    inputs: { portfolio: { cash: {
+      selected: "press", candidates: [{ id: "press" }, { id: "other" }], flows: [{ day: 365, cents: 1500 }],
+    } } },
+    report: { status: "review", metrics: [], portfolio: {
+      ...row, finance: { cash_currency: "USD" }, capital_options: [{ id: "press", ...row }, other],
+    } },
+  } as unknown as Simulation;
+}
+
+test("a dated estimate needs its own route even when the same jobs fit both options", () => {
+  const plan = earlierForecast();
+  const draft = editableConfirmations(plan.inputs);
+  const path = ["portfolio", "cash", "flow_candidate"];
+  assert.equal(readPath(draft, path), null);
+  assert.equal(readPath(plan.inputs, path), undefined);
+  const fields: string[][] = [];
+  exercises(draft, () => (item, label, kind, optional, choices) => {
+    if (item.join(".") !== path.join(".")) return;
+    assert.equal(label, "Route covered by this estimate");
+    assert.equal(kind, "choice");
+    assert.equal(optional, true);
+    fields.push(choices ?? []);
+  });
+  assert.deepEqual(fields, [["press", "other"]]);
+  const cash = readPath(plan.inputs, ["portfolio", "cash"]) as Record<string, unknown>;
+  cash.flow_candidate = "other";
+  assert.equal(readPath(editableConfirmations(plan.inputs), path), "other");
+  delete cash.flow_candidate;
+  delete cash.flows;
+  assert.equal(readPath(editableConfirmations(plan.inputs), path), undefined);
+});
+
+test("an earlier comparison cannot display a dated value copied across alternatives", () => {
+  const plan = earlierForecast();
+  const view = financeView(plan);
+  const p = view.report.portfolio;
+  assert.equal(view.report.status, "hold");
+  for (const row of [p, ...p.capital_options!]) {
+    assert.equal(row.npv_cents, null);
+    assert.deepEqual(row.discounted_schedule, []);
+    assert.equal(row.dated_candidate_gap?.expected, null);
+  }
+  assert.equal(p.annual_net_cents, 1500);
+  assert.equal(p.capital_options![1].annual_net_cents, -2100);
+  assert.equal(p.capital_options![1].dated_candidate_gap?.actual, "other");
+  assert.deepEqual(plan, earlierForecast());
+  assert.equal(financeView(view), view);
+  const cash = readPath(plan.inputs, ["portfolio", "cash"]) as Record<string, unknown>;
+  // New reports attach a forecast to a route. The server checks each row.
+  Object.assign(cash, { flow_candidate: "press" });
+  Object.assign(plan.report.portfolio.capital_options![1], {
+    npv_cents: null, discounted_schedule: [], dated_candidate_gap: { expected: "press", actual: "other" },
+  });
+  assert.equal(financeView(plan), plan);
+});

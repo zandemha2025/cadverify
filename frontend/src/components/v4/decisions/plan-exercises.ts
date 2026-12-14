@@ -312,9 +312,11 @@ function portfolioFields(inputs: Inputs, group: GroupBuilder, stockCurrency: str
     const dated = group(
       "Dated cash estimate",
       Array.isArray(scope)
-        ? "Review the amounts whenever you change the covered orders. Use negative amounts for outflows."
-        : "This estimate covers all orders with annual benefit entries. Use Edit all inputs to specify a smaller set in flow_orders and enter its new cash flows.",
+        ? "Use the amounts for this route and these orders. Enter outflows as negative amounts."
+        : "The estimate covers all orders with an annual benefit. Check the route and amounts together. For fewer orders, set flow_orders under Edit all inputs.",
     );
+    dated(["portfolio", "cash", "flow_candidate"], "Route covered by this estimate", "choice", true,
+      routes.map((r) => String(r.id)));
     if (Array.isArray(scope))
       scope.forEach((_, i) => dated(["portfolio", "cash", "flow_orders", i], "Covered order " + (i + 1), "text"));
     flows.forEach((_, i) => {

@@ -8,6 +8,7 @@ import {
   readPath,
   rowsAt,
   type DatedFlowGap,
+  type DatedCandidateGap,
   type EditField,
   type Simulation,
   type Inputs,
@@ -172,14 +173,17 @@ export function OrderReconciliation({ plan, edit }: { plan: Simulation; edit?: E
   );
 }
 
-export function CashWarning({ gap }: { gap?: DatedFlowGap }) {
-  if (!gap) return null;
+export function CashWarning({ gap, route }: { gap?: DatedFlowGap; route?: DatedCandidateGap }) {
+  if (!gap && !route) return null;
   return (
     <div className="desk-warning">
-      <p>Net present value withheld. The dated estimate covers a different set of orders.</p>
-      {!!gap.unassigned.length && <p>In the estimate but unassigned · {gap.unassigned.join(", ")}</p>}
-      {!!gap.uncovered.length && <p>Assigned but outside the estimate · {gap.uncovered.join(", ")}</p>}
-      <p>Check the schedule or enter a new dated estimate for the assigned orders.</p>
+      <p>Net present value withheld.</p>
+      {route && <p>{route.expected
+        ? <>The dated estimate covers {route.expected}. It cannot price {route.actual ?? "a mix of routes"}.</>
+        : "Choose the route covered by the dated estimate."}</p>}
+      {!!gap?.unassigned.length && <p>In the estimate but unassigned · {gap.unassigned.join(", ")}</p>}
+      {!!gap?.uncovered.length && <p>Assigned but outside the estimate · {gap.uncovered.join(", ")}</p>}
+      <p>Review the route, assigned orders and amounts under Dated cash estimate.</p>
     </div>
   );
 }
@@ -216,7 +220,7 @@ export function InvestmentCases({ plan }: { plan: Simulation }) {
                   : row.payback_years.toFixed(2) + " years to payback"}
             </p>
             {!row.qualified_in_scenario && <p className="desk-warning">Qualification missing or late.</p>}
-            {!row.selected && <CashWarning gap={row.dated_flow_gap} />}
+            {!row.selected && <CashWarning gap={row.dated_flow_gap} route={row.dated_candidate_gap} />}
             <details className="desk-fold">
               <summary>Cash flow · {row.id}</summary>
               <Facts

@@ -217,9 +217,52 @@ await checkWorkspace(async ({ p, rec, button, by, link, txt, view, clickFor, sec
   };
   const overview = p.getByRole("region", { name: "Capital overview" });
   const amount = (name) => overview.locator("dl > div").filter({ hasText: name }).locator("dd").innerText();
+  const unmatched = await editCash(({ cash }) => {
+    delete cash.horizon_years;
+    cash.selected = "contract";
+    cash.discount_bps = 0;
+    cash.flows = [{ day: 365, cents: 25250 }];
+    cash.candidates.find((row) => row.id === "contract").annual_extras.staffing = 60000;
+  });
+  await finance();
+  await overview.getByText("Choose the route covered by the dated estimate.").waitFor();
+  rec(
+    "An unnamed forecast cannot fund the selected investment",
+    unmatched.npv_cents === null && unmatched.capital_options.every(row => row.npv_cents === null) &&
+      (await amount("Annual net")) === "-$321.50" && (await amount("Net present value")) === "—",
+  );
+  await expand("Dated cash estimate");
+  const route = box(p, "Route covered by this estimate");
+  await route.selectOption("extra shift");
+  const separated = (await roll()).portfolio;
+  await finance();
+  await overview.getByText("The dated estimate covers extra shift. It cannot price contract.").waitFor();
+  rec(
+    "An estimate for an extra shift cannot price a contract for the same orders",
+    separated.npv_cents === null && !separated.discounted_schedule.length &&
+      separated.capital_options.find(row => row.id === "extra shift").npv_cents === 24950 &&
+      separated.capital_options.find(row => row.id === "contract").npv_cents === null &&
+      (await amount("Annual net")) === "-$321.50" && (await amount("Net present value")) === "—",
+  );
+  await noClip(p, 320, "rtl");
+  await show(overview, "dated-route-hold");
+  await noClip(p, 1280);
+  await expand("Dated cash estimate");
+  await route.selectOption("contract");
+  await by(p, "Cash flow 1 · signed minor units").fill("-32150");
+  const contracted = (await roll()).portfolio;
+  await finance();
+  rec(
+    "The corrected contract cash flow stays negative",
+    contracted.npv_cents === -32750 && (await amount("Net present value")) === "-$327.50" &&
+      contracted.capital_options.every(row => row.id === "contract" || row.npv_cents === null),
+  );
+  await show(overview, "dated-route-corrected");
+
   const full = await editCash((board) => {
     board.cash = {
       selected: "both",
+      flow_candidate: "both",
       candidates: [
         { id: "both", orders: ["order-1", "order-2"], qualified: true },
         { id: "first", orders: ["order-1"], qualified: true },
@@ -269,6 +312,7 @@ await checkWorkspace(async ({ p, rec, button, by, link, txt, view, clickFor, sec
   );
   const rebound = await editCash(({ cash }) => {
     cash.selected = "first";
+    cash.flow_candidate = "first";
     cash.flow_orders = ["order-1"];
     cash.flows = [{ day: 365, cents: 100 }];
   });

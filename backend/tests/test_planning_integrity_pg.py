@@ -269,6 +269,44 @@ async def test_dated_estimate_for_a_lost_order_is_historical_until_recalculation
     assert (await owner.get(path + "?version=1")).json()["report"]["portfolio"]["npv_cents"] == 300
 
 
+async def test_legacy_forecast_reused_across_options_cannot_enter_a_packet(lots):
+    api, usage, *_ = lots
+    owner = api["owner"]
+    data = q.planning.new()
+    cash = data["inputs"]["portfolio"]["cash"]
+    cash.update(
+        selected=cash["candidates"][0]["id"],
+        annual_benefit_cents={"order-1": 100, "order-2": 200},
+        annual_costs_cents=0,
+        capital_cents=0,
+        discount_bps=0,
+        flows=[{"day": 365, "cents": 300}],
+    )
+    saved = await q.u.post(owner, scenarios, data)
+    report = saved["report"]
+    totals = report["portfolio"]
+    assert not saved["stale"] and totals["npv_cents"] is None
+    assert len(totals["capital_options"]) == 2
+    for row in [totals, *totals["capital_options"]]:
+        row.pop("dated_candidate_gap")
+        row.update(npv_cents=300, discounted_schedule=cash["flows"])
+    async with get_session_factory()() as db:
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=usage["org_id"], scenario_id=saved["id"], version=1)
+            .values(report=report, result_sha256=service.digest(report))
+        )
+        await db.commit()
+    path = scenarios + "/" + saved["id"]
+    old = (await owner.get(path)).json()
+    assert old["stale"] and old["recheck_portfolio"] and old["integrity"]
+    assert (await owner.get(path + "/packet")).status_code == 409
+    cash["flow_candidate"] = cash["selected"]
+    fresh = await q.u.post(owner, path + "/revisions", {"expected_version": 1, "inputs": data["inputs"]})
+    assert not fresh["stale"] and fresh["report"]["portfolio"]["npv_cents"] == 300
+    assert (await owner.get(path + "?version=1")).json()["report"] == report
+
+
 async def test_legacy_payback_without_cash_currency_must_be_rechecked_before_export(lots):
     api, usage, *_ = lots
     owner = api["owner"]

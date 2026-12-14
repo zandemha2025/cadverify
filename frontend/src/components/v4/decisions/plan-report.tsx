@@ -596,7 +596,7 @@ function Ledger({ plan, edit }: { plan: Simulation; edit?: EditField }) {
         {r.cash_hold && (
           <p className="desk-warning">{r.cash_hold} Review Investment assumptions and run the scenario again.</p>
         )}
-        <CashWarning gap={r.dated_flow_gap} />
+        <CashWarning gap={r.dated_flow_gap} route={r.dated_candidate_gap} />
         <Facts
           values={{
             capital: cashAmount(r.initial_cents),

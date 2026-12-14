@@ -93,6 +93,7 @@ export type Exception = {
   evidence?: string | null;
 };
 type MoneyLine = { id: string; amount_cents: number | null; reason: string | null };
+export type DatedCandidateGap = { expected: string | null; actual: string | null };
 export type DatedFlowGap = { unassigned: string[]; uncovered: string[] };
 type PortfolioResult = CalendarResult & {
   cash_hold?: string;
@@ -141,6 +142,7 @@ type PortfolioResult = CalendarResult & {
     initial_cents: number | null;
     npv_cents: number | null;
     dated_flow_gap?: DatedFlowGap;
+    dated_candidate_gap?: DatedCandidateGap;
     payback_status: string;
     payback_years: number | null;
     discounted_schedule: { day: number; cents: number }[];
@@ -164,6 +166,7 @@ type PortfolioResult = CalendarResult & {
   payback_status?: string;
   npv_cents?: number | null;
   dated_flow_gap?: DatedFlowGap;
+  dated_candidate_gap?: DatedCandidateGap;
   missing_orders?: string[];
   conflicting_candidates?: string[];
   recovery_days?: number | null;
@@ -478,7 +481,13 @@ export function financeView(plan: Simulation): Simulation {
       hold = "Choose a route type for each investment alternative before comparing route costs.";
     else if (!saved.finance?.cash_currency) hold = "Missing cash currency.";
   }
-  if (!hold && !hideSpend && !hideCarrying) return plan;
+  // Older comparisons could copy one dated forecast to every alternative.
+  const selected = readPath(plan.inputs, ["portfolio", "cash", "selected"]);
+  const unbound = typeof selected === "string" && (saved.capital_options?.length ?? 0) > 1 &&
+    rowsAt(plan.inputs, ["portfolio", "cash", "flows"]).length > 0 &&
+    !readPath(plan.inputs, ["portfolio", "cash", "flow_candidate"]) &&
+    [saved, ...(saved.capital_options ?? [])].some(row => row.npv_cents != null || row.discounted_schedule?.length);
+  if (!hold && !hideSpend && !hideCarrying && !unbound) return plan;
   const report = structuredClone(plan.report);
   report.status = "hold";
   if (hideCarrying) {
@@ -486,6 +495,13 @@ export function financeView(plan: Simulation): Simulation {
     report.sector.carrying_hold = "Run the scenario again to calculate carrying cost from owned stock.";
   }
   const p = report.portfolio;
+  if (unbound) {
+    for (const row of [p, ...(p.capital_options ?? [])]) {
+      row.npv_cents = null;
+      row.discounted_schedule = [];
+      row.dated_candidate_gap = { expected: null, actual: "id" in row ? row.id : selected };
+    }
+  }
   if (hold) {
     p.cash_hold = hold;
     for (const row of [p, ...(p.capital_options ?? [])]) {
@@ -538,6 +554,8 @@ export function editableConfirmations(inputs: Inputs): Inputs {
   const routes = rowsAt(inputs, [...cash, "candidates"]);
   const needsTypes = routes.some(untypedRouteCosts);
   if (needsTypes) expose(cash, { selected: null });
+  if (routes.length > 1 && rowsAt(inputs, [...cash, "flows"]).length > 0)
+    expose(cash, { flow_candidate: null });
   routes.forEach((route, i) => {
     if (!route.kind && !needsTypes) return;
     const path = [...cash, "candidates", i];

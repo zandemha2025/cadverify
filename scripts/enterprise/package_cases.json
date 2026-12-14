@@ -337,7 +337,7 @@
   "S11": {
     "title": "Service levels and release recovery",
     "source": "docs/enterprise/trust.md#L94",
-    "shows": "A stale worker stops a simulated rollout. Replay rejects a reopened legacy service or a lost hold. Every migration checks that its tables are empty before dropping them.",
+    "shows": "A stale worker stops a simulated rollout. Replay rejects a reopened legacy service or a lost hold. Downgrades 0066 through 0076 refuse to drop tables that contain rows.",
     "browser": [],
     "tests": [
       "scripts/enterprise/test_rollout_sequence.py::SequenceTests.test_partial_resume_requires_independent_migration_and_worker_evidence",
@@ -746,11 +746,15 @@
   "P02": {
     "title": "Capacity investment and alternatives",
     "source": "docs/enterprise/product.md#L34",
-    "shows": "With one order unassigned, the simulation still shows $1 annual net and withholds the $3 net present value for both orders.",
+    "shows": "The simulation preserves known annual cash and withholds a dated forecast if the route or booked orders differ.",
     "browser": [
       {
         "journey": "planning-portfolio",
         "label": "Losing order-2 keeps one dollar annual net and withholds the three dollar dated estimate"
+      },
+      {
+        "journey": "planning-portfolio",
+        "label": "An estimate for an extra shift cannot price a contract for the same orders"
       }
     ],
     "tests": [
@@ -758,6 +762,10 @@
       "backend/tests/test_planning_finance_basis.py::test_missing_cash_currency_withholds_only_investments_and_marks_old_results",
       "backend/tests/test_planning_integrity_pg.py::test_legacy_payback_without_cash_currency_must_be_rechecked_before_export",
       "frontend/src/components/v4/decisions/plan-finance.test.ts::missing currency and route corrections are available without rewriting stored inputs",
+      "backend/tests/test_planning_dated_cash.py::test_dated_estimate_stays_with_its_route_when_the_same_orders_change_hands",
+      "backend/tests/test_planning_dated_cash.py::test_unscoped_dated_estimate_cannot_price_any_option_even_with_identical_orders",
+      "backend/tests/test_planning_integrity_pg.py::test_legacy_forecast_reused_across_options_cannot_enter_a_packet",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::an earlier comparison cannot display a dated value copied across alternatives",
       "backend/tests/test_planning_dated_cash.py::test_partial_booking_withholds_the_full_dated_estimate_but_keeps_known_annual_net"
     ],
     "gap": "Obtain verified demand, equipment costs and dated cash flows before making an investment decision."
