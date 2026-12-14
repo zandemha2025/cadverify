@@ -11,6 +11,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { R, TABS } from "../routes";
 import { Content, Empty, Loading, PageHead, Panel, Sheet, cx } from "../ui";
 import { Banner, ShopWorld, isOrgAdmin, useOrg, usePartRecords, useRateCard, useToast } from "./common";
@@ -27,7 +28,7 @@ function useMembers(): Map<number, string> {
   const [m, setM] = React.useState<Map<number, string>>(new Map());
   React.useEffect(() => {
     let live = true;
-    fetch(`${API_BASE}/orgs/members`, { cache: "no-store" })
+    workspaceFetchRequired(`${API_BASE}/orgs/members`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((b: { members?: { user_id: number; email: string }[] } | null) => {
         if (live && b?.members) setM(new Map(b.members.map((x) => [x.user_id, x.email])));

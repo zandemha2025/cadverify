@@ -25,7 +25,9 @@ import {
 } from "@/lib/api";
 import { C, MONO, USD, NUM, procLabel, normProv } from "@/lib/verify/tokens";
 import { fractionToQty, qtyToFraction, nearestQty, makeNowEstimate } from "@/lib/verify/derive";
-import { crossoverSummary, recommendationForQty, recommendedQuantities } from "@/lib/cost-decision";
+import { crossoverSummary } from "@/lib/cost-decision";
+import { hasFinishedPrice, makeForComparison, toolingCrossover } from "@/components/v4/part/operation-coverage";
+import { pricePath } from "@/components/v4/part/price-path";
 import { Kicker, ProvChip, GhostButton, EmptyState, Spinner } from "./primitives";
 
 /* ---- band lookup: process → qty → {pct, validated, n} from a detail report --- */
@@ -38,7 +40,7 @@ interface Band {
 function bandIndex(detail: CostDecisionDetail | null): Map<string, Map<number, Band>> {
   const idx = new Map<string, Map<number, Band>>();
   for (const e of detail?.result?.estimates ?? []) {
-    if (!e.process) continue;
+    if (!e.process || !hasFinishedPrice(e)) continue;
     const inner = idx.get(e.process) ?? new Map<number, Band>();
     inner.set(e.quantity, {
       pct: Number.isFinite(e.est_error_band_pct) ? e.est_error_band_pct : null,
@@ -497,21 +499,21 @@ function RoutePanel({
   const report = detail.result;
   const decision = report.decision;
   const toolProc = decision?.tooling_process;
-  const crossover = decision?.crossover_qty;
+  const crossover = toolingCrossover(report);
 
-  const makeCurve = useMemo(() => recommendedQuantities(decision).flatMap((q) => {
-    const recommendation = recommendationForQty(decision, q);
-    return recommendation ? [{ q, c: recommendation.unit_cost_usd }] : [];
-  }), [decision]);
+  const makeCurve = useMemo(() => report.quantities.flatMap((q) => {
+    const pick = makeForComparison(report, q);
+    return pick ? [{ q, c: pick.unit_cost_usd, process: pick.process }] : [];
+  }), [report]);
   const toolCurve = useMemo(() => report.estimates
-    .filter((e) => e.process === toolProc && !e.environment_excluded)
+    .filter((e) => e.process === toolProc && hasFinishedPrice(e))
     .map((e) => ({ q: e.quantity, c: e.unit_cost_usd }))
     .sort((a, b) => a.q - b.q), [report.estimates, toolProc]);
 
   const quantities = useMemo(() => {
-    const s = new Set<number>([...makeCurve.map((p) => p.q), ...toolCurve.map((p) => p.q)]);
+    const s = new Set<number>([...report.quantities, ...makeCurve.map((p) => p.q), ...toolCurve.map((p) => p.q)]);
     return [...s].sort((x, y) => x - y);
-  }, [makeCurve, toolCurve]);
+  }, [report.quantities, makeCurve, toolCurve]);
 
   const sideToggle = (
     <div style={{ marginLeft: "auto", display: "inline-flex", gap: 4 }}>
@@ -556,19 +558,23 @@ function RoutePanel({
   const minC = Math.min(...allCosts), maxC = Math.max(...allCosts);
   const xOf = (q: number) => X0 + qtyToFraction(q, minQ, maxQ) * (X1 - X0);
   const yOf = (c: number) => (maxC === minC ? (Y0 + Y1) / 2 : Y1 - ((c - minC) / (maxC - minC)) * (Y1 - Y0));
-  const pathOf = (pts: { q: number; c: number }[]) => pts.map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(p.q).toFixed(1)} ${yOf(p.c).toFixed(1)}`).join(" ");
+  const pathOf = (pts: { q: number; c: number }[]) => pricePath(quantities, (q) => {
+    const p = pts.find((point) => point.q === q);
+    return p ? `${xOf(p.q).toFixed(1)} ${yOf(p.c).toFixed(1)}` : null;
+  });
 
   const snapQty = nearestQty(quantities, fractionToQty(scrubFrac, minQ, maxQ));
-  const makeProc = recommendationForQty(decision, snapQty)?.process ?? null;
-  const makeAt = makeCurve.find((p) => p.q === snapQty)?.c ?? null;
+  const make = makeCurve.find((p) => p.q === snapQty);
+  const makeAt = make?.c ?? null;
+  const makeProc = make?.process ?? null;
   const toolAt = toolCurve.find((p) => p.q === snapQty)?.c ?? null;
   const makeBand = bandFor(idx, makeProc, snapQty);
   const toolBand = bandFor(idx, toolProc, snapQty);
-  const makeWins = makeAt != null && toolAt != null ? makeAt <= toolAt : null;
+  const makeWins = makeAt != null && toolAt != null && makeAt !== toolAt ? makeAt < toolAt : null;
   const noteColor = makeWins == null ? C.ink50 : makeWins ? C.pass : C.cond;
   const note =
     makeWins == null
-      ? "one route has no figure at this qty"
+      ? makeAt != null && makeAt === toolAt ? "equal estimated unit costs" : "a route has no price at this quantity"
       : makeWins
       ? `make-now ${procLabel(makeProc)} is cheaper here`
       : `acquire ${procLabel(toolProc)} is cheaper here${decision?.tooling_dfm_ready ? "" : "; requires redesign"}`;
@@ -616,7 +622,7 @@ function RoutePanel({
         the scrub snaps to computed quantities — costs between engine points are not interpolated
       </p>
       <p style={{ margin: "8px 0 0", fontSize: 12, lineHeight: 1.6, color: C.ink55 }}>
-        {crossoverSummary(decision)}
+        {crossoverSummary(decision, report)}
       </p>
     </section>
   );

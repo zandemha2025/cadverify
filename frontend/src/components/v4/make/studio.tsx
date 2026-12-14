@@ -46,6 +46,7 @@ import { useRegisterPaletteItems } from "../palette";
 import { Chip, Empty, Loading, Row, cx } from "../ui";
 import { MakeHead, MakeWorld, errorText, useToast } from "./head";
 import { Turntable, type StageLayer, type StageState } from "./turntable";
+import { WorkspaceDownload } from "./workspace-download";
 import {
   INTERPRET_IDLE,
   TEMPLATES,
@@ -661,9 +662,9 @@ export function StudioScreen() {
               </div>
               {viewed?.status === "ready" ? (
                 <div style={{ display: "flex", gap: 8, padding: "4px 16px 14px", flexWrap: "wrap" }}>
-                  <a className="btn sm" href={designRevisionStepUrl(selected.id, viewNo)} download>
+                  <WorkspaceDownload key={viewNo} url={designRevisionStepUrl(selected.id, viewNo)} filename={`design-r${viewNo}.step`}>
                     Download R{viewNo} STEP
-                  </a>
+                  </WorkspaceDownload>
                   {canMutate ? (
                     <Link className="btn sm ink" href={checkHref(R.check, selected.id, viewNo)}>
                       Check revision {viewNo}

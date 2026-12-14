@@ -27,7 +27,9 @@ from src.auth.validation_caps import effective_plan, paid_access_required
 from src.auth.rbac import Role, require_org_checker, require_role
 from src.auth.require_api_key import AuthedUser
 from src.db.engine import get_db_session
+from src.jobs.heartbeat import recent_check_budget
 from src.services import direct_upload_service as service
+from src.services import stored_check_service as sizing
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["uploads"])
 
@@ -111,15 +113,26 @@ async def get_upload_capabilities(
     purpose: Annotated[str, Query()] = service.PURPOSE_BATCH_ZIP,
     user: AuthedUser = Depends(require_role(Role.analyst)),
 ):
-    """Describe the fixed direct-upload contract without exposing S3 coordinates."""
+    """Upload terms and advisory, uncompressed part limits for recent workers and this API."""
     try:
         plan = await effective_plan(user.user_id)
     except Exception:
         plan = None  # the limits shown are then the standard ones; initiation decides
     try:
-        return service.capability(purpose, plan=plan)
+        capabilities = service.capability(purpose, plan=plan)
     except service.DirectUploadError as exc:
         raise _http_error(exc) from exc
+    if purpose == service.PURPOSE_PART:
+        from src.api.routes import _max_upload_bytes
+
+        budget = await recent_check_budget()
+        web = sizing.check_size_limits(sizing.check_memory_budget_bytes())
+        ceiling = _max_upload_bytes()
+        capabilities["check_limits"] = {
+            "web": {name: min(size, ceiling) for name, size in web.items()},
+            "worker": sizing.check_size_limits(budget) if budget is not None else None,
+        }
+    return capabilities
 
 
 @router.post("/multipart", status_code=201)

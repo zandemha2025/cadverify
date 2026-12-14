@@ -1,5 +1,6 @@
 "use client";
 
+import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import { API_BASE } from "@/lib/api-base";
 import { pressureInput, readPressureScreen, validPressure, type PressureResult } from "./pressure-screen-model";
@@ -28,7 +29,7 @@ export function PressureScreen({ partKey, stl, blocked }: { partKey: string | nu
     setBusy(true);
     setResult(null);
     try {
-      const response = await fetch(`${API_BASE}/parts/${encodeURIComponent(partKey)}/pressure-screen`, {
+      const response = await workspaceFetchRequired(`${API_BASE}/parts/${encodeURIComponent(partKey)}/pressure-screen`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(inputs),

@@ -4,11 +4,12 @@
  * Follow a big kept part's re-price or repair on ScaleCAD's worker until it
  * ends, keeping the work bar's line for it current on every page, then hand
  * back the response its route would have given (GET /checks/{id} ``result``).
- * The job runs on the server whatever this tab does; a slow or dropped poll
- * never ends the watch.
+ * The job runs independently. Retry dropped polls, but stop watching if
+ * access ends or this workspace can no longer see the job.
  */
 import { API_BASE } from "@/lib/api-base";
-import { markWorkSeen, registerWork } from "../work/work-bar";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
+import { markWorkSeen, registerWork, removeWork } from "../work/work-bar";
 import { keptWorkLine, type KeptJobStatus } from "./kept-job-model";
 
 export class KeptJobError extends Error {
@@ -28,9 +29,16 @@ function show(s: KeptJobStatus) {
 }
 
 async function read(checkId: string): Promise<KeptJobStatus> {
-  const res = await fetch(`${API_BASE}/checks/${encodeURIComponent(checkId)}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+  const res = await workspaceFetchRequired(`${API_BASE}/checks/${encodeURIComponent(checkId)}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+  if ([401, 403, 404, 409].includes(res.status)) {
+    throw new KeptJobError("This workspace no longer has access to the job. Reopen Home and check the active workspace.", "job_unavailable");
+  }
   if (!res.ok) throw new Error(`job ${res.status}`);
-  return (await res.json()) as KeptJobStatus;
+  const job = (await res.json().catch(() => null)) as KeptJobStatus | null;
+  if (job?.check_id !== checkId) {
+    throw new KeptJobError("We couldn’t confirm this job’s result. Check the active workspace before retrying.", "job_unconfirmed");
+  }
+  return job;
 }
 
 /** Wait for the job; ``onStage`` hears each new stage. Resolves with the route's response. */
@@ -44,7 +52,11 @@ export async function waitForKeptJob<T>(first: KeptJobStatus, onStage?: (stage: 
     try {
       s = await read(first.check_id);
       misses = 0;
-    } catch {
+    } catch (error) {
+      if (error instanceof KeptJobError) {
+        removeWork(workKey(first.check_id));
+        throw error;
+      }
       misses += 1;
       continue;
     }

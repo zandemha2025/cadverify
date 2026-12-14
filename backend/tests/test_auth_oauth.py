@@ -119,7 +119,7 @@ def test_password_mode_without_resend_key_magic_absent(monkeypatch):
     assert client.post("/auth/login").status_code != 404
 
 
-# ── Google sign-in against Postgres: its key, and which account it opens ─────
+# ── Google sign-in against Postgres ─────
 import os as _os
 import uuid as _uuid
 
@@ -162,29 +162,60 @@ async def _drop(*emails: str) -> None:
 
 @_requires_pg
 @_pytest.mark.asyncio
-async def test_the_key_made_at_google_sign_in_is_read_only_and_expires_in_90_days():
-    """Google sign-in's key follows the rules for every key made at sign-in
-    (provisioning.insert_login_key), never the old no-expiry read-write key."""
-    import src.db.engine as eng
+async def test_google_callback_records_both_sign_ins_without_creating_credentials(monkeypatch):
+    import base64
+    from unittest.mock import AsyncMock
+
+    import httpx
+    from fastapi import Depends, FastAPI
+    from fastapi.responses import RedirectResponse
     from sqlalchemy import text
 
-    from src.auth.hashing import hmac_index, mint_token
-    from src.auth.models import create_api_key, lookup_api_key
+    import src.db.engine as eng
+    from src.auth import oauth
+    from src.auth.dashboard_session import require_dashboard_session
 
-    email = f"g-{_uuid.uuid4().hex[:10]}@example.com"
+    monkeypatch.setenv("DASHBOARD_ORIGIN", "https://workspace.example")
+    monkeypatch.delenv("SESSION_COOKIE_DOMAIN", raising=False)
+    monkeypatch.setenv("DASHBOARD_SESSION_SECRET", base64.b64encode(b"d" * 32).decode())
+    tag = _uuid.uuid4().hex
+    email = f"g-{tag}@example.com"
+    profile = {"email": email, "sub": f"s-{tag}", "email_verified": True}
+    monkeypatch.setattr(oauth.oauth.google, "authorize_access_token", AsyncMock(return_value={"userinfo": profile}))
+    app = FastAPI()
+    app.include_router(oauth.router, prefix="/auth")
+
+    @app.get("/login/complete")
+    async def complete():
+        return RedirectResponse("/app", status_code=303)
+
+    @app.get("/app")
+    async def workspace(user_id: int = Depends(require_dashboard_session)):
+        return {"user_id": user_id}
+
+    visits = []
     try:
-        uid = await _password_account(email)
-        token, prefix, secret_hash = mint_token()
-        key_id = await create_api_key(uid, "Default", prefix, hmac_index(token), secret_hash)
-        row = await lookup_api_key(hmac_index(token))
-        assert row.id == key_id and row.scope == "read" and row.expired is False
-        async with eng.get_session_factory()() as s:
-            days = (await s.execute(text("SELECT round(extract(epoch FROM expires_at - now()) / 86400) "
-                                         "FROM api_keys WHERE id = :k"), {"k": key_id})).scalar_one()
-            detail = (await s.execute(text("SELECT detail_json FROM audit_log WHERE action = 'api_key.created' "
-                                           "AND resource_id = :k"), {"k": str(key_id)})).scalar_one()
-        assert int(days) == 90
-        assert detail["scope"] == "read" and detail["expires_in_days"] == 90 and detail["provisioned_with_login"] is True
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://workspace.example") as client:
+            for _ in range(2):
+                response = await client.get("/auth/google/callback")
+                assert response.status_code == 303
+                assert response.headers["location"] == "https://workspace.example/login/complete"
+                assert "dash_session=" in response.headers["set-cookie"]
+                assert "cv_mint_once" not in response.headers["set-cookie"]
+                bridge = await client.get(response.headers["location"])
+                assert bridge.status_code == 303 and bridge.headers["location"] == "/app"
+                opened = await client.get(bridge.headers["location"])
+                assert opened.status_code == 200
+                visits.append(opened.json()["user_id"])
+                client.cookies.clear()
+        async with eng.get_session_factory()() as session:
+            uid = (await session.execute(text("SELECT id FROM users WHERE email_lower=:email"), {"email": email})).scalar_one()
+            assert visits == [uid, uid]
+            assert not (await session.execute(text("SELECT 1 FROM api_keys WHERE user_id=:id"), {"id": uid})).first()
+            actions = (await session.execute(
+                text("SELECT action FROM audit_log WHERE user_id=:id"), {"id": uid}
+            )).scalars().all()
+            assert actions.count("auth.login") == 2 and "api_key.created" not in actions
     finally:
         await _drop(email)
 

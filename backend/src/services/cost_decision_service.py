@@ -32,6 +32,9 @@ from ulid import ULID
 from src.auth.org_context import caller_org_subquery
 from src.auth.require_api_key import AuthedUser
 from src.costing.footing import footed_items
+from src.costing.price_scope import (
+    display_decision, eligible, excluded_from_price, omissions, priced_result, scoped_estimates,
+)
 from src.db.models import CostDecision, UsageEvent
 from src.services import share_links
 from src.services.share_service import generate_short_id
@@ -110,7 +113,7 @@ def compute_params_hash(
 
 def _denormalize(result_json: dict) -> tuple[Optional[str], Optional[float], list]:
     """Pull the listing/filtering columns out of the glass-box artifact."""
-    decision = result_json.get("decision") or {}
+    decision = display_decision(result_json) or {}
     make_now = decision.get("make_now_process")
     crossover = decision.get("crossover_qty")
     quantities = result_json.get("quantities") or []
@@ -462,6 +465,15 @@ async def record_persist_failure(
 _LOADED = object()
 
 
+def listing_prices(d: CostDecision, result) -> dict:
+    """A stored crossover alone cannot establish that the tool price covered finishing."""
+    if not isinstance(result, dict):
+        # The Rates summary never reads the saved calculation or uses a crossover.
+        return {"make_now_process": d.make_now_process, "crossover_qty": None}
+    dec = display_decision(result) or {}
+    return {"make_now_process": dec.get("make_now_process"), "crossover_qty": dec.get("crossover_qty")}
+
+
 def _list_item(d: CostDecision, result_json: Any = _LOADED) -> dict:
     """A record's list fields. ``result_json``: its slim inputs
     (``catalog_inputs.cost_inputs``) when the list left the column unloaded;
@@ -476,8 +488,7 @@ def _list_item(d: CostDecision, result_json: Any = _LOADED) -> dict:
         "filename": d.filename,
         "file_type": d.file_type,
         "label": d.label,
-        "make_now_process": d.make_now_process,
-        "crossover_qty": d.crossover_qty,
+        **listing_prices(d, rj),
         "quantities": d.quantities or [],
         "created_at": d.created_at.isoformat(),
         **share_links.fields(d),
@@ -503,7 +514,7 @@ def slim_result(result_json: Any, quantities: Any) -> dict:
     assumptions, the material class, the decision's pick per quantity, and the
     estimates at the headline quantity (the screens' headline estimate is one
     of them). The full record stays at GET /cost-decisions/{id}."""
-    r = result_json if isinstance(result_json, dict) else {}
+    r = priced_result(result_json) if isinstance(result_json, dict) else {}
     qty = headline_qty(quantities)
     decision = r.get("decision") if isinstance(r.get("decision"), dict) else None
     return {
@@ -714,16 +725,17 @@ def _disposition_estimate(
     """
     if not isinstance(result_json, dict):
         return None
-    estimates = [e for e in result_json.get("estimates", []) if isinstance(e, dict)]
+    estimates = scoped_estimates(result_json)
     quantities = [e["quantity"] for e in estimates if type(e.get("quantity")) is int and e["quantity"] > 0]
     if quantity is None:
         quantity = min(quantities, default=None)
+    estimates = [e for e in estimates if not omissions(e)]
     if process is not None:
         chosen = [e for e in estimates if e.get("quantity") == quantity
                   and e.get("process") == process
                   and (material is None or e.get("material") == material)]
         return chosen[0] if len(chosen) == 1 else None
-    decision = result_json.get("decision") or {}
+    decision = display_decision(result_json) or {}
     recommendations = decision.get("recommendation") or {}
     pick = recommendations.get(str(quantity), recommendations.get(quantity)) if recommendations else {
         "process": decision.get("make_now_process"), "material": decision.get("make_now_material")
@@ -1048,6 +1060,12 @@ def build_estimates_csv(
     buf = io.StringIO()
     writer = csv.writer(buf)
     gov_columns = _OUTBOUND_GOVERNANCE_COLUMNS if outbound else _GOVERNANCE_COLUMNS
+    estimates = scoped_estimates(result_json)
+    coverage = not outbound and any("route_complete" in e or omissions(e) for e in estimates)
+    scope_columns = ["route_complete", "missing_operations", "operation_scope"] if coverage else []
+    explain = not outbound and any(not eligible(e) for e in estimates)
+    if explain:
+        scope_columns.append("excluded_from_price")
     writer.writerow(
         [
             "process",
@@ -1063,6 +1081,7 @@ def build_estimates_csv(
             "confidence_validated",
             "dfm_ready",
             *gov_columns,
+            *scope_columns,
             "line_items",
         ]
     )
@@ -1074,7 +1093,17 @@ def build_estimates_csv(
             return json.dumps(basis, sort_keys=True) if basis else ""
         return governance.get(key, "")
 
-    for e in result_json.get("estimates", []) or []:
+    for e in estimates:
+        missing = omissions(e)
+        fields = [False if missing else e.get("route_complete", ""), ", ".join(missing),
+                  json.dumps(e.get("operation_scope") or {}, sort_keys=True)] if coverage else []
+        reasons = excluded_from_price(e)
+        if explain:
+            fields.append(", ".join(reasons))
+        if reasons:
+            if outbound:
+                continue
+            e = {k: e[k] for k in ("process", "material", "quantity", "dfm_ready") if k in e}
         ci = e.get("confidence") or {}
         # ce-01: to the cent, with the rounding line that makes them add up to
         # unit_cost_usd (src.costing.footing, the screen's and the PDF's rule).
@@ -1098,6 +1127,7 @@ def build_estimates_csv(
                     ci.get("validated", False),
                     e.get("dfm_ready", ""),
                     *(gov(key) for key in gov_columns),
+                    *fields,
                     li_str,
                 ]
             ]
@@ -1205,8 +1235,8 @@ def build_cost_inputs_csv(
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(COST_INPUT_COLUMNS)
-    for e in rj.get("estimates") or []:
-        if not isinstance(e, dict):
+    for e in scoped_estimates(rj):
+        if not eligible(e):
             continue
         drivers = {d.get("name"): d for d in e.get("drivers") or [] if isinstance(d, dict)}
         ci = e.get("confidence") or {}
@@ -1414,7 +1444,7 @@ def build_comparison(a: CostDecision, b: CostDecision) -> dict:
     Compares recommended unit cost by quantity, the make/tooling process, the
     make-vs-buy crossover quantity, and per-qty unit-cost deltas.
     """
-    ja, jb = a.result_json or {}, b.result_json or {}
+    ja, jb = priced_result(a.result_json or {}), priced_result(b.result_json or {})
     da, db = ja.get("decision") or {}, jb.get("decision") or {}
 
     rec_a = _recommended_unit_by_qty(ja)

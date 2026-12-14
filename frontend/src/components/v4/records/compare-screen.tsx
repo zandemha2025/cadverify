@@ -12,6 +12,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { R, TABS } from "../routes";
+import { hasFinishedPrice } from "../part/operation-coverage";
 import { Content, PageHead, cx } from "../ui";
 import { useRecordList, usePartContext, useRecords } from "./api";
 import { Glyph, LoadFailed, NoneYet, RecSheet, RecWorld, Skeleton } from "./common";
@@ -270,20 +271,22 @@ export function CompareScreen() {
             <Skeleton rows={4} label="Loading the ways" />
           ) : (
             <div className="tbl" role="region" aria-label="Cost of each process for A and B" tabIndex={0}>
-              <div className="tr th">
-                <span>Process</span>
-                <span>A</span>
-                <span>B</span>
-                <span>B vs A</span>
-              </div>
-              {table.map((t) => (
-                <div className={cx("tr", t.pick && "pick")} key={t.process}>
-                  <span>{way(t.process)}</span>
-                  <Cell c={t.a} />
-                  <Cell c={t.b} />
-                  <span className={cx("d", t.pct != null && t.pct < 0 && "lo", t.pct != null && t.pct > 0 && "hi")}>{t.pct == null ? "—" : `${t.pct > 0 ? "+" : ""}${t.pct}%`}</span>
+              <div role="table" aria-label={`Unit prices at ${qw}`}>
+                <div className="tr th" role="row">
+                  <span role="columnheader">Process</span>
+                  <span role="columnheader">A</span>
+                  <span role="columnheader">B</span>
+                  <span role="columnheader">B vs A</span>
                 </div>
-              ))}
+                {table.map((t) => (
+                  <div className={cx("tr", t.pick && "pick")} key={t.process} role="row">
+                    <span role="rowheader">{way(t.process)}</span>
+                    <Cell c={t.a} />
+                    <Cell c={t.b} />
+                    <span role="cell" className={cx("d", t.pct != null && t.pct < 0 && "lo", t.pct != null && t.pct > 0 && "hi")}>{t.pct == null ? "—" : `${t.pct > 0 ? "+" : ""}${t.pct}%`}</span>
+                  </div>
+                ))}
+              </div>
               {qv == null ? <p style={{ margin: 8, color: "var(--ink3)", fontSize: 13 }}>No shared quantity.</p> : !table.length ? <p style={{ margin: 8, color: "var(--ink3)", fontSize: 13 }}>No prices at this quantity.</p> : null}
             </div>
           )}
@@ -439,16 +442,16 @@ export function CompareScreen() {
 }
 
 function Cell({ c }: { c: ReturnType<typeof wayTable>[number]["a"] }) {
-  if (!c) return <span>—</span>;
-  if (c.state === "out")
+  if (!c) return <span role="cell">—</span>;
+  if (c.state === "out" || c.state === "incomplete")
     return (
-      <span>
-        <b className="x">Ruled out</b>
-        <small>conditions</small>
+      <span role="cell">
+        <b className="x">{c.state === "out" ? "Ruled out" : "No finished price"}</b>
+        {c.state === "out" && <small>conditions or specs</small>}
       </span>
     );
   return (
-    <span>
+    <span role="cell">
       <b className={cx(c.state === "redesign" && "w")}>{money(c.usd)}</b>
       <small>
         {c.band != null ? `±${c.band}%` : "no range"}
@@ -484,7 +487,7 @@ function ToolingPanel({
   const qAt = chart ? chart.qs[i] : null;
   const mk = chart ? chart.make[i] : null;
   const tl = chart ? chart.tool[i] : null;
-  const anyPrice = d ? d.result.estimates.some((e) => !e.environment_excluded) : false;
+  const anyPrice = d?.result.estimates.some(hasFinishedPrice);
   return (
     <section className="panel" aria-label="Make now or tooling">
       <div className="ph">
@@ -543,7 +546,7 @@ function ToolingPanel({
       ) : (
         <div className="empty" style={{ padding: "18px 24px" }}>
           <b>No tooling route</b>
-          <span>{!anyPrice ? "No process without tooling is priced: its conditions rule every process out." : "The engine found no tooling process for this record."}</span>
+          <span>{!anyPrice ? "No finished price is available for this record." : "No complete tooling comparison is available."}</span>
         </div>
       )}
     </section>

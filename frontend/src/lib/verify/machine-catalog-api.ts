@@ -11,6 +11,7 @@
  * the frozen machine-api.ts is not edited.
  */
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetch } from "../workspace-binding.ts";
 import type { FieldProvenance, MachineInput } from "@/lib/verify/machine-api";
 
 /** What the maker publishes for a catalog machine. A null weight means the
@@ -39,7 +40,7 @@ const CATALOG_URL = `${API_BASE}/machine-inventory/catalog`;
 /** Every static MachineProfile as an editable prefill payload. Empty on any
  *  non-OK response — the modal simply falls back to a blank declaration. */
 export async function fetchMachineCatalog(): Promise<MachineCatalogTemplate[]> {
-  const res = await fetch(CATALOG_URL, { cache: "no-store" });
+  const res = await workspaceFetch(CATALOG_URL, { cache: "no-store" });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     const detail =

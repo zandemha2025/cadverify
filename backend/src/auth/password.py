@@ -29,7 +29,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,6 +38,7 @@ from src.auth.client_ip import (
     client_user_agent,
     require_auth_proxy_if_enabled,
     require_verified_proxy,
+    verified_proxy_client_ip,
 )
 from src.auth.dashboard_session import (
     COOKIE_NAME,
@@ -62,6 +62,7 @@ from src.auth.models import (
 )
 from src.db.engine import get_db_session
 from src.db.models import AuditLog
+from src.services.customer_sync import attribution_label, merge_profile, profile_metadata, profile_timezone
 
 router = APIRouter(tags=["auth"])
 logger = logging.getLogger("cadverify.auth")
@@ -101,19 +102,19 @@ class ProfileContextIn(BaseModel):
     @field_validator("timezone")
     @classmethod
     def valid_timezone(cls, value: str) -> str:
-        if value:
-            try:
-                ZoneInfo(value)
-            except (ZoneInfoNotFoundError, ValueError):
-                raise ValueError("Choose a valid timezone.") from None
+        if value and not profile_timezone(value):
+            raise ValueError("Choose a valid timezone.")
         return value
 
-    @field_validator("utm_source", "utm_medium", "utm_campaign")
+    @field_validator("analytics_consent", mode="before")
     @classmethod
-    def clean_attribution(cls, value: str) -> str:
-        if value and not re.fullmatch(r"[\w .:/-]{1,100}", value):
-            return ""
-        return value.strip()
+    def explicit_consent(cls, value: object) -> bool:
+        return value is True
+
+    @field_validator("utm_source", "utm_medium", "utm_campaign", mode="before")
+    @classmethod
+    def clean_attribution(cls, value: object) -> str:
+        return attribution_label(value)
 
 
 class SignupIn(ProfileContextIn):
@@ -148,9 +149,10 @@ class CrmLocationIn(BaseModel):
     @field_validator("country", "region", "city")
     @classmethod
     def clean_location(cls, value: str) -> str:
-        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        clean = attribution_label(value, location=True)
+        if any(ord(c) < 32 or ord(c) == 127 for c in value) or (value.strip() and not clean):
             raise ValueError("Invalid location.")
-        return value.strip()
+        return clean
 
 
 class LoginIn(BaseModel):
@@ -259,16 +261,35 @@ async def create_pilot_request(
     if not company or not what:
         raise _err(400, "pilot_request_incomplete", "Complete every required field.")
 
-    # Same request id => same receipt and no duplicate inbox notification.
-    existing = await session.scalar(
-        select(AuditLog.id)
-        .where(
-            AuditLog.action == "pilot.requested",
-            AuditLog.resource_id == receipt,
+    # A retry confirms only the details that were actually saved. Never return
+    # the contents of a prior request to the holder of a receipt number.
+    details = {
+        "company": company,
+        "what": what,
+        "deployment": body.deployment,
+        "source": "company_form",
+    }
+
+    async def already_received() -> bool:
+        existing = await session.scalar(
+            select(AuditLog)
+            .where(
+                AuditLog.action == "pilot.requested",
+                AuditLog.resource_id == receipt,
+            )
+            .limit(1)
         )
-        .limit(1)
-    )
-    if existing is not None:
+        if existing is None:
+            return False
+        if existing.user_email != email_norm or existing.detail_json != details:
+            raise _err(
+                409,
+                "pilot_request_changed",
+                "This receipt can’t confirm those details. Start a new request.",
+            )
+        return True
+
+    if await already_received():
         return {"status": "received", "receipt": receipt}
 
     user_agent = (request.headers.get("user-agent") or "")[:500] or None
@@ -280,12 +301,7 @@ async def create_pilot_request(
             action="pilot.requested",
             resource_type="pilot_request",
             resource_id=receipt,
-            detail_json={
-                "company": company,
-                "what": what,
-                "deployment": body.deployment,
-                "source": "company_form",
-            },
+            detail_json=details,
             ip_address=ip,
             user_agent=user_agent,
             result_summary="received",
@@ -301,15 +317,7 @@ async def create_pilot_request(
         # uq_audit_log_pilot_request_receipt. The losing transaction returns the
         # same durable receipt and must not send a second notification.
         await session.rollback()
-        concurrent = await session.scalar(
-            select(AuditLog.id)
-            .where(
-                AuditLog.action == "pilot.requested",
-                AuditLog.resource_id == receipt,
-            )
-            .limit(1)
-        )
-        if concurrent is not None:
+        if await already_received():
             return {"status": "received", "receipt": receipt}
         raise
 
@@ -349,15 +357,16 @@ async def create_pilot_request(
                 AuditLog(
                     user_id=None,
                     org_id=None,
-                    user_email=email_norm,
+                    # The receipt links to the original contact. A delayed
+                    # provider response must not restore erased personal data.
+                    user_email="pilot notification",
                     action="pilot.notification_sent",
                     resource_type="pilot_request",
                     resource_id=receipt,
                     detail_json={
                         "provider": "resend",
-                        "delivery_id": getattr(sent, "id", None),
+                        "delivery_id": sent.get("id") if isinstance(sent, dict) else getattr(sent, "id", None),
                     },
-                    ip_address=ip,
                     result_summary="notified",
                 )
             )
@@ -444,7 +453,7 @@ async def signup(body: SignupIn, request: Request) -> dict:
             "password_signup_disabled",
             "Create your account with a verified email link.",
         )
-    require_auth_proxy_if_enabled(request)
+    proxy_ip = require_auth_proxy_if_enabled(request) or verified_proxy_client_ip(request)
     email = _clean_email(body.email)
     _validate_password(body.password)
 
@@ -452,14 +461,14 @@ async def signup(body: SignupIn, request: Request) -> dict:
     verdict = await _run_abuse_controls(request, email_norm)
 
     password_hash = await asyncio.to_thread(hash_password, body.password)
-    from src.services.customer_sync import profile_metadata
     uid = await create_password_user(
         email=email,
         email_lower=email_norm,
         password_hash=password_hash,
         disposable_flag=(verdict == "soft_flag"),
         full_name=body.name or None,
-        phone=body.phone or None,
+        # Older dashboard forms collected this number only for SMS verification.
+        phone=None if proxy_ip else body.phone or None,
         signup_metadata=profile_metadata(body),
     )
     if uid is None:
@@ -690,17 +699,20 @@ async def profile_context(
     user_id: int = Depends(require_dashboard_session),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict:
-    from src.services.customer_sync import profile_metadata
     import json
     from sqlalchemy import text
 
+    # Serialize against both GeoIP enrichment and the CRM worker. A change in
+    # consent must be queued immediately, even after a recent profile update.
+    previous = await session.scalar(text(
+        "SELECT signup_metadata FROM users WHERE id = :uid AND is_active FOR UPDATE"
+    ), {"uid": user_id})
     await session.execute(text(
-        "UPDATE users SET signup_metadata = CAST(:metadata AS jsonb) || signup_metadata || "
-        "jsonb_build_object('analytics_consent', CAST(:consent AS boolean)), "
+        "UPDATE users SET signup_metadata = CAST(:metadata AS jsonb), "
         "last_seen_at = now(), crm_sync_after = LEAST(crm_sync_after, now()) "
-        "WHERE id = :uid AND (last_seen_at IS NULL OR last_seen_at < now() - interval '1 hour' "
-        "OR signup_metadata->>'analytics_consent' IS DISTINCT FROM :consent_text)"
-    ), {"uid": user_id, "metadata": json.dumps(profile_metadata(body)), "consent": body.analytics_consent, "consent_text": str(body.analytics_consent).lower()})
+        "WHERE id = :uid AND is_active AND (last_seen_at IS NULL OR last_seen_at < now() - interval '1 hour' "
+        "OR signup_metadata IS DISTINCT FROM CAST(:metadata AS jsonb))"
+    ), {"uid": user_id, "metadata": json.dumps(merge_profile(previous, body))})
     await session.commit()
     return {"ok": True}
 
@@ -727,7 +739,7 @@ async def crm_location(
         await session.execute(text(
             "UPDATE users SET signup_metadata = signup_metadata || CAST(:metadata AS jsonb), "
             "crm_sync_after = LEAST(crm_sync_after, now()) "
-            "WHERE id = :uid AND is_active AND signup_metadata->>'analytics_consent' = 'true' "
+            "WHERE id = :uid AND is_active AND signup_metadata->'analytics_consent' = 'true'::jsonb "
             "AND NOT (signup_metadata @> CAST(:metadata AS jsonb))"
         ), {"uid": int(body.account_id.removeprefix("scalecad-user-")), "metadata": json.dumps(metadata)})
         await session.commit()

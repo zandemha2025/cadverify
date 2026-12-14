@@ -42,11 +42,11 @@ export function revisionLine(rev: Revisions | null, selfRecordId: string | null)
   const compare = (older: string | null, newer: string | null) => (older && newer ? `${R.compare}?a=${encodeURIComponent(older)}&b=${encodeURIComponent(newer)}` : null);
   if (rev.revision_of) {
     const o = rev.revision_of;
-    return { lead: "Revision of", name: o.filename, partHref: R.part(o.mesh_hash), compareHref: compare(o.record_id, selfRecordId) };
+    return { lead: "Revision of", name: o.filename, partHref: R.part(o.mesh_hash, o.record_id), compareHref: compare(o.record_id, selfRecordId) };
   }
   if (rev.next) {
     const n = rev.next;
-    return { lead: "Next revision:", name: n.filename, partHref: R.part(n.mesh_hash), compareHref: compare(selfRecordId, n.record_id) };
+    return { lead: "Next revision:", name: n.filename, partHref: R.part(n.mesh_hash, n.record_id), compareHref: compare(selfRecordId, n.record_id) };
   }
   return null;
 }

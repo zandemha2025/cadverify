@@ -192,6 +192,9 @@
 .ob .h-way:first-child{border-top:0}
 .ob .h-way small{display:block;color:var(--ink3);font-size:12px}
 .ob .h-way b{font-weight:600;text-align:right}
+.ob .h-way>span{min-width:0;overflow-wrap:anywhere}
+.ob .h-way.h-redesign{background:#fff8ed}
+.ob .h-way.h-redesign small,.ob .h-way.h-redesign b{color:#764008}
 .ob .h-as{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:4px 12px;font-size:13px;color:var(--ink2)}
 .ob .h-as b{font-weight:600;color:var(--ink);text-align:right}
 .ob .h-as small{grid-column:1 / -1;margin-top:-2px;color:var(--ink3);font-size:12px}

@@ -24,6 +24,7 @@ import {
   type ReconstructionJobResult,
 } from "@/lib/api";
 import { createReconstructionSubmissionId } from "@/lib/reconstruction-id";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { reconstructionAttempt, type ReconstructionAttempt } from "@/app/(app)/reconstruct/reconstruction-attempt";
 import { startReconstructionPolling } from "@/app/(app)/reconstruct/reconstruction-poller";
 import { reconstructionViewModel } from "@/app/(app)/reconstruct/reconstruction-result";
@@ -190,7 +191,7 @@ export function PhotoScreen() {
     if (!meshUrl || handing) return;
     setHanding(true);
     try {
-      const res = await fetch(meshUrl, { cache: "no-store" });
+      const res = await workspaceFetchRequired(meshUrl, { cache: "no-store" });
       if (!res.ok) throw new Error(`The mesh didn’t download (${res.status}).`);
       const blob = await res.blob();
       setPendingFile(new File([blob], `reconstructed_${jobId}.stl`, { type: "model/stl" }));

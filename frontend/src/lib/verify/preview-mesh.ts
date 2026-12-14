@@ -1,3 +1,4 @@
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch } from "../workspace-binding.ts";
 import { partCheckHeaders } from "./check-id.ts";
 /**
  * Preview-mesh client for the Verify stage.
@@ -88,12 +89,15 @@ export async function fetchPreviewMeshOrBusy(file: File, options?: PreviewOption
 }
 
 async function fetchPreviewData(file: File, query: string): Promise<PreviewData | PreviewBusy | PreviewServer | null> {
+  if (browserWorkspace.identity() && !await browserWorkspace.confirmUpload()) {
+    throw new Error(UNCONFIRMED_WORKSPACE);
+  }
   const form = new FormData();
   form.append("file", file);
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/validate/preview-mesh${query}`, {
+    res = await workspaceFetch(`${API_BASE}/validate/preview-mesh${query}`, {
       method: "POST",
       headers: partCheckHeaders(file),
       body: form,

@@ -17,6 +17,7 @@ import { R } from "../routes";
 import { cx } from "../ui";
 import { useRegisterPaletteItems, usePalette, type PaletteItem } from "../palette";
 import { LENSES, PartProvider, initialPick, useMethods, type Lens, type PartCtxValue, type PartData, type Toast } from "./ctx";
+import { toolingCrossover } from "./operation-coverage";
 import { KIND_COLOR, cheapestAt, dimsText, machineViews, methodName, money, nearestComputed, openingQty, priceAt, qtyWord, shortId } from "./model";
 import type { ViewerController, ViewerHighlight, ViewerState } from "./viewer";
 import { no3dTitle } from "./mesh-url";
@@ -294,8 +295,8 @@ export function PartView({
   const { setCurrentPart } = usePalette();
   React.useEffect(() => {
     if (!data.key) return;
-    setCurrentPart({ label: data.fileName, href: R.part(data.key) });
-  }, [data.key, data.fileName, setCurrentPart]);
+    setCurrentPart({ label: data.fileName, href: R.part(data.key, data.decisionId) });
+  }, [data.key, data.fileName, data.decisionId, setCurrentPart]);
   const views = React.useMemo(
     () => machineViews(data.machines, methods, data.cost, q, data.validation?.geometry.bounding_box_mm ?? data.cost?.geometry.bbox_mm ?? null),
     [data.machines, methods, data.cost, data.validation, q],
@@ -307,19 +308,20 @@ export function PartView({
     for (const m of methods.filter((x) => x.verdict === "bad" && x.blockedReason)) {
       // The answer opens that problem on the part, for this process (K1).
       const pr = problemForIssue(fixSet, m.finding?.issue.code) ?? fixSet.problems.find((x) => x.blocks.includes(m.code)) ?? null;
-      items.push({ id: `why-${m.code}`, group: "This part", label: `Why can't ${m.name.toLowerCase()} make it?`, sub: m.short, words: `${m.code} ${m.name} ${m.short} blocked can't cannot dfm`, answer: { text: m.blockedReason!, source: `DFM, ${src}` }, href: pr ? `${R.part(data.key)}?problem=${encodeURIComponent(pr.id)}&method=${encodeURIComponent(m.code)}` : `${R.part(data.key)}?lens=make` });
+      items.push({ id: `why-${m.code}`, group: "This part", label: `Why can't ${m.name.toLowerCase()} make it?`, sub: m.short, words: `${m.code} ${m.name} ${m.short} blocked can't cannot dfm`, answer: { text: m.blockedReason!, source: `DFM, ${src}` }, href: pr ? R.part(data.key, data.decisionId, { problem: pr.id, method: m.code }) : R.part(data.key, data.decisionId, { lens: "make" }) });
     }
     for (const qq of qs) {
       const c = cheapestAt(methods, qq);
-      if (c) items.push({ id: `cheap-${qq}`, group: "This part", label: `Cheapest at ${qtyWord(qq)}`, words: `cost price quantity ${qq}`, answer: { text: `${c.name} · ${c.short} ${c.prices.get(qq)!.material}: ${money(priceAt(c, qq))} each`, source: `cost model, ${src}` }, href: `${R.part(data.key)}?lens=cost` });
+      if (c) items.push({ id: `cheap-${qq}`, group: "This part", label: `Cheapest at ${qtyWord(qq)}`, words: `cost price quantity ${qq}`, answer: { text: `${c.name} · ${c.short} ${c.prices.get(qq)!.material}: ${money(priceAt(c, qq))} each`, source: `cost model, ${src}` }, href: R.part(data.key, data.decisionId, { lens: "cost" }) });
     }
     if (views.length) {
       const can = views.filter((v) => v.tone === "ok");
-      items.push({ id: "machines", group: "This part", label: "Which of my machines can make it?", words: "machine printer shop in-house", answer: { text: can.length ? can.map((v) => `${v.name}${v.cost != null ? ` (${money(v.cost)} at ${qtyWord(q)})` : ""}`).join(", ") : `None of your ${views.length} machines clears every check.`, source: `machine fit, ${src}` }, href: `${R.part(data.key)}?lens=shop` });
+      items.push({ id: "machines", group: "This part", label: "Which of my machines can make it?", words: "machine printer shop in-house", answer: { text: can.length ? can.map((v) => `${v.name}${v.cost != null ? ` (${money(v.cost)} at ${qtyWord(q)})` : ""}`).join(", ") : `None of your ${views.length} machines clears every check.`, source: `machine fit, ${src}` }, href: R.part(data.key, data.decisionId, { lens: "shop" }) });
     }
     const d = data.cost?.decision;
-    if (d?.tooling_process && d.crossover_qty) {
-      items.push({ id: "crossover", group: "This part", label: `When does ${methodName(d.tooling_process).toLowerCase()} get cheaper?`, words: "crossover tooling mold molding payback", answer: { text: `From about ${qtyWord(Math.round(d.crossover_qty))} parts${d.tooling_dfm_ready ? "" : ", once the design passes its DFM"}.`, source: `cost model, ${src}` }, href: `${R.part(data.key)}?lens=cost` });
+    const crossover = data.cost ? toolingCrossover(data.cost) : null;
+    if (d?.tooling_process && crossover) {
+      items.push({ id: "crossover", group: "This part", label: `When does ${methodName(d.tooling_process).toLowerCase()} get cheaper?`, words: "crossover tooling mold molding payback", answer: { text: `From about ${qtyWord(Math.round(crossover))} parts${d.tooling_dfm_ready ? "" : ", once the design passes its DFM"}.`, source: `cost model, ${src}` }, href: R.part(data.key, data.decisionId, { lens: "cost" }) });
     }
     if (problemCount) items.push({ id: "problems", group: "This part", label: "All problems on this part", sub: `${problemCount} ranked by what fixing each makes possible, for every process or one`, words: "problems findings fix issues dfm wrong filter process fdm fff", run: () => openAllRef.current() });
     if (data.decisionId) items.push({ id: "breakdown", group: "This part", label: "Cost breakdown", sub: "Every line of the price, its source and rate", words: "workbench glass box should-cost drivers rates lines", href: wbHref("glass", data.key, { decision: data.decisionId }) });

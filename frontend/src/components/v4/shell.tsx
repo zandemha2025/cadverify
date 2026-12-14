@@ -9,9 +9,10 @@ import * as React from "react";
 import { CAD_UPLOAD_ACCEPT } from "@/lib/cad-file";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { accountHeaders, WORKSPACE_CHANGED, browserWorkspace, workspaceFetch } from "@/lib/workspace-binding";
 import { useAuth } from "@/components/ui/auth-provider";
 import { API_BASE } from "@/lib/api-base";
-import { browserPendingPartStore, normalizeEmail, peekPendingPart } from "@/lib/pending-part";
+import { browserPendingPartStore, peekPendingPartFor } from "@/lib/pending-part";
 import { ANALYTICS_PREFERENCES_EVENT } from "@/lib/analytics";
 import { CHOICES_EVENT, choicesSummary, readChoices, type PrivacyChoices } from "@/lib/privacy-choices";
 import { NAV, R, GO_KEYS, sectionOf } from "./routes";
@@ -21,7 +22,7 @@ import { cx } from "./ui";
 import { WorkBar } from "./work/work-bar";
 import { useFocusTrap } from "./moments/focus";
 import { checkBlockedLine } from "./viewer-access";
-import { accessNotice, accessReader, initialAccess, type Usage, type Orgs, type UploadAccess } from "./upload-access";
+import { accessNotice, accessReader, checkoutNotice, initialAccess, type Usage, type Orgs, type UploadAccess } from "./upload-access";
 import { retireLegacyPreviews } from "./part/mesh-cache";
 import { switchBlockReason } from "./part/store-activity";
 import { primeLengthUnit } from "./units/use-units";
@@ -79,9 +80,10 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 export function V4Shell({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
   return (
     <PaletteProvider>
-      <ShellInner>{children}</ShellInner>
+      <ShellInner key={user?.id}>{children}</ShellInner>
     </PaletteProvider>
   );
 }
@@ -94,7 +96,20 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const [shortcuts, setShortcuts] = React.useState(false);
   const [singleKeys, setSingleKeys] = React.useState(false);
   const [{ usage, orgs, uploadAccess }, setAccess] = React.useState(initialAccess);
-  const reader = React.useMemo(() => accessReader(setAccess), []);
+  const { user: me, signOut } = useAuth();
+  const accountId = me?.id;
+  const reader = React.useMemo(() => accessReader((next) => {
+    if (next.uploadAccess === "changed") browserWorkspace.stop();
+    const changed = next.orgs && (!accountId || !browserWorkspace.bind(accountId, next.orgs.active));
+    setAccess(prior => prior.uploadAccess === "changed" || changed ? { ...initialAccess, uploadAccess: "changed" } : next);
+  }, async (path, init) => {
+    if (!accountId) return new Response(null, { status: 401 });
+    const response = await workspaceFetch(path, { ...init, headers: accountHeaders(accountId) });
+    if (response.status === 409 && response.headers.get("x-scalecad-workspace-changed") === "1") {
+      browserWorkspace.stop();
+    }
+    return response;
+  }), [accountId]);
   const refreshUsage = reader.refresh;
 
   React.useEffect(() => setSingleKeys(readSingleKeyShortcuts()), []);
@@ -104,12 +119,21 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   };
 
   React.useEffect(() => { void retireLegacyPreviews(); }, []);
-  React.useEffect(() => primeLengthUnit(), []);
+  const workspaceId = orgs?.active;
   React.useEffect(() => {
+    if (workspaceId) primeLengthUnit();
+  }, [workspaceId]);
+  React.useEffect(() => {
+    const changed = () => {
+      reader.cancel();
+      setAccess({ ...initialAccess, uploadAccess: "changed" });
+    };
+    window.addEventListener(WORKSPACE_CHANGED, changed);
     void refreshUsage();
     window.addEventListener("proofshape:usage-changed", refreshUsage);
     return () => {
       reader.cancel();
+      window.removeEventListener(WORKSPACE_CHANGED, changed);
       window.removeEventListener("proofshape:usage-changed", refreshUsage);
     };
   }, [reader, refreshUsage]);
@@ -143,30 +167,34 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     else router.push(R.check);
   }, [router, uploadAccess]);
 
-  // Back from Stripe Checkout (?upgraded=1): say so once; the webhook may land a moment later.
-  const [upgraded, setUpgraded] = React.useState(false);
+  // A return URL can prompt a refresh. Only the account can confirm the plan.
+  const [returned, setReturned] = React.useState(false);
+  const [waiting, setWaiting] = React.useState(false);
   React.useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("upgraded") !== "1") return;
-    setUpgraded(true);
-    params.delete("upgraded");
-    const rest = params.toString();
-    window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
-    const t = window.setTimeout(() => window.dispatchEvent(new Event("proofshape:usage-changed")), 4000);
-    return () => window.clearTimeout(t);
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("upgraded") !== "1") return;
+    setReturned(true);
+    url.searchParams.delete("upgraded");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   }, []);
-  // A part refused for want of checks waited on this device: check it now (the phone page hands it to the check).
-  const { user: me } = useAuth();
   React.useEffect(() => {
-    if (!upgraded || !me?.email) return;
-    const email = normalizeEmail(me.email);
-    void peekPendingPart(browserPendingPartStore()).then((p) => {
-      if (p && p.email === email) router.push(R.phone);
+    if (!returned || usage?.plan === "pro") return;
+    const timer = window.setTimeout(refreshUsage, 4000);
+    return () => window.clearTimeout(timer);
+  }, [returned, usage?.plan, refreshUsage]);
+  const canResume = returned && usage?.plan === "pro" && (uploadAccess === "ready" || uploadAccess === "phone");
+  React.useEffect(() => {
+    if (!canResume) return;
+    let live = true;
+    void peekPendingPartFor(browserPendingPartStore(), browserWorkspace.identity()).then(part => {
+      if (live) setWaiting(Boolean(part));
     });
-  }, [upgraded, me?.email, router]);
+    return () => { live = false; };
+  }, [canResume, workspaceId]);
 
   // ⌘K / Ctrl K opens search from anywhere; ? and go-to letters only outside text fields and dialogs.
   React.useEffect(() => {
+    if (!workspaceId) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -188,7 +216,37 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [palette, shortcuts, singleKeys, router]);
+  }, [palette, shortcuts, singleKeys, router, workspaceId]);
+
+  if (uploadAccess === "unassigned") return (
+    <main className="ob" data-ui="v4" style={{ display: "grid", placeItems: "center", padding: 24 }}>
+      <section style={{ maxWidth: 440, minWidth: 0, overflowWrap: "anywhere" }}>
+        <h1 className="lead">No workspace connected</h1>
+        <p className="sub" role="status">
+          Open the invitation email for this account and choose <b>Accept invite</b>. If you need a new link, ask your team’s admin to send one.
+        </p>
+        <p className="sub">For help with access or billing, <Link href="/contact#general">contact support</Link>.</p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 20 }}>
+          <button className="btn ink" type="button" style={{ minHeight: 44, height: "auto", whiteSpace: "normal" }} onClick={() => window.location.replace(R.home)}>
+            Check access again
+          </button>
+          <button className="btn" type="button" style={{ minHeight: 44, height: "auto", whiteSpace: "normal" }} onClick={() => void signOut()}>
+            Sign out on all devices
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+
+  if (uploadAccess === "changed") return (
+    <main className="ob" data-ui="v4" style={{ display: "grid", placeItems: "center", padding: 24 }}>
+      <section style={{ maxWidth: 420 }}>
+        <h1>Your workspace changed</h1>
+        <p role="alert">Check the account and organization on Home before choosing a file again.</p>
+        <button type="button" className="btn ink" onClick={() => window.location.replace(R.home)}>Open Home</button>
+      </section>
+    </main>
+  );
 
   const section = sectionOf(pathname);
   return (
@@ -210,15 +268,13 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               </Link>
             ))}
           </nav>
-          <button className="find" type="button" onClick={() => palette.setOpen(true)} aria-keyshortcuts="Meta+K Control+K">
+          <button className="find" type="button" disabled={!workspaceId} onClick={() => palette.setOpen(true)} aria-keyshortcuts="Meta+K Control+K">
             <span className="find-copy">{searchWords(palette.extra).button}</span>
             <span className="kbd" aria-hidden="true">⌘K</span>
           </button>
           <span className="check-action" title={blocked ?? undefined}>
             {uploadAccess === "failed" ? (
               <button className="btn go sm" type="button" aria-label="Retry upload access" aria-describedby="v4-check-blocked" onClick={refreshUsage}>Retry access</button>
-            ) : uploadAccess === "changed" ? (
-              <button className="btn go sm" type="button" aria-describedby="v4-check-blocked" onClick={() => window.location.replace(R.home)}>Open Home</button>
             ) : (
               <button className="btn go sm" type="button" onClick={pickFile} disabled={!!blocked} aria-describedby={blocked ? "v4-check-blocked" : undefined}>
                 Check a part
@@ -245,26 +301,34 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               router.push(R.check);
             }}
           />}
-          <Bell />
+          {workspaceId && <Bell />}
           <AccountMenu usage={usage} orgs={orgs} singleKeys={singleKeys} onShortcuts={() => setShortcuts(true)} />
         </header>
-        {upgraded ? (
-          <div className="toast" role="status" style={{ position: "absolute", right: 20, top: 66, zIndex: 20 }}>
-            <span>
-              <b style={{ fontWeight: 600 }}>You&apos;re on Pro.</b>{" "}
-              {usage?.plan === "pro" && usage.cap ? `${usage.cap} checks a month.` : "Your monthly checks are ready."} Your receipt is on its way by email.
-            </span>
-            <Link href={R.billing} onClick={() => setUpgraded(false)}>
-              Manage billing
-            </Link>
-            <button type="button" aria-label="Dismiss" onClick={() => setUpgraded(false)} style={{ border: 0, background: "transparent", color: "inherit", cursor: "pointer", fontSize: 16 }}>
+        {returned ? (
+          <div className="toast" role="status" style={{ position: "absolute", right: 16, top: 66, zIndex: 20, maxWidth: "calc(100% - 32px)", flexWrap: "wrap" }}>
+            <span>{checkoutNotice({ usage, orgs, uploadAccess })}</span>
+            {canResume && waiting && (
+              <Link href={uploadAccess === "phone" ? R.phone : R.check + "?held=1"} onClick={() => setReturned(false)}>
+                Review your part
+              </Link>
+            )}
+            <Link href={R.billing} onClick={() => setReturned(false)}>Manage billing</Link>
+            <button type="button" aria-label="Dismiss plan update" onClick={() => setReturned(false)} style={{ border: 0, background: "transparent", color: "inherit", cursor: "pointer", fontSize: 16 }}>
               ✕
             </button>
           </div>
         ) : null}
-        {children}
-        <WorkBar />
-        <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} singleKeys={singleKeys} checkBlocked={blocked} />
+        {workspaceId ? (
+          <>
+            {children}
+            <WorkBar />
+            <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} singleKeys={singleKeys} checkBlocked={blocked} />
+          </>
+        ) : (
+          <main style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "center", padding: 24 }}>
+            <UploadAccessNotice />
+          </main>
+        )}
         {shortcuts ? <Shortcuts onClose={() => setShortcuts(false)} singleKeys={singleKeys} onSingleKeysChange={changeSingleKeys} /> : null}
       </div>
     </ShellContext.Provider>
@@ -276,7 +340,7 @@ function Bell() {
   const [unread, setUnread] = React.useState<number | null>(null);
   React.useEffect(() => {
     let live = true;
-    fetch(`${API_BASE}/notifications?status=open&unread=true&dismissed=false&limit=100`, { cache: "no-store" })
+    workspaceFetch(`${API_BASE}/notifications?status=open&unread=true&dismissed=false&limit=100`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((p) => {
         if (live) setUnread(p ? (p.notifications?.length ?? 0) : null);
@@ -427,7 +491,7 @@ function AccountMenu({
                   if (reason) return;
                   setSwitching(true);
                   try {
-                    const r = await fetch(`${API_BASE}/orgs/switch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ org_id: id }) });
+                    const r = await workspaceFetch(`${API_BASE}/orgs/switch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ org_id: id }) });
                     if (!r.ok) throw new Error();
                     // Discard the old workspace's routes, searches and in-memory models.
                     window.location.replace(R.home);

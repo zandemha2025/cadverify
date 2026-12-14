@@ -10,6 +10,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { listConnectorCredentials, runConnectorBom, type ConnectorBomRun, type ConnectorCredentialProfile } from "@/lib/integrations-api";
 import { R, TABS } from "../routes";
 import { Content, Empty, Loading, Panel, Sheet, cx } from "../ui";
@@ -21,7 +22,7 @@ const WC_ID = "windchill_part_bom_readonly";
 const isSap = (id: string) => id.startsWith("sap_");
 
 async function getProfile(id: string): Promise<ConnectorCredentialProfile> {
-  const res = await fetch(`${API_BASE}/integrations/credential-profiles/${encodeURIComponent(id)}`, { cache: "no-store" });
+  const res = await workspaceFetchRequired(`${API_BASE}/integrations/credential-profiles/${encodeURIComponent(id)}`, { cache: "no-store" });
   if (!res.ok) {
     const b = (await res.json().catch(() => null)) as { detail?: { message?: string } | string } | null;
     const msg = typeof b?.detail === "string" ? b.detail : b?.detail?.message;

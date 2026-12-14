@@ -1,7 +1,9 @@
 "use client";
 
-/** Shop: your machines, whether each can make it and why, and the part drawn to scale inside one. */
+/** Shop: your machines, whether each can make it and why, and the part’s outer dimensions drawn to scale inside one. */
 import * as React from "react";
+import { WorkVolume } from "@/components/work-volume";
+import { workVolume } from "@/lib/work-volume";
 import Link from "next/link";
 import { R } from "../routes";
 import { Empty, cx } from "../ui";
@@ -52,9 +54,6 @@ function useSelectedMachine(views: MachineView[]): MachineView | null {
   return views.find((v) => v.id === p.machinePick) ?? views.find((v) => v.tone === "ok") ?? views[0] ?? null;
 }
 
-const C30 = Math.cos(Math.PI / 6);
-const S30 = 0.5;
-
 export function ShopLayer() {
   const p = usePart();
   const views = useMachineViews();
@@ -76,39 +75,24 @@ export function ShopLayer() {
     drawing = <BrakeDrawing name={m.name} bend={bendLen} part={part} />;
   } else if (m && env && part) {
     const [W, D, H] = env;
-    const sc = Math.min(470 / ((W + D) * C30), 400 / ((W + D) * S30 + H));
-    const ox = 100 + D * C30 * sc;
-    const oy = 330 + H * sc;
-    const P = (x: number, y: number, z: number): [number, number] => [ox + (x - y) * C30 * sc, oy + (x + y) * S30 * sc - z * sc];
-    const pt = (q: [number, number]) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`;
-    const L = (a: [number, number], b: [number, number]) => `M${pt(a)} L${pt(b)}`;
-    const c = { o: P(0, 0, 0), x: P(W, 0, 0), y: P(0, D, 0), xy: P(W, D, 0), z: P(0, 0, H), xz: P(W, 0, H), yz: P(0, D, H), xyz: P(W, D, H) };
-    const [bx, by, bz] = part;
-    const px0 = W / 2 - bx / 2;
-    const py0 = D / 2 - by / 2;
-    const poly = [P(px0, py0, bz), P(px0 + bx, py0, bz), P(px0 + bx, py0 + by, bz), P(px0 + bx, py0 + by, 0), P(px0, py0 + by, 0), P(px0, py0 + by, bz)];
-    const pc = P(px0 + bx / 2, py0 + by / 2, bz / 2);
+    const diagram = workVolume(env, part);
+    const c = diagram.machine;
     drawing = (
       <>
-        <svg width="948" height="944" viewBox="0 0 948 944" role="img" aria-label={`${m.name} work area ${(unitDims(env, unit, 0) ?? "").replace(/ × /g, " by ")}, with the ${(unitDims(part, unit) ?? "").replace(/ × /g, " by ")} part drawn to scale inside`} style={{ position: "absolute", left: 0, top: 0 }}>
-          <polygon points={[c.o, c.x, c.xy, c.y].map(pt).join(" ")} fill="#E3E7EC" fillOpacity="0.85" />
-          <path d={[L(c.o, c.x), L(c.o, c.y), L(c.o, c.z)].join(" ")} stroke="#AEB5BE" strokeWidth="1.2" strokeDasharray="4 5" fill="none" />
-          <path d={[L(c.x, c.xy), L(c.y, c.xy), L(c.x, c.xz), L(c.y, c.yz), L(c.xy, c.xyz), L(c.z, c.xz), L(c.z, c.yz), L(c.xz, c.xyz), L(c.yz, c.xyz)].join(" ")} stroke="#5F656E" strokeWidth="1.6" fill="none" strokeLinejoin="round" />
-          <polygon points={poly.map(pt).join(" ")} fill="#141414" />
-          <line x1={pc[0]} y1={pc[1]} x2={661 - 118 * 0.7} y2={226 + 118 * 0.7} stroke="#141414" strokeWidth="1.2" strokeDasharray="3 4" />
-          <circle cx="661" cy="226" r="118" fill="none" stroke="#141414" strokeOpacity="0.28" strokeWidth="1.2" />
+        <svg width="948" height="944" viewBox="0 0 948 944" role="img" aria-label={`${m.name} work area ${(unitDims(env, unit, 0) ?? "").replace(/ × /g, " by ")}, with the ${(unitDims(part, unit) ?? "").replace(/ × /g, " by ")} part’s outer dimensions drawn to scale inside`} style={{ position: "absolute", left: 0, top: 0 }}>
+          <WorkVolume {...diagram} />
         </svg>
         {[
           { x: (c.x[0] + c.xy[0]) / 2 + 26, y: (c.x[1] + c.xy[1]) / 2 + 20, t: whole(D, unit) },
           { x: (c.y[0] + c.xy[0]) / 2 - 20, y: (c.y[1] + c.xy[1]) / 2 + 24, t: whole(W, unit) },
-          { x: c.xy[0] + 36, y: (c.xy[1] + c.xyz[1]) / 2, t: whole(H, unit) },
+          { x: c.x[0] + 42, y: (c.x[1] + c.xz[1]) / 2, t: whole(H, unit) },
         ].map((d) => (
           <span key={d.t + d.x} className="num" style={{ position: "absolute", left: d.x, top: d.y, transform: "translate(-50%, -50%)", fontSize: 12.5, fontWeight: 600, color: "var(--ink2)", whiteSpace: "nowrap" }}>
             {d.t}
           </span>
         ))}
-        <span style={{ position: "absolute", left: 661, top: 360, transform: "translateX(-50%)", fontSize: 12.5, color: "var(--ink2)", whiteSpace: "nowrap" }}>
-          Your part, magnified. It is drawn to true scale inside the {m.name}.
+        <span style={{ position: "absolute", left: 661, top: 360, width: 220, textAlign: "center", transform: "translateX(-50%)", fontSize: 13, color: "var(--ink2)" }}>
+          Enlarged view. The box shows the part’s outer dimensions to scale.
         </span>
       </>
     );

@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+
+const quantity = 10_000;
+const money = value => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+const button = (root, name) => root.getByRole("button", { name, exact: true });
+
+function slottedBlock() {
+  const buffer = execFileSync(".venv/bin/python", ["-c", [
+    "import sys",
+    "from tests.test_mechanical_disconnects import _undercut_block",
+    "sys.stdout.buffer.write(_undercut_block().export(file_type='stl'))",
+  ].join("\n")], {
+    cwd: new URL("../../backend/", import.meta.url), timeout: 30_000, maxBuffer: 1024 * 1024,
+    env: { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: "1" }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  assert(buffer.length > 84 && buffer.length === 84 + 50 * buffer.readUInt32LE(80), "Expected a binary STL");
+  return { name: "Desk organizer — T-slot.stl", mimeType: "model/stl", buffer };
+}
+
+// Independent of the UI ranking code. A missing or no-longer-cheaper blank
+// cannot demonstrate the regression, even if the screen shows a mill price.
+export function expectedPrices({ material, estimates, stored }) {
+  assert.equal(material, "aluminum");
+  assert.equal(stored.material_class, material);
+  const rows = estimates.filter(row => row.quantity === quantity);
+  function route(process) {
+    const matches = list => list.filter(row => row.process === process && row.quantity === quantity);
+    const found = matches(rows);
+    assert.equal(found.length, 1);
+    const [row] = found;
+    const reopened = process === "investment_casting"
+      ? { ...row, route_complete: false, missing_operations: ["finish_machining"] }
+      : row;
+    assert.deepEqual(matches(stored.estimates), [reopened]);
+    assert(Number.isFinite(row.unit_cost_usd) && row.unit_cost_usd > 0);
+    assert(!row.environment_excluded && !row.spec_excluded);
+    return row;
+  }
+  const blank = route("investment_casting");
+  const mill = route("cnc_3axis");
+  const omitted = blank.finish_machining_excluded;
+  assert(Number.isFinite(omitted?.per_part_usd) && omitted.per_part_usd > 0);
+  assert(Number.isFinite(omitted.once_usd) && omitted.once_usd >= 0);
+  assert(blank.unit_cost_usd < mill.unit_cost_usd && money(blank.unit_cost_usd) !== money(mill.unit_cost_usd));
+  const workable = rows.filter(row => row.dfm_ready === true && row.dfm_verdict !== "fail" && !row.dfm_blockers?.length
+    && !row.spec_excluded && !row.environment_excluded && !row.finish_machining_excluded
+    && row.route_complete !== false && !row.missing_operations?.length);
+  assert(workable.includes(mill));
+  assert.equal(mill.unit_cost_usd, Math.min(...workable.map(row => row.unit_cost_usd)));
+  return { quantity, investmentBlankUsd: blank.unit_cost_usd, millingUsd: mill.unit_cost_usd };
+}
+
+export async function checkFinishedPrice({ page, base, proof, result, reprice, fits, frame }) {
+  assert.equal(base, "http://localhost:3000");
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assert.equal(new URL(process.env.DATABASE_URL).hostname, "localhost");
+  assert.equal(new URL(page.url()).origin, base);
+  const visit = async path => {
+    const response = await page.goto(base + path, { waitUntil: "networkidle", timeout: 45_000 });
+    assert.equal(response.status(), 200);
+    assert.equal(new URL(page.url()).origin, base);
+    assert.equal(new URL(page.url()).pathname, new URL(path, base).pathname);
+  };
+  const sizes = page.getByRole("group", { name: "Quantity", exact: true });
+  proof.current = "Reprice the same private slotted block in aluminum";
+  const file = slottedBlock();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await visit("/app/check");
+  const drop = page.getByRole("group", { name: "Drop a CAD file here" });
+  const [picker] = await Promise.all([page.waitForEvent("filechooser"), button(drop, "Choose a file").click()]);
+  await picker.setFiles(file);
+  const plastic = await result(file, () => button(page, "Check it").click());
+  // Subtract the two overlapping cuts from a 60 × 60 × 30 mm block.
+  assert(Math.abs(plastic.volume - (108000 - 3000 - 15400 + 1200)) < 0.01);
+  assert.equal(plastic.material, "polymer");
+  assert.equal(plastic.stored.material_class, "polymer");
+  const panel = page.getByRole("status", { name: "Checked", exact: true });
+  const aluminum = panel.getByRole("radio", { name: "Aluminum", exact: true });
+  const metal = await reprice(file, () => aluminum.click());
+  assert.notEqual(metal.id, plastic.id);
+  assert.equal(metal.hash, plastic.hash);
+  proof.prices = expectedPrices(metal);
+  const price = money(proof.prices.millingUsd);
+  await panel.getByText("Record " + metal.id.slice(0, 8), { exact: false }).waitFor();
+  await panel.getByText(/^(Priced in|Prices use) aluminum$/).waitFor();
+  assert(await aluminum.isChecked());
+  proof.checks.push({ name: proof.current, volumeMm3: plastic.volume, privateRecords: 2, matchedSha256: true });
+
+  proof.current = "Cost ranks milling and omits unfinished blanks";
+  await button(panel, "Open result").click();
+  await panel.waitFor({ state: "hidden" });
+  const nav = page.getByRole("navigation", { name: "Questions about this part" });
+  await nav.getByRole("button", { name: /^Cost/ }).click();
+  await button(sizes, "10,000").click();
+  const sheet = page.getByRole("complementary", { name: "The answer" });
+  await sheet.getByText("At 10,000, cheapest first", { exact: true }).waitFor();
+  const rank = sheet.locator(".rank");
+  const mill = rank.getByRole("button", { name: /^3-axis milling/ });
+  assert.equal(await mill.locator(".c.num").innerText(), price);
+  assert.doesNotMatch(await rank.innerText(), /Investment casting|Sand casting|Forging/);
+  const summary = sheet.locator(".kv").filter({ hasText: "Cheapest at 10,000" });
+  assert.match(await summary.locator(":scope > span").first().innerText(), /3-axis milling/);
+  assert.equal(await summary.locator(":scope > b").first().innerText(), price);
+  const note = sheet.getByText(/Blank prices exclude finish machining|routes? without a finished price/);
+  await note.scrollIntoViewIfNeeded();
+  await fits();
+  await frame("finished-cost");
+  proof.checks.push({ name: proof.current });
+
+  proof.current = "Open the saved aluminum and plastic records";
+  await visit("/app/parts/compare?" + new URLSearchParams({ a: metal.id, b: plastic.id }));
+  for (const width of [1440, 320]) {
+    proof.current = "Compare withholds the unfinished price and delta at " + width;
+    await page.setViewportSize({ width, height: width === 320 ? 770 : 900 });
+    const select = label => width === 320 ? button(sizes, label).tap() : button(sizes, label).click();
+    // Compare opens on the largest shared lot. Force a real change each time.
+    await select("100");
+    await page.getByRole("heading", { name: "Each process at 100", exact: true }).waitFor();
+    await select("10,000");
+    await page.getByRole("heading", { name: "Each process at 10,000", exact: true }).waitFor();
+    assert.equal(await page.getByLabel("Record A", { exact: true }).inputValue(), metal.id);
+    assert.equal(await page.getByLabel("Record B", { exact: true }).inputValue(), plastic.id);
+    const first = page.locator(".pair .side").first();
+    assert.equal(await first.locator(".price").innerText(), price);
+    assert.match(await first.locator(".by").innerText(), /cheapest that works at 10,000, 3-axis milling/);
+    const table = page.getByRole("region", { name: "Cost of each process for A and B" });
+    const picked = table.locator(".tr.pick").filter({ hasText: "3-axis milling" });
+    assert.equal(await picked.locator(":scope > span").nth(1).locator("b").innerText(), price);
+    const data = table.getByRole("table");
+    assert.equal(await data.getByRole("columnheader").count(), 4);
+    assert(await data.getByRole("row").evaluateAll((rows, size) => rows.slice(1).every(row => {
+      const [heading, a, b, delta] = [...row.children];
+      const rect = el => el.getBoundingClientRect();
+      const cells = [a, b, delta];
+      const room = [heading, ...cells].every(el => el.scrollWidth <= el.clientWidth + 1);
+      if (!room || rect(a).right + 5 > rect(b).left || rect(b).right + 5 > rect(delta).left) return false;
+      if (size > 500) return rect(heading).right + 5 <= rect(a).left;
+      return rect(heading).bottom + 4 <= rect(a).top &&
+        cells.every((el, i) => getComputedStyle(el, "::before").content.includes(["A", "B", "B vs A"][i]));
+    }), width), "Price text must stay clear of process names and adjacent amounts");
+    const casting = table.locator(".tr").filter({ hasText: "Investment casting" });
+    const cell = casting.locator(":scope > span").nth(1);
+    assert.equal(await cell.locator("b").innerText(), "No finished price");
+    assert(!(await cell.innerText()).includes("$"));
+    assert.equal(await casting.locator(".d").innerText(), "—");
+    await cell.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await fits();
+    assert(await cell.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+      el.getBoundingClientRect().left >= 0 && el.getBoundingClientRect().right <= innerWidth));
+    await frame("finished-compare-" + width);
+    proof.checks.push({ name: proof.current });
+  }
+
+  proof.current = "Cost breakdown opens the saved mill price without a casting offer";
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await visit("/app/part/" + metal.hash + "/cost?" + new URLSearchParams({ decision: metal.id, tab: "compare" }));
+  const open = button(page, "Open 3-axis milling at 10,000 in the sheet");
+  await open.click();
+  const detail = page.getByRole("complementary", { name: "This cell, line by line" });
+  await detail.getByRole("heading", { name: "3-axis milling at 10,000", exact: true }).waitFor();
+  assert.equal(await open.locator("b").innerText(), price);
+  assert.equal(await detail.locator(".fig").first().locator("b").innerText(), price);
+  assert.doesNotMatch(await page.locator("table.ct").innerText(), /Investment casting|Sand casting|Forging/);
+  await fits();
+  await frame("finished-breakdown");
+  proof.checks.push({ name: proof.current });
+  await checkHandoff({ page, base, metal, proof, frame });
+  await checkTypedPrice({ page, base, metal, proof, frame, fits, visit });
+}
+
+async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit }) {
+  proof.current = "Reject ambiguous supplier amounts before saving anything";
+  const path = "/app/part/" + metal.hash + "?" + new URLSearchParams({ record: metal.id, lens: "decide" });
+  const context = base + "/api/proxy/part-context/" + metal.hash;
+  const isSave = request => request.method() === "PUT" && request.url() === context;
+  let writes = 0;
+  const count = request => { if (isSave(request)) writes++; };
+  const shown = page.getByText("$12.40 per 2 ($6.20 each) · you entered it", { exact: true });
+  await page.setViewportSize({ width: 320, height: 765 });
+  await visit(path);
+  await button(page, "Add a price").click();
+  const form = page.locator(".bp-form");
+  const price = form.getByLabel("Price, US dollars", { exact: true });
+  const per = form.getByLabel("Per", { exact: true });
+  const save = button(form, "Save");
+  page.on("request", count);
+  try {
+    for (const [amount, countText, warning] of [
+      ["12,40", "2", /Use up to four decimal places/],
+      ["12.40", "1,5", /how many parts/],
+      ["0.0001", "10000000", /0\.000001 per part/],
+    ]) {
+      await price.fill(amount);
+      await per.fill(countText);
+      await save.click();
+      const error = form.getByRole("alert").filter({ hasText: warning });
+      await error.waitFor();
+      assert.equal(writes, 0);
+      await fits();
+      if (amount === "12,40") {
+        await error.evaluate(el => el.scrollIntoView({ block: "center" }));
+        await frame("finished-price-warning-320");
+      }
+    }
+    proof.checks.push({ name: proof.current, refused: 3, writes });
+    proof.current = "Save a price per two in the active workspace";
+    await price.fill("12.40");
+    await per.fill("2");
+    const [saved] = await Promise.all([page.waitForResponse(r => isSave(r.request())), save.click()]);
+    assert.equal(saved.status(), 200);
+    const request = saved.request();
+    for (const header of ["x-scalecad-account-id", "x-scalecad-workspace-id"]) assert(request.headers()[header]);
+    assert.deepEqual(request.postDataJSON(), { buy_price: { price_usd: 12.4, per: 2 } });
+    const declared = await saved.json();
+    assert.equal(declared.buy_price.usd_each, 6.2);
+    assert.equal(declared.buy_price.price_usd, 12.4);
+    assert.equal(declared.buy_price.per, 2);
+    assert.equal(declared.buy_price.source, "you");
+    assert.equal(declared.decisions_marked_stale ?? 0, 0);
+    await shown.waitFor();
+    await shown.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await fits();
+    await frame("finished-price-saved-320");
+    assert.equal(writes, 1);
+    proof.checks.push({ name: proof.current, writes, eachUsd: 6.2, per: 2 });
+  } finally {
+    page.off("request", count);
+  }
+
+  proof.current = "Reopen the supplier amount and verify the original estimate is unchanged";
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await visit(path);
+  await shown.waitFor();
+  await shown.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await fits();
+  await frame("finished-price-saved-1440");
+  const original = await page.context().request.get(base + "/api/proxy/cost-decisions/" + metal.id, { maxRedirects: 0 });
+  assert.equal(original.status(), 200);
+  const record = await original.json();
+  assert.equal(record.id, metal.id);
+  assert.deepEqual(record.result.estimates, metal.stored.estimates);
+  proof.checks.push({ name: proof.current, unchangedEstimates: true });
+}
+
+// Compare against the original persisted result. CSV repeats a process per cost line.
+export function assertTransfer(rows, prices) {
+  const mill = rows.filter(row => row.process === "cnc_3axis" && Number(row.quantity) === prices.quantity);
+  assert(mill.length > 0);
+  for (const row of mill) assert.equal(Number(row.unit_cost_usd), prices.millingUsd);
+  assert(!rows.some(row => row.process === "investment_casting" && row.unit_cost_usd != null));
+}
+
+async function checkHandoff({ page, base, metal, proof, frame }) {
+  const { disposable } = await import("./workspace-privacy.mjs");
+  assert(disposable(process.env));
+  const owner = page.context().request;
+  const record = base + "/api/proxy/cost-decisions/" + encodeURIComponent(metal.id);
+  const direct = { maxRedirects: 0 };
+  const change = { ...direct, headers: { origin: base } };
+
+  proof.current = "Private JSON retains exclusions and the cost CSV omits the unfinished blank";
+  const raw = await owner.get(record + "/export.json", direct);
+  assert.equal(raw.status(), 200);
+  assert.deepEqual((await raw.json()).estimates, metal.estimates);
+  const csv = await owner.get(record + "/export.csv", direct);
+  assert.equal(csv.status(), 200);
+  const rows = JSON.parse(execFileSync("python3", ["-ISB", "-c",
+    "import csv, json, sys; json.dump(list(csv.DictReader(sys.stdin)), sys.stdout)"], {
+    input: await csv.body(), stdio: ["pipe", "pipe", "pipe"], timeout: 5_000, maxBuffer: 4_194_304,
+  }));
+  assertTransfer(rows, proof.prices);
+  proof.checks.push({ name: proof.current, costLines: rows.length });
+
+  const browser = page.context().browser();
+  for (const n of [quantity, 17]) {
+    proof.current = "Open a cost-only link at " + n + " outside the buyer's account";
+    const supplier = await browser.newContext({ viewport: { width: 320, height: 740 }, hasTouch: true });
+    try {
+      await supplier.route("**/*", route =>
+        new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+      const issued = await owner.post(record + "/share", {
+        ...change, data: { include_cost: true, include_cad: false, quantity: n, expires_in_days: 1 },
+      });
+      assert.equal(issued.status(), 200);
+      let publicUrl;
+      try {
+        const { share_short_id: id } = await issued.json();
+        assert(/^[a-zA-Z0-9]{12}$/.test(id));
+        const path = "/s/cost/" + id;
+        publicUrl = base + "/api/public-share" + path;
+        const copy = await supplier.request.get(publicUrl, direct);
+        assert.equal(copy.status(), 200);
+        const body = await copy.json();
+        assert.equal(body.quantity, n);
+        assert.equal(body.includes_cost_estimate, true);
+        assert.equal(body.cad, null);
+        assertTransfer(body.cost.estimates, proof.prices);
+        assert.equal((await supplier.request.get(publicUrl + "/cad", direct)).status(), 404);
+        const guest = await supplier.newPage();
+        guest.setDefaultTimeout(12_000);
+        const errors = [];
+        guest.on("pageerror", err => errors.push(err.name));
+        const response = await guest.goto(base + path, { waitUntil: "networkidle", timeout: 30_000 });
+        assert.equal(response.status(), 200);
+        assert(guest.url() === base + path);
+        const ways = guest.getByRole("list", { name: "The buyer's cost estimate", exact: true });
+        const target = n === quantity
+          ? ways.getByRole("listitem").filter({ hasText: /3-axis milling/i })
+          : guest.getByText("No finished part price is available at this quantity.", { exact: true });
+        await target.scrollIntoViewIfNeeded();
+        if (n === quantity) {
+          assert.equal(await target.locator("b").innerText(), money(proof.prices.millingUsd));
+          const ranked = ways.getByRole("listitem");
+          assert.match(await ranked.first().innerText(), /3-axis milling/i);
+          const change = ranked.filter({ hasText: /die casting/i });
+          assert.match(await change.innerText(), /only after a design change/i);
+          assert(await change.evaluate(item => item.classList.contains("h-redesign")));
+          assert.doesNotMatch(await ways.innerText(), /Investment casting|Sand casting|Forging/i);
+        } else {
+          assert.equal(await ways.count(), 0);
+        }
+        assert.equal(await guest.locator("a[download]").count(), 0);
+        assert.deepEqual(errors, []);
+        assert(await target.evaluate(el => el.getBoundingClientRect().left >= 0 &&
+          el.getBoundingClientRect().right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1));
+        await frame("finished-supplier-" + n, guest);
+      } finally {
+        const revoked = await owner.delete(record + "/share", change);
+        assert.equal(revoked.status(), 200);
+      }
+      assert.equal((await supplier.request.get(publicUrl, direct)).status(), 410);
+      proof.checks.push({ name: proof.current, priceShown: n === quantity, cadStatus: 404, revokedStatus: 410 });
+    } finally {
+      await supplier.close();
+    }
+  }
+}

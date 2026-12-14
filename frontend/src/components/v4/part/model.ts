@@ -15,6 +15,8 @@ import { gapText, readVerification } from "../../../lib/verify/verification.ts";
 import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
+import { priceSegments } from "./price-path.ts";
+import { hasFinishedPrice, toolingCrossover, unfinished } from "./operation-coverage.ts";
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
 
@@ -228,7 +230,7 @@ function primaryFinding(issues: Issue[]): Finding | null {
 function cheapestByQty(estimates: CostEstimate[], process: string): Map<number, CostEstimate> {
   const out = new Map<number, CostEstimate>();
   for (const e of estimates) {
-    if (e.process !== process || e.environment_excluded || e.spec_excluded) continue;
+    if (e.process !== process || !hasFinishedPrice(e)) continue;
     const prev = out.get(e.quantity);
     if (!prev || e.unit_cost_usd < prev.unit_cost_usd) out.set(e.quantity, e);
   }
@@ -270,7 +272,11 @@ export function buildMethods(input: PartInputs): Method[] {
     const bySpecs = excluded && all.every((e) => e.spec_excluded && !e.environment_excluded);
     // The engine withheld every price for this process (a 20 mm block is under wire-arc printing's
     // size floor, or no setup fits the work area): ruled out in its words, not "Can make" with no price.
-    const withheld = !excluded && all.length === 0 ? feas?.cost_exclusion_reason ?? null : null;
+    const withheld = !excluded && !prices.size && all.some(unfinished)
+      ? all.some((e) => e.finish_machining_excluded)
+        ? "The blank price excludes finish machining."
+        : "The estimate does not cover all required operations."
+      : !excluded && all.length === 0 ? feas?.cost_exclusion_reason ?? null : null;
     const fit = verification?.per_route?.[code] ?? null;
     const dfm = (ps?.verdict ?? (feas?.verdict as ProcessScore["verdict"] | undefined) ?? null) as Method["dfm"];
     const score = ps?.score ?? feas?.score ?? null;
@@ -720,7 +726,7 @@ export function biggestTypicalNote(e: CostEstimate | null | undefined, where: st
 
 export interface ChartLine {
   code: string;
-  pts: string;
+  segments: string[];
   stroke: string;
   w: number;
   dash: string;
@@ -778,14 +784,14 @@ export function chartModel(
   const lines: ChartLine[] = priced.map((m) => {
     const isSel = m.code === selected;
     const draft = m.verdict === "bad";
-    const pts = qs
-      .filter((qq) => m.prices.has(qq))
-      .map((qq) => `${x(qq).toFixed(1)},${y(m.prices.get(qq)!.unit_cost_usd).toFixed(1)}`)
-      .join(" ");
+    const segments = priceSegments(qs, (qq) => {
+      const price = priceAt(m, qq);
+      return price == null ? null : `${x(qq).toFixed(1)},${y(price).toFixed(1)}`;
+    }).map((points) => points.join(" "));
     const p = priceAt(m, q);
     return {
       code: m.code,
-      pts,
+      segments,
       stroke: isSel ? "#141414" : m.inHouse ? "#5B3FC4" : draft ? "#7A4FD6" : "#788490",
       w: isSel ? 3 : m.inHouse ? 2 : 1.6,
       dash: draft ? "5 5" : "none",
@@ -1065,15 +1071,17 @@ export function decideOptions(methods: Method[], cost: CostReport | null, q: num
   const toolingMax = tooling?.prices.get(qMax) ?? null;
   const recommendation = d?.recommendation?.[String(q)];
   const fallback = (cost?.estimates ?? []).filter((e) => e.quantity === q && e.process === (recommendation?.process ?? d?.make_now_process) && e.material === (recommendation?.material ?? d?.make_now_material));
-  const defaultRoute = fallback.length === 1 ? route(fallback[0]) : null;
-  const toolingReady = !!tooling && d?.tooling_dfm_ready === true && isWorkable(tooling);
+  const defaultRoute = fallback.length === 1 && hasFinishedPrice(fallback[0]) && (!recommendation || hasFinishedPrice(recommendation)) ? route(fallback[0]) : null;
+  const toolingReady = !!tooling && !!toolingAtQ && d?.tooling_dfm_ready === true && isWorkable(tooling);
+  const crossover = cost ? toolingCrossover(cost) : null;
   let acquireSub: string;
   if (tooling && !isPriced(tooling)) acquireSub = `${VERDICT_LABEL[tooling.verdict]}. ${methodWhy(tooling, cost?.material_class ?? null)}`;
-  else if (tooling && d?.crossover_qty) acquireSub = `${toolingReady ? "" : "Needs redesign first. "}${tooling.name}: tooling cost crossover at about ${qtyWord(Math.round(d.crossover_qty))} parts${toolingReady ? "" : " after redesign"}. Machine purchase payback isn't calculated.`;
+  else if (d?.tooling_process && !toolingAtQ) acquireSub = `No finished part price for ${methodName(d.tooling_process).toLowerCase()} at quantity ${qtyWord(q)}.`;
+  else if (tooling && crossover != null) acquireSub = `${toolingReady ? "" : "Needs redesign first. "}${tooling.name}: tooling cost crossover at about ${qtyWord(Math.round(crossover))} parts${toolingReady ? "" : " after redesign"}. Machine purchase payback isn't calculated.`;
   else if (tooling && !toolingReady) acquireSub = `Needs redesign first. ${tooling.blockedReason ?? "This tooling route isn't ready."} Machine purchase payback isn't calculated.`;
   else if (inHouse) acquireSub = `Not needed now: your ${inHouse.inHouse} can make it. Machine purchase payback isn't calculated.`;
   else acquireSub = "Evaluate the capability to make it in-house. Machine purchase payback isn't calculated.";
-  opts.push({ id: "acquire", kind: "acquire", label: "Acquire capability", sub: acquireSub, cost: null, off: tooling ? !toolingReady : !defaultRoute, route: route(toolingAtQ) ?? defaultRoute });
+  opts.push({ id: "acquire", kind: "acquire", label: "Acquire capability", sub: acquireSub, cost: null, off: d?.tooling_process ? !toolingReady : !defaultRoute, route: d?.tooling_process ? route(toolingAtQ) : defaultRoute });
   const blocked = methods.filter((m) => m.verdict === "bad" && m.members.length === 1);
   let redesignSub: string;
   if (tooling && d && !d.tooling_dfm_ready && toolingMax) redesignSub = `Fix what blocks ${tooling.name.toLowerCase()}: ${money(toolingMax.unit_cost_usd)} each at ${qtyWord(qMax)}`;

@@ -6,10 +6,12 @@ import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } from "@/lib/api";
 import { partFacts, shareRecord } from "../records/api";
+import { cadNotice, draftNext, isDraft, singlePartPackage } from "../records/package-cad";
 import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
 import { cx } from "../ui";
 import { usePart } from "./ctx";
+import { hasFinishedPrice, toolingCrossover } from "./operation-coverage";
 import { days, decideOptions, isWorkable, methodName, money, qtyWord, shortId, type DecideOption } from "./model";
 import { putDisposition, reloadDecision } from "./api";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
@@ -21,12 +23,16 @@ import { hoursText, massText, routeResources, runLine } from "./resources";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
 import { ReadOnlyLine, useReadOnly } from "../read-only";
-import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price";
+import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice, supplierDollars } from "./buy-price";
 
 const LABEL: Record<string, string> = { inhouse: "Make in-house", outside: "Make outside", acquire: "Acquire capability", redesign: "Redesign", supplier: "Keep buying from our supplier" };
 
 /** An outcome on the list: the engine's routes, plus "Keep buying from our supplier", which names none of ScaleCAD's. */
 type Option = DecideOption;
+
+function optionPrice(option: Option) {
+  return option.kind === "supplier" && option.cost != null ? supplierDollars(option.cost) : money(option.cost);
+}
 
 /** The part's yearly quantity (its parts list, or set on the part). */
 function yearlyOf(ctx: { resolved_annual_volume?: number | null; annual_volume?: number | null } | null | undefined): number | null {
@@ -45,7 +51,7 @@ function useRouteRes() {
       let e = m?.prices.get(route.quantity) ?? null;
       // The route's own material when the record priced it in more than one.
       if (route.material && e && e.material !== route.material) {
-        e = (cost?.estimates ?? []).find((x) => x.process === route.process && x.quantity === route.quantity && x.material === route.material && !x.environment_excluded) ?? e;
+        e = (cost?.estimates ?? []).find((x) => x.process === route.process && x.quantity === route.quantity && x.material === route.material && hasFinishedPrice(x)) ?? null;
       }
       return routeResources(e, cost?.geometry?.volume_cm3 ?? null);
     },
@@ -64,7 +70,7 @@ function useOptions() {
     // A route chosen in Process ("Make it this way") that isn't one of the listed outcomes: list its exact material too.
     if ((kind === "inhouse" || kind === "outside") && bp && bm && !opts.some((o) => o.kind === kind && o.route?.process === bp && o.route.material === bm)) {
       const m = p.methods.find((x) => x.code === bp);
-      const e = p.data.cost?.estimates.find((x) => x.process === bp && x.material === bm && x.quantity === p.q && !x.environment_excluded && !x.spec_excluded && x.dfm_ready && x.dfm_verdict !== "fail");
+      const e = p.data.cost?.estimates.find((x) => x.process === bp && x.material === bm && x.quantity === p.q && hasFinishedPrice(x) && x.dfm_ready && x.dfm_verdict !== "fail");
       if (m && e && isWorkable(m) && (kind !== "inhouse" || m.inHouse)) {
         const where = kind === "inhouse" ? `${m.inHouse ?? "your machine"} · ` : `${m.name} · `;
         const at = opts.findIndex((o) => o.kind === "acquire");
@@ -164,7 +170,7 @@ export function DecideTicket() {
   return (
     <div className="ticket">
       <span style={{ color: "var(--ink3)", fontSize: 13 }}>{chosen ? `${lead}${chosen.label} · ${chosen.sub.split(" · ").slice(0, 2).join(" · ")}` : "Nothing chosen yet"}</span>
-      <span className="big num">{hoursFirst && r ? `${hoursText(r.hoursRun)} machine time` : chosen?.cost != null ? `${money(chosen.cost)} each` : "—"}</span>
+      <span className="big num">{hoursFirst && r ? `${hoursText(r.hoursRun)} machine time` : chosen?.cost != null ? `${optionPrice(chosen)} each` : "—"}</span>
       <span style={{ color: "var(--ink2)", fontSize: 13.5 }}>
         {inText(facts.join(" · "), unit)}{env && (env.sour_service || env.corrosive || env.max_temp_c != null) ? " · for the declared service conditions" : ""}
       </span>
@@ -242,16 +248,25 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   };
   // Share opens the Share dialog: who, how long, what the supplier sees (never an instant link).
   const [sharing, setSharing] = React.useState(false);
+  const [cadFor, setCadFor] = React.useState<string | null>(null);
+  const [receipt, setReceipt] = React.useState<{ record: string; id: string; text: string } | null>(null);
+  const download = gov?.approval_status === "approved" && gov.is_stale === false;
   const pkg = async () => {
-    if (!id) return;
+    if (!id || busy || readOnly) return;
     setBusy("zip");
+    setErr(null);
+    setReceipt(null);
     try {
-      // The supplier's copy: the part, its specs and quantity, and the CAD ScaleCAD kept; none of our cost.
-      const made = await createRfqPackage({ decisionIds: [id], title: `RFQ package - ${p.data.fileName}`, includeRawCad: true });
+      const made = await createRfqPackage(singlePartPackage(id, p.data.fileName, cadFor));
+      const draft = isDraft(made);
+      const text = (draft ? draftNext + " " : "") + cadNotice(made);
+      setReceipt({ record: id, id: made.id, text });
+      setCadFor(null);
+      if (draft || !download) return;
       await downloadRfqPackage(made.id, made.title);
-      p.toast({ text: "RFQ package downloaded.", link: { label: "RFQ packages", href: R.pkg(made.id) } });
+      p.toast({ text: "RFQ package downloaded. Check the contents before sending.", link: { label: "RFQ packages", href: R.pkg(made.id) } });
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "The package wasn't made.");
+      setErr(e instanceof Error ? e.message : "The ZIP didn’t download. Check RFQ packages before trying again.");
     } finally {
       setBusy(null);
     }
@@ -260,27 +275,29 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const ih = views.find((v) => v.tone === "ok" && v.cost != null);
   const out = opts.find((o) => o.kind === "outside" && !o.off);
   const pair = pairAt(p.data.cost, p.q);
+  const usingSupplierPrice = (p.data.context?.buy_price?.usd_each ?? 0) > 0;
+  const outsideLabel = usingSupplierPrice ? "Outside estimate" : "Cheapest outside";
   const figs: FigItem[] = [];
   if (pair && !p.costOff) {
     // The engine's own comparison: the cheapest route on a machine of yours next to the cheapest outside one.
     const mine = pair.in_house;
     const mr = resOf({ process: mine.process, quantity: p.q, material: mine.material });
-    const pickNote = pair.pick === "in_house" ? " · ScaleCAD’s pick" : "";
+    const pickNote = !usingSupplierPrice && pair.pick === "in_house" ? " · ScaleCAD’s pick" : "";
     if (mr?.hoursRun != null) {
       const mat = mr.kgRun != null ? ` · ${massText(mr.kgRun)} ${mr.grade}` : "";
       figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: hoursText(mr.hoursRun), s: `machine time on your ${mine.machine ?? methodName(mine.process)}${mat} · ${money(mine.unit_cost_usd)} each · ${days(mine.lead_low_days, mine.lead_high_days)}${pickNote}`, tone: "ok" });
     } else figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: money(mine.unit_cost_usd), s: `${mine.machine ?? methodName(mine.process)} · ${days(mine.lead_low_days, mine.lead_high_days)}${pickNote}`, tone: "ok" });
-    if (pair.outside) figs.push({ k: "Cheapest outside", v: money(pair.outside.unit_cost_usd), s: `${methodName(pair.outside.process)} · ${days(pair.outside.lead_low_days, pair.outside.lead_high_days)}${pair.pick === "outside" ? " · ScaleCAD’s pick" : ""}` });
+    if (pair.outside) figs.push({ k: outsideLabel, v: money(pair.outside.unit_cost_usd), s: `${methodName(pair.outside.process)} · ${days(pair.outside.lead_low_days, pair.outside.lead_high_days)}${!usingSupplierPrice && pair.pick === "outside" ? " · ScaleCAD’s pick" : ""}` });
   } else {
     const ihr = ih ? resOf({ process: ih.process, quantity: p.q }) : null;
     if (ih && ihr?.hoursRun != null) figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: hoursText(ihr.hoursRun), s: `machine time on your ${ih.name}${ihr.kgRun != null ? ` · ${massText(ihr.kgRun)} ${ihr.grade}` : ""} · ${money(ih.cost)} each` });
     else if (ih) figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: money(ih.cost), s: ih.name });
     else if (views.some((v) => v.verdict === "Can't confirm")) figs.push({ k: "In-house", v: "Can't confirm", s: "a machine of yours may fit; declare what it needs on Your shop" });
     else figs.push({ k: "In-house", v: "None", s: p.data.machines.length ? "nothing of yours can make it" : "no machines declared", tone: "bad" });
-    if (out?.cost != null) figs.push({ k: "Cheapest outside", v: money(out.cost), s: out.sub.split(" · ")[0] });
+    if (out?.cost != null) figs.push({ k: outsideLabel, v: money(out.cost), s: out.sub.split(" · ")[0] });
   }
   const owner = user?.email ?? "you";
-  const crossover = p.data.cost?.decision?.crossover_qty;
+  const crossover = p.data.cost ? toolingCrossover(p.data.cost) : null;
   const enabled = opts.filter((o) => !o.off && !offAt);
   const roving = (e: React.KeyboardEvent, o: Option) => {
     const d = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
@@ -300,7 +317,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
       : chosen.kind === "inhouse"
         ? { text: `make it on your ${inHouseName}, then log the hours and cost so the estimate is checked against the job.`, link: "Log a finished job", href: R.actuals }
         : chosen.kind === "outside"
-          ? { text: "download the RFQ package below, or share a link, and send it for quotes. ScaleCAD doesn’t send it." }
+          ? { text: "prepare a request for a quote below. You choose whether to include your CAD file." }
           : chosen.kind === "supplier"
             ? { text: "nothing changes with your supplier. The record keeps the quantity and what you pay today, so the answer can be checked again when either changes." }
             : chosen.kind === "acquire"
@@ -312,7 +329,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const yearlyPriced = yearly != null && p.qs.includes(yearly);
   const specsMust = mustHold(normalizeSpecs(p.data.context?.part_specs ?? null));
   const recText = gov?.user_disposition
-    ? `Recorded: ${LABEL[gov.user_disposition] ?? gov.user_disposition}${basis && !basis.supplier ? `, ${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : ""} · ${gov.disposition_updated_at ? new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : ""} · ${basis?.quantity ? `${qtyWord(basis.quantity)} parts · ` : "quantity not recorded · "}${basis?.supplier && basis.usd_each != null ? `${money(basis.usd_each)} each · ` : ""}${shortId(id)}`
+    ? `Recorded: ${LABEL[gov.user_disposition] ?? gov.user_disposition}${basis && !basis.supplier ? `, ${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : ""} · ${gov.disposition_updated_at ? new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : ""} · ${basis?.quantity ? `${qtyWord(basis.quantity)} parts · ` : "quantity not recorded · "}${basis?.supplier && basis.usd_each != null ? `${supplierDollars(basis.usd_each)} each · ` : ""}${shortId(id)}`
     : "";
   return (
     <>
@@ -345,7 +362,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 <b style={{ fontWeight: 600 }}>ScaleCAD’s pick:</b> keep buying. {keepBuying}
               </p>
-            ) : pair && !p.costOff ? (
+            ) : pair && !p.costOff && !usingSupplierPrice ? (
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 <b style={{ fontWeight: 600 }}>ScaleCAD’s pick:</b> {pickWhy(pair, p.q)}
               </p>
@@ -384,7 +401,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
                       {takes ? <small className="num">{`${takes} for ${qtyWord(o.route?.quantity ?? p.q)}`}</small> : null}
                     </span>
                     <span />
-                    <span className="c num">{p.costOff || o.cost == null ? "" : money(o.cost)}</span>
+                    <span className="c num">{p.costOff || o.cost == null ? "" : optionPrice(o)}</span>
                   </button>
                 );
               })}
@@ -478,12 +495,22 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
             </div>
             <div className="note" style={{ marginTop: 2 }}>
               <span>
-                ZIP: the part, material, quantity, {specsMust.length ? "specs, " : ""}your note and the CAD file. None of your cost. Not sent by ScaleCAD; replies aren&apos;t tracked.
+                The ZIP includes the saved requirements. Your cost estimate stays private. You send the request yourself.
+                {!download && <span style={{ display: "block", marginTop: 4 }}>The record needs to be current and approved before you can download a ZIP.</span>}
                 {specsMust.length ? <b style={{ display: "block", fontWeight: 600, marginTop: 4 }}>The supplier must hold {specsMust.join(", ")}.</b> : null}
+                <label style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                  <input type="checkbox" checked={!!id && cadFor === id} disabled={!id || !!busy || !!readOnly} onChange={e => setCadFor(e.target.checked ? id : null)} />
+                  Include the CAD file in the ZIP
+                </label>
+                {receipt && receipt.record === id ? (
+                  <span role="status" style={{ display: "block", marginTop: 6 }}>
+                    {receipt.text} <Link href={R.pkg(receipt.id)}>Review package</Link>
+                  </span>
+                ) : null}
               </span>
               <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button className="btn sm" type="button" disabled={!id || busy === "zip"} onClick={() => void pkg()}>
-                  {busy === "zip" ? "Building…" : "Download package (ZIP)"}
+                <button className="btn sm" type="button" disabled={!id || !!busy || !!readOnly} onClick={() => void pkg()}>
+                  {busy === "zip" ? "Building…" : download ? "Download package (ZIP)" : "Build package"}
                 </button>
                 <button className="btn sm" type="button" disabled={!id} onClick={() => setSharing(true)}>
                   Share a link
@@ -535,6 +562,7 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
   const [err, setErr] = React.useState<string | null>(null);
   const priceId = React.useId();
   const perId = React.useId();
+  const hintId = React.useId();
   const key = p.data.key;
   const yearly = p.data.context?.resolved_annual_volume ?? p.data.context?.annual_volume ?? null;
   const compare = buyCompareText(stored, make, yearly);
@@ -587,12 +615,15 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
         >
           <label htmlFor={priceId}>
             Price, US dollars
-            <input id={priceId} inputMode="decimal" autoComplete="off" placeholder="12.40" value={price} onChange={(e) => setPrice(e.target.value)} />
+            <input id={priceId} autoComplete="off" placeholder="12.40" aria-describedby={hintId} value={price} onChange={(e) => { setPrice(e.target.value); setErr(null); }} />
           </label>
           <label htmlFor={perId}>
             Per
-            <input id={perId} inputMode="numeric" autoComplete="off" placeholder="1" value={per} onChange={(e) => setPer(e.target.value)} />
+            <input id={perId} inputMode="numeric" autoComplete="off" placeholder="1" aria-describedby={hintId} value={per} onChange={(e) => { setPer(e.target.value); setErr(null); }} />
           </label>
+          <p id={hintId} className="bp-cmp" style={{ gridColumn: "1 / -1" }}>
+            Use a decimal point, as in 12.40. Enter the number of parts the price covers, or leave Per blank for one.
+          </p>
           <span className="bp-acts">
             <button className="btn sm ink" type="submit" disabled={busy}>
               {busy ? "Saving…" : "Save"}

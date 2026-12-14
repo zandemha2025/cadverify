@@ -1,27 +1,14 @@
 /**
- * The phone number typed at sign-up, carried to the phone check.
- *
- * When free checks need a verified phone, creating the account sends the code
- * to the number typed there at once, and the phone check opens on "Enter code"
- * instead of asking for the number again. This tab's sessionStorage carries
- * what happened (the number, when the code went, or why it didn't) for a short
- * while; the server keeps the number itself (GET /account/phone), so a later
- * visit still finds it filled in.
- *
- * Why a code didn't go is shown only on the way from sign-up to the phone
- * check (ERROR_FRESH_MS): a refusal such as "Try again in 9 minutes" is true
- * when it's said, not on a visit an hour later. After that, Send code asks the
- * server again and shows its current answer.
+ * Older sign-up pages could request a code before opening the workspace.
+ * Only resume a recent request for the same signed-in account. The number
+ * comes from GET /account/phone. New accounts start verification in the app.
  */
 
 export type SignupPhone = {
-  phone: string;
   /** When the code was sent (ms), or null when it wasn't. */
   sentAt: number | null;
   /** Why the code wasn't sent, in the server's words. */
   error: string | null;
-  /** When this was recorded (ms); set by rememberSignupPhone. */
-  at?: number;
 };
 
 export type GateStart = { step: "phone" | "code"; phone: string; error: string | null; resendIn: number };
@@ -35,44 +22,42 @@ export const RESEND_S = 30;
 /** A sign-up's reason for not sending is shown on the phone check only this soon after. */
 export const ERROR_FRESH_MS = 60 * 1000;
 
-export function rememberSignupPhone(store: KV | null, value: SignupPhone, now = Date.now()): void {
-  try {
-    store?.setItem(KEY, JSON.stringify({ ...value, at: now }));
-  } catch {
-    // Private modes: the phone check simply asks for the number again.
-  }
-}
-
-export function readSignupPhone(store: KV | null, now = Date.now()): SignupPhone | null {
+export function readSignupPhone(store: KV | null, userId: number, now = Date.now()): SignupPhone | null {
   try {
     const raw = store?.getItem(KEY);
     if (!raw) return null;
-    const v = JSON.parse(raw) as Partial<SignupPhone>;
-    if (typeof v.phone !== "string" || !v.phone.trim()) return null;
-    const sentAt = typeof v.sentAt === "number" && now - v.sentAt < CODE_FRESH_MS && v.sentAt <= now ? v.sentAt : null;
-    const fresh = typeof v.at === "number" && v.at <= now && now - v.at < ERROR_FRESH_MS;
-    return { phone: v.phone, sentAt, error: fresh && typeof v.error === "string" ? v.error : null };
+    const v = JSON.parse(raw) as Partial<SignupPhone & { userId: number; at: number }> | null;
+    if (!Number.isSafeInteger(userId) || userId <= 0 || v?.userId !== userId || "phone" in v ||
+        typeof v.at !== "number" || !Number.isSafeInteger(v.at) || v.at > now || now - v.at >= CODE_FRESH_MS) {
+      clearSignupPhone(store);
+      return null;
+    }
+    const sentAt = typeof v.sentAt === "number" && Number.isSafeInteger(v.sentAt) &&
+      v.sentAt <= v.at && now - v.sentAt < CODE_FRESH_MS ? v.sentAt : null;
+    const error = now - v.at < ERROR_FRESH_MS && typeof v.error === "string" ? v.error : null;
+    return { sentAt, error };
   } catch {
+    clearSignupPhone(store);
     return null;
   }
 }
 
-export function clearSignupPhone(store: KV | null): void {
+export function clearSignupPhone(store: KV | null = sessionStore()): void {
   try {
     store?.removeItem(KEY);
-  } catch {
-    // Nothing to clear.
-  }
+  } catch { /* Some stores allow replacing an entry but refuse removal. */ }
+  try {
+    if (store?.getItem(KEY)) store.setItem(KEY, "");
+  } catch { /* Every read still checks the account and expiry. */ }
 }
 
 /** Where the phone check opens: on the code when sign-up sent one, else on the number (filled in when known). */
 export function gateStart(fromSignup: SignupPhone | null, onFile: string | null, now = Date.now()): GateStart {
-  if (fromSignup?.sentAt != null) {
+  if (onFile && fromSignup?.sentAt != null) {
     const waited = Math.floor((now - fromSignup.sentAt) / 1000);
-    return { step: "code", phone: fromSignup.phone, error: null, resendIn: Math.max(0, RESEND_S - waited) };
+    return { step: "code", phone: onFile, error: null, resendIn: Math.max(0, RESEND_S - waited) };
   }
-  if (fromSignup) return { step: "phone", phone: fromSignup.phone, error: fromSignup.error, resendIn: 0 };
-  return { step: "phone", phone: onFile ?? "", error: null, resendIn: 0 };
+  return { step: "phone", phone: onFile ?? "", error: fromSignup?.error ?? null, resendIn: 0 };
 }
 
 export function sessionStore(): KV | null {

@@ -19,9 +19,9 @@ from __future__ import annotations
 from src.config.public_urls import error_doc_url
 
 from datetime import datetime, timedelta, timezone
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -29,6 +29,7 @@ from src.auth.dashboard_session import require_dashboard_session
 from src.auth.hashing import hmac_index, mint_token
 from src.auth.models import _session
 from src.auth.require_api_key import SCOPE_READ, SCOPE_READ_WRITE, effective_key_scope
+from src.auth.workspace_binding import changed
 from src.services.audit_service import append_audit_entry
 
 router = APIRouter(prefix="/api/v1/keys", tags=["keys"])
@@ -51,8 +52,6 @@ _ACTIVE_ORG_SQL = (
     "WHERE oldest_m.user_id = :u "
     "ORDER BY oldest_m.created_at ASC, oldest_m.id ASC LIMIT 1))"
 )
-# Org boundary as defense-in-depth on single-table key statements.
-_ORG_SCOPE_SQL = f"org_id = {_ACTIVE_ORG_SQL}"
 
 # Columns every key listing reads (``k`` is api_keys, ``km`` the owner's
 # membership in the key's org).
@@ -153,29 +152,35 @@ def _set_reveal_cookie(response: Response, token: str) -> None:
     )
 
 
-async def _active_membership(s, user_id: int) -> tuple[str, str] | None:
-    """``(org_id, org_role)`` in the user's active organization."""
+async def _expected_org(request: Request) -> str | None:
+    values = request.headers.getlist("x-scalecad-workspace-id")
+    if len(values) > 1:
+        raise changed()
+    return values[0] if values else None
+
+
+ExpectedOrg = Annotated[str | None, Depends(_expected_org)]
+
+
+async def _active_membership(s, user_id: int, expected: str | None) -> tuple[str, str] | None:
+    """Pin the verified membership and role for this transaction.
+
+    The tab may veto a changed organization. Only the database selects
+    which organization each key operation can use.
+    """
     row = (
         await s.execute(
             text(
                 # nosec B608: static constant SQL + bound params (:u).
                 "SELECT org_id, org_role FROM memberships "  # nosec B608
-                f"WHERE user_id = :u AND {_ORG_SCOPE_SQL} LIMIT 1"
+                f"WHERE user_id = :u AND org_id = {_ACTIVE_ORG_SQL} LIMIT 1 FOR SHARE"
             ),
             {"u": user_id},
         )
     ).first()
+    if expected is not None and (row is None or str(row[0]) != expected):
+        raise changed()
     return (str(row[0]), str(row[1])) if row else None
-
-
-async def _role_in(s, user_id: int, org_id: str) -> Optional[str]:
-    row = (
-        await s.execute(
-            text("SELECT org_role FROM memberships WHERE user_id = :u AND org_id = :o"),
-            {"u": user_id, "o": org_id},
-        )
-    ).first()
-    return str(row[0]) if row else None
 
 
 async def _insert_key(
@@ -239,9 +244,12 @@ def _minted(
 
 
 @router.get("", response_model=list[KeyOut])
-async def list_keys(user_id: int = Depends(require_dashboard_session)):
+async def list_keys(user_id: int = Depends(require_dashboard_session), expected: ExpectedOrg = None):
     """The caller's own keys in their active organization."""
     async with _session()() as s:
+        membership = await _active_membership(s, user_id, expected)
+        if membership is None:
+            return []
         rows = (
             await s.execute(
                 text(
@@ -250,20 +258,20 @@ async def list_keys(user_id: int = Depends(require_dashboard_session)):
                     f"SELECT {_KEY_COLUMNS} FROM api_keys k "  # nosec B608
                     "LEFT JOIN memberships km ON km.user_id = k.user_id "
                     "AND km.org_id = k.org_id "
-                    f"WHERE k.user_id = :u AND k.org_id = {_ACTIVE_ORG_SQL} "
+                    "WHERE k.user_id = :u AND k.org_id = :o "
                     "ORDER BY k.created_at DESC"
                 ),
-                {"u": user_id},
+                {"u": user_id, "o": membership[0]},
             )
         ).all()
     return [KeyOut(**_key_out(r)) for r in rows]
 
 
 @router.get("/org", response_model=OrgKeysOut)
-async def list_org_keys(user_id: int = Depends(require_dashboard_session)):
+async def list_org_keys(user_id: int = Depends(require_dashboard_session), expected: ExpectedOrg = None):
     """Every key in the caller's active organization: org admins only."""
     async with _session()() as s:
-        membership = await _active_membership(s, user_id)
+        membership = await _active_membership(s, user_id, expected)
         if membership is None or membership[1] != "admin":
             raise _error(
                 403,
@@ -307,10 +315,11 @@ async def create_key(
     body: CreateIn,
     response: Response,
     user_id: int = Depends(require_dashboard_session),
+    expected: ExpectedOrg = None,
 ):
     name = _clean_name(body.name)
     async with _session()() as s:
-        membership = await _active_membership(s, user_id)
+        membership = await _active_membership(s, user_id, expected)
         if membership is None:
             raise _error(
                 409,
@@ -370,6 +379,7 @@ async def rotate_key(
     key_id: int,
     response: Response,
     user_id: int = Depends(require_dashboard_session),
+    expected: ExpectedOrg = None,
 ):
     """Revoke the caller's key and make its replacement, in one transaction.
 
@@ -377,22 +387,24 @@ async def rotate_key(
     viewer) and the same lifetime from now.
     """
     async with _session()() as s:
+        membership = await _active_membership(s, user_id, expected)
+        if membership is None:
+            raise _key_not_found()
         r = (
             await s.execute(
                 text(
-                    # nosec B608: static constant SQL + bound params (:i, :u).
-                    "UPDATE api_keys SET revoked_at = now() "  # nosec B608
-                    f"WHERE id = :i AND user_id = :u AND {_ORG_SCOPE_SQL} "
+                    "UPDATE api_keys SET revoked_at = now() "
+                    "WHERE id = :i AND user_id = :u AND org_id = :o "
                     "AND revoked_at IS NULL "
                     "RETURNING name, org_id, prefix, scope, expires_at - created_at"
                 ),
-                {"i": key_id, "u": user_id},
+                {"i": key_id, "u": user_id, "o": membership[0]},
             )
         ).first()
         if r is None:
             raise _key_not_found()
         name, org_id, old_prefix, old_scope, lifetime = r
-        org_role = await _role_in(s, user_id, org_id)
+        org_role = membership[1]
         scope = (
             SCOPE_READ
             if org_role == "viewer"
@@ -450,22 +462,24 @@ async def rotate_key(
 
 @router.delete("/{key_id}", status_code=204)
 async def revoke_key(
-    key_id: int, user_id: int = Depends(require_dashboard_session)
+    key_id: int, user_id: int = Depends(require_dashboard_session), expected: ExpectedOrg = None
 ):
     """Revoke a key: the owner's own, or any key in the org for an org admin."""
     async with _session()() as s:
+        membership = await _active_membership(s, user_id, expected)
+        if membership is None:
+            raise _key_not_found()
         r = (
             await s.execute(
                 text(
-                    # nosec B608: static constant SQL + bound params (:i, :u).
-                    "UPDATE api_keys SET revoked_at = now() "  # nosec B608
-                    f"WHERE id = :i AND {_ORG_SCOPE_SQL} AND revoked_at IS NULL "
+                    "UPDATE api_keys SET revoked_at = now() "
+                    "WHERE id = :i AND org_id = :o AND revoked_at IS NULL "
                     "AND (user_id = :u OR EXISTS ("
                     "SELECT 1 FROM memberships adm WHERE adm.user_id = :u "
                     "AND adm.org_id = api_keys.org_id AND adm.org_role = 'admin')) "
                     "RETURNING id, org_id, prefix, user_id"
                 ),
-                {"i": key_id, "u": user_id},
+                {"i": key_id, "u": user_id, "o": membership[0]},
             )
         ).first()
         if r is None:
@@ -495,18 +509,21 @@ async def rename_key(
     key_id: int,
     body: PatchIn,
     user_id: int = Depends(require_dashboard_session),
+    expected: ExpectedOrg = None,
 ):
     name = _clean_name(body.name)
     async with _session()() as s:
+        membership = await _active_membership(s, user_id, expected)
+        if membership is None:
+            raise _key_not_found()
         r = (
             await s.execute(
                 text(
-                    # nosec B608: static constant SQL + bound params (:n, :i, :u).
-                    "UPDATE api_keys SET name = :n "  # nosec B608
-                    f"WHERE id = :i AND user_id = :u AND {_ORG_SCOPE_SQL} "
+                    "UPDATE api_keys SET name = :n "
+                    "WHERE id = :i AND user_id = :u AND org_id = :o "
                     "RETURNING id, org_id, prefix"
                 ),
-                {"i": key_id, "u": user_id, "n": name},
+                {"i": key_id, "u": user_id, "n": name, "o": membership[0]},
             )
         ).first()
         if r is None:

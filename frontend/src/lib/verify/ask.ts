@@ -19,6 +19,7 @@ import type { CostReport, CostComparison } from "@/lib/api";
 import { compareCostDecisions, fetchCostDecisions } from "@/lib/api";
 import { nearestQty, makeNowEstimate, toolingEstimate } from "./derive";
 import { normProv, type Prov } from "./tokens";
+import { decisionNote, hasFinishedPrice, toolingCrossover } from "../../components/v4/part/operation-coverage";
 
 export type AskKind =
   | "compare_routes"
@@ -128,7 +129,7 @@ export function computeCostAtQty(cost: CostReport, qty: number | null): CostAtQt
     snappedQty: snapped,
     makeNow: make ? { process: make.process, unit: make.unit_cost_usd } : null,
     tooling: tool ? { process: tool.process, unit: tool.unit_cost_usd } : null,
-    crossover: cost.decision?.crossover_qty ?? null,
+    crossover: toolingCrossover(cost),
     filename: cost.filename,
   };
 }
@@ -158,7 +159,7 @@ export function explainVerdict(cost: CostReport): VerdictExplanationResult {
     blockers: make?.dfm_blockers ?? [],
     feasibility: cost.engine_feasibility ?? [],
     routingReasoning: cost.routing?.reasoning ?? null,
-    note: cost.decision?.note ?? cost.reason ?? cost.notes[0] ?? null,
+    note: decisionNote(cost) ?? cost.reason ?? cost.notes[0] ?? null,
   };
 }
 
@@ -281,11 +282,11 @@ export interface CrossoverReadoutResult {
 export function crossoverReadout(cost: CostReport): CrossoverReadoutResult {
   return {
     filename: cost.filename,
-    crossover: cost.decision?.crossover_qty ?? null,
+    crossover: toolingCrossover(cost),
     makeNowProcess: cost.decision?.make_now_process ?? null,
     toolingProcess: cost.decision?.tooling_process ?? null,
     toolingDfmReady: cost.decision?.tooling_dfm_ready ?? null,
-    note: cost.decision?.note ?? null,
+    note: decisionNote(cost),
   };
 }
 
@@ -324,7 +325,7 @@ export function compareRoutesAtQty(cost: CostReport, qty: number | null): RouteC
   let bEst = toolingEstimate(cost, snapped);
   if (!bEst || bEst.process === make.process) {
     const others = cost.estimates
-      .filter((e) => e.quantity === snapped && e.process !== make.process)
+      .filter((e) => e.quantity === snapped && e.process !== make.process && hasFinishedPrice(e))
       .sort((x, y) => x.unit_cost_usd - y.unit_cost_usd);
     bEst = others[0] ?? null;
   }

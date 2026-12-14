@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { headers } from "next/headers";
 import { LoginForm } from "./login-form";
-import { getPlans } from "@/lib/plans";
+import { getSignupLimits } from "@/lib/plans";
 import { UI_V4 } from "@/lib/ui-v4-flag";
 import { challengeSiteKey, passwordAccess } from "@/lib/public-signup";
 import { V4SignIn } from "@/components/v4/moments/sign-in";
@@ -30,7 +30,7 @@ export default async function LoginPage() {
       </Suspense>
     );
   }
-  const { free } = await getPlans();
+  const freeChecks = await getSignupLimits();
   return (
     <Suspense fallback={null}>
       <LoginForm
@@ -39,7 +39,7 @@ export default async function LoginPage() {
         passwordEnabled={passwordEnabled}
         ssoLoginPath={ssoLoginPath}
         canRegister={canRegister}
-        freeChecks={{ work: free.work_checks, personal: free.personal_checks }}
+        freeChecks={freeChecks}
       />
     </Suspense>
   );

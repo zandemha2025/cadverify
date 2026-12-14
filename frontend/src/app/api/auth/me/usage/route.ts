@@ -8,10 +8,11 @@
 import { NextResponse } from "next/server";
 import { backendUrl } from "@/lib/api-base";
 import { getSessionToken } from "@/lib/session";
+import { ACCOUNT_HEADER } from "@/lib/workspace-binding";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   const token = await getSessionToken();
   if (!token) {
     return NextResponse.json(
@@ -20,9 +21,12 @@ export async function GET() {
     );
   }
   try {
+    const headers = new Headers({ cookie: `dash_session=${token}` });
+    const expected = request.headers.get(ACCOUNT_HEADER);
+    if (expected !== null) headers.set(ACCOUNT_HEADER, expected);
     const res = await fetch(backendUrl("/auth/me/usage"), {
       method: "GET",
-      headers: { cookie: `dash_session=${token}` },
+      headers,
       cache: "no-store",
     });
     const body = await res.text();
@@ -31,6 +35,8 @@ export async function GET() {
       headers: {
         "content-type": res.headers.get("content-type") ?? "application/json",
         "cache-control": "no-store",
+        ...(res.status === 409 && res.headers.get("x-scalecad-workspace-changed") === "1"
+          ? { "x-scalecad-workspace-changed": "1" } : {}),
       },
     });
   } catch {

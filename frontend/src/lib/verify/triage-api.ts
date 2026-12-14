@@ -22,6 +22,7 @@
  * as fresh. Empty org → a zeroed rollup; a cold projection says so plainly.
  */
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch, workspaceFetchRequired } from "../workspace-binding";
 import {
   readManifestCoverage,
   type ManifestCoverage,
@@ -144,7 +145,7 @@ async function toError(res: Response): Promise<Error> {
 
 /** The whole-inventory in-house makeability rollup (the four design buckets). */
 export async function fetchMakeability(): Promise<MakeabilityRollup> {
-  const res = await fetch(`${BASE}/makeability`, { cache: "no-store" });
+  const res = await workspaceFetch(`${BASE}/makeability`, { cache: "no-store" });
   if (!res.ok) throw await toError(res);
   return res.json();
 }
@@ -157,7 +158,7 @@ export async function fetchMakeabilityBucket(
   const u = new URL(`${BASE}/makeability`, window.location.origin);
   u.searchParams.set("bucket", bucket);
   if (cursor) u.searchParams.set("cursor", cursor);
-  const res = await fetch(u.toString().replace(window.location.origin, ""), {
+  const res = await workspaceFetch(u.toString().replace(window.location.origin, ""), {
     cache: "no-store",
   });
   if (!res.ok) throw await toError(res);
@@ -166,7 +167,7 @@ export async function fetchMakeabilityBucket(
 
 /** The capability-investment ranking: which ONE acquisition unlocks the most. */
 export async function fetchCapabilityInvestment(): Promise<CapabilityRanking> {
-  const res = await fetch(`${BASE}/capability-investment`, {
+  const res = await workspaceFetch(`${BASE}/capability-investment`, {
     cache: "no-store",
   });
   if (!res.ok) throw await toError(res);
@@ -183,7 +184,7 @@ export async function fetchCapabilityUnlocked(
   u.searchParams.set("process", process);
   if (gate) u.searchParams.set("gate", gate);
   if (cursor) u.searchParams.set("cursor", cursor);
-  const res = await fetch(u.toString().replace(window.location.origin, ""), {
+  const res = await workspaceFetch(u.toString().replace(window.location.origin, ""), {
     cache: "no-store",
   });
   if (!res.ok) throw await toError(res);
@@ -192,9 +193,10 @@ export async function fetchCapabilityUnlocked(
 
 /** Bulk manifest/BOM ingest: real POST /manifest/import with partial success. */
 export async function importManifestCsv(file: File): Promise<ManifestImportSummary> {
+  if (!(await browserWorkspace.confirmUpload())) throw new Error(UNCONFIRMED_WORKSPACE);
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${API_BASE}/manifest/import`, {
+  const res = await workspaceFetchRequired(`${API_BASE}/manifest/import`, {
     method: "POST",
     body: form,
     cache: "no-store",
@@ -205,7 +207,7 @@ export async function importManifestCsv(file: File): Promise<ManifestImportSumma
 
 /** The declared manifest coverage headline (GET /manifest/coverage) — org-scoped. */
 export async function fetchManifestCoverage(): Promise<ManifestCoverage> {
-  const res = await fetch(`${MANIFEST_BASE}/coverage`, { cache: "no-store" });
+  const res = await workspaceFetch(`${MANIFEST_BASE}/coverage`, { cache: "no-store" });
   if (!res.ok) throw await toError(res);
   const cov = readManifestCoverage(await res.json());
   if (!cov) throw new Error("malformed coverage response");
@@ -216,7 +218,7 @@ export async function fetchManifestCoverage(): Promise<ManifestCoverage> {
 export async function fetchManifest(cursor?: string | null): Promise<ManifestListPage> {
   const u = new URL(MANIFEST_BASE, window.location.origin);
   if (cursor) u.searchParams.set("cursor", cursor);
-  const res = await fetch(u.toString().replace(window.location.origin, ""), {
+  const res = await workspaceFetch(u.toString().replace(window.location.origin, ""), {
     cache: "no-store",
   });
   if (!res.ok) throw await toError(res);

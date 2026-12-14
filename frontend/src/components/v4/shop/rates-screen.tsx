@@ -10,6 +10,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { R, TABS } from "../routes";
 import { Content, Empty, Loading, PageHead, Panel, Sheet, Src, cx } from "../ui";
 import { useShell } from "../shell";
@@ -594,7 +595,7 @@ function SupplierProfiles() {
   const [error, setError] = React.useState<string | null>(null);
   React.useEffect(() => {
     let live = true;
-    fetch(`${API_BASE}/shops`, { cache: "no-store" })
+    workspaceFetchRequired(`${API_BASE}/shops`, { cache: "no-store" })
       .then(async (r) => {
         if (!r.ok) throw new Error(`Request failed (${r.status})`);
         return r.json();

@@ -3,24 +3,20 @@
 /**
  * Create account (board X12: signup, managed, email-link only), behind UI_V4.
  * Same rules as today's signup: the password form only when public password
- * signup is on (POST /api/auth/signup). Ask for a number only when verification
- * needs it. Other accounts start from the email link or come from the
- * identity provider. A new account lands on the workspace.
- *
- * When free checks need a verified phone, the number typed here is the one
- * used: creating the account sends the code to it at once, and the phone check
- * opens on "Enter code".
+ * signup is on (POST /api/auth/signup). The signup API treats a phone as
+ * a customer contact. Only the signed-in phone check collects a number for
+ * verification. Other accounts start from an email link or identity provider.
  *
  * From an invite link (`?invite=`): the card names the organization, the role
  * and who sent it, the invited address is filled in and can't be changed, and
- * there's no free-check pitch, or phone number. Creating the
+ * there's no free-check pitch. Creating the
  * account accepts the invite and makes that org active, so the person lands
  * in it (through two-step setup when the org requires it).
  */
 import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { apiProblemDetail, authErrorMessage } from "@/lib/api-recovery";
+import { authErrorMessage } from "@/lib/api-recovery";
 import { identifyAccount, signupMetadata, track } from "@/lib/analytics";
 import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import { safeLocalPath } from "@/lib/safe-return-path";
@@ -30,95 +26,69 @@ import { SignupDataNote } from "@/components/site/signup-data-note";
 import { twoStepHref } from "@/components/two-step/href";
 import { adoptTyped } from "./early-typing";
 import { tierHint } from "./email-tier";
-import { V4_HOME, V4_SIGNUP_HOME, afterSignup, v4Landing } from "./landing";
+import type { SignupLimits } from "@/lib/plans";
+import { V4_HOME, v4Landing } from "./landing";
 import { inviteNext } from "./invite-next";
-import { fetchInviteSummary, inviteTokenFrom, inviterLine, roleMeans, roleWord, type InviteSummary } from "./invite-summary";
+import { fetchInviteSummary, inviteTokenFrom, inviterLine, roleMeans, roleWord, type SummaryResult } from "./invite-summary";
 import { R } from "../routes";
-import { PHONE_WHY } from "./phone-gate";
-import { rememberSignupPhone, sessionStore } from "./signup-phone";
 import "./moments.css";
-
-/** Send the code to the number typed at sign-up; what happened goes to the phone check. */
-async function sendSignupCode(phone: string): Promise<"sent" | "failed"> {
-  try {
-    const res = await fetch("/api/proxy/account/phone/start", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ phone }),
-    });
-    const data = await res.json().catch(() => null);
-    if (res.ok) {
-      rememberSignupPhone(sessionStore(), { phone, sentAt: Date.now(), error: null });
-      return "sent";
-    }
-    rememberSignupPhone(sessionStore(), { phone, sentAt: null, error: apiProblemDetail(data) ?? "We couldn't send a text. Try again." });
-  } catch {
-    rememberSignupPhone(sessionStore(), { phone, sentAt: null, error: "We couldn't send a text. Check your connection and try again." });
-  }
-  return "failed";
-}
 
 export function V4SignUp({
   freeChecks,
   ssoLoginPath,
-  phoneNeeded,
 }: {
-  freeChecks: { work: number; personal: number };
+  freeChecks: SignupLimits;
   ssoLoginPath?: string;
-  phoneNeeded: boolean;
 }) {
   const params = useSearchParams();
   const asked = params.get("next");
   const inviteToken = inviteTokenFrom(params.get("invite"), asked);
-  const [invite, setInvite] = React.useState<InviteSummary | null>(null);
-  const [inviteProblem, setInviteProblem] = React.useState<string | null>(null);
-  const requested = safeLocalPath(asked, V4_SIGNUP_HOME);
-  const next = v4Landing(requested) === V4_HOME ? V4_SIGNUP_HOME : requested;
-  const explicitNext = asked && next !== V4_SIGNUP_HOME && next !== V4_HOME ? next : null;
+  const [checked, setChecked] = React.useState<{ token: string; result: SummaryResult } | null>(null);
+  const result = inviteToken && checked?.token === inviteToken ? checked.result : null;
+  const waitingForInvite = Boolean(inviteToken && !result);
+  const invite = result?.ok ? result.summary : null;
+  const inviteProblem = result && !result.ok ? result.message : null;
+  const next = v4Landing(safeLocalPath(asked, V4_HOME));
+  const explicitNext = asked && next !== V4_HOME ? next : null;
   const [hydrated, setHydrated] = React.useState(false);
   const [email, setEmail] = React.useState("");
-  const [phone, setPhone] = React.useState("");
-  const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const submission = useAuthSubmission();
   const busy = submission.busy;
   const formRef = React.useRef<HTMLFormElement>(null);
 
   React.useEffect(() => {
-    // Anything typed while the page was still loading stays.
-    adoptTyped(formRef.current, { email: setEmail, phone: setPhone, password: setPassword });
+    // The allowance hint follows typing. The form owns the submitted values.
+    adoptTyped(formRef.current, { email: setEmail });
     setHydrated(true);
   }, []);
 
   React.useEffect(() => {
     if (!inviteToken) return;
     let live = true;
-    void fetchInviteSummary(inviteToken).then((r) => {
-      if (!live) return;
-      if (r.ok) {
-        setInvite(r.summary);
-        setEmail(r.summary.email);
-      } else {
-        setInviteProblem(r.message);
-      }
+    void fetchInviteSummary(inviteToken).then((result) => {
+      if (live) setChecked({ token: inviteToken, result });
     });
     return () => {
       live = false;
     };
   }, [inviteToken]);
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || waitingForInvite) return;
+    const fields = new FormData(e.currentTarget);
+    const address = invite?.email ?? String(fields.get("email") ?? "");
+    const password = String(fields.get("password") ?? "");
+    setEmail(address);
     setError(null);
     try {
       const res = await submission.post("password", () => fetch("/api/auth/signup", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          email: invite ? invite.email : email,
+          email: address,
           password,
-          phone: inviteToken || !phoneNeeded ? "" : phone,
           ...signupMetadata(),
           ...(invite && inviteToken ? { invite_token: inviteToken } : {}),
         }),
@@ -142,8 +112,7 @@ export function V4SignUp({
         window.location.href = data.two_step ? twoStepHref(after) : data.signed_out ? `/login?next=${encodeURIComponent(after)}` : after;
         return;
       }
-      const sent = phoneNeeded && phone.trim() ? await sendSignupCode(phone.trim()) : null;
-      window.location.href = afterSignup({ next, phone: sent });
+      window.location.href = next;
     } catch {
       setError("Could not connect. Please try again in a moment.");
     }
@@ -170,7 +139,7 @@ export function V4SignUp({
       }
       busy={busy}
       actions={
-        <button className="btn ink" type="submit" form="v4-signup" disabled={!hydrated || busy} aria-busy={busy}>
+        <button className="btn ink" type="submit" form="v4-signup" disabled={!hydrated || busy || waitingForInvite} aria-busy={busy}>
           {busy ? "Creating account…" : "Create account"}
         </button>
       }
@@ -181,8 +150,10 @@ export function V4SignUp({
         </>
       }
     >
-      <form id="v4-signup" ref={formRef} className="form" onSubmit={submit}>
+      <form id="v4-signup" method="post" ref={formRef} className="form" onSubmit={submit}>
+        {waitingForInvite ? <p className="smeta" role="status">Checking your invitation…</p> : null}
         <CardField
+          key={invite ? "invited" : "personal"}
           id="email"
           name="email"
           label="Email"
@@ -191,10 +162,12 @@ export function V4SignUp({
           required
           maxLength={320}
           placeholder="you@company.com"
-          value={email}
+          defaultValue={invite?.email}
+          disabled={waitingForInvite}
           readOnly={!!invite}
           hint={invite ? "The invited address. Only it can accept." : undefined}
           onChange={(e) => setEmail(e.target.value)}
+          onBlur={(e) => setEmail(e.target.value)}
         />
         {inviteToken ? null : (
           <p className="chipline" aria-live="polite">
@@ -202,19 +175,6 @@ export function V4SignUp({
             {hint.text}
           </p>
         )}
-        {inviteToken || !phoneNeeded ? null : <CardField
-          id="phone"
-          name="phone"
-          label="Mobile number"
-          type="tel"
-          autoComplete="tel"
-          inputMode="tel"
-          maxLength={32}
-          placeholder="+1 555 123 4567"
-          value={phone}
-          hint={PHONE_WHY}
-          onChange={(e) => setPhone(e.target.value)}
-        />}
         {/* HTML counts UTF-16 units; allow two per server-validated code point. */}
         <CardField
           id="password"
@@ -224,9 +184,7 @@ export function V4SignUp({
           autoComplete="new-password"
           required
           maxLength={256}
-          value={password}
           hint="8–128 characters, with a letter and a number"
-          onChange={(e) => setPassword(e.target.value)}
         />
       </form>
     </AuthCard>

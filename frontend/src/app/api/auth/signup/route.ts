@@ -31,6 +31,8 @@ export async function POST(req: Request) {
   if (crossSite) return crossSite;
   const raw = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const { invite_token: inviteRaw, ...body } = raw ?? {};
+  // Older web forms sent a number for SMS verification. The API stores phone as a customer contact.
+  delete body.phone;
   const inviteToken = typeof inviteRaw === "string" && inviteRaw.trim() && inviteRaw.length <= 512 ? inviteRaw.trim() : null;
   const backendPath = "/auth/signup";
   try {

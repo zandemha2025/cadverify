@@ -5,10 +5,11 @@
  * Errors carry the server's own message when it sent one.
  */
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, workspaceFetchRequired } from "@/lib/workspace-binding";
+import { cached } from "./cache.ts";
 import { BUCKETS, type Bucket, type ChangeRow, type MachineRow, type MakeRow, type MakeSummary, type PartRow, type Posture, type RateSource, type RecordRow } from "./model";
 
-const TTL = 30_000;
-const cache = new Map<string, { at: number; p: Promise<unknown> }>();
+export { forget } from "./cache.ts";
 
 export class LoadError extends Error {
   status: number;
@@ -19,7 +20,7 @@ export class LoadError extends Error {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
+  const res = await workspaceFetchRequired(`${API_BASE}${path}`, { cache: "no-store" });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     const detail = body && (body.detail ?? body.message ?? body.title);
@@ -31,18 +32,10 @@ async function getJson<T>(path: string): Promise<T> {
 
 /** Cached GET. `fresh` skips (and replaces) the cached copy. A failed load is never cached. */
 export function load<T>(path: string, fresh = false): Promise<T> {
-  const hit = cache.get(path);
-  if (!fresh && hit && Date.now() - hit.at < TTL) return hit.p as Promise<T>;
-  const p = getJson<T>(path);
-  cache.set(path, { at: Date.now(), p });
-  p.catch(() => {
-    if (cache.get(path)?.p === p) cache.delete(path);
-  });
-  return p;
-}
-
-export function forget(prefix: string): void {
-  for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k);
+  // A stopped tab may still have a warm cache. Ask the binding for its
+  // refusal instead of returning data or caching an unbound request.
+  if (!browserWorkspace.identity()) return getJson<T>(path);
+  return cached(path, fresh, () => getJson<T>(path));
 }
 
 export function errorText(e: unknown): string {

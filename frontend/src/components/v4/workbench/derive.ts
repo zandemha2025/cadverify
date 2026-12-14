@@ -24,6 +24,7 @@ import type {
 import { deriveBreakeven, recommendAt, unitCostAt, type Breakeven, type ProcessCurve } from "../../../lib/breakeven.ts";
 import { flattenIssues, issueProcesses } from "../../../lib/dfm-scope.ts";
 import { parseCalibration } from "../../../lib/cost-views.ts";
+import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "../part/operation-coverage.ts";
 import { openingQty } from "../part/model.ts";
 import { ROUNDING_KEY, footLines, foldedTooling, roundingWords } from "../../../lib/cost-lines.ts";
 import {
@@ -177,7 +178,7 @@ export function defaultQty(report: CostReport): number {
 /* ------------------------------------------------------------------ */
 
 export function costedQtys(report: CostReport): number[] {
-  return [...new Set(report.estimates.filter((e) => !e.environment_excluded).map((e) => e.quantity))].sort((a, b) => a - b);
+  return [...new Set(report.estimates.filter(hasFinishedPrice).map((e) => e.quantity))].sort((a, b) => a - b);
 }
 
 /** The costed quantity nearest `q` on a log scale. */
@@ -187,9 +188,9 @@ export function nearestQty(qs: readonly number[], q: number): number | null {
 }
 
 export function estimateFor(report: CostReport, process: string, qty: number, material?: string | null): CostEstimate | null {
-  const rows = report.estimates.filter((e) => e.process === process && !e.environment_excluded && (!material || e.material === material));
+  const rows = report.estimates.filter((e) => e.process === process && (!material || e.material === material));
   const exact = rows.filter((e) => e.quantity === qty);
-  const pool = exact.length ? exact : rows;
+  const pool = (exact.length ? exact : rows).filter(hasFinishedPrice);
   if (!pool.length) return null;
   const near = nearestQty([...new Set(pool.map((e) => e.quantity))], qty);
   const atNear = pool.filter((e) => e.quantity === near);
@@ -275,7 +276,7 @@ export function decisionAt(report: CostReport, be: Breakeven, q: number): Decisi
 }
 
 export function crossText(report: CostReport): string {
-  const x = report.decision?.crossover_qty;
+  const x = toolingCrossover(report);
   return x && Number.isFinite(x) ? `Tooling pays off near ${qtyText(x)}` : "No tooling crossover";
 }
 
@@ -292,12 +293,14 @@ export function blockerSentence(text: string | null | undefined): string {
 export function redesignNote(report: CostReport): { process: string; title: string; text: string; code: string | null } | null {
   const dec = report.decision;
   if (!dec?.tooling_process || dec.tooling_dfm_ready !== false) return null;
-  const est = report.estimates.find((e) => e.process === dec.tooling_process && !e.environment_excluded && e.dfm_blockers?.length);
+  const rows = report.estimates.filter((e) => e.process === dec.tooling_process);
+  const est = rows.find((e) => !e.environment_excluded && e.dfm_blockers?.length);
   const blocker = est?.dfm_blockers?.[0] ?? report.engine_feasibility.find((f) => f.process === dec.tooling_process)?.blockers?.[0];
+  const price = rows.some(hasFinishedPrice) ? "Its cost is for a redesigned part, not a quote." : "No finished price is available.";
   return {
     process: dec.tooling_process,
     title: `${methodName(dec.tooling_process)} needs a design change first`,
-    text: `${blocker ? blockerSentence(blocker) + " " : ""}Its cost is for a redesigned part, not a quote.`,
+    text: `${blocker ? blockerSentence(blocker) + " " : ""}${price}`,
     code: est?.dfm_blocker_details?.[0]?.code ?? null,
   };
 }
@@ -306,12 +309,16 @@ export function redesignNote(report: CostReport): { process: string; title: stri
 export function crossoverSentence(report: CostReport): string {
   const dec = report.decision;
   if (!dec) return "";
-  const procs = [...new Set(Object.values(dec.recommendation ?? {}).map((r) => r.process))];
+  const procs = [...new Set(Object.entries(dec.recommendation ?? {})
+    .filter(([q, r]) => r && recommendedEstimate(report.estimates, Number(q), r))
+    .map(([, r]) => r.process))];
+  if (!procs.length) return "No finished recommendation is available.";
   const head = procs.length === 1
     ? `${methodName(procs[0])} is the lowest-cost no-tooling route at the costed quantities.`
     : "The lowest-cost no-tooling route varies by quantity.";
-  if (dec.crossover_qty == null || !dec.tooling_process) return `${head} No tooling crossover is identified.`;
-  return `${head} ${methodName(dec.tooling_process)} pays off near ${qtyText(dec.crossover_qty)}${dec.tooling_dfm_ready ? "." : ", after a redesign."}`;
+  const crossover = toolingCrossover(report);
+  if (crossover == null || !dec.tooling_process) return `${head} No tooling crossover is identified.`;
+  return `${head} ${methodName(dec.tooling_process)} pays off near ${qtyText(crossover)}${dec.tooling_dfm_ready ? "." : ", after a redesign."}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -345,8 +352,10 @@ export function chartModel(be: Breakeven, q: number, recProcess: string | null, 
   const X0 = 56, X1 = width - 8, Y0 = 230, Y1 = 22;
   const lmax = Math.log10(max);
   const X = (v: number) => X0 + (Math.log10(Math.max(1, v)) / lmax) * (X1 - X0);
-  const samples: number[] = [];
-  for (let i = 0; i <= 60; i++) samples.push(10 ** ((lmax * i) / 60));
+  const ticks = new Set<number>();
+  for (let i = 0; i <= 60; i++) ticks.add(10 ** ((lmax * i) / 60));
+  for (const c of be.curves) for (const n of c.excludedQuantities ?? []) if (n >= 1 && n <= max) ticks.add(n);
+  const samples = [...ticks].sort((a, b) => a - b);
   let lo = Infinity, hi = -Infinity;
   for (const c of be.curves) {
     for (const s of samples) {
@@ -366,8 +375,20 @@ export function chartModel(be: Breakeven, q: number, recProcess: string | null, 
     const l = Math.log10(Math.max(10 ** ylo, Math.min(10 ** yhi, u)));
     return Y0 - ((l - ylo) / (yhi - ylo)) * (Y0 - Y1);
   };
-  const path = (c: ProcessCurve) => samples.map((s, i) => `${i ? "L" : "M"}${X(s).toFixed(1)} ${Y(unitCostAt(c, s)).toFixed(1)}`).join(" ");
-  const rec = be.curves.find((c) => c.process === recProcess) ?? null;
+  const path = (c: ProcessCurve) => {
+    let pen = "M";
+    return samples.map((s) => {
+      const unit = unitCostAt(c, s);
+      if (!Number.isFinite(unit)) {
+        pen = "M";
+        return "";
+      }
+      const segment = `${pen}${X(s).toFixed(1)} ${Y(unit).toFixed(1)}`;
+      pen = "L";
+      return segment;
+    }).join(" ");
+  };
+  const rec = be.curves.find((c) => c.process === recProcess && Number.isFinite(unitCostAt(c, q))) ?? null;
   const xs = decadeTicks(max);
   const ys: number[] = [];
   for (let d = ylo; d <= yhi; d++) ys.push(10 ** d);
@@ -548,17 +569,21 @@ const CHIP: Record<MethodRow["verdict"], [MethodRow["chip"], string]> = {
 
 export function methodMatrix(v: ValidationResult | null, report: CostReport | null, q: number | null, findings: FindingRow[]): Matrix {
   const qs = report ? costedQtys(report) : [];
-  const qty = q != null ? nearestQty(qs, q) : qs[0] ?? null;
+  const recorded = q != null && report?.estimates.some((e) => e.quantity === q);
+  const qty = recorded ? q : q != null ? nearestQty(qs, q) : qs[0] ?? null;
   const geoPick = report?.routing?.recommended_process ?? v?.best_process ?? null;
   const costAt = (process: string): number | null => {
     if (!report || qty == null) return null;
-    const rows = report.estimates.filter((e) => e.process === process && e.quantity === qty && !e.environment_excluded);
+    const rows = report.estimates.filter((e) => e.process === process && e.quantity === qty && hasFinishedPrice(e));
     return rows.length ? Math.min(...rows.map((e) => e.unit_cost_usd)) : null;
   };
   const excluded = (process: string) => !!report && report.estimates.some((e) => e.process === process) &&
     report.estimates.filter((e) => e.process === process).every((e) => e.environment_excluded);
   let costPick: string | null = null;
-  if (report?.decision && qty != null) costPick = report.decision.recommendation?.[String(qty)]?.process ?? null;
+  if (report?.decision && qty != null) {
+    const pick = report.decision.recommendation?.[String(qty)];
+    if (pick && recommendedEstimate(report.estimates, qty, pick)) costPick = pick.process;
+  }
   const base: { process: string; verdict: MethodRow["verdict"]; score: number; n: number; firstText: string | null }[] = v
     ? v.process_scores.map((ps) => ({
         process: ps.process,
@@ -678,7 +703,7 @@ export interface MethodChoice {
 export function methodsAt(report: CostReport, qty: number): MethodChoice[] {
   const by = new Map<string, CostEstimate>();
   for (const e of report.estimates) {
-    if (e.environment_excluded || e.quantity !== qty) continue;
+    if (e.quantity !== qty || !hasFinishedPrice(e)) continue;
     const cur = by.get(e.process);
     if (!cur || e.unit_cost_usd < cur.unit_cost_usd) by.set(e.process, e);
   }
@@ -800,7 +825,7 @@ export function compareByQty(report: CostReport): { qa: number | null; qb: numbe
   const qs = costedQtys(report);
   if (!qs.length) return { qa: null, qb: null, rows: [] };
   const qa = qs[0], qb = qs[qs.length - 1];
-  const procs = [...new Set(report.estimates.filter((e) => !e.environment_excluded).map((e) => e.process))];
+  const procs = [...new Set(report.estimates.filter(hasFinishedPrice).map((e) => e.process))];
   const rows = procs.map((p) => {
     const a = estimateFor(report, p, qa);
     const b = estimateFor(report, p, qb);
@@ -819,7 +844,7 @@ export function compareByQty(report: CostReport): { qa: number | null; qb: numbe
 /** Each method at one quantity under several rate sets (one engine run each). */
 export function compareByRates(runs: { id: string; report: CostReport | null }[], qty: number): CompareRow[] {
   const procs: string[] = [];
-  for (const r of runs) for (const e of r.report?.estimates ?? []) if (!e.environment_excluded && !procs.includes(e.process)) procs.push(e.process);
+  for (const r of runs) for (const e of r.report?.estimates ?? []) if (hasFinishedPrice(e) && !procs.includes(e.process)) procs.push(e.process);
   const rows = procs.map((p) => {
     const cells = runs.map((r) => {
       const e = r.report ? estimateFor(r.report, p, qty) : null;
@@ -906,7 +931,7 @@ export function decisionSummary(report: CostReport | null, v: ValidationResult |
   const dec = report.decision;
   for (const qty of report.quantities ?? []) {
     const r = dec?.recommendation?.[String(qty)];
-    if (!r) continue;
+    if (!r || !recommendedEstimate(report.estimates, qty, r)) continue;
     const lead = r.lead_low_days != null && r.lead_high_days != null ? `, ${+r.lead_low_days.toFixed(1)}-${+r.lead_high_days.toFixed(1)} days` : "";
     lines.push(`  qty ${qtyText(qty)}: ${inSentence(methodName(r.process))} — ${money(r.unit_cost_usd)}/unit${lead}`);
   }

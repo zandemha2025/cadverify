@@ -1,22 +1,32 @@
-/**
- * Public plan facts (SERVER ONLY): free tier sizes and the Pro price, read
- * from the backend so pages always match what the API enforces and Stripe
- * charges. Falls back to the documented defaults if the API is unreachable,
- * with checkout marked unavailable.
- */
-import { backendUrl } from "./api-base";
-import { FALLBACK_PLANS, parsePlans, type Plans } from "./billing";
+import { backendUrl } from "./api-base.ts";
+import { parsePlans, type Plans } from "./billing.ts";
 
-export async function getPlans(): Promise<Plans> {
+async function readPlans(): Promise<unknown> {
   try {
     const res = await fetch(backendUrl("/billing/plans"), {
       next: { revalidate: 300 },
-      // Public pages must not wait on the API: fall back fast, refresh in the background.
       signal: AbortSignal.timeout(1_500),
     });
-    if (!res.ok) return FALLBACK_PLANS;
-    return parsePlans(await res.json());
+    return res.ok ? await res.json() : null;
   } catch {
-    return FALLBACK_PLANS;
+    return null;
   }
+}
+
+export async function getPlans(): Promise<Plans> {
+  return parsePlans(await readPlans());
+}
+
+export type SignupLimits = { work: number | null; personal: number | null; phoneRequired?: boolean | null };
+
+// Billing has display defaults. Only a confirmed limit belongs on a signup form.
+export async function getSignupLimits(): Promise<SignupLimits> {
+  const body = await readPlans() as { free?: Partial<Plans["free"]> & { phone_verification_required?: unknown } } | null;
+  const limit = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  const phone = body?.free?.phone_verification_required;
+  return {
+    work: limit(body?.free?.work_checks),
+    personal: limit(body?.free?.personal_checks),
+    phoneRequired: typeof phone === "boolean" ? phone : null,
+  };
 }

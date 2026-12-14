@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { mock, test } from "node:test";
+import { UI_V4 } from "../../../../lib/ui-v4-flag.ts";
+import { VERIFY_UI } from "../../../../lib/verify-flag.ts";
 
 // Stand-ins for the cookie helpers (they need next/headers): record what the
 // handlers store, so the tests can prove no token reaches the browser body.
 const sessionStub =
   "data:text/javascript,export const jar={session:null,token:'live-session-token-0123456789abcdef'};" +
   "export async function setSession(t){jar.session=t};export async function getSessionToken(){return jar.token};" +
-  "export async function setRevealOnce(){};export async function clearSession(){jar.session='cleared'}";
+  "export async function clearSession(){jar.session='cleared'}";
 const challengeStub =
   "data:text/javascript,export const jar={challenge:null,cleared:0};" +
   "export function isChallenge(v){return typeof v==='string'&&v.startsWith('ts1.')&&v.length>=16};" +
@@ -25,11 +27,14 @@ const hooks = registerHooks({
     if (specifier === "@/lib/api-base") return next(lib("api-base.ts"), context);
     if (specifier === "@/lib/auth-proxy") return next(lib("auth-proxy.ts"), context);
     if (specifier === "@/lib/same-origin-request") return next(lib("same-origin-request.ts"), context);
+    if (specifier === "@/lib/auth-landing") return next(lib("auth-landing.ts"), context);
+    if (specifier === "@/lib/workspace-binding") return next(lib("workspace-binding.ts"), context);
     if (specifier === "./auth-proxy-ip") return next(lib("auth-proxy-ip.ts"), context);
     return next(specifier, context);
   },
 });
 const twoStep = await import("./[action]/route.ts");
+const password = await import("../password/initialize/route.ts");
 const login = await import("../login/route.ts");
 const exchange = await import("../magic/exchange/route.ts");
 const session = await import(sessionStub);
@@ -187,6 +192,58 @@ test("a cross-site page can't drive the two-step actions", async () => {
   }
 });
 
+test("a refused account or workspace change cannot rotate a session", async t => {
+  session.jar.session = null;
+  const calls: Headers[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    calls.push(new Headers(init.headers));
+    return Response.json({ code: "workspace_changed", session: SESSION, challenge: CHALLENGE }, {
+      status: 409, headers: { "X-ScaleCAD-Workspace-Changed": "1" },
+    });
+  });
+  for (const [action, method] of [["status", "GET"], ["org", "PUT"], ["enrol", "POST"],
+    ["enrol-confirm", "POST"], ["disable", "POST"], ["recovery-codes", "POST"],
+    ["sign-out-others", "POST"], ["password", "POST"]] as const) {
+    const request = req(action === "password" ? "/api/auth/password/initialize" : "/api/auth/two-step/" + action, method);
+    request.headers.set("X-ScaleCAD-Account-ID", "42");
+    request.headers.set("X-ScaleCAD-Workspace-ID", "plant-a");
+    request.headers.set("X-Other", "untrusted");
+    const response = action === "password"
+      ? await password.POST(request)
+      : await twoStep[method](request, { params: Promise.resolve({ action }) });
+    assert.equal(calls.at(-1)?.get("X-ScaleCAD-Account-ID"), "42");
+    assert.equal(calls.at(-1)?.get("X-ScaleCAD-Workspace-ID"), "plant-a");
+    assert.equal(calls.at(-1)?.has("X-Other"), false);
+    assert.equal(response.status, 409);
+    assert.equal(response.headers.get("X-ScaleCAD-Workspace-Changed"), "1");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const body = await response.json();
+    assert.equal(body.code, "workspace_changed");
+    assert(!("session" in body || "challenge" in body));
+    assert.equal(session.jar.session, null);
+  }
+  assert.equal(calls.length, 8);
+});
+
+test("sign-in challenges and invite step-up never forward workspace hints", async t => {
+  challenge.jar.challenge = CHALLENGE;
+  const calls: Headers[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    calls.push(new Headers(init.headers));
+    return Response.json({ code: "fixture" }, { status: 400 });
+  });
+  for (const action of ["state", "setup", "setup-confirm", "verify", "step-up"]) {
+    const request = req("/api/auth/two-step/" + action);
+    request.headers.set("X-ScaleCAD-Account-ID", "42");
+    request.headers.set("X-ScaleCAD-Workspace-ID", "plant-a");
+    assert.equal((await twoStep.POST(request, { params: Promise.resolve({ action }) })).status, 400);
+    assert.equal(calls.at(-1)?.has("X-ScaleCAD-Account-ID"), false);
+    assert.equal(calls.at(-1)?.has("X-ScaleCAD-Workspace-ID"), false);
+  }
+  challenge.jar.challenge = null;
+  assert.equal(calls.length, 5);
+});
+
 test("step-up: joining an org that requires two-step swaps the session for a setup challenge", async () => {
   session.jar.session = null;
   challenge.jar.challenge = null;
@@ -208,5 +265,73 @@ test("step-up: joining an org that requires two-step swaps the session for a set
     assert.equal(session.jar.session, null);
   } finally {
     keep.mock.restore();
+  }
+});
+
+test("first sign-in ignores obsolete reveal fields and goes straight to the product", async () => {
+  process.env.API_BASE = "http://127.0.0.1:8000";
+  session.jar.session = null;
+  const fetchMock = mock.method(globalThis, "fetch", async () =>
+    Response.json({ session: SESSION, mint_once: "cv_unused", key_prefix: "fixture" }),
+  );
+  try {
+    const response = await exchange.POST(req("/api/auth/magic/exchange", "POST", { token: "t".repeat(64) }));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await response.json(), { redirect: UI_V4 ? "/app" : VERIFY_UI ? "/verify" : "/history" });
+    assert.equal(session.jar.session, SESSION);
+  } finally {
+    fetchMock.mock.restore();
+  }
+});
+
+test("a refused exchange or an incomplete challenge cannot disclose secrets or establish a session", async () => {
+  process.env.API_BASE = "http://127.0.0.1:8000";
+  for (const [status, extra] of [
+    [403, { detail: { message: "private marker" } }],
+    [200, { challenge: CHALLENGE }],
+    [200, { two_step: "verify" }],
+    [200, { two_step: "suspended", challenge: CHALLENGE }],
+    [200, { two_step: "verify", challenge: CHALLENGE }],
+    [200, { session: "s".repeat(4097) }],
+  ] as const) {
+    session.jar.session = null;
+    challenge.jar.challenge = null;
+    const fetchMock = mock.method(globalThis, "fetch", async () =>
+      Response.json({ session: SESSION, ...extra }, { status }),
+    );
+    try {
+      const response = await exchange.POST(req("/api/auth/magic/exchange", "POST", { token: "t".repeat(64) }));
+      assert.equal(response.status, status === 403 ? 403 : 502);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      const result = await response.text();
+      assert.doesNotMatch(result, /private marker|sssss|ts1\./);
+      if (status === 403) {
+        assert.match(result, /contact your administrator/i);
+        assert.doesNotMatch(result, /expired/i);
+      }
+      assert.equal(session.jar.session, null);
+      assert.equal(challenge.jar.challenge, null);
+    } finally {
+      fetchMock.mock.restore();
+    }
+  }
+});
+
+test("invalid email tokens stop before the sign-in service and leave the cookies alone", async () => {
+  session.jar.session = null;
+  challenge.jar.challenge = null;
+  const fetchMock = mock.method(globalThis, "fetch", async () => Response.json({ session: SESSION }));
+  try {
+    for (const value of [null, [], { token: null }, { token: 9 }, { token: "x".repeat(31) }, { token: "t".repeat(4097) }]) {
+      const response = await exchange.POST(req("/api/auth/magic/exchange", "POST", value));
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+    }
+    assert.equal(fetchMock.mock.callCount(), 0);
+    assert.equal(session.jar.session, null);
+    assert.equal(challenge.jar.challenge, null);
+  } finally {
+    fetchMock.mock.restore();
   }
 });

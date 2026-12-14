@@ -12,6 +12,7 @@
  */
 import * as React from "react";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { apiProblemDetail, apiRecoveryMessage } from "@/lib/api-recovery";
 import type { ServerFixes } from "./capabilities";
 
@@ -116,7 +117,7 @@ export function loadServerOptions(key: string, fresh = false): Promise<ServerOpt
   if (fresh || !cache.has(key)) {
     cache.set(
       key,
-      fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/fixes`, { cache: "no-store" })
+      workspaceFetchRequired(`${API_BASE}/parts/${encodeURIComponent(key)}/fixes`, { cache: "no-store" })
         .then(async (r) => (r.ok ? ((await r.json()) as ServerOptions) : null))
         .catch(() => null),
     );
@@ -175,7 +176,7 @@ export async function applyServerFix(key: string, fixId: string, opts: { value?:
   if (opts.materialClass) q.set("material_class", opts.materialClass);
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/fixes/${encodeURIComponent(fixId)}${q.toString() ? `?${q}` : ""}`, { method: "POST" });
+    res = await workspaceFetchRequired(`${API_BASE}/parts/${encodeURIComponent(key)}/fixes/${encodeURIComponent(fixId)}${q.toString() ? `?${q}` : ""}`, { method: "POST" });
   } catch {
     return { s: "error", msg: "The fix couldn't reach the server. Try again." };
   }

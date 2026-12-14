@@ -367,7 +367,7 @@ export function recentRows(records: RecordRow[] | null, now: Date = new Date(), 
         : r.is_stale
           ? "out of date"
           : "not reviewed";
-    return { id: r.id, file: r.label || r.filename, sub: `${way} · ${state}`, time: shortWhen(r.created_at, now), href: r.mesh_hash ? R.part(r.mesh_hash) : R.record(r.id) };
+    return { id: r.id, file: r.label || r.filename, sub: `${way} · ${state}`, time: shortWhen(r.created_at, now), href: r.mesh_hash ? R.part(r.mesh_hash, r.id) : R.record(r.id) };
   });
 }
 

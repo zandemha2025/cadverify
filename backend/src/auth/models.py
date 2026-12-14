@@ -438,58 +438,6 @@ async def set_password_hash(
     return None if row is None else int(row[0])
 
 
-async def create_api_key(
-    user_id: int, name: str, prefix: str, hmac_idx: str, secret_hash: str
-) -> int:
-    """The key made at Google sign-in, in the account's active org.
-
-    It follows the branch's rules for every key made at sign-in
-    (``provisioning.insert_login_key``): read only, expiring in 90 days.
-    """
-    from src.auth.org_context import resolve_org
-    from src.auth.provisioning import insert_login_key
-
-    async with _session()() as s:
-        # api_keys.org_id is NOT NULL (W1). The caller always holds a provisioned
-        # org by now (signup provisions one; the 0009 backfill covers existing
-        # users), so resolve_org returns it.
-        org_id = await resolve_org(s, user_id)
-        if org_id is None:
-            # The NOT NULL column would refuse the insert; say why instead.
-            raise RuntimeError(f"user {user_id} has no organization to hold a sign-in key")
-        key_id = await insert_login_key(
-            s,
-            user_id=user_id,
-            org_id=org_id,
-            key_name=name,
-            prefix=prefix,
-            hmac_idx=hmac_idx,
-            secret_hash=secret_hash,
-        )
-        await s.commit()
-        return key_id
-
-
-async def user_has_active_api_key(user_id: int) -> bool:
-    """True if the user already holds at least one non-revoked API key.
-
-    Used by the SSO login paths (SAML ACS, Google callback, magic-link verify)
-    to avoid minting a fresh key on every single login — a new key should be
-    issued only when the account has none active.
-    """
-    async with _session()() as s:
-        r = (
-            await s.execute(
-                text(
-                    "SELECT 1 FROM api_keys "
-                    "WHERE user_id = :u AND revoked_at IS NULL LIMIT 1"
-                ),
-                {"u": user_id},
-            )
-        ).first()
-        return r is not None
-
-
 async def lookup_api_key(hmac_idx: str) -> ApiKeyRow | None:
     from src.auth.two_step import SINGLE_SIGN_ON_ACCOUNT_SQL
 

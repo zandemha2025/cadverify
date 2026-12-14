@@ -5,9 +5,12 @@
  * (GET /checks/{id}). Pure, so it runs under node --test.
  */
 
+import { completedCheck, type CheckReceipt } from "./checked-record.ts";
+import { R } from "../routes.ts";
+
 export type KeptAction = "recheck" | "repair";
 
-export interface KeptJobStatus {
+export interface KeptJobStatus extends CheckReceipt {
   check_id: string;
   status: "queued" | "running" | "done" | "failed";
   stage: string;
@@ -16,7 +19,6 @@ export interface KeptJobStatus {
   action?: string;
   filename: string | null;
   part_filename?: string | null;
-  mesh_hash: string | null;
   summary?: string | null;
   part_url: string | null;
   error: { code: string; message: string } | null;
@@ -50,7 +52,11 @@ export function keptWorkLine(s: KeptJobStatus): { state: "running" | "done" | "s
   const repair = s.action === "repair";
   const partHref = s.mesh_hash ? `/app/part/${encodeURIComponent(s.mesh_hash)}` : "/app/parts";
   if (s.status === "done") {
-    return { state: "done", label: repair ? `Mesh repair of ${name}` : `Re-priced ${name}`, detail: repair ? s.summary || "Finished" : "Ready", href: s.part_url || partHref, progress: 1 };
+    if (repair) return { state: "done", label: `Mesh repair of ${name}`, detail: s.summary || "Finished", href: s.part_url || partHref, progress: 1 };
+    const { priceHref, detail } = completedCheck(s);
+    return priceHref
+      ? { state: "done", label: `Re-priced ${name}`, detail, href: priceHref, progress: 1 }
+      : { state: "stopped", label: `Price not saved for ${name}`, detail, href: R.records, progress: null };
   }
   if (s.status === "failed") {
     const first = s.error?.message?.split(". ")[0];

@@ -8,6 +8,7 @@
  */
 import * as React from "react";
 import { cx } from "../ui";
+import { hasFinishedPrice } from "../part/operation-coverage";
 import {
   bandPct,
   changeText,
@@ -86,7 +87,7 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
   const name = pick ? methodName(pick.process) : "";
   const rateLabel = pick ? (pick.run === "base" ? (card != null ? `your rates v${card}` : "typical rates") : runName(pick.run)) : "";
   const red = report ? redesignNote(report) : null;
-  const priced = report ? new Set(report.estimates.filter((e) => !e.environment_excluded).map((e) => e.process)).size : 0;
+  const priced = report ? new Set(report.estimates.filter(hasFinishedPrice).map((e) => e.process)).size : 0;
   const meta = [
     ...baseMeta(s),
     report ? (

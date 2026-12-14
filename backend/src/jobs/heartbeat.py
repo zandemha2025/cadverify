@@ -15,8 +15,10 @@ fabricated ``ok``.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -27,6 +29,8 @@ HEARTBEAT_KEY = os.getenv("WORKER_HEARTBEAT_KEY", "cadverify:worker:heartbeat")
 HEARTBEAT_TTL_SECONDS = int(os.getenv("WORKER_HEARTBEAT_TTL_SECONDS", "150"))
 # Age beyond which a present heartbeat is considered stale (worker wedged).
 HEARTBEAT_STALE_SECONDS = int(os.getenv("WORKER_HEARTBEAT_STALE_SECONDS", "90"))
+_MAX_BUDGETS = 64
+_REPORT_TIMEOUT_SECONDS = 0.25
 
 
 def _now() -> datetime:
@@ -42,11 +46,70 @@ def _ttl() -> int:
     return int(os.getenv("WORKER_HEARTBEAT_TTL_SECONDS", str(HEARTBEAT_TTL_SECONDS)))
 
 
+def _report_window() -> int:
+    return min(_ttl(), int(os.getenv("WORKER_HEARTBEAT_STALE_SECONDS", str(HEARTBEAT_STALE_SECONDS))))
+
+
+def _budget_key() -> str:
+    return _key() + ":check-budget:v1"
+
+
 async def write_heartbeat(redis: Any, *, now: Optional[datetime] = None) -> str:
     """Write/refresh the heartbeat key with a TTL. Returns the ISO value."""
-    stamp = (now or _now()).isoformat()
+    now = now or _now()
+    stamp = now.isoformat()
     await redis.set(_key(), stamp, ex=_ttl())
+    try:
+        from src.services.stored_check_service import check_memory_budget_bytes
+
+        # Equal budgets share a timestamp. The cron can run on any worker,
+        # so this describes recent reports, not every process in the fleet.
+        key = _budget_key()
+        window = _report_window()
+        pipe = redis.pipeline(transaction=True)
+        pipe.zadd(key, {str(check_memory_budget_bytes()): now.timestamp()})
+        pipe.zremrangebyscore(key, "-inf", now.timestamp() - window)
+        pipe.expire(key, window)
+        async with asyncio.timeout(_REPORT_TIMEOUT_SECONDS):
+            await pipe.execute()
+    except Exception:
+        logger.warning("Worker check capacity unavailable")
     return stamp
+
+
+async def recent_check_budget() -> int | None:
+    """Smallest fresh worker budget. Missing evidence never uses the web budget."""
+    if not os.getenv("REDIS_URL", "").strip():
+        return None
+    try:
+        from src.jobs.arq_backend import get_arq_pool
+
+        async with asyncio.timeout(_REPORT_TIMEOUT_SECONDS):
+            redis = await get_arq_pool()
+            window = _report_window()
+            cutoff = _now().timestamp() - window
+            reports = await redis.zrangebyscore(
+                _budget_key(), f"({cutoff}", "+inf",
+                start=0, num=_MAX_BUDGETS + 1, withscores=True,
+            )
+        if not reports or len(reports) > _MAX_BUDGETS:
+            return None
+        now = _now().timestamp()
+        budgets = []
+        for value, stamp in reports:
+            if not now - window < stamp <= now or len(value) > 16:
+                return None
+            if isinstance(value, bytes):
+                value = value.decode("ascii")
+            if not re.fullmatch(r"[1-9][0-9]*", value):
+                return None
+            budget = int(value)
+            if budget >= 1 << 50:
+                return None
+            budgets.append(budget)
+        return min(budgets)
+    except Exception:
+        return None
 
 
 async def read_heartbeat_age(

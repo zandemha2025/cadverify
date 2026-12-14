@@ -21,12 +21,15 @@ import { bomAnnualVolume, fetchBomAncestry, type BomAncestry } from "@/lib/verif
 import { readVerification } from "@/lib/verify/verification";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { CAD_ACCEPT } from "../pending-file";
+import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "./operation-coverage";
 import { R } from "../routes";
+import { completedCheck, readPartPrice } from "./checked-record";
+import { invalidateSavedParts } from "../home/cache";
 import { ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
 import { startCheck } from "./store";
 import { loadPartMesh, recheckStored } from "./api";
 import { listMachines, ownedProcessesFrom } from "@/lib/verify/machine-api";
-import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, qtyWord, shortId, trimNum } from "./model";
+import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, openingQty, qtyWord, shortId, trimNum } from "./model";
 import type { ViewerController } from "./viewer";
 import "./part.css";
 
@@ -53,7 +56,7 @@ function rowTitle(row: CatalogRowApi): string {
 }
 
 /** The latest record's headline: which route, what it costs, and how sure. */
-function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null) {
+function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null, yearly: number | null) {
   if (!d) {
     return {
       chip: "c-unk",
@@ -66,9 +69,9 @@ function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null) {
   }
   const r = d.result;
   const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
-  const q = qs.includes(10) ? 10 : qs[0];
+  const q = openingQty(qs, yearly);
   const rec = r.decision?.recommendation?.[String(q)] ?? null;
-  const est = rec ? r.estimates.find((e) => e.quantity === q && e.process === rec.process && e.material === rec.material) ?? null : null;
+  const est = rec && recommendedEstimate(r.estimates, q, rec);
   const v = readVerification(r);
   const excluded = r.estimates.length > 0 && r.estimates.every((e) => e.environment_excluded);
   const kicker = `Latest check · ${shortId(d.id)} · ${when(d.created_at)}${v?.best_machine ? ` · fits your ${v.best_machine}` : ""}`;
@@ -76,18 +79,20 @@ function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null) {
     const strikes = (v?.env_exclusions ?? []).map((f) => [f.axis || "material", f.human] as [string, string]);
     return { chip: "c-bad", verdict: excluded ? "Ruled out" : "Not priced", title: excluded ? "No route survives the declared conditions" : "No route was priced", line: excluded ? "Price withheld. The declared service conditions rule out every priced route." : r.reason ?? "The record has no recommendation.", rows: strikes.slice(0, 4), kicker };
   }
-  const c = est?.confidence;
+  if (!est) return { chip: "c-warn", verdict: "Not priced", title: "No finished price", line: "Recheck the part before using this recommendation.", rows: [], kicker };
+  const c = est.confidence;
+  const crossover = toolingCrossover(r);
   const rows: [string, string][] = [];
-  const inHouse = v?.best_machine ? r.estimates.find((e) => e.quantity === q && v.per_route?.[e.process]?.best_machine === v.best_machine && !e.environment_excluded) : null;
+  const inHouse = v?.best_machine ? r.estimates.find((e) => e.quantity === q && v.per_route?.[e.process]?.best_machine === v.best_machine && hasFinishedPrice(e)) : null;
   if (inHouse) rows.push([`In-house on your ${v!.best_machine}`, `${money(inHouse.unit_cost_usd)} at ${qtyWord(q)}`]);
   const first = r.decision?.recommendation?.[String(qs[0])];
-  if (first && qs[0] !== q) rows.push([`${methodName(first.process)}, ${first.material}`, `${money(first.unit_cost_usd)} at ${qtyWord(qs[0])}`]);
-  if (est) rows.push(["Lead time", days(est.lead_time?.low_days, est.lead_time?.high_days)]);
+  if (first && qs[0] !== q && recommendedEstimate(r.estimates, qs[0], first)) rows.push([`${methodName(first.process)}, ${first.material}`, `${money(first.unit_cost_usd)} at ${qtyWord(qs[0])}`]);
+  rows.push(["Lead time", days(est.lead_time?.low_days, est.lead_time?.high_days)]);
   return {
     chip: rec.dfm_verdict === "fail" ? "c-bad" : "c-ok",
     verdict: rec.dfm_verdict === "fail" ? "Can't as drawn" : "Can make",
     title: `${methodName(rec.process)}, ${rec.material}`,
-    line: `${money(rec.unit_cost_usd)} each at ${qtyWord(q)}${c ? ` · ${money(c.low_usd)}–${money(c.high_usd)}, a ±${trimNum(c.half_width_pct, 0)}% ${c.validated ? "measured band" : "assumption band, not yet checked against your jobs"}` : ""} · ${r.decision?.crossover_qty ? `tooling crossover ≈ ${qtyWord(Math.round(r.decision.crossover_qty))}` : "no tooling crossover"}`,
+    line: `${money(rec.unit_cost_usd)} each at ${qtyWord(q)}${c ? ` · ${money(c.low_usd)}–${money(c.high_usd)}, a ±${trimNum(c.half_width_pct, 0)}% ${c.validated ? "measured band" : "assumption band, not yet checked against your jobs"}` : ""} · ${crossover ? `tooling crossover ≈ ${qtyWord(Math.round(crossover))}` : "no tooling crossover"}`,
     rows,
     kicker,
   };
@@ -126,8 +131,12 @@ export function HistoryPage({ partKey }: { partKey: string }) {
       setRow(mine);
       setCtx(context.context);
       const id = list.cost_decisions[0]?.id ?? mine?.cost_decision?.id ?? null;
-      const [d, a] = await Promise.all([id ? fetchCostDecision(id).catch(() => null) : Promise.resolve(null), mine?.analysis?.id ? fetchAnalysis(mine.analysis.id).then((x) => x.result_json).catch(() => null) : Promise.resolve(null)]);
+      const [{ latest: d, latestError }, a] = await Promise.all([
+        readPartPrice(partKey, id, [], fetchCostDecision),
+        mine?.analysis?.id ? fetchAnalysis(mine.analysis.id).then((x) => x.result_json).catch(() => null) : Promise.resolve(null),
+      ]);
       if (!live) return;
+      if (latestError) throw new Error(latestError);
       setLatest(d);
       setValidation(a);
       setState("ready");
@@ -171,15 +180,19 @@ export function HistoryPage({ partKey }: { partKey: string }) {
   const file = latest?.filename ?? row?.filename ?? validation?.filename ?? "Part";
   const g = validation?.geometry;
   const cg = latest?.result.geometry;
-  const st = standingOf(latest, row);
+  const yearly = ctx?.resolved_annual_volume ?? ctx?.annual_volume ?? null;
+  const st = standingOf(latest, row, yearly);
   // The kept file: re-check from it, nothing to pick and no check used (POST /parts/{hash}/recheck).
   const recheckKept = async () => {
     setRecheckErr(null);
     setRechecking(true);
     try {
       const machines = await listMachines().then((x) => x.machines).catch(() => []);
-      await recheckStored(partKey, { materialClass: latest?.result.material_class ?? null, qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
-      router.push(R.part(partKey));
+      const { cost } = await recheckStored(partKey, { materialClass: latest?.result.material_class ?? null, qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
+      const { priceHref } = completedCheck({ mesh_hash: partKey, cost_decision_id: cost.saved?.id });
+      if (!priceHref) throw new Error("We couldn’t confirm a saved price. The result on this page hasn’t changed.");
+      invalidateSavedParts();
+      router.push(priceHref);
     } catch (e) {
       setRecheckErr(e instanceof Error ? e.message : "The re-check didn’t finish.");
       setRechecking(false);
@@ -252,7 +265,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                     </b>
                   </div>
                   <span style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-                    <Link className="btn ink sm" href={R.part(partKey)}>
+                    <Link className="btn ink sm" href={R.part(partKey, latest?.id)}>
                       Open the part
                     </Link>
                     <button className="btn sm" type="button" disabled={rechecking} onClick={() => (kept ? void recheckKept() : picker.current?.click())}>
@@ -279,8 +292,8 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                   </span>
                   <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>
                     {kept
-                      ? "Re-check prices this part again with today’s machines and rates, from the file kept with the record · nothing to pick · no check used"
-                      : "Re-check runs this part again with today’s machines and rates · choose its file · the same file doesn’t use another check"}
+                      ? "We’ll use the saved file with today’s machines and rates. This won’t use another check."
+                      : "Choose the original file to use today’s machines and rates. Checking the same file won’t use another check."}
                   </span>
                   {recheckErr ? (
                     <span role="alert" style={{ color: "var(--bad)", fontSize: 12.5 }}>
@@ -317,7 +330,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                   <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     {latest ? (
                       <>
-                        <Link className="btn sm ink" href={st.verdict === "Ruled out" ? `${R.part(partKey)}?lens=use` : R.part(partKey)}>
+                        <Link className="btn sm ink" href={R.part(partKey, latest.id, st.verdict === "Ruled out" ? { lens: "use" } : undefined)}>
                           {st.verdict === "Ruled out" ? "Change the conditions or material" : "Open the part"}
                         </Link>
                         <Link className="btn sm" href={R.record(latest.id)}>
@@ -336,7 +349,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
           )}
         </div>
       </section>
-      <HistorySheet partKey={partKey} />
+      <HistorySheet partKey={partKey} yearly={yearly} />
     </main>
   );
 }
@@ -493,7 +506,7 @@ function WhereUsed({ partKey, file, ctx, onCtx }: { partKey: string; file: strin
   );
 }
 
-function HistorySheet({ partKey }: { partKey: string }) {
+function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | null }) {
   const [rows, setRows] = React.useState<CostDecisionSummary[]>([]);
   const [cursor, setCursor] = React.useState<string | null>(null);
   const [more, setMore] = React.useState(false);
@@ -522,10 +535,12 @@ function HistorySheet({ partKey }: { partKey: string }) {
   }, [load, n]);
   React.useEffect(() => {
     if (!open || details[open]) return;
-    fetchCostDecision(open)
-      .then((d) => setDetails((x) => ({ ...x, [open]: d })))
-      .catch(() => setDetails((x) => ({ ...x, [open]: "error" })));
-  }, [open, details]);
+    let current = true;
+    void readPartPrice(partKey, open, [], fetchCostDecision).then(({ latest }) => {
+      if (current) setDetails((x) => ({ ...x, [open]: latest ?? "error" }));
+    });
+    return () => { current = false; };
+  }, [open, details, partKey]);
   const outcomes = rows.filter((r) => r.user_disposition).length;
   return (
     <aside className="sheet" aria-label="Decision history">
@@ -567,9 +582,11 @@ function HistorySheet({ partKey }: { partKey: string }) {
                 const d = details[r.id];
                 const det = d && d !== "error" ? d : null;
                 const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
-                const q = qs.includes(10) ? 10 : qs[0];
-                const rec = det?.result.decision?.recommendation?.[String(q)] ?? null;
-                const est = rec && det ? det.result.estimates.find((e) => e.quantity === q && e.process === rec.process && e.material === rec.material) ?? null : null;
+                const q = openingQty(qs, yearly);
+                const pick = det?.result.decision?.recommendation?.[String(q)];
+                const est = pick && det ? recommendedEstimate(det.result.estimates, q, pick) : null;
+                const rec = est ? pick : null;
+                const crossover = det && toolingCrossover(det.result);
                 const isOpen = open === r.id;
                 const cls = det?.result.material_class;
                 return (
@@ -578,7 +595,7 @@ function HistorySheet({ partKey }: { partKey: string }) {
                       <span>
                         <b>{when(r.created_at)}</b>
                         <small>
-                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, r.make_now_process ? methodName(r.make_now_process) : "no route priced", qs.length ? `${qtyWord(qs[0])}–${qtyWord(qs[qs.length - 1])}` : null, r.is_stale ? "stale" : null].filter(Boolean).join(" · ")}
+                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, rec ? methodName(rec.process) : det ? "no route priced" : null, qs.length ? `At ${qtyWord(q)}` : null, r.is_stale ? "stale" : null].filter(Boolean).join(" · ")}
                         </small>
                       </span>
                       <span className={`chip ${r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>
@@ -604,7 +621,7 @@ function HistorySheet({ partKey }: { partKey: string }) {
                             {r.disposition_note ? <span style={{ color: "var(--ink2)" }}>“{r.disposition_note}”</span> : null}
                             <span style={{ display: "flex", gap: 12, fontSize: 13, flexWrap: "wrap" }}>
                               <Link href={R.record(r.id)}>Open record {shortId(r.id)}</Link>
-                              <span style={{ color: "var(--ink3)" }}>{r.crossover_qty ? `crossover ≈ ${qtyWord(Math.round(r.crossover_qty))}` : "no tooling crossover"}</span>
+                              <span style={{ color: "var(--ink3)" }}>{crossover ? `crossover ≈ ${qtyWord(Math.round(crossover))}` : "no tooling crossover"}</span>
                             </span>
                           </>
                         )}

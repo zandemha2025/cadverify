@@ -601,7 +601,7 @@ def _cheapest(kept: list, q: Any, families: frozenset) -> Optional[dict]:
     """The engine's own tier-1 rule over the routes a copy keeps: the cheapest
     DFM-ready route of these families at the quantity, else the cheapest of them."""
     at = [e for e in kept if e.get("quantity") == _int(q) and not e.get("environment_excluded")
-          and _family(e.get("process")) in families and _num(e.get("unit_cost_usd")) is not None]
+          and not e.get("spec_excluded") and _family(e.get("process")) in families and _num(e.get("unit_cost_usd")) is not None]
     ready = [e for e in at if e.get("dfm_ready")]
     pool = ready or at
     return min(pool, key=lambda e: e["unit_cost_usd"]) if pool else None
@@ -609,8 +609,8 @@ def _cheapest(kept: list, q: Any, families: frozenset) -> Optional[dict]:
 
 def _find(kept: list, process: Any, q: Any, material: Any) -> Optional[dict]:
     rows = [e for e in kept if e.get("process") == process and e.get("quantity") == _int(q)]
-    exact = [e for e in rows if e.get("material") == material]
-    rows = exact or rows
+    if material:
+        rows = [e for e in rows if e.get("material") == material]
     return rows[0] if len(rows) == 1 else None
 
 
@@ -646,11 +646,13 @@ def _decision(dec: Any, kept: list, dropped: set, calibrated: set, terms: _Terms
             row = _rec_from(pick)
         rec_out[q] = row
         alt = redes_in.get(q)
-        if (isinstance(alt, dict) and alt.get("process") not in dropped
-                and _num(alt.get("unit_cost_usd")) is not None
+        alt_est = (_find(kept, alt.get("process"), q, alt.get("material"))
+                   if isinstance(alt, dict) and alt.get("process") not in dropped else None)
+        if (alt_est is not None and _num(alt_est.get("unit_cost_usd")) is not None
                 and _num(row.get("unit_cost_usd")) is not None
-                and alt["unit_cost_usd"] < row["unit_cost_usd"]):
+                and alt_est["unit_cost_usd"] < row["unit_cost_usd"]):
             redes_out[q] = _pick(alt, _REDESIGN_KEYS)
+            redes_out[q]["unit_cost_usd"] = alt_est["unit_cost_usd"]
             if "caveat" in redes_out[q]:
                 redes_out[q]["caveat"] = text(redes_out[q]["caveat"], terms)
         else:
@@ -700,22 +702,58 @@ def _names_route(note: str, routes: set) -> bool:
     return any(re.search(rf"\b{re.escape(p)}\b", note) for p in routes)
 
 
-def cost_record(result_json: Any, *, terms: Iterable[str] = ()) -> dict:
+def cost_record(result_json: Any, *, terms: Iterable[str] = (), for_rfq: bool = False) -> dict:
     """The parts of a saved should-cost that may leave (see the module doc)."""
     r = result_json if isinstance(result_json, dict) else {}
     t = _Terms(set(terms) | private_names(r))
+    from src.costing.price_scope import display_decision, eligible, omissions, scoped_estimates
+
     dropped = _in_house_routes(r)
     kept: list = []
+    excluded: list = []
     calibrated: set = set()
-    for e in r.get("estimates") or []:
-        if not isinstance(e, dict) or _priced_in_house(e, dropped):
+    rows = scoped_estimates(r)
+    for index, e in enumerate(rows):
+        if _priced_in_house(e, dropped):
+            continue
+        if not eligible(e):
+            # A supplier can read a failed requirement without receiving a price for it.
+            if not omissions(e):
+                excluded.append(_pick(_estimate(e, t), (
+                    "process", "quantity", "material", "environment_excluded", "spec_excluded",
+                    "environment_exclusion_reason", "spec_exclusion_reason", "spec_findings", "dfm_blockers",
+                )))
+            continue
+        # Older RFQ copies stripped finish_machining_excluded. These families
+        # were priced as blanks unless the record shows finishing was included.
+        needs_finish = for_rfq and _family(e.get("process")) in ("casting", "forging")
+        if needs_finish and not (
+            e.get("route_complete") is True
+            or _obj(e.get("operation_scope")).get("output") == "finished_part"
+            or (_num(_obj(e.get("line_items")).get("finish_machining")) or 0) > 0
+        ):
+            rows[index] = {**e, "finish_machining_excluded": True}
             continue
         plain = _uncalibrate(e)
         if plain is None:
             continue
         if e.get("calibration") is not None:
             calibrated.add((e.get("process"), e.get("quantity")))
-        kept.append(_estimate(plain, t))
+        copy_row = _estimate(plain, t)
+        if needs_finish:
+            copy_row["route_complete"] = True
+        kept.append(copy_row)
+    decision = display_decision({**r, "estimates": rows} if for_rfq else r)
+    # A frozen RFQ cannot silently switch to a different process or price.
+    if not for_rfq and decision is not r.get("decision"):
+        # The supplier copy can choose another priced route at this exact lot.
+        # An empty pick triggers the existing same-quantity rerank without using
+        # any commercial fields from the excluded recommendation.
+        original = _obj(_obj(r.get("decision")).get("recommendation"))
+        visible = (decision or {}).get("recommendation") or {}
+        decision = {**(decision or {}), "recommendation": {
+            q: visible.get(q) or {} for q, pick in original.items() if isinstance(pick, dict)
+        }}
     notes = _texts(r.get("notes"), t)
     if dropped:
         # A note about a route the copy leaves out would describe what isn't there.
@@ -727,7 +765,7 @@ def cost_record(result_json: Any, *, terms: Iterable[str] = ()) -> dict:
         "geometry": _plain(_pick(r.get("geometry"), _GEOMETRY_KEYS), t),
         "material_class": r.get("material_class") if isinstance(r.get("material_class"), str) else None,
         "quantities": [q for q in r.get("quantities") or [] if isinstance(q, int)],
-        "estimates": kept,
+        "estimates": kept + excluded,
         "engine_feasibility": [
             {**_pick(f, _FEASIBILITY_KEYS), "blockers": _texts(f.get("blockers"), t)}
             if "blockers" in f else _pick(f, _FEASIBILITY_KEYS)
@@ -736,7 +774,7 @@ def cost_record(result_json: Any, *, terms: Iterable[str] = ()) -> dict:
         "routing": _routing(r.get("routing"), t),
         "notes": notes,
         "assumptions": [a for a in (_assumption(a, t) for a in r.get("assumptions") or []) if a],
-        "decision": _decision(r.get("decision"), kept, dropped, calibrated, t),
+        "decision": _decision(decision, kept, dropped, calibrated, t),
     }
     if r.get("unit_warnings"):
         out["unit_warnings"] = [w for w in (_plain(w, t) for w in r["unit_warnings"]) if w]
@@ -843,7 +881,7 @@ def rfq_item(item: Any, *, terms: Iterable[str] = ()) -> dict:
     """One record in an RFQ package, as the supplier receives it."""
     item = item if isinstance(item, dict) else {}
     meta = item.get("decision") if isinstance(item.get("decision"), dict) else {}
-    cost = cost_record(item.get("cost_decision") or {}, terms=terms)
+    cost = cost_record(item.get("cost_decision") or {}, terms=terms, for_rfq=True)
     dec = cost.get("decision") or {}
     requested = meta.get("requested") if "requested" in meta else requested_route(
         meta.get("user_disposition"), meta.get("disposition_basis"))

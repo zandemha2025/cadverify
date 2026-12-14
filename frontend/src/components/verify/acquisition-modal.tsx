@@ -25,7 +25,6 @@ import { C, MONO, USD, NUM, procLabel } from "@/lib/verify/tokens";
 import { fetchCapabilityInvestment, type CapabilityRanking } from "@/lib/verify/triage-api";
 import type { VerifyResult } from "@/lib/verify/run";
 import {
-  makeNowEstimate,
   toolingEstimate,
   unitCostByQty,
   nearestQty,
@@ -33,6 +32,8 @@ import {
   qtyToFraction,
 } from "@/lib/verify/derive";
 import { crossoverSummary } from "@/lib/cost-decision";
+import { decisionNote, makeForComparison, toolingCrossover } from "@/components/v4/part/operation-coverage";
+import { pricePath } from "@/components/v4/part/price-path";
 import { Kicker, ProvChip, GhostButton, EmptyState, Spinner } from "./primitives";
 
 type Nav = (screen: string) => void;
@@ -53,10 +54,7 @@ export function AcquisitionModal({ onClose, result, nav }: Props) {
   const decision = cost?.decision ?? null;
   const makeProc = decision?.make_now_process ?? null;
   const toolProc = decision?.tooling_process ?? null;
-  const crossover =
-    decision?.crossover_qty != null && Number.isFinite(decision.crossover_qty)
-      ? decision.crossover_qty
-      : null;
+  const crossover = cost ? toolingCrossover(cost) : null;
 
   // Scrub starts at the crossover (the decision's hinge) when it exists.
   const [scrubFrac, setScrubFrac] = useState<number>(
@@ -79,7 +77,7 @@ export function AcquisitionModal({ onClose, result, nav }: Props) {
           </EmptyState>
         </div>
       ) : !toolProc ? (
-        <NoNotOwnedRoute makeProc={makeProc} note={decision?.note ?? null} onClose={onClose} />
+        <NoNotOwnedRoute makeProc={makeProc} note={decisionNote(cost)} onClose={onClose} />
       ) : (
         <FullConsideration
           cost={cost}
@@ -88,7 +86,7 @@ export function AcquisitionModal({ onClose, result, nav }: Props) {
           scrubFrac={scrubFrac}
           setScrubFrac={setScrubFrac}
           toolingDfmReady={decision?.tooling_dfm_ready ?? false}
-          note={decision?.note ?? null}
+          note={decisionNote(cost)}
           nav={nav}
           onClose={onClose}
         />
@@ -170,12 +168,12 @@ function FullConsideration({
   const [capabilityError, setCapabilityError] = useState<string | null>(null);
   const scrubQty = fractionToQty(scrubFrac, Q_MIN, Q_MAX);
   const snappedQty = nearestQty(cost.quantities, scrubQty);
-  const makeAt = makeNowEstimate(cost, snappedQty);
+  const makeAt = makeForComparison(cost, snappedQty);
   const toolAt = toolingEstimate(cost, snappedQty);
 
   // Real per-quantity curves — only the points the engine actually costed.
   const makePts = cost.quantities.flatMap((q) => {
-    const estimate = makeNowEstimate(cost, q);
+    const estimate = makeForComparison(cost, q);
     return estimate ? [{ q, c: estimate.unit_cost_usd }] : [];
   })
     .sort((a, b) => a.q - b.q);
@@ -185,8 +183,8 @@ function FullConsideration({
 
   // Compare only the two actual estimates; a crossover cannot fill a missing price.
   const below =
-    makeAt && toolAt
-      ? makeAt.unit_cost_usd <= toolAt.unit_cost_usd
+    makeAt && toolAt && makeAt.unit_cost_usd !== toolAt.unit_cost_usd
+      ? makeAt.unit_cost_usd < toolAt.unit_cost_usd
       : null;
 
   useEffect(() => {
@@ -216,11 +214,12 @@ function FullConsideration({
         {procLabel(toolProc)} — tooling alternative
       </h2>
       <p style={{ margin: "8px 0 0", fontSize: 13, lineHeight: 1.6, color: C.ink55 }}>
-        {crossoverSummary(cost.decision)}
+        {crossoverSummary(cost.decision, cost)}
       </p>
 
       {/* ── the crossover chart — REAL points only ─────────────────────────── */}
       <CrossoverChart
+        quantities={cost.quantities}
         makePts={makePts}
         toolPts={toolPts}
         crossover={crossover}
@@ -375,11 +374,13 @@ interface Pt {
  *  tall tooling point at low volume clips at the top rather than flattening the
  *  chart (the same readable framing the design used). */
 function CrossoverChart({
+  quantities,
   makePts,
   toolPts,
   crossover,
   qtyMarker,
 }: {
+  quantities: number[];
   makePts: Pt[];
   toolPts: Pt[];
   crossover: number | null;
@@ -394,8 +395,10 @@ function CrossoverChart({
   const yMax = base * 1.9;
   const yOf = (c: number) => 128 - (Math.min(yMax, Math.max(0, c)) / yMax) * 122;
 
-  const path = (pts: Pt[]) =>
-    pts.map((p, i) => `${i === 0 ? "M" : "L"}${xOf(p.q).toFixed(1)} ${yOf(p.c).toFixed(1)}`).join(" ");
+  const path = (pts: Pt[]) => pricePath([...quantities].sort((a, b) => a - b), (q) => {
+    const p = pts.find((point) => point.q === q);
+    return p ? `${xOf(p.q).toFixed(1)} ${yOf(p.c).toFixed(1)}` : null;
+  });
 
   return (
     <svg viewBox="0 0 360 150" style={{ width: "100%", display: "block", marginTop: 16 }} role="img" aria-label="Make-vs-acquire crossover">

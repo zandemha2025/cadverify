@@ -15,11 +15,11 @@
  * but no secret came back, it is revoked at once and the result says so
  * (./key-mint.ts).
  */
-import { cookies } from "next/headers";
+import { getSessionToken } from "@/lib/session";
 import { backendUrl } from "@/lib/api-base";
+import type { ActionWorkspace } from "./action-workspace";
 import { mintWith, type MintOp, type MintResult } from "./key-mint";
 
-export async function mintKey(op: MintOp): Promise<MintResult> {
-  const jar = await cookies();
-  return mintWith({ url: backendUrl, fetch }, jar.get("dash_session")?.value, op);
+export async function mintKey(op: MintOp, expected: ActionWorkspace): Promise<MintResult> {
+  return mintWith({ url: backendUrl, fetch }, await getSessionToken(), op, expected);
 }

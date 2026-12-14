@@ -32,6 +32,31 @@ export function safeFrame(url, path, text) {
     !/@|privacy-[a-f0-9]+|dash_session|bearer\s|password|token=|https?:\/\//i.test(text);
 }
 
+// Check the first response while the follow-up listener is armed. A refusal
+// can stop the application before it sends the next request.
+export async function expectStatus(pending, expected = 200) {
+  const response = await pending;
+  assert.equal(response.status(), expected);
+  return response;
+}
+
+export async function assertAccount(page, email) {
+  const account = page.getByRole("button", { name: /^Account:/, includeHidden: true });
+  const label = await account.getAttribute("aria-label");
+  assert(label?.split(",", 1)[0] === "Account: " + email, "Unexpected signed-in account");
+}
+
+export function sendsPartData(request) {
+  const url = new URL(request.url());
+  return request.method() === "PUT" || /multipart\/form-data/i.test(request.headers()["content-type"] ?? "") ||
+    url.searchParams.has("mesh_hash") || url.href.includes("waiting.stl") ||
+    (url.pathname.startsWith("/api/proxy/") && (
+      !["GET", "HEAD", "OPTIONS"].includes(request.method()) ||
+      url.pathname.startsWith("/api/proxy/validate") ||
+      url.pathname.includes("/uploads/multipart") || /[a-f0-9]{64}/i.test(url.href)
+    ));
+}
+
 async function run(browser, proof) {
   const { BoxGeometry, Mesh } = await import("three");
   const { STLExporter } = await import("three/addons/exporters/STLExporter.js");
@@ -148,6 +173,29 @@ async function run(browser, proof) {
   assert.equal((await api(orgs)).active_org_id, home);
   verified({ workspaces: 2 });
 
+  step("Tabs opened before the update must reload before starting a check");
+  const olderTab = [
+    ["validate", { "x-part-check-id": randomUUID() }],
+    ["validate/fit", {}],
+    ["validate/repair", {}],
+    ["rfq-packages", {}],
+    ["uploads/multipart", { "idempotency-key": "part-" + randomUUID() }],
+    ["uploads/from-link", {}],
+    ["catalog-runs/parts-list", {}],
+    ["identity/library/onboard", {}],
+    ["manifest/import", {}],
+  ];
+  for (const [route, markers] of olderTab) {
+    // An empty request cannot create anything if this check regresses.
+    const refused = await context.request.post("/api/proxy/" + route, {
+      data: {}, headers: { origin: base, ...markers }, maxRedirects: 0,
+    });
+    assert.equal(refused.status(), 409);
+    assert.equal(refused.headers()["x-scalecad-workspace-changed"], "1");
+    assert.match((await refused.json()).detail.message, /reload/i);
+  }
+  verified({ refused: olderTab.length, status: 409, fileBytes: 0 });
+
   const menu = page.getByRole("dialog", { name: "Account", exact: true });
   async function chooser(from) {
     await button(/^Account:/).click();
@@ -192,9 +240,15 @@ async function run(browser, proof) {
       pauseUpload = undefined;
     }
   }
-  const [measured, priced] = await Promise.all([response(validate, "POST"), response(validate + "/cost", "POST"), startCheck()]);
-  assert.equal(measured.status(), 200);
-  assert.equal(priced.status(), 200);
+  const [measured, priced] = await Promise.all([
+    expectStatus(response(validate, "POST")),
+    expectStatus(response(validate + "/cost", "POST")),
+    startCheck(),
+  ]);
+  for (const result of [measured, priced]) {
+    assert.equal(result.request().headers()["x-scalecad-workspace-id"], home);
+    assert.equal(result.request().headers()["x-scalecad-account-id"], String(ownerId));
+  }
   const validation = await measured.json();
   assert.equal(validation.filename, filename);
   assert(validation.geometry.is_watertight && validation.geometry.volume_mm3 > 0);
@@ -250,11 +304,10 @@ async function run(browser, proof) {
   async function switchOrg(from, to) {
     const choice = await chooser(from);
     const [changed, doc] = await Promise.all([
-      response(orgs + "/switch", "POST"),
+      expectStatus(response(orgs + "/switch", "POST")),
       page.waitForResponse(r => r.request().isNavigationRequest() && r.frame() === page.mainFrame() && pathname(r) === "/app"),
       choice.selectOption(to),
     ]);
-    assert.equal(changed.status(), 200);
     assert.equal(changed.request().postDataJSON().org_id, to);
     assert.equal(doc.status(), 200);
     assert.equal(doc.headers()["x-proofshape-build"], proof.commit);
@@ -283,13 +336,12 @@ async function run(browser, proof) {
     verified({ source: 404, decision: 404, directPreview: 404, automaticPreviewRequests: 0, legacyOpens: 0 });
   }
   async function restored() {
-    const [status, price, preview] = await Promise.all([response(source), response(decision), response(glb), visit(link)]);
-    assert.equal(status.status(), 200);
+    const [status, price, preview] = await Promise.all([
+      expectStatus(response(source)), expectStatus(response(decision)), expectStatus(response(glb)), visit(link),
+    ]);
     const file = await status.json();
     assert(file.kept === true && file.mesh_hash === key);
-    assert.equal(price.status(), 200);
     assert.equal((await price.json()).id, saved.id);
-    assert.equal(preview.status(), 200);
     assert.equal(preview.headers()["x-mesh-face-space"], "analysis");
     assert.equal(preview.headers()["x-mesh-face-hash"], faceHash);
     assert.match(preview.headers()["cache-control"], /no-store/);
@@ -299,9 +351,82 @@ async function run(browser, proof) {
     await page.locator("button.obj canvas").waitFor();
     await clean();
   }
-  step("The other workspace loses access to the saved link and legacy copies");
+  // Switch once with a file still on the review screen and once between
+  // the real limit response and the final membership check.
+  async function stageInAnotherTab(afterLimits) {
+    const tab = await context.newPage();
+    tab.setDefaultTimeout(30_000);
+    tab.on("pageerror", () => errors++);
+    const submissions = [];
+    tab.on("request", r => {
+      if (sendsPartData(r)) submissions.push(r.method());
+    });
+    await tab.goto("/app/check");
+    const drop = tab.getByRole("group", { name: "Drop a CAD file here" });
+    const [pending] = await Promise.all([tab.waitForEvent("filechooser"), button("Choose a file", drop).click()]);
+    await pending.setFiles({ name: "waiting.stl", mimeType: "model/stl", buffer });
+    const start = button("Check it", drop);
+    await start.waitFor();
+    const limits = base + "/api/proxy/uploads/capabilities?purpose=part";
+    const boundGet = url => tab.waitForResponse(r => r.url() === url && r.request().method() === "GET" &&
+      r.request().headers()["x-scalecad-workspace-id"] === home);
+    if (afterLimits) {
+      await tab.evaluate(endpoint => {
+        const json = Response.prototype.json;
+        Response.prototype.json = async function () {
+          const body = await json.call(this);
+          if (this.url === endpoint) {
+            Response.prototype.json = json;
+            await new Promise(resolve => { window.resumeLimits = resolve; });
+          }
+          return body;
+        };
+      }, limits);
+      const [allowed] = await Promise.all([expectStatus(boundGet(limits)), start.click()]);
+      assert.equal(allowed.request().headers()["x-scalecad-account-id"], String(ownerId));
+      await tab.waitForFunction(() => typeof window.resumeLimits === "function");
+    }
+    return async change => {
+      const gate = afterLimits ? "membership" : "limits";
+      step("A second tab's " + change + " stops a pending file at " + gate);
+      const [check] = await Promise.all([
+        expectStatus(boundGet(afterLimits ? base + orgs : limits), 409),
+        afterLimits ? tab.evaluate(() => window.resumeLimits()) : start.click(),
+      ]);
+      assert.equal(check.request().postData(), null);
+      assert.equal(check.request().headers()["x-scalecad-account-id"], String(ownerId));
+      assert.equal(check.headers()["x-scalecad-workspace-changed"], "1");
+      const headline = tab.getByRole("heading", { name: "Your workspace changed" });
+      await headline.waitFor();
+      assert.equal(await tab.locator('input[type=file]').count(), 0);
+      assert.deepEqual(submissions, []);
+      const main = tab.locator("main");
+      const message = await main.innerText();
+      assert.match(message, /Check the account and organization/);
+      assert.doesNotMatch(message, /@|\.stl|[0-9a-f]{20}/i);
+      const name = "changed-" + change + (afterLimits ? "-after-limits" : "");
+      const bytes = await main.screenshot({ animations: "disabled" });
+      await writeFile(new URL(name + ".png", out), bytes);
+      proof.frames.push({ name, sha256: hash(bytes) });
+      const [homePage] = await Promise.all([
+        tab.waitForResponse(r => r.request().isNavigationRequest() && pathname(r) === "/app"),
+        button("Open Home", tab).click(),
+      ]);
+      assert.equal(homePage.status(), 200);
+      await tab.getByTestId("home-drop").waitFor();
+      assert.deepEqual(submissions, []);
+      await tab.close();
+      verified({ [gate]: check.status(), fileRequests: 0, reopened: true });
+    };
+  }
+
+  const changingWorkspace = await stageInAnotherTab(false);
+  const afterWorkspaceLimits = await stageInAnotherTab(true);
   await seedLegacy();
   await switchOrg(home, other);
+  await changingWorkspace("organization");
+  await afterWorkspaceLimits("organization");
+  step("The other workspace loses access to the saved link and legacy copies");
   await denied("other-workspace");
   step("Returning to the original workspace reopens the authorized model");
   await switchOrg(other, home);
@@ -313,12 +438,15 @@ async function run(browser, proof) {
     await button(/^Account:/).click();
     await button("Sign out", menu).click();
     const prompt = menu.getByRole("alertdialog", { name: "Sign out" });
+    await page.evaluate(() => sessionStorage.setItem("scalecad.signup-phone", JSON.stringify({ phone: "+16165550142" })));
     const [r] = await Promise.all([response("/api/auth/logout", "POST"), button("Sign out", prompt).click()]);
     assert.equal(r.status(), 200);
     await page.waitForURL(base + "/login");
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("scalecad.signup-phone")), null);
     assert.equal((await get(orgs)).status(), 401);
   }
-  step("A different sign-in in this browser cannot open the old model");
+  const changingAccount = await stageInAnotherTab(false);
+  const afterAccountLimits = await stageInAnotherTab(true);
   await seedLegacy();
   await signOut();
   const secondId = (await api("/api/auth/signup", account())).user.id;
@@ -327,7 +455,31 @@ async function run(browser, proof) {
   assert.equal(next.organizations.length, 1);
   assert(next.active_org_id && ![home, other].includes(next.active_org_id));
   await page.setViewportSize({ width: 390, height: 844 });
+  await changingAccount("account");
+  await afterAccountLimits("account");
+  step("A different sign-in in this browser cannot open the old model");
   await denied("different-account-phone");
+  step("Billing cannot proceed on a different account in the same browser");
+  await visit("/app");
+  const { verifyBillingSwitch } = await import("./verify-billing-switch.mjs");
+  const secondWorkspace = { userId: secondId, orgId: next.active_org_id };
+  verified(await verifyBillingSwitch(page, secondWorkspace, async (name, screen) => {
+    assert.equal(new URL(page.url()).pathname, "/app/account/billing");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    const bytes = await screen.screenshot({ animations: "disabled" });
+    await writeFile(new URL(name + ".png", out), bytes);
+    proof.frames.push({ name, sha256: hash(bytes) });
+  }));
+  step("A checkout return keeps held files private and waits for a deliberate check");
+  const { verifyHeldReturn } = await import("./verify-held-return.mjs");
+  verified(await verifyHeldReturn(page, secondWorkspace,
+    { userId: ownerId, orgId: home }, buffer, async (name, target) => {
+      assert(!/@|privacy-|dash_session|bearer\s|password|token=|https?:\/\//i.test(await target.innerText()));
+      assert(await target.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      const bytes = await target.screenshot({ animations: "disabled" });
+      await writeFile(new URL(name + ".png", out), bytes);
+      proof.frames.push({ name, sha256: hash(bytes) });
+    }));
   await page.setViewportSize(desktop);
   await signOut();
 

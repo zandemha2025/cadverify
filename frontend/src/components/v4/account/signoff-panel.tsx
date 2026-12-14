@@ -2,6 +2,7 @@
 
 /** Organization › Decision sign-off: who may sign off a recorded make-or-buy decision. */
 import * as React from "react";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { API_BASE } from "@/lib/api-base";
 import { Panel, cx } from "../ui";
 import { forgetSignoffRule, type SignoffRule } from "../part/signoff";
@@ -18,7 +19,7 @@ export function SignoffPanel() {
   const [saved, setSaved] = React.useState<string | null>(null);
   React.useEffect(() => {
     let live = true;
-    fetch(`${API_BASE}/orgs/signoff`, { cache: "no-store" })
+    workspaceFetchRequired(`${API_BASE}/orgs/signoff`, { cache: "no-store" })
       .then(async (r) => (r.ok ? ((await r.json()) as SignoffRule) : Promise.reject(new Error(`Couldn't load the sign-off rule (${r.status}).`))))
       .then((r) => live && setRule(r), (e: Error) => live && setErr(e.message));
     return () => {
@@ -32,7 +33,7 @@ export function SignoffPanel() {
     setErr(null);
     setSaved(null);
     try {
-      const r = await fetch(`${API_BASE}/orgs/signoff`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ signoff_role: role }) });
+      const r = await workspaceFetchRequired(`${API_BASE}/orgs/signoff`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ signoff_role: role }) });
       const body = (await r.json().catch(() => null)) as (SignoffRule & { detail?: unknown }) | null;
       if (!r.ok || !body) throw new Error(typeof body?.detail === "string" ? body.detail : "The sign-off rule wasn't saved.");
       setRule(body);

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -13,7 +13,8 @@ from src.jobs import heartbeat
 async def test_write_heartbeat_sets_key_with_ttl(monkeypatch):
     monkeypatch.setenv("WORKER_HEARTBEAT_KEY", "test:hb")
     monkeypatch.setenv("WORKER_HEARTBEAT_TTL_SECONDS", "42")
-    redis = AsyncMock()
+    redis = Mock(set=AsyncMock())
+    redis.pipeline.return_value.execute = AsyncMock(side_effect=ConnectionError())
     now = datetime(2026, 7, 8, 12, 0, 0, tzinfo=timezone.utc)
     value = await heartbeat.write_heartbeat(redis, now=now)
     assert value == now.isoformat()
@@ -84,7 +85,8 @@ def test_classify_worker_states():
 
 @pytest.mark.asyncio
 async def test_worker_heartbeat_cron_writes(monkeypatch):
-    redis = AsyncMock()
+    redis = Mock(set=AsyncMock())
+    redis.pipeline.return_value.execute = AsyncMock()
     await heartbeat.worker_heartbeat({"redis": redis})
     redis.set.assert_awaited_once()
 

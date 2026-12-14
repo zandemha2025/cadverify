@@ -20,6 +20,10 @@ const questions = [
     link: "Explore the platform",
   },
   {
+    title: "How large can my file be?",
+    detail: "You can upload up to 2 GB. Some file types have a lower limit for processing. For a single STEP, STL or IGES file, your browser checks the size before sending it. ZIP and GZ files need to be uploaded and unpacked first.",
+  },
+  {
     title: "What happens the first time I sign in?",
     detail: "You’ll open your workspace. If your account requires phone verification, you’ll be asked for a code before your first check. You can add machines, shop rates and team members later.",
   },

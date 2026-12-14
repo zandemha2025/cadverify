@@ -16,9 +16,11 @@ import { openedSavedResult } from "@/lib/site/activation";
 import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
 import { recheckSummary } from "./recheck-words";
 import { setStoredRecheck } from "./recheck-state";
+import { takeStoredArrival } from "./stored-check";
 import { keptToastLine } from "./kept-job-model";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
-import { markCheckOpened, previewFromFile, retryPreview, retryPrices, setPanel, startCheck, useSessionForKey } from "./store";
+import { invalidateSavedParts } from "../home/cache";
+import { markCheckOpened, previewFromFile, retryPreview, retryPrices, setPanel, startCheck, useSession, useSessionForKey } from "./store";
 import { liveData, savedData } from "./data";
 import { openingQty, qtyWord, quantitiesOf, withQuantity } from "./model";
 import { urlSlot, type UrlSlot } from "./mesh-url";
@@ -44,9 +46,15 @@ const MATERIAL_WORD: Record<string, string> = { polymer: "plastic", aluminum: "a
 
 const recordSavedResult = openedSavedResult(track);
 
-export function PartPage({ partKey }: { partKey: string }) {
-  const session = useSessionForKey(partKey);
-  const [saved, setSaved] = React.useState<SavedPart | null>(null);
+export function PartPage({ partKey, initialRecordId }: { partKey: string; initialRecordId: string | null }) {
+  const [recordId, setRecordId] = React.useState(initialRecordId);
+  // An explicit price or a recheck on this page takes precedence over another check of the same file.
+  const [recheckId, setRecheckId] = React.useState<number | null>(null);
+  const local = useSession(recheckId);
+  const current = useSessionForKey(recordId === null && recheckId === null ? partKey : null);
+  const session = local ?? current;
+  const [loaded, setLoaded] = React.useState<{ record: string | null; part: SavedPart } | null>(null);
+  const saved = loaded?.record === recordId ? loaded.part : null;
   const [state, setState] = React.useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = React.useState<string | null>(null);
   const [cache, setCache] = React.useState<{ url: string; faceHash: string | null; faceSpace: "analysis" | "preview"; origin: "stored" } | null | undefined>(undefined);
@@ -57,10 +65,6 @@ export function PartPage({ partKey }: { partKey: string }) {
   const [dropped, setDropped] = React.useState<File | null>(null);
   const [lens, setLens] = React.useState<Lens | null>(null);
   const [askedQty, setAskedQty] = React.useState<number | null>(null);
-  // The record shown: ?record= (a re-check's answer, kept across a reload), else the newest.
-  const [recordId, setRecordId] = React.useState<string | null>(() =>
-    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("record"),
-  );
   const [quotaClosed, setQuotaClosed] = React.useState(false);
   const [reload, setReload] = React.useState(0);
   const recheckLanding = React.useRef(false);
@@ -94,7 +98,7 @@ export function PartPage({ partKey }: { partKey: string }) {
     loadSavedPart(partKey, recordId)
       .then((p) => {
         if (!live) return;
-        setSaved(p);
+        setLoaded({ record: recordId, part: p });
         setState("ready");
         // A finished re-check's button reads "Re-checking…" until its record is on the page.
         if (recheckLanding.current) {
@@ -199,11 +203,13 @@ export function PartPage({ partKey }: { partKey: string }) {
   const shownOrientation = session ? session.orientation : orientationParam(matOf(recordOf(data?.validation) ?? recordOf(data?.cost)));
   const storedRunning = stored?.s === "running";
   // Show one record and keep it in the URL (?record=), so a reload shows it too.
-  const showRecord = React.useCallback((id: string) => {
+  const showRecord = React.useCallback((id: string | null) => {
+    setRecheckId(null);
     setRecordId(id);
     try {
       const u = new URL(window.location.href);
-      u.searchParams.set("record", id);
+      if (id === null) u.searchParams.delete("record");
+      else u.searchParams.set("record", id);
       window.history.replaceState(window.history.state, "", `${u.pathname}${u.search}${u.hash}`);
     } catch {
       /* the page still shows it */
@@ -217,11 +223,13 @@ export function PartPage({ partKey }: { partKey: string }) {
       const qty = opts?.qty != null ? withQuantity(data?.cost?.quantities ?? [], opts.qty) : null;
       if (file && !(qty && kept === true)) {
         setQuotaClosed(false);
-        startCheck(file, {
+        showRecord(null);
+        const id = startCheck(file, {
           materialClass,
           sample: session?.sample,
           orientation: opts?.orientation !== undefined ? opts.orientation : shownOrientation,
         });
+        setRecheckId(id);
         return;
       }
       // No file in this browser: price it again from the kept file. The decision is saved like an
@@ -230,7 +238,7 @@ export function PartPage({ partKey }: { partKey: string }) {
       const what = qty ? `at ${qtyWord(opts!.qty!)}` : materialClass !== (data?.cost?.material_class ?? "polymer") ? `in ${MATERIAL_WORD[materialClass] ?? materialClass}` : "with your machines and conditions";
       // What the page shows now, to say what the re-check changed against it.
       const before = data?.cost ?? null;
-      // The records the page knew when pressed: one that appears later was saved meanwhile.
+      // An unchanged estimate can return a record already on the page.
       const knownIds = new Set((saved?.decisions ?? []).map((d) => d.id));
       const pageQty = opts?.qty ?? askedQty ?? openingQty(quantitiesOf(before), saved?.context?.resolved_annual_volume ?? saved?.context?.annual_volume ?? null);
       setStored({ s: "running", what });
@@ -243,32 +251,36 @@ export function PartPage({ partKey }: { partKey: string }) {
       };
       void recheckStored(partKey, { materialClass, qty: qty ?? data?.cost?.quantities, owned: ownedProcessesFrom(saved?.machines ?? []), orientation: shownOrientation, onWorker })
         .then((r) => {
+          const answered = r.cost.saved?.id;
+          if (!answered) {
+            setStoredRecheck(null);
+            setStored({ s: "error", msg: "We couldn’t confirm a saved price. The result on this page hasn’t changed.", detail: null, limit: false });
+            return;
+          }
+          invalidateSavedParts();
           recheckLanding.current = true;
-          // The page moves to the new record (reloaded below) and says what moved.
-          const answered = r.cost.saved?.id ?? null;
-          setStored({ s: "done", text: recheckSummary(before, r.cost, pageQty, answered, answered != null && knownIds.has(answered)) });
+          setStored({ s: "done", text: recheckSummary(before, r.cost, pageQty, answered, knownIds.has(answered)) });
           if (qty) setAskedQty(opts!.qty!);
           // Show the record the re-check answered with, also when it matches an older one (not the newest).
-          if (answered) showRecord(answered);
+          showRecord(answered);
           setReload((n) => n + 1);
         })
         .catch(async (e: unknown) => {
           setStoredRecheck(null);
           const err = e instanceof RecheckError ? e : null;
-          let msg = e instanceof Error ? e.message : "The re-check didn’t finish.";
-          // An earlier press can still save its record after this page stopped waiting for it (the page was
-          // reloaded mid re-check): read the part again, and say so when a newer record is now shown.
-          const fresh = await loadSavedPart(partKey).catch(() => null);
-          const appeared = fresh?.decisions.find((d) => !knownIds.has(d.id)) ?? null;
-          if (appeared) {
-            showRecord(appeared.id);
-            msg = `${msg.replace(" Nothing was saved; the record on this page is unchanged.", " This press saved nothing.")} A newer record, #${appeared.id.slice(-6)} from an earlier re-check, is shown now.`;
-          }
+          const msg = e instanceof Error ? e.message : "The re-check didn’t finish.";
           setStored({ s: "error", msg, detail: err?.detail ?? null, limit: !!err?.limit });
         });
     },
     [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, session?.materialClass, session?.sample, data?.cost, askedQty, shownOrientation],
   );
+
+  React.useEffect(() => {
+    if (!lens || state === "loading" || !takeStoredArrival(partKey, recordId)) return;
+    const price = saved?.latest;
+    if (state !== "ready" || !price?.result || price.id !== recordId || price.mesh_hash !== partKey) return;
+    showPartAnswer(() => track("saved_part_result_opened"));
+  }, [lens, partKey, recordId, state, saved]);
 
   if (!lens) return null;
   if (!data) {
@@ -314,6 +326,17 @@ export function PartPage({ partKey }: { partKey: string }) {
               No check or record in your organization has this fingerprint. If you checked it in another organization, switch to it from the account menu.
             </Empty>
           </div>
+        </div>
+      </main>
+    );
+  }
+  if (recordId !== null && saved?.latestError) {
+    return (
+      <main className="world pv" aria-label="Part">
+        <div className="pagehead wide"><h1 className="ptitle">Saved price unavailable</h1></div>
+        <div className="content full">
+          <Failed title="This record didn’t load" detail={saved.latestError} onRetry={() => setReload(n => n + 1)} />
+          <Link className="btn sm" href={R.records}>Open Records</Link>
         </div>
       </main>
     );

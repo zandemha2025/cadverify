@@ -55,8 +55,9 @@ async function blobCrc(b: Blob): Promise<number> {
 /**
  * A stored ZIP of ``entries``. ``onProgress(done, total)`` reports bytes read
  * for the CRCs. Names repeated exactly are suffixed, as the server would.
+ * Use the ZIP epoch so a retry of the same folder has the same digest.
  */
-export async function storedZip(entries: readonly ZipInput[], onProgress?: (done: number, total: number) => void, now = new Date()): Promise<Blob> {
+export async function storedZip(entries: readonly ZipInput[], onProgress?: (done: number, total: number) => void, now = new Date(1980, 0, 1)): Promise<Blob> {
   const total = entries.reduce((s, e) => s + e.data.size, 0);
   if (total > MAX_STORED_ZIP_BYTES) throw new Error("These files are too large for one upload. Split them into smaller runs.");
   const enc = new TextEncoder();

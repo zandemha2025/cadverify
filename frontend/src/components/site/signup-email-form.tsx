@@ -1,12 +1,12 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight, Check, Mail } from "lucide-react";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
 import { authErrorMessage } from "@/lib/api-recovery";
-import { emailTier } from "@/components/v4/moments/email-tier";
+import { emailTier, freeCheckLimits, offersFreeChecks, tierHint } from "@/components/v4/moments/email-tier";
 import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import { siteSignupMethod } from "@/lib/public-signup";
 import { loginHrefForReturnPath, safeLocalPath } from "@/lib/safe-return-path";
@@ -19,7 +19,9 @@ export function SignupEmailForm() {
   const next = safeLocalPath(useSearchParams().get("next"), "");
   const login = loginHrefForReturnPath(next);
   const id = useId();
+  const emailField = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState("");
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [sent, setSent] = useState<{ recipient: string | null } | null>(null);
   const submission = useAuthSubmission();
   const busy = submission.busy && !sent;
@@ -27,17 +29,29 @@ export function SignupEmailForm() {
   const [token, setToken] = useState<string | null>(null);
   const [reset, setReset] = useState(0);
   const tier = emailTier(email);
+  const hint = tierHint(email, freeChecks);
+  const hasFreeChecks = offersFreeChecks(freeChecks, tier);
+
+  function showEmailError() {
+    setError(null);
+    setEmailError(emailField.current?.value.trim() ? "Enter a complete email address, like you@example.com." : "Enter your email address.");
+    emailField.current?.focus();
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!tier || busy) return;
+    if (busy) return;
+    const address = emailField.current?.value.trim() ?? "";
+    setEmail(address);
+    if (!emailTier(address)) return showEmailError();
+    setEmailError(null);
     if (!token) { setError("Complete the security check first."); return; }
     setError(null);
     try {
       const res = await submission.post("link", () => fetch("/api/auth/magic/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), turnstileToken: token, ...(next ? { next } : {}) }),
+        body: JSON.stringify({ email: address, turnstileToken: token, ...(next ? { next } : {}) }),
       }));
       if (!res) return;
       const data = await res.json().catch(() => ({}));
@@ -66,8 +80,8 @@ export function SignupEmailForm() {
   );
   if (siteSignupMethod(siteKey, passwordSignup) !== "magic") return <div className="cv-signup-card">
     {passwordSignup ? <>
-      <p>Create your account with an email and password. New accounts start with {freeChecks.work} free checks for work email or {freeChecks.personal} for personal email.</p>
-      <Link className="cv-button" href={signupHref(next)}>Try ScaleCAD free<ArrowRight size={16} aria-hidden="true" /></Link>
+      <p>Create your account with an email and password. {freeCheckLimits(freeChecks)}</p>
+      <Link className="cv-button" href={signupHref(next)}>{hasFreeChecks ? "Try ScaleCAD free" : "Create account"}<ArrowRight size={16} aria-hidden="true" /></Link>
       <p className="cv-signup-terms">No credit card. <SignupDataNote /></p>
     </> : <p>Contact your organization administrator to create an account.</p>}
     {links}
@@ -81,17 +95,25 @@ export function SignupEmailForm() {
         <button className="cv-button cv-button-secondary" type="button" onClick={changeEmail}>Use a different email</button>
       </div>
     ) : <>
-      <form onSubmit={submit}>
-        <label htmlFor={id}>Work email</label>
-        <input id={id} name="email" type="email" autoComplete="email" required readOnly={busy} maxLength={320} placeholder="you@company.com" value={email} onChange={event => setEmail(event.target.value)} aria-describedby={`${id}-tier`} />
-        <p id={`${id}-tier`} className="cv-email-tier" data-tier={tier || "empty"} aria-live="polite">
-          {tier === "personal" ? <><strong>New personal accounts start with {freeChecks.personal} free checks.</strong> Use your work email to start with {freeChecks.work}.</>
-            : tier === "work" ? <><Check size={16} aria-hidden="true" /><strong>New work accounts start with {freeChecks.work} free checks.</strong></>
-              : `New accounts start with ${freeChecks.work} free checks for work email or ${freeChecks.personal} for personal email.`}
+      <form method="post" onSubmit={submit}>
+        <label htmlFor={id}>Email</label>
+        <input
+          ref={emailField} id={id} name="email" type="email" autoComplete="email" required readOnly={busy}
+          maxLength={320} placeholder="you@company.com"
+          onBlur={event => setEmail(event.target.value)}
+          onChange={event => { setEmail(event.target.value); setEmailError(null); }}
+          onInvalid={event => { event.preventDefault(); showEmailError(); }}
+          aria-invalid={emailError ? true : undefined}
+          aria-describedby={emailError ? `${id}-error` : `${id}-tier`}
+        />
+        {emailError && <p role="alert" id={`${id}-error`}>{emailError}</p>}
+        <p id={`${id}-tier`} className="cv-email-tier" data-tier={hasFreeChecks && tier || "empty"} aria-live="polite">
+          {hint.tone === "ok" && <Check size={16} aria-hidden="true" />}
+          <span><strong>{hint.chip}.</strong> {hint.text}</span>
         </p>
         {siteKey ? <TurnstileWidget siteKey={siteKey} nonce={nonce} resetSignal={reset} onToken={setToken} /> : <p>Email sign-up is unavailable in this environment. <Link href={login}>Log in</Link> or <Link href="/contact">contact us</Link>.</p>}
         {error && <p role="alert">{error}</p>}
-        <button className="cv-button" type="submit" disabled={!siteKey || !token || busy}>{busy ? "Sending…" : "Try ScaleCAD free"}<ArrowRight size={16} aria-hidden="true" /></button>
+        <button className="cv-button" type="submit" disabled={!siteKey || !token || busy}>{busy ? "Sending…" : hasFreeChecks ? "Try ScaleCAD free" : "Send sign-in link"}<ArrowRight size={16} aria-hidden="true" /></button>
         <p className="cv-signup-terms">No password. No credit card. <SignupDataNote /></p>
       </form>
       {links}

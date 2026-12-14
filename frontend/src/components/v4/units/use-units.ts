@@ -7,6 +7,7 @@
  * changes together when the choice changes.
  */
 import * as React from "react";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { API_BASE } from "@/lib/api-base";
 import type { LengthUnit } from "./units";
 
@@ -39,7 +40,7 @@ function emit() {
 
 /** The account's unit, read again: on first use, whenever the tab comes back into view, and after a failed read. */
 function refresh() {
-  void fetch(`${API_BASE}/account/preferences`, { cache: "no-store" })
+  void workspaceFetchRequired(`${API_BASE}/account/preferences`, { cache: "no-store" })
     .then((r) => (r.ok ? r.json() : null))
     .then((p: { length_unit?: string } | null) => {
       const u = p?.length_unit;
@@ -97,7 +98,7 @@ export async function setLengthUnit(u: LengthUnit): Promise<boolean> {
   emit();
   const put = async () => {
     try {
-      const r = await fetch(`${API_BASE}/account/preferences`, {
+      const r = await workspaceFetchRequired(`${API_BASE}/account/preferences`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ length_unit: u }),

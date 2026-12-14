@@ -4,7 +4,9 @@ import Image from "next/image";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Check, Info } from "lucide-react";
 import { track } from "@/lib/analytics";
-import { costContext, quantityViews, usd, type QuantityView } from "@/lib/site/product-demo";
+import { WorkVolume } from "@/components/work-volume";
+import { workVolume } from "@/lib/work-volume";
+import { availableTime, workshop, costContext, quantityViews, usd, type QuantityView } from "@/lib/site/product-demo";
 import styles from "./product-demo.module.css";
 
 export type Demo = "design" | "machine" | "quantity" | "decision";
@@ -30,13 +32,35 @@ function DesignCheck() {
 }
 
 function MachineFit() {
+  const [hours, setHours] = useState(80);
+  const space = workVolume(workshop.printer, workshop.housing);
   return (
     <figure className={styles.visual}>
-      <Image className={styles.machine} src="/tour/machine.webp" width={1100} height={752} unoptimized
-        alt="ScaleCAD draws the housing to scale inside the declared build area and enlarges the view of the part." />
+      <div className={styles.machine}>
+        <svg viewBox="0 75 860 695" aria-hidden="true">
+          <WorkVolume {...space} />
+        </svg>
+        <Image unoptimized src="/tour/housing.webp" width={240} height={240} alt="Enlarged view of the bearing housing" />
+        <div className={styles.scale}>
+          <b>Printer space</b>
+          {workshop.printer[0]} mm cube
+        </div>
+      </div>
+      <div className={styles.toolbar}>
+        <span>Time available</span>
+        <div role="group" aria-label="Available printer hours" className={styles.choices}>
+          {[80, 120].map(option => (
+            <button key={option} type="button" aria-pressed={hours === option}
+              onClick={() => setHours(option)}>{option} h</button>
+          ))}
+        </div>
+      </div>
       <figcaption className={styles.reading}>
         <strong><Check aria-hidden="true" size={16} /> Fits the workshop printer</strong>
-        Estimated time for 100 parts · 113 machine hours
+        <span>The dark box shows the part’s outer dimensions, about {workshop.housing.join(" × ")} mm.</span>
+        <span aria-live="polite" aria-atomic="true">
+          {workshop.units} parts take an estimated {workshop.runHours} machine hours. <b>{availableTime(hours)}</b>
+        </span>
       </figcaption>
     </figure>
   );

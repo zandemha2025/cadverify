@@ -11,6 +11,7 @@ import Link from "next/link";
 import { R } from "../routes";
 import { Empty, cx } from "../ui";
 import { usePart } from "./ctx";
+import { decisionNote, toolingCrossover } from "./operation-coverage";
 import {
   VERDICT_LABEL,
   biggestTypicalNote,
@@ -65,9 +66,10 @@ export function CostLayer() {
     return () => resize.disconnect();
   }, [on]);
   const d = p.data.cost?.decision ?? null;
+  const crossover = d?.tooling_process && p.data.cost ? toolingCrossover(p.data.cost) : null;
   const chart = React.useMemo(
-    () => chartModel(p.methods, p.qs, p.q, sel?.code ?? null, d?.tooling_process && d.crossover_qty ? d.crossover_qty : null, size),
-    [p.methods, p.qs, p.q, sel, d, size],
+    () => chartModel(p.methods, p.qs, p.q, sel?.code ?? null, crossover, size),
+    [p.methods, p.qs, p.q, sel, crossover, size],
   );
   const drag = React.useRef(false);
   const fromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -105,7 +107,9 @@ export function CostLayer() {
             <line x1={chart.x(p.q)} x2={chart.x(p.q)} y1="12" y2={chart.height - 30} stroke="#141414" strokeOpacity="0.23" strokeWidth="2" />
             {chart.lines.map((l) => (
               <g key={l.code}>
-                <polyline points={l.pts} fill="none" stroke={l.stroke} strokeWidth={l.w} strokeDasharray={l.dash} strokeLinejoin="round" strokeLinecap="round" />
+                {l.segments.map((points) => (
+                  <polyline key={points} points={points} fill="none" stroke={l.stroke} strokeWidth={l.w} strokeDasharray={l.dash} strokeLinejoin="round" strokeLinecap="round" />
+                ))}
                 {l.cy != null ? <circle cx={l.cx} cy={l.cy} r={l.r} fill={l.stroke} stroke="#fff" strokeWidth="2" /> : null}
               </g>
             ))}
@@ -154,9 +158,9 @@ export function CostLayer() {
           <span>Selected</span>
           {priced.some(m => m.inHouse) ? <span className="owned">On your machine</span> : null}
           {priced.some(m => m.verdict === "bad") ? <span className="redesign">Requires a design change</span> : null}
-          {chart.crossoverX != null && d?.crossover_qty ? (
+          {chart.crossoverX != null && crossover != null ? (
             <span className="num crossover">
-              {crossName} tooling crossover ≈ {qtyWord(Math.round(d.crossover_qty))}{d.tooling_dfm_ready ? "" : " · after redesign"}
+              {crossName} tooling crossover ≈ {qtyWord(Math.round(crossover))}{d?.tooling_dfm_ready ? "" : " · after redesign"}
             </span>
           ) : null}
         </div>
@@ -295,11 +299,12 @@ function insightOf(p: ReturnType<typeof usePart>, fx: ReturnType<typeof useFix>)
   const qs = p.qs;
   const qMax = qs[qs.length - 1];
   const tooling = d?.tooling_process ? p.methods.find((m) => m.code === d.tooling_process) ?? null : null;
-  if (tooling && isPriced(tooling) && d?.crossover_qty) {
+  const crossover = p.data.cost ? toolingCrossover(p.data.cost) : null;
+  if (tooling?.prices.has(p.q) && d && crossover != null) {
     const atMax = priceAt(tooling, qMax);
     const blocked = tooling.verdict === "bad" || !d.tooling_dfm_ready;
     return {
-      title: `${tooling.name} ${blocked ? "could be cheaper after redesign" : "is cheaper"} from about ${qtyWord(Math.round(d.crossover_qty))} parts`,
+      title: `${tooling.name} ${blocked ? "could be cheaper after redesign" : "is cheaper"} from about ${qtyWord(Math.round(crossover))} parts`,
       text: `${atMax != null ? `${money(atMax)} each at ${qtyWord(qMax)} by ${tooling.name.toLowerCase()}` : tooling.name}${blocked ? `, once what blocks it is fixed (${tooling.blockedReason ?? "see Process"})` : ""}. This crossover covers tooling cost; machine purchase payback isn't calculated.`,
       btn: blocked ? "Show what blocks it" : "See it in Process",
       go: () => {
@@ -355,7 +360,10 @@ export function CostSheet() {
   const fx = useFix();
   const insight = cost ? insightOf(p, fx) : null;
   const d = cost?.decision ?? null;
-  const tooling = d?.tooling_process ? p.methods.find((m) => m.code === d.tooling_process) ?? null : null;
+  const crossover = cost ? toolingCrossover(cost) : null;
+  const note = decisionNote(cost);
+  const tooling = d?.tooling_process ? priced.find((m) => m.code === d.tooling_process) ?? null : null;
+  const hasBlanks = cost?.estimates.some((e) => e.quantity === p.q && e.finish_machining_excluded);
   const qMax = p.qs[p.qs.length - 1];
   const tMax = tooling?.prices.get(qMax) ?? null;
   const cheapest = cheapestAt(p.methods, p.q);
@@ -435,6 +443,7 @@ export function CostSheet() {
                 );
               })}
             </div>
+            {hasBlanks ? <p className="note">Blank prices exclude finish machining. They’re left out of the finished-part comparison.</p> : null}
             {pf.length ? (
               <>
                 <div className="gh" style={{ marginTop: 4 }}>
@@ -470,7 +479,7 @@ export function CostSheet() {
                     ? "Add your machines and their rates: a route on a machine you own is priced at its running cost, with the machine itself already paid for."
                     : own.kind === "unconfirmed"
                       ? `${own.s[0].toUpperCase()}${own.s.slice(1)}. Declare what it needs in Your shop, or check the part again, to price it at your running cost.`
-                      : `${own.s[0].toUpperCase()}${own.s.slice(1)}. ScaleCAD doesn’t price machines, so no purchase cost or payback is shown for one${d?.tooling_process === sel.code && d.crossover_qty ? "; the crossover above compares mold or die cost against routes without tooling" : ""}.`}
+                      : `${own.s[0].toUpperCase()}${own.s.slice(1)}. ScaleCAD doesn’t price machines, so no purchase cost or payback is shown for one${d?.tooling_process === sel.code && crossover != null ? "; the crossover above compares mold or die cost against routes without tooling" : ""}.`}
                 </span>
                 <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   {own.kind === "no_machines" ? (
@@ -564,7 +573,7 @@ export function CostSheet() {
                       <span>{tooling.verdict === "bad" || !d?.tooling_dfm_ready ? `${tooling.name}, after redesign` : tooling.name}</span>
                       <b className="num">{tMax ? `${money(tMax.unit_cost_usd)} at ${qtyWord(qMax)}` : "—"}</b>
                       <span>Crossover against no-tooling routes</span>
-                      <b className="num">{d?.crossover_qty ? `≈ ${qtyWord(Math.round(d.crossover_qty))} parts` : "None found"}</b>
+                      <b className="num">{crossover != null ? `≈ ${qtyWord(Math.round(crossover))} parts` : d?.crossover_qty != null ? "Incomplete pricing" : "None found"}</b>
                       <span>Tooling, spread over the order</span>
                       <b className="num">{tMax ? `≈ ${money(tMax.fixed_cost_usd)}` : "—"}</b>
                       <span>Ready to quote today</span>
@@ -600,7 +609,7 @@ export function CostSheet() {
                   ? `${qtyWord(annual)} a year (${ctx?.annual_volume_basis === "bom_rollup" ? "from your BOM" : "declared"}): ${annualRes?.hoursRun != null ? `${hoursText(annualRes.hoursRun)} machine time${annualRes.kgRun != null ? ` and ${massText(annualRes.kgRun)} of ${annualRes.grade}` : ""}, ` : ""}${money(priceAt(cheapestAt(p.methods, annual)!, annual)! * annual)} a year by ${cheapestAt(p.methods, annual)!.name.toLowerCase()}.`
                   : `${qtyWord(annual)} a year (${ctx?.annual_volume_basis === "bom_rollup" ? "from your BOM" : "declared"}). Not a computed quantity in this record, so no cost per year is shown; a new check prices it exactly.`}
             </p>
-            {d?.note ? (
+            {note ? (
               <>
                 <div className="gh" style={{ marginTop: 4 }}>
                   <span>Note from the cost model</span>
@@ -610,7 +619,7 @@ export function CostSheet() {
                     </button>
                   </span>
                 </div>
-                {engOpen ? <p className="engnote mono swap">{d.note}</p> : null}
+                {engOpen ? <p className="engnote mono swap">{note}</p> : null}
               </>
             ) : null}
           </div>

@@ -10,6 +10,7 @@ import * as React from "react";
 import Link from "next/link";
 import { BatchApiError, createBatch, type BatchCreateResponse, type UploadProgress } from "@/lib/api/batch";
 import { DirectUploadError } from "@/lib/api/direct-upload";
+import { PartUploadError } from "@/lib/api/part-upload";
 import { releaseSingleFlight, tryAcquireSingleFlight } from "@/lib/single-flight";
 import { R } from "../routes";
 import { Sheet } from "../ui";
@@ -20,6 +21,7 @@ type Phase =
   | { k: "idle" }
   | { k: "up" }
   | { k: "err"; message: string; before: boolean }
+  | { k: "review"; message: string }
   | { k: "failed"; batch: BatchCreateResponse; message: string }
   | { k: "done"; batch: BatchCreateResponse; conc: number };
 
@@ -85,6 +87,7 @@ export function NewBatchSheet({
     setUp(null);
     try {
       const created = await createBatch(zip, {
+        requireWorkspace: true,
         webhookUrl: needSecret ? hook.trim() : undefined,
         webhookSecret: needSecret ? secret : undefined,
         manifest: manifest ?? undefined,
@@ -105,8 +108,20 @@ export function NewBatchSheet({
         return;
       }
       const message = errorText(err, "The batch wasn’t created.");
+      if ((err instanceof BatchApiError && err.code === "batch_options_changed" && err.status === 409)
+        || (err instanceof PartUploadError && err.code === "BATCH_UPLOAD_UNCONFIRMED")) {
+        setZip(null);
+        if (zipInput.current) zipInput.current.value = "";
+        setPhase({ k: "review", message });
+        return;
+      }
       if (err instanceof BatchApiError && err.acceptedBatch) setPhase({ k: "failed", batch: err.acceptedBatch, message });
-      else setPhase({ k: "err", message, before: err instanceof DirectUploadError });
+      else setPhase({
+        k: "err", message,
+        before: err instanceof DirectUploadError
+          || (err instanceof BatchApiError && err.code === "access_unconfirmed")
+          || err instanceof PartUploadError,
+      });
     } finally {
       releaseSingleFlight(lock);
     }
@@ -246,13 +261,20 @@ export function NewBatchSheet({
           ) : null}
           {phase.k === "err" ? (
             <div className="errc" role="alert" data-upload-error>
-              <b>{phase.before ? "Upload didn’t finish" : "Batch creation isn’t confirmed"}</b>
+              <b>{phase.before ? "The batch didn’t start" : "Batch creation isn’t confirmed"}</b>
               <span>{phase.message}</span>
               <span>
                 {phase.before
                   ? "No batch was created. The ZIP is still selected."
                   : "Check Recent batches before retrying, so a lost reply doesn’t create a duplicate."}
               </span>
+            </div>
+          ) : null}
+          {phase.k === "review" ? (
+            <div className="errc" role="alert" data-upload-error>
+              <b>Review the earlier job</b>
+              <span>{phase.message}</span>
+              <Link className="lk" href={R.many}>Check recent batches</Link>
             </div>
           ) : null}
           {phase.k === "failed" ? (

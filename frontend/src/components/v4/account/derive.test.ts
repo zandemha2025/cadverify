@@ -99,6 +99,13 @@ test("plan names and the allowance line never invent a number", () => {
   assert.equal(allowanceLine({ plan: "pro", unlimited: false, used: 1, cap: 4, remaining: 3 }, true), "3 of 4 Pro checks left this month");
 });
 
+test("the plan label follows enforced checks while a subscription change is pending", () => {
+  const trial = { plan: "trial", unlimited: false, used: 1, cap: 3, remaining: 2 };
+  assert.equal(planName(trial, "pro"), "Free trial");
+  assert.equal(planName({ ...trial, plan: "pro" }, "trial"), "Pro");
+  assert.equal(planName(null, "pro"), "Pro");
+});
+
 test("the Pro price comes from Stripe's amount, or nothing", () => {
   assert.deepEqual(proPrice({ unit_amount: 14900, currency: "usd", interval: "month" }), { amount: "$149", per: "a month" });
   assert.deepEqual(proPrice({ unit_amount: 1999, currency: "usd", interval: "month" }), { amount: "$19.99", per: "a month" });

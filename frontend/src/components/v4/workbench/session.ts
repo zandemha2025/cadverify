@@ -34,6 +34,7 @@ import {
   type ValidationResult,
 } from "@/lib/api";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { fetchSourceKept, recheckStored } from "../part/api";
 import { partCheckHeaders } from "@/lib/verify/check-id";
 import { computeMeshHash } from "@/lib/verify/part-context";
@@ -460,7 +461,7 @@ export function markShared(url: string): void {
 export async function adoptWhatIf(): Promise<string | null> {
   const s = state;
   if (!s.decision?.whatIf) return null;
-  const res = await fetch(`${API_BASE}/cost-decisions/${encodeURIComponent(s.decision.id)}/use-as-price`, { method: "POST" });
+  const res = await workspaceFetchRequired(`${API_BASE}/cost-decisions/${encodeURIComponent(s.decision.id)}/use-as-price`, { method: "POST" });
   if (!res.ok) {
     const b = (await res.json().catch(() => null)) as { detail?: { message?: string } | string } | null;
     const d = b?.detail;

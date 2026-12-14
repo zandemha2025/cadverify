@@ -13,6 +13,7 @@
  * surface a real error string only for genuine failures (auth/network/5xx), so
  * the page never invents a program a part was never assigned to.
  */
+import { workspaceFetch } from "../workspace-binding.ts";
 import { API_BASE } from "@/lib/api-base";
 
 /** The org-scoped declared context for a part, exactly the shape the backend
@@ -61,7 +62,7 @@ export interface PartContextResult {
 export async function fetchPartContext(meshHash: string): Promise<PartContextResult> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/part-context/${encodeURIComponent(meshHash)}`, {
+    res = await workspaceFetch(`${API_BASE}/part-context/${encodeURIComponent(meshHash)}`, {
       cache: "no-store",
     });
   } catch (e) {
@@ -84,4 +85,3 @@ export async function fetchPartContext(meshHash: string): Promise<PartContextRes
   const context = (await res.json()) as PartContext;
   return { context, error: null };
 }
-

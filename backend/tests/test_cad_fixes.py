@@ -431,6 +431,19 @@ def test_apply_drain_fix_end_to_end(store):
     assert attempts["drain_holes"]["fixed_mesh_hash"] == fixed_hash
 
 
+def test_fix_comparison_only_prices_finished_parts_at_each_quantity():
+    blank = {"quantity": 10000, "process": "investment_casting", "material": "Aluminum",
+             "dfm_ready": True, "unit_cost_usd": 15.86, "finish_machining_excluded": True}
+    mill = {"quantity": 10000, "process": "cnc_3axis", "material": "Aluminum",
+            "dfm_ready": True, "unit_cost_usd": 37.43}
+    before = {"quantities": [10000], "estimates": [blank, mill]}
+    after = {**before, "decision": {"recommendation": {"10000": {**mill, "spec_excluded": True}}}}
+    assert svc._cheapest(before) == [
+        {"qty": 10000, "process": "cnc_3axis", "material": "Aluminum", "unit_cost_usd": 37.43}]
+    assert svc._cheapest(after) == [
+        {"qty": 10000, "process": None, "material": None, "unit_cost_usd": None}]
+
+
 def test_prices_before_and_after_at_the_requested_quantities(store):
     raw = (TRAP / "trap-wall-0.5mm-shell.stl").read_bytes()
     digest = _save(ORG_A, "shell.stl", raw)
@@ -564,3 +577,11 @@ def test_no_saved_check_means_no_findings_and_parameters_are_bounded():
     with pytest.raises(svc.FixRequestError):
         svc.resolve_params(svc.FIXES["drain_holes"], 99.0, {}, ".stl")
     assert svc.resolve_params(svc.FIXES["fillet_inside_corners"], 0.5, {}, ".step") == {"radius_mm": 0.5, "edges": "all"}
+
+
+def test_cad_repair_does_not_compare_invalid_unit_amounts_as_finished_prices():
+    mill = {"quantity": 10, "process": "cnc_3axis", "dfm_ready": True, "unit_cost_usd": 5.92}
+    for amount in [True, False, -1, "2", float("nan"), float("inf"), None]:
+        bad = {**mill, "process": "cnc_5axis", "unit_cost_usd": amount}
+        best = svc._cheapest({"quantities": [10], "estimates": [bad, mill]})
+        assert best[0]["process"] == "cnc_3axis"

@@ -10,6 +10,7 @@
  * is the backend's real counts, never fabricated.
  */
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch, workspaceFetchRequired } from "../workspace-binding";
 import { readOnboardSummary, type OnboardSummary, type LibraryStatus } from "@/lib/verify/library";
 
 export type OnboardResult =
@@ -23,13 +24,16 @@ export async function onboardLibrary(
   files: File[],
   mapping: File | null
 ): Promise<OnboardResult> {
+  if (!(await browserWorkspace.confirmUpload())) {
+    return { ok: false, summary: null, error: UNCONFIRMED_WORKSPACE };
+  }
   const form = new FormData();
   for (const f of files) form.append("files", f, f.name);
   if (mapping) form.append("mapping", mapping, mapping.name);
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/identity/library/onboard`, {
+    res = await workspaceFetchRequired(`${API_BASE}/identity/library/onboard`, {
       method: "POST",
       body: form,
     });
@@ -50,7 +54,7 @@ export async function onboardLibrary(
 /** The org's current library size + a recent slice. Throws on failure (the caller
  *  renders a quiet "—"). */
 export async function fetchLibrary(): Promise<LibraryStatus> {
-  const res = await fetch(`${API_BASE}/identity/library`, { cache: "no-store" });
+  const res = await workspaceFetch(`${API_BASE}/identity/library`, { cache: "no-store" });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     const detail = (body && (body.detail || body.message)) || `Request failed (${res.status})`;

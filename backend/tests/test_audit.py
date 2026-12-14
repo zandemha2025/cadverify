@@ -114,31 +114,25 @@ async def test_log_action_propagates_commit_failure():
 
 @pytest.mark.asyncio
 async def test_api_key_creation_does_not_commit_when_audit_append_fails():
-    """The key secret is never committed without its durable creation event.
+    """A requested key cannot commit without a durable creation event."""
+    from fastapi import Response
 
-    Google sign-in's key is stored and audited by ``provisioning.insert_login_key``
-    (the sign-in key rules), so the append that fails is the one it calls."""
-    from src.auth import models, provisioning
+    from src.auth import keys_api
 
     session = AsyncMock()
-    insert_result = MagicMock()
-    insert_result.first.return_value = (123,)
-    session.execute.return_value = insert_result
+    session.__aenter__.return_value = session
     factory = MagicMock(return_value=session)
-    session.__aenter__ = AsyncMock(return_value=session)
-    session.__aexit__ = AsyncMock(return_value=False)
-
-    with patch.object(models, "_session", return_value=factory), patch(
-        "src.auth.org_context.resolve_org",
-        new=AsyncMock(return_value="org-1"),
+    with patch.object(keys_api, "_session", return_value=factory), patch.object(
+        keys_api, "_active_membership", new=AsyncMock(return_value=("org-1", "member"))
     ), patch.object(
-        provisioning,
-        "append_audit_entry",
-        new=AsyncMock(side_effect=RuntimeError("audit append failed")),
+        keys_api, "_insert_key", new=AsyncMock(return_value=(123, "prefix", "unused"))
+    ) as insert, patch.object(
+        keys_api, "append_audit_entry", new=AsyncMock(side_effect=RuntimeError("audit append failed"))
     ):
         with pytest.raises(RuntimeError, match="audit append failed"):
-            await models.create_api_key(7, "prod", "cv_abc", "idx", "hash")
+            await keys_api.create_key(keys_api.CreateIn(name="Analysis", scope="read"), Response(), user_id=7)
 
+    insert.assert_awaited_once()
     session.commit.assert_not_awaited()
 
 

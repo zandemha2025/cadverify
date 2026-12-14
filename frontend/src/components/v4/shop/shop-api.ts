@@ -5,6 +5,7 @@
  * and Actual costs pages read their numbers from.
  */
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 
 export class ShopApiError extends Error {
   readonly status: number;
@@ -35,7 +36,7 @@ export function detailText(body: unknown, status: number): string {
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { cache: "no-store", ...init });
+  const res = await workspaceFetchRequired(`${API_BASE}${path}`, { cache: "no-store", ...init });
   const text = await res.text();
   let body: unknown = null;
   try {

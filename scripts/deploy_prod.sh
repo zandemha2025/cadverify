@@ -1,20 +1,12 @@
 #!/usr/bin/env bash
-# Atomic 3-service production deploy for ScaleCAD on Render.
-#
-# Deploys cadverify-worker, cadverify-api and cadverify-web to the SAME commit
-# (default: origin/main) and verifies the deployed build afterwards:
-#   - API /health build_id must equal the deployed SHA
-#   - /health status must be ok with a live worker heartbeat
-#   - web deploy must be live and answer 200
-#
-# Every previous live deploy ID is printed first as a 1-click rollback anchor
-# (Render dashboard -> service -> deploys, or `render deploys list <id>`).
+# Roll out one ScaleCAD revision on Render. See docs/operations/production-deploys.md.
+# The worker must support the current schema. The new web requires the new API.
 #
 # Usage:
 #   scripts/deploy_prod.sh              # deploy origin/main tip
 #   scripts/deploy_prod.sh <sha>        # deploy an explicit commit
 #
-# Requires: git, curl, and an authenticated Render CLI (`render login`).
+# Requires git, curl, Python 3 and an authenticated Render CLI.
 
 set -euo pipefail
 
@@ -34,32 +26,44 @@ render whoami >/dev/null 2>&1 || die "Render CLI not authenticated (render login
 cd "$REPO_ROOT"
 git fetch origin main --quiet
 
-SHA="${1:-$(git rev-parse origin/main)}"
-git cat-file -e "${SHA}^{commit}" 2>/dev/null || die "commit ${SHA} not found locally"
+SHA="$(git rev-parse --verify --end-of-options "${1:-origin/main}^{commit}")" || die "Cannot resolve target commit"
+[[ "$SHA" =~ ^[a-f0-9]{40}$ ]] || die "Expected a full commit ID"
 if ! git merge-base --is-ancestor "$SHA" origin/main; then
   die "refusing: ${SHA} is not on origin/main"
 fi
 log "target commit: ${SHA} ($(git log -1 --format=%s "$SHA"))"
 
-rollback_anchor() {
+live_deploy() {
   render deploys list "$1" -o json 2>/dev/null | python3 -c '
-import json, sys
+import json, re, sys
+finished = {"live", "deactivated", "canceled", "build_failed", "update_failed", "pre_deploy_failed"}
 try:
-    d = json.load(sys.stdin)
-except Exception:
-    print("unknown"); raise SystemExit
-live = next((x for x in d if x.get("status") == "live"), None)
-if not live:
-    print("none"); raise SystemExit
-c = live.get("commit") or {}
-print(live["id"], "@", str(c.get("id", "?"))[:9])
-'
+    rows = json.load(sys.stdin)
+    if not isinstance(rows, list) or any(row["status"] not in finished for row in rows):
+        sys.exit(1)
+    live, = (row for row in rows if row["status"] == "live")
+    if live.get("serviceId", sys.argv[1]) != sys.argv[1]:
+        sys.exit(1)
+    sha = live["commit"]["id"]
+    if not re.fullmatch(r"dep-[a-z0-9]+", live["id"]) or not re.fullmatch(r"[a-f0-9]{40}", sha):
+        sys.exit(1)
+    print(live["id"], "@", sha)
+except (ValueError, TypeError, KeyError):
+    sys.exit(1)
+' "$1"
 }
 
-log "rollback anchors (current live deploys):"
-log "  api:    $(rollback_anchor "$API_SERVICE")"
-log "  worker: $(rollback_anchor "$WORKER_SERVICE")"
-log "  web:    $(rollback_anchor "$WEB_SERVICE")"
+record_anchor() {
+  local current
+  current="$(live_deploy "$2")" || die "Cannot identify one stable live $1 deploy before rollout"
+  log "  $1: $current"
+}
+
+on_target() {
+  local current
+  current="$(live_deploy "$1")" || return 1
+  [[ "${current##* }" == "$SHA" ]]
+}
 
 deploy_one() {
   local name="$1" id="$2"
@@ -68,48 +72,70 @@ deploy_one() {
     || die "${name} deploy failed; rollback via the anchors above"
 }
 
-# Worker first so it never lags the API that enqueues onto it.
-deploy_one worker "$WORKER_SERVICE"
-deploy_one api    "$API_SERVICE"
-deploy_one web    "$WEB_SERVICE"
-
-log "verifying API /health build parity (up to 60 min)..."
-# Render keeps the previous build serving until the new one flips, and the
-# flip can lag the deploy "Finished" timestamp by several minutes; 15 min
-# avoids crying FAIL on a healthy deploy that is still flipping.
-deadline=$((SECONDS + 3600))
-while (( SECONDS < deadline )); do
-  body="$(curl -fs --max-time 20 "$API_HEALTH" 2>/dev/null || true)"
-  if [ -n "$body" ]; then
-    if python3 - "$body" "$SHA" <<'PY'
+api_ready() {
+  curl -q -fs --max-time 20 -H 'Cache-Control: no-cache' --write-out '\n%{http_code}' "$API_HEALTH" |
+    python3 -c '
 import json, sys
+body, _, status = sys.stdin.read().rpartition("\n")
 try:
-    h = json.loads(sys.argv[1])
-except Exception:
+    h = json.loads(body)
+except ValueError:
     sys.exit(1)
 ok = (
-    h.get("build_id") == sys.argv[2]
+    status == "200" and isinstance(h, dict)
+    and h.get("build_id") == h.get("version") == sys.argv[1]
     and h.get("status") == "ok"
     and h.get("postgres") is True
-    and h.get("async", {}).get("worker") == "ok"
+    and isinstance(h.get("async"), dict)
+    and h["async"].get("redis") is True
+    and h["async"].get("worker") == "ok"
 )
 sys.exit(0 if ok else 1)
-PY
-    then
-      log "API verified: build_id == ${SHA:0:9}, status ok, worker heartbeat ok"
-      break
-    fi
-  fi
-  sleep 10
-done
-if (( SECONDS >= deadline )); then
-  die "API /health did not report build ${SHA:0:9} within 60 minutes — check 'render deploys list ${API_SERVICE}' before rolling back; the previous build keeps serving until the new one flips"
-fi
+' "$SHA"
+}
 
-log "verifying web answers..."
-code="$(curl -fs -o /dev/null -w '%{http_code}' --max-time 30 "$WEB_URL" || true)"
-[ "$code" = "200" ] || die "web returned HTTP ${code} (expected 200)"
+web_ready() {
+  # Only the final GET response counts, excluding interim or proxy headers.
+  curl -q -fs --max-time 30 -H 'Cache-Control: no-cache' --dump-header - --output /dev/null "$WEB_URL" |
+    python3 -c '
+import sys
+from email.parser import BytesHeaderParser
+block = sys.stdin.buffer.read().replace(b"\r\n", b"\n").strip().split(b"\n\n")[-1]
+status, _, fields = block.partition(b"\n")
+if not status.startswith(b"HTTP/") or status.split()[1:2] != [b"200"]:
+    sys.exit(1)
+headers = BytesHeaderParser().parsebytes(fields)
+builds = headers.get_all("X-ProofShape-Build", [])
+sys.exit(0 if not headers.defects and builds == [sys.argv[1]] else 1)
+' "$SHA"
+}
 
-log "OK: worker + api + web live on ${SHA:0:9}, build parity verified."
-log "web build parity is enforced by deploying the same SHA above; the web has"
-log "no /health endpoint, so its check is deploy status + HTTP 200."
+wait_for() {
+  local label="$1" deadline=$((SECONDS + $2 * 60))
+  shift 2
+  log "verifying $label"
+  while (( SECONDS < deadline )); do
+    if "$@"; then return 0; fi
+    sleep 10
+  done
+  die "$label did not verify ${SHA:0:9}. Check the live deploys before rollback."
+}
+
+backend_ready() {
+  api_ready && on_target "$WORKER_SERVICE" && on_target "$API_SERVICE"
+}
+
+log "rollback anchors (web first if rollback is needed)"
+record_anchor web "$WEB_SERVICE"
+record_anchor api "$API_SERVICE"
+record_anchor worker "$WORKER_SERVICE"
+
+deploy_one worker "$WORKER_SERVICE"
+wait_for "live worker commit" 10 on_target "$WORKER_SERVICE"
+deploy_one api "$API_SERVICE"
+# A completed build can precede the switch of public API traffic.
+wait_for "worker, API and served /health" 60 backend_ready
+deploy_one web "$WEB_SERVICE"
+wait_for "served web build at /login" 10 web_ready
+on_target "$WEB_SERVICE" && backend_ready || die "Live builds or API health changed during the web rollout"
+log "OK: worker, API and web verified on ${SHA}"

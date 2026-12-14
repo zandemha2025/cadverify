@@ -101,7 +101,7 @@
 .ob .tbl:focus-visible{outline:2px solid var(--file);outline-offset:-2px;border-radius:12px}
 .ob .tr{display:grid;grid-template-columns:minmax(150px,1.4fr) minmax(110px,1fr) minmax(110px,1fr) 70px;gap:10px;align-items:baseline;min-width:470px;padding:7px 8px;border-top:1px solid rgba(20,24,31,.07);font-size:13.5px}
 .ob .tr.th{border-top:0;font-size:12px;font-weight:600;color:var(--ink3)}
-.ob .tr>span{text-align:right}
+.ob .tr>span{min-width:0;text-align:right;overflow-wrap:anywhere}
 .ob .tr>span:first-child{text-align:left}
 .ob .tr small{display:block;font-size:11.5px;color:var(--ink3)}
 .ob .tr .x{color:var(--bad);font-size:12.5px;font-weight:500}
@@ -261,6 +261,18 @@
 .ob .pkrow>a{grid-column:2}
 .ob .pkrow .c{display:none}
 .ob .rc-back{padding:12px}
+}
+
+/* Put the process above the three amounts when four columns would crowd each other. */
+@media (max-width:500px){
+.ob .tbl .tr{grid-template-columns:1fr 1fr minmax(54px,.7fr);align-items:start;gap:6px 10px;padding-block:12px}
+.ob .tbl .tr.th{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ob .tbl [role=rowheader]{grid-column:1/-1;font-size:14px;font-weight:600}
+.ob .tbl [role=cell]{text-align:left;font-variant-numeric:tabular-nums}
+.ob .tbl [role=cell]::before{display:block;color:var(--ink3);font-size:11.5px;font-weight:500;margin-bottom:2px}
+.ob .tbl [role=cell]:nth-child(2)::before{content:"A" / ""}
+.ob .tbl [role=cell]:nth-child(3)::before{content:"B" / ""}
+.ob .tbl [role=cell]:nth-child(4)::before{content:"B vs A" / ""}
 }
 
 /* A picked record's or package's sheet scrolls itself into view on a phone (buyer-17). */

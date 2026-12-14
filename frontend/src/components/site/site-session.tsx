@@ -1,5 +1,5 @@
 import { challengeSiteKey, passwordAccess } from "@/lib/public-signup";
-import { getPlans } from "@/lib/plans";
+import { getSignupLimits } from "@/lib/plans";
 import { SignedInProvider } from "./signed-in";
 import { headers } from "next/headers";
 import { getUser } from "@/lib/dal";
@@ -8,7 +8,7 @@ import { backendUrl } from "@/lib/api-base";
 import { SiteSessionProvider, type SiteSession } from "./site-shell";
 
 export async function SiteSessionBoundary({ children }: { children: React.ReactNode }) {
-  const [user, { free }] = await Promise.all([getUser(), getPlans()]);
+  const [user, freeChecks] = await Promise.all([getUser(), getSignupLimits()]);
   let usage: SiteSession["usage"] = null;
   if (user) {
     try {
@@ -21,8 +21,8 @@ export async function SiteSessionBoundary({ children }: { children: React.ReactN
     } catch { /* Usage is optional; never invent an allowance during an outage. */ }
   }
   const session: SiteSession = {
-    freeChecks: { work: free.work_checks, personal: free.personal_checks },
-    user: user ? { email: user.email } : null,
+    freeChecks,
+    user: user ? { id: user.id, email: user.email } : null,
     usage,
     passwordSignup: passwordAccess(process.env).signUp,
     siteKey: process.env.MAGIC_LINK_UI_ENABLED === "1"

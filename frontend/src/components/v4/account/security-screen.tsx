@@ -10,6 +10,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { useAuth } from "@/components/ui/auth-provider";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { Chip, Content, KV, Panel, Sheet } from "../ui";
@@ -38,7 +39,7 @@ export function SecurityScreen({ authMode, magicLink, hasPassword }: { authMode:
   async function signOutOthers() {
     setOthers("busy");
     try {
-      const res = await fetch("/api/auth/two-step/sign-out-others", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      const res = await workspaceFetchRequired("/api/auth/two-step/sign-out-others", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       setOthers(res.ok ? "done" : "failed");
     } catch {
       setOthers("failed");
@@ -221,7 +222,7 @@ function PasswordPanel({ hasPassword, onSet, linkOn }: { hasPassword: boolean; o
     setErr(null);
     setBusy(true);
     try {
-      const res = await fetch("/api/auth/password/initialize", {
+      const res = await workspaceFetchRequired("/api/auth/password/initialize", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ password: next, ...(hasPassword ? { current_password: current } : {}) }),

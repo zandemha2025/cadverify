@@ -5,6 +5,7 @@
  * visitor's IP).
  */
 import { API_BASE } from "@/lib/api-base";
+import { accountHeaders, workspaceFetch, workspaceFetchRequired } from "@/lib/workspace-binding";
 import type { AccountPreview, ExpiryChoice, LinkStatus, OrgPreview, PartPreview, Receipt } from "./words";
 
 export class DataApiError extends Error {
@@ -36,10 +37,10 @@ function message(body: unknown, status: number): { text: string; code: string | 
   return { text: `The server answered ${status}.`, code: null };
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+async function call<T>(path: string, init?: RequestInit, send: typeof workspaceFetch = workspaceFetchRequired): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { cache: "no-store", ...init });
+    res = await send(`${API_BASE}${path}`, { cache: "no-store", ...init });
   } catch {
     throw new DataApiError("The server couldn't be reached. Check your connection and retry.", 0);
   }
@@ -51,8 +52,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-function jsonBody(method: string, payload: unknown): RequestInit {
-  return { method, headers: { "content-type": "application/json" }, body: JSON.stringify(payload) };
+function jsonBody(method: string, payload: unknown, headers: Record<string, string> = {}): RequestInit {
+  return { method, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(payload) };
 }
 
 const enc = encodeURIComponent;
@@ -73,13 +74,14 @@ export function deleteOrg(confirmName: string, keepPlan = false): Promise<Receip
   return call<Receipt>("/orgs/current/delete", jsonBody("POST", { confirm_name: confirmName, keep_plan: keepPlan }));
 }
 
-export function accountDeletionPreview(): Promise<AccountPreview> {
-  return call<AccountPreview>("/account/deletion-preview");
+export async function accountDeletionPreview(userId: number): Promise<AccountPreview> {
+  return call<AccountPreview>("/account/deletion-preview", { headers: accountHeaders(userId) }, workspaceFetch);
 }
 
 /** Deletes the signed-in person's account. The session stops working on the server at once. */
-export function deleteAccount(confirmEmail: string): Promise<Receipt> {
-  return call<Receipt>("/account/delete", jsonBody("POST", { confirm_email: confirmEmail }));
+export async function deleteAccount(confirmEmail: string, userId: number): Promise<Receipt> {
+  const init = jsonBody("POST", { confirm_email: confirmEmail }, accountHeaders(userId));
+  return call<Receipt>("/account/delete", init, workspaceFetch);
 }
 
 export function deletionStatus(id: string): Promise<Receipt> {

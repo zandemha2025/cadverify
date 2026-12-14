@@ -23,6 +23,9 @@ import { usePathname } from "next/navigation";
 import { listBatches } from "@/lib/api/batch";
 import { runCounts, runCountsLine, runWork } from "../many/batch-model";
 import { API_BASE } from "@/lib/api-base";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
+import { invalidateSavedParts } from "../home/cache";
+import { completedCheck, type CheckReceipt } from "../part/checked-record";
 import { keptWorkLine, type KeptJobStatus } from "../part/kept-job-model";
 import { pendingUploads } from "@/lib/api/part-upload";
 import { NEW_RUN_HREF } from "../many/catalog-routes";
@@ -221,15 +224,13 @@ const STAGE_WORDS: Record<string, string> = {
   pricing: "Pricing",
 };
 
-interface ServerCheckRow {
+interface ServerCheckRow extends CheckReceipt {
   check_id: string;
   status: string;
   stage: string;
   progress: number | null;
   filename: string | null;
   part_filename: string | null;
-  mesh_hash: string | null;
-  geometry_invalid?: string | null;
   error: { message: string } | null;
   /** "kept": a big kept part's re-price or repair (action "recheck" / "repair"), not an upload's check. */
   source?: string;
@@ -272,7 +273,7 @@ function useStoredChecks(pathname: string) {
     const tick = async () => {
       let next = 30_000;
       try {
-        const res = await fetch(`${API_BASE}/checks?limit=10`, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
+        const res = await workspaceFetchRequired(`${API_BASE}/checks?limit=10`, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
         if (!res.ok) throw new Error(String(res.status));
         const body = (await res.json()) as { checks: ServerCheckRow[] };
         if (!live) return;
@@ -285,6 +286,7 @@ function useStoredChecks(pathname: string) {
           const name = c.part_filename ?? c.filename ?? "part";
           const known = items.get(key);
           const followed = known ? known.state === "running" : previous.has(key);
+          if (followed && c.status === "done") invalidateSavedParts();
           if (c.source === "kept") {
             // A big kept part's re-price or repair: its own words, linking to the part.
             const line = keptWorkLine({ ...c, status: c.status as KeptJobStatus["status"], error: c.error ? { code: "", message: c.error.message } : null, part_url: c.part_url ?? null });
@@ -299,13 +301,14 @@ function useStoredChecks(pathname: string) {
             registerWork({ key, href: `/app/check?job=${encodeURIComponent(c.check_id)}`, persist: true, state: "running", label: fetching ? (c.part_filename ?? c.filename ? `Importing ${name}` : `Importing from ${from}`) : `Checking ${name}`, detail: c.waiting_for_room ? "Waiting for room on the checker" : fetching ? (c.part_filename ?? c.filename ? `Fetching from ${from}` : "Fetching the file") : STAGE_WORDS[c.stage] ?? "Checking", progress: c.progress });
           } else if (followed) {
             const ok = c.status === "done";
+            const answer = completedCheck(c);
             registerWork({
               key,
-              href: ok && c.mesh_hash && !c.geometry_invalid ? `/app/part/${encodeURIComponent(c.mesh_hash)}` : `/app/check?job=${encodeURIComponent(c.check_id)}`,
+              href: ok && answer.priceHref ? answer.priceHref : `/app/check?job=${encodeURIComponent(c.check_id)}`,
               persist: true,
               state: ok ? "done" : "stopped",
               label: ok ? `Checked ${name}` : `${name}: not checked`,
-              detail: ok ? (c.geometry_invalid ? "Not a closed solid" : "Ready") : c.error?.message?.split(". ")[0] ?? "The check didn’t finish",
+              detail: ok ? answer.detail : c.error?.message?.split(". ")[0] ?? "The check didn’t finish",
               progress: 1,
             });
           }

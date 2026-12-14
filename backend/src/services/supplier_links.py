@@ -52,15 +52,8 @@ async def _part_context(session: AsyncSession, d: CostDecision) -> Optional[Part
 
 
 async def _cad_info(d: CostDecision) -> Optional[dict[str, Any]]:
-    from src.services import kept_part_jobs
-
-    try:
-        info = await kept_part_jobs.kept_source_info(d.org_id, d.mesh_hash)
-    except Exception:  # noqa: BLE001
-        return None
-    if info is None or info.size > rfq._cad_max_bytes():
-        return None
-    return {"filename": rfq._cad_name(d.filename, info.suffix), "bytes": info.size, "suffix": info.suffix}
+    _, _, meta = await rfq._raw_cad_payload(None, d, True, read=False)
+    return meta if meta.get("included") else None
 
 
 async def record_request(session: AsyncSession, d: CostDecision, quantity: int | None) -> dict[str, Any]:
@@ -138,21 +131,15 @@ async def record_view(session: AsyncSession, d: CostDecision, short_id: str) -> 
 
 async def record_cad(session: AsyncSession, short_id: str) -> tuple[str, bytes]:
     """The CAD file of a record's working link, when its sharer included it."""
-    from src.services.source_artifact_service import read_source_artifact
-
     d = (await session.execute(select(CostDecision).where(CostDecision.share_short_id == short_id))
          ).scalar_one_or_none()
     d = share_links.public_or_raise(d, "Shared part not found")
     if not shows(d)["include_cad"]:
         raise HTTPException(status_code=404, detail="This link doesn't include the CAD file.")
-    info = await _cad_info(d)
-    if info is None:
-        raise HTTPException(status_code=404, detail="The CAD file isn't available any more.")
-    try:
-        data, _suffix = await read_source_artifact(d.org_id, d.mesh_hash, info["suffix"])
-    except Exception:  # noqa: BLE001
-        raise HTTPException(status_code=404, detail="The CAD file isn't available any more.")
-    return info["filename"], data
+    name, data, _ = await rfq._raw_cad_payload(None, d, True)
+    if not name or not data:
+        raise HTTPException(status_code=404, detail="The CAD file is unavailable.")
+    return name, data
 
 
 # ── packages ──────────────────────────────────────────────────────────────────
@@ -242,6 +229,7 @@ async def package_view(session: AsyncSession, short_id: str) -> dict[str, Any]:
     unit = await rfq._supplier_unit(session, pkg)
     terms = await outbound.org_names(session, pkg.org_id)
     items = [outbound.rfq_item(item, terms=terms) for item in pkg.items_json or []]
+    await rfq.resolve_package_cad(session, pkg, items, read=False)
     view = rfq.supplier_view(pkg, items, unit)
     for part in view["parts"]:
         part.pop("folder", None)

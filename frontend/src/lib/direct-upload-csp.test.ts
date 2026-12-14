@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { directUploadConnectOrigin } from "./direct-upload-csp.ts";
+import { directUploadConnectOrigin, uploadPlanOrigin } from "./direct-upload-csp.ts";
 
 test("accepts one exact HTTPS object-store origin", () => {
   assert.equal(
@@ -38,4 +38,20 @@ test("rejects broad, credentialed, and path-scoped CSP inputs", () => {
 test("empty configuration adds no connect source", () => {
   assert.equal(directUploadConnectOrigin(undefined, "dev"), null);
   assert.equal(directUploadConnectOrigin("  ", "production"), null);
+});
+
+test("only successful multipart initiation exposes the exact storage destination", () => {
+  const path = ["uploads", "multipart"];
+  const host = "https://objects.example";
+  for (const status of [200, 201]) {
+    assert.equal(uploadPlanOrigin("POST", path, status, host, "production"), host);
+  }
+  for (const status of [300, 401, 409, 503]) {
+    assert.equal(uploadPlanOrigin("POST", path, status, host), null);
+  }
+  assert.equal(uploadPlanOrigin("POST", path, 200, ""), null);
+  assert.equal(uploadPlanOrigin("GET", path, 200, host), null);
+  assert.equal(uploadPlanOrigin("POST", [...path, "finalize"], 200, host), null);
+  assert.equal(uploadPlanOrigin("POST", ["reconstruct"], 200, host), null);
+  assert.throws(() => uploadPlanOrigin("POST", path, 200, host + "/store", "production"));
 });

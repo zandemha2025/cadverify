@@ -8,6 +8,7 @@
  * which keeps any new session token server-side.
  */
 import * as React from "react";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { ManualKey, QrCode, RecoveryCodes, cleanCode, twoStepError } from "@/components/two-step/parts";
 import { Chip, Panel } from "../ui";
 
@@ -28,7 +29,7 @@ type Mode =
   | { kind: "prove"; purpose: "disable" | "recovery-codes" };
 
 async function call(action: string, method: "GET" | "POST", body?: unknown) {
-  const res = await fetch(`/api/auth/two-step/${action}`, {
+  const res = await workspaceFetchRequired(`/api/auth/two-step/${action}`, {
     method,
     headers: method === "POST" ? { "content-type": "application/json" } : undefined,
     body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,

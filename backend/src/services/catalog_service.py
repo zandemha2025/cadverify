@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional, Sequence
@@ -42,6 +43,7 @@ from sqlalchemy import and_, func, literal, select, true, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.analysis.process_names import PROCESS_NAME, process_label as shared_process_label
+from src.costing.price_scope import display_decision, eligible, priced_result, scoped_estimates
 from src.db.models import Analysis, CostDecision, PartContext, PartSummary
 from src.services import part_context_service as pcsvc
 
@@ -217,30 +219,39 @@ def make_now_estimate(cost_result_json: dict, *, at_opening_qty: bool = False,
     page show the same route and price (ce-19, me-22). Without a recommendation
     at that quantity, the make-now estimate there, as before.
     """
-    decision = cost_result_json.get("decision") or {}
-    proc = (decision.get("make_now_process") or "").strip()
-    if not proc:
-        return None
-    estimates = [e for e in cost_result_json.get("estimates") or [] if isinstance(e, dict)]
+    decision = display_decision(cost_result_json) or {}
+    proc = decision.get("make_now_process")
+    estimates = scoped_estimates(cost_result_json)
+    # Choose the lot before filtering. An excluded price cannot promote the
+    # first cheaper price at a different order size.
     if at_opening_qty:
         q = opening_qty(cost_result_json.get("quantities") or [e.get("quantity") for e in estimates], declared)
-        rec = (decision.get("recommendation") or {}).get(str(q)) or {}
-        if rec.get("process"):
-            picked = [e for e in estimates if e.get("process") == rec["process"] and e.get("quantity") == q]
-            if picked:
-                mat = rec.get("material")
-                return next((e for e in picked if mat and e.get("material") == mat), picked[0])
-    matches = [e for e in estimates if e.get("process") == proc]
+    else:
+        q = next((e.get("quantity") for e in estimates if proc and e.get("process") == proc), None)
+    if q is None:
+        return None
+    recs = decision.get("recommendation") or {}
+    rec = _lookup_by_qty(recs, q)
+    if rec is None and (q in recs or str(q) in recs):
+        return None
+    if not rec or (not at_opening_qty and rec.get("process") != proc):
+        rec = {}
+    process = rec.get("process") or proc
+    material = rec.get("material") or decision.get("make_now_material")
+    matches = [e for e in estimates if process and e.get("process") == process and e.get("quantity") == q
+               and (not material or not e.get("material") or e["material"] == material)]
     if not matches:
         return None
-    if at_opening_qty:
-        q = opening_qty(cost_result_json.get("quantities") or [e.get("quantity") for e in matches], declared)
-        at = [e for e in matches if e.get("quantity") == q]
-        if at:
-            rec = (decision.get("recommendation") or {}).get(str(q)) or {}
-            mat = rec.get("material") if rec.get("process") == proc else decision.get("make_now_material")
-            return next((e for e in at if mat and e.get("material") == mat), at[0])
-    return matches[0]
+    # The process estimate uses the owned machine's rate. When the job shop
+    # wins, the recommendation carries its price but no internal cost lines.
+    if rec.get("same_process_outside") is True:
+        amount = rec.get("unit_cost_usd")
+        if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not 0 <= amount < math.inf:
+            return None
+        return {"process": process, "material": material, "quantity": q, "unit_cost_usd": amount,
+                "dfm_ready": rec.get("dfm_ready", True), "same_process_outside": True}
+    est = next((e for e in matches if material and e.get("material") == material), matches[0])
+    return est if eligible(est) else None
 
 
 def _process_score(analysis_result_json: dict, process: str) -> Optional[dict]:
@@ -290,7 +301,7 @@ def derive_row(
 
     cost_json = cost.result_json if cost else {}
     an_json = analysis.result_json if analysis else {}
-    decision = (cost_json.get("decision") or {}) if cost else {}
+    decision = (display_decision(cost_json) or {}) if cost else {}
 
     lifecycle_state = _COSTED if cost is not None else _DRAFTED
 
@@ -305,10 +316,10 @@ def derive_row(
     recommended_route: Optional[dict] = None
     scoped_process = ""
     if cost is not None:
-        proc = (decision.get("make_now_process") or "").strip()
+        proc = (est or {}).get("process")
+        if not cost_json.get("estimates"):
+            proc = decision.get("make_now_process")
         if proc:
-            # ScaleCAD's pick at the opening quantity, the route the part page shows there.
-            proc = (est or {}).get("process") or proc
             scoped_process = proc
             recommended_route = {
                 "process": proc,
@@ -671,7 +682,7 @@ def derive_savings(cost_result_json: dict) -> Optional[dict]:
     keys on round-trip, so the recommendation lookup is string-key tolerant. No
     cheaper redesign at any qty → None (never a fabricated saving).
     """
-    decision = cost_result_json.get("decision") or {}
+    decision = display_decision(cost_result_json) or {}
     rec = decision.get("recommendation") or {}
     alt = decision.get("if_redesigned") or {}
     if not isinstance(rec, dict) or not isinstance(alt, dict):
@@ -767,7 +778,8 @@ def recommendation_basis_at_quantity(
     """
     if quantity is None:
         return None
-    decision = cost_result_json.get("decision") or {}
+    priced = priced_result(cost_result_json)
+    decision = priced.get("decision") or {}
     at_qty = _lookup_by_qty(decision.get("recommendation") or {}, quantity)
     if not isinstance(at_qty, dict):
         return None
@@ -780,23 +792,19 @@ def recommendation_basis_at_quantity(
         or usd <= 0
         or not process
         or at_qty.get("dfm_ready") is False
-        or at_qty.get("environment_excluded") is True
     ):
         return None
 
     estimate = next(
         (
             e
-            for e in cost_result_json.get("estimates") or []
-            if e.get("process") == process
+            for e in priced.get("estimates") or []
+            if isinstance(e, dict) and e.get("process") == process
             and str(e.get("quantity")) == str(quantity)
         ),
         None,
     )
-    if estimate and (
-        estimate.get("dfm_ready") is False
-        or estimate.get("environment_excluded") is True
-    ):
+    if estimate and estimate.get("dfm_ready") is False:
         return None
     confidence = (estimate or {}).get("confidence") or {}
     return {
@@ -817,7 +825,7 @@ def savings_at_quantity(
     basis = recommendation_basis_at_quantity(cost_result_json, quantity)
     if basis is None or quantity is None:
         return None
-    decision = cost_result_json.get("decision") or {}
+    decision = display_decision(cost_result_json) or {}
     alternative = _lookup_by_qty(decision.get("if_redesigned") or {}, quantity)
     if not isinstance(alternative, dict):
         return None
@@ -854,13 +862,8 @@ def annualization_at_quantity(
         }
     basis = recommendation_basis_at_quantity(cost_result_json, annual_volume)
     if basis is None:
-        available = sorted(
-            (
-                int(q)
-                for q in ((cost_result_json.get("decision") or {}).get("recommendation") or {})
-                if str(q).isdigit()
-            )
-        )
+        recommendations = (display_decision(cost_result_json) or {}).get("recommendation") or {}
+        available = sorted(int(q) for q, pick in recommendations.items() if pick and str(q).isdigit())
         available_text = ", ".join(str(q) for q in available) or "none"
         return {
             "annualized_unit_cost": None,
@@ -1001,7 +1004,7 @@ async def build_portfolio(session: AsyncSession, org_id: Optional[str]) -> dict:
 
         base = derive_row(part_key=mesh, analysis=analysis_ref, cost=cost_ref)
         cost_json = cost_ref.result_json or {}
-        decision = cost_json.get("decision") or {}
+        decision = display_decision(cost_json) or {}
         unit_cost = base.get("unit_cost")
         pp = base.get("provenance_posture")
 
@@ -1028,10 +1031,7 @@ async def build_portfolio(session: AsyncSession, org_id: Optional[str]) -> dict:
             "savings": savings,
         }
         if savings is None:
-            row["reason"] = (
-                "no engine-computed cheaper alternative "
-                "(make-as-is is cheapest at every quoted quantity)"
-            )
+            row["reason"] = "no engine-computed cheaper alternative among comparable finished parts"
 
         # Additive declared-context enrichment (only when the org has declared
         # at least one context — otherwise the row is byte-identical to today).
@@ -1803,7 +1803,7 @@ def route_at_quantity(result_json: dict, annual_volume: Optional[int],
     the make-now route, which may be a process you don't own); else the engine's
     pick. Engine numbers only; None when the record has no recommendation.
     """
-    decision = (result_json or {}).get("decision") or {}
+    decision = display_decision(result_json or {}) or {}
     rec = decision.get("recommendation") or {}
     if not isinstance(rec, dict) or not rec:
         return None
@@ -1811,8 +1811,10 @@ def route_at_quantity(result_json: dict, annual_volume: Optional[int],
     if not qs:
         return None
     q = annual_volume if annual_volume in qs else next((x for x in qs if x > 1), qs[0])
-    r = rec.get(str(q)) or {}
-    opt = (decision.get("options") or {}).get(str(q)) or {}
+    r = _lookup_by_qty(rec, q)
+    if not r:
+        return None
+    opt = _lookup_by_qty(decision.get("options") or {}, q) or {}
     inside = opt.get("in_house") or {}
     if not inside.get("process"):
         # No in-house side priced at this quantity: the machine the fit chose, unpriced.

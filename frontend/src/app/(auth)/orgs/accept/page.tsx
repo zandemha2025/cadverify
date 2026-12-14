@@ -15,6 +15,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
+import { AUTH_HOME as HOME } from "@/lib/auth-landing";
 import { AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
 import { Spinner } from "@/components/ui/spinner";
 import { UI_V4 } from "@/lib/ui-v4-flag";
@@ -23,7 +24,6 @@ import { fetchInviteSummary, roleMeans, roleWord } from "@/components/v4/moments
 
 const ACCEPT_PATH = "/api/proxy/orgs/invites/accept";
 const PREVIEW_PATH = "/api/proxy/orgs/invites/preview";
-const HOME = "/verify";
 
 type Access = "invitee" | "signed_out" | "other_account" | "unknown";
 

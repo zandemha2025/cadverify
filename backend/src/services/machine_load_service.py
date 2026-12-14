@@ -49,6 +49,8 @@ from sqlalchemy import literal_column, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.costing.price_scope import display_decision, eligible, scoped_estimates
+
 DEFAULT_QUANTITY = 100
 TOP_PARTS = 10
 # The standard quantities every check prices; a part's own quantity takes the place of the nearest inner one.
@@ -187,8 +189,8 @@ def overloaded_words(rows: Iterable[dict]) -> list[str]:
 def _hours_each(result: dict, process: str, qty: int) -> Optional[float]:
     """Machine hours per part for ``process`` at exactly ``qty``: the cheapest such estimate's cycle_time."""
     best = None
-    for e in result.get("estimates") or []:
-        if not isinstance(e, dict) or e.get("process") != process or e.get("quantity") != qty:
+    for e in scoped_estimates(result):
+        if e.get("process") != process or e.get("quantity") != qty or not eligible(e):
             continue
         if best is None or (_num(e.get("unit_cost_usd")) or 0) < (_num(best.get("unit_cost_usd")) or 0):
             best = e
@@ -272,7 +274,7 @@ def part_load(result: Optional[dict], disposition: Optional[str], basis: Optiona
     if v.get("verdict") in IN_HOUSE and (resource.get("machine") or v.get("best_machine")):
         process = resource.get("process")
         machine = resource.get("machine") or v.get("best_machine")
-        options = (result.get("decision") or {}).get("options") or {}
+        options = (display_decision(result) or {}).get("options") or {}
         opt = options.get(str(qty)) if isinstance(options, dict) else None
         inside = (opt or {}).get("in_house") if isinstance(opt, dict) else None
         if isinstance(inside, dict) and inside.get("process"):

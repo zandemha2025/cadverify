@@ -168,6 +168,13 @@ jobs:
           pip install --require-hashes -r requirements-prod.lock
           pip install -r requirements-test.txt
 
+      - name: Typecheck
+        run: |
+          pip install pyright==1.1.411
+          mkdir -p build
+          pyright src/ --pythonversion 3.12 --pythonpath "$(python -c 'import sys; print(sys.executable)')" --outputjson > build/pyright-report.json || true
+          python3 scripts/ci/check_pyright_baseline.py build/pyright-report.json
+
       - name: Real-database migration smoke (upgrade -> downgrade -> upgrade)
         # Proves the migration chain actually runs against Postgres and is
         # reversible — test_migration_*.py only mocks alembic.op and proves
@@ -197,17 +204,6 @@ jobs:
         run: |
           alembic heads
           pytest tests/test_migration_*.py -q
-
-      - name: Typecheck
-        run: |
-          pip install pyright==1.1.411
-          mkdir -p build
-          pyright src/ --pythonversion 3.12 --pythonpath "$(python -c 'import sys; print(sys.executable)')" --outputjson > build/pyright-report.json || true
-          python3 scripts/ci/check_pyright_baseline.py build/pyright-report.json
-        # Blocking (F-ARCH-7): was continue-on-error: true, silently never
-        # gating anything. It is now a real regression ratchet against
-        # scripts/ci/pyright_baseline.txt — see that file + the checker
-        # script's docstring for why it isn't a flat "0 errors" gate yet.
 
   route-auth-coverage:
     name: Every /api/v1 route calls require_api_key
@@ -444,7 +440,7 @@ jobs:
         if: matrix.mode == 'legacy'
         run: |
           set -euo pipefail
-          scripts/enterprise/prove.sh
+          scripts/enterprise/prove.sh "$RUNNER_TEMP/release-model"
           python -m unittest discover -s scripts/enterprise -p 'test_*.py'
           if ! command -v initdb >/dev/null; then
             (cd "$RUNNER_TEMP" && apt-get download postgresql-16 && dpkg-deb -x postgresql-16_*.deb pg)
@@ -452,6 +448,25 @@ jobs:
           fi
           frontend/node_modules/.bin/playwright-core install --only-shell chromium
           scripts/enterprise/verify.sh "$RUNNER_TEMP/supplier-proof"
+
+      - name: Retain bounded model and HTTP control evidence
+        if: always() && matrix.mode == 'legacy'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: draft-release-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/release-model/*.log
+            ${{ runner.temp }}/supplier-proof/control.log
+            ${{ runner.temp }}/supplier-proof/base.txt
+          if-no-files-found: warn
+
+      - name: Create a temporary email-link secret for the disposable app
+        if: matrix.mode == 'conversion'
+        run: |
+          secret="$(openssl rand -base64 32)"
+          printf '::add-mask::%s\n' "$secret"
+          printf 'MAGIC_LINK_SECRET=%s\n' "$secret" >> "$GITHUB_ENV"
 
       - name: Start full local app
         id: local_app
@@ -482,14 +497,22 @@ jobs:
       - name: Verify homepage, account and two private part results
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
         id: first_part
+        timeout-minutes: 8
         run: node frontend/scripts/site-conversion.mjs
 
       - name: Verify email signup after a client-side sign-in transition
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.first_part.outcome != 'skipped' }}
+        timeout-minutes: 8
         run: node frontend/scripts/site-redesign-states.mjs
+
+      - name: Check passwordless workspace entry, one-time use and account records
+        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        timeout-minutes: 8
+        run: node frontend/scripts/account-landing.mjs
 
       - name: Keep private previews scoped to a workspace and test deletion
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        timeout-minutes: 8
         run: node frontend/scripts/workspace-privacy.mjs
 
       - name: Run human and enterprise browser journeys

@@ -106,7 +106,10 @@ export function BreakevenChart({
   // one row per sampled quantity; one key per process
   const data = samples.map((q) => {
     const row: Record<string, number> = { qty: q };
-    for (const c of curves) row[c.process] = Number(unitCostAt(c, q).toFixed(2));
+    for (const c of curves) {
+      const unit = unitCostAt(c, q);
+      if (Number.isFinite(unit)) row[c.process] = Number(unit.toFixed(2));
+    }
     return row;
   });
 

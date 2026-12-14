@@ -22,6 +22,7 @@ from src.auth.models import (
     lookup_session_user,
     touch_last_used,
 )
+from src.auth.workspace_binding import check_account
 from src.config.production import is_production
 
 
@@ -218,6 +219,7 @@ async def require_api_key(
                 raise _403_deactivated()
             if row is not None and row.session_version != payload.session_version:
                 raise _401("session_revoked", "Dashboard session revoked. Log in again.")
+            check_account(request, payload.user_id, COOKIE_NAME)
             role = row.role if row is not None else "analyst"
             user = AuthedUser(
                 user_id=payload.user_id,

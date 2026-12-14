@@ -1,3 +1,4 @@
+import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "../../../lib/api-base.ts";
 
 /**
@@ -20,7 +21,7 @@ export function retireLegacyPreviews(): Promise<boolean> {
 /** Is the exact uploaded file kept in the active organization? A failed check is unknown. */
 export async function fetchSourceKept(key: string): Promise<boolean | null> {
   try {
-    const res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/source-status`, { cache: "no-store" });
+    const res = await workspaceFetchRequired(`${API_BASE}/parts/${encodeURIComponent(key)}/source-status`, { cache: "no-store" });
     if (res.status === 404) return false;
     if (!res.ok) return null;
     const body = await res.json();

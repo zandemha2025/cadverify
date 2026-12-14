@@ -43,6 +43,8 @@ from typing import Any, Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.costing.price_scope import display_decision, eligible, omissions, scoped_estimates
+
 # ---------------------------------------------------------------------------
 # Pure slimming
 # ---------------------------------------------------------------------------
@@ -85,6 +87,12 @@ def _slim_estimate(e: Any) -> Any:
     if not isinstance(e, dict):
         return e
     out = _pick(e, _ESTIMATE_KEYS)
+    if "spec_excluded" in e:
+        out["spec_excluded"] = e["spec_excluded"]
+    if omissions(e):
+        out["route_complete"] = False
+    if "unit_cost_usd" in out and not eligible(out):
+        out["unit_cost_usd"] = None
     if isinstance(out.get("confidence"), dict):
         out["confidence"] = _pick(out["confidence"], ("validated",))
     if isinstance(out.get("drivers"), list):
@@ -98,7 +106,9 @@ def slim_cost(result_json: Any) -> Any:
         return result_json
     out = _pick(result_json, _COST_KEYS)
     if isinstance(out.get("estimates"), list):
-        out["estimates"] = [_slim_estimate(e) for e in out["estimates"]]
+        out["estimates"] = [_slim_estimate(e) for e in scoped_estimates(result_json)]
+    if isinstance(out.get("decision"), dict):
+        out["decision"] = display_decision(out)
     if isinstance(out.get("rate_card"), dict):
         out["rate_card"] = _pick(out["rate_card"], ("version",))
     if isinstance(out.get("verification"), dict):
@@ -113,9 +123,8 @@ def _arrow(value: Any, key: str) -> Any:
 
 def route_slice(slim: Any) -> dict:
     """The decision slice the makeability drill-down prices each part at its own
-    quantity from (``catalog_service.route_at_quantity``), built from slim
-    inputs exactly as its SQL ``jsonb_build_object`` built it from the column."""
-    decision = _arrow(slim, "decision")
+    quantity from. Check the estimates before dropping them from this slice."""
+    decision = display_decision(slim) if isinstance(slim, dict) else None
     return {
         "decision": {
             "recommendation": _arrow(decision, "recommendation"),

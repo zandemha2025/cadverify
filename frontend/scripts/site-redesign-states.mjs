@@ -14,6 +14,7 @@ import { checkNoFileControls, checkPublicPage, watchPublicFiles } from '../../sc
 // Deliberate boundary fixtures: exercise Next's real server/session/proxy code;
 // never send email or grant an actual account during a marketing UI check.
 let sendStatus = 503;
+let plansReady = false;
 let logoutStatus = 503;
 let receivedEmail;
 let receivedNext;
@@ -25,7 +26,11 @@ const backend = createServer(async (req, res) => {
     if (!req.headers.cookie?.includes('dash_session=site-test')) { res.statusCode=401; res.end('{}'); return; }
     res.end(JSON.stringify({ id: 1, email: 'engineer@factory.example', role: 'member', auth_provider: 'magic_link' }));
   } else if (req.url === '/auth/me/usage') res.end(JSON.stringify({ cap: 15, remaining: 12 }));
-  else if (req.url === '/auth/logout-all') { res.statusCode=logoutStatus; res.end('{}'); }
+  else if (req.url === '/billing/plans') {
+    res.statusCode = plansReady ? 200 : 503;
+    res.end(plansReady ? JSON.stringify({free:{work_checks:15,personal_checks:3,catalog_parts:50,phone_verification_required:true}}) : '{}');
+  }
+  else if (req.url === '/auth/logout-all') { res.statusCode=logoutStatus; res.end(logoutStatus===200 ? '{"ok":true,"session_version":2}' : '{}'); }
   else if (req.url === '/auth/magic/start') {
     magicRequests++;
     const data=await new Response(req,{headers:{"content-type":req.headers["content-type"]}}).formData();
@@ -96,10 +101,13 @@ async function startApp(mode) {
       tail=message.slice(-8);
     });
   }
-  for(let i=0;i<150;i++) {
+  const deadline = performance.now() + 30_000;
+  while (performance.now() < deadline) {
     if(app.exitCode!==null || app.signalCode!==null) throw new Error('Next stopped before readiness');
-    if(ready && await fetch(httpBase,{signal:AbortSignal.timeout(5000)}).then(r=>r.ok).catch(()=>false)) return;
-    await new Promise(r=>setTimeout(r,200));
+    const timeout = Math.max(1, Math.min(5000, Math.floor(deadline - performance.now())));
+    if (ready && await fetch(httpBase, { signal: AbortSignal.timeout(timeout) }).then(r => r.ok).catch(() => false)) return;
+    const remaining = deadline - performance.now();
+    if (remaining > 0) await new Promise(r => setTimeout(r, Math.min(200, remaining)));
   }
   throw new Error('Site fixture did not start');
 }
@@ -121,6 +129,46 @@ async function companyLink(name) {
 
 // Map the site's origin to the loopback server. Intercept the vendor loader
 // before it can leave the browser and allow only GETs on this local fixture.
+async function conflictingAccounts() {
+  const ctx = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:320, height:740}});
+  const target = new URL(base);
+  target.hostname = 'signin.scalecad.ai';
+  try {
+    const cookie = {name:'dash_session', path:'/', secure:true, httpOnly:true, sameSite:'Lax'};
+    await ctx.addCookies([
+      {...cookie, domain:target.hostname, value:'site-test'},
+      {...cookie, domain:'.scalecad.ai', value:'older'},
+    ]);
+    assert.equal((await ctx.cookies(target.href)).filter(c=>c.name===cookie.name).length, 2);
+    const tab = await ctx.newPage();
+    for (const path of ['/login/complete', workspace]) {
+      const result = await tab.goto(target.origin+path);
+      assert.equal(result.status(), 409);
+      assert.equal(result.headers()['cache-control'], 'no-store');
+      assert.equal(tab.url(), target.origin+path);
+      assert.match(await tab.locator('body').innerText(), /clear site data/);
+      assert.doesNotMatch(await tab.locator('body').innerText(), /site-test|engineer@|older/);
+      assert.equal(await tab.locator('input[type=file]').count(), 0);
+    }
+    await tab.screenshot({path:new URL('session-conflict-320.png',output).pathname});
+    evidence.checks.push('A host-only login and a different shared session stop before opening either workspace');
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function previousCampaign(tab) {
+  await tab.evaluate(() => {
+    sessionStorage.setItem('scalecad_attribution', JSON.stringify({utm_campaign:'Spring-order'}));
+    sessionStorage.setItem('scalecad_attribution_account', '1');
+  });
+  assert.deepEqual(await campaignKeys(tab), [true, true]);
+}
+
+const campaignKeys = tab => tab.evaluate(() =>
+  ['scalecad_attribution', 'scalecad_attribution_account'].map(name => sessionStorage.getItem(name) !== null)
+);
+
 async function quotaWithdrawal(mode) {
   const url = new URL(base);
   url.hostname = 'scalecad.ai';
@@ -176,6 +224,7 @@ async function quotaWithdrawal(mode) {
     const dialog = page.getByRole('dialog', {name:'Privacy choices'});
     await choices.click();
     assert.equal(await dialog.locator('input:checked').count(), 3);
+    await previousCampaign(page);
     const decline = dialog.getByRole('button', {name:'Decline all'});
     if (mode === 'page') {
       await decline.click();
@@ -184,13 +233,20 @@ async function quotaWithdrawal(mode) {
       assert.match(await warning.innerText(), /Visitor identification may still be running/);
       await warning.scrollIntoViewIfNeeded();
       await page.screenshot({path:new URL('locked-storage-320.png',output).pathname, animations:'disabled'});
+      assert.deepEqual(await campaignKeys(page), [false, false]);
       assert.equal(loads, 1);
       assert.equal(visitors, 1);
       evidence.checks.push('Blocked browser and tab storage explains how to stop a loaded script without a blind reload');
       return;
     }
     await Promise.all([page.waitForEvent('load'), decline.click()]);
-    await page.waitForLoadState('networkidle');
+    // Verify that the new document has read the saved choices. A network
+    // connection can stay open for the lifetime of the page.
+    if (mode === 'quota') {
+      await choices.click();
+      await dialog.waitFor();
+      assert.equal(await dialog.locator('input:checked').count(), 0);
+    }
     assert.equal(loads, 2);
     assert.equal(visitors, 1, 'A storage error must not restart visitor identification');
     if (mode === 'tab') {
@@ -201,13 +257,14 @@ async function quotaWithdrawal(mode) {
     } else {
       assert.deepEqual(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), [key,old]), [null,null]);
     }
-    await page.reload({waitUntil:'networkidle'});
+    await page.reload({waitUntil:'load'});
     if (mode === 'tab') await page.getByRole('button', {name:'Dismiss', exact:true}).click();
     await choices.click();
     await dialog.waitFor();
     assert.equal(await dialog.locator('input:checked').count(), 0);
     assert.equal(visitors, 1);
     assert.equal(loads, 3);
+    assert.deepEqual(await campaignKeys(page), [false, false]);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.screenshot({path:new URL('withdrawal-'+mode+'-320.png',output).pathname, animations:'disabled'});
     evidence.checks.push(mode === 'tab' ? 'When removal fails the tab stays opted out after two reloads and explains the scope'
@@ -220,7 +277,7 @@ async function quotaWithdrawal(mode) {
 try {
   await mkdir(output,{recursive:true});
   await startApp('magic');
-  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server','--host-resolver-rules=MAP scalecad.ai 127.0.0.1', ...(process.env.CI?['--no-sandbox','--disable-dev-shm-usage']:[])]});
+  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server','--host-resolver-rules=MAP scalecad.ai 127.0.0.1, MAP signin.scalecad.ai 127.0.0.1', ...(process.env.CI?['--no-sandbox','--disable-dev-shm-usage']:[])]});
   const context=await browser.newContext({ignoreHTTPSErrors:true});
   page=await context.newPage();
   page.on('pageerror', error => browserErrors.push(error.name));
@@ -258,6 +315,17 @@ try {
     }, csp);
     assert(present, "The new challenge script must carry this document’s nonce");
   }
+  await page.goto(base+'/signup');
+  await blocked.waitFor();
+  const unknown=page.locator('.cv-email-tier');
+  await unknown.filter({hasText:'Check your workspace for your allowance.'}).waitFor();
+  assert.doesNotMatch(await unknown.innerText(), /free|\d+ checks/i);
+  assert.match(await unknown.innerText(), /Phone verification may apply/);
+  await page.getByRole('button',{name:'Send sign-in link',exact:true}).waitFor();
+  await emptyFrame('unknown-checks-320');
+  assert.equal(magicRequests,0);
+  evidence.checks.push('When plan lookup fails, signup offers a sign-in link without promising free checks');
+  plansReady=true;
   const signInPage = await page.goto(base+'/login');
   await blocked.waitFor();
   await companyLink(companyLogin);
@@ -288,7 +356,7 @@ try {
   }
   await create.click();
   await page.waitForURL(url=>url.pathname==='/signup');
-  await page.getByRole('textbox',{name:'Work email',exact:true}).waitFor();
+  await page.getByRole('textbox',{name:'Email',exact:true}).waitFor();
   assert.equal(await page.locator('header').count(),1,'Signup has one navigation after a client transition');
   await companyLink('Sign in with your company account');
   assert.equal(magicRequests,0,'Navigation cannot request an email');
@@ -297,7 +365,7 @@ try {
   const directedSignup='/signup?next='+encodeURIComponent(destination);
   blockChallenge=true;
   const signUpPage = await page.goto(base+directedSignup);
-  const email=page.getByRole('textbox',{name:'Work email',exact:true});
+  const email=page.getByRole('textbox',{name:'Email',exact:true});
   const send=page.getByRole('button',{name:'Try ScaleCAD free',exact:true});
   await blocked.waitFor();
   assert(await send.isDisabled());
@@ -332,21 +400,46 @@ try {
   await email.waitFor();
   assert.equal(magicRequests,0);
   evidence.checks.push('Switching from signup to sign-in and back preserves the requested workspace page');
-  await page.getByText('New accounts start with 15 free checks for work email or 3 for personal email.',{exact:true}).waitFor();
+  await page.locator('.cv-email-tier').filter({hasText:'Free to start. Up to 15 free checks per work email or 3 per personal email. Previous checks count.'}).waitFor();
+  // The API can require the check even when the web process has no SMS setting.
+  await page.locator('.cv-email-tier').filter({hasText:'Verify your phone before your first free check.'}).waitFor();
+  await emptyFrame('phone-notice-320');
+  const invalid = page.getByRole('alert').filter({hasText:'email address'});
+  for (const [width,value] of [[1440,'engineering+production-planning@workshop'],[320,'المشتريات@مصنع'],[320,''],[320,'buyer@plant']]) {
+    await page.setViewportSize({width,height:740});
+    await email.fill(value);
+    await send.click();
+    await invalid.waitFor();
+    assert.equal(await invalid.innerText(),value ? 'Enter a complete email address, like you@example.com.' : 'Enter your email address.');
+    assert.equal(await email.inputValue(),value);
+    assert(await email.evaluate(el=>el===document.activeElement));
+    assert.equal(await email.getAttribute('aria-invalid'),'true');
+    const describedBy = await email.getAttribute('aria-describedby');
+    assert(describedBy?.split(' ').includes(await invalid.getAttribute('id')));
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    assert.equal(magicRequests,0);
+    assert(await send.isEnabled());
+    if (!value) await emptyFrame('email-required-320');
+  }
   await email.fill('person@gmail.com');
-  await page.getByText('New personal accounts start with 3 free checks.',{exact:true}).waitFor();
+  await invalid.waitFor({state:'detached'});
+  assert.notEqual(await email.getAttribute('aria-invalid'),'true');
+  await page.locator('.cv-email-tier').filter({hasText:'Up to 3 free checks. Personal email. Previous checks count.'}).waitFor();
   await email.fill('Engineer+cell@factory.example');
-  await page.getByText('New work accounts start with 15 free checks.',{exact:true}).waitFor();
+  await page.locator('.cv-email-tier').filter({hasText:'Up to 15 free checks. Work email. Previous checks count.'}).waitFor();
+  await email.evaluate(input=>{ input.value='Buyer+cell@factory.example'; });
   await page.getByRole('button',{name:'Try ScaleCAD free',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'Email delivery is temporarily unavailable.'}).waitFor();
-  assert.equal(receivedEmail,'Engineer+cell@factory.example');
+  assert.equal(magicRequests,1);
+  evidence.checks.push('An empty or incomplete address returns focus to email. Only a corrected address sends a request.');
+  assert.equal(receivedEmail,'Buyer+cell@factory.example');
   assert.equal(receivedNext, '/app/many?new=1');
   sendStatus=200;
-  confirmedEmail='engineer@factory.example';
+  confirmedEmail='buyer@factory.example';
   await page.getByRole('button',{name:'Try ScaleCAD free',exact:true}).click();
   await page.getByRole('heading',{name:'Check your inbox.',exact:true}).waitFor();
   assert.equal(receivedNext, '/app/many?new=1');
-  assert.equal(receivedEmail,'Engineer+cell@factory.example');
+  assert.equal(receivedEmail,'Buyer+cell@factory.example');
   const sent=page.getByRole('status').filter({hasText:'Check your inbox.'});
   await sent.getByText(confirmedEmail,{exact:true}).waitFor();
   assert.doesNotMatch(await sent.innerText(),/\+cell|free checks/i);
@@ -359,7 +452,7 @@ try {
   assert.doesNotMatch(await sent.innerText(),/@|free checks/i,'Without a confirmed recipient, never guess the address or remaining checks');
   confirmedEmail='engineer@factory.example';
   assert.equal(magicRequests,3,'One refused request and two successful submissions');
-  evidence.checks.push('Magic-link retry preserves the return path and displays only confirmed recipients');
+  evidence.checks.push('Email retry keeps the autofilled address and return path. The receipt shows only the confirmed recipient.');
   await page.goto(base+'/signup?next=%2F%2Fother.example');
   await existing.waitFor();
   assert.equal(await existing.getAttribute('href'),'/login','An external return path must be discarded');
@@ -429,6 +522,21 @@ try {
     await pilot.getByRole('alert').filter({hasText:'company and question'}).waitFor();
     assert.equal(attempts.length,0,'A workflow does not replace a missing question');
     await question.fill(original);
+    if (!edit) {
+      const extra = pilot.locator('input[name="website"]');
+      await extra.evaluate(node => { node.value = "https://workshop.example"; });
+      await requestButton.click();
+      await pilot.getByRole('alert').filter({hasText:'send again'}).waitFor();
+      assert.equal(await extra.inputValue(), '');
+      assert.equal(attempts.length, 0);
+      assert.equal(await receipt.count(), 0);
+      assert.equal(await question.inputValue(), original);
+      assert.equal(await pilot.getByLabel('Work email').inputValue(), 'review@example.test');
+      await pilot.screenshot({
+        path: new URL('pilot-autofill.png',output).pathname, animations: 'disabled',
+        mask: [pilot.locator('input[type="email"],input[name="company"],textarea')],
+      });
+    }
     try {
       await requestButton.click();
       await pilot.getByRole('button',{name:'Sending…'}).waitFor();
@@ -460,7 +568,7 @@ try {
     assert.equal(await receipt.getByText('CV-'+attempts.at(-1),{exact:true}).count(),1);
     await page.unroute(pilotPath);
   }
-  evidence.checks.push('Pilot intake fixture checks a lost response, unchanged retry, edited retry and stale receipt');
+  evidence.checks.push('Pilot intake fixture checks accidental autofill, a lost response, unchanged retry, edited retry and stale receipt');
   await page.setViewportSize({width:320,height:740});
   await page.goto(base, {waitUntil:'load'});
   await checkPublicPage(page,'/');
@@ -513,24 +621,30 @@ try {
   await context.addCookies([{name:'dash_session',value:'site-test',url:base}]);
   await page.goto(base, {waitUntil:'load'});
   await page.getByLabel('Account', {exact:true}).click();
+  await previousCampaign(page);
   const [logoutFailure]=await Promise.all([
     page.waitForResponse(r=>r.url()===base+'/api/auth/logout' && r.request().method()==='POST'),
     page.getByRole('button', {name:'Log out',exact:true}).click(),
   ]);
   assert.equal(logoutFailure.status(),503);
-  await page.getByRole('alert').filter({hasText:'This browser signed out'}).waitFor();
+  await page.getByRole('alert').filter({hasText:'We asked this browser to clear its local sign-in'}).waitFor();
   assert.equal((await context.cookies()).filter(c=>c.name==='dash_session').length,0);
+  assert.deepEqual(await campaignKeys(page), [false, false]);
   logoutStatus=200;
   await context.addCookies([{name:'dash_session',value:'site-test',url:base}]);
   await page.goto(base, {waitUntil:'load'});
   await page.getByLabel('Account', {exact:true}).click();
+  await previousCampaign(page);
   await page.getByRole('button', {name:'Log out',exact:true}).click();
   await page.locator('header[data-signed-in="false"]').waitFor();
 
   await checkPublicPage(page,'/');
+  assert.deepEqual(await campaignKeys(page), [false, false]);
+  evidence.checks.push('With no analytics SDK, either sign-out clears the account and its campaign');
   evidence.checks.push('Local sign-out on service failure and signed-out navigation after logout');
   await context.close();
 
+  await conflictingAccounts();
   for (const mode of ['quota','tab','page']) await quotaWithdrawal(mode);
   await startApp('managed');
   const managed=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});

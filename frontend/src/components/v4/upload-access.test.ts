@@ -1,12 +1,55 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accessReader, allowanceNote, initialAccess, uploadAccess } from "./upload-access.ts";
+import { accessReader, allowanceNote, checkoutNotice, reviewAllowance, initialAccess, uploadAccess } from "./upload-access.ts";
 
 const trial = { plan: "trial", unlimited: false, used: 1, cap: 5, remaining: 4, phone_verification_required: false };
 const phone = { ...trial, phone_verification_required: true };
 const org = (role: string, id = "home") => ({ org_id: id, name: "الرسم 部品", org_role: role, is_active: true });
 const group = (role: string) => ({ active_org_id: "home", organizations: [org(role)] });
 const team = group("member");
+const noWorkspace = { active_org_id: null, organizations: [] };
+
+test("an account without a workspace gets invitation help, never an upload or billing confirmation", () => {
+  for (const usage of [null, phone, { ...trial, plan: "pro" }]) {
+    const access = uploadAccess(usage, noWorkspace);
+    assert.deepEqual(access, { usage: null, orgs: null, uploadAccess: "unassigned" });
+    assert.doesNotMatch(checkoutNotice(access), /Pro is active/);
+  }
+  for (const bad of [{ organizations: [] }, { active_org_id: null }, { ...team, active_org_id: null },
+    { ...team, organizations: [] }, { ...noWorkspace, active_org_id: "" }]) {
+    assert.equal(uploadAccess(trial, bad).uploadAccess, "failed");
+  }
+});
+
+test("losing the last membership drops the prior workspace and requires reopening Home", async () => {
+  let access = initialAccess;
+  let memberships = Response.json(team);
+  const reader = accessReader(next => { access = next; }, async url =>
+    url === "/api/proxy/orgs" ? memberships : Response.json(trial));
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "ready");
+  memberships = Response.json(noWorkspace);
+  await reader.refresh();
+  assert.deepEqual(access, { ...initialAccess, uploadAccess: "changed" });
+  memberships = Response.json(group("admin"));
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "changed");
+});
+
+test("only a successful membership read can show invitation help and a fresh invitation can restore access", async () => {
+  let access = initialAccess;
+  let memberships = Response.json(noWorkspace, { status: 403 });
+  const reader = accessReader(next => { access = next; }, async url =>
+    url === "/api/proxy/orgs" ? memberships : Response.json(trial));
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "failed");
+  memberships = Response.json(noWorkspace);
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "unassigned");
+  memberships = Response.json(group("viewer"));
+  await reader.refresh();
+  assert.equal(access.uploadAccess, "viewer");
+});
 
 test("the two answers must identify one active membership and a known phone decision", () => {
   assert.equal(initialAccess.uploadAccess, "pending");
@@ -101,4 +144,29 @@ test("role lookup failures leave a selection waiting until access is restored", 
   memberships = Response.json(team);
   await reader.refresh();
   assert.equal(access.uploadAccess, "ready");
+});
+
+test("a checkout return only confirms a plan the account actually has", () => {
+  assert.equal(checkoutNotice(initialAccess), "Checking your plan…");
+  for (const usage of [null, trial, { ...trial, plan: "pilot" }, { ...trial, plan: "pro", remaining: -1 }]) {
+    const text = checkoutNotice(uploadAccess(usage, team));
+    assert.doesNotMatch(text, /on Pro|Pro is active|receipt|checks are ready/i);
+    assert.match(text, /billing/i);
+  }
+  const pro = uploadAccess({ ...trial, plan: "pro", cap: 120 }, team);
+  assert.equal(checkoutNotice(pro), "Pro is active. 120 checks a month.");
+  assert.equal(checkoutNotice({ ...pro, uploadAccess: "pending" }), "Checking your plan…");
+  assert.doesNotMatch(checkoutNotice(uploadAccess(pro.usage, null)), /Pro is active/);
+});
+
+test("a review explains the counting rule without inferring a charge from organization records", () => {
+  for (const usage of [trial, { ...trial, remaining: 1 }, { ...trial, plan: "pro" }]) {
+    const message = reviewAllowance(uploadAccess(usage, team).usage);
+    assert.match(message, /new file uses 1 check/i);
+    assert.match(message, /same name and contents/i);
+    assert.doesNotMatch(message, /checked before|already checked/i);
+  }
+  assert.equal(reviewAllowance(null), "");
+  assert.match(reviewAllowance(uploadAccess({ ...trial, remaining: 0 }, team).usage), /No new checks/);
+  assert.match(reviewAllowance(uploadAccess({ ...trial, unlimited: true, remaining: null, used: null, cap: null }, team).usage), /aren’t counted/);
 });

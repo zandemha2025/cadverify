@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException, Request, Response
 from sqlalchemy.exc import TimeoutError as DBPoolTimeout
 
+from src.auth.workspace_binding import check_account
 from src.config.production import is_production
 
 COOKIE_NAME = "dash_session"
@@ -225,4 +226,5 @@ async def require_dashboard_session(request: Request) -> int:
                 "doc_url": error_doc_url("session_revoked"),
             },
         )
+    check_account(request, payload.user_id, COOKIE_NAME)
     return payload.user_id

@@ -253,6 +253,69 @@ async def test_deleting_an_account(stores, stripe):
         await _cleanup(w)
 
 
+async def test_redact_anonymous_pilot_contact_without_erasing_another_person_on_the_same_receipt():
+    import src.db.engine as eng
+    from src.db.models import AuditLog
+    from src.services.account_deletion_service import _redact_person
+
+    w = World(uuid.uuid4().hex[:10])
+    email = f"dd-{w.tag}-me@example.com"
+    other = f"x{email}"
+    receipt = str(uuid.uuid4())
+    actions = ["pilot.requested", "pilot.requested.duplicate", "pilot.notification_sent"]
+    delivery = {"provider": "resend", "delivery_id": f"delivery-{w.tag}"}
+
+    def details(address):
+        return {"company": "Example", "what": (
+            f'Contact {address}. Reply to "{address}."\n'
+            f'Other contacts: {other}, {email}.au.'
+        )}
+
+    try:
+        # Keep these anonymous rows in a transaction that rolls back on close.
+        async with eng.get_session_factory()() as session:
+            await _org(session, w, "Mine")
+            me = await _user(session, w, "me", "Mine", "admin")
+            for address in (email.upper(), other):
+                for action in actions:
+                    # Migration 0038 kept duplicate submissions sharing a receipt.
+                    if address == other and action == "pilot.requested":
+                        continue
+                    sent = action == "pilot.notification_sent"
+                    session.add(AuditLog(
+                        user_id=None, org_id=None, user_email=address, action=action,
+                        resource_type="pilot_request", resource_id=receipt,
+                        ip_address="192.0.2.4", user_agent=None if sent else "Pilot form",
+                        detail_json=delivery if sent else details(address),
+                        result_summary="notified" if sent else f"Contact {address}.",
+                    ))
+            await session.flush()
+            assert await _redact_person(session, me, {email}, []) == 3
+            assert await _redact_person(session, me, {email}, []) == 0
+
+            rows = (await session.execute(text(
+                "SELECT action, user_email, ip_address, user_agent, detail_json, result_summary "
+                "FROM audit_log WHERE resource_id = :receipt"
+            ), {"receipt": receipt})).all()
+            assert len(rows) == 5
+            actual = {(r.action, r.user_email): r for r in rows}
+            for action in actions:
+                row = actual[action, "deleted account"]
+                sent = action == "pilot.notification_sent"
+                assert row.ip_address is None and row.user_agent is None
+                assert row.detail_json == (delivery if sent else details("redacted"))
+                assert row.result_summary == ("notified" if sent else "Contact redacted.")
+            for action in ("pilot.requested.duplicate", "pilot.notification_sent"):
+                row = actual[action, other]
+                sent = action == "pilot.notification_sent"
+                assert row.ip_address == "192.0.2.4"
+                assert row.user_agent == (None if sent else "Pilot form")
+                assert row.detail_json == (delivery if sent else details(other))
+                assert row.result_summary == ("notified" if sent else f"Contact {other}.")
+    finally:
+        await eng.dispose_engine()
+
+
 async def test_the_only_admin_of_a_shared_org_is_refused_until_they_hand_it_over(stores, stripe):
     w = await _world(stores)
     me, shop = w.users["me"], w.orgs["Shop"]

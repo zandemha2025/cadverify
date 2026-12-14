@@ -487,13 +487,16 @@ test("blockersByProcess keeps uncosted findings and supports older estimate-only
 
 test("copied decisions preserve conditional tooling and approximate quantities", () => {
   const cost = report({ filename: "boss.step", quantities: [1, 100],
-    decision: decision({ tooling_process: "sand_casting", tooling_dfm_ready: false, crossover_qty: 2251,
+    decision: decision({ make_now_process: "ded", make_now_material: "AlSi10Mg",
+      tooling_process: "sand_casting", tooling_dfm_ready: false, crossover_qty: 2251,
       recommendation: { "1": { process: "ded", material: "AlSi10Mg", unit_cost_usd: 300, dfm_ready: true, dfm_verdict: "issues" },
         "100": { process: "waam", material: "AlSi10Mg", unit_cost_usd: 30, dfm_ready: true, dfm_verdict: "issues" } } }),
     estimates: [est({ process: "ded", material: "AlSi10Mg", quantity: 1, unit_cost_usd: 300, dfm_verdict: "issues" }),
       est({ process: "ded", material: "AlSi10Mg", quantity: 100, unit_cost_usd: 60, dfm_verdict: "issues" }),
       est({ process: "waam", material: "AlSi10Mg", quantity: 1, unit_cost_usd: 500, dfm_verdict: "issues" }),
-      est({ process: "waam", material: "AlSi10Mg", quantity: 100, unit_cost_usd: 30, dfm_verdict: "issues" })],
+      est({ process: "waam", material: "AlSi10Mg", quantity: 100, unit_cost_usd: 30, dfm_verdict: "issues" }),
+      est({ process: "sand_casting", material: "A356", quantity: 1, unit_cost_usd: 6000, dfm_ready: false, dfm_verdict: "fail" }),
+      est({ process: "sand_casting", material: "A356", quantity: 100, unit_cost_usd: 75, dfm_ready: false, dfm_verdict: "fail" })],
   });
   const approximate = buildAnswerSummary(cost, null, workspaceSelection(cost, null));
   assert.match(approximate, /requires redesign/);
@@ -504,9 +507,15 @@ test("copied decisions preserve conditional tooling and approximate quantities",
   assert.match(exact, /Make by DED.*quantity 1/);
   assert.doesNotMatch(exact, /[Aa]pproximate recommendation/);
   cost.decision!.tooling_dfm_ready = true;
+  for (const tool of cost.estimates.filter((e) => e.process === "sand_casting")) {
+    tool.dfm_ready = true;
+    tool.dfm_verdict = "pass";
+  }
   const ready = buildAnswerSummary(cost, null, workspaceSelection(cost, null));
   assert.match(ready, /Estimated Sand Casting crossover/);
   assert.doesNotMatch(ready, /requires redesign|switch to/);
+  const missing = { ...cost, estimates: cost.estimates.filter((e) => e.process !== "sand_casting") };
+  assert.doesNotMatch(buildAnswerSummary(missing, null, workspaceSelection(missing, null)), /Estimated Sand Casting crossover/);
   cost.decision!.crossover_qty = null;
   assert.match(buildAnswerSummary(cost, null, workspaceSelection(cost, null)), /No tooling crossover/);
   assert.equal(buildAnswerSummary(null, null, workspaceSelection(null, null)), "");

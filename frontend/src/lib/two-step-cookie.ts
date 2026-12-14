@@ -6,7 +6,8 @@
  * instead of a session. The Next server keeps it in this httpOnly cookie (never
  * readable by browser JavaScript) and posts it back with the code.
  */
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { conflictingCookies, conflictingSessions, SESSION_CONFLICT } from "./session-cookie.ts";
 
 export const TWO_STEP_COOKIE = "cv_two_step";
 const TEN_MINUTES = 10 * 60;
@@ -31,7 +32,13 @@ export async function setTwoStepChallenge(token: string): Promise<void> {
   });
 }
 
-export async function getTwoStepChallenge(): Promise<string | null> {
+export async function getTwoStepChallenge(): Promise<string | null | { conflict: string }> {
+  // A provider callback can set a shared challenge while a local sign-in is pending.
+  // Check before Next reduces both cookies to a single value.
+  const raw = (await headers()).get("cookie");
+  if (conflictingCookies(raw, TWO_STEP_COOKIE) || conflictingSessions(raw)) {
+    return { conflict: SESSION_CONFLICT };
+  }
   const value = (await cookies()).get(TWO_STEP_COOKIE)?.value ?? null;
   return isChallenge(value) ? value : null;
 }

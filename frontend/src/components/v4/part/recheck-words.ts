@@ -7,12 +7,14 @@
  */
 import type { CostReport, CostRecommendation } from "@/lib/api";
 import { days, methodName, money, qtyWord } from "./model.ts";
+import { supportsPick } from "./operation-coverage.ts";
 import { runSpecs, sameSpecs, specLines } from "./specs.ts";
 
 const MATERIAL_WORD: Record<string, string> = { polymer: "plastic", aluminum: "aluminum", steel: "steel", stainless: "stainless steel", titanium: "titanium" };
 
 function recAt(cost: CostReport | null, q: number): CostRecommendation | null {
-  return cost?.decision?.recommendation?.[String(q)] ?? null;
+  const pick = cost?.decision?.recommendation?.[String(q)];
+  return cost && pick && supportsPick(cost, q, pick) ? pick : null;
 }
 
 function where(r: CostRecommendation): string {

@@ -3,7 +3,7 @@
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import posthog from "posthog-js";
-import { ANALYTICS_PREFERENCES_EVENT, track } from "@/lib/analytics";
+import { ANALYTICS_PREFERENCES_EVENT, campaignForPage, clearCampaign, matchesAnalyticsAccount, optionalAnalytics, resetAccountAnalytics, signedOutSite, track } from "@/lib/analytics";
 import { analyticsSurface, cleanAnalyticsEvent, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
 import {
   CHOICES_EVENT,
@@ -62,61 +62,86 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
   }, []);
 
   React.useEffect(() => {
+    if (!ready) return;
+    if (on.analytics) campaignForPage(location.search);
+    else clearCampaign();
+  }, [on.analytics, path, ready]);
+
+  React.useEffect(() => {
     if (!token || !ready) return;
     if (!on.analytics) {
-      if (posthog.__loaded) { posthog.stopSessionRecording(); posthog.opt_out_capturing(); posthog.reset(); }
+      optionalAnalytics(() => { if (posthog.__loaded) posthog.stopSessionRecording(); });
+      resetAccountAnalytics();
+      optionalAnalytics(() => { if (posthog.__loaded) posthog.opt_out_capturing(); });
       window.dispatchEvent(new Event("scalecad-analytics-ready"));
       return;
     }
-    if (!posthog.__loaded) posthog.init(token, {
-      api_host: "https://us.i.posthog.com", ui_host: "https://us.posthog.com",
-      defaults: "2026-05-30", person_profiles: "identified_only",
-      capture_pageview: false, capture_pageleave: true,
-      autocapture: { dom_event_allowlist: ["click"], element_allowlist: ["a", "button"] },
-      mask_all_text: true, mask_all_element_attributes: true,
-      respect_dnt: true, capture_exceptions: true, capture_heatmaps: false,
-      capture_performance: { web_vitals: true },
-      disable_session_recording: true, enable_recording_console_log: false,
-      session_recording: {
-        maskAllInputs: true, maskTextSelector: "*", maskAllElementAttributes: true,
-        blockSelector: "form,input,textarea,select,canvas,[data-private]",
-        captureCanvas: { recordCanvas: false }, recordCrossOriginIframes: false,
-        recordHeaders: false, recordBody: false,
-        maskCapturedNetworkRequestFn: () => null,
-      },
-      before_send: event => {
-        if (!effectiveChoices().analytics || trackingFreePath(location.pathname)) return null;
-        if (event?.event === "$snapshot" && (!effectiveChoices().recordings || !publicReplayAllowed(location.pathname, location.search, location.hash))) return null;
-        const cleaned = cleanAnalyticsEvent(event);
-        if (cleaned && !publicReplayAllowed(location.pathname, location.search, location.hash)) delete cleaned.properties.$heatmap_data;
-        return cleaned;
-      },
+    optionalAnalytics(() => {
+      if (!posthog.__loaded) posthog.init(token, {
+        api_host: "https://us.i.posthog.com", ui_host: "https://us.posthog.com",
+        defaults: "2026-05-30", person_profiles: "identified_only",
+        save_campaign_params: false, save_referrer: false,
+        capture_pageview: false, capture_pageleave: true,
+        autocapture: { dom_event_allowlist: ["click"], element_allowlist: ["a", "button"] },
+        mask_all_text: true, mask_all_element_attributes: true,
+        respect_dnt: true, capture_exceptions: true, capture_heatmaps: false,
+        capture_performance: { web_vitals: true },
+        disable_session_recording: true, enable_recording_console_log: false,
+        session_recording: {
+          maskAllInputs: true, maskTextSelector: "*", maskAllElementAttributes: true,
+          blockSelector: "form,input,textarea,select,canvas,[data-private]",
+          captureCanvas: { recordCanvas: false }, recordCrossOriginIframes: false,
+          recordHeaders: false, recordBody: false,
+          maskCapturedNetworkRequestFn: () => null,
+        },
+        before_send: event => {
+          if (!effectiveChoices().analytics || trackingFreePath(location.pathname)) return null;
+          if (!matchesAnalyticsAccount(event?.properties.distinct_id)) return null;
+          if (event?.event === "$snapshot" && (!effectiveChoices().recordings || !publicReplayAllowed(location.pathname, location.search, location.hash))) return null;
+          const cleaned = cleanAnalyticsEvent(event, campaignForPage());
+          if (cleaned && !publicReplayAllowed(location.pathname, location.search, location.hash)) delete cleaned.properties.$heatmap_data;
+          return cleaned;
+        },
+      });
+      posthog.opt_in_capturing({ captureEventName: false });
     });
-    posthog.opt_in_capturing({ captureEventName: false });
-    const params = new URLSearchParams(location.search);
-    const attribution = Object.fromEntries(["utm_source", "utm_medium", "utm_campaign"].map(key => [key, (params.get(key) || "").slice(0, 100)]));
-    try {
-      if (!sessionStorage.getItem("scalecad_attribution")) sessionStorage.setItem("scalecad_attribution", JSON.stringify(attribution));
-      posthog.register_once(JSON.parse(sessionStorage.getItem("scalecad_attribution") || "{}"));
-    } catch { /* Storage may be disabled. */ }
     window.dispatchEvent(new Event("scalecad-analytics-ready"));
   }, [on.analytics, ready, token]);
 
   React.useEffect(() => {
-    if (!posthog.__loaded || !on.analytics) return;
+    if (!ready || !on.analytics) return;
     const replay = publicReplayAllowed(path, location.search, location.hash);
-    posthog.set_config({ capture_heatmaps: replay && path === "/pilot" });
-    if (replay && on.recordings) posthog.startSessionRecording(); else posthog.stopSessionRecording();
-    posthog.register({ surface: analyticsSurface(path) });
-    track("$pageview", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: analyticsSurface(path) });
+    optionalAnalytics(() => {
+      if (!posthog.__loaded) return;
+      if (replay && on.recordings) posthog.startSessionRecording(); else posthog.stopSessionRecording();
+      posthog.set_config({ capture_heatmaps: replay && path === "/pilot" });
+      posthog.register({ surface: analyticsSurface(path) });
+    });
+    track("$pageview", {
+      $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: analyticsSurface(path),
+      ...(path === "/" && signedOutSite() ? { status: "signed_out" } : {}),
+    });
     return () => {
       track("$pageleave", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: analyticsSurface(path) });
-      posthog.stopSessionRecording();
+      optionalAnalytics(() => { if (posthog.__loaded) posthog.stopSessionRecording(); });
     };
   }, [path, on.analytics, on.recordings, ready]);
 
   const loadedVisitorTool = React.useRef(false);
   const inApp = isAppPath(path);
+  React.useEffect(() => {
+    if (!ready || !on.analytics || inApp) return;
+    // Count the marked signup link once, before the visitor tool's document
+    // handler can stop the click from reaching React. track rechecks consent.
+    const signup = (event: MouseEvent) => {
+      if (event.button === 0 && event.target instanceof Element && event.target.closest("a[data-site-signup]")) {
+        track("site_create_account_clicked");
+      }
+    };
+    window.addEventListener("click", signup, true);
+    return () => window.removeEventListener("click", signup, true);
+  }, [ready, on.analytics, inApp]);
+
   const visitorTracking = ready && !free && !inApp && rb2bAllowed(
     typeof location === "undefined" ? "" : location.hostname, path,
     typeof location === "undefined" ? "" : location.search,
@@ -167,7 +192,8 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
     setIssue(saved ? null : privacyPause() ?? "cleared");
     setAsked(!saved);
     const stop = withdrawn(before, effectiveChoices(saved));
-    if (stop.stopRecordings && posthog.__loaded) posthog.stopSessionRecording();
+    if (stop.stopAnalytics) clearCampaign();
+    if (stop.stopRecordings) optionalAnalytics(() => { if (posthog.__loaded) posthog.stopSessionRecording(); });
   }
 
   if (!ready || free) return null;
