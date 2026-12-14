@@ -48,8 +48,10 @@ async function run(browser, proof) {
     baseURL: base, viewport: desktop, locale: "en-US", reducedMotion: "reduce", serviceWorkers: "block",
   });
   let mayDelete = false;
-  await context.route("**/*", route => {
+  let pauseUpload;
+  await context.route("**/*", async route => {
     const url = new URL(route.request().url());
+    if (url.href === base + validate && route.request().method() === "POST") await pauseUpload;
     if (route.request().method() === "DELETE") {
       if (!mayDelete || url.href !== base + part) return route.abort();
       mayDelete = false;
@@ -160,10 +162,7 @@ async function run(browser, proof) {
   await picker.setFiles({ name: filename, mimeType: "model/stl", buffer });
   // Pause only transmission. Send the original request and consume its actual response.
   const hold = Promise.withResolvers();
-  await page.route(url => url.pathname === validate, async route => {
-    await hold.promise;
-    return route.fallback();
-  }, { times: 1 });
+  pauseUpload = hold.promise;
   async function startCheck() {
     try {
       await Promise.all([page.waitForRequest(r => r.method() === "POST" && pathname(r) === validate), button("Check it", zone).click()]);
@@ -172,12 +171,25 @@ async function run(browser, proof) {
       await menu.getByRole("alert").filter({ hasText: "Wait for the check or upload" }).waitFor();
       assert.equal(switches, 0);
       assert.equal((await api(orgs)).active_org_id, home);
-      await button("Close", menu).click();
+      const close = button("Close", menu);
+      for (const size of [{ width: 320, height: 568 }, desktop]) {
+        await page.setViewportSize(size);
+        const inside = await menu.evaluate(node => {
+          const r = node.getBoundingClientRect();
+          return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+        });
+        assert(inside, "Account menu exceeds the viewport at " + size.width);
+        await close.click({ trial: true, timeout: 4000 });
+        verified({ width: size.width, closeReachable: true });
+      }
+      await close.click();
+      await menu.waitFor({ state: "hidden" });
       await button("Checking · Show progress").click();
       verified({ switches });
       step("One live CAD check saves its matching record and source");
     } finally {
       hold.resolve();
+      pauseUpload = undefined;
     }
   }
   const [measured, priced] = await Promise.all([response(validate, "POST"), response(validate + "/cost", "POST"), startCheck()]);
@@ -377,6 +389,7 @@ async function main() {
     console.error("Privacy check stopped during " + proof.current, proof.failedAt);
     process.exitCode = 1;
   } finally {
+    await Promise.all(browser?.contexts().map(context => context.unrouteAll({ behavior: "wait" })) ?? []);
     await browser?.close();
     await writeFile(new URL("evidence.json", out), JSON.stringify(proof, null, 2) + "\n");
   }

@@ -370,7 +370,7 @@ function AccountMenu({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Account: ${email}${active ? `, ${active.name}` : ""}${role ? `, ${role}` : ""}`}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => { setSwitchError(null); setOpen((o) => !o); }}
         style={open ? { background: "var(--ink)", color: "#fff", borderColor: "var(--ink)" } : undefined}
       >
         {who}
@@ -378,14 +378,17 @@ function AccountMenu({
       {open ? (
         <div
           ref={panelRef}
-          className="swap"
+          className="swap account-menu"
           role="dialog"
           aria-label="Account"
           style={{
             position: "absolute",
             right: 14,
             top: 60,
-            width: 324,
+            width: "min(324px, calc(100vw - 28px))",
+            maxHeight: "calc(100dvh - 74px)",
+            overflow: "auto",
+            overflowWrap: "anywhere",
             zIndex: 30,
             background: "#fff",
             border: "1px solid rgba(20,24,31,.1)",
@@ -406,7 +409,7 @@ function AccountMenu({
               <b style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" }}>{email}</b>
               <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{[role, active?.name].filter(Boolean).join(" · ")}</span>
             </span>
-            <button className="btn sm ghost" type="button" aria-label="Close" onClick={() => setOpen(false)} style={{ marginLeft: "auto", width: 32, padding: 0 }}>
+            <button className="btn sm ghost" type="button" aria-label="Close" onClick={() => { setOpen(false); buttonRef.current?.focus(); }} style={{ marginLeft: "auto", flex: "none", minWidth: 44, minHeight: 44, padding: 0 }}>
               ✕
             </button>
           </div>
