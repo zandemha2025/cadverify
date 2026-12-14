@@ -50,7 +50,8 @@ def test_frontend_uses_runtime_server_origin_and_same_origin_browser_routes():
     assert "TURNSTILE_SITE_KEY" in login_page
     assert 'fetch("/api/auth/magic/start"' in login_form
     assert "TurnstileWidget" in login_form
-    assert "safeLocalPath(params.get(\"next\")" in login_form
+    assert 'authLanding(params.get("next"))' in login_form
+    assert "safeLocalPath(next, AUTH_HOME)" in read("frontend/src/lib/auth-landing.ts")
     assert "parsed.origin !== base.origin" in safe_return_path
     # Both the raw value and the URL parser's result must be a plain local path,
     # so a dot-segment like "/.//evil.example" can't become "//evil.example".

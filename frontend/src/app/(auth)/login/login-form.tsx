@@ -4,12 +4,10 @@ import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AuthField, AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
-import { safeLocalPath } from "@/lib/safe-return-path";
+import { AUTH_HOME, authLanding } from "@/lib/auth-landing";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { twoStepHref } from "@/components/two-step/href";
 import { useAuthSubmission } from "@/components/auth/use-auth-submission";
-
-const POST_LOGIN_HOME = "/verify";
 
 export function LoginForm({
   turnstileSiteKey,
@@ -28,7 +26,7 @@ export function LoginForm({
 }) {
   const router = useRouter();
   const params = useSearchParams();
-  const next = safeLocalPath(params.get("next"), POST_LOGIN_HOME);
+  const next = authLanding(params.get("next"));
   const [hydrated, setHydrated] = React.useState(false);
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -76,7 +74,7 @@ export function LoginForm({
       const res = await submission.post("link", () => fetch("/api/auth/magic/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: magicEmail, turnstileToken, ...(next !== POST_LOGIN_HOME ? { next } : {}) }),
+        body: JSON.stringify({ email: magicEmail, turnstileToken, ...(next !== AUTH_HOME ? { next } : {}) }),
       }));
       if (!res) return;
       const data = await res.json().catch(() => ({}));

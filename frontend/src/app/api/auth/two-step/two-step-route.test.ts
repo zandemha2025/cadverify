@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { mock, test } from "node:test";
+import { UI_V4 } from "../../../../lib/ui-v4-flag.ts";
+import { VERIFY_UI } from "../../../../lib/verify-flag.ts";
 
 // Stand-ins for the cookie helpers (they need next/headers): record what the
 // handlers store, so the tests can prove no token reaches the browser body.
@@ -25,6 +27,7 @@ const hooks = registerHooks({
     if (specifier === "@/lib/api-base") return next(lib("api-base.ts"), context);
     if (specifier === "@/lib/auth-proxy") return next(lib("auth-proxy.ts"), context);
     if (specifier === "@/lib/same-origin-request") return next(lib("same-origin-request.ts"), context);
+    if (specifier === "@/lib/auth-landing") return next(lib("auth-landing.ts"), context);
     if (specifier === "./auth-proxy-ip") return next(lib("auth-proxy-ip.ts"), context);
     return next(specifier, context);
   },
@@ -221,7 +224,7 @@ test("first sign-in ignores obsolete reveal fields and goes straight to the prod
     const response = await exchange.POST(req("/api/auth/magic/exchange", "POST", { token: "t".repeat(64) }));
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.deepEqual(await response.json(), { redirect: "/verify" });
+    assert.deepEqual(await response.json(), { redirect: UI_V4 ? "/app" : VERIFY_UI ? "/verify" : "/history" });
     assert.equal(session.jar.session, SESSION);
   } finally {
     fetchMock.mock.restore();

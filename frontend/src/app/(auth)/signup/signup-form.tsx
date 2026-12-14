@@ -3,14 +3,14 @@
 import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
-import { safeLocalPath } from "@/lib/safe-return-path";
+import { authLanding } from "@/lib/auth-landing";
 import { AuthField, AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
 import { SignupDataNote } from "@/components/site/signup-data-note";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { identifyAccount, signupMetadata, track } from "@/lib/analytics";
 
 export function SignupForm({ freeChecks }: { freeChecks?: { work: number; personal: number } }) {
-  const next = safeLocalPath(useSearchParams().get("next"), "/verify");
+  const next = authLanding(useSearchParams().get("next"));
   const [hydrated, setHydrated] = React.useState(false);
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");

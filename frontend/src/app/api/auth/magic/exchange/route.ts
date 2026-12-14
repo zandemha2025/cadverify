@@ -4,6 +4,7 @@
  */
 import { NextResponse } from "next/server";
 import { backendUrl } from "@/lib/api-base";
+import { AUTH_HOME } from "@/lib/auth-landing";
 import { signedAuthProxyHeaders } from "@/lib/auth-proxy";
 import { setSession } from "@/lib/session";
 import { crossSiteRefusal } from "@/lib/same-origin-request";
@@ -74,7 +75,7 @@ export async function POST(req: Request) {
 
     await setSession(data.session);
     return NextResponse.json(
-      { redirect: "/verify" },
+      { redirect: AUTH_HOME },
       { headers: { "cache-control": "no-store" } },
     );
   } catch {

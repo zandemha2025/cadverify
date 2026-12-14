@@ -11,8 +11,11 @@ for (const [v4, verify, destination] of [
   test(`provider sign-in with v4=${v4} and verify=${verify} leads only to ${destination}`, async () => {
     const hooks = registerHooks({
       resolve(specifier, context, next) {
-        if (specifier === "@/lib/ui-v4-flag") return next(`data:text/javascript,export const UI_V4=${v4}`, context);
-        if (specifier === "@/lib/verify-flag") return next(`data:text/javascript,export const VERIFY_UI=${verify}`, context);
+        if (specifier === "@/lib/auth-landing") {
+          return next(new URL(`../../../../lib/auth-landing.ts?v4=${v4}&verify=${verify}`, import.meta.url).href, context);
+        }
+        if (specifier === "./ui-v4-flag.ts") return next(`data:text/javascript,export const UI_V4=${v4}`, context);
+        if (specifier === "./verify-flag.ts") return next(`data:text/javascript,export const VERIFY_UI=${verify}`, context);
         return next(specifier, context);
       },
     });

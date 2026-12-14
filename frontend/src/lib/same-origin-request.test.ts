@@ -19,6 +19,7 @@ const hooks = registerHooks({
     if (specifier === "@/lib/session") return next(sessionStub, context);
     if (specifier === "@/lib/two-step-cookie") return next(twoStepStub, context);
     if (specifier === "@/lib/same-origin-request") return next(new URL("./same-origin-request.ts", import.meta.url).href, context);
+    if (specifier === "@/lib/auth-landing") return next(new URL("./auth-landing.ts", import.meta.url).href, context);
     if (specifier === "@/lib/api-base") return next(new URL("./api-base.ts", import.meta.url).href, context);
     if (specifier === "@/lib/auth-proxy") return next(new URL("./auth-proxy.ts", import.meta.url).href, context);
     if (specifier === "./auth-proxy-ip") return next(new URL("./auth-proxy-ip.ts", import.meta.url).href, context);
