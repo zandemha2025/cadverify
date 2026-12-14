@@ -68,7 +68,10 @@ export function PlanStart({
         noValidate
         onSubmit={submit}
         onChange={(event) => {
-          if ((event.target as HTMLInputElement).name === issue?.field) setIssue(undefined);
+          const control: EventTarget = event.target;
+          if ((control instanceof HTMLInputElement || control instanceof HTMLSelectElement) && control.name === issue?.field) {
+            setIssue(undefined);
+          }
           if (request.error) request.clear();
         }}
       >

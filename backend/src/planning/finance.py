@@ -121,13 +121,15 @@ def stock_exposure(case, inventory):
         else:
             supported += row["amount"]
         rows.append({**row, "reason": reason})
-    complete = total is not None and all(row["amount"] is not None for row in rows)
+    excluded = None
+    if total is not None and all(row["amount"] is not None for row in rows):
+        excluded = total - supported
     return {
         "currency": case["cost"]["currency"],
         "peak_gap": peak,
         "inventory_exposure_cents": peak * unit if unit is not None else None,
-        "documented_local_cents": supported if complete else None,
-        "excluded_origin_cents": total - supported if complete else None,
+        "documented_local_cents": supported if excluded is not None else None,
+        "excluded_origin_cents": excluded,
         "total_cents": total,
         "origins": rows,
     }

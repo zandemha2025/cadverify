@@ -599,7 +599,7 @@ def spares(case: dict, *, require_match=False, bound=True) -> dict:
         flag(
             "Not enough confirmed capacity.", "Planner", "Check the limiting resource or change the due date."
         )
-    economics = (
+    economics: dict[str, object] = (
         _economics(case)
         if allowed and not discrepancies
         else {
