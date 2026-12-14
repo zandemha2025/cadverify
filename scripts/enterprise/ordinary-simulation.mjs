@@ -191,15 +191,46 @@ await checkWorkspace(async ({ p, team, open, by, link, button, txt, section, req
     const corrected = await clickFor(member, "Preview worksheet", "/planning/worksheet");
     await txt(sheets, "Stock movements · 2 rows · 2 unique").waitFor();
     assert.deepEqual(corrected.report.sector.first_shortage, { day: 2, units: 3 });
+    assert.deepEqual(corrected.report.sector.ignored_unconfirmed, ["Proposed"]);
     assert.equal(corrected.report.worksheets.movements.file_sha256, createHash("sha256").update(csv).digest("hex"));
     const second = await save(corrected, stock.title, saved);
     await reopen(second);
     await link(member, "Previous version").click();
     await version(1).waitFor();
+    const results = member.getByRole("region", { name: "Scenario results", exact: true });
+    const held = results.getByRole("heading", { name: "Saved result is out of date", exact: true });
+    await held.waitFor();
+    const replay = await clickFor(member, "Replay version 1", endpoint(saved) + "/replay");
+    assert.equal(replay.id, saved.id);
+    assert.equal(replay.version, 1);
+    assert.equal(replay.latest_version, 2);
+    assert.equal(replay.input_sha256, saved.input_sha256);
+    assert.equal(replay.replayed_sha256, saved.result_sha256);
+    assert.deepEqual(replay.report.sector.first_shortage, { day: 2, units: 2 });
+    assert(replay.matches && replay.stale && replay.status === "hold");
+    await txt(member, "Inputs and outputs match this saved version. This result is still on hold.").waitFor();
+    const latest = await req(member, endpoint(second).slice(1));
+    assert.equal(latest.status, 200);
+    assert.equal(latest.data.version, 2);
+    assert.equal(latest.data.result_sha256, second.result_sha256);
+    assert.deepEqual(latest.data.report.sector.first_shortage, { day: 2, units: 3 });
+    assert.deepEqual(latest.data.report.sector.ignored_unconfirmed, ["Proposed"]);
     rec("The unconfirmed receipt cannot cover the shortage or rewrite the first version",
       !await button(member, "Save new version").count()
       && await by(member, "Pieces on hand").inputValue() === "8"
-      && await member.getByText(/Short by 2 pieces on day 2/).isVisible());
+      && await held.isVisible()
+      && await results.locator('[data-state="hold"]').first().isVisible()
+      && !await member.getByText(/The saved reference is out of date/).count()
+      && !await button(member, "Review packet").count()
+      && !await button(results, "Result").count());
+    await view(member, "full-stock-history-1440");
+    await noClip(member, 320, "rtl");
+    await button(member, "Results").click();
+    await held.waitFor();
+    await held.scrollIntoViewIfNeeded();
+    await noClip(member, 320, "rtl");
+    await view(member, "full-stock-history-320");
+    await noClip(member, 1440);
     await back.click();
 
     await start(member, "tooling");

@@ -14,13 +14,16 @@ Run both browser jobs through [hosted verification](../SKILL.md#hosted-verificat
 
 Use [the member simulation checks](../../../../scripts/enterprise/ordinary-simulation.mjs) in **Website to first part (v4)**. Confirm the exercise catalog is empty. Check a blank form and an invalid submission before the following two runs.
 
-* Start with eight pieces, three reserved and an issue of seven. Confirm the two-piece shortage, a pending edit blocking a save and an unconfirmed receipt leaving the shortage in place. A missing confirmation cannot change a saved worksheet.
+* Start with eight pieces, three reserved and an issue of seven on day two. Confirm a shortage of two. An unsaved edit must block saving the old result. A worksheet missing confirmation must leave the saved plan intact.
+* For version 2, enter nine pieces and issue nine. Leave the receipt of 40 unconfirmed. Check a shortage of three. Replay version 1 and require its original two-piece shortage and matching hashes. The screen must keep the older result on hold without blaming a missing reference. Verify version 2 still shows three short. Inspect both `full-stock-history` frames.
 * Enter 100 accepted pairs at an 80 percent yield. Expect 125 starts. Missing prices, targets and transfer records remain unknown. The run cannot approve production or create a booking.
 * Reopen both plans, check their two saved versions and verify replay. Check the viewer’s read and write boundaries. Review the frames under `website-redesign/simulations` and the [PostgreSQL tests](../../../../backend/tests/test_planning_entered_pg.py).
 
 Use [the two-tab check](../../../../scripts/enterprise/ordinary-revocation.mjs) to revoke only the linked use’s read grant. Bring the draft and saved record back into view. Confirm the access refusal, inspect hidden controls and check that neither private price remains in the page. Reopen the other use of the same mesh and confirm its independent access. Review `website-redesign/revocation` and [the write counts](../../../../backend/tests/test_planning_revocation_pg.py). This checks authorization on requests and on return to a tab. It does not establish immediate removal from an offline display.
 
 ## Reconcile a tooling invoice
+
+In [the paid return tests](../../../../backend/tests/test_planning_entered.py), compare a $271.80 invoice with a $270 forecast. Require the same $1.80 error with a blank target and a zero target. The gap to target must be unknown for the blank and $271.80 for zero. Neither case establishes realized savings.
 
 In **Signed enterprise decisions**, open **Reconcile duplicate invoices and rejects** in the planning library. Keep the $271.80 invoice and clear the comparison route. The error per pair must be unknown. Select refurbishment and require an error of one US cent per pair. Clear one reject count, the rework minutes and shipment date on both copies. Check the missing values at 320 pixels in right-to-left layout. Supply explicit zeros and the on-time date, then check for measured zeros. A difference of one cent between duplicate amounts must prevent both copies from counting.
 

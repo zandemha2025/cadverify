@@ -125,15 +125,17 @@ def test_missing_tool_prices_suppress_dependent_comparisons_but_not_known_totals
             run(inputs)
 
 
-def test_unknown_target_does_not_reconcile_a_paid_return_against_zero():
+@pytest.mark.parametrize("target,expected_gap", [(None, None), (0, 27180)])
+def test_paid_return_forecast_error_is_independent_of_the_target(target, expected_gap):
     inputs = forecast()
-    inputs["tooling"]["target_cents_per_pair"] = None
+    inputs["tooling"]["target_cents_per_pair"] = target
     frozen = run(inputs)["sector"]
     inputs["returns"] = {**document(invoice()), "version": 1, "scenario_id": "CASE", "result_sha256": "a" * 64}
     result = score(inputs, frozen, None)
-    assert result["invoice_cents"] == 27180
-    assert result["target_gap_cents"] is result["error_cents"] is None
-    assert not result["reconciled"] and result["realized_cents"] is None
+    assert (result["estimate_cents"], result["invoice_cents"]) == (27000, 27180)
+    assert result["target_gap_cents"] == expected_gap
+    assert result["error_cents"] == 180 and result["error_cents_per_pair"] == "1.0000"
+    assert result["reconciled"] and result["realized_cents"] is None
 
 
 def test_unknown_spend_is_distinct_from_no_local_spend_or_an_explicit_zero():

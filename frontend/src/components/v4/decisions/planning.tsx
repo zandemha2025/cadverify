@@ -392,7 +392,7 @@ function SavedReview({
           {match.matches
             ? "Inputs and outputs match this saved version."
             : "Replay differs from the saved result. Keep this decision on hold."}
-          {match.stale && " Its reference is out of date."}
+          {match.matches && match.stale && " This result is still on hold."}
         </p>
       )}
       <Problem error={action.error} />
@@ -648,6 +648,8 @@ function Model({
         </p>
       )}
       {saved?.stale &&
+        saved.usage_id &&
+        !historical &&
         !saved.recheck_footwear &&
         !saved.recheck_industrial &&
         !saved.recheck_portfolio &&
