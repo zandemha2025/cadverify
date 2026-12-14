@@ -15,9 +15,11 @@ export function publicPasswordSignupEnabled(
 
 /** Sign-in, signup and password reset all use the web server’s configured methods. */
 export function passwordAccess(env: Readonly<Record<string, string | undefined>>) {
-  const mode = (env.AUTH_MODE || "password").trim().toLowerCase();
+  const mode = env.AUTH_MODE?.trim().toLowerCase();
+  // A released API with no method configured won't accept passwords.
+  const localDefault = !mode && DEV_RELEASES.has((env.RELEASE ?? "").trim().toLowerCase());
   const override = env.PASSWORD_LOGIN_ENABLED?.trim().toLowerCase();
-  const signIn = override === undefined ? mode === "password" || mode === "hybrid" : TRUTHY.has(override);
+  const signIn = override === undefined ? localDefault || mode === "password" || mode === "hybrid" : TRUTHY.has(override);
   return { signIn, signUp: signIn && publicPasswordSignupEnabled(env.PUBLIC_PASSWORD_SIGNUP_ENABLED, env.RELEASE) };
 }
 

@@ -17,18 +17,21 @@ test("signup defaults open only for local builds and fails closed on unknown val
 });
 
 test("closed password access wins over an open registration flag on every entry page", () => {
-  for (const AUTH_MODE of ["oidc", "saml", "google", "unknown"]) {
+  for (const AUTH_MODE of ["oidc", "saml", "google", "unknown", "", "  ", undefined]) {
     const env = { AUTH_MODE, RELEASE: "deployed", PUBLIC_PASSWORD_SIGNUP_ENABLED: "1" };
     assert.deepEqual(passwordAccess(env), { signIn: false, signUp: false });
     assert.deepEqual(passwordAccess({ ...env, PASSWORD_LOGIN_ENABLED: "yes" }), { signIn: true, signUp: true });
   }
-  for (const AUTH_MODE of ["password", "hybrid", undefined]) {
+  for (const AUTH_MODE of ["password", "hybrid"]) {
     const env = { AUTH_MODE, RELEASE: "deployed", PUBLIC_PASSWORD_SIGNUP_ENABLED: "1" };
     assert.deepEqual(passwordAccess(env), { signIn: true, signUp: true });
     assert.deepEqual(passwordAccess({ ...env, PUBLIC_PASSWORD_SIGNUP_ENABLED: "0" }), { signIn: true, signUp: false });
     assert.deepEqual(passwordAccess({ ...env, PASSWORD_LOGIN_ENABLED: "0" }), { signIn: false, signUp: false });
   }
   assert.equal(passwordAccess({ PUBLIC_PASSWORD_SIGNUP_ENABLED: "" }).signUp, false);
+  assert.deepEqual(passwordAccess({}), { signIn: true, signUp: true });
+  assert.deepEqual(passwordAccess({ RELEASE: "production" }), { signIn: false, signUp: false });
+  assert.deepEqual(passwordAccess({ RELEASE: " test ", AUTH_MODE: "" }), { signIn: true, signUp: true });
 });
 
 test("marketing signup follows enabled authentication methods", () => {
