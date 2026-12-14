@@ -1,4 +1,5 @@
 import PartWorkspace from "@/components/workspace/PartWorkspace";
+import { CheckWorkspace } from "@/components/ui/check-workspace";
 
 /**
  * Analyze entry to the L2 DECISION frame — same one-drop object, landed on the
@@ -6,5 +7,5 @@ import PartWorkspace from "@/components/workspace/PartWorkspace";
  * recommended route and two-way linked to the 3D part. Session-authed.
  */
 export default function AnalyzePage() {
-  return <PartWorkspace defaultRole="mfg" />;
+  return <CheckWorkspace><PartWorkspace defaultRole="mfg" /></CheckWorkspace>;
 }

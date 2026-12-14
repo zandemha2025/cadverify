@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { VerifyApp } from "@/components/verify/verify-app";
+import { CheckWorkspace } from "@/components/ui/check-workspace";
 import { getSessionOrganizationAccess } from "@/lib/dal";
 
 export const metadata: Metadata = {
@@ -13,5 +14,6 @@ export const dynamic = "force-dynamic";
 
 export default async function VerifyPage() {
   const organizationAccess = await getSessionOrganizationAccess();
-  return <VerifyApp organizationAccess={organizationAccess} />;
+  const app = <VerifyApp organizationAccess={organizationAccess} />;
+  return organizationAccess?.activeOrgId ? <CheckWorkspace>{app}</CheckWorkspace> : app;
 }

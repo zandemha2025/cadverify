@@ -96,6 +96,28 @@ async function handle(
   const method = req.method;
   const hasBody = method !== "GET" && method !== "HEAD";
 
+  // A tab left open across the upgrade has the *current* cookie but no
+  // expected workspace. Reject the dashboard's check requests before reading
+  // the file or forwarding its name. The classic batch client uses browser-.
+  const dashboardCheck = method === "POST" && (
+    (path[0] === "validate" && (path[1] === "fit" || path[1] === "repair" || req.headers.has("x-part-check-id"))) ||
+    (path[0] === "uploads" && path.length === 2 && (
+      path[1] === "from-link" ||
+      (path[1] === "multipart" && req.headers.get("idempotency-key")?.startsWith("part-"))
+    )) ||
+    path[0] === "catalog-runs" ||
+    // Earlier package forms attached CAD by default. Require the updated UI.
+    (path[0] === "rfq-packages" && path.length === 1)
+  );
+  if (dashboardCheck && (!req.headers.get(ACCOUNT_HEADER)?.trim() || !req.headers.get(WORKSPACE_HEADER)?.trim())) {
+    return Response.json({
+      detail: {
+        code: "workspace_changed",
+        message: "Reload this page and check your account and workspace before continuing.",
+      },
+    }, { status: 409, headers: { "x-scalecad-workspace-changed": "1", "cache-control": "no-store" } });
+  }
+
   const headers: Record<string, string> = {
     Cookie: `dash_session=${token}`,
   };

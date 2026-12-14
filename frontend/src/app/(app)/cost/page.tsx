@@ -1,4 +1,5 @@
 import { LandingEntry } from "@/components/landing/LandingEntry";
+import { CheckWorkspace } from "@/components/ui/check-workspace";
 
 /**
  * The app home (rail brand + Workbench both land here).
@@ -12,5 +13,5 @@ import { LandingEntry } from "@/components/landing/LandingEntry";
  * surface is code-split out of the flag-off `/cost` bundle entirely.
  */
 export default function CostPage() {
-  return <LandingEntry />;
+  return <CheckWorkspace><LandingEntry /></CheckWorkspace>;
 }

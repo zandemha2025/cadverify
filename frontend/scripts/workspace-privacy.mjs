@@ -173,6 +173,27 @@ async function run(browser, proof) {
   assert.equal((await api(orgs)).active_org_id, home);
   verified({ workspaces: 2 });
 
+  step("Tabs opened before the update must reload before starting a check");
+  const olderTab = [
+    ["validate", { "x-part-check-id": randomUUID() }],
+    ["validate/fit", {}],
+    ["validate/repair", {}],
+    ["rfq-packages", {}],
+    ["uploads/multipart", { "idempotency-key": "part-" + randomUUID() }],
+    ["uploads/from-link", {}],
+    ["catalog-runs/parts-list", {}],
+  ];
+  for (const [route, markers] of olderTab) {
+    // An empty request cannot create anything if this check regresses.
+    const refused = await context.request.post("/api/proxy/" + route, {
+      data: {}, headers: { origin: base, ...markers }, maxRedirects: 0,
+    });
+    assert.equal(refused.status(), 409);
+    assert.equal(refused.headers()["x-scalecad-workspace-changed"], "1");
+    assert.match((await refused.json()).detail.message, /reload/i);
+  }
+  verified({ refused: olderTab.length, status: 409, fileBytes: 0 });
+
   const menu = page.getByRole("dialog", { name: "Account", exact: true });
   async function chooser(from) {
     await button(/^Account:/).click();
