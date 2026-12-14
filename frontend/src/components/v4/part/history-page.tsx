@@ -29,7 +29,7 @@ import { ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
 import { startCheck } from "./store";
 import { loadPartMesh, recheckStored } from "./api";
 import { listMachines, ownedProcessesFrom } from "@/lib/verify/machine-api";
-import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, qtyWord, shortId, trimNum } from "./model";
+import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, openingQty, qtyWord, shortId, trimNum } from "./model";
 import type { ViewerController } from "./viewer";
 import "./part.css";
 
@@ -56,7 +56,7 @@ function rowTitle(row: CatalogRowApi): string {
 }
 
 /** The latest record's headline: which route, what it costs, and how sure. */
-function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null) {
+function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null, yearly: number | null) {
   if (!d) {
     return {
       chip: "c-unk",
@@ -69,7 +69,7 @@ function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null) {
   }
   const r = d.result;
   const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
-  const q = qs.includes(10) ? 10 : qs[0];
+  const q = openingQty(qs, yearly);
   const rec = r.decision?.recommendation?.[String(q)] ?? null;
   const est = rec && recommendedEstimate(r.estimates, q, rec);
   const v = readVerification(r);
@@ -131,11 +131,12 @@ export function HistoryPage({ partKey }: { partKey: string }) {
       setRow(mine);
       setCtx(context.context);
       const id = list.cost_decisions[0]?.id ?? mine?.cost_decision?.id ?? null;
-      const [{ latest: d }, a] = await Promise.all([
+      const [{ latest: d, latestError }, a] = await Promise.all([
         readPartPrice(partKey, id, [], fetchCostDecision),
         mine?.analysis?.id ? fetchAnalysis(mine.analysis.id).then((x) => x.result_json).catch(() => null) : Promise.resolve(null),
       ]);
       if (!live) return;
+      if (latestError) throw new Error(latestError);
       setLatest(d);
       setValidation(a);
       setState("ready");
@@ -179,7 +180,8 @@ export function HistoryPage({ partKey }: { partKey: string }) {
   const file = latest?.filename ?? row?.filename ?? validation?.filename ?? "Part";
   const g = validation?.geometry;
   const cg = latest?.result.geometry;
-  const st = standingOf(latest, row);
+  const yearly = ctx?.resolved_annual_volume ?? ctx?.annual_volume ?? null;
+  const st = standingOf(latest, row, yearly);
   // The kept file: re-check from it, nothing to pick and no check used (POST /parts/{hash}/recheck).
   const recheckKept = async () => {
     setRecheckErr(null);
@@ -347,7 +349,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
           )}
         </div>
       </section>
-      <HistorySheet partKey={partKey} />
+      <HistorySheet partKey={partKey} yearly={yearly} />
     </main>
   );
 }
@@ -504,7 +506,7 @@ function WhereUsed({ partKey, file, ctx, onCtx }: { partKey: string; file: strin
   );
 }
 
-function HistorySheet({ partKey }: { partKey: string }) {
+function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | null }) {
   const [rows, setRows] = React.useState<CostDecisionSummary[]>([]);
   const [cursor, setCursor] = React.useState<string | null>(null);
   const [more, setMore] = React.useState(false);
@@ -533,10 +535,12 @@ function HistorySheet({ partKey }: { partKey: string }) {
   }, [load, n]);
   React.useEffect(() => {
     if (!open || details[open]) return;
-    fetchCostDecision(open)
-      .then((d) => setDetails((x) => ({ ...x, [open]: d })))
-      .catch(() => setDetails((x) => ({ ...x, [open]: "error" })));
-  }, [open, details]);
+    let current = true;
+    void readPartPrice(partKey, open, [], fetchCostDecision).then(({ latest }) => {
+      if (current) setDetails((x) => ({ ...x, [open]: latest ?? "error" }));
+    });
+    return () => { current = false; };
+  }, [open, details, partKey]);
   const outcomes = rows.filter((r) => r.user_disposition).length;
   return (
     <aside className="sheet" aria-label="Decision history">
@@ -578,7 +582,7 @@ function HistorySheet({ partKey }: { partKey: string }) {
                 const d = details[r.id];
                 const det = d && d !== "error" ? d : null;
                 const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
-                const q = qs.includes(10) ? 10 : qs[0];
+                const q = openingQty(qs, yearly);
                 const pick = det?.result.decision?.recommendation?.[String(q)];
                 const est = pick && det ? recommendedEstimate(det.result.estimates, q, pick) : null;
                 const rec = est ? pick : null;
@@ -591,7 +595,7 @@ function HistorySheet({ partKey }: { partKey: string }) {
                       <span>
                         <b>{when(r.created_at)}</b>
                         <small>
-                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, r.make_now_process ? methodName(r.make_now_process) : "no route priced", qs.length ? `${qtyWord(qs[0])}–${qtyWord(qs[qs.length - 1])}` : null, r.is_stale ? "stale" : null].filter(Boolean).join(" · ")}
+                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, rec ? methodName(rec.process) : det ? "no route priced" : null, qs.length ? `At ${qtyWord(q)}` : null, r.is_stale ? "stale" : null].filter(Boolean).join(" · ")}
                         </small>
                       </span>
                       <span className={`chip ${r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>

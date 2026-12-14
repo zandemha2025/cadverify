@@ -7,6 +7,12 @@ import { disposable } from "./workspace-privacy.mjs";
 export async function checkWorkerAnswer({ page, base, proof, frame, fits, select, file }) {
   if (base !== "http://localhost:3000" || !disposable(process.env)) throw new Error("Requires isolated conversion job");
   const jobPath = base + "/api/proxy/checks";
+  async function waitForPart() {
+    await page.getByText("3D from the kept source file", { exact: true }).waitFor();
+    await page.locator("button.obj canvas").waitFor();
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
   const get = async url => {
     const result = await page.context().request.get(url, { maxRedirects: 0 });
     assert.equal(result.status(), 200);
@@ -42,7 +48,7 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   assert.equal(record.is_public, false);
   await page.getByRole("heading", { name: record.filename, exact: true }).waitFor();
   await fits();
-  await page.getByText("3D from the kept source file", { exact: true }).waitFor();
+  await waitForPart();
   await frame("worker-saved-390");
   proof.checks.push({ name: proof.current, compressed: true, matchingHash: true, matchingRecord: true });
 
@@ -99,6 +105,15 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   const open = page.getByRole("link", { name: "Open the part", exact: true });
   assert.equal(await open.count(), 2);
   for (const link of await open.all()) assert.equal(await link.getAttribute("href"), answer.part_url);
+  const atHundred = record.result.decision.recommendation["100"].unit_cost_usd;
+  assert(atHundred > 0 && atHundred !== record.result.decision.recommendation["1"].unit_cost_usd);
+  const amount = "$" + atHundred.toFixed(2);
+  const decisions = page.getByRole("complementary", { name: "Decision history" });
+  await decisions.getByText(amount + " a part at 100", { exact: false }).waitFor();
+  await page.getByText(amount + " each at 100", { exact: false }).waitFor();
+  const pricedRow = decisions.getByRole("button", { expanded: true });
+  assert((await pricedRow.innerText()).includes(amount));
+  assert((await pricedRow.innerText()).includes("At 100"));
   const again = page.getByRole("button", { name: "Re-check this part", exact: true });
   const recheck = base + "/api/proxy/parts/" + key + "/recheck";
   // Send back an incomplete price response once, without writing a new record.
@@ -121,10 +136,10 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   assert.equal(saved.mesh_hash, key);
   assert.equal(saved.is_public, false);
   await page.getByRole("heading", { name: saved.filename, exact: true }).waitFor();
-  await page.getByText("3D from the kept source file", { exact: true }).waitFor();
+  await waitForPart();
   await fits();
   await frame("history-rechecked-1280");
-  proof.checks.push({ name: proof.current, missingReceiptSimulated: true, confirmedRecord: true, checksUsed: 0 });
+  proof.checks.push({ name: proof.current, missingReceiptSimulated: true, confirmedRecord: true, historyQuantity: 100, unitUsd: atHundred, checksUsed: 0 });
   await page.setViewportSize({ width: 390, height: 844 });
 
   proof.current = "A missing saved price never substitutes the available price for that part";
