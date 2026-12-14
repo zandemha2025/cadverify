@@ -134,6 +134,47 @@ async def test_pre_baseline_revision_cannot_use_a_historical_green_result(planni
     assert (await owner.get(path + "/packet")).status_code == 409
 
 
+async def test_duplicated_origin_credit_keeps_history_but_blocks_packet_until_recalculated(planning, plant):
+    owner = planning["owner"]
+    body = preview_body("spares-replay")
+    rows = body["inputs"]["spares"]["content"]["rows"]
+    rows[2] = dict(rows[0])
+    saved = await api.post(owner, api.SCENARIOS, {**body, "title": "Origin records"})
+    path = api.SCENARIOS + "/" + saved["id"]
+    assert not saved["stale"] and not saved["recheck_industrial"]
+    assert saved["report"]["sector"]["finance"]["documented_local_cents"] == 0
+    assert (await owner.get(path + "/packet")).status_code == 200
+
+    # Recreate the prior calculator's internally consistent but double-counted report.
+    previous = deepcopy(saved["report"])
+    credit = previous["sector"]["finance"]
+    credit.update(documented_local_cents=6000, excluded_origin_cents=4000)
+    for i in (0, 2):
+        credit["origins"][i]["reason"] = None
+    async with get_session_factory()() as db:
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=plant[0]["org"], scenario_id=saved["id"], version=1)
+            .values(report=previous, result_sha256=digest(previous))
+        )
+        await db.commit()
+    old = (await owner.get(path)).json()
+    assert old["integrity"] and old["stale"] and old["recheck_industrial"]
+    assert old["review_state"] == "stale" and old["report"] == previous
+    assert (await owner.get(path + "/packet")).status_code == 409
+    replay = (await owner.post(path + "/replay?version=1")).json()
+    assert replay["stale"] and not replay["matches"] and replay["report"] == saved["report"]
+
+    rows[2]["reference"] = "DEMO-ORIGIN-B"
+    fresh = await api.post(owner, path + "/revisions", {"expected_version": 1, "inputs": body["inputs"]})
+    assert fresh["version"] == 2 and not fresh["stale"] and not fresh["recheck_industrial"]
+    packet = await owner.get(path + "/packet")
+    assert packet.status_code == 200
+    assert packet.json()["report"]["sector"]["finance"]["documented_local_cents"] == 6000
+    assert (await owner.get(path + "?version=1")).json()["report"] == previous
+    assert (await owner.get(path + "/packet?version=1")).status_code == 409
+
+
 async def test_unbound_calendar_keeps_history_but_must_be_rechecked_before_review(planning, plant):
     owner = planning["owner"]
     body = preview_body("spares-replay")

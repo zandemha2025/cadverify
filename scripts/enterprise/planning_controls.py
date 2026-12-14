@@ -43,6 +43,14 @@ CONTROLS = {
         "Contract borrowed the extra shift's dated estimate",
         "assert 24650 is None",
     ),
+    "OriginLine": (
+        "finance",
+        'elif references[row["reference"]] > 1:',
+        "elif False:",
+        "origin::test_repeated_origin_line_withholds_both_claims_without_changing_declared_spend",
+        "A repeated origin line earned local credit",
+        "assert 6000 == 0",
+    ),
     "WeeklyDemand": (
         "family",
         "if accepted < required:",

@@ -21,6 +21,7 @@ from .assumptions import confirmation_gaps, require_confirmations
 from .common import digest
 from .contracts import Create, Preview, QuantityCheck, QuantityPlan, Review, Revision, Worksheet
 from .evaluate import evaluate
+from .finance import needs_origin_review
 from .ledger import needs_reconciliation, posting_changes
 from .portfolio import needs_recalculation
 from .quantities import calculate
@@ -299,6 +300,7 @@ def _item(head, revision, basis, *, intact=True):
             "spares" in gaps
             or "source_issues" not in revision.report["sector"]
             or needs_calendar_review(revision.inputs["spares"], revision.report["sector"])
+            or needs_origin_review(revision.inputs["spares"], revision.report["sector"])
         )
     )
     recheck_portfolio = False

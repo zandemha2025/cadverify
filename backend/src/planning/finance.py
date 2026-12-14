@@ -1,5 +1,7 @@
 """Trace each planning subtotal to comparable synthetic inputs. Never add the sector and portfolio."""
 
+from collections import Counter
+
 from .common import unique
 
 
@@ -111,15 +113,15 @@ def finance(case, schedule, capital):
     }
 
 
-def stock_exposure(case, inventory):
-    stock = case["stock"]
-    unit = stock.get("unit_value_cents") if inventory["reconciled"] else None
-    peak = max((row["gap"] for row in inventory["timeline"]), default=0)
+def _origin_credit(case, inventory):
     content = {} if inventory.get("source_issues") else case.get("content") or {}
     total = content.get("total_cents")
+    declared = content.get("rows", [])
+    # A repeated line can conflict with an imported or expired claim. Count it before filtering.
+    references = Counter(row["reference"] for row in declared if row.get("reference"))
     supported = 0
     rows = []
-    for row in content.get("rows", []):
+    for row in declared:
         reason = None
         if row["amount"] is None:
             reason = "Missing origin amount."
@@ -131,6 +133,8 @@ def stock_exposure(case, inventory):
             case.get("release_day") or case["review_day"]
         ):
             reason = "Expired origin record."
+        elif references[row["reference"]] > 1:
+            reason = "Repeated origin reference. Enter a unique record and line for each amount."
         else:
             supported += row["amount"]
         rows.append({**row, "reason": reason})
@@ -138,11 +142,27 @@ def stock_exposure(case, inventory):
     if total is not None and all(row["amount"] is not None for row in rows):
         excluded = total - supported
     return {
-        "currency": case["cost"]["currency"],
-        "peak_gap": peak,
-        "inventory_exposure_cents": peak * unit if unit is not None else None,
         "documented_local_cents": supported if excluded is not None else None,
         "excluded_origin_cents": excluded,
         "total_cents": total,
         "origins": rows,
+    }
+
+
+def needs_origin_review(case, inventory):
+    recorded = inventory.get("finance")
+    return recorded is not None and any(
+        recorded.get(key) != value for key, value in _origin_credit(case, inventory).items()
+    )
+
+
+def stock_exposure(case, inventory):
+    stock = case["stock"]
+    unit = stock.get("unit_value_cents") if inventory["reconciled"] else None
+    peak = max((row["gap"] for row in inventory["timeline"]), default=0)
+    return {
+        "currency": case["cost"]["currency"],
+        "peak_gap": peak,
+        "inventory_exposure_cents": peak * unit if unit is not None else None,
+        **_origin_credit(case, inventory),
     }
