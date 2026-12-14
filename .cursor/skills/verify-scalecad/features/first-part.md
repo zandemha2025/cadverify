@@ -35,6 +35,17 @@ In the classic browser job, `scripts/e2e/training-guide-e2e.mjs` holds the signu
 
 In `site-conversion.mjs`, delay the invitation lookup. The invited person can submit only after the address appears and locks. On ordinary signup, overwrite both fields without sending an input event. Check the request and the visible fields after a simulated service failure, then retry with the same details. In `site-redesign-states.mjs`, repeat the silent replacement for email signup. Check the recipient on both attempts and the server’s confirmed address on success. Keep field values out of the receipts.
 
+## Check who can start an upload
+
+In the enterprise build, keep the signed-in account and active organization separate. Test both sides of each boundary.
+
+1. In `site-conversion.mjs`, simulate a read-only account with an admin membership. **Check a part** stays disabled. **Open your parts** reaches the parts library. Change only the account permission after picking a file in `workspace-binding.test.ts`. The browser must keep the file local.
+2. Delay the phone check until after Home appears, then turn off text delivery. Look for **Phone codes unavailable**, a support link and a retry. Require zero phone requests and no number field. Restore delivery and retry. The form should return without sending a message.
+3. With a Pro plan and a separate free batch allowance, require phone verification only for batches. At 320 and 1440 pixels, check **Recent batches** and the single-part picker. The batch picker stays closed until delivery returns. Use `catalog-model.test.ts` to check incomplete replies.
+4. Inspect the controlled-upload notice on Home, Check and Batches. In `session-browser.mjs`, pause a disposable workspace through its real policy API. Check the owner and viewer separately. Only the owner may open **Organization controls**. Check the 320-pixel frame, lift the pause and recheck the picker.
+
+Keep the simulated service responses separate from the policy change in the disposable database. Neither test contacts an SMS provider or submits a customer file.
+
 ## Check a part in the workspace
 
 1. Choose an empty file and a file with the wrong extension. Exercise the 2 GB limit with a simulated file size. None should start a check. Set the size of a synthetic STEP file to 1 GiB, below the transfer ceiling. Inspect the authenticated capability response from the test worker. When that limit is lower, the browser must offer a different file without transmitting CAD, a filename or a hash. Check `step-size-refusal-320.png`. Pick a generated solid, read back the saved record and match its filename, private status and SHA-256 digest. Verify the volume independently. Check that the summary reports the save and explains that material and quantity affect prices.

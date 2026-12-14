@@ -34,13 +34,14 @@
     "artifact": "signup-390.png"
   },
   "fusion-guide": {
-    "minimum": 12,
+    "minimum": 13,
     "required": [
       "The reference limits Fusion to a local experiment",
       "The API guide link stays on the test site",
       "The operator can distinguish a canceled preview from retained bytes",
       "320px overview and headings fit",
-      "Return link opens the Fusion section"
+      "Return link opens the Fusion section",
+      "The local experiment asks search engines to leave it out of results"
     ],
     "artifact": "guide-1280.png"
   },
@@ -76,11 +77,16 @@
     "artifact": "audit.png"
   },
   "session": {
-    "minimum": 11,
+    "minimum": 16,
     "required": [
       "Incident hold blocks owner",
-      "Resolved hold restores standard account eligibility"
-    ]
+      "Resolved hold restores standard account eligibility",
+      "Owner can reach controls without a file picker",
+      "Paused viewer has neither a picker nor admin controls",
+      "Ending the pause restores the normal picker",
+      "The paused owner opens organization controls at 320 pixels"
+    ],
+    "artifact": "paused-owner-320.png"
   },
   "decision": {
     "minimum": 75,
@@ -282,11 +288,15 @@
     "artifact": "final-order.png"
   },
   "planning-transfer": {
-    "minimum": 61,
+    "minimum": 70,
     "required": [
       "An unavailable inspector stops the exact fit",
       "One micrometre over tolerance blocks lot",
-      "Process study has no release packet"
+      "Process study has no release packet",
+      "A superseded result keeps its history without a current recommendation",
+      "Version two saves the previewed inputs and result",
+      "A suspended receipt blocks every arrival in a historical rerun",
+      "Reset on a phone restores the superseded hold without changing either saved version"
     ],
     "artifact": "changed-insert.png"
   },

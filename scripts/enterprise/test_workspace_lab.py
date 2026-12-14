@@ -80,6 +80,10 @@ class Proof(unittest.TestCase):
         checks = [[name, True] for name in labels]
         checks.extend([[f"step {i}", True] for i in range(count - len(checks))])
         self.write({"checks": checks, "errors": []})
+        with self.assertRaisesRegex(ValueError, "missing paused-owner-320"):
+            passed(self.path, "session")
+        # Only the temporary verifier fixture uses a generated pattern.
+        Image.linear_gradient("L").resize((320, 770)).save(self.path.parent / CONTRACTS["session"]["artifact"])
 
         manifest = {
             "source": "a" * 40,

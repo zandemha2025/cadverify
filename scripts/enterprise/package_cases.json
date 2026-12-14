@@ -233,7 +233,10 @@
       }
     ],
     "tests": [
-      "backend/tests/test_tenant_location_pg.py::test_owner_renews_one_file_then_reads_without_the_old_key"
+      "backend/tests/test_tenant_location_pg.py::test_owner_renews_one_file_then_reads_without_the_old_key",
+      "frontend/src/components/v4/upload-access.test.ts::workspace restrictions take precedence over available checks and phone prompts",
+      "backend/tests/test_workspace_entry.py::test_memberships_report_only_the_authenticated_workspace_policy",
+      "frontend/src/components/v4/upload-access.test.ts::an organization admin cannot start a check on a read-only account"
     ],
     "gap": "Verify key custody, regional storage and rotation with the production key service."
   },
@@ -277,7 +280,12 @@
     "shows": "In restricted mode, the test blocks tracing, SMS verification and customer record sync.",
     "browser": [],
     "tests": [
-      "backend/tests/test_tenant_processors.py::test_restricted_processor_block_and_allowed_capture"
+      "backend/tests/test_tenant_processors.py::test_restricted_processor_block_and_allowed_capture",
+      "backend/tests/test_workspace_entry.py::test_sms_availability_does_not_waive_verification",
+      "frontend/src/components/v4/upload-access.test.ts::a required phone check cannot be waived or started when messages are unavailable",
+      "frontend/src/components/v4/moments/phone-page-access.test.ts::the phone page checks current SMS availability even if Home offered verification",
+      "backend/tests/test_catalog_allowance.py::test_active_pro_keeps_single_checks_when_the_free_catalog_requires_a_phone",
+      "frontend/src/components/v4/many/catalog-model.test.ts::a Pro single check can start while its free batch still needs a phone"
     ],
     "gap": "Verify network isolation, processor permissions and CAD resource limits on the production hosts."
   },
@@ -327,10 +335,29 @@
       {
         "journey": "retention",
         "label": "The incident policy keeps its own pause"
+      },
+      {
+        "journey": "session",
+        "label": "Owner can reach controls without a file picker"
+      },
+      {
+        "journey": "session",
+        "label": "Paused viewer has neither a picker nor admin controls"
+      },
+      {
+        "journey": "session",
+        "label": "Ending the pause restores the normal picker"
+      },
+      {
+        "journey": "session",
+        "label": "The paused owner opens organization controls at 320 pixels"
       }
     ],
     "tests": [
-      "backend/tests/test_retention_deletion_pg.py::test_policy_change_stops_queued_file_work"
+      "backend/tests/test_retention_deletion_pg.py::test_policy_change_stops_queued_file_work",
+      "backend/tests/test_tenant_controls_pg.py::test_entry_separates_workspace_uploads_from_account_phone_policy",
+      "frontend/src/lib/workspace-binding.test.ts::a file waiting in this tab stays local if normal uploads close after the picker opens",
+      "frontend/src/lib/workspace-binding.test.ts::a platform demotion blocks the selected file even when the organization still lists an admin"
     ],
     "gap": "Rehearse containment, recipient tracing and notice deadlines with the buyer's incident team."
   },
@@ -993,11 +1020,29 @@
       {
         "journey": "footwear",
         "label": "A receiving suspension after the planned transfer blocks every arrival"
+      },
+      {
+        "journey": "planning-transfer",
+        "label": "A superseded result keeps its history without a current recommendation"
+      },
+      {
+        "journey": "planning-transfer",
+        "label": "Version two saves the previewed inputs and result"
+      },
+      {
+        "journey": "planning-transfer",
+        "label": "A suspended receipt blocks every arrival in a historical rerun"
+      },
+      {
+        "journey": "planning-transfer",
+        "label": "Reset on a phone restores the superseded hold without changing either saved version"
       }
     ],
     "tests": [
       "backend/tests/test_planning_transfer_record.py::test_confirmation_flag_does_not_replace_an_empty_receipt_list_or_a_matching_receipt",
-      "backend/tests/test_planning_transfer_record.py::test_recorded_transfer_during_site_suspension_withholds_all_arrivals"
+      "backend/tests/test_planning_transfer_record.py::test_recorded_transfer_during_site_suspension_withholds_all_arrivals",
+      "frontend/src/components/v4/decisions/plan-report.test.ts::a stale result keeps its record and withholds the saved arrival and worksheet recommendation",
+      "frontend/src/components/v4/decisions/plan-report.test.ts::the library withholds the same outdated recommendation as the opened result"
     ],
     "gap": "Obtain signed custody evidence and a receiving site's first-article inspection."
   },
