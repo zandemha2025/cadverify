@@ -19,39 +19,40 @@ import {
   cheapestAt,
   costLines,
   days,
-  groundedCount,
   isPriced,
+  methodName,
   money,
   otherQtyNote,
   shouldCostWords,
   priceAt,
   qtyWord,
+  sourceSummary,
   replacedBy,
-  trimNum,
   type Method,
 } from "./model";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
 import { useFix } from "../fix/ctx";
 import { problemForIssue } from "../fix/problems";
 import { wbHref } from "../workbench/chrome";
-import { followed, recordedChoice } from "./choice";
+import { recordedChoice } from "./choice";
+import { costSelection } from "./cost-selection";
+import { estimateRange } from "./sure";
 import { PartActuals } from "../validation/part-actuals";
 import { cm3Text, hoursText, massText, materialShort, ownershipOf, routeResources, type RouteResources } from "./resources";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
 
-/** The process the chart and its lines show: one you picked here, else your choice for the part, else ScaleCAD's pick, else the cheapest. */
-export function useChartSel(): Method | null {
-  const p = usePart();
-  const picked = p.costPick ? p.methods.find((m) => m.code === p.costPick && isPriced(m)) ?? null : null;
-  const f = followed(p.data.cost, p.q, recordedChoice(p.data.decision));
-  const follows = f ? p.methods.find((m) => m.code === f.process && isPriced(m) && m.prices.has(p.q)) ?? null : null;
-  return picked ?? follows ?? cheapestAt(p.methods, p.q) ?? p.methods.find((m) => isPriced(m) && m.prices.has(p.q)) ?? null;
+function useCostSelection() {
+  const { methods, data, q, costPick } = usePart();
+  return React.useMemo(
+    () => costSelection(methods, data.cost, q, costPick, recordedChoice(data.decision)),
+    [methods, data.cost, data.decision, q, costPick],
+  );
 }
 
 export function CostLayer() {
   const p = usePart();
-  const sel = useChartSel();
+  const { selected: sel, estimate, ranked, curves, missing, inHouse } = useCostSelection();
   const on = p.lens === "cost" && !p.costOff && !p.interrupted && !!p.data.cost && p.qs.length > 0;
   const plot = React.useRef<HTMLDivElement>(null);
   const [size, setSize] = React.useState<{ width: number; height: number }>();
@@ -68,8 +69,8 @@ export function CostLayer() {
   const d = p.data.cost?.decision ?? null;
   const crossover = d?.tooling_process && p.data.cost ? toolingCrossover(p.data.cost) : null;
   const chart = React.useMemo(
-    () => chartModel(p.methods, p.qs, p.q, sel?.code ?? null, crossover, size),
-    [p.methods, p.qs, p.q, sel, crossover, size],
+    () => chartModel(curves, p.qs, p.q, sel?.key ?? null, crossover, size),
+    [curves, p.qs, p.q, sel, crossover, size],
   );
   const drag = React.useRef(false);
   const fromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -79,10 +80,8 @@ export function CostLayer() {
   };
   if (!on) return null;
   const qi = p.qs.indexOf(p.q);
-  const priced = p.methods.filter(m => isPriced(m) && m.prices.has(p.q));
-  const price = sel ? priceAt(sel, p.q) : null;
-  const choice = sel && price != null ? `${sel.name} · ${money(price)} each` : "No price for this process";
-  const selHours = routeResources(sel?.prices.get(p.q), null)?.hoursEach ?? null;
+  const choice = sel && estimate ? `${sel.name}${inHouse ? " in-house" : ""} · ${estimate.material} · ${money(estimate.unit_cost_usd)} each${sel.verdict === "bad" ? " after redesign" : ""}` : missing ?? "No price for this process";
+  const selHours = routeResources(estimate, null)?.hoursEach ?? null;
   const crossName = d?.tooling_process ? p.methods.find((m) => m.code === d.tooling_process)?.name.toLowerCase() ?? "tooling" : "tooling";
   return (
     <div className="layer cost-layer card">
@@ -97,7 +96,7 @@ export function CostLayer() {
           </span>
         </div>
         <div className="cost-caption">
-          <b className="num">{choice}{price != null && selHours != null ? ` · ${hoursText(selHours)}` : ""}</b>
+          <b className="num" style={{ overflowWrap: "anywhere" }}>{choice}{selHours != null ? ` · ${hoursText(selHours)}` : ""}</b>
           <span>Parts per order · log scale</span>
         </div>
         <div className="cost-plot" ref={plot} dir="ltr">
@@ -128,7 +127,7 @@ export function CostLayer() {
             aria-valuemin={p.qs[0]}
             aria-valuemax={p.qs[p.qs.length - 1]}
             aria-valuenow={p.q}
-            aria-valuetext={`${qtyWord(p.q)} ${p.q === 1 ? "part" : "parts"}. Selected ${choice}. ${priced.length} methods priced.`}
+            aria-valuetext={`${qtyWord(p.q)} ${p.q === 1 ? "part" : "parts"}. Selected ${choice}. ${ranked.length} routes priced.`}
             onPointerDown={(e) => {
               drag.current = true;
               e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -155,9 +154,9 @@ export function CostLayer() {
           />
         </div>
         <div className="cost-legend">
-          <span>Selected</span>
-          {priced.some(m => m.inHouse) ? <span className="owned">On your machine</span> : null}
-          {priced.some(m => m.verdict === "bad") ? <span className="redesign">Requires a design change</span> : null}
+          {estimate ? <span>Selected</span> : null}
+          {ranked.some(m => m.inHouse) ? <span className="owned">On your machine</span> : null}
+          {ranked.some(m => m.verdict === "bad") ? <span className="redesign">Requires a design change</span> : null}
           {chart.crossoverX != null && crossover != null ? (
             <span className="num crossover">
               {crossName} tooling crossover ≈ {qtyWord(Math.round(crossover))}{d?.tooling_dfm_ready ? "" : " · after redesign"}
@@ -174,7 +173,6 @@ export function CostLines({ estimate, where }: { estimate: NonNullable<ReturnTyp
   const { unit } = useUnits();
   // Every line, so they add up to the price above them (ce-01).
   const lines = costLines(estimate);
-  const g = groundedCount(estimate);
   const note = biggestTypicalNote(estimate, where);
   if (!lines.length) return null;
   return (
@@ -183,9 +181,7 @@ export function CostLines({ estimate, where }: { estimate: NonNullable<ReturnTyp
         <span>
           Where the {money(estimate.unit_cost_usd)} comes from, at {qtyWord(estimate.quantity)}
         </span>
-        <span>
-          {g.grounded} of {g.total} from your file or shop
-        </span>
+        <span>{sourceSummary(estimate)}</span>
       </div>
       <div className="lines">
         {lines.map((l) => (
@@ -222,21 +218,11 @@ export function CostLines({ estimate, where }: { estimate: NonNullable<ReturnTyp
   );
 }
 
-/** Why the sheet shows this route: picked here, your recorded choice, ScaleCAD's pick, or the cheapest. */
-function selWhy(p: ReturnType<typeof usePart>, sel: Method): string {
-  if (p.costPick === sel.code) return "picked here";
-  const choice = recordedChoice(p.data.decision);
-  if (choice?.process === sel.code) return "your choice";
-  const f = followed(p.data.cost, p.q, choice);
-  if (f?.process === sel.code) return "ScaleCAD’s pick";
-  return cheapestAt(p.methods, p.q)?.code === sel.code ? "cheapest" : "";
-}
-
 /** The sheet's top: what the shown route takes at this quantity (machine time, material, whose machine), then its price and range. */
-export function costTop(p: ReturnType<typeof usePart>, sel: Method | null): { title: string; meta: string; figs: FigItem[] } {
+function costTop(p: ReturnType<typeof usePart>, selection: ReturnType<typeof costSelection>): { title: string; meta: string; figs: FigItem[] } {
   if (p.costOff) return { title: "Cost per part", meta: "Prices didn’t finish", figs: [] };
-  const e = sel?.prices.get(p.q) ?? null;
-  if (!sel || !e) return { title: "Cost per part", meta: "Machine time, material and price by process · model estimates, not quotes", figs: [] };
+  const { selected: sel, estimate: e, reason, missing } = selection;
+  if (!sel || !e) return { title: "Cost per part", meta: missing ?? "Machine time, material and price by process · model estimates, not quotes", figs: [] };
   const r = routeResources(e, p.data.cost?.geometry?.volume_cm3 ?? null);
   const own = ownershipOf(sel, r, p.data.machines);
   const figs: FigItem[] = [];
@@ -254,33 +240,32 @@ export function costTop(p: ReturnType<typeof usePart>, sel: Method | null): { ti
     s: r?.kgEach != null ? `${materialShort(r)} each${r.kgRun != null && p.q > 1 ? ` · ${massText(r.kgRun)}${many}` : ""}` : r?.partCm3 != null ? `part ${cm3Text(r.partCm3)}` : undefined,
   });
   figs.push({ k: "Machine", v: own.v, s: own.s, tone: own.kind === "owned" ? "ok" : undefined });
-  const lo = e.confidence?.low_usd;
-  const hi = e.confidence?.high_usd;
-  figs.push({
-    k: "Price each",
-    v: money(e.unit_cost_usd),
-    s: lo != null && hi != null ? `${money(lo)}–${money(hi)} · ±${trimNum(e.confidence!.half_width_pct, 0)}%, ${e.confidence!.validated ? "checked against your jobs" : "typical values"}` : undefined,
-  });
-  const why = selWhy(p, sel);
-  return { title: "Cost per part", meta: `${sel.name} at ${qtyWord(p.q)}${why ? `, ${why}` : ""} · choose an order size or a process · estimated costs only`, figs };
+  const interval = estimateRange(e);
+  figs.push({ k: "Price each", v: money(e.unit_cost_usd), s: interval ? `${interval.range} · ${interval.basis}` : undefined });
+  return { title: "Cost per part", meta: `${sel.name}${sel.verdict === "bad" ? " after redesign" : ""} at ${qtyWord(p.q)}${reason ? `, ${reason}` : ""} · choose an order size or a process · estimated costs only`, figs };
 }
 
 /** The price comparison under the routes: the cheapest at this quantity, its range, and your choice or your machine. */
-function priceFigs(p: ReturnType<typeof usePart>): FigItem[] {
+function priceFigs(selection: ReturnType<typeof costSelection>, q: number): FigItem[] {
+  const { cheapest, recorded, ranked, jobShop, savedOutside } = selection;
   const figs: FigItem[] = [];
-  const c = cheapestAt(p.methods, p.q);
-  if (c) {
-    const e = c.prices.get(p.q)!;
-    figs.push({ k: `Cheapest at ${qtyWord(p.q)}`, v: money(e.unit_cost_usd), s: c.name });
-    const lo = e.confidence?.low_usd;
-    const hi = e.confidence?.high_usd;
-    if (lo != null && hi != null) figs.push({ k: "Range", v: `${money(lo)}–${money(hi)}`, s: `±${trimNum(e.confidence!.half_width_pct, 0)}%, ${e.confidence!.validated ? "checked against your jobs" : "typical values"}` });
+  if (cheapest) {
+    const e = cheapest.prices.get(q)!;
+    figs.push({ k: jobShop ? "Lowest in the table" : `Cheapest at ${qtyWord(q)}`, v: money(e.unit_cost_usd), s: `${cheapest.name} · ${e.material}` });
+    const interval = estimateRange(e);
+    if (interval) figs.push({ k: jobShop ? "Table estimate range" : "Cheapest route range", v: interval.range, s: interval.basis });
   }
-  const choice = recordedChoice(p.data.decision);
-  const mine = choice ? p.methods.find((m) => m.code === choice.process && m.prices.has(p.q)) ?? null : null;
-  const ih = p.methods.find((m) => m.inHouse && m.prices.has(p.q));
-  if (mine && mine.code !== c?.code) figs.push({ k: "Your choice", v: money(priceAt(mine, p.q)), s: `${mine.name}${mine.inHouse ? ` · your ${mine.inHouse}` : " · outside"}` });
-  else if (ih) figs.push({ k: ih.inHouse!, v: money(priceAt(ih, p.q)), s: `in-house · ${days(ih.prices.get(p.q)!.lead_time?.low_days, ih.prices.get(p.q)!.lead_time?.high_days)}` });
+  if (jobShop) {
+    figs.push({ k: savedOutside ? "Your choice · job shop" : "Job shop estimate", v: money(jobShop.unit_cost_usd),
+      s: `${methodName(jobShop.process)} · ${jobShop.material} · ${days(jobShop.lead_low_days, jobShop.lead_high_days)}` });
+  }
+  const ih = ranked.find(m => m.inHouse);
+  if (recorded?.prices.has(q) && recorded !== cheapest) {
+    figs.push({ k: "Your choice", v: money(priceAt(recorded, q)), s: `${recorded.name} · ${recorded.material} · ${recorded.inHouse ? "your " + recorded.inHouse : "outside"}` });
+  } else if (ih) {
+    const e = ih.prices.get(q)!;
+    figs.push({ k: ih.inHouse!, v: money(e.unit_cost_usd), s: `in-house · ${days(e.lead_time?.low_days, e.lead_time?.high_days)}` });
+  }
   return figs;
 }
 
@@ -345,39 +330,37 @@ function insightOf(p: ReturnType<typeof usePart>, fx: ReturnType<typeof useFix>)
 export function CostSheet() {
   const p = usePart();
   const { unit } = useUnits();
-  const sel = useChartSel();
+  const selection = useCostSelection();
+  const { selected: sel, ranked, cheapest } = selection;
   const [toolOpen, setToolOpen] = React.useState(false);
   const [engOpen, setEngOpen] = React.useState(false);
-  const top = costTop(p, sel);
+  const top = costTop(p, selection);
   const cost = p.data.cost;
-  const priced = p.methods.filter((m) => isPriced(m) && m.prices.has(p.q));
-  const ranked = [...priced].sort((a, b) => priceAt(a, p.q)! - priceAt(b, p.q)!);
   const oq = otherQtyNote(p.methods, p.qs, p.oq);
   const oqRaw = Number.parseInt(p.oq, 10);
   const oqN = Number.isFinite(oqRaw) && oqRaw >= 1 && oqRaw <= 1_000_000 ? oqRaw : null;
   // A check prices six quantities: say which one a new quantity replaces before pricing it (ce-08).
   const oqOut = oqN != null ? replacedBy(p.data.cost?.quantities ?? [], oqN) : null;
   const fx = useFix();
-  const insight = cost ? insightOf(p, fx) : null;
+  const insight = cost && !selection.jobShop ? insightOf(p, fx) : null;
   const d = cost?.decision ?? null;
   const crossover = cost ? toolingCrossover(cost) : null;
   const note = decisionNote(cost);
-  const tooling = d?.tooling_process ? priced.find((m) => m.code === d.tooling_process) ?? null : null;
+  const tooling = d?.tooling_process ? p.methods.find(m => m.code === d.tooling_process && isPriced(m) && m.prices.has(p.q)) ?? null : null;
   const hasBlanks = cost?.estimates.some((e) => e.quantity === p.q && e.finish_machining_excluded);
   const qMax = p.qs[p.qs.length - 1];
   const tMax = tooling?.prices.get(qMax) ?? null;
-  const cheapest = cheapestAt(p.methods, p.q);
   const ctx = p.data.context;
   const annual = ctx?.resolved_annual_volume ?? ctx?.annual_volume ?? null;
-  const selEst = sel?.prices.get(p.q) ?? null;
+  const selEst = p.costOff ? null : selection.estimate;
   const vol = cost?.geometry?.volume_cm3 ?? null;
-  const pf = priceFigs(p);
+  const pf = priceFigs(selection, p.q);
   const selRes = routeResources(selEst, vol);
   const own = sel && selEst ? ownershipOf(sel, selRes, p.data.machines) : null;
   const annualRes = annual != null && p.qs.includes(annual) && cheapestAt(p.methods, annual) ? routeResources(cheapestAt(p.methods, annual)!.prices.get(annual), vol) : null;
   return (
     <>
-      <SheetTop {...top} sure="cost" route={sel?.code ?? null} />
+      <SheetTop {...top} sure="cost" estimate={selEst} />
       <div className="scroll">
         <RunNotice />
         {p.askedQty != null && cost ? (
@@ -419,12 +402,12 @@ export function CostSheet() {
                 const line = inText(rowLine(m, routeResources(m.prices.get(p.q), vol), m.prices.get(p.q)!.material), unit);
                 return (
                 <button
-                  key={m.code}
+                  key={m.key}
                   type="button"
-                  className={cx("mr", sel?.code === m.code && "on")}
-                  aria-pressed={sel?.code === m.code}
+                  className={cx("mr", sel === m && "on")}
+                  aria-pressed={sel === m}
                   onClick={() => {
-                    p.setCostPick(m.code);
+                    p.setCostPick({ process: m.code, material: m.material });
                     p.setSel(m.code);
                   }}
                 >
@@ -499,7 +482,7 @@ export function CostSheet() {
               </div>
             ) : null}
             <p style={{ margin: "6px 12px 0", color: "var(--ink3)", fontSize: 12.5 }}>
-              {cheapest ? `${days(cheapest.prices.get(p.q)!.lead_time?.low_days, cheapest.prices.get(p.q)!.lead_time?.high_days)} for the cheapest. ` : ""}
+              {cheapest && !selection.jobShop ? `${days(cheapest.prices.get(p.q)!.lead_time?.low_days, cheapest.prices.get(p.q)!.lead_time?.high_days)} for the cheapest. ` : ""}
               {p.methods.some((m) => m.inHouse && m.prices.has(p.q)) ? "In-house lead time is machine time on the machines you declared, with no shipping; your own queue isn’t included. " : ""}
               Outside lead times are a queue model, not a quote. {shouldCostWords(cost?.assumptions)}
             </p>
@@ -587,12 +570,12 @@ export function CostSheet() {
               </div>
             ) : null}
             {selEst ? <CostLines estimate={selEst} where={sel?.inHouse ? "in-house" : "process’s"} /> : null}
-            {p.data.key && p.data.decisionId ? (
+            {p.data.key && p.data.decisionId && selEst ? (
               <div className="note">
                 <b>Cost breakdown</b>
                 <span>Every line of this price, its source and rate; change a rate, compare processes and quantities, save scenarios.</span>
                 <span>
-                  <Link className="btn sm" href={wbHref("glass", p.data.key, { decision: p.data.decisionId, proc: sel?.code, q: p.q })}>
+                  <Link className="btn sm" href={wbHref("glass", p.data.key, { decision: p.data.decisionId, proc: selEst.process, material: selEst.material, q: p.q })}>
                     Open the cost breakdown
                   </Link>
                 </span>

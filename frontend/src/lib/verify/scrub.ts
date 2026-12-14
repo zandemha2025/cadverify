@@ -19,6 +19,7 @@
 import type { CostReport } from "@/lib/api";
 
 import { fractionToQty, makeNowEstimate, nearestQty, unitCostByQty } from "./derive.ts";
+import { matchingPrice } from "./price-range.ts";
 
 /** The Verify walk shares the engine's nearest computed route. Only an exact
  * quantity can carry its confidence; intermediate prices remain approximate. */
@@ -31,8 +32,10 @@ export function scrubSelection(cost: CostReport, fraction: number) {
   const estimate = makeNowEstimate(cost, computedQuantity);
   const price = interpUnitCost(cost, estimate?.process, quantity, estimate?.material);
   const exact = price.exact && estimate?.quantity === quantity;
-  const confidence = exact ? estimate?.confidence ?? null : null;
-  return { min, max, quantity, computedQuantity, estimate, price, exact, confidence };
+  const evidence = exact && estimate && estimate.unit_cost_usd === price.unit
+    ? matchingPrice(cost.estimates, estimate.process, quantity, price.unit, estimate.material) : null;
+  const confidence = evidence?.confidence ?? null;
+  return { min, max, quantity, computedQuantity, estimate, price, exact, confidence, evidence };
 }
 
 export interface InterpPoint {

@@ -1,32 +1,34 @@
 "use client";
 
 /**
- * F7 · Compare: every priced method side by side, either at the first and
- * last costed quantity, or at one quantity under each rate set (typical and
+ * F7 · Compare: every priced method side by side, either at the selected and
+ * endpoint quantities, or at one quantity under each rate set (typical and
  * each shop, one real engine run each). Each cell opens in the sheet with its
  * lines and tagged drivers, and can be edited line by line.
  */
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
+import { estimateInterval } from "@/lib/cost-range";
 import { cx } from "../ui";
-import { hasFinishedPrice } from "../part/operation-coverage";
+import { gradeKey, hasFinishedPrice, readyToMake } from "../part/operation-coverage";
 import {
-  bandPct,
+  compactRange,
+  breakdownChoice,
   changeText,
   compareByQty,
   compareByRates,
-  costedQtys,
   crossoverSentence,
   driverValue,
-  estimateFor,
   governance,
   lineRows,
-  nearestQty,
+  methodsAt,
   provOf,
   redesignNote,
   sumCheck,
   type CompareRow,
 } from "./derive";
-import { canRecost, currentRunsSig, recost, runRateSets, useShops, useWb } from "./session";
+import { canRecost, currentRunsSig, getWb, recost, runRateSets, useShops, useWb } from "./session";
+import { wbRecord } from "./cost-url";
 import { WbHead, WbLink, useNeedFile, useToast, useWbNav, wbHref } from "./chrome";
 import { baseMeta, rateMeta, useShopName } from "./decision";
 import { driverName, methodName, money, qtyText, signedMoney } from "./words";
@@ -34,9 +36,9 @@ import type { TabProps } from "./workbench";
 
 let modeMem: "qty" | "shop" = "qty";
 
-type Pick = { process: string; qty: number; run: string };
+type Pick = { process: string; material: string; qty: number; run: string };
 
-export function CompareTab({ part, qty, setQty }: TabProps) {
+export function CompareTab({ part, qty }: TabProps) {
   const s = useWb();
   const { shops } = useShops();
   const { need } = useNeedFile();
@@ -51,9 +53,11 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
     setPicked(null);
   };
   const [picked, setPicked] = React.useState<Pick | null>(null);
-  const qs = React.useMemo(() => (report ? costedQtys(report) : []), [report]);
-  const qc = nearestQty(qs, qty ?? qs[0] ?? 1);
-  const byQty = React.useMemo(() => (report ? compareByQty(report) : { qa: null, qb: null, rows: [] as CompareRow[] }), [report]);
+  const params = useSearchParams();
+  const proc = params.get("proc");
+  const material = params.get("material");
+  const byQty = React.useMemo(() => compareByQty(report, qty), [report, qty]);
+  const qc = qty != null && byQty.sizes.includes(qty) ? qty : null;
   const curRun = s.opts.shop ?? "base";
   const runIds = ["base", ...shops.map((x) => x.id)];
   const runReport = (id: string) => (id === curRun ? report : s.runsSig === currentRunsSig() ? s.runs[id]?.report ?? null : null);
@@ -73,17 +77,27 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
   }, [need, shops]);
 
   const rows = mode === "qty" ? byQty.rows : byRates;
-  const defaultPick: Pick | null = rows[0]
-    ? mode === "qty"
-      ? { process: rows[0].process, qty: byQty.qb ?? byQty.qa ?? 0, run: curRun }
-      : { process: rows[0].process, qty: qc ?? 0, run: curRun }
-    : null;
-  const pick = picked && rows.some((r) => r.process === picked.process) ? picked : defaultPick;
-  const isPick = (p: string, q: number, run: string) => !!pick && pick.process === p && pick.qty === q && pick.run === run;
+  const active = report && qc != null ? breakdownChoice(methodsAt(report, qc), proc, material) : null;
+  const alternate = picked && picked.run !== curRun && rows.some(r =>
+    gradeKey(r) === gradeKey(picked) && r.cells.some(c => c.qty === picked.qty && c.run === picked.run && c.estimate));
+  const pick = alternate ? picked : active && qc != null
+    ? { process: active.process, material: active.material, qty: qc, run: curRun } : null;
+  const choose = (next: Pick) => {
+    if (next.run !== curRun) {
+      setPicked(next);
+      return;
+    }
+    setPicked(null);
+    nav(wbHref("compare", part, { ...wbRecord(s), proc: next.process, material: next.material, q: next.qty }), true);
+  };
+  const isPick = (row: CompareRow, q: number, run: string) => !!pick && gradeKey(pick) === gradeKey(row) && pick.qty === q && pick.run === run;
 
   const cellRep = pick ? runReport(pick.run) : null;
-  const est = cellRep && pick ? estimateFor(cellRep, pick.process, pick.qty) : null;
-  const cellEst = est && pick && est.quantity === pick.qty ? est : null;
+  const selected = pick && rows.find(r => gradeKey(r) === gradeKey(pick));
+  const cellEst = selected?.cells.find(c => isPick(selected, c.qty, mode === "qty" ? curRun : c.run))?.estimate ?? null;
+  const range = estimateInterval(cellEst);
+  const cellRoute = cellEst && { proc: cellEst.process, material: cellEst.material, q: cellEst.quantity };
+  const cellRecord = pick?.run === curRun ? wbRecord(s) : cellRep?.saved ? { decision: cellRep.saved.id } : null;
   const name = pick ? methodName(pick.process) : "";
   const rateLabel = pick ? (pick.run === "base" ? (card != null ? `your rates v${card}` : "typical rates") : runName(pick.run)) : "";
   const red = report ? redesignNote(report) : null;
@@ -100,9 +114,12 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
     rateMeta(s, shopName),
   ];
 
+  const sizes = byQty.sizes;
+  const comparison = sizes.length > 2 ? "Change compares the smallest and largest orders" : sizes.length > 1 ? "Smallest and largest priced orders" : "";
   const header = mode === "qty"
-    ? [byQty.qa != null ? `${qtyText(byQty.qa)} part${byQty.qa === 1 ? "" : "s"}` : "", ...(byQty.qb != null && byQty.qb !== byQty.qa ? [`${qtyText(byQty.qb)} parts`, "Change"] : [])]
+    ? sizes.map(q => qtyText(q) + (q === 1 ? " part" : " parts"))
     : runIds.map(runName);
+  if (mode === "qty" && sizes.length > 1) header.push(sizes.length > 2 ? "First to last" : "Change");
 
   return (
     <>
@@ -121,7 +138,7 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
                 Rates
               </button>
             </span>
-            <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{mode === "qty" ? "First and last costed quantity" : `Each rate set is its own engine run, at ${qc != null ? qtyText(qc) : "—"}`}
+            <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{mode === "qty" ? comparison : `Each rate set is its own engine run, at ${qc != null ? qtyText(qc) : "—"}`}
               {mode === "shop" && running ? " · pricing…" : ""}</span>
           </div>
         </section>
@@ -129,12 +146,10 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
           <div className="ph">
             <h2 id="cmp-h">
               {mode === "qty"
-                ? byQty.qa != null && byQty.qb != null && byQty.qa !== byQty.qb
-                  ? `Each process at ${qtyText(byQty.qa)} and ${qtyText(byQty.qb)}`
-                  : `Each process at ${byQty.qa != null ? qtyText(byQty.qa) : "—"}`
+                ? sizes.length ? `Each process at ${sizes.map(qtyText).join(" / ")}` : "No finished prices"
                 : `Each process at ${qc != null ? qtyText(qc) : "—"}, ${runIds.length} rate sets`}
             </h2>
-            <span>{mode === "qty" ? "Pick a cell to open it" : "Bundled sample shops · pick a cell to open it"}</span>
+            <span>{mode === "qty" ? "Pick a price to see its costs" : "Estimates from example shop profiles"}</span>
           </div>
           {mode === "shop" && missing.length && !running && !runIds.some((id) => runPhase(id) === "error") ? (
             <div className="empty" style={{ padding: "22px 24px" }}>
@@ -170,13 +185,13 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
               </thead>
               <tbody aria-live="polite">
                 {rows.map((r) => (
-                  <tr key={r.process}>
+                  <tr key={gradeKey(r)}>
                     <td className="nm">
                       <b>{r.name}</b>
                       <small>{r.sub}</small>
                     </td>
                     {r.cells.map((c) => {
-                      const on = isPick(c.process, c.qty, mode === "qty" ? curRun : c.run);
+                      const on = isPick(r, c.qty, mode === "qty" ? curRun : c.run);
                       const run = mode === "qty" ? curRun : c.run;
                       const busy = mode === "shop" && runPhase(c.run) === "running";
                       return (
@@ -186,11 +201,11 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
                             className={cx("cell", on && "on")}
                             aria-pressed={on}
                             disabled={c.unit == null}
-                            aria-label={`Open ${r.name} at ${qtyText(c.qty)}${mode === "shop" ? `, ${runName(c.run)}` : ""} in the sheet`}
-                            onClick={() => setPicked({ process: c.process, qty: c.qty, run })}
+                            aria-label={`Open ${r.name}${rows.some(row => row !== r && row.process === r.process) ? " · " + r.material : ""} at ${qtyText(c.qty)}${mode === "shop" ? `, ${runName(c.run)}` : ""} in the sheet`}
+                            onClick={() => choose({ process: c.process, material: r.material, qty: c.qty, run })}
                           >
                             <b className="num">{busy ? "…" : c.unit != null ? money(c.unit) : "—"}</b>
-                            <small className="num">{mode === "qty" ? (c.band != null ? `±${c.band}%` : "") : c.unit != null ? runName(c.run).split(" ")[0] : ""}</small>
+                            <small className="num">{mode === "qty" ? c.range : c.unit != null ? runName(c.run).split(" ")[0] : ""}</small>
                             {c.unit != null ? (
                               <span className="ar2" aria-hidden="true">
                                 ›
@@ -200,7 +215,7 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
                         </td>
                       );
                     })}
-                    {mode === "qty" && byQty.qb !== byQty.qa ? (
+                    {mode === "qty" && sizes.length > 1 ? (
                       <td className={cx("d num", changeText(r.change).cls)}>{changeText(r.change).text}</td>
                     ) : null}
                   </tr>
@@ -228,16 +243,16 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
       </div>
       <aside className="sheet" aria-label="This cell, line by line">
         <div className="top">
-          <h2 className="stitle">{pick ? `${name} at ${qtyText(pick.qty)}` : "Pick a cell"}</h2>
+          <h2 className="stitle">{pick ? `${name} at ${qtyText(pick.qty)}` : "Selection unavailable"}</h2>
           <p className="smeta">
-            {cellEst ? `${cellEst.material} · ${rateLabel} · ${cellEst.dfm_ready ? "can make as drawn" : "if redesigned"}` : pick ? `${rateLabel} · not priced yet` : "Each cell opens here"}
+            {cellEst ? `${cellEst.material} · ${rateLabel} · ${readyToMake(cellEst) ? "can make as drawn" : "if redesigned"}` : `No finished price${proc ? " for " + methodName(proc) : ""}${material ? " · " + material : ""}${qty ? " at " + qtyText(qty) : ""}.`}
           </p>
           {cellEst ? (
             <div className="figs" aria-live="polite">
               <div className="fig">
                 <span>Cost each</span>
                 <b className="num">{money(cellEst.unit_cost_usd)}</b>
-                <small className="num">{bandPct(cellEst) != null ? `±${bandPct(cellEst)}%` : ""}</small>
+                <small className="num">{compactRange(cellEst)}</small>
               </div>
               <div className="fig">
                 <span>From your data</span>
@@ -248,12 +263,13 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
               </div>
               <div className="fig">
                 <span>DFM</span>
-                <b className={cx("num", cellEst.dfm_ready ? "ok" : "warn")} style={{ fontSize: 16 }}>
-                  {cellEst.dfm_ready ? "Ready" : "Redesign"}
+                <b className={cx("num", readyToMake(cellEst) ? "ok" : "warn")} style={{ fontSize: 16 }}>
+                  {readyToMake(cellEst) ? "Ready" : "Redesign"}
                 </b>
               </div>
             </div>
           ) : null}
+          {range.basis && <p className="smeta">{range.basis} · {money(range.lo)}–{money(range.hi)}</p>}
         </div>
         <div className="scroll">
           {cellEst ? (
@@ -292,7 +308,7 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
               })}
               <div style={{ padding: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {pick && pick.run === curRun ? (
-                  <WbLink className="btn ink sm" href={wbHref("glass", part, { proc: pick.process, q: pick.qty })}>
+                  <WbLink className="btn ink sm" href={wbHref("glass", part, { ...cellRecord, ...cellRoute })}>
                     Edit line by line
                   </WbLink>
                 ) : pick ? (
@@ -302,7 +318,7 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
                     onClick={() =>
                       need(`bind ${runName(pick.run)} and edit it`, async () => {
                         const r = await recost({ ...s.opts, shop: pick.run === "base" ? null : pick.run });
-                        if (r) nav(wbHref("glass", part, { proc: pick.process, q: pick.qty }));
+                        if (r) nav(wbHref("glass", part, { ...wbRecord(getWb()), ...cellRoute }));
                         else toast("Re-cost didn’t finish. The last good numbers stay.");
                       })
                     }
@@ -310,8 +326,8 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
                     Edit line by line
                   </button>
                 ) : null}
-                {pick ? (
-                  <WbLink className="btn sm" href={wbHref("decision", part, { q: pick.qty })} onNavigate={() => setQty(pick.qty)}>
+                {pick && cellRecord ? (
+                  <WbLink className="btn sm" href={wbHref("decision", part, { ...cellRecord, ...cellRoute })}>
                     See the curve
                   </WbLink>
                 ) : null}

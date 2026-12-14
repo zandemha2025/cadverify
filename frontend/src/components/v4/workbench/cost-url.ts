@@ -2,7 +2,7 @@
  * Where a part's cost breakdown lives: under the part, /app/part/{key}/cost,
  * beside its history. `?tab=` names the tab (summary | lines | compare |
  * history; the older decision, glass, routing and dfm still open the same
- * view) and deep-link extras ride along (proc, q, decision).
+ * view) and deep-link extras ride along (proc, material, q, decision).
  *
  * The cost breakdown used to sit at /app/make/workbench?part={key}. That
  * address still works: it redirects here with every other parameter kept, so
@@ -28,13 +28,55 @@ export function tabUrlName(tab: WbTab): string {
   return URL_NAME[tab];
 }
 
-/** A part's cost breakdown URL. Extra params (proc, q, decision) ride along for deep links. */
+/** A part's cost breakdown URL. Extra params (proc, material, q, decision) ride along for deep links. */
 export function wbHref(tab: WbTab | null, part: string, extra?: Record<string, string | number | null | undefined>): string {
   const p = new URLSearchParams();
   if (tab) p.set("tab", URL_NAME[tab]);
   for (const [k, v] of Object.entries(extra ?? {})) if (v != null && v !== "" && k !== "tab" && k !== "part") p.set(k, String(v));
   const qs = p.toString();
   return qs ? `${R.cost(part)}?${qs}` : R.cost(part);
+}
+
+export function problemHref(part: string, decision: string | null, problem: string | null, method?: string) {
+  if (problem && method) return R.part(part, decision, { problem, method });
+  const query = problem ? `problem=${encodeURIComponent(problem)}` : "problems=all";
+  return R.part(part, decision) + (decision ? "&" : "?") + query;
+}
+
+export function selectedGrade(from: Pick<URLSearchParams, "get">) {
+  const process = from.get("proc");
+  const material = from.get("material");
+  return process && material ? { process, material } : null;
+}
+
+type RecordRef = { decision?: string; local?: string };
+
+export function wbRecord(s: { decision: { id: string } | null; localId: string | null }): RecordRef {
+  if (s.decision) return { decision: s.decision.id };
+  return s.localId ? { local: s.localId } : {};
+}
+
+/** An estimate may finish after another part or record has opened. */
+export function repricedHref(part: string, url: URL, previous: RecordRef, next: RecordRef): string | null {
+  const query = new URLSearchParams(url.search);
+  if (url.pathname !== R.cost(part)) return null;
+  if (query.has("decision") && query.get("decision") !== previous.decision) return null;
+  if (query.has("local") && query.get("local") !== previous.local) return null;
+  query.delete("decision");
+  query.delete("local");
+  if (next.decision) query.set("decision", next.decision);
+  else if (next.local) query.set("local", next.local);
+  else return null;
+  return url.pathname + "?" + query;
+}
+
+/** A tab can carry the price selection only when the report still matches. */
+export function wbTabHref(tab: WbTab, part: string, record: RecordRef, q: number | null, from: Pick<URLSearchParams, "get">) {
+  const prior = from.get("decision");
+  const local = from.get("local");
+  const same = (prior === null || prior === record.decision) && (local === null || local === record.local);
+  const proc = same ? from.get("proc") : null;
+  return wbHref(tab, part, { ...record, proc, material: proc ? from.get("material") : null, q });
 }
 
 /** The cost breakdown's old address. */

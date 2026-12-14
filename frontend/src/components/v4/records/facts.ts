@@ -8,10 +8,12 @@
  * nothing is interpolated between priced quantities. A missing value is null
  * and the screen says so. Pure, so it runs under `node --test` (facts.test.ts).
  */
-import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostReport } from "@/lib/api";
-import { hasFinishedPrice, makeForComparison, recommendedEstimate, toolingCrossover } from "../part/operation-coverage.ts";
+import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostRecommendation, CostReport } from "@/lib/api";
+import { jobShopComparison, type CostRoute } from "../part/cost-selection.ts";
+import { hasFinishedPrice, isOutsideTwin, makeForComparison, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
 import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
+import { estimateInterval } from "../../../lib/cost-range.ts";
 
 /* ── reading the result ─────────────────────────────────────────────────── */
 
@@ -44,7 +46,7 @@ export function quantitiesOf(r: CostReport | null | undefined): number[] {
   return [...qs].sort((a, b) => a - b);
 }
 
-function recAt(r: CostReport, q: number): { process: string; material: string; unit_cost_usd: number; lead_low_days: number | null; lead_high_days: number | null } | null {
+function recAt(r: CostReport, q: number) {
   const map = r.decision?.recommendation;
   if (!map) return null;
   const hit = map[String(q)] ?? Object.entries(map).find(([k]) => Number(k) === q)?.[1];
@@ -55,30 +57,35 @@ export function dfmOk(e: CostEstimate | null | undefined): boolean {
   return !!e && e.dfm_ready === true && e.dfm_verdict !== "fail" && !(e.dfm_blockers && e.dfm_blockers.length);
 }
 
-/** The engine's cheapest way at a quantity (its recommendation), with the matching estimate. */
+/** A job shop can win on delivery. Its price comes from the recommendation. */
 export interface Cheapest {
   process: string;
   material: string;
   usd: number;
   leadLo: number | null;
   leadHi: number | null;
+  jobShop: boolean;
   est: CostEstimate | null;
 }
 
 export function cheapestAt(r: CostReport | null | undefined, q: number): Cheapest | null {
   if (!r) return null;
   const p = recAt(r, q);
-  if (!p) return null;
-  const est = recommendedEstimate(r.estimates, q, p);
-  if (!est) return null;
+  if (!p || !supportsPick(r, q, p)) return null;
   return {
     process: p.process,
     material: p.material,
     usd: p.unit_cost_usd,
     leadLo: p.lead_low_days ?? null,
     leadHi: p.lead_high_days ?? null,
-    est,
+    jobShop: isOutsideTwin(p),
+    est: recommendedEstimate(r.estimates, q, p) ?? null,
   };
+}
+
+function workableJobShop(r: CostReport, q: number) {
+  const p = recAt(r, q);
+  return p && isOutsideTwin(p) && p.dfm_ready !== false && p.dfm_verdict !== "fail" ? cheapestAt(r, q) : null;
 }
 
 /**
@@ -91,6 +98,8 @@ export function cheapestAt(r: CostReport | null | undefined, q: number): Cheapes
 export function cheapestWorkableAt(r: CostReport | null | undefined, q: number): Cheapest | null {
   if (!r) return null;
   const ok = r.estimates.filter((e) => e.quantity === q && hasFinishedPrice(e) && dfmOk(e));
+  const outside = workableJobShop(r, q);
+  if (outside && ok.every((e) => outside.usd <= e.unit_cost_usd)) return outside;
   if (!ok.length) return null;
   const best = ok.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a));
   return {
@@ -99,6 +108,7 @@ export function cheapestWorkableAt(r: CostReport | null | undefined, q: number):
     usd: best.unit_cost_usd,
     leadLo: best.lead_time?.low_days ?? null,
     leadHi: best.lead_time?.high_days ?? null,
+    jobShop: false,
     est: best,
   };
 }
@@ -183,6 +193,7 @@ export function answerLine(r: CostReport | null | undefined, q: number | null): 
   if (!r || q == null) return "No priced quantity";
   const ch = cheapestAt(r, q);
   const mine = inHouseAt(r, q)[0] ?? null;
+  if (ch?.jobShop) return `Job shop · ${wayLower(ch.process)} · ${money(ch.usd)} at ${num(q)}`;
   const cheapest = ch ? `cheapest ${money(ch.usd)} by ${wayLower(ch.process)}` : "";
   switch (f.verdict) {
     case "makeable_in_house":
@@ -258,6 +269,7 @@ export interface RouteOption {
   process: string;
   material: string;
   mine: boolean;
+  jobShop?: { price: Pick<CostRecommendation, "unit_cost_usd" | "lead_low_days" | "lead_high_days"> | null };
   est: CostEstimate | null;
 }
 
@@ -265,8 +277,8 @@ export function routeValue(process: string, material: string): string {
   return `${process}~${material}`;
 }
 
-/** The routes an outcome can be about at a quantity: your machines' ways first, then the cheapest when it differs. */
-export function routeOptions(r: CostReport | null | undefined, q: number | null): RouteOption[] {
+/** An outside comparison needs its own selection even when the method and grade match. */
+export function routeOptions(r: CostReport | null | undefined, q: number | null, savedOutside?: CostRoute | null): RouteOption[] {
   if (!r || q == null) return [];
   const out: RouteOption[] = [];
   for (const m of inHouseAt(r, q)) {
@@ -280,7 +292,18 @@ export function routeOptions(r: CostReport | null | undefined, q: number | null)
     });
   }
   const ch = cheapestAt(r, q);
-  if (ch && !out.some((o) => o.process === ch.process && o.material === ch.material)) {
+  const comparison = savedOutside ? jobShopComparison(r, q) : null;
+  const saved = savedOutside && comparison?.matches(savedOutside) ? savedOutside : null;
+  const shop = saved ?? (ch?.jobShop ? ch : null);
+  if (shop) {
+    const price = saved ? comparison?.price ?? null : recAt(r, q);
+    out.unshift({
+      value: `job-shop:${routeValue(shop.process, shop.material)}`,
+      label: `Job shop · ${way(shop.process)} · ${price ? money(price.unit_cost_usd) : "No finished price"}`,
+      process: shop.process, material: shop.material, mine: false, jobShop: { price }, est: null,
+    });
+  }
+  if (ch?.est && !out.some((o) => !o.jobShop && o.process === ch.process && o.material === ch.material)) {
     out.push({ value: routeValue(ch.process, ch.material), label: `Cheapest: ${way(ch.process)} · ${money(ch.usd)}`, process: ch.process, material: ch.material, mine: false, est: ch.est });
   }
   return out;
@@ -292,6 +315,7 @@ export function outcomeLocks(r: CostReport | null | undefined, route: RouteOptio
   // Keep buying from our supplier needs no route of ScaleCAD's, only a quantity.
   const all = (why: string | null) =>
     Object.fromEntries(OUTCOMES.map((o) => [o.key, o.key === "supplier" && q != null ? null : why])) as Record<OutcomeKey, string | null>;
+  if (route?.jobShop) return all("This job shop comparison has no separate cost breakdown. Choose a priced route to record an outcome.");
   if (!r || !route || !route.est) return all(none);
   if (r.status === "GEOMETRY_INVALID") return all("The file's geometry didn't pass, so no outcome can be recorded. Check a repaired file.");
   if (route.est.environment_excluded) return all("The part's conditions rule out this route. Pick a route that survives them.");
@@ -400,25 +424,24 @@ export function costLines(e: CostEstimate | null | undefined): CostLine[] {
   return out;
 }
 
-/** "$15.77–$47.31" and "±50%" for an estimate; `validated` says whether real costs back the band. */
-export function rangeOf(e: CostEstimate | null | undefined): { text: string; pct: number | null; validated: boolean; n: number } | null {
-  if (!e) return null;
-  const c = e.confidence;
-  if (c && Number.isFinite(c.low_usd) && Number.isFinite(c.high_usd)) {
-    return { text: `${money(c.low_usd)}–${money(c.high_usd)}`, pct: Number.isFinite(c.half_width_pct) ? Math.round(c.half_width_pct) : null, validated: c.validated === true, n: c.n_samples ?? 0 };
-  }
-  if (Number.isFinite(e.est_error_band_pct)) {
-    const p = e.est_error_band_pct / 100;
-    return { text: `${money(e.unit_cost_usd * (1 - p))}–${money(e.unit_cost_usd * (1 + p))}`, pct: Math.round(e.est_error_band_pct), validated: false, n: 0 };
-  }
-  return null;
+/** Older records may only carry an assumed percentage. Never rebuild a reported interval from it. */
+export function rangeOf(e: CostEstimate | null | undefined) {
+  if (!e || !hasFinishedPrice(e)) return null;
+  const { lo: low, hi: high, basis, band: pct } = estimateInterval(e);
+  if (low == null || high == null) return null;
+  return { low, high, text: `${money(low)}–${money(high)}`, pct, basis };
+}
+
+export function rangesOverlap(a: ReturnType<typeof rangeOf>, b: ReturnType<typeof rangeOf>): boolean {
+  return !!a && !!b && b.low <= a.high && a.low <= b.high;
 }
 
 /* ── compare ────────────────────────────────────────────────────────────── */
 
 export interface WayCell {
   usd: number | null;
-  band: number | null;
+  jobShop?: boolean;
+  band: string | null;
   state: "ok" | "redesign" | "out" | "incomplete";
   material: string | null;
 }
@@ -427,6 +450,10 @@ export interface WayCell {
 export function wayCell(r: CostReport | null | undefined, process: string, q: number): WayCell | null {
   if (!r) return null;
   const pool = r.estimates.filter((e) => e.process === process && e.quantity === q);
+  const outside = workableJobShop(r, q);
+  if (outside?.process === process && pool.every((e) => !hasFinishedPrice(e) || !dfmOk(e) || outside.usd <= e.unit_cost_usd)) {
+    return { usd: outside.usd, band: null, state: "ok", material: outside.material, jobShop: true };
+  }
   if (!pool.length) return null;
   const alive = pool.filter(hasFinishedPrice);
   if (!alive.length) {
@@ -436,7 +463,9 @@ export function wayCell(r: CostReport | null | undefined, process: string, q: nu
   const ok = alive.filter(dfmOk);
   const from = ok.length ? ok : alive;
   const best = from.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a));
-  return { usd: best.unit_cost_usd, band: Number.isFinite(best.est_error_band_pct) ? Math.round(best.est_error_band_pct) : null, state: ok.length ? "ok" : "redesign", material: best.material };
+  const range = rangeOf(best);
+  const band = range ? `${range.pct == null ? range.text : `±${range.pct}%`} · ${range.basis}` : null;
+  return { usd: best.unit_cost_usd, band, state: ok.length ? "ok" : "redesign", material: best.material };
 }
 
 export interface WayRow {

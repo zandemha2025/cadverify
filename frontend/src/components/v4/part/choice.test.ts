@@ -12,10 +12,10 @@ const outside100 = { process: "mjf", material: "PP (Polypropylene)", unit_cost_u
 const inside1000 = { ...inside100, unit_cost_usd: 15.58, low_usd: 9.35, high_usd: 21.81, lead_low_days: 42.7, lead_high_days: 79.3 };
 const outside1000 = { ...outside100, unit_cost_usd: 12.07, lead_low_days: 7, lead_high_days: 13 };
 
-function report(extra: AnyObj = {}): never {
+function report(extra: AnyObj = {}, estimates: AnyObj[] = []): never {
   return {
     quantities: [100, 1000],
-    estimates: [],
+    estimates,
     decision: {
       make_now_process: "fdm",
       make_now_material: "PLA",
@@ -45,6 +45,19 @@ test("ScaleCAD's pick follows the engine's in-house rule, with both sides kept",
   assert.equal(pairAt(r, 100)?.outside?.process, "mjf");
   assert.equal(pairAt(r, 5), null);
   assert.equal(pairAt({ decision: { recommendation: {} } } as never, 100), null);
+});
+
+test("a job shop running your process can win without becoming your machine estimate", () => {
+  const grade = { process: inside100.process, material: inside100.material };
+  const outside = { ...outside100, ...grade, unit_cost_usd: 11, same_process: true };
+  const cost = (unit_cost_usd: number) => report({
+    recommendation: { 100: { ...grade, unit_cost_usd, in_house: false, same_process_outside: true } },
+    options: { 100: { in_house: inside100, outside, pick: "outside", basis: "outside_cheaper" } },
+  }, [{ ...inside100, quantity: 100 }]);
+  assert.equal(enginePick(cost(11), 100)?.inHouse, false);
+  assert.equal(pairAt(cost(11), 100)?.outside?.unit_cost_usd, 11);
+  assert.equal(enginePick(cost(10), 100), null);
+  assert.equal(pairAt(cost(10), 100), null);
 });
 
 test("the reason restates the engine's numbers", () => {

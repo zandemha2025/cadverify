@@ -34,6 +34,25 @@ const COST: SharedCostLite = {
   assumptions: [],
 };
 
+test("shared job shop prices never copy in-house ranges or lead time, even for a price tie", () => {
+  const mill = COST.estimates[0];
+  for (const usd of [19.73, mill.unit_cost_usd]) {
+    const pick = { process: mill.process, material: mill.material, same_process_outside: true,
+      unit_cost_usd: usd, lead_low_days: 14, lead_high_days: 18 };
+    const d = { ...COST, quantities: [10], decision: { recommendation: { "10": pick } }, estimates: [mill] };
+    assert.equal(pickRange(d, 10), null);
+    assert.match(priceFigs(d)[0].s, /job shop/i);
+    const rows = wayRows(d, 10);
+    assert.equal(rows.length, 1);
+    assert.match(rows[0].name, /job shop/i);
+    assert.equal(rows[0].price, "$" + usd.toFixed(2));
+    assert.equal(rows[0].note, "14–18 days");
+    const held = { ...d, estimates: [{ ...mill, spec_excluded: true }] };
+    assert.deepEqual(priceFigs(held), []);
+    assert.deepEqual(wayRows(held, 10), []);
+  }
+});
+
 test("prices, ways, range and crossover come from the payload", () => {
   assert.deepEqual(priceFigs(COST), [
     { k: "At 10", v: "$118.74", s: "3-axis milling" },
@@ -45,8 +64,19 @@ test("prices, ways, range and crossover come from the payload", () => {
   assert.equal(w[0].name, "3-axis milling · 6061-T6 Aluminum");
   assert.equal(w[0].note, "7–13 days");
   assert.equal(w[1].note, "Only after a design change: 5460 sidewall faces below 3.0° draft · 20–36 days");
-  assert.equal(pickRange(COST, 10), "3-axis milling at 10: $59.37–$178.11 (±50%, no real costs yet)");
+  assert.equal(pickRange(COST, 10), "3-axis milling · 6061-T6 Aluminum at 10: $59.37–$178.11 (±50% · No verified job data)");
   assert.equal(crossoverLine(COST), "Sand casting costs less from about 146 parts, after a design change");
+});
+
+test("a shared range names the chosen material and distinguishes synthetic data", () => {
+  const confidence = { low_usd: 9, high_usd: 14, point_usd: 10, half_width_pct: 40, method: "measured-residual", validated: false, n_samples: 8 };
+  const chosen = { ...COST.estimates[0], unit_cost_usd: 10, confidence };
+  const decision = { recommendation: { "10": chosen } };
+  const report = { ...COST, decision, estimates: [{ ...COST.estimates[0], material: "7075" }, chosen] };
+  assert.equal(pickRange(report, 10), "3-axis milling · 6061-T6 Aluminum at 10: $9.00–$14.00 (Based on synthetic data)");
+  assert.equal(pickRange({ ...report, estimates: [{ ...chosen, unit_cost_usd: 15 }] }, 10), null);
+  assert.equal(pickRange({ ...report, estimates: [chosen, chosen] }, 10), null);
+  assert.equal(pickRange({ ...report, estimates: [{ ...chosen, confidence: { ...confidence, low_usd: -1 } }] }, 10), null);
 });
 
 test("a requested supplier lot cannot borrow another quantity's prices", () => {

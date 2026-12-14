@@ -9,7 +9,7 @@
  */
 import type { CostDecisionGovernance, CostDecisionSummary, CostEstimate, CostOptionPair, CostOptionSide, CostPickBasis, CostReport } from "@/lib/api";
 import { days, methodName, money, qtyWord, type DecideOption } from "./model.ts";
-import { supportsPick, supportsProcessLabel } from "./operation-coverage.ts";
+import { isOutsideTwin, supportsPick, supportsProcessLabel } from "./operation-coverage.ts";
 
 /** Within this share of the buy price (or a cent) making and buying are a tie: either way, no saving (backend decision.TIE_PCT). */
 export const TIE_PCT = 2;
@@ -20,6 +20,14 @@ export function pairAt(cost: CostReport | null | undefined, q: number): CostOpti
   if (!o?.in_house || !cost) return null;
   for (const side of [o.in_house, o.outside]) {
     if (side && !supportsPick(cost, q, side)) return null;
+  }
+  const selected = o[o.pick];
+  if (!selected) return null;
+  const recs = cost.decision?.recommendation;
+  if (recs && Object.hasOwn(recs, String(q))) {
+    const rec = recs[String(q)];
+    if (!rec || !supportsPick(cost, q, rec) || rec.process !== selected.process || rec.material !== selected.material
+      || rec.unit_cost_usd !== selected.unit_cost_usd || isOutsideTwin(rec) !== isOutsideTwin(selected)) return null;
   }
   return o;
 }

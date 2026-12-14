@@ -52,6 +52,413 @@ export function expectedPrices({ material, estimates, stored }) {
   return { quantity, investmentBlankUsd: blank.unit_cost_usd, millingUsd: mill.unit_cost_usd };
 }
 
+async function checkMillingEvidence({ sheet, metal, decision, frame, fits }) {
+  const count = decision ? 100 : quantity;
+  const lot = count.toLocaleString("en-US");
+  const evidence = [];
+  for (const axes of [3, 5]) {
+    const process = "cnc_" + axes + "axis";
+    const name = axes + "-axis milling";
+    const rows = metal.stored.estimates.filter(e => e.process === process && e.quantity === count);
+    assert.equal(rows.length, 1);
+    const [{ material, unit_cost_usd: unitUsd, confidence }] = rows;
+    const { low_usd: lowUsd, high_usd: highUsd } = confidence;
+    assert.equal(confidence.method, "assumption-band");
+    assert(lowUsd < unitUsd && unitUsd < highUsd && !confidence.validated);
+    const range = money(lowUsd) + "–" + money(highUsd);
+    const choice = decision
+      ? sheet.getByRole("radio", { name: /^Make outside/ }).filter({ hasText: name })
+      : sheet.locator(".rank").getByRole("button", { name: new RegExp("^" + name) });
+    await choice.click();
+    assert.equal(await choice.getAttribute(decision ? "aria-checked" : "aria-pressed"), "true");
+    assert.equal(await choice.locator(".c.num").innerText(), money(unitUsd));
+    const toggle = sheet.getByRole("button", { name: /^How sure is this/ });
+    const summary = await toggle.innerText();
+    assert(summary.includes("Shape from your file") && summary.includes("Typical cost assumptions"));
+    assert(summary.includes("Assumed range " + range), name + " expected " + range + " in " + summary);
+    if (decision) {
+      const headline = sheet.locator(".top:visible .fig").filter({ hasText: "Estimate per part at " + lot });
+      assert.equal(await headline.locator("b").innerText(), money(unitUsd));
+      assert.equal(await headline.locator("small").innerText(), name + " · " + material);
+      assert(summary.includes(name) && summary.includes(material));
+      assert(summary.includes(money(unitUsd) + " each at " + lot));
+    } else {
+      const headline = sheet.locator(".fig").filter({ hasText: "Price each" });
+      assert.equal(await headline.locator("b").innerText(), money(unitUsd));
+      assert((await headline.innerText()).includes(range));
+      const lines = sheet.locator(".gh").filter({ hasText: "Where the " + money(unitUsd) + " comes from, at " + lot });
+      assert.match(await lines.innerText(), /Typical cost assumptions/);
+      assert.doesNotMatch(await sheet.innerText(), /0 of \d+ (?:inputs )?from your file or shop/);
+    }
+    await toggle.click();
+    const detail = sheet.locator(".sure-d:visible");
+    await detail.waitFor();
+    assert((await detail.innerText()).includes(range + " · Based on cost assumptions"));
+    if (axes === 5) {
+      assert.equal(await toggle.getAttribute("aria-controls"), await detail.getAttribute("id"));
+      await detail.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await fits();
+      await frame(decision ? "finished-decision-evidence-320" : "finished-cost-evidence-1440");
+    }
+    await toggle.click();
+    await detail.waitFor({ state: "hidden" });
+    evidence.push({ process, material, quantity: count, unitUsd, lowUsd, highUsd });
+  }
+  assert.notEqual(money(evidence[0].lowUsd), money(evidence[1].lowUsd));
+  return evidence;
+}
+
+async function checkBreakdown({ page, base, metal, target, selected, frame, fits }) {
+  const quantities = page.getByRole("region", { name: "Pick a process and quantity", exact: true })
+    .getByRole("group", { name: "Quantity", exact: true });
+  async function check(count) {
+    const lot = count.toLocaleString("en-US");
+    const section = page.getByRole("region", { name: "5-axis milling at " + lot, exact: true });
+    await section.getByText(selected.material, { exact: true }).waitFor();
+    const url = new URL(page.url());
+    assert.equal(url.origin, base);
+    assert.equal(url.pathname, target.pathname);
+    assert.deepEqual([...url.searchParams], [...new URLSearchParams({ ...Object.fromEntries(target.searchParams), q: String(count) })]);
+    assert.equal(await button(quantities, lot).getAttribute("aria-pressed"), "true");
+    const rows = metal.stored.estimates.filter(e =>
+      e.process === selected.process && e.material === selected.material && e.quantity === count);
+    assert.equal(rows.length, 1);
+    const [{ unit_cost_usd: price, confidence: band }] = rows;
+    assert.equal(await section.locator(".big5 b").innerText(), money(price));
+    assert((await section.locator(".big5").innerText()).includes(money(band.low_usd) + " to " + money(band.high_usd)));
+    return { count, price };
+  }
+  const first = await check(quantity);
+  await button(quantities, "100").click();
+  const changed = await check(100);
+  assert.notEqual(money(first.price), money(changed.price));
+  const response = await page.reload({ waitUntil: "networkidle" });
+  assert.equal(response.status(), 200);
+  assert.deepEqual(await check(100), changed);
+  await fits();
+  await frame("finished-breakdown-reopened-1440");
+  const tabs = page.getByRole("navigation", { name: "Cost breakdown", exact: true });
+  const openTab = async (name, tab, count = quantity, proc = selected.process) => {
+    const link = tabs.getByRole("link", { name, exact: true });
+    const url = new URL(await link.getAttribute("href"), base);
+    assert.equal(url.pathname, target.pathname);
+    assert.deepEqual(Object.fromEntries(url.searchParams), { ...Object.fromEntries(target.searchParams), tab, q: String(count), proc });
+    await link.click();
+    await page.waitForURL(url.href);
+  };
+
+  const cell = page.getByRole("complementary", { name: "This cell, line by line" });
+  const copy = page.getByRole("complementary", { name: "Decision summary", exact: true });
+  await openTab("History", "history", 100);
+  const firstURL = page.url();
+  const savedText = await copy.locator(".sum").textContent();
+  assert(savedText.includes("5-axis milling") && savedText.includes(selected.material));
+  assert(savedText.includes("quantity 100 · " + money(changed.price)));
+  await openTab("Compare", "compare", 100);
+  await cell.getByRole("heading", { name: "5-axis milling at 100", exact: true }).waitFor();
+  assert.equal(await cell.locator(".fig").first().locator("b").innerText(), money(changed.price));
+  assert.equal(await button(page, "Open 5-axis milling at 100 in the sheet").getAttribute("aria-pressed"), "true");
+  await fits();
+  await frame("finished-compare-middle-1440");
+
+  // A new selection must also change the text a buyer can take into a review.
+  const other = metal.stored.estimates.filter(e =>
+    e.process === "cnc_3axis" && e.material === selected.material && e.quantity === quantity);
+  assert.equal(other.length, 1);
+  const switched = other[0];
+  await button(page, "Open 3-axis milling at 10,000 in the sheet").click();
+  await cell.getByRole("heading", { name: "3-axis milling at 10,000", exact: true }).waitFor();
+  const nextURL = page.url();
+  await page.goBack();
+  await page.waitForURL(firstURL);
+  await copy.waitFor();
+  assert.equal(await copy.locator(".sum").textContent(), savedText);
+  // Read back only this generated part's text in the disposable CI browser.
+  await page.bringToFront();
+  await page.context().grantPermissions(["clipboard-write", "clipboard-read"], { origin: base });
+  try {
+    await button(copy, "Copy decision summary").click();
+    await copy.getByText("Summary copied.", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), savedText);
+    await frame("finished-back-copy-1440");
+  } finally {
+    await page.context().clearPermissions();
+  }
+  await page.goForward();
+  await page.waitForURL(nextURL);
+  await cell.getByRole("heading", { name: "3-axis milling at 10,000", exact: true }).waitFor();
+  assert.equal(await cell.locator(".fig").first().locator("b").innerText(), money(switched.unit_cost_usd));
+  await openTab("History", "history", quantity, switched.process);
+  const changedText = await copy.locator(".sum").innerText();
+  assert(changedText.includes("3-axis milling") && changedText.includes(switched.material));
+  assert(changedText.includes("10,000") && changedText.includes(money(switched.unit_cost_usd)));
+  assert(!changedText.includes("5-axis milling"));
+  await frame("finished-compare-history-1440");
+  await openTab("Compare", "compare", quantity, switched.process);
+  await button(page, "Open 5-axis milling at 10,000 in the sheet").click();
+  await cell.getByRole("heading", { name: "5-axis milling at 10,000", exact: true }).waitFor();
+  await openTab("Line by line", "lines");
+  assert.deepEqual(await check(quantity), first);
+
+  await openTab("Summary", "summary");
+  const summary = page.getByRole("complementary", { name: "The decision" });
+  await summary.getByRole("heading", { name: "5-axis milling", exact: true }).waitFor();
+  const top = await summary.locator(".top").innerText();
+  assert(top.includes(selected.material) && top.includes(money(first.price)));
+  await fits();
+  const model = page.getByRole("slider", { name: /Drag, or use the arrow keys, to turn it/ });
+  await model.locator("canvas").waitFor();
+  const turns = [];
+  for (const key of ["Home", "ArrowRight", "Home", "ArrowLeft"]) {
+    await model.press(key);
+    turns.push(Number(await model.getAttribute("aria-valuenow")));
+  }
+  assert.deepEqual(turns, [0, 10, 0, 350]);
+  await model.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await frame("finished-selected-summary-1440");
+  const slider = page.getByRole("slider", { name: "Order quantity", exact: true });
+  const atSize = async count => {
+    await page.waitForURL(url => url.pathname === target.pathname && url.searchParams.get("q") === String(count));
+    const params = new URL(page.url()).searchParams;
+    assert.deepEqual(Object.fromEntries(params), { ...Object.fromEntries(target.searchParams), tab: "summary", q: String(count) });
+    await summary.locator(".smeta").filter({ hasText: count.toLocaleString("en-US") + (count === 1 ? " part" : " parts") }).waitFor();
+    assert.equal(await slider.getAttribute("aria-valuetext"), count.toLocaleString("en-US") + (count === 1 ? " part" : " parts"));
+  };
+  await slider.press("Home");
+  await atSize(1);
+  await slider.scrollIntoViewIfNeeded();
+  const box = await slider.boundingBox();
+  const middle = box.y + box.height / 2;
+  await page.mouse.move(box.x + 8, middle);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, middle, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForURL(url => Number(url.searchParams.get("q")) > 1);
+  const dragged = Number(new URL(page.url()).searchParams.get("q"));
+  assert(dragged >= 80 && dragged <= 120);
+  await atSize(dragged);
+  await page.reload({ waitUntil: "networkidle" });
+  await atSize(dragged);
+  await slider.press("End");
+  await atSize(quantity);
+  assert((await summary.locator(".top").innerText()).includes(money(first.price)));
+
+  await openTab("Compare", "compare");
+  await cell.getByRole("heading", { name: "5-axis milling at 10,000", exact: true }).waitFor();
+  assert((await cell.innerText()).includes(money(first.price)));
+  const edit = cell.getByRole("link", { name: "Edit line by line", exact: true });
+  assert.equal(new URL(await edit.getAttribute("href"), base).href, target.href);
+  await edit.click();
+  assert.deepEqual(await check(quantity), first);
+  await openTab("History", "history");
+  const answer = await copy.locator(".sum").innerText();
+  assert(answer.includes("5-axis milling") && answer.includes(selected.material));
+  assert(answer.includes("10,000") && answer.includes(money(first.price)));
+  await openTab("Line by line", "lines");
+  assert.deepEqual(await check(quantity), first);
+
+  // An older link names a method and an unpriced order size, without a grade.
+  const missing = new URL(target);
+  missing.searchParams.delete("material");
+  assert(!metal.stored.estimates.some(e => e.quantity === 99));
+  missing.searchParams.set("q", "99");
+  const unavailable = await page.goto(missing.href, { waitUntil: "networkidle" });
+  assert.equal(unavailable.status(), 200);
+  await page.getByText("This price is unavailable", { exact: true }).waitFor();
+  assert.equal(await page.locator(".big5").count(), 0);
+  const recover = button(page, "Show available prices at 100");
+  await recover.waitFor();
+  await fits();
+  await frame("finished-unpriced-order-1440");
+  await recover.click();
+  await page.locator(".big5 b").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("decision"), metal.id);
+  assert.equal(new URL(page.url()).searchParams.get("q"), "100");
+  return { process: selected.process, material: selected.material, initial: first, reopened: changed,
+    switched: { from: changed.count, process: switched.process, price: switched.unit_cost_usd, to: quantity },
+    turns, restoredCopy: changed, forwardPrice: switched.unit_cost_usd, slider: { first: 1, dragged, reloaded: dragged, last: quantity },
+    tabs: ["history", "compare", "back", "forward", "history", "compare", "lines", "summary", "compare", "lines", "history", "lines"], unpriced: 99, recovery: 100 };
+}
+
+// This browser-only response exercises synthetic evidence without writing a quote
+// or changing the engine output. Read back the original record after this check.
+async function checkAsymmetricRange({ page, base, metal, target, selected, frame, fits }) {
+  const url = new URL(target);
+  url.searchParams.set("q", "100");
+  url.searchParams.set("tab", "summary");
+  const endpoint = base + "/api/proxy/cost-decisions/" + encodeURIComponent(metal.id);
+  const rowFor = record => record.estimates.filter(e =>
+    e.process === selected.process && e.material === selected.material && e.quantity === 100);
+  const [stored] = rowFor(metal.stored);
+  const unit = stored.unit_cost_usd;
+  const low = money(unit - 1);
+  const high = money(unit + 4);
+  const bounds = low + "–" + high;
+  let reads = 0;
+  const fixture = async route => {
+    assert.equal(route.request().method(), "GET");
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    const data = await response.json();
+    assert.equal(data.id, metal.id);
+    const matches = rowFor(data.result);
+    assert.deepEqual(matches, [stored]);
+    data.result.decision.tooling_process = "injection_molding";
+    data.result.decision.tooling_dfm_ready = false;
+    matches[0].confidence = {
+      low_usd: unit - 1, high_usd: unit + 4, point_usd: unit,
+      level: 0.8, method: "measured-residual", n_samples: 8, validated: false,
+      half_width_pct: 400 / unit, basis: "Synthetic browser exercise", label: "Synthetic range",
+    };
+    reads++;
+    await route.fulfill({ response, json: data });
+  };
+  await page.route(endpoint, fixture);
+  try {
+    await page.setViewportSize({ width: 320, height: 770 });
+    await page.goto(url.href, { waitUntil: "networkidle" });
+    const summary = page.getByRole("complementary", { name: "The decision" });
+    const top = summary.locator(".top");
+    await top.getByText("Based on synthetic data", { exact: true }).waitFor();
+    assert((await top.innerText()).includes(bounds));
+    assert.doesNotMatch(await top.innerText(), /±/);
+    const viewer = page.getByRole("slider", { name: /Drag, or use the arrow keys, to turn it/ });
+    await viewer.locator("canvas").waitFor();
+    const modelWidths = [];
+    for (const width of [320, 390, 1024]) {
+      await page.setViewportSize({ width, height: 770 });
+      await viewer.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      const size = await viewer.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        const parent = el.parentElement.getBoundingClientRect();
+        return { width: bounds.width, left: bounds.left - parent.left, right: parent.right - bounds.right };
+      });
+      await frame("finished-preview-" + width);
+      assert(size.width >= 260 && size.left >= -1 && size.right >= -1, "The saved model must fit its column");
+      await fits();
+      modelWidths.push({ viewport: width, model: Math.round(size.width) });
+    }
+    await page.setViewportSize({ width: 320, height: 770 });
+    await summary.getByRole("button", { name: /^How sure is this/ }).click();
+    const band = summary.getByRole("img", { name: "Range " + low + " to " + high + ", estimate " + money(unit), exact: true });
+    await band.waitFor();
+    const percent = await band.evaluate(el => {
+      const bar = el.getBoundingClientRect();
+      const mark = el.querySelector("i").getBoundingClientRect();
+      return Math.round(100 * (mark.x + mark.width / 2 - bar.x) / bar.width);
+    });
+    assert.equal(percent, 20);
+    await band.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await frame("finished-asymmetric-320");
+    await fits();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const tabs = page.getByRole("navigation", { name: "Cost breakdown", exact: true });
+    await tabs.getByRole("link", { name: "Compare", exact: true }).click();
+    const sheet = page.getByRole("complementary", { name: "This cell, line by line" });
+    await sheet.getByRole("heading", { name: "5-axis milling at 100", exact: true }).waitFor();
+    const text = await sheet.locator(".top").innerText();
+    assert(text.includes(bounds) && text.includes("Based on synthetic data"));
+    assert.doesNotMatch(text, /±/);
+    const pick = button(page, "Open 5-axis milling at 100 in the sheet");
+    assert((await pick.innerText()).includes(bounds));
+    assert.equal(await pick.getAttribute("aria-pressed"), "true");
+    await frame("finished-asymmetric-1440");
+    await fits();
+    assert(reads > 0);
+
+    await page.goto(url.href, { waitUntil: "networkidle" });
+    const why = summary.getByRole("link", { name: "Why, on the part", exact: true });
+    const destination = new URL(await why.getAttribute("href"), base);
+    assert.equal(destination.origin + destination.pathname, base + "/app/part/" + metal.hash);
+    assert.equal(destination.searchParams.get("record"), metal.id);
+    assert(destination.searchParams.has("problem") || destination.searchParams.get("problems") === "all");
+    await why.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await frame("finished-redesign-source-1440");
+    await why.click();
+    await page.waitForURL(next => next.pathname === destination.pathname);
+    await page.getByRole("navigation", { name: "Questions about this part" }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("record"), metal.id);
+    await frame("finished-redesign-result-1440");
+    return { source: "synthetic fixture", low, high, unit: money(unit), percent, endpointsMatched: true, modelWidths, redesignRecordMatched: true };
+  } finally {
+    await page.unroute(endpoint, fixture);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+}
+
+// The saved part has no declared machine. Exercise a job shop using the same
+// operation on a read-only response, with no supplier or disposition write.
+async function checkJobShop({ page, base, metal, frame, fits, visit }) {
+  const path = "/app/part/" + metal.hash + "?" + new URLSearchParams({ record: metal.id, lens: "decide", qty: "100" });
+  const endpoint = base + "/api/proxy/cost-decisions/" + encodeURIComponent(metal.id);
+  const rows = metal.stored.estimates.filter(e => e.process === "cnc_3axis" && e.quantity === 100);
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  const { process, material, unit_cost_usd: own } = row;
+  const unit = 19.73;
+  const watch = request => {
+    if (request.method() !== "GET" && request.url().startsWith(endpoint)) writes++;
+  };
+  let reads = 0;
+  let writes = 0;
+  const fixture = async route => {
+    assert.equal(route.request().method(), "GET");
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    const data = await response.json();
+    assert.equal(data.id, metal.id);
+    const decision = data.result.decision;
+    assert.deepEqual(decision, metal.stored.decision);
+    const basis = "outside_cheaper";
+    const delivery = { lead_low_days: 7, lead_high_days: 10 };
+    const shop = { process, material, unit_cost_usd: unit, ...delivery };
+    const machine = { process, material, unit_cost_usd: own, machine: "Fixture mill",
+      low_usd: row.confidence.low_usd, high_usd: row.confidence.high_usd, lead_low_days: 2, lead_high_days: 3 };
+    decision.recommendation["100"] = { ...shop, dfm_ready: true, dfm_verdict: "pass",
+      same_process_outside: true, in_house: false, basis };
+    decision.options = { ...decision.options, 100: { in_house: machine, outside: {
+      ...shop, same_process: true, low_usd: 14.21, high_usd: 23.84 }, pick: "outside", basis } };
+    reads++;
+    await route.fulfill({ response, json: data });
+  };
+  page.on("request", watch);
+  await page.route(endpoint, fixture);
+  try {
+    await visit(path);
+    const sheet = page.getByRole("complementary", { name: "The answer" });
+    const job = sheet.getByRole("radio", { name: /Make outside.*at a job shop/i });
+    const top = sheet.locator(".top:visible");
+    const widths = [320, 1440];
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: width === 320 ? 770 : 900 });
+      await job.waitFor();
+      await frame("finished-job-choice-" + width);
+      assert.equal(await job.getAttribute("aria-checked"), "true");
+      assert.equal(await job.locator(".c.num").innerText(), money(unit));
+      const shown = await top.innerText();
+      assert(shown.includes(money(unit)) && shown.includes("7–10 days") && shown.includes(material));
+      for (const price of [own, row.confidence.low_usd, row.confidence.high_usd]) assert(!shown.includes(money(price)));
+      assert.doesNotMatch(await job.innerText(), /machine time|2–3 days|hours|kg/);
+      assert.equal(await sheet.getByRole("button", { name: /^How sure is this/ }).count(), 0);
+      await top.scrollIntoViewIfNeeded();
+      await frame("finished-job-shop-" + width);
+      await fits();
+      await sheet.getByRole("radio", { name: /^Keep buying from our supplier/ }).click();
+      assert.equal(await job.getAttribute("aria-checked"), "false");
+      await job.click();
+      assert.equal(await job.getAttribute("aria-checked"), "true");
+      assert((await top.innerText()).includes(money(unit)));
+    }
+    assert(reads > 0);
+    assert.equal(writes, 0);
+    return { fixture: true, own, unit, days: [7, 10], widths, writes };
+  } finally {
+    page.off("request", watch);
+    await page.unroute(endpoint, fixture);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+}
+
 export async function checkFinishedPrice({ page, base, proof, result, reprice, fits, frame }) {
   assert.equal(base, "http://localhost:3000");
   assert.equal(process.env.GITHUB_ACTIONS, "true");
@@ -107,7 +514,19 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   await note.scrollIntoViewIfNeeded();
   await fits();
   await frame("finished-cost");
-  proof.checks.push({ name: proof.current });
+  const evidence = await checkMillingEvidence({ sheet, metal, decision: false, frame, fits });
+  const selected = evidence[1];
+  const link = sheet.getByRole("link", { name: "Open the cost breakdown", exact: true });
+  const target = new URL(await link.getAttribute("href"), base);
+  assert.equal(target.origin + target.pathname, base + "/app/part/" + metal.hash + "/cost");
+  assert.deepEqual(Object.fromEntries(target.searchParams), {
+    tab: "lines", decision: metal.id, proc: selected.process, material: selected.material, q: String(quantity),
+  });
+  await link.click();
+  const breakdown = await checkBreakdown({ page, base, metal, target, selected, frame, fits });
+  const rangeProbe = await checkAsymmetricRange({ page, base, metal, target, selected, frame, fits });
+  const jobShop = await checkJobShop({ page, base, metal, frame, fits, visit });
+  proof.checks.push({ name: proof.current, evidence, breakdown, rangeProbe, jobShop });
 
   proof.current = "Open the saved aluminum and plastic records";
   await visit("/app/parts/compare?" + new URLSearchParams({ a: metal.id, b: plastic.id }));
@@ -224,8 +643,23 @@ async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit })
     await shown.evaluate(el => el.scrollIntoView({ block: "center" }));
     await fits();
     await frame("finished-price-saved-320");
+    await page.getByText("Current price saved on the part. The record is unchanged.", { exact: true }).waitFor({ state: "hidden" });
+    const sheet = page.getByRole("complementary", { name: "The answer" });
+    const evidence = await checkMillingEvidence({ sheet, metal, decision: true, frame, fits });
+    const supplier = sheet.getByRole("radio", { name: /^Keep buying from our supplier/ });
+    await supplier.click();
+    assert.equal(await supplier.getAttribute("aria-checked"), "true");
+    assert.equal(await supplier.locator(".c.num").innerText(), "$6.20");
+    assert.equal(await sheet.getByRole("button", { name: /^How sure is this/ }).count(), 0);
+    const top = sheet.locator(".top:visible");
+    assert.equal(await top.locator(".fig b").innerText(), "$6.20");
+    assert((await top.innerText()).includes("You entered it"));
+    assert.doesNotMatch(await top.innerText(), /Assumed range|Based on (?:\d+ real cost records|synthetic data)|±/);
+    await top.scrollIntoViewIfNeeded();
+    await fits();
+    await frame("finished-supplier-price-320");
     assert.equal(writes, 1);
-    proof.checks.push({ name: proof.current, writes, eachUsd: 6.2, per: 2 });
+    proof.checks.push({ name: proof.current, writes, eachUsd: 6.2, per: 2, evidence, supplierRange: false });
   } finally {
     page.off("request", count);
   }
@@ -242,6 +676,7 @@ async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit })
   const record = await original.json();
   assert.equal(record.id, metal.id);
   assert.deepEqual(record.result.estimates, metal.stored.estimates);
+  assert.deepEqual(record.result.decision, metal.stored.decision);
   proof.checks.push({ name: proof.current, unchangedEstimates: true });
 }
 

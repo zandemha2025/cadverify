@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
 import { R } from "../routes";
+import { days } from "../part/model";
 import { Chip, Src, cx } from "../ui";
 import { approve, errorText, exportRecord, partFacts, reopen, setOutcome, shareRecord, unshareRecord, useMembers, usePartContext, useRecord } from "./api";
 import { Confirm, Glyph, NotFound, PublicLink, RecSheet, Skeleton, linkStateOf } from "./common";
@@ -75,8 +76,12 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const approved = detail.approval_status === "approved";
 
   const [q, setQ] = React.useState<number | null>(() => defaultQty(detail));
-  const options = React.useMemo(() => routeOptions(r, q), [r, q]);
-  const basisValue = basis && basis.quantity === q ? routeValue(basis.process, basis.material) : null;
+  const savedOutside = dec === "outside" && basis?.quantity === q ? basis : null;
+  const options = React.useMemo(() => routeOptions(r, q, savedOutside), [r, q, savedOutside]);
+  const shop = options.find((o) => o.jobShop);
+  const offer = shop?.jobShop?.price;
+  const recordedShop = shop && savedOutside && shop.process === savedOutside.process && shop.material === savedOutside.material ? shop.value : null;
+  const basisValue = recordedShop ?? (basis && basis.quantity === q ? routeValue(basis.process, basis.material) : null);
   const [routePick, setRoutePick] = React.useState<string | null>(null);
   const routeVal = options.find((o) => o.value === routePick)?.value ?? (basisValue && options.some((o) => o.value === basisValue) ? basisValue : options[0]?.value ?? null);
   const route = options.find((o) => o.value === routeVal) ?? null;
@@ -90,7 +95,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const [busy, setBusy] = React.useState<string | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
   const [showSrc, setShowSrc] = React.useState(false);
-  const outcomeWhy = why ?? (route && locks.acquire ? `Acquire capability: ${locks.acquire}` : null);
+  const outcomeWhy = why ?? (route?.jobShop ? locks.outside : route && locks.acquire ? `Acquire capability: ${locks.acquire}` : null);
   React.useEffect(() => setNote(detail.disposition_note ?? ""), [detail.disposition_note]);
   const dirty = note.trim() !== savedNote.trim();
   React.useEffect(() => {
@@ -104,7 +109,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
 
   // "Keep buying from our supplier" names no route of ScaleCAD's: only its quantity.
   const selected = (k: OutcomeKey) =>
-    k === "supplier" ? dec === k && !!basis && basis.quantity === q : dec === k && !!basis && !!route && basis.quantity === q && basis.process === route.process && basis.material === route.material;
+    k === "supplier" ? dec === k && !!basis && basis.quantity === q : dec === k && !!route && route.value === basisValue;
   const basisWords = (sep: string) => (!basis ? "" : basis.supplier ? `${sep}at ${num(basis.quantity)}` : `${sep}${way(basis.process)}${sep}at ${num(basis.quantity)}`);
 
   const run = async (name: string, fn: () => Promise<unknown>, ok: string) => {
@@ -175,11 +180,17 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           {detail.engine_version ? ` · engine ${detail.engine_version}` : ""}
         </p>
         <div className="figs" aria-live="polite">
-          {mine && q != null ? (
+          {shop && q != null ? (
+            <>
+              <Fig k={`Job shop at ${num(q)}`} v={money(offer?.unit_cost_usd)} s={`${way(shop.process)} · ${shop.material}`} />
+              <Fig small k="Job shop lead time" v={days(offer?.lead_low_days, offer?.lead_high_days)} s={offer ? "Estimate" : "No finished price"} />
+              {mine && <Fig k={`In-house at ${num(q)}`} v={money(mine.usd)} s={`${mine.machine ?? "Your machine"} · ${mine.material}`} />}
+            </>
+          ) : mine && q != null ? (
             <>
               <Fig k={`In-house at ${num(q)}`} v={money(mine.usd)} tone="ok" s={`${mine.machine ?? "Your machine"} · ${mine.material}`} />
               <Fig k={`Cheapest at ${num(q)}`} v={ch ? money(ch.usd) : "—"} s={ch ? way(ch.process) : `Not priced at ${num(q)}`} />
-              <Fig small k={`Range at ${num(q)}`} v={mineRange?.text ?? "—"} s={mineRange ? (mineRange.validated ? "In-house, from real costs" : "In-house, typical") : "No range"} />
+              <Fig small k={`Range at ${num(q)}`} v={mineRange?.text ?? "—"} s={mineRange ? `In-house · ${mineRange.basis}` : "No range"} />
             </>
           ) : (
             <>
@@ -433,7 +444,9 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             Log actual cost
           </Link>
           {detail.mesh_hash ? (
-            <Link className="btn sm ink" href={R.part(detail.mesh_hash, detail.id)}>
+            <Link className="btn sm ink" href={route?.jobShop && q != null
+              ? `${R.part(detail.mesh_hash, detail.id, { lens: "decide" })}&qty=${q}`
+              : R.part(detail.mesh_hash, detail.id)}>
               Open part
             </Link>
           ) : null}
@@ -441,7 +454,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
 
         {/* Cost inputs */}
         <div className="gh">
-          <span>{route && q != null ? `Cost inputs · ${way(route.process)} at ${num(q)}` : "Cost inputs"}</span>
+          <span>Cost inputs{route && q != null ? ` · ${route.jobShop ? "Job shop · " : route.mine ? "In-house · " : ""}${way(route.process)} at ${num(q)}` : ""}</span>
           <span>{inputs.length ? `${yours} of ${inputs.length} yours` : ""}</span>
         </div>
         {est && lines.length ? (
@@ -470,7 +483,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             </button>
           </div>
         ) : (
-          <p className="ro-note">{q == null ? "This record has no priced quantity." : `No cost inputs at ${num(q)} for this process.`}</p>
+          <p className="ro-note">{route?.jobShop ? "The job shop price has no cost breakdown." : q == null ? "This record has no priced quantity." : `No cost inputs at ${num(q)} for this process.`}</p>
         )}
 
         {/* What the record rests on */}
@@ -495,10 +508,10 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           <b className="num">{qs.length ? qs.map(num).join(", ") : "None"}</b>
           {range && q != null ? (
             <>
-              <span>Range at {num(q)}</span>
+              <span>{route?.mine ? "In-house range" : "Range"} at {num(q)}</span>
               <b className="num">
                 {range.text}
-                {range.pct != null ? ` · ±${range.pct}%` : ""}, {range.validated ? `from ${range.n} actual costs` : "no real costs yet"}
+                {range.pct != null ? ` · ±${range.pct}%` : ""} · {range.basis}
               </b>
             </>
           ) : null}

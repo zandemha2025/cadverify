@@ -9,6 +9,7 @@ import {
   validateBuildIdentities,
   validateCriticalEvidence,
   hasProcessScopedConfidence,
+  servedRangeLabel,
 } from "./human-sim-release-evidence.mjs";
 
 const cubeSha = "76923244d66efcbf1eb1639a26a6b4b6bd20fd73eaf44ad1b95268dddf61103a";
@@ -319,4 +320,25 @@ test("a context read sets aside only its own verified 404 console error", async 
   await assert.rejects(checkPartContextRead(response(500, {}), { consoleErrors, expectedConsoleErrors, consoleStart: 0 }));
   await assert.rejects(checkPartContextRead(response(404, { code: "NOT_FOUND", message: "Not Found" }), { consoleErrors, expectedConsoleErrors, consoleStart: 0 }));
   assert.equal(consoleErrors.length, 3);
+});
+
+test("Verify binds both displayed bounds and the validation source to the chosen lot", () => {
+  const measured = { method: "measured-residual", validated: true, n_samples: 8, low_usd: 9, high_usd: 14 };
+  const assumed = { method: "assumption-band", validated: false, n_samples: 0, low_usd: 1.2, high_usd: 1.8 };
+  const row = { process: "fdm", material: "PLA", unit_cost_usd: 10, quantity: 1, confidence: measured };
+  const batch = { ...row, process: "mjf", material: "PA12", unit_cost_usd: 1.50, quantity: 100, confidence: assumed };
+  const records = [row, batch];
+  const label = (route, lot) => servedRangeLabel(records, route, lot, { fdm: "FDM / FFF", mjf: "MJF (HP)" }[route.process]);
+  assert.equal(label(row, 1), "FDM / FFF · qty 1 · $9.00–$14.00 · Based on 8 real cost records");
+  assert.equal(label(batch, 100), "MJF (HP) · qty 100 · $1.20–$1.80 · Assumed range");
+  assert.equal(label(row, 100), null);
+  assert.equal(label({ ...row, material: "ABS" }, 1), null);
+  assert.equal(label({ ...row, same_process_outside: true }, 1), null);
+  records.push({ ...row });
+  assert.equal(label(row, 1), null);
+  records.pop();
+  for (const bad of [{ validated: false }, { n_samples: 0 }, { low_usd: -1 }, { high_usd: 8 }, { low_usd: null }]) {
+    row.confidence = { ...measured, ...bad };
+    assert.equal(label(row, 1), null);
+  }
 });

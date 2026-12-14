@@ -31,6 +31,7 @@ import { notListedKind, plainNumbers, problemForIssue } from "../fix/problems";
 import { pairAt, pickWhy, recordedChoice, enginePick } from "./choice";
 import { featureCells } from "../workbench/derive";
 import { useChoice } from "./choose";
+import { choiceMethod } from "./choice-method";
 import { outsideName, problemsFigure, rowNote } from "./pick-words";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
@@ -265,12 +266,13 @@ export function makeTop(p: ReturnType<typeof usePart>, problems: { severity: str
   const c = cheapestAt(p.methods, p.q);
   // Your choice, else ScaleCAD's pick, next to the other side when a machine of yours can make it.
   const choice = recordedChoice(p.data.decision);
-  const chosen = choice ? p.methods.find((m) => m.code === choice.process) ?? null : null;
+  const method = choice && p.methods.find((m) => m.code === choice.process);
+  const chosen = method ? choiceMethod(method, choice, p.data.cost, p.q) : null;
   const pair = pairAt(p.data.cost, p.q);
   const pick = enginePick(p.data.cost, p.q);
   if (!p.costOff && chosen && chosen.prices.has(p.q)) {
     const e = chosen.prices.get(p.q)!;
-    figs.push({ k: `Your choice at ${qtyWord(p.q)}`, v: money(e.unit_cost_usd), s: `${chosen.name}${chosen.inHouse ? ` · your ${chosen.inHouse}` : " · outside"} · ${days(e.lead_time?.low_days, e.lead_time?.high_days)}` });
+    figs.push({ k: `Your choice at ${qtyWord(p.q)}`, v: money(e.unit_cost_usd), s: `${chosen.name} · ${e.material}${chosen.inHouse ? ` · your ${chosen.inHouse}` : " · outside"} · ${days(e.lead_time?.low_days, e.lead_time?.high_days)}` });
     if (c && c.code !== chosen.code) figs.push({ k: `Cheapest at ${qtyWord(p.q)}`, v: money(priceAt(c, p.q)), s: `${c.name} · ${c.short}` });
     else figs.push(fixesFig);
     return { title: "Ways to make it", meta, figs };
@@ -360,7 +362,7 @@ export function MakeSheet() {
   const ch = useChoice();
   const top = makeTop(p, fx.set.problems);
   const pricing = p.checking && !p.data.cost;
-  const rows = makeRows(p.rows, p.q);
+  const rows = makeRows(p.rows.map((m) => choiceMethod(m, ch.choice, p.data.cost, p.q)), p.q);
   return (
     <>
       <SheetTop {...top} sure="make" />
@@ -559,17 +561,17 @@ function EarlierNote({ ch }: { ch: ReturnType<typeof useChoice> }) {
   const when = e.at ? new Date(e.at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : null;
   const why = !m
     ? "That process isn't in this check."
-    : !m.prices.has(p.q)
-      ? `It isn't priced at ${qtyWord(p.q)} in this check.`
-      : e.kind === "inhouse" && !m.inHouse
-        ? "None of your machines clears it in this check."
+    : e.kind === "inhouse" && !m.inHouse
+      ? "None of your machines clears it in this check."
+      : !m.prices.has(p.q)
+        ? `No eligible price for ${e.material} at ${qtyWord(p.q)} in this check.`
         : !ch.canKeep
           ? "It can't make the part as checked now."
           : `${money(priceAt(m, p.q))} each at ${qtyWord(p.q)} in this check.`;
   return (
     <div className="note" style={{ margin: "6px 12px 6px" }}>
       <b>
-        Your choice on an earlier check: {methodName(e.process).toLowerCase()} {where}
+        Your choice on an earlier check: {methodName(e.process).toLowerCase()} · {e.material} {where}
       </b>
       <span>
         {[when, `record ${shortId(e.recordId)}`].filter(Boolean).join(" · ")}. This check made a new record. {why}

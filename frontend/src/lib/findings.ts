@@ -1,6 +1,6 @@
 /**
  * findings — the DERIVED trust findings the Inspection column surfaces alongside
- * the geometry-pinned DFM issues. PURE (no React, no DOM, no runtime imports) so
+ * the geometry-pinned DFM issues. PURE (no React or DOM) so
  * it is unit-testable with `node --test` and shares one implementation with the
  * render layer.
  *
@@ -22,13 +22,13 @@
  * quantities. If a field is absent (e.g. the confidence band is still a backend
  * build-gap), the corresponding finding is simply not emitted — never faked.
  *
- * IMPORTS ARE TYPE-ONLY (erased at runtime) so this module resolves under the
- * repo's `node --test` type-stripping runner exactly like the other pure libs.
+ * Pure relative imports also run in Node's type-stripping test runner.
  * The crossover comes IN as a `Breakeven` (the lib/breakeven output type); the
  * caller derives it with `deriveBreakeven(report)` and passes it here.
  */
 import type { CostReport, CostDriver, CostEstimate } from "@/lib/api";
 import type { Breakeven } from "@/lib/breakeven";
+import { estimateInterval } from "./cost-range.ts";
 
 export type FindingClass =
   | "provenance-caveat"
@@ -148,24 +148,21 @@ function recommendedConfidenceEstimate(report: CostReport): CostEstimate | null 
   return ests.reduce((best, e) => (e.quantity > best.quantity ? e : best));
 }
 
-/**
- * The recommended cost is an assumption band, not a validated quote — emitted
- * only when the engine actually surfaces a confidence band AND it is not yet
- * validated. When the band is absent (backend build-gap) NOTHING is emitted;
- * when it is validated the caveat disappears. The wording is the engine's own
- * `label`, never a fabricated ±X%.
- */
+/** Identify the basis for unverified ranges, including synthetic records. */
 export function confidenceCaveat(report: CostReport, estimate?: CostEstimate | null): DerivedFinding | null {
   const est = estimate === undefined ? recommendedConfidenceEstimate(report) : estimate;
   const c = est?.confidence;
   if (!c || c.validated) return null;
-  const pct = Math.round(c.half_width_pct);
+  const { lo, hi, band, basis } = estimateInterval(est);
+  if (lo == null || hi == null) return null;
+  const endpoints = `$${lo.toFixed(2)}–$${hi.toFixed(2)}`;
+  const range = band == null ? endpoints : `${endpoints} (±${band}%)`;
   return {
     key: "confidence",
     cls: "confidence-caveat",
     severity: "info",
-    title: c.label || "Assumption-based cost, not yet validated",
-    detail: `A should-cost within ±${pct}% — an assumption band, not a validated quote.`,
+    title: c.label || basis || "Unverified cost range",
+    detail: `${range} · ${basis}. Ask a supplier to confirm the price.`,
     source: "estimate.confidence.validated = false",
   };
 }
