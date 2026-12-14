@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import * as binding from "../../../lib/workspace-binding.ts";
+import * as activation from "../../../lib/site/activation.ts";
 import * as cache from "../home/cache.ts";
 import * as routes from "../routes.ts";
 import * as checked from "./checked-record.ts";
@@ -75,6 +76,11 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
     },
     "./store-activity": { trackLocalWork: (run: () => unknown) => run() },
   };
+  const events: unknown[][] = [];
+  Object.assign(lib, {
+    "@/lib/analytics": { track: (...args: unknown[]) => events.push(args) },
+    "@/lib/site/activation": activation,
+  });
   const api = {} as typeof import("./stored-check");
   let waits = 0;
   runInNewContext(source, {
@@ -82,7 +88,7 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
     window: new EventTarget(), Event, AbortSignal, AbortController,
     setTimeout: (run: () => void) => { if (++waits < 4) run(); },
   });
-  return { api, calls, cleared, work, links, flush: () => new Promise(resolve => setImmediate(resolve)) };
+  return { api, calls, cleared, work, links, events, flush: () => new Promise(resolve => setImmediate(resolve)) };
 }
 
 test("a lost reply can recover an existing job only for the intended upload", async () => {
@@ -232,4 +238,25 @@ test("worker focus excludes mismatches, old jobs, cleared work and incomplete an
       scenario === "other price" ? "price-B" : "price-A"), false, scenario);
     assert.equal(s.api.takeStoredArrival(hash, "price-A"), false, scenario + " must not leave a pending focus");
   }
+});
+
+test("worker outcomes require a confirmed job started here and send no design details", async () => {
+  for (const response of [done, { ...done, analysis_id: null }, { ...done, cost_error: "fixture-private" },
+    { ...waiting, status: "failed", error: { code: "CHECK_FAILED", message: "fixture-private" } }]) {
+    const s = session(() => Response.json(response));
+    const id = s.api.startStoredCheck(pick());
+    await s.flush();
+    s.api.markStoredOpened(id);
+    const event = response === done ? ["saved_part_result_ready"] :
+      ["check_failed", { tool: "verification", error_code: "worker_result_unavailable" }];
+    assert.deepEqual(JSON.parse(JSON.stringify(s.events)), [event]);
+    const restored = session(() => Response.json(response));
+    restored.api.followServerCheck("job");
+    await restored.flush();
+    assert.deepEqual(restored.events, []);
+  }
+  const unknown = session(() => Response.json({ ...done, upload_id: "other" }));
+  unknown.api.startStoredCheck(pick());
+  await unknown.flush();
+  assert.deepEqual(unknown.events, []);
 });

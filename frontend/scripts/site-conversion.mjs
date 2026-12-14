@@ -813,8 +813,13 @@ async function openCosts(result, mobile) {
       }), "Selected cost and crossover must stay within the chart at either quantity limit");
       assert.match(await slider.getAttribute("aria-valuetext"), /selected/i);
     }
+    // Keep keyboard access to the answer after the progress panel has gone.
+    await modes.getByRole("button", { name: /^Process/ }).press("Enter");
+    await answerTitle.waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "The answer");
+    await frame("process-return-1440");
   }
-  return { ...initial, quantityButtons: counts, changedQuantityMatched: true };
+  return { ...initial, quantityButtons: counts, changedQuantityMatched: true, processFocus: true };
 }
 
 const afterPost = path => page.waitForResponse(
