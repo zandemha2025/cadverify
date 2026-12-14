@@ -521,7 +521,7 @@ jobs:
         if: matrix.suite == 'release'
         run: |
           set -euo pipefail
-          backend/.venv/bin/python -m unittest discover -v -s scripts/enterprise -p 'test_*.py' \
+          backend/.venv/bin/python -m unittest discover --buffer -v -s scripts/enterprise -p 'test_*.py' \
             2>&1 | tee "$RUNNER_TEMP/lab.log"
           backend/.venv/bin/python scripts/enterprise/package_receipts.py collect lab \
             "$RUNNER_TEMP/lab.log" "$RUNNER_TEMP/lab.json" --revision "$GITHUB_SHA"

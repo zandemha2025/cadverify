@@ -191,10 +191,15 @@ await checkWorkspace(async ({ p, team, open, button, by, link, req, view, rec, c
     && await by(panel, "Minutes per start").inputValue() === "6");
   const list = await req(member, "planning/scenarios");
   assert.deepEqual(list.data.scenarios.map(row => row.version).sort(), [1,2]);
+  // Match exact actions. The word "preview" also contains "review".
+  const expectedWrites = [
+    endpoint, endpoint, endpoint,
+    "/planning/preview", "/planning/scenarios", endpointFor(saved) + "/replay",
+    "/planning/preview", endpointFor(saved) + "/revisions",
+    "/planning/preview", "/planning/scenarios",
+  ];
   rec("Two scenarios with three saved versions and no extra writes",
-    writes.filter(url => url.endsWith("/scenarios")).length === 2
-    && writes.filter(url => url.endsWith("/revisions")).length === 1
-    && !writes.some(url => /review|packet|worksheet|examples|samples/.test(url)));
+    writes.length === expectedWrites.length && writes.every((url, index) => url.endsWith(expectedWrites[index])));
   await member.context().close();
 
   const viewer = await open(team.viewer, 320, 740);
