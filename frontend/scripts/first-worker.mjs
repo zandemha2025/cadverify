@@ -45,6 +45,53 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   await frame("worker-saved-390");
   proof.checks.push({ name: proof.current, compressed: true, matchingHash: true, matchingRecord: true });
 
+  const packages = base + "/api/proxy/rfq-packages";
+  const transfers = [];
+  const noteTransfer = request => {
+    if (/\/(?:download\.zip|share)(?:\?|$)/.test(request.url())) transfers.push(request.method());
+  };
+  page.on("request", noteTransfer);
+  try {
+    for (const [width, include] of [[320, false], [1440, true]]) {
+      proof.current = include ? "A buyer explicitly requests the CAD in a draft" : "A draft leaves CAD out by default";
+      await page.setViewportSize({ width, height: width === 320 ? 700 : 960 });
+      await page.goto(base + answer.part_url + "&lens=decide", { waitUntil: "networkidle" });
+      const cad = page.getByRole("checkbox", { name: "Include the CAD file in the ZIP", exact: true });
+      await cad.waitFor();
+      assert.equal(await cad.isChecked(), false);
+      if (include) await cad.check();
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url() === packages && r.request().method() === "POST"),
+        page.getByRole("button", { name: "Build package", exact: true }).click(),
+      ]);
+      assert.equal(response.status(), 201);
+      const body = response.request().postDataJSON();
+      assert.deepEqual(body.decision_ids, [answer.cost_decision_id]);
+      assert.equal(body.include_raw_cad, include);
+      const { package: pkg } = await response.json();
+      assert.equal(pkg.release_ready, false);
+      assert.equal(pkg.live_supplier_send, false);
+      assert.equal(pkg.metadata.include_cost_estimate, false);
+      assert.equal(pkg.metadata.raw_cad_requested, include);
+      assert.equal(pkg.raw_cad_included, include);
+      const receipt = page.getByRole("status").filter({ hasText: "Draft saved." });
+      await receipt.waitFor();
+      assert.equal(await cad.isChecked(), false);
+      assert.match(await receipt.innerText(), include ? /CAD available at build time/ : /No CAD requested/);
+      assert.equal(await receipt.getByRole("link", { name: "Review package" }).getAttribute("href"), "/app/parts/packages/" + pkg.id);
+      await receipt.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await fits();
+      await frame("package-draft-" + width);
+      const denied = await page.context().request.get(packages + "/" + pkg.id + "/download.zip", { maxRedirects: 0 });
+      assert.equal(denied.status(), 409);
+      assert.deepEqual(transfers, []);
+      proof.checks.push({ name: proof.current, width, cadRequested: include, automaticTransfers: 0, draftDownload: 409 });
+    }
+  } finally {
+    page.off("request", noteTransfer);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+
   proof.current = "A missing saved price never substitutes the available price for that part";
   const missed = "00000000000000000000000000";
   const reads = [];

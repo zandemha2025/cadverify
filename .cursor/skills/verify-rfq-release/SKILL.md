@@ -18,6 +18,10 @@ Last verified source commit: `0dfd62d74ef79dfac4cb0ed12a06407b693585f8`. Run `gi
 * Share, Revoke and ReadLink cover backend/src/services/supplier_links.py create_package_link, revoke_package_link and _public_package. Public detail, ZIP and CAD use that check. Download covers backend/src/api/rfq_packages.py download_rfq_package.
 * The bounded model considers one package, two aggregate review flags, link state and a violation flag. A step represents the authorization decision. It does not assume a whole request is atomic. Link activity is an input at lookup. Already running transfers, concurrent revocation between reads, identity, row matching, SQL correctness, other exports and single-record links remain outside the proof.
 
+## File checks outside the model
+
+After authorization, rfq_package_service.py checks each requested source. supplier_links.py also serves individual files. Exercise both paths with `backend/tests/test_rfq_cad_limits.py`. The package can omit a missing or changed file even when a preview showed it was available. Read the resulting ZIP and its manifest. The review model says nothing about file integrity, file size or CAD consent.
+
 ## Failure handling
 
-A draft followed by Create link is the shortest negative trace. Reproduce a new trace with the HTTP test. If code permits it, fix the release path. If only the abstraction permits it, document the actual transaction boundary and correct the model. Never drop an invariant to pass. In a disposable copy disable the call to require_release in create_package_link and run the API check. It must fail at 200 versus 409. Discard that copy and rerun the intact test before trusting the check.
+A draft followed by Create link is the shortest negative trace. Reproduce a new trace with the HTTP test. If code permits it, fix the release path. If only the abstraction permits it, document the actual transaction boundary and correct the model. Never drop an invariant to pass. The verify script runs check_release_guard.py on a disposable copy. It removes the require_release call from create_package_link. The API test must fail at 200 versus 409 on the draft link, then pass on the intact source. Inspect control.log and api.log together.
