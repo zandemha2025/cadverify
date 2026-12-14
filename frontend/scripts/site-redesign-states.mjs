@@ -119,10 +119,108 @@ async function companyLink(name) {
   await checkNoFileControls(page);
 }
 
+// Map the site's origin to the loopback server. Intercept the vendor loader
+// before it can leave the browser and allow only GETs on this local fixture.
+async function quotaWithdrawal(mode) {
+  const url = new URL(base);
+  url.hostname = 'scalecad.ai';
+  url.pathname = '/security';
+  const key = 'scalecad_privacy_choices_v3';
+  const old = 'scalecad_analytics_consent_v2';
+  const ctx = await browser.newContext({
+    serviceWorkers: 'block', ignoreHTTPSErrors: true, viewport: {width:320, height:740},
+    storageState: {cookies: [], origins: [{origin:url.origin, localStorage:[
+      {name:key, value:JSON.stringify({analytics:true, recordings:true, visitors:true})},
+      {name:old, value:'yes'},
+    ]}]},
+  });
+  let visitors = 0;
+  let loads = 0;
+  try {
+    await ctx.route('**/*', async route => {
+      const req = route.request();
+      const dest = new URL(req.url());
+      if (req.method() !== 'GET') return route.abort();
+      if (dest.hostname === 'ddwl4m2hdecbv.cloudfront.net') {
+        visitors++;
+        return route.fulfill({contentType:'application/javascript', body:'window.testVisitorLoaded=true'});
+      }
+      if (dest.origin !== url.origin) return route.abort();
+      if (req.isNavigationRequest()) loads++;
+      return route.continue();
+    });
+    await ctx.addInitScript(({ key, old, mode }) => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (name, value) {
+        if ((this === localStorage && (name === key || name === old)) ||
+            (mode === 'page' && this === sessionStorage && name === 'scalecad_privacy_paused')) {
+          throw new DOMException('Full', 'QuotaExceededError');
+        }
+        return set.call(this, name, value);
+      };
+      const remove = Storage.prototype.removeItem;
+      Storage.prototype.removeItem = function (name) {
+        if (mode !== 'quota' && this === localStorage && (name === key || name === old)) {
+          throw new DOMException('Locked', 'SecurityError');
+        }
+        return remove.call(this, name);
+      };
+    }, { key, old, mode });
+    page = await ctx.newPage();
+    page.on('pageerror', error => browserErrors.push(error.name));
+    page.setDefaultTimeout(15_000);
+    await page.goto(url.href);
+    await page.waitForFunction(() => window.testVisitorLoaded === true);
+    assert.equal(visitors, 1);
+    const choices = page.getByRole('button', {name:'Privacy choices', exact:true});
+    const dialog = page.getByRole('dialog', {name:'Privacy choices'});
+    await choices.click();
+    assert.equal(await dialog.locator('input:checked').count(), 3);
+    const decline = dialog.getByRole('button', {name:'Decline all'});
+    if (mode === 'page') {
+      await decline.click();
+      const warning = dialog.getByRole('alert');
+      await warning.waitFor();
+      assert.match(await warning.innerText(), /Visitor identification may still be running/);
+      await warning.scrollIntoViewIfNeeded();
+      await page.screenshot({path:new URL('locked-storage-320.png',output).pathname, animations:'disabled'});
+      assert.equal(loads, 1);
+      assert.equal(visitors, 1);
+      evidence.checks.push('Blocked browser and tab storage explains how to stop a loaded script without a blind reload');
+      return;
+    }
+    await Promise.all([page.waitForEvent('load'), decline.click()]);
+    await page.waitForLoadState('networkidle');
+    assert.equal(loads, 2);
+    assert.equal(visitors, 1, 'A storage error must not restart visitor identification');
+    if (mode === 'tab') {
+      const warning = page.getByRole('alert').filter({hasText:'This tab has paused all optional tools'});
+      await warning.waitFor();
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('scalecad_privacy_paused')), 'off');
+      await page.screenshot({path:new URL('tab-protection-320.png',output).pathname, animations:'disabled'});
+    } else {
+      assert.deepEqual(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), [key,old]), [null,null]);
+    }
+    await page.reload({waitUntil:'networkidle'});
+    if (mode === 'tab') await page.getByRole('button', {name:'Dismiss', exact:true}).click();
+    await choices.click();
+    await dialog.waitFor();
+    assert.equal(await dialog.locator('input:checked').count(), 0);
+    assert.equal(visitors, 1);
+    assert.equal(loads, 3);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.screenshot({path:new URL('withdrawal-'+mode+'-320.png',output).pathname, animations:'disabled'});
+    evidence.checks.push(mode === 'tab' ? 'When removal fails the tab stays opted out after two reloads and explains the scope'
+      : 'With full storage, declining revokes both saved choices and the visitor loader stays off across reloads');
+  } finally {
+    await ctx.close();
+  }
+}
+
 try {
   await mkdir(output,{recursive:true});
   await startApp('magic');
-  browser=await chromium.launch({channel:'chrome',headless:true,args:process.env.CI?['--no-sandbox','--disable-dev-shm-usage']:[]});
+  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server','--host-resolver-rules=MAP scalecad.ai 127.0.0.1', ...(process.env.CI?['--no-sandbox','--disable-dev-shm-usage']:[])]});
   const context=await browser.newContext({ignoreHTTPSErrors:true});
   page=await context.newPage();
   page.on('pageerror', error => browserErrors.push(error.name));
@@ -433,6 +531,7 @@ try {
   evidence.checks.push('Local sign-out on service failure and signed-out navigation after logout');
   await context.close();
 
+  for (const mode of ['quota','tab','page']) await quotaWithdrawal(mode);
   await startApp('managed');
   const managed=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});
   page=await managed.newPage();

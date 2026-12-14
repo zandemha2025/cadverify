@@ -44,3 +44,12 @@ Use the existing analytics project only when the person opts in. In that populat
 * `site_demo_started` and `site_order_size_changed` describe optional exploration. Neither is required for signup. Compare visitors with and without those steps without assuming the demo caused the difference.
 * Count `pilot_request_received` separately. It records a request with a receipt, not a booked meeting. No form fields or receipt values go in this event.
 * Refuse analytics on Do Not Track and before consent. The visitor tool and session replay stay off the homepage, signup, workspace and supplier links. Never append file or part metadata, prices, email, receipt IDs or other user fields to the new event calls.
+
+## Revoke consent with limited browser storage
+
+Run `frontend/scripts/site-redesign-states.mjs` against the disposable build. The fixture maps the site hostname to the loopback server and intercepts the business visitor script. Never run this test against a live visitor session.
+
+1. On Security, start with the former and current preferences both on. Confirm one stub visitor script loads. Block writes, choose **Decline all** and check both keys are gone. After two loads all three options must stay off. No second visitor script may load.
+2. Block deletion as well. Check the notice that the opt-out applies only to this tab. Reload and confirm the script stays off.
+3. Block tab storage too. Check the warning that the current script may still run. The page must not reload and restore stale consent.
+4. In a released configuration without an authentication method or password override, an open registration flag must not expose password signup or sign-in. Test explicitly configured password, hybrid, company sign-in and closed registration separately.
