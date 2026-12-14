@@ -71,6 +71,7 @@ async function handle(req: Request, ctx: { params: Promise<{ action: string }> }
   if (spec.auth === "challenge") {
     const challenge = await getTwoStepChallenge();
     if (!challenge) return fail(401, "This sign-in expired after 10 minutes. Sign in again.", "two_step_challenge_invalid");
+    if (typeof challenge !== "string") return fail(409, challenge.conflict, "two_step_challenge_invalid");
     body = { ...(body ?? {}), challenge };
   } else {
     const token = await getSessionToken();
