@@ -110,8 +110,21 @@ def upgrade():
 
 
 def downgrade():
-    for table in ("supplier_evidence_fits", "supplier_evidence_reviews", "supplier_cost_evidence",
-                  "supplier_evidence_imports", "supplier_transfers", "supplier_replies",
-                  "supplier_invitations", "supplier_contacts"):
+    tables = (
+        "supplier_evidence_fits",
+        "supplier_evidence_reviews",
+        "supplier_cost_evidence",
+        "supplier_evidence_imports",
+        "supplier_transfers",
+        "supplier_replies",
+        "supplier_invitations",
+        "supplier_contacts",
+    )
+    op.execute("SET LOCAL lock_timeout = '5000'")
+    op.execute(f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE")
+    populated = " OR ".join(f"EXISTS (SELECT 1 FROM {table})" for table in tables)
+    if op.get_bind().exec_driver_sql(f"SELECT {populated}").scalar_one():
+        raise RuntimeError("Supplier records exist. Freeze writes, retain the schema and roll forward.")
+    for table in tables:
         op.drop_table(table)
     op.execute("DROP FUNCTION supplier_preserve_evidence()")

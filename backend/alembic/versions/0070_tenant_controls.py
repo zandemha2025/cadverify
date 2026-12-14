@@ -105,16 +105,18 @@ CREATE TABLE tenant_policy_changes (
 
 
 def downgrade():
+    tables = (
+        "tenant_policy_changes",
+        "tenant_policies",
+        "tenant_data_holds",
+        "tenant_controlled_objects",
+        "tenant_control_events",
+        "tenant_audit_deliveries",
+    )
     op.execute("SET LOCAL lock_timeout = '5000'")
-    # Never expose controlled records to a legacy client by rolling back populated tables.
-    op.execute("LOCK TABLE tenant_policies, tenant_controlled_objects IN ACCESS EXCLUSIVE MODE")
-    if op.get_bind().exec_driver_sql(
-        "SELECT EXISTS (SELECT FROM tenant_policies) OR EXISTS (SELECT FROM tenant_controlled_objects)"
-    ).scalar_one():
+    op.execute(f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE")
+    populated = " OR ".join(f"EXISTS (SELECT 1 FROM {table})" for table in tables)
+    if op.get_bind().exec_driver_sql(f"SELECT {populated}").scalar_one():
         raise RuntimeError("Tenant controls exist. Freeze writes, retain the schema and roll forward.")
-    op.drop_table("tenant_policy_changes")
-    op.drop_table("tenant_policies")
-    op.drop_table("tenant_data_holds")
-    op.drop_table("tenant_controlled_objects")
-    op.drop_table("tenant_control_events")
-    op.drop_table("tenant_audit_deliveries")
+    for table in tables:
+        op.drop_table(table)

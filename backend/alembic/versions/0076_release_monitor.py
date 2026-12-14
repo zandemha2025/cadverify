@@ -29,4 +29,7 @@ def upgrade():
 
 def downgrade():
     op.execute("SET LOCAL lock_timeout = '5000'")
+    op.execute("LOCK TABLE usage_release_watch IN ACCESS EXCLUSIVE MODE")
+    if op.get_bind().exec_driver_sql("SELECT EXISTS (SELECT 1 FROM usage_release_watch)").scalar_one():
+        raise RuntimeError("Release watches exist. Freeze writes, retain the schema and roll forward.")
     op.drop_table("usage_release_watch")

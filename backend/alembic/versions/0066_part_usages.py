@@ -183,18 +183,20 @@ CREATE TABLE usage_reviews (
 
 
 def downgrade():
+    tables = (
+        "usage_reviews",
+        "decision_usages",
+        "usage_requirements",
+        "usage_grants",
+        "usage_commands",
+        "part_usages",
+        "revision_artifacts",
+        "usage_designs",
+    )
     op.execute("SET LOCAL lock_timeout = '5000'")
-    # Never expose controlled records to a legacy client by rolling back populated tables.
-    op.execute("LOCK TABLE part_usages, usage_designs IN ACCESS EXCLUSIVE MODE")
-    if op.get_bind().exec_driver_sql(
-        "SELECT EXISTS (SELECT FROM part_usages) OR EXISTS (SELECT FROM usage_designs)"
-    ).scalar_one():
+    op.execute(f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE")
+    populated = " OR ".join(f"EXISTS (SELECT 1 FROM {table})" for table in tables)
+    if op.get_bind().exec_driver_sql(f"SELECT {populated}").scalar_one():
         raise RuntimeError("Usage records exist. Freeze writes, retain the schema and roll forward.")
-    op.drop_table("usage_reviews")
-    op.drop_table("decision_usages")
-    op.drop_table("usage_requirements")
-    op.drop_table("usage_grants")
-    op.drop_table("usage_commands")
-    op.drop_table("part_usages")
-    op.drop_table("revision_artifacts")
-    op.drop_table("usage_designs")
+    for table in tables:
+        op.drop_table(table)

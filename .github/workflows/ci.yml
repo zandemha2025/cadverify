@@ -578,6 +578,12 @@ jobs:
           RELEASE_QUIESCENCE_INTEGRATION: '1'
         run: backend/.venv/bin/python -m unittest discover -s scripts/enterprise -p 'test_release_quiescence.py' -v
 
+      - name: Preserve populated enterprise records on every downgrade
+        if: matrix.suite == 'rollback'
+        env:
+          RELEASE_MIGRATIONS_INTEGRATION: '1'
+        run: backend/.venv/bin/python -m unittest discover -s scripts/enterprise -p 'test_release_migrations.py' -v
+
       - name: Exercise the prior release, migration, worker restart and rollback
         if: matrix.suite == 'rollback'
         run: |

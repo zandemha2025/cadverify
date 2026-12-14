@@ -138,10 +138,19 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_table("sandbox_values")
-    op.drop_table("sandbox_changes")
-    op.drop_table("source_heads")
-    op.drop_table("import_publications")
-    op.drop_table("source_events")
-    op.drop_table("import_rows")
-    op.drop_table("import_batches")
+    tables = (
+        "sandbox_values",
+        "sandbox_changes",
+        "source_heads",
+        "import_publications",
+        "source_events",
+        "import_rows",
+        "import_batches",
+    )
+    op.execute("SET LOCAL lock_timeout = '5000'")
+    op.execute(f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE")
+    populated = " OR ".join(f"EXISTS (SELECT 1 FROM {table})" for table in tables)
+    if op.get_bind().exec_driver_sql(f"SELECT {populated}").scalar_one():
+        raise RuntimeError("Import records exist. Freeze writes, retain the schema and roll forward.")
+    for table in tables:
+        op.drop_table(table)

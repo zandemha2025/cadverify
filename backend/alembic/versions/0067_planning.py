@@ -66,6 +66,15 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_table("planning_reviews")
-    op.drop_table("planning_revisions")
-    op.drop_table("planning_scenarios")
+    tables = (
+        "planning_reviews",
+        "planning_revisions",
+        "planning_scenarios",
+    )
+    op.execute("SET LOCAL lock_timeout = '5000'")
+    op.execute(f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE")
+    populated = " OR ".join(f"EXISTS (SELECT 1 FROM {table})" for table in tables)
+    if op.get_bind().exec_driver_sql(f"SELECT {populated}").scalar_one():
+        raise RuntimeError("Planning records exist. Freeze writes, retain the schema and roll forward.")
+    for table in tables:
+        op.drop_table(table)

@@ -25,8 +25,8 @@ def downgrade():
     op.execute("LOCK TABLE workload_leases IN ACCESS EXCLUSIVE MODE")
     op.execute("""
         DO $$ BEGIN
-            IF EXISTS (SELECT 1 FROM workload_leases WHERE expires_at > now()) THEN
-                RAISE EXCEPTION 'Drain active tenant workloads before downgrading';
+            IF EXISTS (SELECT 1 FROM workload_leases) THEN
+                RAISE EXCEPTION 'Retain the workload register. Downgrade requires an empty register.';
             END IF;
         END $$
     """)
