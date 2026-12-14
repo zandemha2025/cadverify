@@ -21,6 +21,33 @@ export function hasFinishedPrice(e: RoutePrice): boolean {
   return Number.isFinite(e.unit_cost_usd) && e.unit_cost_usd >= 0 && inScope(e);
 }
 
+export function gradeKey(route: Pick<CostEstimate, "process" | "material">) {
+  return JSON.stringify([route.process, route.material]);
+}
+
+export function rowKey(route: Pick<CostEstimate, "process" | "material">, q: number) {
+  return JSON.stringify([route.process, route.material, q]);
+}
+
+/** A choice cannot distinguish two finished prices for the same grade and order. */
+export function finishedRows(cost: CostReport | null) {
+  const rows = new Map<string, CostEstimate | null>();
+  for (const e of cost?.estimates ?? []) {
+    if (!hasFinishedPrice(e)) continue;
+    const key = rowKey(e, e.quantity);
+    rows.set(key, rows.has(key) ? null : e);
+  }
+  return rows;
+}
+
+export function readyToMake(e: CostEstimate | null | undefined): e is CostEstimate {
+  return e?.dfm_ready === true && e.dfm_verdict !== "fail";
+}
+
+export function needsRedesign(e: CostEstimate) {
+  return e.dfm_ready === false || e.dfm_verdict === "fail";
+}
+
 /** Verify a saved recommendation against the matching estimate before displaying its price. */
 export function recommendedEstimate<T extends PricePick & Pick<CostEstimate, "quantity">>(
   estimates: T[], q: number, pick: PricePick,

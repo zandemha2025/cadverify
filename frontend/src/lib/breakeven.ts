@@ -1,9 +1,9 @@
 /**
  * Make-vs-buy breakeven derivation — PURE (no React, no DOM).
  *
- * The cost engine returns a discrete `unit_cost_usd` per (process, quantity).
+ * The cost engine returns a discrete `unit_cost_usd` per process, material and quantity.
  * For the live quantity slider + breakeven chart we need a continuous
- * cost/unit curve per process. Every manufacturing cost is a fixed (tooling /
+ * cost/unit curve per process and material. Every manufacturing cost is a fixed (tooling /
  * setup) part amortised over the run plus a per-unit variable part:
  *
  *     unit(q) = fixedAmort / q + variablePerUnit
@@ -15,7 +15,7 @@
  * which is approximate: minimum charges and batch rounding need a fresh run.
  */
 import type { CostReport, CostEstimate } from "@/lib/api";
-import { hasFinishedPrice, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
+import { finishedRows, gradeKey, readyToMake, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
 import { unitCostAt as modelUnitCostAt } from "./qty-model.ts";
 
 export interface ProcessCurve {
@@ -25,6 +25,8 @@ export interface ProcessCurve {
   fixedAmort: number;
   variablePerUnit: number;
   dfmReady: boolean;
+  /** When only some orders pass, their exact quantities remain eligible. */
+  readyQuantities?: number[];
   /** lead-time window (days) from the representative estimate */
   leadLow: number | null;
   leadHigh: number | null;
@@ -70,6 +72,10 @@ export function chartScaleNote(curves: readonly ProcessCurve[], name: (process: 
   const names = [...new Set(rough.map((c) => name(c.process)))];
   const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
   return `Log scales · the model’s own price at every quantity; ${list} approximate between costed quantities`;
+}
+
+export function readyAt(c: ProcessCurve, q: number): boolean {
+  return c.dfmReady || !!c.readyQuantities?.includes(q);
 }
 
 /** unit cost of a curve at quantity q. */
@@ -133,38 +139,43 @@ export function deriveBreakeven(report: CostReport): Breakeven | null {
   const dec = report.decision;
   if (!dec) return null;
 
-  const byProc = new Map<string, CostEstimate[]>();
-  const excluded = new Map<string, number[]>();
+  const byGrade = new Map<string, CostEstimate[]>();
+  const checked = new Map<string, Set<number>>();
   for (const e of report.estimates) {
-    if (!hasFinishedPrice(e)) {
-      const quantities = excluded.get(e.process) ?? [];
-      quantities.push(e.quantity);
-      excluded.set(e.process, quantities);
-      continue;
-    }
-    const arr = byProc.get(e.process) ?? [];
-    arr.push(e);
-    byProc.set(e.process, arr);
+    const sizes = checked.get(e.process) ?? new Set<number>();
+    sizes.add(e.quantity);
+    checked.set(e.process, sizes);
+  }
+  for (const e of finishedRows(report).values()) {
+    if (!e) continue;
+    const key = gradeKey(e);
+    const group = byGrade.get(key) ?? [];
+    group.push(e);
+    byGrade.set(key, group);
   }
 
   const curves: ProcessCurve[] = [];
-  for (const [proc, ests] of byProc) {
+  for (const ests of byGrade.values()) {
     const rep = ests[0];
     const { fixedAmort, variablePerUnit } = fitCurve(ests);
+    const ready = ests.filter(readyToMake);
+    const priced = new Set(ests.map(e => e.quantity));
+    // No interpolation over another grade's order, excluded operations or conflicting rows.
+    const excluded = [...checked.get(rep.process)!].filter(q => !priced.has(q));
     curves.push({
-      process: proc,
+      process: rep.process,
       material: rep.material,
       fixedAmort,
       variablePerUnit,
-      dfmReady: rep.dfm_ready,
+      dfmReady: ready.length === ests.length,
+      readyQuantities: ready.length === ests.length ? undefined : ready.map(e => e.quantity),
       leadLow: rep.lead_time?.low_days ?? null,
       leadHigh: rep.lead_time?.high_days ?? null,
-      excludedQuantities: excluded.get(proc),
+      excludedQuantities: excluded.length ? excluded : undefined,
       points: ests
         .map((e) => ({ qty: e.quantity, unit: e.unit_cost_usd }))
         .sort((a, b) => a.qty - b.qty),
-      // One material's model: a process priced in two grades keeps the interpolation.
-      model: new Set(ests.map((e) => e.material)).size === 1 ? ests.find((e) => e.qty_model) ?? null : null,
+      model: ests.find((e) => e.qty_model) ?? null,
     });
   }
 
@@ -198,9 +209,9 @@ export function recommendAt(b: Breakeven, q: number): Recommendation | null {
     .filter(({ u }) => Number.isFinite(u))
     .sort((x, y) => x.u - y.u);
   if (!scored.length) return null;
-  const ready = scored.find((s) => s.c.dfmReady);
+  const ready = scored.find((s) => readyAt(s.c, q));
   const pick = ready ?? scored[0];
-  return { curve: pick.c, unitCost: pick.u, dfmReady: pick.c.dfmReady };
+  return { curve: pick.c, unitCost: pick.u, dfmReady: readyAt(pick.c, q) };
 }
 
 /** Log-map a slider position [0,1] to a quantity in [qtyMin, qtyMax]. */

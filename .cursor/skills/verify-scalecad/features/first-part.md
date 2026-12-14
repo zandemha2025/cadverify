@@ -72,6 +72,17 @@ Older supplier packages can lack the field that marked an unfinished casting or 
 
 Review `conversion/finished-price.json` and the `finished-*.png` images. Require both JSON receipts to pass. This checks how the app displays a modeled price. A shop still needs to confirm the process and the cost of finishing the part.
 
+### Follow a selected price
+
+The same browser job compares a saved row against what a person reads. Keep the test account, file and rates on the disposable runner. Use the fresh aluminum response for the amounts.
+
+1. In **Cost**, choose 3-axis milling, then 5-axis milling at 10,000. For each, match the material, price, cost lines and range to the saved estimate. **How sure is this?** should distinguish measured geometry from typical rates. Check both bounds in the expanded panel. Inspect `finished-cost-evidence-1440.png`.
+2. Open the 5-axis breakdown. Switch to 100, refresh and return to 10,000. Match the record ID, process, grade, order size and range each time. Open **Summary**, **Compare**, **Edit line by line**, **History** and **Line by line**. The selected amount must agree with the text ready to copy. Check `finished-breakdown-reopened-1440.png` and `finished-selected-summary-1440.png`.
+3. Open the older method link without a grade at 99. Require an unavailable message with no amount. Choose the offered 100-part price and verify the same saved record. Inspect `finished-unpriced-order-1440.png`.
+4. In **Decision**, repeat the two milling choices at 100 parts and 320 pixels. Check `finished-decision-evidence-320.png`. Choose **Keep buying from our supplier**. The $6.20 entered earlier must have no modeled range. Changing selections must leave the write count at one.
+
+The aluminum check has one grade per method. Use the Node tests in `frontend/src/components/v4/part` and `frontend/src/components/v4/workbench` for other cases. Switch two grades with different prices, change which method is cheapest, remove a price and duplicate a different one. A missing selection must stay unavailable. A price for a redesign can explain that option without becoming a ready choice. Check the record beyond the first 50, a failed refresh, a second check of the same file and the link to an unsaved estimate after its original tab closes. An expired local estimate must never fetch a substitute. These checks cover display and record selection. They cannot establish the actual cost of a job.
+
 ## Verify isolation
 
 Run `frontend/scripts/workspace-privacy.mjs` on the same isolated service. Try switching organizations during an upload and after it completes. Verify the source file and 3D preview under each account, including with an old preview database and work label. Delete only the fixture, then check the receipt and reload the saved URL. Retain no session, address or entered credentials in screenshots.

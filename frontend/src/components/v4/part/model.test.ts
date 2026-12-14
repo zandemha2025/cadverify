@@ -8,7 +8,7 @@ import {
   costLines,
   decideOptions,
   fixesOf,
-  groundedCount,
+  sourceSummary,
   groupUnpriced,
   issueKind,
   machineViews,
@@ -192,7 +192,7 @@ test("cost lines come from the dollar drivers, largest first, with provenance", 
   const lines = costLines(e);
   assert.deepEqual(lines.map((l) => l.name), ["Labor", "Machine", "Material"]);
   assert.deepEqual(lines.map((l) => l.src.label), ["Typical", "Yours", "Your file"]);
-  assert.deepEqual(groundedCount(e), { grounded: 2, total: 4 });
+  assert.equal(sourceSummary(e), "Your inputs and typical costs");
   const note = biggestTypicalNote(e, "in-house")!;
   assert.match(note.title, /^Labor is half of the in-house cost/);
 });
@@ -524,7 +524,7 @@ test("ce-16 / me-05: the labor line at the org's published $58/h reads \"Your ra
   assert.equal(labor.src.kind, "yours");
   assert.match(labor.band, /rate from your rates v1/);
   assert.equal(machine.src.label, "Typical");
-  assert.equal(groundedCount(e).grounded, 1);
+  assert.equal(sourceSummary(e), "Your inputs and typical costs");
   // the biggest line is hers now: no "it's a typical value ... Add your labor rate" note
   assert.equal(biggestTypicalNote(e, "process"), null);
 });

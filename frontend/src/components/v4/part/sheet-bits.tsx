@@ -14,6 +14,7 @@ import { useUnits } from "../units/use-units";
 import { sureOf, type SureLens } from "./sure";
 import { Banner, CheckInterruptedBanner, CostBlockedBanner, CostFailedBanner } from "../moments";
 import { isQuotaErrorMessage } from "@/lib/api-recovery";
+import type { CostEstimate } from "@/lib/api";
 import type { ServiceEnvironment } from "@/lib/verify/part-context";
 import { contactsNoteToShow, isMultiBody } from "@/lib/verify/bodies";
 import { shopChangeText, shopChangedSince, type ShopChange } from "./shop-change";
@@ -31,7 +32,7 @@ export interface FigItem {
   tone?: "ok" | "warn" | "bad";
 }
 
-export function SheetTop({ title, meta, figs, sure, route = null }: { title: string; meta: string; figs: FigItem[]; sure?: SureLens; route?: string | null }) {
+export function SheetTop({ title, meta, figs, sure, estimate }: { title: string; meta: string; figs: FigItem[]; sure?: SureLens; estimate?: CostEstimate | null }) {
   // Lengths in the figures follow the person's unit (mm or in); the engine's numbers stay in mm.
   const { unit } = useUnits();
   return (
@@ -47,7 +48,7 @@ export function SheetTop({ title, meta, figs, sure, route = null }: { title: str
           </div>
         ))}
       </div>
-      {sure ? <SureLine lens={sure} route={route} /> : null}
+      {sure ? <SureLine lens={sure} estimate={estimate} /> : null}
     </div>
   );
 }
@@ -56,7 +57,7 @@ const SURE_SRC: Record<string, string> = { file: "Your file", yours: "Yours", ty
 const SURE_TO = { rates: R.rates, actuals: R.actuals, machines: `${R.shop}?add=1`, conditions: null } as const;
 
 /** "How sure is this?": what the answer above rests on, one line by default and the detail one click away. */
-function SureLine({ lens, route = null }: { lens: SureLens; route?: string | null }) {
+function SureLine({ lens, estimate }: { lens: SureLens; estimate?: CostEstimate | null }) {
   const p = usePart();
   const [open, setOpen] = React.useState(false);
   const id = React.useId();
@@ -64,8 +65,8 @@ function SureLine({ lens, route = null }: { lens: SureLens; route?: string | nul
     () =>
       p.checking || p.interrupted
         ? null
-        : sureOf(lens, { validation: p.data.validation, cost: p.data.cost, machines: p.data.machines, env: p.data.runEnvironment, methods: p.methods, q: p.q, route, materialClass: p.session?.materialClass ?? null }),
-    [lens, p.checking, p.interrupted, p.data.validation, p.data.cost, p.data.machines, p.data.runEnvironment, p.methods, p.q, route, p.session?.materialClass],
+        : sureOf(lens, { validation: p.data.validation, cost: p.data.cost, costError: p.data.costError, machines: p.data.machines, env: p.data.runEnvironment, q: p.q, estimate, materialClass: p.session?.materialClass ?? null }),
+    [lens, p.checking, p.interrupted, p.data.validation, p.data.cost, p.data.costError, p.data.machines, p.data.runEnvironment, p.q, estimate, p.session?.materialClass],
   );
   if (!sure) return null;
   const to = sure.next ? SURE_TO[sure.next.to] : null;
@@ -73,7 +74,7 @@ function SureLine({ lens, route = null }: { lens: SureLens; route?: string | nul
     <div className="sure">
       <button type="button" className="sure-h" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
         <b>How sure is this?</b>
-        <span>{sure.line}</span>
+        <span style={{ overflowWrap: "anywhere" }}>{sure.line}</span>
         <i aria-hidden="true">{open ? "▾" : "▸"}</i>
       </button>
       {open ? (

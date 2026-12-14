@@ -11,12 +11,14 @@ import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
 import { cx } from "../ui";
 import { usePart } from "./ctx";
-import { hasFinishedPrice, toolingCrossover } from "./operation-coverage";
-import { days, decideOptions, isWorkable, methodName, money, qtyWord, shortId, type DecideOption } from "./model";
+import { toolingCrossover } from "./operation-coverage";
+import { estimateFor } from "./cost-selection";
+import { decisionEstimate, matchDecision, pricedDecisions } from "./decision-selection";
+import { days, methodName, money, qtyWord, shortId, type DecideOption } from "./model";
 import { putDisposition, reloadDecision } from "./api";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
 import { useMachineViews } from "./lens-shop";
-import { enginePick, isRecordedOption, pairAt, pickWhy } from "./choice";
+import { enginePick, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice";
 import { SignOff } from "./signoff";
 import { mustHold, normalizeSpecs } from "./specs";
 import { hoursText, massText, routeResources, runLine } from "./resources";
@@ -47,12 +49,9 @@ function useRouteRes() {
   return React.useCallback(
     (route: { process: string; quantity: number; material?: string | null } | null | undefined) => {
       if (!route) return null;
-      const m = p.methods.find((x) => x.code === route.process);
-      let e = m?.prices.get(route.quantity) ?? null;
-      // The route's own material when the record priced it in more than one.
-      if (route.material && e && e.material !== route.material) {
-        e = (cost?.estimates ?? []).find((x) => x.process === route.process && x.quantity === route.quantity && x.material === route.material && hasFinishedPrice(x)) ?? null;
-      }
+      const e = route.material
+        ? estimateFor(cost, { process: route.process, material: route.material }, route.quantity)
+        : p.methods.find(m => m.code === route.process)?.prices.get(route.quantity);
       return routeResources(e, cost?.geometry?.volume_cm3 ?? null);
     },
     [p.methods, cost],
@@ -61,30 +60,15 @@ function useRouteRes() {
 
 function useOptions() {
   const p = usePart();
-  const bp = p.data.decision?.disposition_basis?.process ?? null;
-  const bm = p.data.decision?.disposition_basis?.material ?? null;
-  const kind = p.data.decision?.user_disposition ?? null;
   const price = p.data.context?.buy_price ?? null;
   return React.useMemo(() => {
-    const opts: Option[] = decideOptions(p.methods, p.data.cost, p.q, p.data.machines.length);
-    // A route chosen in Process ("Make it this way") that isn't one of the listed outcomes: list its exact material too.
-    if ((kind === "inhouse" || kind === "outside") && bp && bm && !opts.some((o) => o.kind === kind && o.route?.process === bp && o.route.material === bm)) {
-      const m = p.methods.find((x) => x.code === bp);
-      const e = p.data.cost?.estimates.find((x) => x.process === bp && x.material === bm && x.quantity === p.q && hasFinishedPrice(x) && x.dfm_ready && x.dfm_verdict !== "fail");
-      if (m && e && isWorkable(m) && (kind !== "inhouse" || m.inHouse)) {
-        const where = kind === "inhouse" ? `${m.inHouse ?? "your machine"} · ` : `${m.name} · `;
-        const at = opts.findIndex((o) => o.kind === "acquire");
-        opts.splice(at < 0 ? opts.length : at, 0, {
-          id: `chosen-${m.code}`,
-          kind,
-          label: kind === "inhouse" ? "Make in-house" : "Make outside",
-          sub: `${where}${m.short} ${e.material} · ${days(e.lead_time?.low_days, e.lead_time?.high_days)}`,
-          cost: e.unit_cost_usd,
-          off: false,
-          route: { process: e.process, material: e.material, quantity: e.quantity },
-        });
-      }
-    }
+    const saved = recordedChoice(p.data.decision);
+    const pick = enginePick(p.data.cost, p.q);
+    const opts = pricedDecisions(p.methods, p.data.cost, p.q, p.data.machines.length, [
+      p.decidePick,
+      saved && { kind: saved.kind, route: saved },
+      pick && { kind: pick.inHouse ? "inhouse" : "outside", route: pick },
+    ]);
     // Keep buying from the supplier the part is bought from today, at what you pay (op-08).
     const at = opts.findIndex((o) => o.kind === "acquire");
     opts.splice(at < 0 ? opts.length : at, 0, {
@@ -97,7 +81,7 @@ function useOptions() {
       route: null,
     });
     return opts;
-  }, [p.methods, p.data.cost, p.q, p.data.machines.length, kind, bp, bm, price]);
+  }, [p.methods, p.data.cost, p.q, p.data.machines.length, p.data.decision, p.decidePick, price]);
 }
 
 /** The option the record's saved outcome points at, if it's on the list. */
@@ -115,7 +99,7 @@ function savedOption(opts: Option[], gov: CostDecisionGovernance | null | undefi
 /** The option ScaleCAD's pick at this quantity lands on (in-house when its rule keeps your machine). */
 function pickOption(opts: Option[], pick: ReturnType<typeof enginePick>): Option | null {
   if (!pick) return null;
-  return opts.find((o) => !o.off && o.route?.process === pick.process && (o.kind === "inhouse") === pick.inHouse) ?? opts.find((o) => !o.off && o.route?.process === pick.process) ?? null;
+  return matchDecision(opts, { kind: pick.inHouse ? "inhouse" : "outside", route: pick });
 }
 
 /**
@@ -131,7 +115,7 @@ function pickAt(p: ReturnType<typeof usePart>, opts: Option[]): { option: Option
     if (!pair) return { option: supplier, keepBuying: null };
     const make = { usd: pair.in_house.unit_cost_usd, low: pair.in_house.low_usd, high: pair.in_house.high_usd, machine: pair.in_house.machine ?? methodName(pair.in_house.process) };
     if (makeOrBuy(make, price) === "buy") return { option: supplier, keepBuying: keepBuyingWhy(make, price) };
-    return { option: opts.find((o) => o.kind === "inhouse" && !o.off) ?? pickOption(opts, enginePick(p.data.cost, p.q)), keepBuying: null };
+    return { option: matchDecision(opts, { kind: "inhouse", route: pair.in_house }), keepBuying: null };
   }
   return { option: pickOption(opts, enginePick(p.data.cost, p.q)), keepBuying: null };
 }
@@ -143,7 +127,7 @@ export function useDecideState() {
   const saved = savedOption(opts, gov, p.q);
   const { option: picked, keepBuying } = pickAt(p, opts);
   // Nothing recorded yet: ScaleCAD's pick is preselected, one click to record or another to change.
-  const chosen = opts.find((o) => o.id === p.decidePick) ?? saved ?? (gov?.user_disposition ? null : picked) ?? null;
+  const chosen = p.decidePick ? matchDecision(opts, p.decidePick) : saved ?? (gov?.user_disposition ? null : picked);
   const isSaved = isRecordedOption(gov, chosen, p.q);
   return { opts, gov, saved, chosen, picked, keepBuying, isSaved, setPick: p.setDecidePick };
 }
@@ -212,6 +196,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
       const wasSaved = isSaved;
       const res = await putDisposition(id, { disposition: chosen.kind, note, quantity: p.q, process: chosen.route?.process, material: chosen.route?.material });
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
+      if (!wasSaved) p.setCostPick(null);
       onNoteSaved(note);
       p.toast({ text: wasSaved ? `Note saved to record ${shortId(id)}` : `Recorded on record ${shortId(id)}`, link: { label: "Open", href: R.record(id) } });
     } catch (e) {
@@ -305,7 +290,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     e.preventDefault();
     const i = enabled.indexOf(o);
     const next = enabled[(i + d + enabled.length) % enabled.length];
-    setPick(next.id);
+    setPick({ kind: next.kind, route: next.route });
     requestAnimationFrame(() => groupRef.current?.querySelector<HTMLButtonElement>(`[data-opt="${next.id}"]`)?.focus());
   };
   const focusId = chosen && !chosen.off ? chosen.id : enabled[0]?.id;
@@ -333,7 +318,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     : "";
   return (
     <>
-      <SheetTop title="Decision" meta={`Owner ${owner} · ${isSaved ? "recorded on this part’s record" : "selection not recorded"}`} figs={figs} sure="decide" />
+      <SheetTop title="Decision" meta={`Owner ${owner} · ${isSaved ? "recorded on this part’s record" : "selection not recorded"}`} figs={figs} sure="decide" estimate={offAt ? null : decisionEstimate(p.data.cost, chosen, p.q)} />
       <div className="scroll">
         <RunNotice />
         {p.interrupted ? null : (
@@ -368,6 +353,9 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
               </p>
             ) : null}
             <BuyPriceBlock make={pair && !p.costOff ? { usd: pair.in_house.unit_cost_usd, machine: pair.in_house.machine ?? methodName(pair.in_house.process) } : null} />
+            {p.decidePick && !chosen && !offAt ? (
+              <p role="status" style={{ margin: "0 12px 8px", fontSize: 14 }}>Your selection is unavailable at {qtyWord(p.q)}. Choose another outcome or change the quantity.</p>
+            ) : null}
             <div role="radiogroup" aria-label="Outcome" ref={groupRef}>
               {opts.map((o) => {
                 const on = chosen?.id === o.id;
@@ -385,7 +373,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
                     tabIndex={o.id === focusId ? 0 : -1}
                     onClick={() => {
                       if (!off) {
-                        setPick(o.id);
+                        setPick({ kind: o.kind, route: o.route });
                         setAskW(false);
                       }
                     }}

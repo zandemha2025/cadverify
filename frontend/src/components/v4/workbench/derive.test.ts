@@ -23,6 +23,7 @@ import {
   decisionAt,
   decisionSummary,
   defaultQty,
+  displayQty,
   driverValue,
   findingRows,
   formToOptions,
@@ -31,6 +32,9 @@ import {
   historyRows,
   methodMatrix,
   methodsAt,
+  costedQtys,
+  breakdownChoice,
+  breakdownQuantity,
   nearestQty,
   optionsFromReport,
   optionsToForm,
@@ -459,17 +463,109 @@ test("a record priced before tooling was its own line names its folded setup lin
   assert.equal(lineRows(now as never).find((r) => r.key === "amortized_fixed")!.label, "Setup");
 });
 
-test("ce-17: a what-if is listed as one and never opens as the part's price", async () => {
-  const { currentRecord, historyRows, whatIfOf } = await import("./derive.ts");
+test("ce-17: history identifies a what-if and the current price", async () => {
+  const { historyRows, whatIfOf } = await import("./derive.ts");
   const base = { id: "01BASE", filename: "pocket-block.step", file_type: "step", label: null, make_now_process: "cnc_3axis", crossover_qty: null, quantities: [100], created_at: "2026-10-22T16:21:00Z", is_public: false, share_url: null, approval_status: "unreviewed" };
   const wi = { ...base, id: "01WHATIF", created_at: "2026-10-22T16:25:00Z", what_if: "What if: overhead 15%" };
-  // newest first: the what-if is newer, the part opens on its own price
-  assert.equal(currentRecord([wi, base], null)?.id, "01BASE");
-  assert.equal(currentRecord([wi, base], "01WHATIF")?.id, "01WHATIF");
-  assert.equal(currentRecord([wi], null)?.id, "01WHATIF");
   assert.equal(whatIfOf({ what_if: { label: "What if: labor $58/h" } }), "What if: labor $58/h");
   assert.equal(whatIfOf({}), null);
   const rows = historyRows([wi, base] as never, "01BASE");
   assert.equal(rows[0].title, "What if: overhead 15%");
   assert.equal(rows[1].title, "Make now: 3-axis milling");
+});
+
+test("Lines keeps two grades of a process separate, including a saved choice outside the lowest price", () => {
+  const r = report();
+  const pp = { ...r.estimates[0], process: "cnc_3axis", quantity: 10, material: "PP", unit_cost_usd: 15 };
+  const pa = { ...pp, material: "PA12 · فيلم & 複合材", unit_cost_usd: 17 };
+  r.estimates = [pa, pp, { ...pa, quantity: 100, unit_cost_usd: 6 }];
+  const choices = methodsAt(r, 10);
+  assert.deepEqual(choices.map(({ material, unit }) => [material, unit]), [["PP", 15], [pa.material, 17]]);
+  assert.equal(breakdownChoice(choices, pp.process, pa.material)?.estimate, pa);
+  assert.equal(breakdownChoice(choices, pp.process, null)?.estimate, pp);
+  assert.equal(breakdownChoice(choices, null, null)?.estimate, pp);
+  assert.equal(breakdownChoice(choices, "fdm", pa.material), null);
+  assert.equal(breakdownChoice(choices, pp.process, "Aluminum"), null);
+  assert.equal(breakdownChoice(methodsAt(r, 100), pp.process, pp.material), null);
+  assert.equal(methodsAt(r, 100).length, 1);
+  assert.equal(methodsAt(r, 9).length, 0);
+  r.estimates.push({ ...pp, unit_cost_usd: 13 });
+  assert.deepEqual(methodsAt(r, 10).map(m => m.material), [pa.material]);
+  r.estimates.push({ ...pa });
+  assert.deepEqual(costedQtys(r), [100]);
+});
+
+test("A newly opened order size overrides the old slider on the same saved price", () => {
+  const r = report();
+  const moved = { report: r, param: "10", q: 75 };
+  assert.equal(displayQty(r, "10", moved), 75);
+  assert.equal(displayQty(r, "1000", moved), 1000);
+  assert.equal(displayQty(report(), "10", moved), 10);
+  assert.equal(displayQty(r, null, null), defaultQty(r));
+  for (const bad of ["", "Infinity", "-5", "0.2", "12.5", "NaN"]) {
+    assert.equal(displayQty(r, bad, null), defaultQty(r));
+  }
+});
+
+test("a link names an exact quantity even before material links existed", () => {
+  const qs = [10, 100, 1000];
+  assert.equal(breakdownQuantity(qs, null, 75), 100);
+  assert.equal(breakdownQuantity(qs, "10", 75), 10);
+  assert.equal(breakdownQuantity(qs, "1000", null), 1000);
+  for (const unavailable of ["9", "0", "", "-1", "10.1", "NaN", "1e2", "0x64"]) {
+    assert.equal(breakdownQuantity(qs, unavailable, 10), null, unavailable);
+  }
+  assert.equal(breakdownQuantity([], null, null), null);
+});
+
+test("Summary, chart, and Compare use the same material, order size and range", () => {
+  const first = est("cnc_3axis", 10, 16, { material: "PA12" });
+  const cheap = est("cnc_3axis", 100, 8, { material: "PP", confidence: { low_usd: 7, high_usd: 9 } as CostEstimate["confidence"] });
+  const dear = est("cnc_3axis", 100, 13, { material: "PA12", confidence: { low_usd: 12, high_usd: 14 } as CostEstimate["confidence"] });
+  for (const estimates of [[first, cheap, dear], [dear, first, cheap], [cheap, dear, first]]) {
+    const r = report({ quantities: [10, 100], estimates });
+    const be = deriveBreakeven(r)!;
+    const small = decisionAt(r, be, 10)!;
+    assert.equal(small.estimate, first);
+    assert.equal(small.unit, 16);
+    const at = decisionAt(r, be, 100)!;
+    assert.equal(at.exact, true);
+    assert.equal(at.estimate, cheap);
+    assert.equal(at.curve.material, "PP");
+    assert.deepEqual([at.unit, at.lo, at.hi], [8, 7, 9]);
+    assert.match(chartModel(be, 100, at.curve.process, 1000).aria, /PP.*\$8\.00/);
+    const t = compareByQty(r);
+    assert.deepEqual(t.rows.map(m => [m.material, ...m.cells.map(c => c.unit), m.change]), [
+      ["PP", null, 8, null], ["PA12", 16, 13, -18.75],
+    ]);
+    const shop = report({ estimates: [est("cnc_3axis", 100, 11, { material: "PA12" })] });
+    assert.deepEqual(compareByRates([{ id: "base", report: r }, { id: "shop", report: shop }], 100)
+      .map(m => [m.material, ...m.cells.map(c => c.unit)]), [["PP", 8, null], ["PA12", 13, 11]]);
+  }
+});
+
+test("Summary cannot interpolate a duplicate or a missing grade into an order we checked", () => {
+  const a = est("cnc_3axis", 10, 8, { material: "PP" });
+  const b = est("cnc_3axis", 100, 5, { material: "PP" });
+  const other = est("cnc_3axis", 100, 13, { material: "PA12" });
+  for (const estimates of [[a, other], [a, b, { ...b }, other], [a, { ...b, dfm_ready: false }, other]]) {
+    const r = report({ quantities: [10,100], estimates });
+    const at = decisionAt(r, deriveBreakeven(r)!, 100)!;
+    assert.equal(at.estimate, other);
+    assert.equal(at.unit, 13);
+  }
+  const r = report({ quantities: [10,100], estimates: [a, b, { ...b }] });
+  assert.equal(decisionAt(r, deriveBreakeven(r)!, 100), null);
+});
+
+test("an explicitly opened grade stays selected even when another grade is cheaper", () => {
+  const selected = est("cnc_3axis", 100, 13, { material: "PA12" });
+  const r = report({ estimates: [est("cnc_3axis", 100, 8, { material: "PP" }), selected] });
+  const be = deriveBreakeven(r)!;
+  assert.equal(decisionAt(r, be, 100)?.unit, 8);
+  assert.equal(decisionAt(r, be, 100, selected)?.estimate, selected);
+  assert.equal(decisionAt(r, be, 100, { ...selected, material: "missing" }), null);
+  assert.match(chartModel(be, 100, selected.process, 1000, 880, selected.material).aria, /PA12.*\$13\.00/);
+  assert.match(decisionSummary(r, null, 100, selected), /Selected .*PA12.*100.*\$13\.00/);
+  assert.doesNotMatch(decisionSummary(r, null, 100, selected), /\$8\.00|Make by/);
 });

@@ -8,7 +8,8 @@
 import type { CostEstimate, CostReport, ValidationResult } from "@/lib/api";
 import type { OwnedMachine } from "@/lib/verify/machine-api";
 import type { ServiceEnvironment } from "@/lib/verify/part-context";
-import { MATERIAL_CLASS_LABEL, cheapestAt, costLines, dimsText, money, plural, srcOf, trimNum, type Method } from "./model.ts";
+import { MATERIAL_CLASS_LABEL, costLines, dimsText, methodName, methodShort, money, plural, qtyWord, sourceSummary, trimNum } from "./model.ts";
+import { hasFinishedPrice } from "./operation-coverage.ts";
 
 export type SureKind = "file" | "yours" | "typ";
 export type SureLens = "make" | "cost" | "use" | "shop" | "decide";
@@ -36,11 +37,9 @@ export interface SureInput {
   machines: OwnedMachine[];
   /** The conditions the shown answers were computed under. */
   env: ServiceEnvironment | null;
-  methods: Method[];
   q: number;
-  /** The route the view above shows (the cost view's selected process), so the range and the
-   *  inputs counted are that route's, not the cheapest one's (de-19: ±50% over ±55%). */
-  route?: string | null;
+  estimate?: CostEstimate | null;
+  costError?: string | null;
   /** The material the check was asked for, when no price came back to say it (me-12: the page read "default material" after a failed price). */
   materialClass?: string | null;
 }
@@ -70,45 +69,47 @@ function conditionsItem(i: SureInput): SureItem {
   return hasEnv(i.env) ? { kind: "yours", k: "Conditions", v: "the service conditions you set" } : { kind: "typ", k: "Conditions", v: "none set: checked at room temperature, no chemicals or pressure" };
 }
 
-/** The price shown at q: the route the view shows, else the cheapest priced process. */
-function headline(i: SureInput): { m: Method; e: CostEstimate } | null {
-  const shown = i.route ? i.methods.find((x) => x.code === i.route && x.prices.has(i.q)) ?? null : null;
-  const m = shown ?? cheapestAt(i.methods, i.q);
-  const e = m?.prices.get(i.q) ?? null;
-  return m && e ? { m, e } : null;
+export function estimateRange(e: CostEstimate) {
+  if (!hasFinishedPrice(e)) return null;
+  const c = e.confidence;
+  if (!c && (!Number.isFinite(e.est_error_band_pct) || e.est_error_band_pct <= 0)) return null;
+  if (c && (!Number.isFinite(c.low_usd) || !Number.isFinite(c.high_usd) || c.high_usd < c.low_usd)) return null;
+  const range = c ? `${money(c.low_usd)}–${money(c.high_usd)}` : `±${trimNum(e.est_error_band_pct)}%`;
+  const assumed = !c || c.method === "assumption-band";
+  if (assumed) return { range, basis: "Assumed range", assumed, validated: false };
+  const basis = c.validated ? `Based on ${plural(c.n_samples, "real job")}` : "Based on synthetic data";
+  return { range, basis, assumed, validated: c.validated };
 }
 
-function costItems(i: SureInput): { items: SureItem[]; line: string | null; typicalTop: boolean; validated: boolean } {
-  const h = headline(i);
-  if (!h) return { items: [], line: null, typicalTop: false, validated: false };
-  const { e } = h;
+function costEvidence(i: SureInput, shape: SureItem | null, decision: boolean): Sure | null {
+  const e = i.estimate;
+  if (!e || !i.cost || i.costError || i.cost.status === "GEOMETRY_INVALID" || e.quantity !== i.q || !hasFinishedPrice(e)) return null;
   const items: SureItem[] = [];
-  const c = e.confidence;
-  const band = c ? c.half_width_pct : e.est_error_band_pct;
-  const validated = !!c?.validated;
-  items.push(
-    validated
-      ? { kind: "yours", k: "Range", v: `${money(c!.low_usd)}–${money(c!.high_usd)} (±${trimNum(band, 0)}%), checked against ${plural(c!.n_samples, "of your real job", "of your real jobs")}` }
-      : { kind: "typ", k: "Range", v: `${c ? `${money(c.low_usd)}–${money(c.high_usd)} ` : ""}(±${trimNum(band, 0)}%): a stated assumption band, not yet measured from your jobs` },
-  );
-  const n = { file: 0, yours: 0, typ: 0 };
-  for (const d of e.drivers) n[srcOf(d.provenance).kind] += 1;
-  const total = e.drivers.length;
-  if (total) {
-    items.push({ kind: "file", k: "From your file", v: n.file ? `${plural(n.file, "cost input")} (volume, size, mesh triangles)` : "no cost input marked as measured" });
-    items.push({ kind: "yours", k: "From your shop or you", v: n.yours ? `${plural(n.yours, "cost input")} (your rates or machines)` : "none yet" });
-    items.push({ kind: "typ", k: "Typical defaults", v: plural(n.typ, "cost input") });
+  const summary = [];
+  if (decision) {
+    summary.push(`Selected · ${methodName(e.process)} (${methodShort(e.process)}) · ${e.material} · ${money(e.unit_cost_usd)} each at ${qtyWord(e.quantity)}`);
+  }
+  if (shape) {
+    summary.push("Shape from your file");
+    items.push(shape);
+  }
+  summary.push(sourceSummary(e));
+  const interval = estimateRange(e);
+  if (interval) {
+    const { range, basis, assumed, validated } = interval;
+    summary.push(assumed ? `${basis} ${range}` : `${range} · ${basis}`);
+    items.push({ kind: validated ? "yours" : "typ", k: "Range", v: `${range} · ${assumed ? "Based on cost assumptions" : basis}` });
   }
   const top = costLines(e)[0];
   const typicalTop = !!top && top.src.kind === "typ" && e.unit_cost_usd > 0;
   if (top && e.unit_cost_usd > 0) {
     const share = Math.round((top.value / e.unit_cost_usd) * 100);
     const kind = top.src.kind;
-    items.push({ kind, k: "Biggest line", v: `${top.name}, ${share}% of the price: ${kind === "typ" ? "a typical value" : kind === "file" ? "measured from your file" : "your value"}` });
+    items.push({ kind, k: "Biggest line", v: `${top.name}, ${share}% of the price` });
   }
-  const grounded = n.file + n.yours;
-  const line = `±${trimNum(band, 0)}% · ${grounded} of ${total} inputs from your file or shop · ${validated ? "checked against real jobs" : "range not yet measured from your jobs"}`;
-  return { items, line, typicalTop, validated };
+  if (decision) items.push(machinesItem(i));
+  const next = typicalTop ? { text: "Add your rates", to: "rates" as const } : !interval?.validated ? { text: "Log real job costs", to: "actuals" as const } : null;
+  return { line: summary.join(" · "), items, next };
 }
 
 /** What a view's answer rests on, for its "How sure is this?" line; null when there's nothing to say yet. */
@@ -125,14 +126,7 @@ export function sureOf(lens: SureLens, i: SureInput): Sure | null {
     const line = `Shape from your file · ${pack ? "your rule pack" : "typical design rules"} · ${items.find((x) => x.k === "Material")!.kind === "typ" ? "default material" : "your material"}`;
     return { line, items, next: hasEnv(i.env) ? null : { text: "Set where it’s used", to: "conditions" } };
   }
-  if (lens === "cost" || lens === "decide") {
-    const c = costItems(i);
-    if (!c.line) return null;
-    const items = shape ? [...c.items, shape] : c.items;
-    if (lens === "decide") items.push(machinesItem(i));
-    const next = c.typicalTop ? { text: "Add your rates", to: "rates" as const } : !c.validated ? { text: "Log real job costs", to: "actuals" as const } : null;
-    return { line: c.line, items, next };
-  }
+  if (lens === "cost" || lens === "decide") return costEvidence(i, shape, lens === "decide");
   if (lens === "use") {
     const items = [conditionsItem(i), materialItem(i)];
     return { line: hasEnv(i.env) ? "Your conditions · ruled-out materials cite their standard" : "No conditions set · nothing ruled out yet", items, next: null };

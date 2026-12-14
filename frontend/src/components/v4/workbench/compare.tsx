@@ -7,8 +7,9 @@
  * lines and tagged drivers, and can be edited line by line.
  */
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import { cx } from "../ui";
-import { hasFinishedPrice } from "../part/operation-coverage";
+import { gradeKey, hasFinishedPrice, readyToMake } from "../part/operation-coverage";
 import {
   bandPct,
   changeText,
@@ -17,7 +18,6 @@ import {
   costedQtys,
   crossoverSentence,
   driverValue,
-  estimateFor,
   governance,
   lineRows,
   nearestQty,
@@ -26,7 +26,8 @@ import {
   sumCheck,
   type CompareRow,
 } from "./derive";
-import { canRecost, currentRunsSig, recost, runRateSets, useShops, useWb } from "./session";
+import { canRecost, currentRunsSig, getWb, recost, runRateSets, useShops, useWb } from "./session";
+import { selectedGrade, wbRecord } from "./cost-url";
 import { WbHead, WbLink, useNeedFile, useToast, useWbNav, wbHref } from "./chrome";
 import { baseMeta, rateMeta, useShopName } from "./decision";
 import { driverName, methodName, money, qtyText, signedMoney } from "./words";
@@ -34,7 +35,7 @@ import type { TabProps } from "./workbench";
 
 let modeMem: "qty" | "shop" = "qty";
 
-type Pick = { process: string; qty: number; run: string };
+type Pick = { process: string; material: string; qty: number; run: string };
 
 export function CompareTab({ part, qty, setQty }: TabProps) {
   const s = useWb();
@@ -73,17 +74,24 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
   }, [need, shops]);
 
   const rows = mode === "qty" ? byQty.rows : byRates;
-  const defaultPick: Pick | null = rows[0]
-    ? mode === "qty"
-      ? { process: rows[0].process, qty: byQty.qb ?? byQty.qa ?? 0, run: curRun }
-      : { process: rows[0].process, qty: qc ?? 0, run: curRun }
-    : null;
-  const pick = picked && rows.some((r) => r.process === picked.process) ? picked : defaultPick;
-  const isPick = (p: string, q: number, run: string) => !!pick && pick.process === p && pick.qty === q && pick.run === run;
+  const grade = selectedGrade(useSearchParams());
+  const fromLink = grade && rows.find(r => gradeKey(r) === gradeKey(grade));
+  const first = fromLink ?? rows[0];
+  const start = first?.cells.find(c => c.qty === qty && c.estimate && (mode === "qty" || c.run === curRun));
+  const defaultPick: Pick | null = first ? {
+    process: first.process,
+    material: first.material,
+    qty: start?.qty ?? (mode === "qty" ? byQty.qb ?? byQty.qa ?? 0 : qc ?? 0),
+    run: curRun,
+  } : null;
+  const pick = picked && rows.some(r => gradeKey(r) === gradeKey(picked) && r.cells.some(c => c.qty === picked.qty && (mode === "qty" ? curRun : c.run) === picked.run)) ? picked : defaultPick;
+  const isPick = (row: CompareRow, q: number, run: string) => !!pick && gradeKey(pick) === gradeKey(row) && pick.qty === q && pick.run === run;
 
   const cellRep = pick ? runReport(pick.run) : null;
-  const est = cellRep && pick ? estimateFor(cellRep, pick.process, pick.qty) : null;
-  const cellEst = est && pick && est.quantity === pick.qty ? est : null;
+  const selected = pick && rows.find(r => gradeKey(r) === gradeKey(pick));
+  const cellEst = selected?.cells.find(c => isPick(selected, c.qty, mode === "qty" ? curRun : c.run))?.estimate ?? null;
+  const cellRoute = cellEst && { proc: cellEst.process, material: cellEst.material, q: cellEst.quantity };
+  const cellRecord = pick?.run === curRun ? wbRecord(s) : cellRep?.saved ? { decision: cellRep.saved.id } : null;
   const name = pick ? methodName(pick.process) : "";
   const rateLabel = pick ? (pick.run === "base" ? (card != null ? `your rates v${card}` : "typical rates") : runName(pick.run)) : "";
   const red = report ? redesignNote(report) : null;
@@ -170,13 +178,13 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
               </thead>
               <tbody aria-live="polite">
                 {rows.map((r) => (
-                  <tr key={r.process}>
+                  <tr key={gradeKey(r)}>
                     <td className="nm">
                       <b>{r.name}</b>
                       <small>{r.sub}</small>
                     </td>
                     {r.cells.map((c) => {
-                      const on = isPick(c.process, c.qty, mode === "qty" ? curRun : c.run);
+                      const on = isPick(r, c.qty, mode === "qty" ? curRun : c.run);
                       const run = mode === "qty" ? curRun : c.run;
                       const busy = mode === "shop" && runPhase(c.run) === "running";
                       return (
@@ -186,8 +194,8 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
                             className={cx("cell", on && "on")}
                             aria-pressed={on}
                             disabled={c.unit == null}
-                            aria-label={`Open ${r.name} at ${qtyText(c.qty)}${mode === "shop" ? `, ${runName(c.run)}` : ""} in the sheet`}
-                            onClick={() => setPicked({ process: c.process, qty: c.qty, run })}
+                            aria-label={`Open ${r.name}${rows.some(row => row !== r && row.process === r.process) ? " · " + r.material : ""} at ${qtyText(c.qty)}${mode === "shop" ? `, ${runName(c.run)}` : ""} in the sheet`}
+                            onClick={() => setPicked({ process: c.process, material: r.material, qty: c.qty, run })}
                           >
                             <b className="num">{busy ? "…" : c.unit != null ? money(c.unit) : "—"}</b>
                             <small className="num">{mode === "qty" ? (c.band != null ? `±${c.band}%` : "") : c.unit != null ? runName(c.run).split(" ")[0] : ""}</small>
@@ -230,7 +238,7 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
         <div className="top">
           <h2 className="stitle">{pick ? `${name} at ${qtyText(pick.qty)}` : "Pick a cell"}</h2>
           <p className="smeta">
-            {cellEst ? `${cellEst.material} · ${rateLabel} · ${cellEst.dfm_ready ? "can make as drawn" : "if redesigned"}` : pick ? `${rateLabel} · not priced yet` : "Each cell opens here"}
+            {cellEst ? `${cellEst.material} · ${rateLabel} · ${readyToMake(cellEst) ? "can make as drawn" : "if redesigned"}` : pick ? `${rateLabel} · not priced yet` : "Each cell opens here"}
           </p>
           {cellEst ? (
             <div className="figs" aria-live="polite">
@@ -292,7 +300,7 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
               })}
               <div style={{ padding: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {pick && pick.run === curRun ? (
-                  <WbLink className="btn ink sm" href={wbHref("glass", part, { proc: pick.process, q: pick.qty })}>
+                  <WbLink className="btn ink sm" href={wbHref("glass", part, { ...cellRecord, ...cellRoute })}>
                     Edit line by line
                   </WbLink>
                 ) : pick ? (
@@ -302,7 +310,7 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
                     onClick={() =>
                       need(`bind ${runName(pick.run)} and edit it`, async () => {
                         const r = await recost({ ...s.opts, shop: pick.run === "base" ? null : pick.run });
-                        if (r) nav(wbHref("glass", part, { proc: pick.process, q: pick.qty }));
+                        if (r) nav(wbHref("glass", part, { ...wbRecord(getWb()), ...cellRoute }));
                         else toast("Re-cost didn’t finish. The last good numbers stay.");
                       })
                     }
@@ -310,8 +318,8 @@ export function CompareTab({ part, qty, setQty }: TabProps) {
                     Edit line by line
                   </button>
                 ) : null}
-                {pick ? (
-                  <WbLink className="btn sm" href={wbHref("decision", part, { q: pick.qty })} onNavigate={() => setQty(pick.qty)}>
+                {pick && cellRecord ? (
+                  <WbLink className="btn sm" href={wbHref("decision", part, { ...cellRecord, ...cellRoute })} onNavigate={() => setQty(pick.qty)}>
                     See the curve
                   </WbLink>
                 ) : null}

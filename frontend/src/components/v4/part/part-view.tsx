@@ -88,6 +88,7 @@ export function PartView({
   session,
   mesh,
   initialLens = "make",
+  onLensChange,
   initialQty = null,
   canRecheck,
   onRecheck,
@@ -104,6 +105,7 @@ export function PartView({
   session: CheckSession | null;
   mesh: MeshSource;
   initialLens?: Lens;
+  onLensChange?: (lens: Lens) => void;
   /** A quantity from the link (?qty=N): shown at that quantity, or the nearest one the check priced. */
   initialQty?: number | null;
   canRecheck: boolean;
@@ -155,9 +157,9 @@ export function PartView({
   const [oq, setOq] = React.useState("");
   const [lens, setLensState] = React.useState<Lens>(initialLens);
   const [selCode, setSelCode] = React.useState<string | null>(null);
-  const [costPick, setCostPick] = React.useState<string | null>(null);
+  const [costPick, setCostPick] = React.useState<PartCtxValue["costPick"]>(null);
   const [machinePick, setMachinePick] = React.useState<string | null>(null);
-  const [decidePick, setDecidePick] = React.useState<string | null>(null);
+  const [decidePick, setDecidePick] = React.useState<PartCtxValue["decidePick"]>(null);
   const [decisionDraft, setDecisionDraft] = React.useState<DecisionNoteDraft | null>(null);
   const [toastState, setToastState] = React.useState<Toast | null>(null);
   const [xray, setXray] = React.useState(false);
@@ -216,6 +218,7 @@ export function PartView({
 
   const setLens = React.useCallback((l: Lens) => {
     setLensState(l);
+    onLensChange?.(l);
     try {
       const u = new URL(window.location.href);
       u.searchParams.set("lens", l);
@@ -223,7 +226,7 @@ export function PartView({
     } catch {
       /* the lens still changes */
     }
-  }, []);
+  }, [onLensChange]);
 
   // Find and fix: one problem on the part (K1), all of them (K4), asking (K2), before and after (K3).
   const fx = useFixController({ data, methods, qs, q, selCode: sel?.code ?? null, has3d, faceAligned, controller, xray, setXray, onOpen: () => setLens("make"), toast, sourceKept });
@@ -291,7 +294,10 @@ export function PartView({
       controller.current?.turnToHighlight();
     },
     canTurn: has3d && !!highlight,
-    patchData: (patch) => setData((d) => ({ ...d, ...patch })),
+    patchData: (patch) => setData((d) => {
+      if (d.decisionId !== data.decisionId && ("decision" in patch || "decisionError" in patch)) return d;
+      return { ...d, ...patch };
+    }),
     recheck: onRecheck,
     canRecheck,
     retryPrices: onRetryPrices,

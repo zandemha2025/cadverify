@@ -15,9 +15,10 @@ import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { R } from "../routes";
 import { usePalette, useRegisterPaletteItems } from "../palette";
-import { Failed, Loading } from "../ui";
-import { defaultQty } from "./derive";
-import { getWb, loadSaved, useWb } from "./session";
+import { Empty, Failed, Loading } from "../ui";
+import { displayQty, type LocalQuantity } from "./derive";
+import { problemHref, repricedHref, wbRecord, wbTabHref } from "./cost-url";
+import { getWb, loadSaved, matchesLocal, onRepriced, useWb } from "./session";
 import { WbHead, WbProviders, WbQtyCtx, lastTab, rememberTab, tabOf, useWbNav, wbHref, WB_TABS, type WbTab } from "./chrome";
 import { familyOf } from "../fix/problems";
 import { DecisionTab } from "./decision";
@@ -45,6 +46,7 @@ function Inner({ part }: { part: string }) {
   const sp = useSearchParams();
   const tabParam = sp.get("tab");
   const decisionId = sp.get("decision");
+  const local = sp.get("local");
   const qParam = sp.get("q");
   const s = useWb();
   const nav = useWbNav();
@@ -53,47 +55,72 @@ function Inner({ part }: { part: string }) {
   const asked = tabOf(tabParam);
 
   // The old DFM tab: the part's problems and processes are on its part page.
-  const toPart = asked === "routing";
+  const toPart = asked === "routing" && decisionId !== "" && local === null;
   React.useEffect(() => {
     if (!toPart) return;
     const issue = sp.get("issue")?.split("|")[0] ?? null;
-    router.replace(`${R.part(part)}?${issue ? `problem=${encodeURIComponent(familyOf(issue).id)}` : "problems=all"}`);
-  }, [toPart, part, sp, router]);
+    router.replace(problemHref(part, decisionId, issue ? familyOf(issue).id : null));
+  }, [toPart, part, decisionId, sp, router]);
 
   React.useEffect(() => {
-    void loadSaved(part, decisionId);
-  }, [part, decisionId]);
+    if (local === null) void loadSaved(part, decisionId);
+  }, [part, decisionId, local]);
+
+  React.useEffect(() => onRepriced((before, after) => {
+    if (before.key !== part || after.key !== part) return;
+    const href = repricedHref(part, new URL(window.location.href), wbRecord(before), wbRecord(after));
+    if (href) nav(href, true);
+  }), [nav, part]);
 
   // A part without a tab opens on the tab you used last.
   React.useEffect(() => {
-    if (!asked) {
+    if (!asked && decisionId !== "") {
       const extra: Record<string, string> = {};
       sp.forEach((v, k) => {
         if (k !== "tab" && k !== "part") extra[k] = v;
       });
       nav(wbHref(lastTab(), part, extra), true);
     }
-  }, [part, asked, nav, sp]);
+  }, [part, asked, nav, sp, decisionId]);
   React.useEffect(() => {
     if (asked) rememberTab(asked);
   }, [asked]);
 
   // The order quantity is shared by Decision, Routing, Compare and History.
-  const [qty, setQtyState] = React.useState<{ report: unknown; q: number } | null>(null);
-  const report = s.key === part ? s.report : null;
-  const q = report ? (qty && qty.report === report ? qty.q : qParam && Number(qParam) > 0 ? Math.round(Number(qParam)) : defaultQty(report)) : null;
-  const setQty = React.useCallback((n: number) => setQtyState({ report: getWb().report, q: n }), []);
+  const [qty, setQtyState] = React.useState<LocalQuantity | null>(null);
+  const lostLocal = local !== null && !matchesLocal(s, part, decisionId, local);
+  const current = !lostLocal && s.key === part && (decisionId === null || s.decision?.id === decisionId);
+  const report = current ? s.report : null;
+  const q = report ? displayQty(report, qParam, qty) : null;
+  const setQty = React.useCallback((n: number) => setQtyState({ report: getWb().report, param: qParam, q: n }), [qParam]);
 
+  const filename = current ? s.filename : null;
+  const record = current ? wbRecord(s) : { decision: decisionId ?? undefined, local: local ?? undefined };
   React.useEffect(() => {
-    if (s.filename) palette.setCurrentPart({ label: s.filename, href: R.part(part) });
+    if (filename) palette.setCurrentPart({ label: filename, href: R.part(part, record.decision) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [part, s.filename]);
+  }, [part, filename, record.decision]);
 
   useRegisterPaletteItems(
     "workbench",
-    WB_TABS.map((t) => ({ id: `wb-${t.tab}`, group: "This part", label: `Cost breakdown · ${t.label}`, sub: s.filename ?? undefined, href: wbHref(t.tab, part) })),
+    WB_TABS.map((t) => ({ id: `wb-${t.tab}`, group: "This part", label: `Cost breakdown · ${t.label}`, sub: filename ?? undefined, href: wbTabHref(t.tab, part, record, q, sp) })),
   );
 
+  if (lostLocal) {
+    return (
+      <Frame label="Cost breakdown">
+        <div className="wb-main full">
+          <div className="panel">
+            <Empty title="This estimate was only in the original tab" actions={
+              <a className="btn ink sm" href={R.part(part)}>Open the saved part</a>
+            }>
+              This calculation wasn’t saved. Return to that tab if it’s still open, or open the saved part to calculate again.
+            </Empty>
+          </div>
+        </div>
+      </Frame>
+    );
+  }
   if (toPart) {
     return (
       <Frame label="Problems and processes">
@@ -106,13 +133,14 @@ function Inner({ part }: { part: string }) {
     );
   }
   const tab: WbTab = asked ?? lastTab();
-  const ready = s.key === part && (s.source === "session" || s.load.phase === "done");
+  const ready = current && (s.source === "session" || s.load.phase === "done");
   if (!ready) {
+    const failed = s.key === part && s.load.phase === "error" && s.load.requested === decisionId;
     return (
       <Frame label="Cost breakdown">
-        <WbHead tab={tab} part={part} meta={[s.load.phase === "error" ? "Part not loaded" : "Loading the part"]} />
+        {current && !failed ? <WbHead tab={tab} part={part} meta={["Loading the part"]} /> : null}
         <div className="wb-main full">
-          {s.load.phase === "error" && s.key === part ? (
+          {failed ? (
             <div className="panel">
               <Failed
                 title="This part didn’t open"
@@ -120,7 +148,7 @@ function Inner({ part }: { part: string }) {
                 onRetry={() => void loadSaved(part, decisionId)}
                 extra={
                   <a className="btn sm" href={R.part(part)}>
-                    Open the part
+                    {decisionId ? "Open the current part instead" : "Open the part"}
                   </a>
                 }
               />

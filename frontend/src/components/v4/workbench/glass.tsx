@@ -14,6 +14,7 @@ import type { CostDriver, CostEstimate, CostOptions } from "@/lib/api";
 import { canOverrideDriver, costOverrideError, driverOverrideKey, driverRateLabel, driverRateUnit, parseDriverRate } from "@/lib/cost-views";
 import { deriveBreakeven } from "@/lib/breakeven";
 import { Empty, cx } from "../ui";
+import { sourceSummary } from "../part/model";
 import {
   EDITABLE_ASSUMPTIONS,
   assumptionDraft,
@@ -23,7 +24,8 @@ import {
   costedQtys,
   decisionAt,
   driverValue,
-  estimateFor,
+  breakdownChoice,
+  breakdownQuantity,
   governance,
   lineRows,
   methodsAt,
@@ -32,7 +34,8 @@ import {
   scenarioLabel,
   sumCheck,
 } from "./derive";
-import { addScenario, recost, useWb } from "./session";
+import { addScenario, getWb, recost, useWb } from "./session";
+import { wbRecord } from "./cost-url";
 import { WbHead, useNeedFile, useToast, useWbNav, wbHref } from "./chrome";
 import { baseMeta, useShopName } from "./decision";
 import { assumptionName, assumptionValue, driverName, money, qtyListText, qtyText, signedMoney } from "./words";
@@ -96,23 +99,19 @@ function Editor({ edit, setEdit, apply }: { edit: Edit; setEdit: (e: Edit | null
   );
 }
 
-/** ce-02: the band named for what it is. A band measured on real jobs is an "80% band" (the
- *  range that held 8 in 10 of them); an assumption band is a range rolled up from the line
- *  bands, never a "confidence" or a "data quality" score. */
 function bandTitle(conf: CostEstimate["confidence"] | null, band: number | null): string {
-  if (conf?.method === "measured-residual") return `${Math.round(conf.level * 100)}% band`;
-  return band != null ? `Range ±${band}%` : "Range";
+  if (conf?.method === "measured-residual") return conf.validated ? "Range from past jobs" : "Range from synthetic data";
+  return band != null ? `Assumed range ±${band}%` : "Range";
 }
 
 function bandSub(conf: CostEstimate["confidence"] | null): string {
-  if (!conf) return "No band on this estimate";
+  if (!conf) return "No measured range for this estimate";
   if (conf.method === "measured-residual") {
-    const of10 = Math.round(conf.level * 10);
-    return `${of10} in 10 of ${conf.n_samples} real job${conf.n_samples === 1 ? "" : "s"} fell inside it${conf.validated ? "" : " · stand-in records, not validated"}`;
+    return conf.validated ? `Based on ${conf.n_samples} real job${conf.n_samples === 1 ? "" : "s"}` : "This range uses synthetic records.";
   }
-  // A record priced before ce-02 carries the process family's flat band: say that, not "rolled up".
-  if (!/root-sum-square/.test(conf.basis ?? "")) return "The process family’s stated band · assumption-based, not checked against real jobs";
-  return "Rolled up from the line bands · assumption-based, not checked against real jobs";
+  return /root-sum-square/.test(conf.basis ?? "")
+    ? "Calculated from the assumed range on each cost line."
+    : "Uses the stated range for this process family.";
 }
 
 export function GlassTab({ part, qty, setQty }: TabProps) {
@@ -125,15 +124,22 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
   const report = s.report;
   const qs = React.useMemo(() => (report ? costedQtys(report) : []), [report]);
   const be = React.useMemo(() => (report ? deriveBreakeven(report) : null), [report]);
-  const qParam = Number(sp.get("q"));
-  const q = qs.includes(qParam) ? qParam : nearestQty(qs, qty ?? qs[0] ?? 1);
-  const methods = React.useMemo(() => (report && q != null ? methodsAt(report, q) : []), [report, q]);
-  const fromDecision = report && be && qty != null ? decisionAt(report, be, qty)?.curve.process : null;
+  const qParam = sp.get("q");
   const procParam = sp.get("proc");
-  const proc = (procParam && methods.find((m) => m.process === procParam)?.process) || (fromDecision && methods.find((m) => m.process === fromDecision)?.process) || methods[0]?.process || null;
-  const est = report && proc && q != null ? estimateFor(report, proc, q) : null;
-  const exact = est && est.quantity === q ? est : null;
-  const baseEst = s.baseline && proc && q != null ? estimateFor(s.baseline, proc, q, exact?.material) : null;
+  const grade = sp.get("material");
+  const fallbackQty = nearestQty(qs, qty ?? qs[0] ?? 1);
+  const q = breakdownQuantity(qs, qParam, qty);
+  const methods = React.useMemo(() => (report && q != null ? methodsAt(report, q) : []), [report, q]);
+  const suggested = report && be && q != null && procParam === null && grade === null
+    ? decisionAt(report, be, q)?.curve : null;
+  const chosen = suggested && methods.some(m => m.process === suggested.process && m.material === suggested.material)
+    ? breakdownChoice(methods, suggested.process, suggested.material)
+    : breakdownChoice(methods, procParam, grade);
+  const proc = chosen?.process ?? null;
+  const exact = chosen?.estimate ?? null;
+  const baseEst = s.baseline && proc && exact && q != null
+    ? breakdownChoice(methodsAt(s.baseline, q), proc, exact.material)?.estimate
+    : null;
   const ov = React.useMemo(() => s.opts.overrides ?? {}, [s.opts.overrides]);
   const ovKeys = Object.keys(ov);
   const recosting = s.cost.phase === "running";
@@ -153,10 +159,10 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
   const railRef = React.useRef<HTMLButtonElement>(null);
   const collapseRef = React.useRef<HTMLButtonElement>(null);
 
-  const pick = (p: string, qq: number) => {
+  const pick = (process: string | null, material: string | null, quantity: number) => {
     setEdit(null);
-    nav(wbHref("glass", part, { proc: p, q: qq }), true);
-    setQty(qq);
+    nav(wbHref("glass", part, { ...wbRecord(getWb()), proc: process, material, q: quantity }), true);
+    setQty(quantity);
   };
   // The quantity read here is the breakdown's quantity: Summary opens at it, never at 10,000 by itself (ce-19).
   React.useEffect(() => {
@@ -213,23 +219,31 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
   const meta = [...baseMeta(s), report ? `Quantities ${qtyListText(report.quantities)}` : ""];
   const head = <WbHead tab="glass" part={part} meta={meta} wide={!insp} />;
 
-  if (!report || !exact || !proc || q == null) {
+  if (!report || !chosen || !exact || !proc || q == null) {
     return (
       <>
         {head}
         <div className="wb-main full">
           <div className="panel">
             <Empty
-              title="No cost breakdown yet"
+              title={report && qs.length ? "This price is unavailable" : "No cost breakdown yet"}
               actions={
                 !report ? (
                   <button className="btn ink sm" type="button" onClick={() => need("cost it", () => void recost(s.opts))}>
                     Cost this part
                   </button>
+                ) : fallbackQty != null ? (
+                  <button className="btn ink sm" type="button" onClick={() => pick(null, null, q ?? fallbackQty)}>
+                    Show available prices at {qtyText(q ?? fallbackQty)}
+                  </button>
                 ) : undefined
               }
             >
-              {report ? "No process is priced for this part, so there are no drivers to open." : "The lines open once the part is costed."}
+              {!report ? "The lines open once the part is costed." : qs.length
+                ? q == null
+                  ? "This order size has no finished price. Choose an available size to see its breakdown."
+                  : "We couldn’t match a single finished price to this process, material and quantity. Choose another price to see its breakdown."
+                : "This part has no finished prices to break down."}
             </Empty>
           </div>
         </div>
@@ -247,7 +261,7 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
   const hi = conf?.high_usd ?? (band != null ? exact.unit_cost_usd * (1 + band / 100) : null);
   const delta = baseEst && ovKeys.length ? exact.unit_cost_usd - baseEst.unit_cost_usd : null;
   const gov = governance(drivers);
-  const procLabel = methods.find((m) => m.process === proc)?.name ?? proc;
+  const procLabel = chosen.name;
   const unit = money(exact.unit_cost_usd);
   const qLabel = qtyText(q);
   const geo = report.geometry;
@@ -265,14 +279,14 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
             <div className="pks" role="group" aria-label="Process">
               {methods.map((m) => (
                 <button
-                  key={m.process}
+                  key={JSON.stringify([m.process, m.material])}
                   type="button"
-                  className={cx("pk", m.process === proc && "on", !m.ready && "nr")}
-                  aria-pressed={m.process === proc}
+                  className={cx("pk", m === chosen && "on", !m.ready && "nr")}
+                  aria-pressed={m === chosen}
                   title={m.ready ? m.material : `${m.material} · needs a design change first`}
-                  onClick={() => pick(m.process, q)}
+                  onClick={() => pick(m.process, m.material, q)}
                 >
-                  {m.name} <small className="vchg">{money(m.unit)}</small>
+                  {m.name}{methods.some(row => row !== m && row.process === m.process) ? ` · ${m.material}` : ""} <small className="vchg">{money(m.unit)}</small>
                 </button>
               ))}
             </div>
@@ -281,7 +295,7 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
             <span className="plab">Quantity</span>
             <span className="seg" role="group" aria-label="Quantity">
               {qs.map((x) => (
-                <button key={x} type="button" className={cx(x === q && "on", "num")} aria-pressed={x === q} onClick={() => pick(proc, x)}>
+                <button key={x} type="button" className={cx(x === q && "on", "num")} aria-pressed={x === q} onClick={() => pick(proc, exact.material, x)}>
                   {qtyText(x)}
                 </button>
               ))}
@@ -295,7 +309,7 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
             </h2>
             <span>
               {exact.material}
-              {exact.dfm_ready ? "" : " · if redesigned"}
+              {chosen.ready ? "" : " · if redesigned"}
             </span>
           </div>
           <div className="big5" aria-live="polite">
@@ -304,11 +318,11 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
             {lo != null && hi != null ? (
               <span className="num">
                 {money(lo)} to {money(hi)}
-                {band != null ? ` · ±${band}%` : ""}
+                {conf?.method === "measured-residual" ? (conf.validated ? " · past jobs" : " · synthetic data") : " · assumed range"}
               </span>
             ) : null}
             <span className={cx("src", delta != null && Math.abs(delta) >= 0.005 ? "s-yours" : "s-typ")}>
-              {delta == null || Math.abs(delta) < 0.005 ? (ovKeys.length ? "Same as without overrides" : "ScaleCAD’s estimate") : `${delta > 0 ? "+" : "−"}${money(Math.abs(delta))} vs without overrides`}
+              {delta == null ? (ovKeys.length ? "No matching baseline" : "ScaleCAD’s estimate") : Math.abs(delta) < 0.005 ? "Same as without overrides" : `${delta > 0 ? "+" : "−"}${money(Math.abs(delta))} vs without overrides`}
             </span>
           </div>
           <div className="gh">
@@ -480,7 +494,7 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
                 type="button"
                 disabled={recosting}
                 onClick={() => {
-                  addScenario({ label: scenarioLabel(shopName, ov), unit: exact.unit_cost_usd, qty: q, process: proc, opts: s.opts });
+                  addScenario({ label: scenarioLabel(shopName, ov), unit: exact.unit_cost_usd, qty: q, process: proc, material: exact.material, opts: s.opts });
                   toast("Saved as a scenario for this session.");
                 }}
               >
@@ -502,8 +516,8 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
                   aria-label={`Recall ${x.label}`}
                   onClick={() =>
                     need("recall this scenario", async () => {
-                      if (x.process && x.qty != null) nav(wbHref("glass", part, { proc: x.process, q: x.qty }), true);
                       const r = await recost(x.opts);
+                      if (r && x.process && x.qty != null) pick(x.process, x.material ?? null, x.qty);
                       toast(r ? `Recalled ${x.label}. Re-costed.` : "Re-cost didn’t finish. The last good numbers stay.");
                     })
                   }
@@ -633,8 +647,7 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
             {itab === "gov" ? (
               <div className="swap" key="gov">
                 <div className="gnum">
-                  <b className="num">{gov.grounded}</b>
-                  <span>of {gov.total} cost inputs from your file, a shop or you</span>
+                  <span>{sourceSummary(exact)}</span>
                 </div>
                 <div className="gbar" role="img" aria-label={gov.aria}>
                   {gov.segs.map((g) => (
@@ -651,13 +664,13 @@ export function GlassTab({ part, qty, setQty }: TabProps) {
                 </div>
                 <div className="gh">
                   <span>{bandTitle(conf, band)}</span>
-                  <span>{band != null ? `±${band}%` : "—"}</span>
+                  <span>{lo != null && hi != null ? `${money(lo)}–${money(hi)}` : "—"}</span>
                 </div>
                 <div className={cx("band", conf?.validated && "val")} style={{ margin: "6px 12px 4px" }} aria-hidden="true">
                   <i />
                 </div>
                 <p style={{ margin: "4px 12px 8px", color: "var(--ink2)", fontSize: 13 }}>
-                  {conf ? `${bandSub(conf)} · ${conf.n_samples} real job${conf.n_samples === 1 ? "" : "s"} behind it` : "No band on this estimate"}
+                  {bandSub(conf)}
                 </p>
                 <div className="note">
                   <b>Your file</b>

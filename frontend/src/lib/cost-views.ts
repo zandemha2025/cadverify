@@ -19,7 +19,7 @@ import { procLabel, verdictLabel, verdictTone } from "./status.ts";
 import { crossoverSummary } from "./cost-decision.ts";
 import { routeScopedDfmVerdict } from "./dfm-scope.ts";
 import { routeDfmOutcome } from "./verify/derive.ts";
-import { deriveBreakeven, posToQty, qtyToPos, recommendAt, unitCostAt } from "./breakeven.ts";
+import { deriveBreakeven, posToQty, qtyToPos, readyAt, recommendAt, unitCostAt } from "./breakeven.ts";
 import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
 
 /** Header and copied-summary verdict for the workspace's make-now route.
@@ -51,10 +51,8 @@ export function workspaceSelection(report: CostReport | null, validation: Valida
   const breakeven = report ? deriveBreakeven(report) : null;
   // A chosen route must still exist in this report. A material/input change
   // cannot silently display evidence from an obsolete route.
-  const routeRows = route && report?.estimates.filter((e) =>
-    e.process === route.process && e.material === route.material);
-  const selectedCurve = routeRows?.length && breakeven
-    ? deriveBreakeven({ ...report!, estimates: routeRows })?.curves[0] : null;
+  const selectedCurve = route && breakeven?.curves.find(c =>
+    c.process === route.process && c.material === route.material);
   const requestedQty = route && Number.isFinite(route.quantity) && route.quantity > 0 ? route.quantity : null;
   const pos = requestedQty != null && breakeven ? qtyToPos(breakeven, requestedQty) : position ?? (breakeven
     ? qtyToPos(breakeven, breakeven.crossoverQty ?? Math.max(...(report?.quantities.length ? report.quantities : [1])))
@@ -64,7 +62,7 @@ export function workspaceSelection(report: CostReport | null, validation: Valida
   // A stale selection must never borrow another route's price, even on recall.
   const recommendation = route
     ? selectedCurve && selectedPrice != null && Number.isFinite(selectedPrice)
-      ? { curve: selectedCurve, unitCost: selectedPrice, dfmReady: selectedCurve.dfmReady }
+      ? { curve: selectedCurve, unitCost: selectedPrice, dfmReady: readyAt(selectedCurve, requestedQty!) }
       : null
     : breakeven && quantity != null ? recommendAt(breakeven, quantity) : null;
   const selectedRoute = !!route && !!recommendation;

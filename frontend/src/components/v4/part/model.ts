@@ -16,7 +16,7 @@ import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
 import { priceSegments } from "./price-path.ts";
-import { hasFinishedPrice, toolingCrossover, unfinished } from "./operation-coverage.ts";
+import { finishedRows, hasFinishedPrice, needsRedesign, readyToMake, toolingCrossover, unfinished } from "./operation-coverage.ts";
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
 
@@ -230,9 +230,11 @@ function primaryFinding(issues: Issue[]): Finding | null {
 function cheapestByQty(estimates: CostEstimate[], process: string): Map<number, CostEstimate> {
   const out = new Map<number, CostEstimate>();
   for (const e of estimates) {
-    if (e.process !== process || !hasFinishedPrice(e)) continue;
+    if (e.process !== process) continue;
     const prev = out.get(e.quantity);
-    if (!prev || e.unit_cost_usd < prev.unit_cost_usd) out.set(e.quantity, e);
+    // Show a conditional price only when there is no ready grade for this order.
+    const preferReady = readyToMake(e) && !readyToMake(prev);
+    if (!prev || preferReady || (readyToMake(e) === readyToMake(prev) && e.unit_cost_usd < prev.unit_cost_usd)) out.set(e.quantity, e);
   }
   return out;
 }
@@ -254,6 +256,7 @@ export function buildMethods(input: PartInputs): Method[] {
   const verification = readVerification(cost);
   const scores = new Map<string, ProcessScore>((validation?.process_scores ?? []).map((p) => [p.process, p]));
   const estimates = cost?.estimates ?? [];
+  const unique = [...finishedRows(cost).values()].filter(e => e !== null);
   const feasibility = new Map((cost?.engine_feasibility ?? []).map((f) => [f.process, f]));
   const codes = new Set<string>([...scores.keys(), ...estimates.map((e) => e.process), ...feasibility.keys()]);
   const best = [...scores.values()].reduce<number | null>((m, p) => (m == null || p.score > m ? p.score : m), null);
@@ -266,7 +269,7 @@ export function buildMethods(input: PartInputs): Method[] {
     const ps = scores.get(code) ?? null;
     const feas = feasibility.get(code) ?? null;
     const issues = ps?.issues ?? [];
-    const prices = cheapestByQty(estimates, code);
+    const prices = cheapestByQty(unique, code);
     const all = estimates.filter((e) => e.process === code);
     const excluded = all.length > 0 && all.every((e) => e.environment_excluded || e.spec_excluded);
     const bySpecs = excluded && all.every((e) => e.spec_excluded && !e.environment_excluded);
@@ -278,7 +281,9 @@ export function buildMethods(input: PartInputs): Method[] {
         : "The estimate does not cover all required operations."
       : !excluded && all.length === 0 ? feas?.cost_exclusion_reason ?? null : null;
     const fit = verification?.per_route?.[code] ?? null;
-    const dfm = (ps?.verdict ?? (feas?.verdict as ProcessScore["verdict"] | undefined) ?? null) as Method["dfm"];
+    // A saved cost may predate the separate validation and feasibility reports.
+    const failed = all.length > 0 && all.every(e => e.dfm_ready === false || e.dfm_verdict === "fail");
+    const dfm = (ps?.verdict ?? (feas?.verdict as ProcessScore["verdict"] | undefined) ?? (failed ? "fail" : null)) as Method["dfm"];
     const score = ps?.score ?? feas?.score ?? null;
     const blocker = issues.find((i) => i.severity === "error")?.message ?? feas?.blockers?.[0] ?? null;
     const runsClass = feas?.runs_class === false ? false : !cannotRunClass(code, info, cost?.material_class ?? null);
@@ -416,9 +421,9 @@ export function isWorkable(m: Method): boolean {
 export function cheapestAt(methods: Method[], q: number, pick: (m: Method) => boolean = isWorkable): Method | null {
   let best: Method | null = null;
   for (const m of methods) {
-    if (!pick(m)) continue;
-    const p = priceAt(m, q);
-    if (p == null) continue;
+    const at = m.prices.get(q);
+    if (!pick(m) || !at || needsRedesign(at)) continue;
+    const p = at.unit_cost_usd;
     if (!best || p < (priceAt(best, q) ?? Infinity)) best = m;
   }
   return best;
@@ -699,11 +704,13 @@ export function shouldCostWords(assumptions: readonly { name: string; value: num
   return `Outside prices add ${pct(oh)} overhead and ${pct(mg)} margin from your rates.`;
 }
 
-/** "2 of 9 from your data": drivers grounded in your file, rates or machines. */
-export function groundedCount(e: CostEstimate | null | undefined): { grounded: number; total: number } {
-  const total = e?.drivers.length ?? 0;
-  const grounded = (e?.drivers ?? []).filter((d) => srcOf(d.provenance).kind !== "typ").length;
-  return { grounded, total };
+export function sourceSummary(e: CostEstimate): string {
+  const typical = e.drivers.some((d) => d.provenance === "DEFAULT");
+  if (e.drivers.some((d) => srcOf(d.provenance).kind === "yours")) {
+    return typical ? "Your inputs and typical costs" : "Your cost inputs";
+  }
+  if (typical) return "Typical cost assumptions";
+  return e.drivers.some((d) => srcOf(d.provenance).kind === "file") ? "Cost data from your file" : "Cost sources unavailable";
 }
 
 /** The note under cost lines when the biggest line is a typical value. */
@@ -1043,7 +1050,7 @@ function route(e: CostEstimate | undefined | null) {
 
 export function decideOptions(methods: Method[], cost: CostReport | null, q: number, machinesDeclared: number): DecideOption[] {
   const opts: DecideOption[] = [];
-  const workable = methods.filter((m) => isWorkable(m) && m.prices.has(q)).sort((a, b) => (priceAt(a, q) ?? 0) - (priceAt(b, q) ?? 0));
+  const workable = methods.filter((m) => isWorkable(m) && readyToMake(m.prices.get(q))).sort((a, b) => (priceAt(a, q) ?? 0) - (priceAt(b, q) ?? 0));
   const inHouse = workable.find((m) => m.inHouse) ?? null;
   if (inHouse) {
     const e = inHouse.prices.get(q)!;
@@ -1072,7 +1079,7 @@ export function decideOptions(methods: Method[], cost: CostReport | null, q: num
   const recommendation = d?.recommendation?.[String(q)];
   const fallback = (cost?.estimates ?? []).filter((e) => e.quantity === q && e.process === (recommendation?.process ?? d?.make_now_process) && e.material === (recommendation?.material ?? d?.make_now_material));
   const defaultRoute = fallback.length === 1 && hasFinishedPrice(fallback[0]) && (!recommendation || hasFinishedPrice(recommendation)) ? route(fallback[0]) : null;
-  const toolingReady = !!tooling && !!toolingAtQ && d?.tooling_dfm_ready === true && isWorkable(tooling);
+  const toolingReady = !!tooling && readyToMake(toolingAtQ) && d?.tooling_dfm_ready === true && isWorkable(tooling);
   const crossover = cost ? toolingCrossover(cost) : null;
   let acquireSub: string;
   if (tooling && !isPriced(tooling)) acquireSub = `${VERDICT_LABEL[tooling.verdict]}. ${methodWhy(tooling, cost?.material_class ?? null)}`;
@@ -1249,12 +1256,11 @@ export function driversAnswer(m: Method | null, q: number): Answer | null {
   const e = m?.prices.get(q);
   if (!m || !e) return null;
   const lines = costLines(e);
-  const g = groundedCount(e);
   return {
     tag: "Computed",
     title: `Cost drivers, ${m.inHouse ?? m.name} at ${qtyWord(q)}`,
     rows: lines.slice(0, 4).map((l) => ({ k: l.name, v: money(l.value) })),
-    text: `${g.grounded} of ${g.total} cost inputs come from your file, your shop or you. The cost breakdown has every line and its formula.`,
+    text: `${sourceSummary(e)}. The cost breakdown has every line and its formula.`,
   };
 }
 

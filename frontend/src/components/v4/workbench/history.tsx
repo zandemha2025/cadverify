@@ -6,10 +6,12 @@
  * into an email or a ticket.
  */
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import { R } from "../routes";
 import { Empty, Failed, Loading, cx } from "../ui";
 import { decisionSummary, historyRows } from "./derive";
-import { recost, reloadDecisions, useWb } from "./session";
+import { getWb, recost, reloadDecisions, useWb } from "./session";
+import { selectedGrade, wbRecord, wbTabHref } from "./cost-url";
 import { WbHead, WbLink, useNeedFile, useToast, useWbNav, wbHref } from "./chrome";
 import { baseMeta, useShopName } from "./decision";
 import { money, qtyText, whenText } from "./words";
@@ -18,13 +20,14 @@ import type { TabProps } from "./workbench";
 
 export function HistoryTab({ part, qty }: TabProps) {
   const s = useWb();
+  const sp = useSearchParams();
   const { need } = useNeedFile();
   const nav = useWbNav();
   const toast = useToast();
   const shopName = useShopName();
   const rows = historyRows(s.decisions ?? [], s.decision?.id ?? null);
   // Says which rates priced it, and that it's out of date when newer rates are published (ce-10, ce-20).
-  const summary = summaryWithRates(decisionSummary(s.report, s.validation, qty), s.decision?.rates);
+  const summary = summaryWithRates(decisionSummary(s.report, s.validation, qty, selectedGrade(sp)), s.decision?.rates);
   const [cp, setCp] = React.useState<{ ok: boolean; msg: string } | null>(null);
   React.useEffect(() => setCp(null), [summary]);
   const copy = async () => {
@@ -67,8 +70,8 @@ export function HistoryTab({ part, qty }: TabProps) {
                   aria-label={`Recall ${x.label}`}
                   onClick={() =>
                     need("recall this scenario", async () => {
-                      nav(wbHref("glass", part, x.process && x.qty != null ? { proc: x.process, q: x.qty } : undefined));
                       const r = await recost(x.opts);
+                      if (r) nav(wbHref("glass", part, { ...wbRecord(getWb()), proc: x.process, material: x.material, q: x.qty }));
                       toast(r ? `Recalled ${x.label}. Re-costed.` : "Re-cost didn’t finish. The last good numbers stay.");
                     })
                   }
@@ -85,7 +88,7 @@ export function HistoryTab({ part, qty }: TabProps) {
             <Empty
               title="No scenarios yet"
               actions={
-                <WbLink className="btn sm" href={wbHref("glass", part)}>
+                <WbLink className="btn sm" href={wbTabHref("glass", part, wbRecord(s), qty, sp)}>
                   Open line by line
                 </WbLink>
               }
