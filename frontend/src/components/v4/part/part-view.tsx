@@ -85,7 +85,7 @@ export interface MeshSource {
 
 /** The answer follows the model on phones. Move there only on a deliberate action. */
 export function showPartAnswer(onFocus?: () => void) {
-  requestAnimationFrame(() => {
+  const frame = requestAnimationFrame(() => {
     const answer = document.querySelector<HTMLElement>(".pv > .sheet");
     if (!answer) return;
     answer.focus({ preventScroll: true });
@@ -94,6 +94,7 @@ export function showPartAnswer(onFocus?: () => void) {
       answer.scrollIntoView({ block: "start", behavior: "instant" });
     }
   });
+  return () => cancelAnimationFrame(frame);
 }
 
 export function PartView({

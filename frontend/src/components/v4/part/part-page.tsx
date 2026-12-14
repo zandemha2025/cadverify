@@ -19,7 +19,7 @@ import { recheckMaterial } from "./material-choice";
 import { setStoredRecheck } from "./recheck-state";
 import { keptToastLine } from "./kept-job-model";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
-import { markCheckOpened, previewFromFile, retryPreview, retryPrices, setPanel, startCheck, useSessionForKey } from "./store";
+import { type CheckSession, markCheckOpened, previewFromFile, retryPreview, retryPrices, setPanel, startCheck, useSessionForKey } from "./store";
 import { liveData, savedData } from "./data";
 import { openingQty, qtyWord, quantitiesOf, withQuantity } from "./model";
 import { urlSlot, type UrlSlot } from "./mesh-url";
@@ -46,8 +46,20 @@ const MATERIAL_WORD: Record<string, string> = { polymer: "plastic", aluminum: "a
 
 const recordSavedResult = openedSavedResult(track);
 
+// Mount inside PriceAccess. A pending or refused record has no answer to
+// focus and must not count as an opened result.
+function OpenedAnswer({ session, onOpened }: { session: CheckSession; onOpened: () => void }) {
+  React.useEffect(() => showPartAnswer(() => {
+    recordSavedResult(session);
+    onOpened();
+  }), [session, onOpened]);
+  return null;
+}
+
 export function PartPage({ partKey }: { partKey: string }) {
   const session = useSessionForKey(partKey);
+  const [opening, setOpening] = React.useState<number | null>(null);
+  const opened = React.useCallback(() => setOpening(null), []);
   const [saved, setSaved] = React.useState<SavedPart | null>(null);
   const [state, setState] = React.useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = React.useState<string | null>(null);
@@ -322,6 +334,7 @@ export function PartPage({ partKey }: { partKey: string }) {
   const quotaMessage = !session || quotaClosed ? null : session.failure?.kind === "quota" ? session.failure.message : isQuotaErrorMessage(session.result?.costError ?? null) ? session.result!.costError! : null;
   const overlay = (
     <>
+      {session && session.id === opening && !session.panel && !running ? <OpenedAnswer session={session} onOpened={opened} /> : null}
       {session?.sample && !running ? <SampleFlow status={session.status} result={session.result} /> : null}
       {/* Busy prices keep the panel (or, hidden, its button above the tab bar) on screen: the one busy state. */}
       {session && (running || (session.panel && !session.sample) || busyView(session)) && session.status !== "failed" ? (
@@ -332,8 +345,8 @@ export function PartPage({ partKey }: { partKey: string }) {
           action={
             !running ? (
               <button className="btn ink sm" type="button" onClick={() => {
+                setOpening(session.id);
                 setPanel(session.id, false);
-                showPartAnswer(() => recordSavedResult(session));
               }}>
                 Open result
               </button>

@@ -404,8 +404,29 @@ async function openCosts(result, mobile) {
     await frame("material-320");
   }
   assert(await unobstructed(ready), "Result action must stay visible");
-  await ready.tap();
-  await panel.waitFor({state: "hidden"});
+  // Hold the real response so the browser must wait for permission before
+  // it can focus (or measure an opening of) the requested price.
+  const access = url => url.pathname === "/api/proxy/usages/record-access" && url.searchParams.get("record_id") === result.id;
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const hold = async route => {
+    await pending;
+    await route.continue();
+  };
+  await page.route(access, hold);
+  const allowed = page.waitForResponse(r => access(new URL(r.url())));
+  try {
+    await ready.tap();
+    await panel.waitFor({state: "hidden"});
+    await page.getByText("Checking access to this price…", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("complementary", { name: "The answer" }).count(), 0);
+  } finally {
+    release();
+    await page.unroute(access, hold);
+  }
+  const checked = await allowed;
+  assert.equal(checked.status(), 200);
+  assert.equal((await checked.json()).available, true);
   await page.waitForLoadState("networkidle");
   const modes = page.getByRole("navigation", { name: "Questions about this part" });
   const costTab = modes.getByRole("button", { name: /^Cost/ });
