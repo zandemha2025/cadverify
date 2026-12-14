@@ -13,12 +13,13 @@ import pytest
 import pytest_asyncio
 import respx
 from cryptography.fernet import Fernet
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
 from src.api import scim, tenant_controls, usages
 from src.auth import keys_api, oidc, password, totp, two_step
-from src.auth.dashboard_session import COOKIE_NAME, sign
+from src.auth.dashboard_session import COOKIE_NAME, require_dashboard_session, sign, unsign_payload
+from src.auth.models import bump_session_version
 from src.auth.rate_limit import limiter
 from src.db.engine import get_session_factory
 from src.db.models import ApiKey, AuthIdentity, Membership, User
@@ -454,6 +455,18 @@ async def test_signed_oidc_mfa_and_separate_local_recovery(workplace, plant, oid
         assert (await plain.get(CONTROLS)).status_code == 403
         assert (await strict.get(CONTROLS)).status_code == 200
 
+        async with client(login, cookies={COOKIE_NAME: multiple}) as browser:
+            rotated = await browser.post("/auth/sessions/sign-out-others")
+        assert rotated.status_code == 200
+        assert (await strict.get(CONTROLS)).status_code == 401
+        assert (await plain.get(CONTROLS)).status_code == 401
+        async with client(app, cookies={COOKIE_NAME: rotated.json()["session"]}) as retained:
+            assert (await retained.get(CONTROLS)).status_code == 200
+
+    after_rotation = await sign_in(["pwd"])
+    async with client(app, cookies={COOKIE_NAME: after_rotation}) as plain:
+        assert (await plain.get(CONTROLS)).status_code == 403
+
     async def local_session(**proof):
         async with client(login) as browser:
             begin = await browser.post("/auth/login", json={"email": local_email, "password": passphrase})
@@ -477,8 +490,35 @@ async def test_signed_oidc_mfa_and_separate_local_recovery(workplace, plant, oid
         form = {"confirm": "restore", "ticket": ticket[1]}
         assert (await recovery.post(path, data=form)).status_code == 200
         assert (await recovery.post(path, data=form)).status_code == 403
-    async with client(app, cookies={COOKIE_NAME: single}) as restored:
+    async with client(app, cookies={COOKIE_NAME: after_rotation}) as restored:
         assert (await restored.get(CONTROLS)).status_code == 200
+
+
+async def test_rotation_keeps_local_proof_expired_and_respects_a_concurrent_revocation(plant):
+    _, users, _, _, _ = plant
+    issued = int(time.time()) - 3600
+    old = sign(users["owner"], issued_at=issued, proof="local_mfa")
+    app = FastAPI()
+    app.state.limiter = limiter
+    app.include_router(password.router, prefix="/auth")
+    path = "/auth/sessions/sign-out-others"
+    async with client(app, cookies={COOKIE_NAME: old}) as browser:
+        rotated = await browser.post(path, json={"proof": "oidc_mfa"})
+    assert rotated.status_code == 200
+    replacement = rotated.json()["session"]
+    login = unsign_payload(replacement)
+    assert login and login.proof == "local" and login.issued_at == issued
+
+    async def revoke_after_admission(request: Request):
+        uid = await require_dashboard_session(request)
+        await bump_session_version(uid)
+        return uid
+
+    app.dependency_overrides[require_dashboard_session] = revoke_after_admission
+    async with client(app, cookies={COOKIE_NAME: replacement}) as browser:
+        stale = await browser.post(path)
+    assert stale.status_code == 401
+    assert stale.json()["detail"]["code"] == "session_revoked" and "session" not in stale.json()
 
 
 @pytest.mark.parametrize(("maximum", "available"), [(1, [1]), (7, [7]), (45, [30, 45]), (365, [30, 90, 365])])

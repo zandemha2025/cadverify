@@ -15,6 +15,8 @@ Suspend the directory identity first. A delayed group update, a sign-in group ma
 
 Before requiring OIDC MFA, select a separate local recovery administrator with a password and an enrolled authenticator. The owner must enable the policy from a session with the expected signed MFA claim. Test the provider's actual policy separately. In a recovery exercise, the designated administrator signs in locally with a fresh authenticator code and confirms **Restore standard sign-in** for that organization within 15 minutes. The recovery form accepts neither a backup code session nor the previous confirmation after restoration. Review the emergency change before restoring the strict policy.
 
+**Sign out other browsers** invalidates the old sessions and replaces the current one. A verified OIDC sign-in keeps its original timestamp and proof. A local session loses its recovery proof, so the administrator must verify again for recovery. If another action has already revoked this session, sign in again.
+
 ## Run a disposable local check
 
 From the repository root, use a non-root account with the backend test environment, PostgreSQL 16 tools on PATH, Node, locked frontend dependencies and Playwright Chromium installed. The [runner](../../scripts/e2e/scim-local.py) starts PostgreSQL on a private Unix socket and serves the local fixture on loopback. It creates fresh identities and short-lived test keys. No customer configuration or credentials are needed.
