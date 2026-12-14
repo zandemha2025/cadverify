@@ -1,14 +1,15 @@
 ------------------------ MODULE ReleaseAuthority -------------------------
-CONSTANT CheckReviewer, CheckIssuer, CheckCurrent, CheckEvidence, CheckPractice, CheckSeen, CheckGrant
+CONSTANT CheckReviewer, CheckIssuer, CheckCurrent, CheckEvidence, CheckPractice, CheckSeen, CheckGrant,
+         CheckRoute, CheckExpiry, CheckBinding
 Seats == {"engineering", "quality", "purchasing"}
 Reviewers == {"first", "second", "third"}
 Actors == Reviewers \cup {"previousEditor", "issuer"}
-EvidenceLoss == {"missing", "replaced", "newHold"}
+EvidenceLoss == {"missing", "replaced", "newHold", "importRevoked"}
 AuthorityLoss == {"superseded", "revoked", "expired", "policy", "role", "withdrawn"}
 VARIABLES signed, mode, unsafe
 vars == <<signed, mode, unsafe>>
 Init == /\ signed = [seat \in Seats |-> "vacant"]
-        /\ mode = "current"
+        /\ mode \in {"current", "excluded"}
         /\ unsafe = FALSE
 
 Signers == {signed[seat] : seat \in Seats}
@@ -28,6 +29,12 @@ Lapse == /\ Complete /\ mode = "current"
 LeaveSandbox == /\ Complete /\ mode = "current"
                 /\ mode' = "practice"
                 /\ UNCHANGED <<signed, unsafe>>
+ExpireDeviation == /\ Complete /\ mode = "current"
+                   /\ mode' = "deviationExpired"
+                   /\ UNCHANGED <<signed, unsafe>>
+Regrant == /\ Complete /\ mode = "importRevoked"
+           /\ mode' = "replacementGrant"
+           /\ UNCHANGED <<signed, unsafe>>
 EvidenceValid == /\ mode \notin EvidenceLoss
                  /\ (~CheckPractice \/ mode # "practice")
 Change == \E seenGrant, seenReview \in BOOLEAN :
@@ -42,9 +49,12 @@ Release == \E issuer \in Actors :
            /\ (~CheckIssuer \/ (issuer \notin Signers /\ issuer # "previousEditor"))
            /\ (~CheckCurrent \/ mode \notin AuthorityLoss)
            /\ (~CheckEvidence \/ EvidenceValid)
+           /\ (~CheckRoute \/ mode # "excluded")
+           /\ (~CheckExpiry \/ mode # "deviationExpired")
+           /\ (~CheckBinding \/ mode # "replacementGrant")
            /\ unsafe' = ~(mode = "current" /\ issuer = "issuer" /\ Signers = Reviewers)
            /\ UNCHANGED <<signed, mode>>
 Held == /\ mode # "current" /\ UNCHANGED vars
-Next == Change \/ Approve \/ Lapse \/ LeaveSandbox \/ Release \/ Held
+Next == Change \/ Approve \/ Lapse \/ LeaveSandbox \/ ExpireDeviation \/ Regrant \/ Release \/ Held
 IndependentAndCurrent == ~unsafe
 =========================================================================

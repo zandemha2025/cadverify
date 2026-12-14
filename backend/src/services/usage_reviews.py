@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import math
 import os
 from datetime import datetime, timedelta
 from typing import NamedTuple
@@ -14,7 +15,7 @@ from ulid import ULID
 from src import __version__
 from src.auth.rbac import OrgAuthContext
 from src.auth.require_api_key import AuthedUser
-from src.costing.route_scope import complete
+from src.costing.price_scope import excluded_from_price, scoped_estimates
 from src.db.models import CostDecision, Membership, User
 from src.db.usages import DecisionUsage, PartUsage, UsageGrant, UsageRequirements, UsageReview
 from src.services.quality import release_assessment, release_assessments
@@ -199,6 +200,27 @@ def _quality_hold(snapshot: dict, current: dict) -> str | None:
     return None
 
 
+def _route_hold(routes: list[dict]) -> str | None:
+    if len(routes) != 1:
+        return "No single estimate matches the requested process and quantity. Check both and recalculate."
+    route = routes[0]
+    exclusions = excluded_from_price(route)
+    if "environment" in exclusions:
+        return "Choose a material and process that meet the declared service environment, then recalculate."
+    if "specification" in exclusions:
+        return "This process cannot meet the part specifications. Review the required finish and inspection."
+    if "finish_machining" in exclusions:
+        return "Include finish machining before comparing this blank with a finished part."
+    if exclusions:
+        return "The estimate is incomplete. Check the required manufacturing operations and recalculate."
+    if route.get("dfm_ready") is False:
+        return "Resolve the design issues for this process before release."
+    price = route.get("unit_cost_usd")
+    if not isinstance(price, (int, float)) or isinstance(price, bool) or not 0 < price < math.inf:
+        return "Check the cost inputs and recalculate a positive unit price."
+    return None
+
+
 def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview],
               live: dict[str, _Reviewer], rules: dict, incident: bool, quality: dict) -> dict:
     snapshot = decision.snapshot
@@ -226,13 +248,10 @@ def _evaluate(item: dict, decision: DecisionUsage, events: list[UsageReview],
         issues["reference"] = "Reference only. Run this usage before review."
     else:
         inputs = snapshot["inputs"]
-        estimates = snapshot["result"].get("estimates") or []
-        routes = [e for e in estimates if e.get("process") == inputs["process"]
-                  and e.get("quantity") == inputs["quantity"] and (e.get("unit_cost_usd") or 0) > 0
-                  and e.get("dfm_ready") is not False and not e.get("spec_excluded")
-                  and complete(e)]
-        if len(routes) != 1:
-            issues["route"] = "Requested route has no single complete estimate at this quantity"
+        routes = [e for e in scoped_estimates(snapshot["result"])
+                  if e.get("process") == inputs["process"] and e.get("quantity") == inputs["quantity"]]
+        if reason := _route_hold(routes):
+            issues["route"] = reason
         elif not expired and not stale and "integrity" not in issues:
             estimate = {"process": inputs["process"], "quantity": inputs["quantity"],
                         "unit_cost_usd": routes[0]["unit_cost_usd"], "engine_version": snapshot["engine_version"],

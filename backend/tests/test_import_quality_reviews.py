@@ -180,6 +180,12 @@ def test_deviation_covers_only_the_reviewed_parent_revision(monkeypatch):
     parent = record(prior[key]["normalized"], signed[key])
     assert not _inspection([waiver, parent], grants(1), USE, SCOPE)["held"]
     assert _inspection([parent, waiver], grants(2), USE, SCOPE)["held"]
+    replacement = grants(1)
+    replacement[USE["id"], 1, "quality"][0].id = "new-assignment"
+    assert _inspection([parent, waiver], replacement, USE, SCOPE)["held"]
+    deadline = datetime.fromisoformat(deviation["valid_until"])
+    assert not cases._imports_held([waiver, parent], grants(1), USE["id"], deadline - timedelta(microseconds=1))
+    assert cases._imports_held([waiver, parent], grants(1), USE["id"], deadline)
     assert _inspection([waiver], grants(1), USE, SCOPE)["held"]
     assert _inspection([record(b, {"sha256": row_digest(b)}), waiver], grants(1), USE, SCOPE)["held"]
 

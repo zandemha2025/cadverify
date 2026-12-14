@@ -1,6 +1,10 @@
 """Exact quality scope gates the release itself, even after the prior supplier received access."""
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import timedelta
+from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile
 
 from fastapi import FastAPI
 import pytest
@@ -10,12 +14,14 @@ from src.api.supplier_evidence import router
 from src.db.engine import get_session_factory
 from src.db.models import User
 from src.db.quality import QualityEvent
-from src.services import usage_reviews
+from src.services import quality, usage_reviews
 from src.services.usage_access import now
+from tests import test_import_staging_pg as staging
 from tests import test_quality_cases_pg as q
 from tests import test_quality_version_pg as v
+from tests.test_import_assurance_pg import admin, packet
 from tests.test_supplier_access_lifecycle_pg import RIGHTS, denied
-from tests.test_supplier_evidence_pg import client, success
+from tests.test_supplier_evidence_pg import OFFER, client, success
 
 plant, lots, pytestmark = q.plant, q.lots, q.pytestmark
 cmd, post = q.u.cmd, q.u.post
@@ -96,8 +102,8 @@ async def test_certificate_disappears_without_editing_requirements(plant, lots):
     assert not d["release_ready"]
 
 
-async def test_certificate_replaced_under_same_scope_closes_old_invitations_and_reviews(plant, lots):
-    api, owner, path, use, clients, source, d = await approved(plant, lots)
+@asynccontextmanager
+async def _supplier_request(plant, use, d):
     _, users, *_ = plant
     w = {"app": FastAPI(), **users}
     w["app"].include_router(router)
@@ -113,6 +119,12 @@ async def test_certificate_replaced_under_same_scope_closes_old_invitations_and_
                     snapshot_hash=d["snapshot_hash"], recipient_id=w["other"], facility_id=contact["facility_id"],
                     supplier_group=contact["supplier_group"], expires_at=(now()+timedelta(days=2)).isoformat(),
                     permissions=RIGHTS)
+        yield buyer, supplier, spec
+
+
+async def test_certificate_replaced_under_same_scope_closes_old_invitations_and_reviews(plant, lots):
+    api, owner, path, use, clients, source, d = await approved(plant, lots)
+    async with _supplier_request(plant, use, d) as (buyer, supplier, spec):
         key = success(await buyer.post("/invitations", json=spec))["id"]
         assert (await supplier.get("/inbox/" + key + "/download.zip")).content.startswith(b"PK")
         await post(api["owner"], source + "/events", q.certificate(3))
@@ -127,13 +139,129 @@ async def test_certificate_replaced_under_same_scope_closes_old_invitations_and_
         await sign(clients, path, d, "engineering", action="withdraw")
 
 
+def _inspection_files(use, deadline):
+    stamp = now() - timedelta(minutes=5)
+    source = dict(source="quality", schema_version=1, allowed_sites=[use["site"]], as_of=stamp.isoformat(),
+                  cursor="inspection-2", complete=True)
+    scope = dict(usage_id=use["id"], usage_version=str(use["version"]), site_id=use["site"],
+                 part_id=use["design"]["part_number"], drawing=use["design"]["revision"], revision="0001")
+    inspection = dict(**scope, kind="inspection", event_time=(stamp - timedelta(minutes=1)).isoformat(),
+                      inspection_plan="P1", characteristic="Depth", sample_count="2", unit="MM")
+    rows = [
+        dict(**inspection, source_key="depth-3", lot="LOT-3", result="11.90", certificate="DEPTH-3",
+             first_article="fail", disposition="fail"),
+        dict(**inspection, source_key="depth-4", lot="LOT-4", result="12.10", certificate="DEPTH-4",
+             first_article="pass", disposition="pass"),
+    ]
+    deviation = dict(**scope, kind="deviation", source_key="deviation-3", parent_key="depth-3", lot="LOT-3",
+                     authority="QA-3", event_time=stamp.isoformat(), valid_until=deadline.isoformat(),
+                     disposition="deviation")
+    return packet({**source, "cursor": "inspection-1"}, rows), packet(source, [*rows, deviation])
+
+
+@pytest.mark.parametrize("cause", ["expired", "regranted"])
+async def test_imported_deviation_lapse_closes_signed_supplier_package_for_its_lot(plant, lots, monkeypatch, cause):
+    _, _, owner, path, _ = lots
+    # Import approval must lapse independently of the certificate and the three decision seats.
+    reviewer = plant[1]["viewer"]
+    await admin(plant, "viewer")
+    await q.u.grant(owner, path, reviewer, "write")
+    grant = await q.u.grant(owner, path, reviewer, "quality")
+    api, owner, path, use, clients = await setup(plant, lots)
+    deadline = now() + timedelta(hours=2)
+    failed, reviewed = _inspection_files(use, deadline)
+    writer = api["owner"]
+    first = await staging.publish(writer, await staging.stage(writer, failed))
+    assert first["summary"]["held_lots"] == ["LOT-3"]
+    draft = await staging.stage(writer, reviewed)
+    publish = staging.path(draft) + "/publish"
+    assert (await writer.post(publish, json={"digest": draft["digest"]})).status_code == 403
+    published = await staging.publish(api["viewer"], draft)
+    assert not published["training"] and not published["summary"]["release_authorized"]
+
+    target, accepted = await v._accepted(api, use)
+    sibling, other = await v._accepted(api, use, "LOT-4")
+    evidence = accepted["inspection"]["inspections"]
+    assert len(evidence) == 2 and sum("review_sha256" in item for item in evidence) == 1
+    assert len(other["inspection"]["inspections"]) == 1
+    d = await calculate(owner, path)
+    for seat in ("engineering", "quality", "purchasing"):
+        d = await sign(clients, path, d, seat)
+    assert d["release_ready"] and d["quality"]["status"] == "current"
+    assert len(d["reviews"]) == 3 and reviewer not in {row["actor"] for row in d["reviews"]}
+
+    async with _supplier_request(plant, use, d) as (buyer, supplier, spec):
+        key = success(await buyer.post("/invitations", json=spec))["id"]
+        url = "/inbox/" + key
+        detail = success(await supplier.get(url))
+        assert detail["parts"][0]["quantity"] == 40
+        cad = await supplier.get(url + "/cad/1")
+        assert cad.status_code == 200 and sha256(cad.content).hexdigest() == use["mesh_hash"]
+        archive = await supplier.get(url + "/download.zip")
+        assert archive.status_code == 200
+        with ZipFile(BytesIO(archive.content)) as files:
+            assert files.read("part.stl") == cad.content
+        bid = success(await supplier.post(url + "/offers", json=OFFER))
+        assert bid["amount"] == OFFER["amount"]
+        correction = {**OFFER, "previous_id": bid["id"], "amount": "13.25", "idempotency_key": "revised"}
+
+        async def held():
+            await denied(supplier, key)
+            assert (await supplier.post(url + "/offers", json=correction)).status_code == 404
+            current = success(await owner.get(path))["decision"]
+            assert current["id"] == d["id"] and current["reviews"] == d["reviews"]
+            assert not current["missing_seats"] and current["reason_code"] == "quality"
+            assert not current["release_ready"] and current["quality"]["blocked"]
+            changed = success(await writer.get(target))
+            assert changed["inspection"]["held"] and not changed["eligible"]
+            assert changed["snapshot_sha256"] == accepted["snapshot_sha256"]
+            unchanged = success(await writer.get(sibling))
+            assert unchanged["eligible"] and unchanged["inspection"] == other["inspection"]
+            assert unchanged["snapshot_sha256"] == other["snapshot_sha256"]
+
+        if cause == "expired":
+            monkeypatch.setattr(quality, "now", lambda: deadline)
+        else:
+            await post(owner, path + "/grants/" + grant["id"] + "/revoke",
+                       cmd(use["version"], reason="End inspection assignment"), 200)
+            await held()
+            replacement = await post(owner, path + "/grants", cmd(
+                use["version"], user_id=reviewer, action="quality", expires_at=q.u.future(),
+                reason="New assignment for future inspections"))
+            assert replacement["id"] != grant["id"]
+        await held()
+
+
+async def test_environment_excluded_estimate_cannot_authorize_an_unpriced_invitation(plant, lots):
+    api, owner, path, use, clients = await setup(plant, lots)
+    use = success(await owner.patch(path, json=cmd(
+        use["version"], requirements={"service_environment": {"sour_service": True}})))
+    await v._accepted(api, use)
+    d = await calculate(owner, path, use["version"])
+    # The aluminum route has a real price but no suitable material for the declared environment.
+    row, = [e for e in d["snapshot"]["result"]["estimates"]
+            if e["process"] == "cnc_3axis" and e["quantity"] == 40]
+    assert row["unit_cost_usd"] > 0 and row["dfm_ready"] and row["environment_excluded"]
+    for seat in ("engineering", "quality", "purchasing"):
+        d = await sign(clients, path, d, seat)
+    assert d["quality"]["status"] == "current" and not d["missing_seats"]
+    assert not d["release_ready"] and d["reason_code"] == "route" and d["estimate"] is None
+    active = success(await owner.get(path))
+    assert active["estimate"] is None and "service environment" in active["price_reason"]
+    async with _supplier_request(plant, use, d) as (buyer, supplier, spec):
+        # Hiding prices must not bypass the release check for the underlying process.
+        request = {**spec, "permissions": ["preview", "zip", "cad", "reply"]}
+        for endpoint in ("/invitations/preview", "/invitations"):
+            assert (await buyer.post(endpoint, json=request)).status_code == 409
+        assert not success(await supplier.get("/inbox"))["invitations"]
+
+
 async def test_release_waiting_on_quality_change_rechecks_after_commit_and_alerts_owner(plant, lots, monkeypatch):
     from fastapi import HTTPException
     from sqlalchemy import text
 
     from src.db.models import Notification
     from src.jobs.release_tasks import sweep_release_alerts
-    from src.services import quality
 
     tenant, users, *_ = plant
     api, _, _, use, _, source, d = await approved(plant, lots)

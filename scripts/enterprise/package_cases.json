@@ -131,7 +131,8 @@
       "backend/tests/test_import_assurance_pg.py::test_independent_quality_authority_clears_only_the_exact_failed_inspection",
       "backend/tests/test_import_assurance_pg.py::test_quality_reviewer_loss_follows_only_its_corrected_lot",
       "backend/tests/test_import_assurance_pg.py::test_legacy_usage_review_is_historical_until_independently_rechecked",
-      "backend/tests/test_import_quality_reviews.py::test_only_the_same_inspection_and_current_grant_ids_supply_a_review"
+      "backend/tests/test_import_quality_reviews.py::test_only_the_same_inspection_and_current_grant_ids_supply_a_review",
+      "backend/tests/test_release_quality_pg.py::test_imported_deviation_lapse_closes_signed_supplier_package_for_its_lot"
     ],
     "gap": "Verify real lot identities and reviewer authority against the customer's quality system."
   },
@@ -635,7 +636,8 @@
       }
     ],
     "tests": [
-      "frontend/src/components/v4/part/operation-coverage.test.ts::a stale flag cannot price a missing operation or erase the valid lot"
+      "frontend/src/components/v4/part/operation-coverage.test.ts::a stale flag cannot price a missing operation or erase the valid lot",
+      "backend/tests/test_usage_price_scope.py::test_three_approvals_cannot_override_a_declared_environment_exclusion"
     ],
     "gap": "Have a manufacturing specialist confirm the required operations and rates for each supported route."
   },
@@ -1159,7 +1161,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_planning_entered_pg.py::test_implicit_historical_assumptions_replay_but_cannot_be_reviewed_or_resubmitted"
+      "backend/tests/test_planning_entered_pg.py::test_implicit_historical_assumptions_replay_but_cannot_be_reviewed_or_resubmitted",
+      "backend/tests/test_release_quality_pg.py::test_environment_excluded_estimate_cannot_authorize_an_unpriced_invitation"
     ],
     "gap": "Confirm reviewer appointments and the customer's separate production release authority."
   },
