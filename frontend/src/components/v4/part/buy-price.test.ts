@@ -1,6 +1,7 @@
+import { browserWorkspace } from "../../../lib/workspace-binding.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice } from "./buy-price.ts";
+import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price.ts";
 
 test("what you pay today reads with where it came from (oo-21)", () => {
   assert.equal(buyPriceText({ usd_each: 12.4, source: "you" }), "$12.40 each · you entered it");
@@ -41,4 +42,21 @@ test("make or buy against what you pay follows the run's rule (op-08)", () => {
   assert.equal(makeOrBuy({ usd: 10 }, null), null);
   assert.equal(keepBuyingWhy({ usd: 33.92, low: 34.0, high: 40.1, machine: "Haas VF-2" }, 33.05),
     "What you pay today, $33.05 each, is below making it on your Haas VF-2 ($33.92 each, $34.00–$40.10).");
+});
+
+test("saving a supplier price requires the account and workspace shown on this tab", async (t) => {
+  const price = { price_usd: 31, per: 2 };
+  const save = t.mock.method(globalThis, "fetch", async () => Response.json({ buy_price: price }));
+  await assert.rejects(saveBuyPrice("part", price), /wasn’t saved/);
+  assert.equal(save.mock.callCount(), 0);
+  browserWorkspace.bind(7, "workshop");
+  assert.deepEqual(await saveBuyPrice("part", price), price);
+  assert.equal(save.mock.callCount(), 1);
+  const [url, init] = save.mock.calls[0].arguments;
+  assert.equal(url, "/api/proxy/part-context/part");
+  const headers = new Headers(init?.headers);
+  assert.equal(headers.get("X-ScaleCAD-Account-ID"), "7");
+  assert.equal(headers.get("X-ScaleCAD-Workspace-ID"), "workshop");
+  assert.equal(headers.get("content-type"), "application/json");
+  assert.deepEqual(JSON.parse(String(init?.body)), { buy_price: price });
 });

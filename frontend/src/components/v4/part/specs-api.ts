@@ -1,4 +1,5 @@
 /** Save a part's declared specs (PUT /part-context/{mesh_hash} with only `part_specs`). */
+import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "@/lib/api-base";
 import type { PartContext } from "@/lib/verify/part-context-read";
 import type { PartSpecs } from "./specs";
@@ -25,7 +26,7 @@ function detailText(body: unknown, status: number): string {
 export async function savePartSpecs(meshHash: string, specs: PartSpecs | null, previous: PartContext | null): Promise<SaveSpecsResult> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/part-context/${encodeURIComponent(meshHash)}`, {
+    res = await workspaceFetchRequired(`${API_BASE}/part-context/${encodeURIComponent(meshHash)}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ part_specs: specs }),

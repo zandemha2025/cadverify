@@ -8,6 +8,7 @@
  *
  * Pure except ``saveBuyPrice`` (one PUT through the authed proxy).
  */
+import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "../../../lib/api-base.ts";
 
 export interface BuyPrice {
@@ -90,7 +91,7 @@ export function readTypedPrice(price: string, per: string): { price_usd: number;
 
 /** Save (or clear, with null) the part's current price. Answers the stored price, or null when cleared. */
 export async function saveBuyPrice(meshHash: string, value: { price_usd: number; per: number } | null): Promise<BuyPrice | null> {
-  const res = await fetch(`${API_BASE}/part-context/${encodeURIComponent(meshHash)}`, {
+  const res = await workspaceFetchRequired(`${API_BASE}/part-context/${encodeURIComponent(meshHash)}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ buy_price: value }),

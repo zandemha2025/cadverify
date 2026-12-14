@@ -6,6 +6,7 @@
  * time and an optional note, and says plainly when what was signed off has
  * changed since (rates, machines, specs, conditions or a calibration).
  */
+import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import type { CostDecisionDetail } from "@/lib/api";
 import { API_BASE } from "@/lib/api-base";
@@ -27,7 +28,7 @@ export function useSignoffRule(): SignoffRule | null | undefined {
   const [r, setR] = React.useState<SignoffRule | null | undefined>(undefined);
   React.useEffect(() => {
     let live = true;
-    rule ??= fetch(`${API_BASE}/orgs/signoff`, { cache: "no-store" })
+    rule ??= workspaceFetchRequired(`${API_BASE}/orgs/signoff`, { cache: "no-store" })
       .then((res) => (res.ok ? (res.json() as Promise<SignoffRule>) : null))
       .catch(() => null);
     void rule.then((v) => live && setR(v));
@@ -60,7 +61,7 @@ function when(iso: string | null | undefined): string {
 }
 
 async function call(id: string, method: "POST" | "DELETE", note?: string): Promise<Partial<CostDecisionDetail>> {
-  const res = await fetch(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/approve`, {
+  const res = await workspaceFetchRequired(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/approve`, {
     method,
     headers: method === "POST" ? { "content-type": "application/json" } : undefined,
     body: method === "POST" ? JSON.stringify({ note: note?.trim() || null }) : undefined,
