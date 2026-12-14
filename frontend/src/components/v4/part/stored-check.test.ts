@@ -4,6 +4,9 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import * as binding from "../../../lib/workspace-binding.ts";
+import * as cache from "../home/cache.ts";
+import * as routes from "../routes.ts";
+import * as checked from "./checked-record.ts";
 import * as steps from "./stored-check-model.ts";
 
 const ts = createRequire(import.meta.url)("typescript");
@@ -11,8 +14,10 @@ const source = ts.transpileModule(readFileSync(new URL("./stored-check.ts", impo
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const pick = () => new File(["abcd"], "part.stl");
-const done = { check_id: "job", upload_id: "U", status: "done", mesh_hash: "saved", filename: "part.stl", size_bytes: 4 };
-const waiting = { ...done, status: "queued", mesh_hash: null };
+const hash = "9a".repeat(32);
+const waiting = { check_id: "job", upload_id: "U", status: "queued", mesh_hash: null, filename: "part.stl", size_bytes: 4 };
+const done = { ...waiting, status: "done", mesh_hash: hash, cost_decision_id: "price-A", analysis_id: "scan-A" };
+const saved = "/app/part/" + hash + "?record=price-A";
 
 // Read the actual result and charge labels without a browser or a live account.
 const view = ts.transpileModule(readFileSync(new URL("./stored-check-view.tsx", import.meta.url), "utf8"), {
@@ -24,7 +29,7 @@ function render(check: NonNullable<ReturnType<typeof import("./stored-check").ge
     react: modules("react"), "react/jsx-runtime": modules("react/jsx-runtime"),
     "next/navigation": { useRouter: () => ({}) }, "next/link": { default: "a" },
     "@/lib/upload-limit": { sizeText: String }, "../ui": { cx: () => "card" },
-    "../routes": { R: { records: "/app/parts/records" } }, "../onboard/first-run": { MATERIALS: [["polymer", "Plastic"]] },
+    "../routes": routes, "../onboard/first-run": { MATERIALS: [["polymer", "Plastic"]] },
     "./stored-check": { useStoredCheck: () => check }, "./stored-check-model": steps,
   };
   const exports = {} as typeof import("./stored-check-view");
@@ -36,6 +41,7 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
   const calls: string[] = [];
   const cleared: string[] = [];
   const work: string[] = [];
+  const links: string[] = [];
   const send = async (path: string, init: RequestInit = {}) => {
     const h = new Headers(init.headers);
     calls.push([path, h.get(binding.ACCOUNT_HEADER), h.get(binding.WORKSPACE_HEADER)].join("/"));
@@ -58,9 +64,13 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
     },
     "@/lib/upload-limit": { sizeText: String },
     "@/lib/link-import": { readLink: () => ({ ok: false }) },
-    "../routes": { R: { part: (key: string) => "/part/" + key, check: "/check" } },
+    "../routes": routes, "./checked-record": checked, "./stored-check-model": steps,
+    "../home/cache": cache,
     "../work/work-bar": {
-      registerWork: (entry: { state: string }) => work.push(entry.state),
+      registerWork: (entry: { state: string; href: string }) => {
+        work.push(entry.state);
+        links.push(entry.href);
+      },
       removeWork: () => {}, pausedUploadKey: String,
     },
     "./store-activity": { trackLocalWork: (run: () => unknown) => run() },
@@ -72,7 +82,7 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
     window: new EventTarget(), Event, AbortSignal, AbortController,
     setTimeout: (run: () => void) => { if (++waits < 4) run(); },
   });
-  return { api, calls, cleared, work, flush: () => new Promise(resolve => setImmediate(resolve)) };
+  return { api, calls, cleared, work, links, flush: () => new Promise(resolve => setImmediate(resolve)) };
 }
 
 test("a lost reply can recover an existing job only for the intended upload", async () => {
@@ -82,7 +92,8 @@ test("a lost reply can recover an existing job only for the intended upload", as
     await s.flush();
     const check = s.api.getStoredCheck(localId)!;
     assert.equal(check.phase, id === "U" ? "done" : "failed");
-    assert.equal(check.key, id === "U" ? "saved" : null);
+    assert.equal(check.key, id === "U" ? hash : null);
+    assert.equal(s.links.includes(saved), id === "U");
     assert.deepEqual(s.cleared, id === "U" ? ["resume"] : []);
   }
 });
@@ -165,7 +176,32 @@ test("a transient poll recovers, but a reply naming another check is never shown
     await s.flush();
     const check = s.api.getStoredCheck(localId)!;
     assert.equal(check.phase, id === "job" ? "done" : "failed");
-    assert.equal(check.key, id === "job" ? "saved" : null);
+    assert.equal(check.key, id === "job" ? hash : null);
+    assert.equal(s.links.includes(saved), id === "job");
     assert.equal(reads, 2);
+  }
+});
+
+test("completion refreshes Home and a failed price stays on this job", async () => {
+  for (const error of [null, "Unavailable"]) {
+    const s = session(() => Response.json({ ...done, cost_error: error }));
+    const path = "/cost-decisions?limit=100";
+    await cache.cached(path, true, async () => "before");
+    let refreshes = 0;
+    const unsubscribe = cache.onSavedPartsChanged(() => { refreshes++; });
+    try {
+      const id = s.api.followServerCheck("job");
+      await s.flush();
+      const result = s.api.getStoredCheck(id)!;
+      assert.equal(result.phase, "done");
+      assert.equal(result.answer?.priceHref, error ? null : saved);
+      assert.equal(result.answer?.analysisHref, "/app/parts/analyses/scan-A");
+      assert.equal(s.links.at(-1), error ? "/app/check?job=job" : saved);
+      assert.equal(refreshes, 1);
+      assert.equal(await cache.cached(path, false, async () => "after"), "after");
+    } finally {
+      unsubscribe();
+      cache.forget(path);
+    }
   }
 });
