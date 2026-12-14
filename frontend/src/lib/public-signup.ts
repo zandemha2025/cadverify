@@ -9,8 +9,16 @@ export function publicPasswordSignupEnabled(
   const release = (rawRelease || "dev").trim().toLowerCase();
   const released = !DEV_RELEASES.has(release);
   const override = rawOverride?.trim().toLowerCase();
-  if (!override) return !released;
+  if (override === undefined) return !released;
   return TRUTHY.has(override);
+}
+
+/** Sign-in, signup and password reset all use the web server’s configured methods. */
+export function passwordAccess(env: Readonly<Record<string, string | undefined>>) {
+  const mode = (env.AUTH_MODE || "password").trim().toLowerCase();
+  const override = env.PASSWORD_LOGIN_ENABLED?.trim().toLowerCase();
+  const signIn = override === undefined ? mode === "password" || mode === "hybrid" : TRUTHY.has(override);
+  return { signIn, signUp: signIn && publicPasswordSignupEnabled(env.PUBLIC_PASSWORD_SIGNUP_ENABLED, env.RELEASE) };
 }
 
 /** The marketing form must offer the authentication method this server enables. */

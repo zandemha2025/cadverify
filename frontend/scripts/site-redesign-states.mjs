@@ -80,7 +80,7 @@ async function startApp(mode) {
       PATH:process.env.PATH, NODE_ENV:'production', NEXT_TELEMETRY_DISABLED:'1',
       NEXT_PUBLIC_UI_V4:process.env.NEXT_PUBLIC_UI_V4,
       API_BASE:`http://127.0.0.1:${backend.address().port}`,
-      AUTH_MODE:magic ? 'hybrid' : existing ? 'password' : 'oidc', PUBLIC_PASSWORD_SIGNUP_ENABLED:'0',
+      AUTH_MODE:magic ? 'hybrid' : existing ? 'password' : 'oidc', PUBLIC_PASSWORD_SIGNUP_ENABLED:mode==='managed' ? '1' : '0',
       MAGIC_LINK_UI_ENABLED:magic ? '1' : '0', TURNSTILE_SITE_KEY:magic ? '1x00000000000000000000AA' : '',
       SSO_LOGIN_PATH:existing ? '' : '/test-company-login', AUTH_PROXY_SECRET:randomBytes(32).toString('base64'),
     },
@@ -151,7 +151,16 @@ try {
       };`});
   });
   await page.setViewportSize({width:320,height:740});
-  await page.goto(base+'/login');
+  async function checkChallengeNonce(response) {
+    const csp = await response.headerValue("content-security-policy");
+    assert(csp);
+    const present = await page.evaluate(policy => {
+      const loader = [...document.scripts].find(s => s.src.startsWith("https://challenges.cloudflare.com/turnstile/"));
+      return !!loader?.nonce && policy.includes("'nonce-" + loader.nonce + "'");
+    }, csp);
+    assert(present, "The new challenge script must carry this document’s nonce");
+  }
+  const signInPage = await page.goto(base+'/login');
   await blocked.waitFor();
   await companyLink(companyLogin);
   await emptyFrame('security-blocked-login-320');
@@ -159,6 +168,7 @@ try {
   await retry.press('Enter');
   await widget.waitFor();
   assert.equal(await widget.getAttribute('data-test-challenge'),'compact');
+  await checkChallengeNonce(signInPage);
   assert.equal(magicRequests,0,'A security retry must not send a link');
   evidence.checks.push('A blocked sign-in challenge explains the error and retries with the keyboard');
   const create=page.getByRole('link',{name:/Create an account/i});
@@ -188,7 +198,7 @@ try {
   const destination='/app/many?new=1';
   const directedSignup='/signup?next='+encodeURIComponent(destination);
   blockChallenge=true;
-  await page.goto(base+directedSignup);
+  const signUpPage = await page.goto(base+directedSignup);
   const email=page.getByRole('textbox',{name:'Work email',exact:true});
   const send=page.getByRole('button',{name:'Try ScaleCAD free',exact:true});
   await blocked.waitFor();
@@ -201,6 +211,8 @@ try {
   await retry.click();
   await widget.waitFor();
   assert.equal(challengeLoads,beforeRetry+1);
+  await checkChallengeNonce(signUpPage);
+  evidence.checks.push('Retried sign-in and registration scripts use the nonce from the current document policy');
   assert.equal(await email.inputValue(),'person@factory.example');
   assert.equal(await widget.getAttribute('data-test-challenge'),'compact');
   await page.waitForFunction(()=>!document.querySelector('.cv-signup-card button[type="submit"]').disabled);

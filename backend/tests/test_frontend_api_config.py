@@ -33,14 +33,17 @@ def test_frontend_uses_runtime_server_origin_and_same_origin_browser_routes():
         assert "cf-turnstile" not in auth_page
         assert "startMagic" not in auth_page
         assert "/auth/google/start" not in auth_page
-    # Released public signup is email-verified; regulated auth renders a real
-    # SSO initiation link instead of a nonfunctional/fabricated provider button.
+    # The site and both account forms follow the same server-side password settings.
+    for form in (login_page, signup_page, read("frontend/src/components/site/site-session.tsx")):
+        assert "passwordAccess(process.env)" in form
     assert "if (magicEnabled && !publicPasswordSignup)" in signup_page
     assert "<SignupEmailForm />" in signup_page
     assert 'fetch("/api/auth/magic/start"' in signup_email_form
     assert "TurnstileWidget" in signup_email_form
     assert "turnstileToken: token" in signup_email_form
-    assert "safeLocalPath(next)" in signup_email_form
+    assert 'const next = safeLocalPath(useSearchParams().get("next"), "")' in signup_email_form
+    assert "loginHrefForReturnPath(next)" in signup_email_form
+    assert "...(next ? { next } : {})" in signup_email_form
     assert "Continue with enterprise SSO" in login_form
     assert "process.env.SSO_LOGIN_PATH" in login_page
     assert 'process.env.MAGIC_LINK_UI_ENABLED === "1"' in login_page
@@ -300,7 +303,12 @@ def test_frontend_uses_nonce_csp_for_sensitive_pages():
     assert "await connection()" in layout
     assert "nonce={nonce}" in layout
     assert 'headers()).get("x-nonce")' in login
-    assert "nonce={nonce}" in turnstile
+    assert "nonce={nonce}" in login
+    assert "mountTurnstile(container.current, { siteKey, nonce, theme }" in turnstile
+    loader = read("frontend/src/components/auth/turnstile.ts")
+    assert "load(nonce)" in loader
+    assert "script.nonce = nonce" in loader
+    assert loader.index("script.nonce = nonce") < loader.index("document.head.append(script)")
 
 
 def test_public_docs_use_live_urls_and_route_shims_exist():

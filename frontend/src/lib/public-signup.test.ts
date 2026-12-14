@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { challengeSiteKey, publicPasswordSignupEnabled, siteSignupMethod } from "./public-signup.ts";
+import { challengeSiteKey, passwordAccess, publicPasswordSignupEnabled, siteSignupMethod } from "./public-signup.ts";
 
 test("signup UI accepts the same explicit truthy values as the API", () => {
   for (const value of ["1", "true", "TRUE", "yes", "on"]) {
@@ -14,6 +14,21 @@ test("signup defaults open only for local builds and fails closed on unknown val
   assert.equal(publicPasswordSignupEnabled(undefined, "release-sha"), false);
   assert.equal(publicPasswordSignupEnabled("false", "dev"), false);
   assert.equal(publicPasswordSignupEnabled("unexpected", "dev"), false);
+});
+
+test("closed password access wins over an open registration flag on every entry page", () => {
+  for (const AUTH_MODE of ["oidc", "saml", "google", "unknown"]) {
+    const env = { AUTH_MODE, RELEASE: "deployed", PUBLIC_PASSWORD_SIGNUP_ENABLED: "1" };
+    assert.deepEqual(passwordAccess(env), { signIn: false, signUp: false });
+    assert.deepEqual(passwordAccess({ ...env, PASSWORD_LOGIN_ENABLED: "yes" }), { signIn: true, signUp: true });
+  }
+  for (const AUTH_MODE of ["password", "hybrid", undefined]) {
+    const env = { AUTH_MODE, RELEASE: "deployed", PUBLIC_PASSWORD_SIGNUP_ENABLED: "1" };
+    assert.deepEqual(passwordAccess(env), { signIn: true, signUp: true });
+    assert.deepEqual(passwordAccess({ ...env, PUBLIC_PASSWORD_SIGNUP_ENABLED: "0" }), { signIn: true, signUp: false });
+    assert.deepEqual(passwordAccess({ ...env, PASSWORD_LOGIN_ENABLED: "0" }), { signIn: false, signUp: false });
+  }
+  assert.equal(passwordAccess({ PUBLIC_PASSWORD_SIGNUP_ENABLED: "" }).signUp, false);
 });
 
 test("marketing signup follows enabled authentication methods", () => {
