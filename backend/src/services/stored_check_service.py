@@ -111,15 +111,8 @@ def _interp(points, x: float) -> float:
     return y1 + (y1 - y0) * (x - x1) / (x1 - x0)
 
 
-def _inverse(points, y: float) -> float:
-    """The largest x the (increasing) curve keeps at or under y."""
-    if y <= points[0][1]:
-        return 0.0
-    for (x0, y0), (x1, y1) in zip(points, points[1:]):
-        if y <= y1:
-            return x0 + (x1 - x0) * (y - y0) / (y1 - y0)
-    (x0, y0), (x1, y1) = points[-2], points[-1]
-    return x1 + (x1 - x0) * (y - y1) / (y1 - y0)
+def _required_bytes(points, x: float) -> int:
+    return int(_interp(points, x) * MEMORY_HEADROOM * 1024**2)
 
 
 def _container_memory_bytes() -> Optional[int]:
@@ -206,11 +199,11 @@ def _estimate(size: int, filename: str, stl_triangles) -> tuple[int, dict[str, A
             triangles = max(1, size // ASCII_STL_BYTES_PER_TRIANGLE)
             basis["format"] = kind
         basis["triangles"] = triangles
-        need_mb = _interp(STL_MEMORY_POINTS, triangles)
+        need = _required_bytes(STL_MEMORY_POINTS, triangles)
     else:
-        need_mb = _interp(MEMORY_MODEL[kind], size / 1024**2)
+        need = _required_bytes(MEMORY_MODEL[kind], size / 1024**2)
     basis["headroom"] = MEMORY_HEADROOM
-    return int(need_mb * MEMORY_HEADROOM * 1024**2), basis
+    return need, basis
 
 
 def sized_format(filename: str) -> bool:
@@ -219,13 +212,30 @@ def sized_format(filename: str) -> bool:
 
 
 def largest_checkable_bytes(kind: str, budget: Optional[int] = None) -> int:
-    """The largest file of a format one check fits in ``budget`` (the inverse of the model)."""
+    """Largest nonempty, uncompressed file fitting the memory model, or zero."""
     budget = check_memory_budget_bytes() if budget is None else budget
-    room_mb = budget / 1024**2 / MEMORY_HEADROOM
-    if kind in ("stl", "stl_ascii"):
-        triangles = _inverse(STL_MEMORY_POINTS, room_mb)
-        return int(84 + 50 * triangles) if kind == "stl" else int(triangles * ASCII_STL_BYTES_PER_TRIANGLE)
-    return int(_inverse(MEMORY_MODEL[kind], room_mb) * 1024**2)
+    mesh = kind in ("stl", "stl_ascii")
+    points = STL_MEMORY_POINTS if mesh else MEMORY_MODEL[kind]
+    # Search whole triangles or file bytes against the same rounded cost as
+    # the check. A continuous inverse misses plateaus and partial ASCII facets.
+    low, high = 0, budget
+    if kind == "stl":
+        high = min(high, 2**32 - 1)  # binary STL's 4-byte triangle count
+    while low < high:
+        mid = (low + high + 1) // 2
+        if _required_bytes(points, mid if mesh else mid / 1024**2) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    if low and kind == "stl":
+        return 84 + 50 * low
+    if low and kind == "stl_ascii":
+        return (low + 1) * ASCII_STL_BYTES_PER_TRIANGLE - 1
+    return low
+
+
+def check_size_limits(budget: int) -> dict[str, int]:
+    return {kind: largest_checkable_bytes(kind, budget) for kind in _FORMAT_WORD}
 
 
 def _size_words(n: float) -> str:
@@ -239,6 +249,11 @@ def too_heavy_message(need: int, basis: dict[str, Any], budget: Optional[int] = 
     kind = basis.get("format", "step")
     word = _FORMAT_WORD.get(kind, "CAD")
     largest = largest_checkable_bytes(kind, budget)
+    if not largest:
+        return (
+            f"This file needs about {_size_words(need)} of memory to check. "
+            f"No {word} file fits the current memory budget. Nothing was charged."
+        )
     return (
         f"This file needs about {_size_words(need)} of memory to check; the largest {word} file "
         f"ScaleCAD checks today is about {_size_words(largest)}. Nothing was charged."

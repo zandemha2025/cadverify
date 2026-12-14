@@ -331,7 +331,7 @@ async def test_a_file_over_the_memory_budget_is_refused_with_how_much_it_needs(w
         done = await _check(world, ac, (await _upload(ac, "huge.stl", _stl(seed=7)))["upload_id"])
     assert done["status"] == "failed" and done["error"]["code"] == "CHECK_TOO_LARGE"
     message = done["error"]["message"]
-    assert message.startswith("This file needs about ") and "the largest STL file ScaleCAD checks today is about" in message
+    assert message.startswith("This file needs about ") and "No STL file fits the current memory budget." in message
     assert "Nothing was charged" in message
     assert done["memory"]["need_bytes"] > done["memory"]["budget_bytes"] == 64 * 1024 * 1024
     assert (await _usage(uid))["used"] == 0
