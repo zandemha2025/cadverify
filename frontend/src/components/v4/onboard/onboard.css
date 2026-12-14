@@ -294,3 +294,16 @@
 .ob .nb-firsts .lrow b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ob .nb-firsts .lrow small{display:block;color:var(--ink3);font-size:12.5px}
 @media (max-width:900px){.ob .nb-welcome{grid-template-columns:minmax(0,1fr)}}
+
+/* The whole first-file action stays reachable with a narrow viewport or a long file name. */
+.ob .nb-way .nb-dropmsg { min-width: 0; max-width: min(290px, 100%); overflow-wrap: anywhere }
+.ob .nb-way .pic { min-width: 0; grid-template-columns: minmax(0,1fr) }
+.ob .nb-way .nb-file { min-height: 44px }
+.ob .nb-way .nb-file:focus-within { outline: 2px solid var(--file); outline-offset: 3px }
+@media (max-width: 600px) {
+  .ob .nb-way.drop .pic { min-height: 0; flex: none }
+  .ob .nb-way.drop .nb-dropmsg { gap: 6px; font-size: 14px; text-align: left; align-items: flex-start }
+  .ob .nb-way.drop .nb-dropmsg .ico { display: none }
+  .ob .nb-way.drop { padding: 16px; gap: 5px }
+  .ob .nb-way.drop .nb-file { flex: 1; min-width: 124px }
+}

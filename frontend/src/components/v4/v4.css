@@ -11,6 +11,9 @@
 .ob .num{font-variant-numeric:tabular-nums}
 .ob .disp{font-family:var(--v4-disp)}
 .ob .bar{position:relative;z-index:5;display:flex;align-items:center;gap:4px;height:56px;padding:0 18px;background:rgba(255,255,255,.72);backdrop-filter:blur(20px) saturate(1.4);-webkit-backdrop-filter:blur(20px) saturate(1.4);border-bottom:1px solid var(--rule);flex-wrap:wrap}
+/* An open account menu sits above the part view’s floating controls. */
+.ob .bar:has(.av[aria-expanded=true]){z-index:20}
+.ob .bar .account-menu>*{flex-shrink:0}
 .ob .bar .check-action{display:inline-flex;margin-left:8px}
 @media (max-width:360px){
 .ob .bar .check-action{margin-left:0}

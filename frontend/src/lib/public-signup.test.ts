@@ -30,3 +30,58 @@ test("login and registration accept the same nonempty challenge site key", () =>
   assert.equal(challengeSiteKey("configured", "public"), "configured");
   assert.equal(challengeSiteKey(undefined, "   "), "");
 });
+
+test("a released pilot form accepts the shared public widget key and still requires a valid key", async () => {
+  const { pilotSettings } = await import("./public-signup.ts");
+  const key = "1x00000000000000000000AA";
+  assert.deepEqual(pilotSettings("production", " ", key), { turnstileSiteKey: key });
+  assert.deepEqual(pilotSettings("production", key, "other"), { turnstileSiteKey: key });
+  assert.deepEqual(pilotSettings("test", undefined, undefined), { turnstileSiteKey: null });
+  assert.equal(pilotSettings("production", "", ""), null);
+  assert.equal(pilotSettings("production", "too-short", key), null);
+  assert.equal(pilotSettings("release-id", undefined, "invalid value"), null);
+});
+
+function pilotFields() {
+  const data = new FormData();
+  data.set("email", "  planner@example.test  ");
+  data.set("company", "Factory");
+  data.set("workflow", "Sourcing");
+  data.set("what", " Could we review a fixture? ");
+  return data;
+}
+
+test("a lost pilot response reuses its receipt only for the same business details", async () => {
+  const { pilotSubmission } = await import("./public-signup.ts");
+  const data = pilotFields();
+  const first = pilotSubmission(data, null);
+  assert.ok(first);
+  assert.deepEqual(first, {
+    requestId: first.requestId, email: "planner@example.test", company: "Factory",
+    what: "Sourcing: Could we review a fixture?",
+  });
+  assert.match(first.requestId, /^[0-9a-f-]{36}$/);
+  data.set("what", "Could we review a fixture?");
+  data.set("turnstileToken", "renewed");
+  assert.deepEqual(pilotSubmission(data, first), first);
+  for (const [name, value] of [
+    ["email", "updated@example.test"], ["company", "Workshop"],
+    ["workflow", "Shop owners"], ["what", "製造工程の確認はできますか？"],
+  ]) {
+    const edited = pilotFields();
+    edited.set(name, value);
+    const next = pilotSubmission(edited, first);
+    assert.ok(next);
+    assert.notEqual(next.requestId, first.requestId, name);
+    assert.deepEqual(pilotSubmission(edited, next), next);
+  }
+});
+
+test("the workflow label cannot substitute for an empty question", async () => {
+  const { pilotSubmission } = await import("./public-signup.ts");
+  for (const field of ["what", "company", "workflow", "email"]) {
+    const data = pilotFields();
+    data.set(field, " \n ");
+    assert.equal(pilotSubmission(data, null), null);
+  }
+});

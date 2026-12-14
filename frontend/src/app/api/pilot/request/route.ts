@@ -2,10 +2,10 @@
 import { NextResponse } from "next/server";
 import { backendUrl } from "@/lib/api-base";
 import { signedAuthProxyHeaders } from "@/lib/auth-proxy";
+import { pilotSettings } from "@/lib/public-signup";
 
 export const dynamic = "force-dynamic";
 
-const DEV_RELEASES = new Set(["", "dev", "development", "local", "test", "ci"]);
 const DEPLOYMENTS = new Set(["undecided", "cloud", "vpc", "air-gapped"]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -17,20 +17,18 @@ function message(status: number, text: string) {
 }
 
 export async function GET() {
-  const release = (process.env.RELEASE || "dev").trim().toLowerCase();
-  const released = !DEV_RELEASES.has(release);
-  const siteKey = (process.env.TURNSTILE_SITE_KEY || "").trim();
-  if (released && (siteKey.length < 10 || /\s/.test(siteKey))) {
-    return message(503, "Online intake is temporarily unavailable. Please retry later.");
-  }
-  return NextResponse.json(
-    { turnstileSiteKey: siteKey || null },
-    { headers: { "cache-control": "no-store" } },
+  const settings = pilotSettings(
+    process.env.RELEASE,
+    process.env.TURNSTILE_SITE_KEY,
+    process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY,
   );
+  if (!settings) return message(503, "Online intake is temporarily unavailable. Please retry later.");
+  return NextResponse.json(settings, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return message(400, "Check your request and try again.");
   const requestId = body.requestId;
   const email = body.email;
   const company = body.company;

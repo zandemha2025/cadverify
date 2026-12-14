@@ -5,19 +5,16 @@
  * POST /api/auth/login (password, when AUTH_MODE allows it), POST
  * /api/auth/magic/start (email link, only with a Turnstile site key and a
  * passed security check), the SSO path when one is configured, safe `next`
- * return paths, and any previously selected part (IndexedDB, keyed to the
- * email, picked up once after sign-in).
+ * return paths.
  */
 import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { authErrorMessage } from "@/lib/api-recovery";
-import { usePartSubmission } from "@/components/auth/use-part-submission";
+import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import { safeLocalPath } from "@/lib/safe-return-path";
-import { setPendingFile } from "../pending-file";
-import { AccountPart, useAccountPart } from "./account-part";
 import { adoptTyped } from "./early-typing";
-import { V4_HELD_PART, V4_HOME, v4Landing } from "./landing";
+import { V4_HOME, v4Landing } from "./landing";
 import { twoStepHref } from "@/components/two-step/href";
 import { SecurityCheck } from "./turnstile";
 import "./moments.css";
@@ -57,13 +54,10 @@ export function V4SignIn({
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
-  const submission = usePartSubmission();
+  const submission = useAuthSubmission();
   const busy = submission.busy;
   const [token, setToken] = React.useState<string | null>(null);
   const [resetSignal, setResetSignal] = React.useState(0);
-  const selectedPart = useAccountPart();
-  const { part } = selectedPart;
-  const [heldSent, setHeldSent] = React.useState(false);
   // The address the API mailed the link to (lowercased, "+tag" dropped), never the typed one.
   const [sentTo, setSentTo] = React.useState<string | null>(null);
   const emailRef = React.useRef<HTMLInputElement>(null);
@@ -78,7 +72,7 @@ export function V4SignIn({
 
   async function signInWithPassword() {
     try {
-      const res = await submission.post("password", part, email, () => fetch("/api/auth/login", {
+      const res = await submission.post("password", () => fetch("/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, password }),
@@ -89,10 +83,8 @@ export function V4SignIn({
         setError(authErrorMessage(res.status, data, "Invalid email or password."));
         return;
       }
-      // A previously selected part checks first, for this account only.
-      const landing = part ? V4_HELD_PART : next;
       // Two-step sign-in: the password was right; the code comes next.
-      window.location.href = data?.two_step ? twoStepHref(landing) : landing;
+      window.location.href = data?.two_step ? twoStepHref(next) : next;
     } catch {
       setError("Could not reach the server. Please try again.");
     }
@@ -104,7 +96,7 @@ export function V4SignIn({
       return;
     }
     try {
-      const res = await submission.post("link", part, email, () => fetch("/api/auth/magic/start", {
+      const res = await submission.post("link", () => fetch("/api/auth/magic/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, turnstileToken: token, ...(explicitNext ? { next: explicitNext } : {}) }),
@@ -116,7 +108,6 @@ export function V4SignIn({
         setError(authErrorMessage(res.status, data, "Could not send a sign-in link."));
         return;
       }
-      setHeldSent(!!part);
       setSentTo(typeof data?.sent_to === "string" && data.sent_to ? data.sent_to : null);
       setStep("sent");
     } catch {
@@ -125,8 +116,8 @@ export function V4SignIn({
     }
   }
 
-  async function returnToEmail(resend: boolean) {
-    if (!await submission.reset()) return;
+  function returnToEmail(resend: boolean) {
+    submission.reset();
     setStep("link");
     setToken(null);
     setError(null);
@@ -176,16 +167,14 @@ export function V4SignIn({
             <form ref={formRef} className="form" onSubmit={submit} noValidate>
               {ssoLoginPath ? (
                 <>
-                  <a className="btn big" href={ssoLoginPath} aria-describedby={part ? "sso-file" : undefined}>
+                  <a className="btn big" href={ssoLoginPath}>
                     Sign in with SSO
                   </a>
-                  {part && <span id="sso-file">Choose the file again after company sign-in.</span>}
                   {canSignIn ? <div className="or">or</div> : null}
                 </>
               ) : null}
               {canSignIn ? (
                 <>
-                  <AccountPart {...selectedPart} busy={busy} reset={submission.reset} action="checks after sign-in" />
                   <label className="field">
                     Email
                     <input
@@ -244,9 +233,9 @@ export function V4SignIn({
                       />
                     </>
                   )}
-                  {submission.problem || error ? (
+                  {error ? (
                     <p id="signin-error" className="err" role="alert">
-                      {submission.problem ?? error}
+                      {error}
                     </p>
                   ) : notice ? (
                     <p className="smeta" role="status" style={{ margin: 0 }}>
@@ -273,8 +262,7 @@ export function V4SignIn({
                     </>
                   ) : null}
                   <span className="links">
-                    {/* A previously selected part comes along to sign-up. */}
-                    <Link href={signupHref} onNavigate={() => { if (!busy && part) setPendingFile(part); }}>
+                    <Link href={signupHref}>
                       New here? Create an account
                     </Link>
                   </span>
@@ -306,12 +294,10 @@ export function V4SignIn({
                 <span>Expires in 15 min</span>
               </p>
               <p className="smeta">
-                If that address can sign in, the link is on its way. Open it on this device.{heldSent ? " Your part checks after sign-in." : ""}
+                If that address can sign in, the link is on its way. Open it on this device.
               </p>
             </div>
             <div className="sent">
-              {heldSent && <div className="kv" style={{ padding: 0 }}><span>Part</span><b>Held on this device</b></div>}
-              {submission.problem && <p role="alert" className="err">{submission.problem}</p>}
               <button
                 className="btn big"
                 type="button"

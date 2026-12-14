@@ -1,15 +1,13 @@
 "use client";
 
-import { setPendingFile, takePendingFile } from "@/components/v4/pending-file";
 import * as React from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { AuthField, AuthFrame, AuthSubmit, AuthTextLink } from "@/components/auth/auth-frame";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
 import { safeLocalPath } from "@/lib/safe-return-path";
 import { authErrorMessage } from "@/lib/api-recovery";
 import { twoStepHref } from "@/components/two-step/href";
-import { PartDrop } from "@/components/auth/part-drop";
-import { usePartSubmission } from "@/components/auth/use-part-submission";
+import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 
 const POST_LOGIN_HOME = "/verify";
 
@@ -26,22 +24,20 @@ export function LoginForm({
   ssoLoginPath?: string;
   freeChecks?: { work: number; personal: number };
 }) {
+  const router = useRouter();
   const params = useSearchParams();
   const next = safeLocalPath(params.get("next"), POST_LOGIN_HOME);
   const [hydrated, setHydrated] = React.useState(false);
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
-  const submission = usePartSubmission();
+  const submission = useAuthSubmission();
   const [magicEmail, setMagicEmail] = React.useState("");
   const [magicError, setMagicError] = React.useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = React.useState<string | null>(null);
   const [turnstileReset, setTurnstileReset] = React.useState(0);
-  const [pendingPart, setPendingPart] = React.useState<File | null>(null);
 
   React.useEffect(() => {
-    const file = takePendingFile();
-    if (file) setPendingPart(file);
     setHydrated(true);
   }, []);
 
@@ -49,7 +45,7 @@ export function LoginForm({
     e.preventDefault();
     setError(null);
     try {
-      const res = await submission.post("password", pendingPart, email, () => fetch("/api/auth/login", {
+      const res = await submission.post("password", () => fetch("/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, password }),
@@ -61,8 +57,7 @@ export function LoginForm({
         return;
       }
       // Two-step sign-in: the password was right; the code comes next.
-      const landing = pendingPart ? POST_LOGIN_HOME : next;
-      window.location.href = data?.two_step ? twoStepHref(landing) : landing;
+      window.location.href = data?.two_step ? twoStepHref(next) : next;
     } catch {
       setError("Could not reach the server. Please try again.");
     }
@@ -76,7 +71,7 @@ export function LoginForm({
     }
     setMagicError(null);
     try {
-      const res = await submission.post("link", pendingPart, magicEmail, () => fetch("/api/auth/magic/start", {
+      const res = await submission.post("link", () => fetch("/api/auth/magic/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email: magicEmail, turnstileToken, ...(next !== POST_LOGIN_HOME ? { next } : {}) }),
@@ -88,19 +83,12 @@ export function LoginForm({
         setTurnstileReset((value) => value + 1);
         return;
       }
-      window.location.href = pendingPart ? "/magic/sent?part=1" : "/magic/sent";
+      router.push("/magic/sent");
     } catch {
       setMagicError("Could not send a sign-in link. Please try again.");
       setTurnstileReset((value) => value + 1);
     }
   }
-
-  const picker = (
-    <div inert={submission.busy}>
-      <PartDrop file={pendingPart} onFile={async (file) => { if (await submission.reset()) setPendingPart(file); }} />
-      {submission.problem && <p role="alert" style={{ color: "#b42318" }}>{submission.problem}</p>}
-    </div>
-  );
 
   return (
     <AuthFrame
@@ -115,7 +103,7 @@ export function LoginForm({
       }
       footer={
         passwordEnabled || turnstileSiteKey ? (
-          <>New here? <AuthTextLink href={`/signup?next=${encodeURIComponent(next)}`} onNavigate={() => { if (!submission.busy && pendingPart) setPendingFile(pendingPart); }}>Create an account</AuthTextLink></>
+          <>New here? <AuthTextLink href={`/signup?next=${encodeURIComponent(next)}`}>Create an account</AuthTextLink></>
         ) : (
           <span className="st-mono" style={{ fontSize: 11, color: "#53635a" }}>
             Access is managed by your organization administrator.
@@ -127,12 +115,10 @@ export function LoginForm({
         <>
           <a
             href={ssoLoginPath}
-            aria-describedby={pendingPart ? "sso-file" : undefined}
             style={{ display: "block", width: "100%", borderRadius: 999, background: "#f5f5f7", color: "#050506", padding: "13px 18px", textAlign: "center", textDecoration: "none", fontSize: 14, fontWeight: 500 }}
           >
             Continue with enterprise SSO
           </a>
-          {pendingPart && <span id="sso-file">Choose the file again after company sign-in.</span>}
         </>
       )}
 
@@ -144,7 +130,6 @@ export function LoginForm({
         </div>
       )}
 
-      {passwordEnabled && pendingPart && picker}
       {passwordEnabled && <form onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <AuthField
           id="email"
@@ -196,7 +181,6 @@ export function LoginForm({
               onChange={(e) => setMagicEmail(e.target.value)}
               hint={freeChecks && !magicError ? `New here? A work email gets ${freeChecks.work} free checks, a personal one ${freeChecks.personal}. No credit card.` : undefined}
             />
-            {(!passwordEnabled || !pendingPart) && picker}
             <TurnstileWidget
               siteKey={turnstileSiteKey}
               nonce={nonce}

@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { BoxGeometry, Mesh } from "three";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
-import { checkPublicPage } from "../../scripts/e2e/public-site-journey.mjs";
+import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
 import { checkFinishedPrice } from "./first-cost.mjs";
 
 const base = "http://localhost:3000";
@@ -34,10 +34,13 @@ page.setDefaultTimeout(20_000);
 page.on("pageerror", error => { errors.push(error.name); });
 page.on("request", request => {
   if (request.method() === "POST") posts.push(pathOf(request));
-  if (/(posthog\.com|rb2b\.com|reb2b\.com)$/.test(new URL(request.url()).hostname)) errors.push("Unconsented analytics");
+  const url = new URL(request.url());
+  if (/(^|\.)(posthog\.com|rb2b\.com|reb2b\.com|ddwl4m2hdecbv\.cloudfront\.net)$/.test(url.hostname)) {
+    errors.push("Unconsented analytics");
+  }
 });
 page.on("response", response => {
-  if (response.status() >= 500) errors.push("HTTP " + response.status());
+  if (response.status() >= 500 && !(response.status() === 503 && [signup, "/api/auth/me/usage"].includes(pathOf(response)) && response.headers()["x-journey-test"] === "retry")) errors.push("HTTP " + response.status());
 });
 
 function step(name) {
@@ -61,22 +64,216 @@ async function fits() {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "Page overflows");
 }
 
-const button = page.getByRole("button", { name: "Check my part", exact: true });
 const banner = page.getByRole("banner");
-async function home() {
+const main = page.getByRole("main");
+const entry = (signedIn = false) => main.getByRole("link", {
+  name: signedIn ? "Open ScaleCAD" : "Create account", exact: true,
+}).first();
+const selectButton = page.getByTestId("home-drop").locator('input[type="file"]');
+const account = page.getByRole("button", { name: "Create account", exact: true });
+
+async function home(signedIn = false) {
   const response = await page.goto(base + "/", { waitUntil: "networkidle" });
   assert.equal(response.status(), 200);
   assert.equal(response.headers()["x-proofshape-build"], commit);
-  await checkPublicPage(page, "/");
-  assert.match(await page.locator("#file-use").innerText(), /Only choose files you’re allowed to upload/);
+  await checkPublicPage(page, "/", signedIn ? "signed-in" : "signup");
   await fits();
-  const bounds = await button.evaluate(element => {
+  const bounds = await entry(signedIn).evaluate(element => {
     const { x, y, width, height, bottom } = element.getBoundingClientRect();
-    return { visible: y >= 0 && bottom <= innerHeight && element.contains(document.elementFromPoint(x + width / 2, y + height / 2)),
+    return { visible: y >= 0 && height >= 44 && bottom <= innerHeight &&
+        element.contains(document.elementFromPoint(x + width / 2, y + height / 2)),
       buttonBottom: Math.ceil(bottom), viewportHeight: innerHeight };
   });
-  assert(bounds.visible, "The file picker is covered or below the first screen");
+  assert(bounds.visible, "Account entry is covered or below the first screen");
   return bounds;
+}
+
+async function center(element) {
+  await element.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await element.locator("img").evaluateAll(images => Promise.all(images.map(image => image.decode())));
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await fits();
+}
+
+async function tour(width) {
+  step("Rotate, inspect, watch and dismiss the product demo at " + width);
+  const viewer = page.getByRole("slider", { name: "Rotate the bearing housing" });
+  await center(viewer);
+  const button = name => main.getByRole("button", { name, exact: true });
+  const before = await viewer.screenshot();
+  await button("Rotate right").tap();
+  await page.waitForFunction(() => document.querySelector('[role=slider] span')?.style.backgroundPosition);
+  assert.equal(await viewer.getAttribute("aria-valuenow"), "10");
+  await viewer.press("End");
+  assert.equal(await viewer.getAttribute("aria-valuenow"), "350");
+  await viewer.press("Home");
+  const { x, y, width: w, height: h } = await viewer.boundingBox();
+  await page.mouse.move(x + w * 0.5, y + h * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(x + w * 0.76, y + h * 0.5, { steps: 5 });
+  await page.mouse.up();
+  assert.notEqual(await viewer.getAttribute("aria-valuenow"), "0");
+  assert(!(await viewer.screenshot()).equals(before), "Dragging did not change the model");
+  await frame("spin-" + width);
+  await button("X-ray").tap();
+  assert.equal(await button("X-ray").getAttribute("aria-pressed"), "true");
+  await viewer.locator('img[src="/tour/inside.webp"]').evaluate(image => image.decode());
+  await frame("inside-" + width);
+  await button("Rotate left").tap();
+  assert.equal(await button("X-ray").getAttribute("aria-pressed"), "false");
+
+  const demo = main.getByRole("link", { name: "Watch demo" });
+  const dialog = page.getByRole("dialog", { name: "Inside ScaleCAD" });
+  const player = dialog.locator("video");
+  assert(await page.evaluate(() => [...document.querySelectorAll("video")].every(v => v.paused && !v.currentTime)));
+  await demo.focus();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor();
+  await page.waitForFunction(() => document.querySelector("dialog[open] video")?.currentTime > .25);
+  assert(await player.evaluate(video => video.duration > 25 && video.videoWidth === 1440 && video.muted));
+  await frame("movie-" + width);
+  assert(await unobstructed(dialog.getByRole("button", { name: "Close demo" })));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.querySelector("video")?.paused);
+  assert(await demo.evaluate(el => document.activeElement === el));
+  await demo.tap();
+  await dialog.getByRole("link", { name: "Explore the steps" }).tap();
+  await page.waitForURL(url => url.hash === "#how-it-works");
+  await dialog.waitFor({ state: "hidden" });
+  verified({ controls: ["touch", "keyboard", "drag", "xray", "play", "escape", "explore"] });
+
+  step("Review design, machine hours, costs and sourcing before signup at " + width);
+  const design = main.locator("#design");
+  await center(design);
+  await design.getByRole("button", { name: "Part", exact: true }).tap();
+  await design.locator('img[src="/tour/part.webp"]').evaluate(image => image.decode());
+  assert.match(await design.innerText(), /single, closed part/);
+  await design.getByRole("button", { name: "Show issue" }).tap();
+  await design.locator('img[src="/tour/finding.webp"]').evaluate(image => image.decode());
+  assert.match(await design.innerText(), /2°/);
+  await center(design.locator("figure"));
+  await frame("design-" + width);
+  const machine = main.locator("#machine");
+  await center(machine.locator("figure"));
+  assert.match(await machine.innerText(), /113 machine hours/);
+  await frame("fit-" + width);
+  const volume = main.locator("#quantity");
+  await center(volume.locator("figure"));
+  for (const [n, cost] of [[100, "$14.37"], [1000, "$13.49"], [10000, "$12.42"], [100, "$14.37"]]) {
+    const amount = volume.getByRole("button", { name: n.toLocaleString("en-US"), exact: true });
+    await amount.tap();
+    assert.equal(await amount.getAttribute("aria-pressed"), "true");
+    assert.equal(await volume.locator('button[aria-pressed="true"]').count(), 1);
+    await volume.locator('img[src="/tour/cost-' + n + '.webp"]').evaluate(image => image.decode());
+    const label = await volume.locator("figcaption").innerText();
+    assert(label.includes(cost + " each"), "Incorrect price for " + n);
+    assert.equal(label.includes("$3.66"), n === 10000);
+    if (n === 10000) {
+      assert.match(label, /requires a redesign/);
+      await frame("redesign-" + width);
+    }
+    await fits();
+  }
+  const comparison = main.locator("#decision");
+  await center(comparison.locator("figure"));
+  for (const word of ["$14.37", "$15.89", "$1.52", "typical rates"]) assert((await comparison.innerText()).includes(word));
+  await frame("make-buy-" + width);
+  const faq = main.locator("details");
+  assert.equal(await faq.count(), 5);
+  for (const item of await faq.all()) {
+    await item.locator("summary").tap();
+    await item.locator("p").waitFor();
+    await fits();
+  }
+  await center(main.locator("#before").locator(".."));
+  await frame("trust-" + width);
+  await center(main.locator("#questions").locator(".."));
+  await frame("answers-" + width);
+  await checkNoFileControls(page);
+  assert.deepEqual(posts.filter(p => [signup, validate, cost].includes(p)), []);
+  verified({ compared: [100, 1000, 10000], disclosedRedesign: true, mandatoryRegistration: false });
+}
+
+async function explore() {
+  for (const [route, proof] of [
+    ["/platform", "img"], ["/method", "figure"],
+    ["/teams", "figure"], ["/teams/design-engineering", "figure"], ["/teams/in-house-manufacturing", "figure"],
+    ["/teams/cost-engineering", "figure"], ["/teams/shop-owners", "figure"], ["/teams/sourcing", "figure"],
+    ["/security", "#contact"], ["/pilot", "#pilot"],
+  ]) {
+    step("Look up " + route + " before signup");
+    const response = await page.goto(base + route, { waitUntil: "networkidle" });
+    assert.equal(response.status(), 200);
+    await checkPublicPage(page, route);
+    await main.locator(proof).first().waitFor({ state: "attached" });
+    const label = route.split("/").pop();
+    for (const [width, height] of [[320, 568], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      if (proof === "figure") await center(main.locator(proof).first());
+      await fits();
+      await frame("visit-" + label + "-" + width);
+    }
+    verified();
+  }
+}
+
+async function select(file, button = selectButton) {
+  const [picker] = await Promise.all([page.waitForEvent("filechooser"), button.tap()]);
+  await picker.setFiles(file);
+}
+
+async function proveWorkspaceAccess() {
+  step("Wait for access before offering a picker, then recover from a failed lookup");
+  const path = "**/api/auth/me/usage";
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route(path, async route => {
+    await pending;
+    await route.fulfill({ status: 503, headers: { "x-journey-test": "retry" }, json: {} });
+  });
+  const top = page.locator(".check-action");
+  try {
+    await page.goto(base + "/app", { waitUntil: "domcontentloaded" });
+    await main.getByText("Checking upload access…", { exact: true }).first().waitFor();
+    assert(await top.getByRole("button", { name: "Check a part", exact: true }).isDisabled());
+    assert.equal(await page.getByTestId("home-drop").count(), 0);
+    await frame("access-pending");
+  } finally {
+    release();
+  }
+  const retry = main.getByRole("button", { name: "Retry access", exact: true }).first();
+  await retry.waitFor();
+  assert.equal(await page.getByTestId("home-drop").count(), 0);
+  assert.equal(await top.getByRole("button", { name: "Check a part", exact: true }).count(), 0);
+  await fits();
+  await frame("access-failed");
+  await page.unroute(path);
+  await retry.tap();
+  await selectButton.waitFor();
+  assert(await top.getByRole("button", { name: "Check a part", exact: true }).isEnabled());
+  verified({ simulated: "delayed and refused usage", submittedFiles: 0 });
+
+  step("Viewers get an explanation before choosing or dropping a file");
+  const memberships = "**/api/proxy/orgs";
+  await page.route(memberships, async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    const current = await response.json();
+    current.organizations = current.organizations.map(o => ({ ...o, org_role: "viewer" }));
+    await route.fulfill({ response, json: current });
+  });
+  for (const screen of ["/app", "/app/check"]) {
+    await page.goto(base + screen, { waitUntil: "networkidle" });
+    await main.getByText(/Ask an admin for member access/).first().waitFor();
+    assert(await top.getByRole("button", { name: "Check a part", exact: true }).isDisabled());
+    assert.equal(await page.getByTestId("home-drop").count(), 0);
+    assert.equal(await main.locator('input[type=file]').count(), 0);
+    await fits();
+    await frame(screen === "/app" ? "viewer-home" : "viewer-check");
+  }
+  await page.unroute(memberships);
+  verified({ simulated: "viewer", submittedFiles: 0 });
 }
 
 async function privacy() {
@@ -104,33 +301,6 @@ const makePart = (name, length) => {
   const bytes = new STLExporter().parse(mesh, { binary: true });
   return { name, mimeType: "model/stl", buffer: Buffer.from(bytes.buffer) };
 };
-
-async function select(file) {
-  const [picker] = await Promise.all([page.waitForEvent("filechooser"), button.tap()]);
-  await picker.setFiles(file);
-}
-
-async function enter() {
-  await page.locator("#name").fill("Part Reviewer");
-  await page.locator("#email").fill("part-" + randomUUID() + "@example.com");
-  await page.locator("#password").fill("Q7!" + randomBytes(16).toString("hex"));
-}
-
-// Observe committed browser state without reading the file, account, or attempt keys.
-async function pendingCounts() {
-  return page.evaluate(() => new Promise((resolve, reject) => {
-    const request = indexedDB.open("scalecad-pending-part");
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      try {
-        const keys = db.transaction("parts", "readonly").objectStore("parts").getAllKeys();
-        keys.onerror = () => reject(keys.error);
-        keys.onsuccess = () => resolve({ accepted: keys.result.includes("pending"), total: keys.result.length });
-      } catch (error) { reject(error); } finally { db.close(); }
-    };
-  }));
-}
 
 async function unobstructed(locator) {
   return locator.evaluate(el => {
@@ -342,21 +512,34 @@ async function result(file, action) {
 }
 
 try {
+  const finishPublic = watchPublicFiles(page);
   for (const [width, height] of [[1440, 900], [320, 568], [390, 844]]) {
-    step("One tap from homepage to create account at " + width);
+    step("One tap from homepage to a two-field signup at " + width);
     await page.setViewportSize({ width, height });
     const bounds = await home();
-    const login = banner.getByRole("link", { name: "Sign in", exact: true });
-    assert(await login.isVisible(), "Sign in must be visible without opening navigation");
+    assert(await banner.getByRole("link", { name: "Sign in", exact: true }).isVisible());
     await frame("home-" + width);
-    await banner.getByRole("link", { name: "Get started" }).tap();
+    await entry().tap();
     await page.waitForURL(base + "/signup");
-    await page.locator("#v4-signup #name").waitFor();
+    await checkPasswordSignup(page);
     await fits();
-    assert.equal(await page.locator("#v4-signup #phone").count(), 0, "Do not request an optional phone number");
     await frame("signup-" + width);
-    verified(bounds);
+    verified({ ...bounds, fields: 2 });
+    if (width !== 390) {
+      await home();
+      await tour(width);
+    }
   }
+
+  step("Switch between signup and sign in without submitting anything");
+  await page.getByRole("link", { name: "Have an account? Sign in" }).tap();
+  await page.waitForURL(base + "/login");
+  await checkNoFileControls(page);
+  await page.getByRole("link", { name: "New here? Create an account" }).tap();
+  await page.waitForURL(base + "/signup");
+  await page.reload({ waitUntil: "networkidle" });
+  await checkPasswordSignup(page);
+  verified();
   step("A missing public link offers a readable way back");
   const missing = await page.goto(base + "/missing-website-journey", { waitUntil: "networkidle" });
   assert.equal(missing.status(), 404);
@@ -365,152 +548,154 @@ try {
   await frame("missing");
   await page.getByRole("link", { name: "Back to ScaleCAD" }).tap();
   await page.waitForURL(base + "/");
-  await button.waitFor();
+  await entry().waitFor();
   verified();
   await home();
   await privacy();
-  step("Reject a group of files or an unsupported part without sending them");
-  await page.setViewportSize({ width: 320, height: 568 });
-  await home();
-  await button.evaluate(control => {
-    const dataTransfer = new DataTransfer();
-    for (const name of ["a.step", "b.stl"]) dataTransfer.items.add(new File(["cad"], name));
-    control.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
-  });
-  await page.getByRole("alert").filter({ hasText: /one file at a time/ }).waitFor();
-  await select({ name: "part.stl.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
-  await page.getByRole("alert").filter({ hasText: "STEP, STL or IGES" }).waitFor();
-  await fits();
-  assert(await page.getByRole("alert").filter({ hasText: "STEP, STL or IGES" }).evaluate(
-    el => el.getBoundingClientRect().bottom <= innerHeight), "The file issue is cut off");
-  await frame("invalid-320");
-  verified();
+  await explore();
 
-  step("Keep a long multilingual file when switching accounts, and let the visitor remove it");
-  const long = makePart("حامل-部品-" + "x".repeat(95) + ".stl", 30);
-  await select(long);
-  const filename = page.getByText(long.name, { exact: true });
-  await filename.waitFor();
-  await fits();
-  assert(await filename.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight), "Selection is off screen");
-  await frame("long-320");
-  await page.getByRole("link", { name: "Have an account? Sign in" }).tap();
-  await page.waitForURL(url => url.pathname === "/login");
-  await filename.waitFor();
-  assert.doesNotMatch(await page.locator("body").innerText(), /free checks|visible to your team only/i);
-  const access = page.getByRole("link", { name: "Who can see your files?" });
-  assert.equal(await access.getAttribute("href"), "/security#who");
-  await fits();
-  await page.getByRole("link", { name: /Create an account/ }).tap();
-  await page.waitForURL(url => url.pathname === "/signup");
-  await filename.waitFor();
-  verified();
-
-  step("Before sign-up a reload forgets the file and offers a fresh choice");
-  await page.reload({ waitUntil: "networkidle" });
-  const recover = page.getByRole("button", { name: "Choose file again", exact: true });
-  await recover.waitFor();
-  assert.equal(await filename.count(), 0);
-  await fits();
-  await frame("recover-320");
-  const pickAgain = async file => {
-    const [picker] = await Promise.all([page.waitForEvent("filechooser"), recover.tap()]);
-    assert.equal(picker.isMultiple(), false);
-    await picker.setFiles(file);
-  };
-  await pickAgain({ name: "empty.step", mimeType: "model/step", buffer: Buffer.alloc(0) });
-  await page.getByRole("alert").filter({ hasText: "This file is empty" }).waitFor();
-  await pickAgain(long);
-  await filename.waitFor();
-  await page.getByRole("button", { name: "Remove", exact: true }).tap();
-  await filename.waitFor({ state: "hidden" });
-  await page.reload({ waitUntil: "networkidle" });
-  assert.equal(await recover.count(), 0, "Explicit removal must clear the reselect message");
-  assert.deepEqual(posts, []);
-  verified();
+  step("The video has a working alternative when media is blocked");
   await page.setViewportSize({ width: 390, height: 844 });
-  step("New visitor chooses a file on the first screen");
+  const moviePath = "**/tour/inside-scalecad.mp4";
+  await page.route(moviePath, route => route.abort("failed"));
   await home();
-  const first = makePart("Mount.stl", 30);
-  await select(first);
-  await page.waitForURL(base + "/signup");
-  await page.getByText(first.name, { exact: true }).waitFor();
-  await fits();
-  assert(await page.getByRole("button", { name: "Create account", exact: true }).evaluate(
-    el => el.getBoundingClientRect().bottom <= innerHeight), "Create account is off screen");
-  await frame("selection");
-  assert.deepEqual(posts, [], "A request was posted before the visitor submitted");
-  verified({ postsBeforeSubmit: posts.length });
+  await main.getByRole("link", { name: "Watch demo", exact: true }).tap();
+  const movie = page.getByRole("dialog", { name: "Inside ScaleCAD" });
+  await movie.getByRole("alert").waitFor();
+  await movie.getByRole("link", { name: "Explore the steps" }).tap();
+  await page.waitForURL(url => url.hash === "#how-it-works");
+  await page.unroute(moviePath);
+  verified();
 
-  step("Blocked file storage preserves the selection and sends no signup");
-  await enter();
+  step("Recover from an unavailable signup service without losing the form");
+  await home();
+  await entry().tap();
+  await page.waitForURL(base + "/signup");
+  await checkPasswordSignup(page);
+  assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), []);
+  await page.locator("#email").fill("part-" + randomUUID() + "@example.com");
+  await page.locator("#password").fill("Q7!" + randomBytes(16).toString("hex"));
+  await page.route("**" + signup, route => route.fulfill({
+    status: 503, headers: { "x-journey-test": "retry" }, json: {},
+  }), { times: 1 });
+  await account.tap();
+  await page.getByRole("alert").filter({ hasText: /try again/i }).waitFor();
+  assert(await account.isEnabled());
+  assert(await page.locator("#v4-signup").evaluate(form => form.checkValidity()));
+  assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), [signup]);
+  verified({ simulated: 503 });
+
+  step("Signup goes directly to a workspace without staging a file");
+  // A new account should not need browser storage for a CAD upload.
   await page.evaluate(() => {
     Object.defineProperty(indexedDB, "open", { configurable: true, value: () => {
       throw new DOMException("Storage disabled", "SecurityError");
     } });
   });
-  const submit = page.getByRole("button", { name: "Create account", exact: true });
-  await submit.tap();
-  await page.getByText(/browser couldn.t save your file/i).first().waitFor();
-  assert.equal(await page.getByText(first.name, { exact: true }).count(), 1);
-  assert.deepEqual(posts, []);
-  await page.evaluate(() => { delete indexedDB.open; });
-  verified();
-
-  step("Retry creates one account and saves the chosen geometry without reselecting");
-  let beforeResponse;
-  await page.route("**" + signup, async route => {
-    try { beforeResponse = await pendingCounts(); }
-    finally { await route.continue(); }
-  }, { times: 1 });
-  const one = await result(first, () => submit.tap());
-  assert.deepEqual(beforeResponse, { accepted: false, total: 1 });
-  assert.deepEqual(await pendingCounts(), { accepted: false, total: 0 });
-  assert(Math.abs(one.volume - 7200) < 0.01);
-  await frame("result");
-  verified({ volumeMm3: one.volume, savedPrivate: true, matchedSha256: true, beforeResponse });
-
-  step("Open the mobile result and check displayed unit costs against the estimate");
-  verified(await openCosts(one, true));
-  await page.setViewportSize({ width: 390, height: 844 });
-
-  step("Returning user opens the workspace in one tap");
-  await home();
-  assert.equal(await page.getByRole("link", { name: /Get started|Sign in/ }).count(), 0);
-  await banner.getByRole("link", { name: "Open ScaleCAD" }).tap();
+  const [joined] = await Promise.all([
+    page.waitForResponse(res => res.request().method() === "POST" && pathOf(res) === signup), account.tap(),
+  ]);
+  assert(joined.ok(), "Signup failed with " + joined.status());
   await page.waitForURL(base + "/app");
-  assert.doesNotMatch(await page.locator("body").innerText(), /\b(?:try|run|check|use) (?:the |a )?sample\b/i);
-  verified();
+  await page.getByRole("heading", { name: "Check your first part" }).waitFor();
+  await page.waitForLoadState("networkidle");
+  await selectButton.waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  await fits();
+  await frame("workspace-390");
+  verified({ newAccounts: 1, mandatoryTours: 0 });
 
-  step("A selected file survives a reload during a required phone check");
-  await home();
-  const second = makePart("Cover.stl", 32);
-  // Add a phone requirement to this fixture. No SMS is sent. Restore the
-  // account's real usage response before observing its second saved result.
+  await proveWorkspaceAccess();
+  step("A required phone check is explained before file selection and survives reload");
   const usage = "**/api/auth/me/usage";
   await page.route(usage, async route => {
     const response = await route.fetch();
     assert.equal(response.status(), 200);
     await route.fulfill({ response, json: { ...await response.json(), phone_verification_required: true } });
   });
-  await select(second);
-  const waiting = page.getByRole("region", { name: "Your part, waiting" });
-  await waiting.getByText(second.name, { exact: true }).waitFor();
+  await page.goto(base + "/app", { waitUntil: "networkidle" });
+  const verifyPhone = page.getByRole("link", { name: "Verify phone", exact: true }).first();
+  await verifyPhone.waitFor();
+  assert.equal(await page.getByTestId("home-drop").count(), 0);
+  await frame("phone-required");
+  await verifyPhone.tap();
+  await page.waitForURL(url => url.pathname === "/app/phone" && url.searchParams.get("next") === "/app");
+  await page.locator("#mo-phone-number").waitFor();
   await page.reload({ waitUntil: "networkidle" });
-  await waiting.getByText(second.name, { exact: true }).waitFor();
+  await page.locator("#mo-phone-number").waitFor();
   await fits();
   await frame("phone-reload");
-  assert.deepEqual(await pendingCounts(), { accepted: true, total: 1 });
-  assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), [signup, validate, cost]);
   await page.unroute(usage);
-  const phoneRequests = posts.filter(path => path.startsWith("/api/proxy/account/phone/"));
-  assert.deepEqual(phoneRequests, []);
-  verified({ phoneRequirement: "simulated", phoneRequests: phoneRequests.length });
+  assert.deepEqual(posts.filter(path => path.startsWith("/api/proxy/account/phone/")), []);
+  await page.goto(base + "/app", { waitUntil: "networkidle" });
+  await selectButton.waitFor();
+  finishPublic();
+  verified({ simulated: "phone required", messagesSent: 0 });
 
-  step("Returning user checks a different file from the homepage");
+  step("Reject empty, unsupported and oversized files inside the workspace without uploading");
+  await page.setViewportSize({ width: 320, height: 568 });
+  const drop = page.getByTestId("home-drop");
+  await center(drop);
+  await frame("workspace-320");
+  await select({ name: "empty.stl", mimeType: "model/stl", buffer: Buffer.alloc(0) });
+  await drop.getByRole("alert").filter({ hasText: "empty" }).waitFor();
+  await select({ name: "part.stl.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+  await drop.getByRole("alert").filter({ hasText: "STEP, STL or IGES" }).waitFor();
+  await center(drop);
+  await frame("invalid-320");
+  await drop.evaluate(zone => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["one"], "large.step"));
+    Object.defineProperty(transfer.files[0], "size", { value: 3 * 1024 ** 3 });
+    zone.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+  });
+  await drop.getByRole("alert").filter({ hasText: "over the 2 GB limit" }).waitFor();
+  await fits();
+  assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), [signup, signup]);
+  verified({ fileRequests: 0 });
+
+  step("Check the first file once from the workspace and read back the private record");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const first = makePart("Mount.stl", 30);
+  const one = await result(first, () => select(first));
+  assert(Math.abs(one.volume - 7200) < 0.01);
+  await frame("result");
+  verified({ volumeMm3: one.volume, savedPrivate: true, matchedSha256: true });
+
+  step("Open the mobile result and check displayed unit costs against the estimate");
+  verified(await openCosts(one, true));
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  step("Returning user opens the workspace in one tap");
+  await home(true);
+  assert.equal(await page.getByRole("link", { name: /Get started|Sign in/ }).count(), 0);
+  await entry(true).tap();
+  await page.waitForURL(base + "/app");
+  await page.getByRole("heading", { name: "Pick up where you left off" }).waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(), /\b(?:try|run|check|use) (?:the |a )?sample\b/i);
+  await frame("return-390");
+  verified();
+
+  step("Use a long multilingual name without uploading it or losing the check button");
+  await page.goto(base + "/app/check", { waitUntil: "networkidle" });
+  const zone = page.getByRole("group", { name: "Drop a CAD file here" });
+  const choose = zone.getByRole("button", { name: "Choose a file", exact: true });
+  const long = makePart("حامل-部品-" + "x".repeat(95) + ".stl", 30);
+  await select(long, choose);
+  await zone.getByText(long.name, { exact: true }).waitFor();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await center(zone);
+  await frame("long-320");
+  assert(await zone.getByRole("button", { name: "Check it", exact: true }).isEnabled());
+  assert.deepEqual(posts.filter(path => [validate, cost].includes(path)), [validate, cost]);
+  verified();
+
+  step("Returning user chooses a different file in the workspace");
   await page.setViewportSize({ width: 1440, height: 900 });
-  const two = await result(second, () => page.reload());
-  assert.deepEqual(await pendingCounts(), { accepted: false, total: 0 });
+  await page.goto(base + "/app", { waitUntil: "networkidle" });
+  const next = page.locator(".check-action").getByRole("button", { name: "Check a part", exact: true });
+  const second = makePart("Cover.stl", 32);
+  const two = await result(second, () => select(second, next));
   assert.notEqual(one.id, two.id);
   assert(Math.abs(two.volume - 7680) < 0.01);
   await frame("second-result");
@@ -546,7 +731,7 @@ try {
   await palette.getByText(/No matches for/).waitFor();
   await page.keyboard.press("Escape");
   await palette.waitFor({ state: "hidden" });
-  assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), [signup, validate, cost, validate, cost]);
+  assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), [signup, signup, validate, cost, validate, cost]);
   assert.deepEqual(errors, []);
   verified({ accounts: 1, validations: 2, estimates: 2 });
   journey.passed = true;

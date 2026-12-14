@@ -11,10 +11,8 @@
  * The pin marks one real flagged face (or the finding's region centre), tracked
  * every frame; it hides when the part turns it away.
  *
- * Without the file in this tab it shows the part's kept preview, the same one
- * the part page shows (this browser's copy, else the file the organization kept,
- * tessellated on the server in the analysis face space; no check used). It asks
- * for the file only when neither exists.
+ * Without a file in this tab, request a preview of the organization's
+ * retained file. This does not consume another check.
  */
 import * as React from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";

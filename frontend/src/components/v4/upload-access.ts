@@ -1,0 +1,93 @@
+import { API_BASE } from "../../lib/api-base.ts";
+
+export type Usage = {
+  plan: string;
+  tier?: string;
+  phone_verification_required: boolean;
+} & (
+  | { unlimited: true; used: null; cap: null; remaining: null }
+  | { unlimited: false; used: number; cap: number; remaining: number }
+);
+
+type Org = { org_id: string; name: string; org_role: string; is_active: boolean };
+export type Orgs = { active: string; list: Org[] };
+export type UploadAccess = "pending" | "failed" | "changed" | "viewer" | "phone" | "ready";
+type Access = { usage: Usage | null; orgs: Orgs | null; uploadAccess: UploadAccess };
+
+export const initialAccess: Access = { usage: null, orgs: null, uploadAccess: "pending" };
+export const accessNotice = {
+  pending: "Checking upload access…",
+  failed: "We couldn’t confirm your upload access.",
+  changed: "Your active workspace changed. Open Home to continue in that workspace.",
+  viewer: null, phone: null, ready: null,
+};
+
+export function allowanceNote(usage: Usage | null): string | null {
+  if (usage?.unlimited) return "Checks aren’t counted on your plan.";
+  if (usage?.remaining === 0) return "No new checks left. You can still recheck a file you’ve already checked.";
+  return null;
+}
+
+function allowance(value: unknown): value is Usage {
+  if (!value || typeof value !== "object") return false;
+  const u = value as Partial<Usage>;
+  if (typeof u.phone_verification_required !== "boolean" || typeof u.plan !== "string" || !u.plan.trim()) return false;
+  if (u.unlimited === true) return u.cap === null && u.used === null && u.remaining === null;
+  return u.unlimited === false && [u.used, u.cap, u.remaining].every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
+    && u.remaining != null && u.cap != null && u.remaining <= u.cap;
+}
+
+function memberships(value: unknown): Orgs | null {
+  if (!value || typeof value !== "object") return null;
+  const { active_org_id: active, organizations: list } = value as { active_org_id?: string; organizations?: Org[] };
+  if (typeof active !== "string" || !active.trim() || !Array.isArray(list)) return null;
+  if (!list.every(o => o && typeof o.org_id === "string" && typeof o.name === "string" &&
+    ["admin", "member", "viewer"].includes(o.org_role) && o.is_active === (o.org_id === active))) return null;
+  return list.filter(o => o.is_active).length === 1 ? { active, list } : null;
+}
+
+/** Existing files may be counted already, even at zero checks left. Only the server knows. */
+export function uploadAccess(usageReply: unknown, orgReply: unknown, prior: Access = initialAccess): Access {
+  const usage = allowance(usageReply) ? usageReply : null;
+  const orgs = memberships(orgReply);
+  if (prior.uploadAccess === "changed" || (prior.orgs && orgs && prior.orgs.active !== orgs.active)) {
+    return { ...prior, uploadAccess: "changed" };
+  }
+  if (!orgs) return { usage, orgs: prior.orgs, uploadAccess: "failed" };
+  if (orgs.list.some(o => o.is_active && o.org_role === "viewer")) return { usage, orgs, uploadAccess: "viewer" };
+  if (!usage) return { usage, orgs, uploadAccess: "failed" };
+  return { usage, orgs, uploadAccess: usage.phone_verification_required ? "phone" : "ready" };
+}
+
+/** One refresh owns both answers. A late response cannot grant an older permission. */
+export function accessReader(update: (access: Access) => void, request = fetch) {
+  let current: AbortController | null = null;
+  let last = initialAccess;
+  const cancel = () => {
+    current?.abort();
+    current = null;
+  };
+  async function refresh() {
+    if (last.uploadAccess === "changed") return;
+    cancel();
+    const controller = new AbortController();
+    current = controller;
+    update({ ...last, uploadAccess: "pending" });
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    const read = async (path: string) => {
+      try {
+        const res = await request(path, { cache: "no-store", signal: controller.signal });
+        return res.ok ? await res.json() : null;
+      } catch {
+        return null;
+      }
+    };
+    const [usage, orgs] = await Promise.all([read("/api/auth/me/usage"), read(API_BASE + "/orgs")]);
+    clearTimeout(timer);
+    if (current !== controller) return;
+    current = null;
+    last = uploadAccess(usage, orgs, last);
+    update(last);
+  }
+  return { refresh, cancel };
+}

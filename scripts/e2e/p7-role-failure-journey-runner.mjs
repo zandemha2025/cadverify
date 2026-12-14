@@ -566,7 +566,6 @@ class P7RoleFailureQA {
     const email = uniqueEmail(prefix);
     const password = "Passw0rd123";
     await this.goto("/signup", `${label}-signup`, { page });
-    await page.getByLabel("Full name", { exact: true }).fill("ScaleCad QA User");
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: /^Create account$/i }).click();
@@ -820,7 +819,6 @@ asyncio.run(main())
       const password = "Passw0rd123";
       await this.context.clearCookies();
       await this.goto("/signup", "primary-signup");
-      await this.page.getByLabel("Full name", { exact: true }).fill("ScaleCad QA User");
       await this.page.getByLabel("Email").fill(email);
       await this.page.getByLabel("Password", { exact: true }).fill(password);
       await this.page.getByRole("button", { name: /^Create account$/i }).click();
@@ -1190,12 +1188,6 @@ asyncio.run(main())
 
     await this.step("low-role Verify members panel shows gated copy when mounted", async () => {
       const page = this.lowRole.page;
-      // This is a fresh context with empty localStorage: pre-seed the
-      // first-run WelcomeGuide's seen-flag so its full-screen dialog overlay
-      // does not intercept the rail click below.
-      await page.addInitScript(() => {
-        try { window.localStorage.setItem("proofshape_welcome_v2", "1"); } catch {}
-      });
       const res = await page.goto("/verify", { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
       await page.waitForTimeout(1000);

@@ -784,8 +784,8 @@ export function allowanceLines(i: {
   const kind = i.plan === "pro" ? "Pro" : "free";
   const uses = (i.checksLeft == null ? "Uses 1 check" : `Uses 1 of ${i.checksLeft} ${kind} ${i.checksLeft === 1 ? "check" : "checks"}`) + (i.phoneFirst ? " · phone check first" : "");
   const drop = i.phoneFirst
-    ? "Drop a part here. Verify your phone first (we text you a code once), then it checks and opens on its own page."
-    : "Drop a part here. It checks right away and opens on its own page.";
+    ? "Verify your phone before choosing a file. We’ll text you a code."
+    : "Choose a file or drop it here to start the check.";
   const c = i.catalog;
   let batch: string | null = null;
   if (c?.cap != null) {

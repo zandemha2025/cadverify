@@ -1,4 +1,7 @@
 import Link from "next/link";
+import Image from "next/image";
+import { ProductDemo, type Demo } from "./product-demo";
+import { PartSpin } from "./product-intro";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { SiteCta, SiteShell } from "./site-shell";
 import { PILOT_HREF, PILOT_WORKFLOWS } from "@/lib/site/navigation";
@@ -21,9 +24,27 @@ type DocumentPageProps = {
   children?: React.ReactNode;
   label: string;
   cta?: boolean;
+  preview?: Demo | "workspace" | "spin";
+  primary?: React.ReactNode;
 };
 
-export function DocumentPage({ title, intro, sections, children, label, cta = true }: DocumentPageProps) {
+function Preview({ view }: { view: NonNullable<DocumentPageProps["preview"]> }) {
+  if (view === "spin") return <PartSpin priority />;
+  if (view === "workspace") {
+    return (
+      <figure className="cv-workspace-preview">
+        <a href="/tour/process.webp" target="_blank" rel="noopener noreferrer">
+          <Image width={1728} height={1080} unoptimized loading="eager" src="/tour/process.webp"
+            alt="The Process view of a bearing housing. Eight methods pass the initial check. Compare estimates for a 100-part run." />
+          <span>Enlarge the workspace view <ArrowUpRight size={18} aria-hidden="true" /></span>
+        </a>
+      </figure>
+    );
+  }
+  return <ProductDemo view={view} />;
+}
+
+export function DocumentPage({ title, intro, sections, children, label, cta = true, preview, primary }: DocumentPageProps) {
   const pilotHref = PILOT_WORKFLOWS.includes(label)
     ? `${PILOT_HREF}?workflow=${encodeURIComponent(label)}#pilot`
     : PILOT_HREF;
@@ -32,17 +53,21 @@ export function DocumentPage({ title, intro, sections, children, label, cta = tr
     <SiteShell>
       <article className="cv-document cv-wrap">
         <p className="cv-breadcrumb"><Link href="/">ScaleCAD</Link> / {label}</p>
-        <header className="cv-document-hero">
-          <h1>{title}</h1>
-          <p>{intro}</p>
-          {cta && (
-            <div className="cv-actions">
-              <SiteCta />
-              <Link href={pilotHref} className="cv-text-link">
-                Talk through your workflow <ArrowRight size={17} aria-hidden="true" />
-              </Link>
-            </div>
-          )}
+        <header className={preview ? "cv-document-hero cv-with-preview" : "cv-document-hero"}>
+          <div className="cv-document-intro">
+            <h1>{title}</h1>
+            <p>{intro}</p>
+            {primary}
+            {cta && (
+              <div className="cv-actions">
+                <SiteCta />
+                <Link href={pilotHref} className="cv-text-link">
+                  Plan a team pilot <ArrowRight size={17} aria-hidden="true" />
+                </Link>
+              </div>
+            )}
+          </div>
+          {preview && <Preview view={preview} />}
         </header>
         <div className="cv-document-body">
           <nav className="cv-contents" aria-label="On this page">

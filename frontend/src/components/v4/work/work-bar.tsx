@@ -10,7 +10,7 @@
  *   updateWork("check:abc", { state: "done", detail: "Checked" })
  *   removeWork("check:abc")
  *
- * Items with `persist` survive reloads and other tabs (localStorage). An item
+ * Only opaque job IDs survive reloads. The workspace supplies labels. An item
  * hides itself on its own page (`href`), and a finished one stays until it is
  * opened or dismissed. Catalog runs are found on the server (GET /batches), so
  * a run started on another device or before a reload shows here too, and so
@@ -25,6 +25,8 @@ import { runCounts, runCountsLine, runWork } from "../many/batch-model";
 import { API_BASE } from "@/lib/api-base";
 import { keptWorkLine, type KeptJobStatus } from "../part/kept-job-model";
 import { pendingUploads } from "@/lib/api/part-upload";
+import { NEW_RUN_HREF } from "../many/catalog-routes";
+import { pausedUpload, rememberedKeys } from "./work-resume";
 import "./work.css";
 
 export type WorkState = "running" | "done" | "stopped";
@@ -51,7 +53,6 @@ const LS_KEY = "scalecad.work.v1";
 const SEEN_KEY = "scalecad.work.seen.v1";
 let items = new Map<string, WorkItem>();
 const subs = new Set<() => void>();
-let loaded = false;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -70,27 +71,29 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
-function load(): void {
-  if (loaded || typeof window === "undefined") return;
-  loaded = true;
-  const saved = readJson<WorkItem[]>(LS_KEY, []);
-  for (const it of Array.isArray(saved) ? saved : []) if (it && typeof it.key === "string" && typeof it.href === "string") items.set(it.key, it);
+function remembered() {
+  return rememberedKeys(readJson(LS_KEY, []));
+}
+
+function saveKeys(keys: Set<string>) {
+  writeJson(LS_KEY, [...keys].slice(-200));
 }
 
 function emit(): void {
-  if (typeof window !== "undefined") writeJson(LS_KEY, [...items.values()].filter((i) => i.persist));
   for (const s of subs) s();
 }
 
 export function registerWork(item: WorkItem): void {
-  load();
+  if (item.persist) {
+    const keys = remembered();
+    if (!keys.has(item.key)) saveKeys(rememberedKeys([...keys, item.key]));
+  }
   items = new Map(items);
   items.set(item.key, { ...items.get(item.key), ...item });
   emit();
 }
 
 export function updateWork(key: string, patch: Partial<WorkItem>): void {
-  load();
   const cur = items.get(key);
   if (!cur) return;
   items = new Map(items);
@@ -99,11 +102,20 @@ export function updateWork(key: string, patch: Partial<WorkItem>): void {
 }
 
 export function removeWork(key: string): void {
-  load();
+  const keys = remembered();
+  if (keys.delete(key)) saveKeys(keys);
   if (!items.has(key)) return;
   items = new Map(items);
   items.delete(key);
   emit();
+}
+
+/** Server jobs can be discovered by polling, even in a tab that did not start them. */
+export function forgetPartWork(hashes?: readonly string[]) {
+  const paths = hashes && new Set(hashes.map(hash => `/app/part/${encodeURIComponent(hash)}`));
+  for (const [key, item] of items) {
+    if (!paths || paths.has(item.href.split("?")[0])) removeWork(key);
+  }
 }
 
 function seenSet(): Set<string> {
@@ -124,14 +136,13 @@ export function markWorkSeen(key: string): void {
 function useWorkItems(): WorkItem[] {
   const [, force] = React.useReducer((x: number) => x + 1, 0);
   React.useEffect(() => {
-    load();
+    saveKeys(remembered()); // Drop labels saved by older clients.
     subs.add(force);
     force();
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== LS_KEY) return;
-      loaded = false;
-      items = new Map([...items].filter(([, v]) => !v.persist));
-      load();
+      if (e.key !== LS_KEY && e.key !== SEEN_KEY) return;
+      const seen = seenSet();
+      items = new Map([...items].filter(([k, v]) => v.state === "running" || !seen.has(k)));
       force();
     };
     window.addEventListener("storage", onStorage);
@@ -165,6 +176,7 @@ function useCatalogRuns(pathname: string) {
         ]);
         if (!live) return;
         const seen = seenSet();
+        const previous = remembered();
         for (const b of r.batches as (typeof r.batches[number] & { job_type?: string })[]) {
           if (b.job_type !== "catalog") continue;
           const key = runKey(b.batch_ulid);
@@ -176,7 +188,7 @@ function useCatalogRuns(pathname: string) {
             // The run page registers the same line from the same counts (many/batch-model runWork).
             const w = runWork(runCounts(b));
             registerWork({ key, href, persist: true, state: "running", label: n ? w.label : "Checking parts", detail: n ? w.detail : "Starting", progress: n ? w.progress : null });
-          } else if (known && known.state === "running" && !seen.has(key)) {
+          } else if ((known ? known.state === "running" : previous.has(key)) && !seen.has(key)) {
             // The run page's own breakdown: the parts list's files, the rest apart (op-28).
             const c = runCounts(b);
             const left = c.notChecked + c.toGo + c.unlistedNotChecked + c.unlistedToGo;
@@ -237,14 +249,19 @@ export const pausedUploadKey = (uploadId: string) => `upload:${uploadId}`;
 
 function usePausedUploads() {
   React.useEffect(() => {
-    const running = [...items.values()].some((i) => i.state === "running" && i.key.startsWith("stored-local:"));
-    if (running) return;
+    const controller = new AbortController();
+    const running = () => [...items.values()].some((i) => i.state === "running" && i.key.startsWith("stored-local:"));
+    if (running()) return;
     for (const r of pendingUploads()) {
       if (!r.uploadId) continue;
       const key = pausedUploadKey(r.uploadId);
       if (seenSet().has(key)) continue;
-      registerWork({ key, href: "/app/check", persist: false, state: "stopped", label: `${r.name}: upload paused`, detail: "Pick the same file again to send the rest" });
+      void pausedUpload(r.uploadId, controller.signal).then((upload) => {
+        if (!upload || controller.signal.aborted || running() || seenSet().has(key)) return;
+        registerWork({ key, href: upload.batch ? NEW_RUN_HREF : "/app/check", persist: false, state: "stopped", label: `${upload.name}: upload paused`, detail: "Pick the same file again to send the rest" });
+      });
     }
+    return () => controller.abort();
   }, []);
 }
 
@@ -260,17 +277,19 @@ function useStoredChecks(pathname: string) {
         const body = (await res.json()) as { checks: ServerCheckRow[] };
         if (!live) return;
         const seen = seenSet();
+        const previous = remembered();
         for (const c of body.checks ?? []) {
           const key = storedKey(c.check_id);
           if (seen.has(key)) continue;
           const from = c.source === "link" ? c.link?.label ?? null : null;
           const name = c.part_filename ?? c.filename ?? "part";
           const known = items.get(key);
+          const followed = known ? known.state === "running" : previous.has(key);
           if (c.source === "kept") {
             // A big kept part's re-price or repair: its own words, linking to the part.
             const line = keptWorkLine({ ...c, status: c.status as KeptJobStatus["status"], error: c.error ? { code: "", message: c.error.message } : null, part_url: c.part_url ?? null });
             if (line.state === "running") next = 6_000;
-            if (line.state === "running" || (known && known.state === "running")) registerWork({ key, persist: true, ...line });
+            if (line.state === "running" || followed) registerWork({ key, persist: true, ...line });
             continue;
           }
           if (c.status === "queued" || c.status === "running") {
@@ -278,7 +297,7 @@ function useStoredChecks(pathname: string) {
             // A link's file is still on its way: "Importing …, Fetching from Dropbox".
             const fetching = !!from && (c.stage === "queued" || c.stage === "fetching");
             registerWork({ key, href: `/app/check?job=${encodeURIComponent(c.check_id)}`, persist: true, state: "running", label: fetching ? (c.part_filename ?? c.filename ? `Importing ${name}` : `Importing from ${from}`) : `Checking ${name}`, detail: c.waiting_for_room ? "Waiting for room on the checker" : fetching ? (c.part_filename ?? c.filename ? `Fetching from ${from}` : "Fetching the file") : STAGE_WORDS[c.stage] ?? "Checking", progress: c.progress });
-          } else if (known && known.state === "running") {
+          } else if (followed) {
             const ok = c.status === "done";
             registerWork({
               key,

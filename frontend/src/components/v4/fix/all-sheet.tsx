@@ -22,9 +22,10 @@ import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
 
 /** "Checked like any upload · uses 1 of your 12 checks left", from what the usage API reports. */
-export function newCheckLine(usage: { unlimited: boolean; remaining: number } | null, lead = "Checked like any upload"): string {
+export function newCheckLine(usage: { unlimited: boolean; remaining: number | null } | null, lead = "Checked like any upload"): string {
   if (!usage) return lead;
   if (usage.unlimited) return `${lead} · no check limit on your plan`;
+  if (usage.remaining == null) return lead;
   return `${lead} · uses 1 of your ${usage.remaining} ${usage.remaining === 1 ? "check" : "checks"} left`;
 }
 

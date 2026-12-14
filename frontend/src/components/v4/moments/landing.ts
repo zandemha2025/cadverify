@@ -1,6 +1,6 @@
 /**
  * Where a signed-in person lands with v4 on (behind UI_V4 only; today's pages
- * keep /verify and /onboarding). Return paths still go through safeLocalPath.
+ * keep /verify). Return paths still go through safeLocalPath.
  */
 import { R } from "../routes.ts";
 import { MOMENT_ROUTES } from "./routes.ts";
@@ -9,15 +9,12 @@ import { MOMENT_ROUTES } from "./routes.ts";
 export const V4_HOME = R.home;
 /** After creating an account: Home, which before any part offers a file upload and Design Studio (N5). */
 export const V4_SIGNUP_HOME = R.home;
-/** A part held on the sign-in screen waits here (phone check first when needed). */
+/** The phone check can resume a part from an existing session. */
 export const V4_HELD_PART = MOMENT_ROUTES.phone;
 
-/**
- * Where a new account goes once it exists: the phone check when sign-up sent a
- * code (or tried to), or when a part is waiting (it checks from there); else `next`.
- */
-export function afterSignup({ next, phone, held }: { next: string; phone: "sent" | "failed" | null; held: boolean }): string {
-  if (!phone && !held) return next;
+/** Send a new account straight into its workspace unless phone verification started. */
+export function afterSignup({ next, phone }: { next: string; phone: "sent" | "failed" | null }): string {
+  if (!phone) return next;
   return next && next !== V4_HELD_PART ? `${V4_HELD_PART}?next=${encodeURIComponent(next)}` : V4_HELD_PART;
 }
 

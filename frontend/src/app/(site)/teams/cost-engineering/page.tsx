@@ -12,6 +12,7 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <DocumentPage
+      preview="quantity"
       label="Cost engineering"
       title="Bring a defensible estimate to the review."
       intro={intro}

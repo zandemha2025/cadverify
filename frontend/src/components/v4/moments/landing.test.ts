@@ -13,9 +13,8 @@ test("today's default landing becomes Home; other server paths stay", () => {
   assert.equal(v4Landing("/verifyx"), "/verifyx");
 });
 
-test("a new account goes to the phone check when sign-up sent a code or a part waits, keeping where it was going", () => {
-  assert.equal(afterSignup({ next: "/app", phone: null, held: false }), "/app");
-  assert.equal(afterSignup({ next: "/app", phone: "sent", held: false }), "/app/phone?next=%2Fapp");
-  assert.equal(afterSignup({ next: "/app/many?new=1", phone: "failed", held: false }), "/app/phone?next=%2Fapp%2Fmany%3Fnew%3D1");
-  assert.equal(afterSignup({ next: "/app", phone: null, held: true }), "/app/phone?next=%2Fapp");
+test("a new account goes to the phone check after a code request and otherwise opens the workspace", () => {
+  assert.equal(afterSignup({ next: "/app", phone: null }), "/app");
+  assert.equal(afterSignup({ next: "/app", phone: "sent" }), "/app/phone?next=%2Fapp");
+  assert.equal(afterSignup({ next: "/app/many?new=1", phone: "failed" }), "/app/phone?next=%2Fapp%2Fmany%3Fnew%3D1");
 });

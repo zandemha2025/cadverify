@@ -14,7 +14,7 @@ import { Panel } from "../ui";
 import { R } from "../routes";
 import { forget } from "../home/data";
 import { forgetLoaded } from "../records/api";
-import { clearCachedMeshes } from "../part/mesh-cache";
+import { forgetPartSessions } from "../part/store";
 import { accountDeletionPreview, deleteAccount } from "./api";
 import { useDialogFocus } from "./delete-part";
 import { accountRemovalLines, emailMatches, receiptLine, type AccountPreview, type Receipt } from "./words";
@@ -57,7 +57,7 @@ export function DeleteAccountPanel({ email }: { email: string | null }) {
       // The server already refuses this browser's cookie; clear it here too.
       await fetch("/api/auth/logout", { method: "POST" }).then((x) => x.arrayBuffer()).catch(() => undefined);
       if (posthog.__loaded) posthog.reset();
-      void clearCachedMeshes();
+      forgetPartSessions();
       forget("");
       forgetLoaded();
       setDone(r);

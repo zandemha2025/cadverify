@@ -1,11 +1,10 @@
 "use client";
 
 import * as React from "react";
-import Script from "next/script";
 import { usePathname } from "next/navigation";
 import posthog from "posthog-js";
 import { ANALYTICS_PREFERENCES_EVENT, track } from "@/lib/analytics";
-import { cleanAnalyticsEvent, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
+import { analyticsSurface, cleanAnalyticsEvent, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
 import {
   CHOICES_EVENT,
   CHOICES_KEY,
@@ -18,7 +17,7 @@ import {
   withdrawn,
   type PrivacyChoices,
 } from "@/lib/privacy-choices";
-import { RB2B_SCRIPT, rb2bAllowed } from "@/lib/rb2b";
+import { startVisitorTool, rb2bAllowed } from "@/lib/rb2b";
 import { isAppPath } from "@/lib/app-routes";
 
 /**
@@ -74,7 +73,7 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
         maskCapturedNetworkRequestFn: () => null,
       },
       before_send: event => {
-        if (trackingFreePath(location.pathname)) return null;
+        if (!effectiveChoices().analytics || trackingFreePath(location.pathname)) return null;
         if (event?.event === "$snapshot" && (!effectiveChoices().recordings || !publicReplayAllowed(location.pathname, location.search, location.hash))) return null;
         const cleaned = cleanAnalyticsEvent(event);
         if (cleaned && !publicReplayAllowed(location.pathname, location.search, location.hash)) delete cleaned.properties.$heatmap_data;
@@ -94,12 +93,12 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
   React.useEffect(() => {
     if (!posthog.__loaded || !on.analytics) return;
     const replay = publicReplayAllowed(path, location.search, location.hash);
-    posthog.set_config({ capture_heatmaps: replay && ["/", "/pilot"].includes(path) });
+    posthog.set_config({ capture_heatmaps: replay && path === "/pilot" });
     if (replay && on.recordings) posthog.startSessionRecording(); else posthog.stopSessionRecording();
-    posthog.register({ surface: publicReplayAllowed(path, "", "") ? "site" : "app" });
-    track("$pageview", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: publicReplayAllowed(path, "", "") ? "site" : "app" });
+    posthog.register({ surface: analyticsSurface(path) });
+    track("$pageview", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: analyticsSurface(path) });
     return () => {
-      track("$pageleave", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: publicReplayAllowed(path, "", "") ? "site" : "app" });
+      track("$pageleave", { $current_url: `${location.origin}${routeLabel(path)}`, $pathname: routeLabel(path), surface: analyticsSurface(path) });
       posthog.stopSessionRecording();
     };
   }, [path, on.analytics, on.recordings, ready]);
@@ -120,6 +119,7 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
       if (loadedVisitorTool.current && "reb2b" in window) location.reload();
       return;
     }
+    if (!startVisitorTool(nonce)) return;
     loadedVisitorTool.current = true;
     const navigate = (event: MouseEvent) => {
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
@@ -134,7 +134,7 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
     document.addEventListener("click", navigate, true);
     window.addEventListener("popstate", reload);
     return () => { document.removeEventListener("click", navigate, true); window.removeEventListener("popstate", reload); };
-  }, [visitorTracking]);
+  }, [visitorTracking, nonce]);
 
   // "Privacy choices" in the footer or the account menu opens the panel with what is on now.
   React.useEffect(() => {
@@ -154,15 +154,14 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
 
   if (!ready || free) return null;
   return <>
-    {visitorTracking && <Script id="scalecad-rb2b" nonce={nonce} strategy="afterInteractive">{RB2B_SCRIPT}</Script>}
     {asked && <ChoicesPanel current={choices} onSave={choose} onClose={() => setAsked(false)} />}
   </>;
 }
 
 const ROWS: { key: keyof PrivacyChoices; title: string; what: string }[] = [
-  { key: "analytics", title: "Product analytics (PostHog)", what: "Counts pages and button clicks, with all text masked. Never your files, file names or passwords." },
+  { key: "analytics", title: "Product analytics (PostHog)", what: "Counts page views, clicks, signups and saved results you open. Excludes your files, file names and passwords." },
   { key: "recordings", title: "Session recordings (PostHog)", what: "Records public website pages with all text and form fields masked. Never inside the app." },
-  { key: "visitors", title: "Business visitor identification (RB2B)", what: "Tells ScaleCAD’s sales team which company visited the public website. Never inside the app." },
+  { key: "visitors", title: "Business visitor identification (RB2B)", what: "May match a public website visit to a company and business contact for sales follow-up. Never runs in the app." },
 ];
 
 function ChoicesPanel({ current, onSave, onClose }: {

@@ -60,8 +60,8 @@ export interface MeshSource {
   faceHash: string | null;
   faceSpace: "analysis" | "preview";
   kind: "glb" | "stl";
-  /** live: fetched for this check · cache: this browser's copy · stored: built from the kept source file · drop: from a dropped copy */
-  origin: "live" | "cache" | "stored" | "drop" | null;
+  /** live: fetched for this check · stored: built from the kept source file · drop: from a dropped copy */
+  origin: "live" | "stored" | "drop" | null;
   loading: boolean;
   error: string | null;
   /** The 3D view didn't come because the server stayed busy (not because of the file). */
@@ -71,11 +71,12 @@ export interface MeshSource {
 }
 
 /** The answer follows the model on phones. Move there only on a deliberate action. */
-export function showPartAnswer() {
+export function showPartAnswer(onFocus?: () => void) {
   requestAnimationFrame(() => {
     const answer = document.querySelector<HTMLElement>(".pv > .sheet");
     if (!answer) return;
     answer.focus({ preventScroll: true });
+    if (document.activeElement === answer) onFocus?.();
     if (window.matchMedia("(max-width:900px)").matches) {
       answer.scrollIntoView({ block: "start", behavior: "instant" });
     }
@@ -466,7 +467,6 @@ export function PartView({
               ) : null}
               <RatesChip />
               <OrientChip />
-              {mesh.origin === "cache" && has3d ? <span className="src s-typ">3D from this browser&apos;s copy</span> : null}
               {mesh.origin === "stored" && has3d ? <span className="src s-typ">3D from the kept source file</span> : null}
             </span>
           </div>

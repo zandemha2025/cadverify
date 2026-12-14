@@ -21,6 +21,9 @@ import { cx } from "./ui";
 import { WorkBar } from "./work/work-bar";
 import { useFocusTrap } from "./moments/focus";
 import { checkBlockedLine } from "./viewer-access";
+import { accessNotice, accessReader, initialAccess, type Usage, type Orgs, type UploadAccess } from "./upload-access";
+import { retireLegacyPreviews } from "./part/mesh-cache";
+import { switchBlockReason } from "./part/store-activity";
 import { primeLengthUnit } from "./units/use-units";
 import { navOverflow } from "./nav-overflow";
 import { readSingleKeyShortcuts, writeSingleKeyShortcuts } from "./single-key-shortcuts";
@@ -34,21 +37,31 @@ function navTag(key: string, usage: Usage | null): string {
   return "Pilot";
 }
 
-type Usage = { plan: string; tier?: string; unlimited: boolean; used: number; cap: number; remaining: number; phone_verification_required?: boolean };
-type Org = { org_id: string; name: string; org_role: string; is_active: boolean };
-type Orgs = { active: string | null; list: Org[] };
-
 const ShellContext = React.createContext<{
   pickFile: () => void;
   openShortcuts: () => void;
   usage: Usage | null;
+  uploadAccess: UploadAccess;
   refreshUsage: () => void;
   /** Set for an org viewer: the line saying why Check a part is off. */
   checkBlocked: string | null;
-}>({ pickFile: () => {}, openShortcuts: () => {}, usage: null, refreshUsage: () => {}, checkBlocked: null });
+}>({ pickFile: () => {}, openShortcuts: () => {}, usage: null, uploadAccess: "pending", refreshUsage: () => {}, checkBlocked: null });
 
 export function useShell() {
   return React.useContext(ShellContext);
+}
+
+export function UploadAccessNotice() {
+  const { uploadAccess, refreshUsage } = useShell();
+  const message = accessNotice[uploadAccess];
+  if (!message) return null;
+  return (
+    <>
+      <span role={uploadAccess === "pending" ? "status" : "alert"}>{message}</span>
+      {uploadAccess === "failed" && <button className="btn ink sm" type="button" onClick={refreshUsage}>Retry access</button>}
+      {uploadAccess === "changed" && <button className="btn ink sm" type="button" onClick={() => window.location.replace(R.home)}>Open Home</button>}
+    </>
+  );
 }
 
 function initials(email: string): string {
@@ -80,7 +93,9 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const fileRef = React.useRef<HTMLInputElement>(null);
   const [shortcuts, setShortcuts] = React.useState(false);
   const [singleKeys, setSingleKeys] = React.useState(false);
-  const [usage, setUsage] = React.useState<Usage | null>(null);
+  const [{ usage, orgs, uploadAccess }, setAccess] = React.useState(initialAccess);
+  const reader = React.useMemo(() => accessReader(setAccess), []);
+  const refreshUsage = reader.refresh;
 
   React.useEffect(() => setSingleKeys(readSingleKeyShortcuts()), []);
   const changeSingleKeys = (enabled: boolean) => {
@@ -88,27 +103,17 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     writeSingleKeyShortcuts(enabled);
   };
 
-  const refreshUsage = React.useCallback(() => {
-    fetch("/api/auth/me/usage")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((u) => setUsage(u))
-      .catch(() => setUsage(null));
-  }, []);
-  // The person's length unit, read first thing on every page of the app (me-15).
+  React.useEffect(() => { void retireLegacyPreviews(); }, []);
   React.useEffect(() => primeLengthUnit(), []);
   React.useEffect(() => {
-    refreshUsage();
+    void refreshUsage();
     window.addEventListener("proofshape:usage-changed", refreshUsage);
-    return () => window.removeEventListener("proofshape:usage-changed", refreshUsage);
-  }, [refreshUsage]);
+    return () => {
+      reader.cancel();
+      window.removeEventListener("proofshape:usage-changed", refreshUsage);
+    };
+  }, [reader, refreshUsage]);
 
-  const [orgs, setOrgs] = React.useState<Orgs | null>(null);
-  React.useEffect(() => {
-    fetch(`${API_BASE}/orgs`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((b) => b && setOrgs({ active: b.active_org_id ?? null, list: b.organizations ?? [] }))
-      .catch(() => {});
-  }, []);
   // On a phone the tabs scroll sideways: fade the edge that has more, and bring the open tab into view.
   const navRef = React.useRef<HTMLElement>(null);
   const [navMore, setNavMore] = React.useState<{ left: boolean; right: boolean }>({ left: false, right: false });
@@ -130,11 +135,13 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   // is off, and anything that would open the file picker lands on the check
   // page, which says why.
   const checkBlocked = checkBlockedLine(orgs?.list.find((o) => o.org_id === orgs.active) ?? null);
+  const blocked = accessNotice[uploadAccess] ?? checkBlocked;
 
   const pickFile = React.useCallback(() => {
-    if (checkBlocked) router.push(R.check);
-    else fileRef.current?.click();
-  }, [checkBlocked, router]);
+    if (uploadAccess === "ready") fileRef.current?.click();
+    else if (uploadAccess === "phone") router.push(R.phone + "?next=" + encodeURIComponent(R.check));
+    else router.push(R.check);
+  }, [router, uploadAccess]);
 
   // Back from Stripe Checkout (?upgraded=1): say so once; the webhook may land a moment later.
   const [upgraded, setUpgraded] = React.useState(false);
@@ -185,7 +192,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
   const section = sectionOf(pathname);
   return (
-    <ShellContext.Provider value={{ pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked }}>
+    <ShellContext.Provider value={{ pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked, uploadAccess }}>
       <div className="ob" data-ui="v4">
         <header className="bar">
           <Link className="brand" href={R.home}>
@@ -207,17 +214,23 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             <span className="find-copy">{searchWords(palette.extra).button}</span>
             <span className="kbd" aria-hidden="true">⌘K</span>
           </button>
-          <span className="check-action" title={checkBlocked ?? undefined}>
-            <button className="btn go sm" type="button" onClick={pickFile} disabled={!!checkBlocked} aria-describedby={checkBlocked ? "v4-check-blocked" : undefined}>
-              Check a part
-            </button>
-            {checkBlocked ? (
+          <span className="check-action" title={blocked ?? undefined}>
+            {uploadAccess === "failed" ? (
+              <button className="btn go sm" type="button" aria-label="Retry upload access" aria-describedby="v4-check-blocked" onClick={refreshUsage}>Retry access</button>
+            ) : uploadAccess === "changed" ? (
+              <button className="btn go sm" type="button" aria-describedby="v4-check-blocked" onClick={() => window.location.replace(R.home)}>Open Home</button>
+            ) : (
+              <button className="btn go sm" type="button" onClick={pickFile} disabled={!!blocked} aria-describedby={blocked ? "v4-check-blocked" : undefined}>
+                Check a part
+              </button>
+            )}
+            {blocked ? (
               <span id="v4-check-blocked" className="sr">
-                {checkBlocked}
+                {blocked}
               </span>
             ) : null}
           </span>
-          <input
+          {uploadAccess === "ready" && <input
             ref={fileRef}
             type="file"
             accept={CAD_UPLOAD_ACCEPT}
@@ -231,9 +244,9 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               setPendingFile(f);
               router.push(R.check);
             }}
-          />
+          />}
           <Bell />
-          <AccountMenu usage={usage} orgs={orgs} setOrgs={setOrgs} singleKeys={singleKeys} onShortcuts={() => setShortcuts(true)} />
+          <AccountMenu usage={usage} orgs={orgs} singleKeys={singleKeys} onShortcuts={() => setShortcuts(true)} />
         </header>
         {upgraded ? (
           <div className="toast" role="status" style={{ position: "absolute", right: 20, top: 66, zIndex: 20 }}>
@@ -251,7 +264,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         ) : null}
         {children}
         <WorkBar />
-        <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} singleKeys={singleKeys} checkBlocked={checkBlocked} />
+        <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} singleKeys={singleKeys} checkBlocked={blocked} />
         {shortcuts ? <Shortcuts onClose={() => setShortcuts(false)} singleKeys={singleKeys} onSingleKeysChange={changeSingleKeys} /> : null}
       </div>
     </ShellContext.Provider>
@@ -288,18 +301,16 @@ function Bell() {
 function AccountMenu({
   usage,
   orgs,
-  setOrgs,
   singleKeys,
   onShortcuts,
 }: {
   usage: Usage | null;
   orgs: Orgs | null;
-  setOrgs: (orgs: Orgs) => void;
   singleKeys: boolean;
   onShortcuts: () => void;
 }) {
   const { user, signOut } = useAuth();
-  const router = useRouter();
+  const [switchError, setSwitchError] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
   const [askOut, setAskOut] = React.useState(false);
   const [switching, setSwitching] = React.useState(false);
@@ -339,7 +350,7 @@ function AccountMenu({
   const who = initials(email);
   const role = active?.org_role ? active.org_role[0].toUpperCase() + active.org_role.slice(1) : user?.role ?? "";
   const pro = usage?.plan === "pro";
-  const pct = usage && usage.cap ? Math.min(100, Math.round((usage.used / usage.cap) * 100)) : 0;
+  const pct = usage && !usage.unlimited && usage.cap ? Math.min(100, Math.round((usage.used / usage.cap) * 100)) : 0;
 
   const links: [string, string, string][] = [
     ["Organization", R.org, "members, roles"],
@@ -359,7 +370,7 @@ function AccountMenu({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Account: ${email}${active ? `, ${active.name}` : ""}${role ? `, ${role}` : ""}`}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => { setSwitchError(null); setOpen((o) => !o); }}
         style={open ? { background: "var(--ink)", color: "#fff", borderColor: "var(--ink)" } : undefined}
       >
         {who}
@@ -367,14 +378,17 @@ function AccountMenu({
       {open ? (
         <div
           ref={panelRef}
-          className="swap"
+          className="swap account-menu"
           role="dialog"
           aria-label="Account"
           style={{
             position: "absolute",
             right: 14,
             top: 60,
-            width: 324,
+            width: "min(324px, calc(100vw - 28px))",
+            maxHeight: "calc(100dvh - 74px)",
+            overflow: "auto",
+            overflowWrap: "anywhere",
             zIndex: 30,
             background: "#fff",
             border: "1px solid rgba(20,24,31,.1)",
@@ -395,7 +409,7 @@ function AccountMenu({
               <b style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" }}>{email}</b>
               <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{[role, active?.name].filter(Boolean).join(" · ")}</span>
             </span>
-            <button className="btn sm ghost" type="button" aria-label="Close" onClick={() => setOpen(false)} style={{ marginLeft: "auto", width: 32, padding: 0 }}>
+            <button className="btn sm ghost" type="button" aria-label="Close" onClick={() => { setOpen(false); buttonRef.current?.focus(); }} style={{ marginLeft: "auto", flex: "none", minWidth: 44, minHeight: 44, padding: 0 }}>
               ✕
             </button>
           </div>
@@ -408,14 +422,17 @@ function AccountMenu({
                 disabled={switching}
                 onChange={async (e) => {
                   const id = e.target.value;
+                  const reason = switchBlockReason();
+                  setSwitchError(reason);
+                  if (reason) return;
                   setSwitching(true);
                   try {
                     const r = await fetch(`${API_BASE}/orgs/switch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ org_id: id }) });
-                    if (r.ok) {
-                      setOrgs({ ...orgs, active: id });
-                      router.refresh();
-                    }
-                  } finally {
+                    if (!r.ok) throw new Error();
+                    // Discard the old workspace's routes, searches and in-memory models.
+                    window.location.replace(R.home);
+                  } catch {
+                    setSwitchError("Couldn’t switch organizations. Refresh the page and try again.");
                     setSwitching(false);
                   }
                 }}
@@ -428,6 +445,7 @@ function AccountMenu({
               </select>
             </label>
           ) : null}
+          {switchError && <p role="alert" style={{ margin: "0 10px 8px" }}>{switchError}</p>}
           {usage && !usage.unlimited ? (
             <div style={{ margin: "0 10px 8px", padding: "10px 12px", borderRadius: 12, background: "rgba(20,24,31,.04)", display: "flex", flexDirection: "column", gap: 6 }}>
               <span style={{ display: "flex", justifyContent: "space-between" }}>

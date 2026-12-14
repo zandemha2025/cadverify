@@ -1,133 +1,76 @@
+import { API_BASE } from "../../../lib/api-base.ts";
+
 /**
- * A copy of a part's 3D preview mesh in THIS browser (IndexedDB), keyed by the
- * part's mesh hash: the fast path in front of the server's view of the kept
- * source (GET /parts/{hash}/preview.glb), so a saved part reopens in 3D without
- * another round trip. Nothing here leaves the browser. Every call fails soft
- * (private windows, blocked storage, quota): the page then asks the server, or
- * shows its "No 3D view" state.
+ * Old clients stored names and 3D previews in one IndexedDB shared by every
+ * workspace on this device. Never open it, including when deletion is blocked
+ * by an older tab. The next app visit tries again.
  */
-
-const DB = "scalecad-part-previews";
-const STORE = "meshes";
-const KEEP = 40;
-
-export interface CachedMesh {
-  hash: string;
-  /** The analysis-space GLB the viewer renders. */
-  blob: Blob;
-  /** Fingerprint of the tessellation, matched against the analysis before faces are lit. */
-  faceHash: string | null;
-  faceSpace: "analysis" | "preview";
-  filename: string;
-  savedAt: number;
-}
-
-function open(): Promise<IDBDatabase | null> {
+export function retireLegacyPreviews(): Promise<boolean> {
   return new Promise((resolve) => {
     try {
-      if (typeof indexedDB === "undefined") return resolve(null);
-      const req = indexedDB.open(DB, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(STORE)) {
-          const s = db.createObjectStore(STORE, { keyPath: "hash" });
-          s.createIndex("savedAt", "savedAt");
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      const request = indexedDB.deleteDatabase("scalecad-part-previews");
+      request.onsuccess = () => resolve(true);
+      request.onerror = request.onblocked = () => resolve(false);
     } catch {
-      resolve(null);
+      resolve(false);
     }
   });
 }
 
-function done(tx: IDBTransaction): Promise<boolean> {
-  return new Promise((resolve) => {
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => resolve(false);
-    tx.onabort = () => resolve(false);
-  });
-}
-
-export async function getCachedMesh(hash: string): Promise<CachedMesh | null> {
-  const db = await open();
-  if (!db) return null;
+/** Is the exact uploaded file kept in the active organization? A failed check is unknown. */
+export async function fetchSourceKept(key: string): Promise<boolean | null> {
   try {
-    return await new Promise<CachedMesh | null>((resolve) => {
-      const req = db.transaction(STORE, "readonly").objectStore(STORE).get(hash);
-      req.onsuccess = () => resolve((req.result as CachedMesh | undefined) ?? null);
-      req.onerror = () => resolve(null);
-    });
+    const res = await fetch(`${API_BASE}/parts/${encodeURIComponent(key)}/source-status`, { cache: "no-store" });
+    if (res.status === 404) return false;
+    if (!res.ok) return null;
+    const body = await res.json();
+    return body?.mesh_hash === key.toLowerCase() && typeof body.kept === "boolean" ? body.kept : null;
   } catch {
     return null;
-  } finally {
-    db.close();
   }
 }
 
-export async function putCachedMesh(entry: CachedMesh): Promise<boolean> {
-  const db = await open();
-  if (!db) return false;
-  try {
-    const tx = db.transaction(STORE, "readwrite");
-    const store = tx.objectStore(STORE);
-    store.put(entry);
-    // Keep the newest KEEP parts; older copies are dropped first.
-    const keys = store.index("savedAt").getAllKeys();
-    keys.onsuccess = () => {
-      const all = keys.result as IDBValidKey[];
-      const extra = all.length - KEEP;
-      if (extra > 0) {
-        const cursor = store.index("savedAt").openCursor();
-        let left = extra;
-        cursor.onsuccess = () => {
-          const c = cursor.result;
-          if (!c || left <= 0) return;
-          if ((c.value as CachedMesh).hash !== entry.hash) {
-            c.delete();
-            left -= 1;
-          }
-          c.continue();
-        };
-      }
-    };
-    return await done(tx);
-  } catch {
-    return false;
-  } finally {
-    db.close();
-  }
+export interface PartMesh {
+  blob: Blob;
+  faceHash: string | null;
+  faceSpace: "analysis" | "preview";
+  origin: "stored";
 }
 
-/** Drop this browser's copies of these parts (a part was deleted). Fails soft. */
-export async function deleteCachedMeshes(hashes: string[]): Promise<boolean> {
-  const db = await open();
-  if (!db) return false;
-  try {
-    const tx = db.transaction(STORE, "readwrite");
-    const store = tx.objectStore(STORE);
-    for (const h of hashes) store.delete(h);
-    return await done(tx);
-  } catch {
-    return false;
-  } finally {
-    db.close();
-  }
+export type MeshResult = { mesh: PartMesh | null; kept: boolean | null; error: string | null };
+
+/** Share only the server build in progress. Every caller checks access first. */
+type Build = { readers: number; preview?: Promise<MeshResult> };
+const builds = new Map<string, Build>();
+
+export function forgetPreviews(keys?: readonly string[]) {
+  if (keys) for (const key of keys) builds.delete(key);
+  else builds.clear();
+  void retireLegacyPreviews();
 }
 
-/** Drop every part copy in this browser (an organization was deleted). Fails soft. */
-export async function clearCachedMeshes(): Promise<boolean> {
-  const db = await open();
-  if (!db) return false;
+export async function loadStoredPreview(
+  key: string,
+  build: (key: string) => Promise<MeshResult>,
+  onKept?: (kept: boolean | null) => void,
+): Promise<MeshResult> {
+  const request: Build = builds.get(key) ?? { readers: 0 };
+  builds.set(key, request);
+  request.readers += 1;
+  const cancelled = { mesh: null, kept: null, error: null };
   try {
-    const tx = db.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).clear();
-    return await done(tx);
-  } catch {
-    return false;
+    const kept = await fetchSourceKept(key);
+    if (builds.get(key) !== request) return cancelled;
+    onKept?.(kept);
+    if (kept !== true) {
+      builds.delete(key);
+      return { mesh: null, kept, error: null };
+    }
+    request.preview ??= build(key).finally(() => { request.preview = undefined; });
+    const result = await request.preview;
+    return builds.get(key) === request ? result : cancelled;
   } finally {
-    db.close();
+    request.readers -= 1;
+    if (!request.readers && builds.get(key) === request) builds.delete(key);
   }
 }
