@@ -170,7 +170,7 @@ export function EntryNote() {
   if (user) return null;
   return (
     <div className={styles.note}>
-      {passwordSignup || siteKey ? <span>Free to start. No credit card required.</span> : <span>Use your company sign-in.</span>}
+      {passwordSignup || siteKey ? <span>Free to start. No credit card required.</span> : <span>Sign in with an existing account.</span>}
       <Link href="/security"><ShieldCheck aria-hidden="true" size={16} /> How your files are handled</Link>
     </div>
   );

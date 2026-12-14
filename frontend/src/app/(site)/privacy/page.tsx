@@ -10,7 +10,7 @@ export const revalidate = 300;
 export default async function Page() {
   const hosting = hostingSection(await getDeploymentFacts());
   const retention = factSection(DELETING, { id: "retention", href: "#contact", link: "Privacy requests" });
-  return <DocumentPage label="Privacy" title="What we collect, where it goes, and what you choose." intro="You can create an account without uploading a file. If you check a part, members of your organization can see the saved design and results." sections={[
+  return <DocumentPage label="Privacy" title="What we collect, where it goes, and what you choose." intro="You can sign in without uploading a file. If you check a part, members of your organization can see the saved design and results." sections={[
     factSection(ACCOUNT, { id: "collect" }),
     factSection(CHOICES, { id: "analytics" }),
     {

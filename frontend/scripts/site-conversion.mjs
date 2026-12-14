@@ -595,6 +595,10 @@ try {
       const submit = document.querySelector("button[form=v4-signup]");
       return rect.top >= 0 && rect.bottom < innerHeight && rect.bottom < submit.getBoundingClientRect().top;
     }), "Account privacy must be visible before submitting");
+    const notice = await page.locator("p", { has: page.getByRole("link", { name: "See how we use your data" }) }).innerText();
+    assert.match(notice, /sign-in method and visit dates to Notion/);
+    assert.match(notice, /excludes passwords and CAD files/);
+    assert.doesNotMatch(notice, /sign-in details/);
     await fits();
     await frame("signup-" + width);
     verified({ ...bounds, fields: 2 });
@@ -678,6 +682,18 @@ try {
   await page.getByTestId("home-drop").getByText(/starts the upload and check right away/).waitFor();
   await frame("workspace-390");
   verified({ newAccounts: 1, mandatoryTours: 0 });
+
+  step("The provider return uses the existing session and always opens this workspace");
+  const handoffPath = "/auth/complete?next=%2Fsettings%2Fdeveloper";
+  const handoff = await context.request.get(base + handoffPath, { maxRedirects: 0 });
+  assert.equal(handoff.status(), 303);
+  assert.equal(new URL(handoff.headers().location, base).href, base + "/app");
+  assert.equal(handoff.headers()["set-cookie"], undefined);
+  await page.goto(base + handoffPath, { waitUntil: "networkidle" });
+  assert.equal(page.url(), base + "/app");
+  await page.getByRole("heading", { name: "Check your first part" }).waitFor();
+  await selectButton.waitFor();
+  verified({ existingSession: true, simulatedProviderReturn: true, newSessions: 0 });
 
   await proveWorkspaceAccess();
   step("A required phone check is explained before file selection and survives reload");

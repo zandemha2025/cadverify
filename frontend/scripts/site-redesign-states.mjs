@@ -73,15 +73,16 @@ async function stopApp() {
 async function startApp(mode) {
   await stopApp();
   const magic=mode==='magic';
+  const existing=mode==='existing';
   app=spawn(process.execPath,['node_modules/next/dist/bin/next','start','--hostname','127.0.0.1','--port',String(port)],{
     cwd:new URL('..',import.meta.url),
     env:{
       PATH:process.env.PATH, NODE_ENV:'production', NEXT_TELEMETRY_DISABLED:'1',
       NEXT_PUBLIC_UI_V4:process.env.NEXT_PUBLIC_UI_V4,
       API_BASE:`http://127.0.0.1:${backend.address().port}`,
-      AUTH_MODE:magic ? 'hybrid' : 'oidc', PUBLIC_PASSWORD_SIGNUP_ENABLED:'0',
+      AUTH_MODE:magic ? 'hybrid' : existing ? 'password' : 'oidc', PUBLIC_PASSWORD_SIGNUP_ENABLED:'0',
       MAGIC_LINK_UI_ENABLED:magic ? '1' : '0', TURNSTILE_SITE_KEY:magic ? '1x00000000000000000000AA' : '',
-      SSO_LOGIN_PATH:'/test-company-login', AUTH_PROXY_SECRET:randomBytes(32).toString('base64'),
+      SSO_LOGIN_PATH:existing ? '' : '/test-company-login', AUTH_PROXY_SECRET:randomBytes(32).toString('base64'),
     },
     stdio:['ignore','pipe','pipe'],
   });
@@ -161,6 +162,22 @@ try {
   assert.equal(magicRequests,0,'A security retry must not send a link');
   evidence.checks.push('A blocked sign-in challenge explains the error and retries with the keyboard');
   const create=page.getByRole('link',{name:/Create an account/i});
+  if (workspace==='/app') {
+    const newEmail=page.getByText('A new email creates an account',{exact:true});
+    await newEmail.waitFor();
+    await page.getByRole('button',{name:'Use password',exact:true}).click();
+    await page.getByText('Email and password',{exact:true}).waitFor();
+    await page.locator('input[type=password]').waitFor();
+    assert.equal(await newEmail.count(),0);
+    assert.equal(await create.getAttribute('href'),'/signup','Registration by email remains available');
+    await emptyFrame('hybrid-password-320');
+    await page.getByRole('button',{name:'Use email link',exact:true}).click();
+    await newEmail.waitFor();
+    await widget.waitFor();
+    assert.equal(await page.locator('input[type=password]').count(),0);
+    assert.equal(magicRequests,0);
+    evidence.checks.push('Password sign-in and email registration have distinct instructions when switching methods');
+  }
   await create.click();
   await page.waitForURL(url=>url.pathname==='/signup');
   await page.getByRole('textbox',{name:'Work email',exact:true}).waitFor();
@@ -428,9 +445,32 @@ try {
   await emptyFrame('managed-access-390');
   finishManaged();
   assert.deepEqual(writes,[]);
+  evidence.checks.push('Managed access routes to company sign-in and exposes no registration form');
+  await managed.close();
+
+  await startApp('existing');
+  const existingUsers=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:320,height:740}});
+  page=await existingUsers.newPage();
+  page.on('pageerror', error => browserErrors.push(error.name));
+  page.on('request', req=>{ if(req.method()==='POST') writes.push('unexpected POST'); });
+  const finishExisting=watchPublicFiles(page);
+  await page.goto(base,{waitUntil:'load'});
+  await checkPublicPage(page,'/','managed');
+  await page.getByRole('banner').getByRole('link',{name:'Sign in',exact:true}).click();
+  await page.waitForURL(url=>url.pathname==='/login');
+  await page.locator('input[type=email]').waitFor();
+  await page.locator('input[type=password]').waitFor();
+  await page.getByText('Access is managed by your organization administrator.',{exact:true}).waitFor();
+  assert.equal(await page.locator('a[href^="/signup"]').count(),0);
+  assert.equal(await page.getByRole('link',{name:companyLogin}).count(),0);
+  assert.equal(await page.getByRole('button',{name:/send link|email me a sign-in link/i}).count(),0);
+  await checkNoFileControls(page);
+  await emptyFrame('existing-sign-in-320');
+  finishExisting();
+  assert.deepEqual(writes,[]);
+  evidence.checks.push('Existing accounts can sign in by password without a dead-end registration link');
   assert.equal(magicRequests,4);
   assert.deepEqual(browserErrors,[]);
-  evidence.checks.push('Managed access routes to company sign-in and exposes no registration form');
   evidence.passed=true;
   console.log('Passed email entry, retry, SSO, private workspace links, logout and managed-only access');
 } catch (error) {

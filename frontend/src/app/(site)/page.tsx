@@ -20,7 +20,7 @@ const questions = [
     link: "Explore the platform",
   },
   {
-    title: "What happens after I sign up?",
+    title: "What happens the first time I sign in?",
     detail: "You’ll open your workspace. If your account requires phone verification, you’ll be asked for a code before your first check. You can add machines, shop rates and team members later.",
   },
   {
@@ -66,7 +66,7 @@ export default function HomePage() {
           <div>
             <ShieldCheck size={34} aria-hidden="true" />
             <h2 id="before">Before you share a design.</h2>
-            <p>You can create an account without a file. Only upload designs you have permission to share with your organization and ScaleCAD.</p>
+            <p>You can open your workspace without uploading a file. Only upload designs you have permission to share with your organization and ScaleCAD.</p>
             <Link href="/security">File handling and security <ArrowUpRight size={18} aria-hidden="true" /></Link>
           </div>
           <dl>

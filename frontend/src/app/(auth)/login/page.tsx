@@ -16,6 +16,9 @@ export default async function LoginPage() {
   const siteKey = magicEnabled
     ? challengeSiteKey(process.env.TURNSTILE_SITE_KEY, process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY)
     : undefined;
+  const canRegister = Boolean(siteKey) || (
+    passwordEnabled && publicPasswordSignupEnabled(process.env.PUBLIC_PASSWORD_SIGNUP_ENABLED, process.env.RELEASE)
+  );
   const nonce = (await headers()).get("x-nonce") || undefined;
   if (UI_V4) {
     return (
@@ -25,7 +28,7 @@ export default async function LoginPage() {
           nonce={nonce}
           passwordEnabled={passwordEnabled}
           ssoLoginPath={ssoLoginPath}
-          passwordSignup={publicPasswordSignupEnabled(process.env.PUBLIC_PASSWORD_SIGNUP_ENABLED, process.env.RELEASE)}
+          canRegister={canRegister}
         />
       </Suspense>
     );
@@ -38,6 +41,7 @@ export default async function LoginPage() {
         nonce={nonce}
         passwordEnabled={passwordEnabled}
         ssoLoginPath={ssoLoginPath}
+        canRegister={canRegister}
         freeChecks={{ work: free.work_checks, personal: free.personal_checks }}
       />
     </Suspense>

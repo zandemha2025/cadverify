@@ -16,12 +16,14 @@ export function LoginForm({
   nonce,
   passwordEnabled,
   ssoLoginPath,
+  canRegister,
   freeChecks,
 }: {
   turnstileSiteKey?: string;
   nonce?: string;
   passwordEnabled: boolean;
   ssoLoginPath?: string;
+  canRegister: boolean;
   freeChecks?: { work: number; personal: number };
 }) {
   const router = useRouter();
@@ -95,14 +97,16 @@ export function LoginForm({
       eyebrow="Secure workspace"
       title="Log in to ScaleCAD"
       body={
-        ssoLoginPath && !passwordEnabled
-          ? "Continue through your organization's approved identity provider."
-          : passwordEnabled
-            ? "Welcome back. Enter your email and password."
-            : "New or returning, enter your email. We'll send a one-time sign-in link."
+        passwordEnabled
+          ? "Welcome back. Enter your email and password."
+          : turnstileSiteKey
+            ? "New or returning, enter your email. We'll send a one-time sign-in link."
+            : ssoLoginPath
+              ? "Continue through your organization's approved identity provider."
+              : "Sign-in is unavailable here."
       }
       footer={
-        passwordEnabled || turnstileSiteKey ? (
+        canRegister ? (
           <>New here? <AuthTextLink href={`/signup?next=${encodeURIComponent(next)}`}>Create an account</AuthTextLink></>
         ) : (
           <span className="st-mono" style={{ fontSize: 11, color: "#53635a" }}>
@@ -164,7 +168,7 @@ export function LoginForm({
         <>
           <div id="magic-link" style={{ display: "flex", alignItems: "center", gap: 12, margin: passwordEnabled || ssoLoginPath ? "24px 0" : "0 0 24px", color: "#53635a", fontSize: 11 }}>
             <span style={{ height: 1, flex: 1, background: "#dbe1da" }} />
-            OR USE A ONE-TIME LINK
+            {passwordEnabled || ssoLoginPath ? "OR USE A ONE-TIME LINK" : "USE A ONE-TIME LINK"}
             <span style={{ height: 1, flex: 1, background: "#dbe1da" }} />
           </div>
           <form onSubmit={onMagicSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
