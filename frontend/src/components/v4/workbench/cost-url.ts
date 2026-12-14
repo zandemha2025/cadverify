@@ -37,7 +37,8 @@ export function wbHref(tab: WbTab | null, part: string, extra?: Record<string, s
   return qs ? `${R.cost(part)}?${qs}` : R.cost(part);
 }
 
-export function problemHref(part: string, decision: string | null, problem: string | null) {
+export function problemHref(part: string, decision: string | null, problem: string | null, method?: string) {
+  if (problem && method) return R.part(part, decision, { problem, method });
   const query = problem ? `problem=${encodeURIComponent(problem)}` : "problems=all";
   return R.part(part, decision) + (decision ? "&" : "?") + query;
 }

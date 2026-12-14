@@ -303,6 +303,8 @@ async function checkAsymmetricRange({ page, base, metal, target, selected, frame
     assert.equal(data.id, metal.id);
     const matches = rowFor(data.result);
     assert.deepEqual(matches, [stored]);
+    data.result.decision.tooling_process = "injection_molding";
+    data.result.decision.tooling_dfm_ready = false;
     matches[0].confidence = {
       low_usd: unit - 1, high_usd: unit + 4, point_usd: unit,
       level: 0.8, method: "measured-residual", n_samples: 8, validated: false,
@@ -363,7 +365,21 @@ async function checkAsymmetricRange({ page, base, metal, target, selected, frame
     await frame("finished-asymmetric-1440");
     await fits();
     assert(reads > 0);
-    return { source: "synthetic fixture", low, high, unit: money(unit), percent, endpointsMatched: true, modelWidths };
+
+    await page.goto(url.href, { waitUntil: "networkidle" });
+    const why = summary.getByRole("link", { name: "Why, on the part", exact: true });
+    const destination = new URL(await why.getAttribute("href"), base);
+    assert.equal(destination.origin + destination.pathname, base + "/app/part/" + metal.hash);
+    assert.equal(destination.searchParams.get("record"), metal.id);
+    assert(destination.searchParams.has("problem") || destination.searchParams.get("problems") === "all");
+    await why.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await frame("finished-redesign-source-1440");
+    await why.click();
+    await page.waitForURL(next => next.pathname === destination.pathname);
+    await page.getByRole("navigation", { name: "Questions about this part" }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("record"), metal.id);
+    await frame("finished-redesign-result-1440");
+    return { source: "synthetic fixture", low, high, unit: money(unit), percent, endpointsMatched: true, modelWidths, redesignRecordMatched: true };
   } finally {
     await page.unroute(endpoint, fixture);
     await page.setViewportSize({ width: 1440, height: 900 });

@@ -58,6 +58,17 @@ test("A legacy problem link still belongs to the requested record after redirect
   assert.equal(problemHref(P, null, null), R.part(P) + "?problems=all");
 });
 
+test("a redesign link keeps the issue and method with the selected cost record", () => {
+  for (const record of ["01EARLIER", "01LATER", null]) {
+    const link = new URL(problemHref(P, record, "draft angle", "mold / press"), "https://example.invalid");
+    assert.equal(link.pathname, R.part(P));
+    assert.equal(link.searchParams.get("record"), record);
+    assert.equal(link.searchParams.get("method"), "mold / press");
+    assert.equal(link.searchParams.get("problem"), "draft angle");
+    assert.equal(problemHref(P, record, null, "mold"), problemHref(P, record, null));
+  }
+});
+
 test("fresh price links never bind a local estimate to a different saved run", () => {
   const local = wbRecord({ decision: null, localId: "only-here" });
   const prior = wbRecord({ decision: { id: "prior" }, localId: null });

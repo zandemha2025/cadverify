@@ -45,7 +45,7 @@ import {
 import { findPackage, markShared, recost, retryCost, setPackage, useShops, useWb, type WbState } from "./session";
 import { RangeTrack } from "./range-track";
 import { Dialog, WbHead, WbLink, useNeedFile, useToast, useWbNav, wbHref } from "./chrome";
-import { selectedGrade, wbRecord, wbTabHref } from "./cost-url";
+import { problemHref, selectedGrade, wbRecord, wbTabHref } from "./cost-url";
 import { familyOf } from "../fix/problems";
 import { OptionsForm } from "./options-form";
 import { Turntable } from "./turntable";
@@ -532,7 +532,7 @@ export function DecisionTab({ part, qty }: TabProps) {
             <div className="red" role="note">
               <b>{red.title}</b>
               <span>{red.text}</span>
-              <Link className="lk" href={`${R.part(part)}?${red.code ? `problem=${encodeURIComponent(familyOf(red.code).id)}&method=${encodeURIComponent(red.process)}` : "problems=all"}`}>
+              <Link className="lk" href={problemHref(part, s.decision?.id ?? null, red.code ? familyOf(red.code).id : null, red.process)}>
                 Why, on the part
               </Link>
             </div>
