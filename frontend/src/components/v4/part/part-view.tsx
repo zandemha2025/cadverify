@@ -14,7 +14,6 @@ import { partFacts, shareRecord } from "../records/api";
 import { ShareDialog } from "../share/share-dialog";
 import { CAD_ACCEPT } from "../pending-file";
 import { R } from "../routes";
-import { toolingCrossover } from "./operation-coverage";
 import { cx } from "../ui";
 import { useRegisterPaletteItems, usePalette, type PaletteItem } from "../palette";
 import { LENSES, PartProvider, initialPick, useMethods, type Lens, type PartCtxValue, type PartData, type Toast } from "./ctx";
