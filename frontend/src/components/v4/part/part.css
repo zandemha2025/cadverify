@@ -163,10 +163,26 @@
 .ob .pv .stage{height:500px}
 .ob .pv .obj{top:190px;left:calc(50% - 115px);width:230px;height:230px}
 .ob .pv .no3d{left:16px;right:16px;width:auto;top:190px;height:230px;padding:16px}
+/* A wrapped file description and a second row of tools must not sit on the model. */
+.ob .pv .stage.process-view{
+  height:auto;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  grid-template-areas:"meta" "model" "tools";
+  gap:10px;
+  padding:12px 16px 16px;
+}
+.ob .pv .process-view .hud{grid-area:meta;position:relative;inset:auto;overflow-wrap:anywhere}
+.ob .pv .process-view .ptools{grid-area:tools;position:relative;inset:auto}
+.ob .pv .process-view :is(.obj,.no3d){grid-area:model;position:relative;inset:auto;justify-self:center;scroll-margin-bottom:78px}
+.ob .pv .stage.process-view.flat .no3d{height:auto;min-height:170px;width:100%;overflow-wrap:anywhere}
+.ob .pv .process-view .layer.off{display:none}
+.ob .pv>.sheet{scroll-margin-top:12px}
+.ob .pv>.sheet :is(a,button,input,select,textarea){scroll-margin-bottom:80px}
 /* Keep requested help clear of the controls along the bottom on short displays. */
 .ob .pv .nb-tip{position:fixed;top:auto;bottom:76px;max-height:calc(100dvh - 100px);overflow:auto}
 /* No picture: a compact note, so the answer starts on the first screen. */
-.ob .pv .stage.flat{height:440px}
+.ob .pv .stage.flat:not(.process-view){height:440px}
 .ob .pv .stage.flat .no3d{height:170px;gap:4px;padding:12px}
 .ob .pv .stage.flat .no3d svg{display:none}
 .ob .pv .no3d.l-cost,.ob .pv .no3d.l-shop,.ob .pv .no3d.l-decide{transform:none}

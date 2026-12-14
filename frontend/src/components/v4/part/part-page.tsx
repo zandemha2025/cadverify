@@ -21,7 +21,7 @@ import { liveData, savedData } from "./data";
 import { openingQty, qtyWord, quantitiesOf, withQuantity } from "./model";
 import { urlSlot, type UrlSlot } from "./mesh-url";
 import { revisionForSession, type Revisions } from "./revision-link";
-import { PartView, type MeshSource } from "./part-view";
+import { PartView, showPartAnswer, type MeshSource } from "./part-view";
 import { ProgressPanel } from "./progress";
 import { busyView } from "./busy-state";
 import { PartUrlSync } from "./url-sync";
@@ -323,7 +323,10 @@ export function PartPage({ partKey }: { partKey: string }) {
           onOpenChange={(o) => setPanel(session.id, o)}
           action={
             !running ? (
-              <button className="btn ink sm" type="button" onClick={() => setPanel(session.id, false)}>
+              <button className="btn ink sm" type="button" onClick={() => {
+                setPanel(session.id, false);
+                showPartAnswer();
+              }}>
                 Open result
               </button>
             ) : undefined

@@ -161,11 +161,26 @@ async function openCosts(result, mobile) {
   await ready.tap();
   await panel.waitFor({state: "hidden"});
   await page.waitForLoadState("networkidle");
-  const costTab = page.getByRole("navigation", { name: "Questions about this part" }).getByRole("button", { name: /^Cost/ });
+  const modes = page.getByRole("navigation", { name: "Questions about this part" });
+  const costTab = modes.getByRole("button", { name: /^Cost/ });
+  const sheet = page.getByRole("complementary", { name: "The answer" });
+  const answerTitle = sheet.locator(".stitle").first();
   await frame(mobile ? "opened-320" : "opened-1440");
   assert.equal(await page.getByRole("button", { name: "Skip tips" }).count(), 0, "Open result must show the answer directly");
   assert(await unobstructed(costTab), "The Cost tab is covered after opening the result");
   if (mobile) {
+    assert(await unobstructed(answerTitle), "Open result must show the answer without scrolling past the model");
+    assert(await sheet.evaluate(el => el === document.activeElement), "Focus the result the visitor opened");
+    const preview = page.getByRole("region", { name: "The part", exact: true });
+    const model = preview.getByRole("button", { name: /^The part\. Drag/ });
+    await model.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await frame("model-320");
+    const [meta, body, tools] = await Promise.all([preview.locator(".hud"), model, preview.locator(".ptools")].map(el => el.boundingBox()));
+    assert(meta.y + meta.height <= body.y && body.y + body.height <= tools.y, "File details or controls overlap the model");
+    assert(await unobstructed(model), "Model interaction must stay visible");
+    await modes.getByRole("button", { name: /^Process/ }).tap();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "The answer");
+    assert(await unobstructed(answerTitle), "Process returns to the visible result");
     const header = page.locator("header.bar");
     const top = await header.locator(".brand, .check-action button, .bell, .av").evaluateAll(items =>
       items.map(item => { const r = item.getBoundingClientRect(); return r.top + r.height / 2; }));
@@ -173,7 +188,6 @@ async function openCosts(result, mobile) {
     assert(Math.max(...top) - Math.min(...top) < 2, "Account control wrapped onto its own line");
   }
   await costTab.tap();
-  const sheet = page.getByRole("complementary", { name: "The answer" });
   const group = sheet.getByText(/^At [\d,]+, cheapest first$/);
   await group.waitFor();
   async function verifyPrices() {

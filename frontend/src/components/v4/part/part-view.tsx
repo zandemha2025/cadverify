@@ -69,6 +69,18 @@ export interface MeshSource {
   server?: number | null;
 }
 
+/** The answer follows the model on phones. Move there only on a deliberate action. */
+export function showPartAnswer() {
+  requestAnimationFrame(() => {
+    const answer = document.querySelector<HTMLElement>(".pv > .sheet");
+    if (!answer) return;
+    answer.focus({ preventScroll: true });
+    if (window.matchMedia("(max-width:900px)").matches) {
+      answer.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  });
+}
+
 export function PartView({
   data: initial,
   session,
@@ -221,6 +233,7 @@ export function PartView({
     if (fx.value.view) fx.value.close();
     bodies?.setOpen(false);
     setLens(l);
+    if (l === "make" && window.matchMedia("(max-width:900px)").matches) showPartAnswer();
     if (l === "cost" && window.matchMedia("(max-width:900px)").matches) {
       // The chart follows the part on small screens. Take the visitor straight to its order sizes.
       requestAnimationFrame(() => {
@@ -383,7 +396,7 @@ export function PartView({
     <PartProvider value={value}>
       <FixProvider value={fx.value}>
       <main className={cx("world pv", lens === "cost" && !costOff && !interrupted && !!data.cost && qs.length > 0 && "price-view")} aria-label={data.fileName}>
-        <section className={cx("stage", showNo3d && "flat")} aria-label="The part">
+        <section className={cx("stage", showNo3d && "flat", lens === "make" && !fixOn && "process-view")} aria-label="The part">
           <div className="floor" />
           <div className="hud">
             {fixOn ? (
@@ -601,7 +614,7 @@ export function PartView({
         </section>
         {fixOn ? <FixStage has3d={has3d} part="key" /> : null}
 
-        <aside className="sheet" aria-label="The answer">
+        <aside className="sheet" aria-label="The answer" tabIndex={-1}>
           {/* Switching questions about this part must not discard its unsaved requirements. */}
           <div key={data.key ?? data.fileName} style={{ display: lens === "use" && !fixOn && !bodiesOn ? "contents" : "none" }}>
             <UseSheet />
