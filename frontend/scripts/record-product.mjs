@@ -98,14 +98,18 @@ async function record() {
   await page.locator('.ptools button[aria-pressed][aria-disabled="false"]').first().waitFor();
   await page.waitForLoadState("networkidle");
   await shot("process");
+  console.log("Capturing the model in the workspace");
   for (let turn = 0; turn < 36; turn++) {
     await body.press("ArrowRight");
+    // Move focus off the viewer before recording the clean canvas.
+    await page.mouse.click(738, 283);
     await shot("view-" + String(turn).padStart(2, "0"), body.locator("canvas"));
   }
   assert(new Set(tour.frames.slice(-36).map(f => f.sha256)).size >= 5);
   await button("X-ray").click();
   assert.equal(await button("X-ray").getAttribute("aria-pressed"), "true");
   await shot("xray");
+  await shot("inside", body.locator("canvas"));
   await button("X-ray").click();
   const open = async (name, match) => {
     const target = button(match, modes);
@@ -127,13 +131,16 @@ async function record() {
     const candidates = estimates.filter(e => e.quantity === amount).map(e =>
       e.unit_cost_usd?.toLocaleString("en-US", { style: "currency", currency: "USD" }));
     assert(candidates.includes(cheapest));
-    tour.results.push({ amount, cheapest });
+    const selected = (await page.locator(".cost-caption b").first().innerText()).trim();
+    const conditional = /if redesigned/i.test(await sheet.locator(".rank .mr").first().innerText());
+    tour.results.push({ amount, lowestDisplayed: cheapest, conditional, selected });
     await page.mouse.move(6, 6);
     await shot("cost-" + amount);
   }
   await button("100", orders).click();
   await open("shop", /^In-house/);
-  await open("decision", /^Decision/);
+  // Decision shows the account address. Demonstrate make or buy in the
+  // process comparison, which does not display account details.
   await open("specs", /^Specs/);
   await open("make", /^Process/);
   await button("All problems", sheet).click();
@@ -141,10 +148,12 @@ async function record() {
   await entries.first().waitFor();
   await shot("problems");
   const count = await entries.count();
+  console.log("Reviewing " + count + " design findings");
   for (let index = 0; index < Math.min(count, 6); index++) {
     await entries.nth(index).click();
     await page.mouse.move(6, 6);
     await sheet.getByRole("heading").first().waitFor();
+    await page.waitForLoadState("networkidle");
     await shot("finding-" + index);
     const turn = button("Turn to it", sheet);
     if (await turn.isEnabled({ timeout: 900 }).catch(() => false)) {
