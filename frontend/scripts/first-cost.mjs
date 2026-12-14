@@ -474,6 +474,77 @@ async function checkJobShop({ page, base, metal, frame, fits, visit }) {
   }
 }
 
+async function checkQuantityReturn({ page, base, metal, sheet, sizes, frame, fits, visit }) {
+  const part = "/app/part/" + metal.hash;
+  const endpoint = "/api/proxy/parts/" + metal.hash + "/recheck";
+  await sheet.getByLabel("Other quantity").fill("25");
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === endpoint),
+    sheet.getByRole("button", { name: /^Price 25\b/ }).click(),
+  ]);
+  assert(response.ok());
+  const receipt = await response.json();
+  await page.waitForURL(url => url.pathname === part && url.searchParams.get("qty") === "25" &&
+    url.searchParams.has("record"), { timeout: 90_000 });
+  let report = receipt;
+  if (response.status() === 202) {
+    const job = await page.context().request.get(base + "/api/proxy/checks/" + encodeURIComponent(receipt.check_id));
+    assert.equal(job.status(), 200);
+    report = (await job.json()).result;
+  }
+  const id = report.saved?.id;
+  assert(id && id !== metal.id && report.recheck.source === "kept" && report.recheck.mesh_hash === metal.hash);
+  const mill = report.estimates.find(e => e.quantity === 25 && e.process === "cnc_3axis");
+  assert(mill?.unit_cost_usd > 0 && mill.route_complete !== false && !mill.missing_operations?.length);
+  const price = money(mill.unit_cost_usd);
+  async function checkPrice() {
+    await sheet.getByText("At 25, cheapest first", { exact: true }).waitFor();
+    const url = new URL(page.url());
+    assert.equal(url.origin + url.pathname, base + part);
+    assert.deepEqual(url.searchParams.getAll("record"), [id]);
+    assert.equal(url.searchParams.get("lens"), "cost");
+    assert.equal(url.searchParams.get("qty"), "25");
+    assert.equal(await button(sizes, "25").getAttribute("aria-pressed"), "true");
+    const selected = sheet.locator(".rank").getByRole("button", { name: /^3-axis milling/, pressed: true });
+    assert.equal(await selected.locator(".c.num").innerText(), price);
+    const link = sheet.getByRole("link", { name: "Open the cost breakdown", exact: true });
+    const target = new URL(await link.getAttribute("href"), base);
+    assert.equal(target.origin + target.pathname, base + part + "/cost");
+    assert.deepEqual(target.searchParams.getAll("decision"), [id]);
+    assert.equal(target.searchParams.get("proc"), mill.process);
+    assert.equal(target.searchParams.get("material"), mill.material);
+    assert.equal(target.searchParams.get("q"), "25");
+  }
+  await checkPrice();
+  await frame("finished-repriced");
+  await page.locator(".hud").getByRole("link", { name: /^History/ }).click();
+  await page.waitForURL(url => url.pathname === part + "/history");
+  await page.getByRole("complementary", { name: "Decision history" }).waitFor();
+  await page.goBack();
+  await checkPrice();
+  await frame("finished-repriced-back");
+  await page.reload();
+  await checkPrice();
+  await frame("finished-repriced-reload");
+
+  await page.setViewportSize({ width: 320, height: 770 });
+  const ambiguous = new URL(page.url());
+  ambiguous.searchParams.append("record", metal.id);
+  await visit(ambiguous.pathname + ambiguous.search);
+  await page.getByRole("heading", { name: "Saved price unavailable" }).waitFor();
+  assert.equal(await sheet.count(), 0);
+  await fits();
+  await frame("finished-ambiguous-320");
+  await page.goBack();
+  await checkPrice();
+  await sheet.locator(".rank").scrollIntoViewIfNeeded();
+  await fits();
+  await frame("finished-repriced-320");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  return { quantity: 25, unitUsd: mill.unit_cost_usd, material: mill.material, sameRecordAfterBackAndReload: true,
+    ambiguousRecordRefused: true, restoredAtWidth: 320 };
+}
+
 export async function checkFinishedPrice({ page, base, proof, result, reprice, fits, frame }) {
   assert.equal(base, "http://localhost:3000");
   assert.equal(process.env.GITHUB_ACTIONS, "true");
@@ -537,6 +608,13 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   await note.scrollIntoViewIfNeeded();
   await fits();
   await frame("finished-cost");
+  const ranking = proof.current;
+  proof.current = "History, Back and reload keep the price for 25 on the new record";
+  const returned = await checkQuantityReturn({ page, base, metal, sheet, sizes, frame, fits, visit });
+  proof.checks.push({ name: proof.current, ...returned });
+  proof.current = ranking;
+  await visit("/app/part/" + metal.hash + "?" + new URLSearchParams({ record: metal.id, lens: "cost", qty: String(quantity) }));
+  await sheet.getByText("At 10,000, cheapest first", { exact: true }).waitFor();
   const evidence = await checkMillingEvidence({ sheet, metal, decision: false, frame, fits });
   const selected = evidence[1];
   const link = sheet.getByRole("link", { name: "Open the cost breakdown", exact: true });
