@@ -1,5 +1,6 @@
 """Offline ZIP replay controls. No database, object storage or signing key."""
 from copy import deepcopy
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -9,14 +10,23 @@ from src.services.batch_replay import MANIFEST_DIGEST, matches
 
 def _batch(**changes):
     return SimpleNamespace(**{
+        "id": 7, "org_id": "org-a",
         "user_id": 5, "job_type": "dfm", "input_mode": "direct_upload", "concurrency_limit": 10,
         "manifest_json": None, "webhook_url": None, "webhook_secret": None, **changes,
     })
 
 
+def _upload(**changes):
+    return SimpleNamespace(**{
+        "batch_id": 7, "org_id": "org-a", "user_id": 6, "status": "attached",
+        "prepared_at": None, "checksum_verified_at": None, "consumed_at": None, "terminal_at": None,
+        **changes,
+    })
+
+
 def _retry(batch, **changes):
     return matches(batch, **{
-        "user_id": 5, "job_type": "dfm", "concurrency_limit": 10, "metadata": {},
+        "upload": _upload(), "user_id": 5, "job_type": "dfm", "concurrency_limit": 10, "metadata": {},
         "catalog_key": "catalog_run", "webhook_url": None, "webhook_secret": None,
         "open_secret": lambda _: pytest.fail("unexpected secret read"), **changes,
     })
@@ -32,6 +42,26 @@ def test_lost_default_retry_is_the_same_job_only_for_the_original_submitter():
     assert not _retry(_batch(input_mode="zip"))
     assert not _retry(_batch(manifest_json=[]))
     assert not _retry(_batch(manifest_json={"catalog_run": {}}))
+
+
+def test_unpacked_zip_requires_the_original_upload_and_verified_preparation():
+    batch = _batch(input_mode="zip")
+    at = datetime.now(timezone.utc)
+    prepared = {"status": "prepared", "prepared_at": at, "checksum_verified_at": at}
+    assert _retry(batch, upload=_upload(**prepared))
+    # The submitter can have used a teammate's ZIP. Upload ownership alone can't reopen the batch.
+    assert not _retry(batch, upload=_upload(**prepared), user_id=6)
+    for stale in (
+        {"batch_id": None}, {"batch_id": 8}, {"org_id": "org-b"},
+        {"status": "attached"}, {"status": "preparing"}, {"status": "expired"},
+        {"prepared_at": None}, {"checksum_verified_at": None},
+        {"status": "consumed"}, {"status": "failed"},
+    ):
+        assert not _retry(batch, upload=_upload(**{**prepared, **stale})), stale
+    consumed = _upload(**{**prepared, "status": "consumed", "consumed_at": at, "terminal_at": at})
+    assert _retry(batch, upload=consumed)
+    assert not _retry(_batch(), upload=consumed)
+    assert _retry(batch, upload=_upload(**{**prepared, "status": "failed", "terminal_at": at}))
 
 
 def test_cost_retry_keeps_parsed_settings_and_binds_new_manifest_bytes():

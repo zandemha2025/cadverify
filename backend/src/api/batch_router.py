@@ -409,7 +409,7 @@ async def create_batch(
             # Recheck under the attachment lock. Another request may have won
             # between /catalog-runs preflight and this transaction.
             if batch is not None and not batch_replay.matches(
-                batch, user_id=user.user_id, job_type=job_type, concurrency_limit=concurrency_limit,
+                batch, upload=direct_upload, user_id=user.user_id, job_type=job_type, concurrency_limit=concurrency_limit,
                 metadata=direct_metadata, catalog_key=catalog_run_service.PENDING_KEY,
                 webhook_url=webhook_url, webhook_secret=webhook_secret,
                 open_secret=webhook_service.open_webhook_secret,

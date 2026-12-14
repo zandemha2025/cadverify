@@ -5,15 +5,32 @@ import hmac
 from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
-    from src.db.models import Batch
+    from src.db.models import Batch, DirectUpload
 
 
 MANIFEST_DIGEST = "direct_upload_manifest_sha256"
 
 
+def _matches_attachment(batch: Batch, upload: DirectUpload) -> bool:
+    if upload.batch_id is None or upload.batch_id != batch.id or upload.org_id != batch.org_id:
+        return False
+    if batch.input_mode == "direct_upload":
+        return upload.status in {"attached", "preparing", "failed"}
+    # Preparation commits the verified items and changes input_mode to zip so
+    # the coordinator reads extracted files. A posted ZIP lacks this checkpoint.
+    if batch.input_mode != "zip" or upload.prepared_at is None or upload.checksum_verified_at is None:
+        return False
+    if upload.status == "consumed":
+        return upload.consumed_at is not None
+    if upload.status == "failed":
+        return upload.terminal_at is not None
+    return upload.status == "prepared"
+
+
 def matches(
     batch: Batch,
     *,
+    upload: DirectUpload,
     user_id: int,
     job_type: str,
     concurrency_limit: int,
@@ -26,7 +43,7 @@ def matches(
     """The locked org-scoped upload identifies the bytes. Match the command too."""
     if (
         batch.user_id != user_id
-        or batch.input_mode != "direct_upload"
+        or not _matches_attachment(batch, upload)
         or batch.job_type != job_type
         or batch.concurrency_limit != concurrency_limit
         or batch.webhook_url != webhook_url
