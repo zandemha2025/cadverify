@@ -7,11 +7,12 @@
 export type Fact = { k: string; v: string };
 export type FactSection = { id: string; title: string; short?: string; note?: string; link?: { label: string; href: string }; rows: Fact[] };
 
-export const UPLOAD_LINE = "Your organization can see saved parts. Only upload files you have permission to share.";
+export const WORKSPACE_ACCESS = "Everyone in your workspace can see saved parts and costs.";
+export const UPLOAD_LINE = `${WORKSPACE_ACCESS} Only upload files you have permission to share.`;
 
 export const DATA_PAGE = {
   title: "Your files and data",
-  meta: ["Saved to your organization", "Sharing original CAD requires opting in", "CAD files excluded from model training"],
+  meta: ["Saved to your workspace", "Sharing original CAD requires opting in", "CAD files excluded from model training"],
 } as const;
 
 // analysis_service.py writes the source and costing mesh independently.
@@ -20,7 +21,7 @@ export const DATA_PAGE = {
 export const WHERE: FactSection = {
   id: "where",
   title: "Where your files are kept",
-  short: "ScaleCAD processes uploads on its servers and saves files and results for your organization.",
+  short: "ScaleCAD processes uploads on its servers and saves files and results in your workspace.",
   rows: [
     { k: "Incoming files", v: "Your browser can send large CAD files and batch ZIPs to temporary storage before a check. This can be in a different region from your saved files. Check both locations below." },
     { k: "Saved parts", v: "A check can save the original CAD file and a copy in millimetres for costing. Repairs create a new part and leave the original unchanged." },
@@ -32,13 +33,16 @@ export const WHERE: FactSection = {
   ],
 };
 
+// auth/org_context.py gives new individual accounts separate workspaces.
 // api/part_preview.py, api/cost_decisions.py and cost_decision_service.get_owned
 // use the active organization. Platform administrators can query audit logs.
+export const WORK_EMAIL_ACCESS = "A work email alone doesn’t give coworkers access.";
 export const WHO: FactSection = {
   id: "who",
   title: "Who can see them",
-  short: "Members of your organization can see saved parts. Share links and quote packages can give others access.",
+  short: `${WORKSPACE_ACCESS} Share links and quote packages can give others access.`,
   rows: [
+    { k: "Your workspace", v: `A new individual account starts with your own workspace. ${WORK_EMAIL_ACCESS} If you use an invitation or company sign-in, check the active workspace before uploading.` },
     { k: "Your organization", v: "Members, including viewers, can open saved parts in 3D and see checks and cost records. Membership in another organization gives no access to this workspace." },
     { k: "Downloads", v: "A quote request can include your CAD file in the package. A part share link can offer the original for download if you select it. Your team can also download repaired copies, Design Studio files and reports." },
     { k: "ScaleCAD staff", v: "Platform administrators can see accounts and audit logs across organizations. Logs can include emails, file names, check results and network addresses. The audit view does not display file contents." },

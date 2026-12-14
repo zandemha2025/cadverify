@@ -76,6 +76,8 @@ const entry = (signedIn = false) => main.getByRole("link", {
 const selectButton = page.getByTestId("home-drop").locator('input[type="file"]');
 const verifyPhone = page.getByRole("link", { name: "Verify phone", exact: true }).first();
 const account = page.getByRole("button", { name: "Create account", exact: true });
+const workspaceAudience = "Everyone in your workspace can see saved parts and costs.";
+const publicAudience = "A work email alone doesn’t give coworkers access. " + workspaceAudience;
 
 async function home(signedIn = false) {
   const response = await page.goto(base + "/", { waitUntil: "networkidle" });
@@ -112,18 +114,30 @@ async function tour(width) {
   await viewer.press("End");
   assert.equal(await viewer.getAttribute("aria-valuenow"), "350");
   await viewer.press("Home");
-  const { x, y, width: w, height: h } = await viewer.boundingBox();
-  await page.mouse.move(x + w * 0.5, y + h * 0.5);
-  await page.mouse.down();
-  await page.mouse.move(x + w * 0.76, y + h * 0.5, { steps: 5 });
-  await page.mouse.up();
+  const drag = async (dx, dy) => {
+    const { x, y, width: w, height: h } = await viewer.boundingBox();
+    await page.mouse.move(x + w * 0.5, y + h * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(x + w * (0.5 + dx), y + h * (0.5 + dy), { steps: 5 });
+    await page.mouse.up();
+  };
+  await drag(0.26, 0);
   assert.notEqual(await viewer.getAttribute("aria-valuenow"), "0");
   assert(!(await viewer.screenshot()).equals(before), "Dragging did not change the model");
   await frame("spin-" + width);
   await button("X-ray").tap();
   assert.equal(await button("X-ray").getAttribute("aria-pressed"), "true");
+  await viewer.tap();
+  assert.equal(await button("X-ray").getAttribute("aria-pressed"), "true", "A tap closed X-ray");
+  await drag(0, 0.24);
+  await drag(0.03, 0.24);
+  assert.equal(await button("X-ray").getAttribute("aria-pressed"), "true", "A vertical drag closed X-ray");
   await viewer.locator('img[src="/tour/inside.webp"]').evaluate(image => image.decode());
   await frame("inside-" + width);
+  await drag(0.26, 0);
+  assert.equal(await button("X-ray").getAttribute("aria-pressed"), "false", "Rotation should leave X-ray");
+  await button("X-ray").tap();
+  assert.equal(await button("X-ray").getAttribute("aria-pressed"), "true");
   await button("Rotate left").tap();
   assert.equal(await button("X-ray").getAttribute("aria-pressed"), "false");
 
@@ -193,19 +207,20 @@ async function tour(width) {
   const time = machine.getByRole("group", { name: "Available printer hours" });
   const hour = value => time.getByRole("button", { name: value + " h", exact: true });
   const verdict = machine.locator("figcaption");
+  const headline = verdict.locator("strong");
   assert.match(await machine.innerText(), /256 mm cube/);
   assert.match(await verdict.innerText(), /95 × 85 × 28 mm/);
   assert.match(await verdict.innerText(), /100 parts take an estimated 113 machine hours/);
-  assert.match(await verdict.innerText(), /33 hours short/);
+  assert.match(await headline.innerText(), /part fits.*33 hours short/is);
   assert.equal(await hour(80).getAttribute("aria-pressed"), "true");
   assert(await unobstructed(hour(120)));
   await frame("fit-" + width);
   await hour(120).tap();
   assert.equal(await hour(120).getAttribute("aria-pressed"), "true");
-  assert.match(await verdict.innerText(), /7 hours left/);
+  assert.match(await headline.innerText(), /part fits.*7 hours left/is);
   await frame("capacity-" + width);
   await hour(80).press("Enter");
-  assert.match(await verdict.innerText(), /33 hours short/);
+  assert.match(await headline.innerText(), /part fits.*33 hours short/is);
   await fits();
   const volume = main.locator("#quantity");
   await center(volume.locator("figure"));
@@ -257,10 +272,12 @@ async function tour(width) {
     assert((await comparison.locator("figcaption").innerText()).includes(range));
     const details = volume.locator("details");
     const expand = details.locator("summary");
+    assert.equal(await expand.innerText(), "Printing costs · " + cost + " each");
     await expand.press("Enter");
     await details.locator("dl").waitFor();
     assert.deepEqual(await details.locator("dd").allInnerTexts(), ["$5.88", "$2.92", "$0.90", labor]);
-    assert((await details.locator("p").innerText()).includes(range));
+    const printing = await details.locator("p").innerText();
+    assert(printing.includes("printing cost for " + n.toLocaleString("en-US") + " parts is " + range + " each"));
     await center(details);
     await frame("unit-cost-" + n + "-" + width);
     await expand.tap();
@@ -289,7 +306,7 @@ async function tour(width) {
   await fits();
   await frame("make-buy-" + width);
   const faq = main.locator('section[aria-labelledby="questions"] details');
-  assert.equal(await faq.count(), 6);
+  assert.equal(await faq.count(), 7);
   const sizeAnswer = faq.filter({ hasText: "How large can my file be?" });
   for (const item of await faq.all()) {
     await item.locator("summary").tap();
@@ -297,7 +314,13 @@ async function tour(width) {
     await fits();
   }
   assert.match(await sizeAnswer.innerText(), /2 GB.*lower limit.*before sending it.*unpacked first/s);
-  await center(main.locator("#before").locator(".."));
+  const usage = faq.filter({ hasText: "What counts as a free check?" });
+  assert.match(await usage.innerText(), /Free checks don’t reset.*new file uses 1 check.*same name and contents uses none/s);
+  await center(usage);
+  await frame("free-checks-" + width);
+  const audience = main.getByText(publicAudience);
+  await center(audience);
+  assert(await unobstructed(audience));
   assert.match(await main.innerText(), /Members can delete.*only if no one else.*Viewers can’t delete/);
   await frame("trust-" + width);
   await center(main.locator("#questions").locator(".."));
@@ -312,7 +335,8 @@ async function tour(width) {
   await page.waitForURL(base + "/security");
   const explanation = main.getByText(/ScaleCAD processes your design on its servers/).first();
   await explanation.waitFor();
-  assert.match(await explanation.innerText(), /Everyone in your organization/);
+  assert((await explanation.innerText()).includes(publicAudience));
+  assert.match(await main.innerText(), /your own workspace.*invitation.*company sign-in.*active workspace/s);
   await checkNoFileControls(page);
   await page.waitForFunction(() => scrollY === 0);
   assert(await explanation.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight),
@@ -324,7 +348,7 @@ async function tour(width) {
   await center(hosting.getByText(/^Temporary uploads · /));
   await fits();
   await frame("storage-locations-" + width);
-  verified({ submittedFiles: 0, configurationRows: 2 });
+  verified({ submittedFiles: 0, configurationRows: 2, workspaceExplained: true });
 
   step("Start from the sourcing comparison without losing the account action at " + width);
   await home();
@@ -924,6 +948,62 @@ async function result(file, action) {
   return { ...receipt, volume: geometry.volume_mm3 };
 }
 
+async function checkUploadNotice() {
+  const drop = page.getByTestId("home-drop");
+  const notice = drop.getByText(workspaceAudience);
+  const choose = drop.getByText("Choose file", { exact: true });
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /Only upload files you have permission to share/);
+  assert(await unobstructed(notice), "The workspace notice is covered");
+  assert(await unobstructed(choose), "Choose file is covered");
+  const copy = await notice.boundingBox();
+  const action = await choose.boundingBox();
+  assert(copy.y + copy.height <= action.y, "The workspace notice must precede Choose file");
+  return drop.getByRole("link", { name: "Your files and data", exact: true });
+}
+
+async function checkAllowance(width, height) {
+  const form = page.locator("#v4-signup");
+  const rule = form.locator("details").filter({ hasText: "What counts?" });
+  const toggle = rule.locator("summary");
+  const details = rule.locator("p");
+  const keyboard = width === 1440;
+  const email = form.locator('input[type="email"]');
+  const before = posts.length;
+  assert.match(await form.innerText(), /Free checks don’t reset/);
+  assert.equal(await details.isVisible(), false);
+  if (keyboard) {
+    await email.focus();
+    await email.press("Tab");
+    assert(await toggle.evaluate(el => document.activeElement === el));
+    await toggle.press("Enter");
+  } else {
+    await toggle.tap();
+  }
+  await details.waitFor();
+  assert.match(await details.innerText(), /new file uses 1 check.*same name and contents uses none.*quantities or materials.*delete a part/s);
+  await fits();
+  await frame("allowance-" + width);
+  if (keyboard) await toggle.press("Space");
+  else await toggle.tap();
+  await details.waitFor({ state: "hidden" });
+  if (keyboard) {
+    await toggle.press("Tab");
+    assert(await form.locator('input[type="password"]').evaluate(el => document.activeElement === el));
+  }
+  for (const [address, kind] of [["reader@company.example", "Work"], ["reader@gmail.com", "Personal"]]) {
+    await email.fill(address);
+    await form.getByText(kind + " email. Free checks don’t reset.", { exact: false }).waitFor();
+    assert.equal(await details.isVisible(), false);
+    await fits();
+  }
+  await email.fill("");
+  await toggle.getByText("Free to start", { exact: true }).waitFor();
+  assert(await account.evaluate((button, height) => button.getBoundingClientRect().bottom <= height, height));
+  assert.deepEqual(posts.slice(before).filter(path => [signup, validate, cost].includes(path)), []);
+  return { checksExplained: true, allowanceVia: keyboard ? "keyboard" : "touch", tiers: ["work","personal"] };
+}
+
 try {
   const finishPublic = watchPublicFiles(page);
   for (const [width, height] of [[1440, 900], [320, 568], [390, 844]]) {
@@ -964,9 +1044,20 @@ try {
     assert(disclosure.submitBottom <= height, "Signup notice and action must fit together");
     await fits();
     assert.equal(await page.locator('#v4-signup input[type="tel"]').count(), 0);
-    await page.getByText(/Previous checks count/).waitFor();
+    await page.getByText(/Free checks don’t reset/).waitFor();
     await frame("signup-" + width);
-    verified({ ...bounds, ...disclosure, width, fields: 2 });
+    const allowance = await checkAllowance(width, height);
+    if (width !== 390) {
+      await privacy.tap();
+      await page.waitForURL(base + "/privacy#collect");
+      const intro = main.getByText(publicAudience);
+      await center(intro);
+      assert(await unobstructed(intro));
+      await checkNoFileControls(page);
+      if (width === 320) await frame("privacy-audience-320");
+      disclosure.privacyAudience = true;
+    }
+    verified({ ...bounds, ...disclosure, ...allowance, width, fields: 2 });
     if (width !== 390) {
       await home();
       await tour(width);
@@ -998,14 +1089,17 @@ try {
     await page.getByRole("status").filter({ hasText: "Checking your invitation" }).waitFor();
     assert(await account.isDisabled());
     assert(await page.locator("#email").isDisabled());
+    assert.equal(await page.locator("#v4-signup .chipline").count(), 0);
   } finally {
     proceed();
   }
   await page.getByText("Joining Fixture team", { exact: true }).waitFor();
   assert(await page.locator("#email").evaluate(input => input.readOnly && input.value === "invited@shop.example"));
   assert(await account.isEnabled());
+  assert.equal(await page.locator("#v4-signup .chipline").count(), 0);
+  assert.doesNotMatch(await page.locator("#v4-signup").innerText(), /free checks|what counts|free to start/i);
   await page.unroute(invitation);
-  verified({ invitationWaited: true });
+  verified({ invitationWaited: true, skippedPersonalAllowance: true });
   step("A missing public link offers a readable way back");
   const missing = await page.goto(base + "/missing-website-journey", { waitUntil: "networkidle" });
   assert.equal(missing.status(), 404);
@@ -1093,8 +1187,18 @@ try {
   assert.equal(await page.getByRole("dialog").count(), 0);
   await fits();
   await page.getByTestId("home-drop").getByText(/starts the upload and check right away/).waitFor();
+  const files = await checkUploadNotice();
   await frame("workspace-390");
-  verified({ newAccounts: 1, mandatoryTours: 0, accountMatched: true });
+  await files.tap();
+  await page.waitForURL(base + "/app/account/data");
+  const data = page.getByRole("main", { name: "Your files and data", exact: true });
+  await data.getByText("Saved to your workspace", { exact: true }).waitFor();
+  const audience = data.getByRole("complementary", { name: "In short" }).getByText(workspaceAudience);
+  await center(audience);
+  assert(await unobstructed(audience));
+  assert.match(await audience.innerText(), /Share links and quote packages can give others access/);
+  await frame("workspace-audience-390");
+  verified({ newAccounts: 1, mandatoryTours: 0, accountMatched: true, noticeBeforePicker: true, dataAudience: true });
 
   step("The provider return uses the existing session and always opens this workspace");
   const handoffPath = "/login/complete?next=%2Fsettings%2Fdeveloper";
@@ -1143,6 +1247,7 @@ try {
   await page.setViewportSize({ width: 320, height: 568 });
   const drop = page.getByTestId("home-drop");
   await center(drop);
+  await checkUploadNotice();
   await frame("workspace-320");
   await select({ name: "empty.stl", mimeType: "model/stl", buffer: Buffer.alloc(0) });
   await drop.getByRole("alert").filter({ hasText: "empty" }).waitFor();
@@ -1159,7 +1264,7 @@ try {
   await drop.getByRole("alert").filter({ hasText: "over the 2 GB limit" }).waitFor();
   await fits();
   assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), [signup, signup]);
-  verified({ fileRequests: 0 });
+  verified({ fileRequests: 0, noticeBeforePicker: true });
 
   step("Compare a large STEP with the live checker limits before any file transfer");
   await drop.getByText(/Processing limits vary by file type/).waitFor();

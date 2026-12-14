@@ -14,11 +14,11 @@ test("not an address yet", () => {
   for (const v of ["", "austin", "austin@", "austin@acme", "a b@acme.com", "@acme.com"]) assert.equal(emailTier(v), null, v);
 });
 
-test("the limit follows each email and includes earlier checks", () => {
+test("the limit follows each email and explains that free checks don’t reset", () => {
   const free = { work: 15, personal: 3 };
-  assert.deepEqual(tierHint("a@acme-aero.com", free), { tone: "ok", chip: "Up to 15 free checks", text: "Work email. Previous checks count." });
-  assert.deepEqual(tierHint("a@gmail.com", free), { tone: "warn", chip: "Up to 3 free checks", text: "Personal email. Previous checks count." });
-  assert.deepEqual(tierHint("a", { work: 20, personal: 5 }), { tone: "unk", chip: "Free to start", text: "Up to 20 free checks per work email or 5 per personal email. Previous checks count." });
+  assert.deepEqual(tierHint("a@acme-aero.com", free), { tone: "ok", chip: "Up to 15 free checks", text: "Work email. Free checks don’t reset." });
+  assert.deepEqual(tierHint("a@gmail.com", free), { tone: "warn", chip: "Up to 3 free checks", text: "Personal email. Free checks don’t reset." });
+  assert.deepEqual(tierHint("a", { work: 20, personal: 5 }), { tone: "unk", chip: "Free to start", text: "Up to 20 free checks per work email or 5 per personal email. Free checks don’t reset." });
 });
 
 test("signup gives no number for an unconfirmed allowance", () => {
@@ -37,6 +37,9 @@ test("signup distinguishes a single check from a disabled tier", () => {
   assert.equal(tierHint("job@gmail.com", limits).chip, "No free checks");
   assert.match(freeCheckLimits(limits), /1 free check per work email only/);
   assert.doesNotMatch(tierHint("", { work: 0, personal: 0 }).chip, /free to start/i);
+  assert.doesNotMatch(freeCheckLimits({ work: 0, personal: 0 }), /reset/i);
+  assert.doesNotMatch(tierHint("me@gmail.com", limits).text, /reset/i);
+  assert.match(freeCheckLimits(limits), /Free checks don’t reset/);
   assert.match(freeCheckLimits({ work: 0, personal: 1 }), /1 free check per personal email only/);
 });
 
