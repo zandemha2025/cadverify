@@ -238,6 +238,9 @@ export function CatalogStartSheet({ access, onStarted }: { access: CatalogAccess
       router.push(R.batch(run.batch_id));
     } catch (err) {
       const e2 = err instanceof CatalogRunError ? err : new CatalogRunError(err instanceof Error ? err.message : "The run didn’t start.", 0, null, null);
+      if (e2.status === 409 && (e2.code === "batch_options_changed" || e2.code === "BATCH_UPLOAD_UNCONFIRMED")) {
+        setFiles([]);
+      }
       if (e2.code === "phone_verification_required") {
         setPhase({ k: "idle" });
         setPhoneOk(false);
@@ -490,7 +493,9 @@ export function CatalogStartSheet({ access, onStarted }: { access: CatalogAccess
             <div className="errc" role="alert">
               <b>{phase.title}</b>
               <span>{phase.message}</span>
-              {phase.code === "catalog_run_active" && phase.batchId ? (
+              {phase.code === "BATCH_UPLOAD_UNCONFIRMED" || phase.code === "batch_options_changed" ? (
+                <Link className="lk" href={R.many}>Check recent batches</Link>
+              ) : phase.code === "catalog_run_active" && phase.batchId ? (
                 <Link className="lk" href={R.batch(phase.batchId)}>
                   Open the run
                 </Link>

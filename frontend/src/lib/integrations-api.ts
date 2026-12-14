@@ -1,4 +1,5 @@
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch, workspaceFetchRequired } from "./workspace-binding";
 
 export interface IntegrationConnector {
   id: string;
@@ -67,7 +68,7 @@ async function readJson<T>(res: Response): Promise<T> {
 }
 
 export async function listIntegrationConnectors(): Promise<IntegrationConnector[]> {
-  const res = await fetch(`${API_BASE}/integrations/connectors`, {
+  const res = await workspaceFetch(`${API_BASE}/integrations/connectors`, {
     cache: "no-store",
   });
   const body = await readJson<{ connectors: IntegrationConnector[] }>(res);
@@ -75,7 +76,7 @@ export async function listIntegrationConnectors(): Promise<IntegrationConnector[
 }
 
 export async function listIntegrationRuns(): Promise<IntegrationRun[]> {
-  const res = await fetch(`${API_BASE}/integrations/runs?limit=25`, {
+  const res = await workspaceFetch(`${API_BASE}/integrations/runs?limit=25`, {
     cache: "no-store",
   });
   const body = await readJson<{ runs: IntegrationRun[] }>(res);
@@ -86,16 +87,21 @@ export async function createIntegrationRun({
   connectorId,
   mode,
   file,
+  requireWorkspace,
 }: {
   connectorId: string;
   mode: "dry_run" | "import";
   file: File;
+  requireWorkspace?: boolean;
 }): Promise<IntegrationRun> {
+  const bound = requireWorkspace || browserWorkspace.identity() !== null;
+  if (bound && !(await browserWorkspace.confirmUpload())) throw new Error(UNCONFIRMED_WORKSPACE);
+  const send = bound ? workspaceFetchRequired : workspaceFetch;
   const form = new FormData();
   form.set("connector_id", connectorId);
   form.set("mode", mode);
   form.set("file", file);
-  const res = await fetch(`${API_BASE}/integrations/runs`, {
+  const res = await send(`${API_BASE}/integrations/runs`, {
     method: "POST",
     body: form,
   });
@@ -104,7 +110,7 @@ export async function createIntegrationRun({
 }
 
 export async function listConnectorCredentials(connectorId: string): Promise<ConnectorCredentialProfile[]> {
-  const res = await fetch(`${API_BASE}/integrations/credential-profiles?connector_id=${encodeURIComponent(connectorId)}`, { cache: "no-store" });
+  const res = await workspaceFetch(`${API_BASE}/integrations/credential-profiles?connector_id=${encodeURIComponent(connectorId)}`, { cache: "no-store" });
   return (await readJson<{ profiles: ConnectorCredentialProfile[] }>(res)).profiles;
 }
 
@@ -112,19 +118,19 @@ export async function saveConnectorCredential(input: {
   connector_id: string; label: string; base_url: string;
   auth_type: ConnectorAuthType; secret: Record<string, string>;
 }): Promise<ConnectorCredentialProfile> {
-  const res = await fetch(`${API_BASE}/integrations/credential-profiles`, {
+  const res = await workspaceFetch(`${API_BASE}/integrations/credential-profiles`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
   });
   return (await readJson<{ profile: ConnectorCredentialProfile }>(res)).profile;
 }
 
 export async function probeConnectorCredential(id: string): Promise<ConnectorProbe> {
-  const res = await fetch(`${API_BASE}/integrations/credential-profiles/${encodeURIComponent(id)}/probe`, { method: "POST" });
+  const res = await workspaceFetch(`${API_BASE}/integrations/credential-profiles/${encodeURIComponent(id)}/probe`, { method: "POST" });
   return (await readJson<{ probe: ConnectorProbe }>(res)).probe;
 }
 
 export async function revokeConnectorCredential(id: string): Promise<ConnectorCredentialProfile> {
-  const res = await fetch(`${API_BASE}/integrations/credential-profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
+  const res = await workspaceFetch(`${API_BASE}/integrations/credential-profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
   return (await readJson<{ profile: ConnectorCredentialProfile }>(res)).profile;
 }
 
@@ -145,7 +151,7 @@ export async function runConnectorBom(id: string, input: {
     plant: string; application: string; explosion_date: string; explosion_level: number;
   };
 }): Promise<ConnectorBomRun> {
-  const res = await fetch(`${API_BASE}/integrations/credential-profiles/${encodeURIComponent(id)}/bom-runs`, {
+  const res = await workspaceFetch(`${API_BASE}/integrations/credential-profiles/${encodeURIComponent(id)}/bom-runs`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
   });
   return (await readJson<{ run: ConnectorBomRun }>(res)).run;

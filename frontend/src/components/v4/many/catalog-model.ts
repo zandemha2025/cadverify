@@ -871,6 +871,10 @@ export interface RunError {
 
 export function refusalTitle(e: RunError): string {
   switch (e.code) {
+    case "batch_options_changed":
+      return "This upload already has a job";
+    case "BATCH_UPLOAD_UNCONFIRMED":
+      return "Run creation isn’t confirmed";
     case "catalog_allowance_exceeded":
       return "More parts than your free run has left";
     case "catalog_run_active":

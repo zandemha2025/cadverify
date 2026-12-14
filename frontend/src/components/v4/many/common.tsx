@@ -8,6 +8,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { listBatches } from "@/lib/api/batch";
+import { useShell } from "../shell";
 import { TABS } from "../routes";
 import { Content, Sheet, World, cx } from "../ui";
 import "./many.css";
@@ -71,23 +72,12 @@ export type PilotAccess = "loading" | "pilot" | "gated" | "unknown";
  * is "unknown": the screen renders and the server answers for itself.
  */
 export function usePilotAccess(): [PilotAccess, () => void] {
-  const [access, setAccess] = React.useState<PilotAccess>("loading");
-  React.useEffect(() => {
-    let live = true;
-    fetch("/api/auth/me/usage", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((u: { plan?: string } | null) => {
-        if (!live) return;
-        if (!u || typeof u.plan !== "string") setAccess("unknown");
-        else setAccess(u.plan === "pilot" ? "pilot" : "gated");
-      })
-      .catch(() => live && setAccess("unknown"));
-    return () => {
-      live = false;
-    };
-  }, []);
-  const gate = React.useCallback(() => setAccess("gated"), []);
-  return [access, gate];
+  const { usage, uploadAccess } = useShell();
+  const [refused, setRefused] = React.useState(false);
+  const gate = React.useCallback(() => setRefused(true), []);
+  if (refused) return ["gated", gate];
+  if (!usage) return [uploadAccess === "pending" ? "loading" : "unknown", gate];
+  return [usage.plan === "pilot" ? "pilot" : "gated", gate];
 }
 
 /** True for the server's pilot-plan refusal, whatever shape the error took on the way here. */
