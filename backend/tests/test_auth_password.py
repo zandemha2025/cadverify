@@ -196,6 +196,21 @@ def _pilot_body(**overrides):
     return PilotRequestIn(**values)
 
 
+def _recorded_pilot():
+    from src.db.models import AuditLog
+
+    return AuditLog(
+        action="pilot.requested",
+        user_email="buyer@example.com",
+        detail_json={
+            "company": "Example Manufacturing",
+            "what": "Precision valve bodies",
+            "deployment": "cloud",
+            "source": "company_form",
+        },
+    )
+
+
 def _pilot_session(*, scalar=None) -> AsyncMock:
     session = AsyncMock()
     session.add = MagicMock()
@@ -237,14 +252,62 @@ async def test_pilot_request_commits_before_optional_notification(monkeypatch):
 async def test_pilot_request_replay_returns_same_receipt_without_write(monkeypatch):
     monkeypatch.delenv("RELEASE", raising=False)
     monkeypatch.delenv("TURNSTILE_SECRET", raising=False)
-    session = _pilot_session(scalar=91)
-    body = _pilot_body()
+    session = _pilot_session(scalar=_recorded_pilot())
+    body = _pilot_body(company=" Example Manufacturing ", what="Precision valve bodies ")
 
     result = await _call_pilot(body, session)
 
     assert result == {"status": "received", "receipt": str(body.request_id)}
     session.add.assert_not_called()
     session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("concurrent", [False, True])
+@pytest.mark.parametrize("change", [
+    {"email": "edited@example.com"}, {"company": "New name"},
+    {"what": "Different question"}, {"deployment": "vpc"},
+])
+async def test_pilot_receipt_does_not_confirm_different_details(monkeypatch, concurrent, change):
+    from sqlalchemy.exc import IntegrityError
+
+    monkeypatch.delenv("RELEASE", raising=False)
+    monkeypatch.delenv("TURNSTILE_SECRET", raising=False)
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    original = _recorded_pilot()
+    session = _pilot_session(scalar=original)
+    if concurrent:
+        session.scalar.side_effect = [None, original]
+        session.commit.side_effect = IntegrityError("duplicate receipt", None, Exception())
+    with pytest.raises(HTTPException) as error:
+        await _call_pilot(_pilot_body(**change), session)
+    assert error.value.status_code == 409
+    assert error.value.detail["code"] == "pilot_request_changed"
+    assert "buyer@example.com" not in str(error.value.detail)
+    assert session.add.call_count == int(concurrent)
+    assert session.rollback.await_count == int(concurrent)
+
+
+@pytest.mark.asyncio
+async def test_pilot_notification_does_not_copy_contact_details(monkeypatch):
+    monkeypatch.delenv("RELEASE", raising=False)
+    monkeypatch.delenv("TURNSTILE_SECRET", raising=False)
+    monkeypatch.setenv("RESEND_API_KEY", "fixture")
+    monkeypatch.setenv("RESEND_FROM", "sender@example.test")
+    monkeypatch.setenv("PILOT_INBOX", "inbox@example.test")
+    session = _pilot_session()
+    body = _pilot_body()
+    with patch("resend.Emails.send", return_value={"id": "fixture-id"}) as send, patch("resend.api_key"):
+        result = await _call_pilot(body, session)
+    send.assert_called_once()
+    assert result["notification"] == "notified"
+    assert session.commit.await_count == 2
+    original, event = [call.args[0] for call in session.add.call_args_list]
+    assert original.user_email == body.email and original.ip_address
+    assert event.action == "pilot.notification_sent"
+    assert event.resource_id == original.resource_id == str(body.request_id)
+    assert "@" not in event.user_email and event.ip_address is None and event.user_agent is None
+    assert event.detail_json == {"provider": "resend", "delivery_id": "fixture-id"}
 
 
 @pytest.mark.asyncio
@@ -269,7 +332,7 @@ async def test_pilot_request_concurrent_unique_collision_is_idempotent(monkeypat
     monkeypatch.delenv("RELEASE", raising=False)
     monkeypatch.delenv("TURNSTILE_SECRET", raising=False)
     session = _pilot_session()
-    session.scalar = AsyncMock(side_effect=[None, 92])
+    session.scalar = AsyncMock(side_effect=[None, _recorded_pilot()])
     session.commit = AsyncMock(
         side_effect=IntegrityError("duplicate receipt", params=None, orig=Exception())
     )

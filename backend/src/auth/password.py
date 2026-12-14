@@ -259,16 +259,35 @@ async def create_pilot_request(
     if not company or not what:
         raise _err(400, "pilot_request_incomplete", "Complete every required field.")
 
-    # Same request id => same receipt and no duplicate inbox notification.
-    existing = await session.scalar(
-        select(AuditLog.id)
-        .where(
-            AuditLog.action == "pilot.requested",
-            AuditLog.resource_id == receipt,
+    # A retry confirms only the details that were actually saved. Never return
+    # the contents of a prior request to the holder of a receipt number.
+    details = {
+        "company": company,
+        "what": what,
+        "deployment": body.deployment,
+        "source": "company_form",
+    }
+
+    async def already_received() -> bool:
+        existing = await session.scalar(
+            select(AuditLog)
+            .where(
+                AuditLog.action == "pilot.requested",
+                AuditLog.resource_id == receipt,
+            )
+            .limit(1)
         )
-        .limit(1)
-    )
-    if existing is not None:
+        if existing is None:
+            return False
+        if existing.user_email != email_norm or existing.detail_json != details:
+            raise _err(
+                409,
+                "pilot_request_changed",
+                "This receipt can’t confirm those details. Start a new request.",
+            )
+        return True
+
+    if await already_received():
         return {"status": "received", "receipt": receipt}
 
     user_agent = (request.headers.get("user-agent") or "")[:500] or None
@@ -280,12 +299,7 @@ async def create_pilot_request(
             action="pilot.requested",
             resource_type="pilot_request",
             resource_id=receipt,
-            detail_json={
-                "company": company,
-                "what": what,
-                "deployment": body.deployment,
-                "source": "company_form",
-            },
+            detail_json=details,
             ip_address=ip,
             user_agent=user_agent,
             result_summary="received",
@@ -301,15 +315,7 @@ async def create_pilot_request(
         # uq_audit_log_pilot_request_receipt. The losing transaction returns the
         # same durable receipt and must not send a second notification.
         await session.rollback()
-        concurrent = await session.scalar(
-            select(AuditLog.id)
-            .where(
-                AuditLog.action == "pilot.requested",
-                AuditLog.resource_id == receipt,
-            )
-            .limit(1)
-        )
-        if concurrent is not None:
+        if await already_received():
             return {"status": "received", "receipt": receipt}
         raise
 
@@ -349,15 +355,16 @@ async def create_pilot_request(
                 AuditLog(
                     user_id=None,
                     org_id=None,
-                    user_email=email_norm,
+                    # The receipt links to the original contact. A delayed
+                    # provider response must not restore erased personal data.
+                    user_email="pilot notification",
                     action="pilot.notification_sent",
                     resource_type="pilot_request",
                     resource_id=receipt,
                     detail_json={
                         "provider": "resend",
-                        "delivery_id": getattr(sent, "id", None),
+                        "delivery_id": sent.get("id") if isinstance(sent, dict) else getattr(sent, "id", None),
                     },
-                    ip_address=ip,
                     result_summary="notified",
                 )
             )
