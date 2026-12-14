@@ -1214,12 +1214,54 @@ try {
     page.off("request", watchFile);
   }
 
-  step("Returning user chooses a different file in the workspace");
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(base + "/app", { waitUntil: "networkidle" });
+  step("Review an archive locally from the top bar, then confirm only the intended part");
+  await page.setViewportSize({ width: 320, height: 568 });
+  const [membership] = await Promise.all([
+    expectStatus(page.waitForResponse(r => pathOf(r) === "/api/proxy/orgs" && r.request().method() === "GET")),
+    page.goto(base + "/app", { waitUntil: "domcontentloaded" }),
+  ]);
+  const team = (await membership.json()).organizations.find(o => o.is_active);
+  assert(team?.name);
   const next = page.locator(".check-action").getByRole("button", { name: "Check a part", exact: true });
   const second = makePart("Cover.stl", 32);
-  const two = await result(second, () => select(second, next));
+  const { transfers: reviewTransfers, recordTransfer: watchReview } = watchFileTransfers();
+  const confirm = zone.getByRole("button", { name: "Check it", exact: true });
+  try {
+    const archive = async (name, entries) => {
+      const zip = await storedZip(entries.map(name => ({ name, data: new Blob([second.buffer]) })));
+      return { name, mimeType: "application/zip", buffer: Buffer.from(await zip.arrayBuffer()) };
+    };
+    await select(await archive("assembly.zip", ["left.stl", "部品/right.stl"]), next);
+    await zone.getByText(/This ZIP contains 2 CAD files/).waitFor();
+    assert.equal(await confirm.count(), 0);
+    await center(zone.getByText("assembly.zip", { exact: true }));
+    await frame("top-zip-320");
+
+    // Choose again from the same top bar while the check page is already open.
+    await select(await archive("part.zip", ["left.stl", "notes.txt"]), next);
+    await zone.getByText(/uploads the entire ZIP/).waitFor();
+    await confirm.waitFor();
+    await center(confirm);
+    await frame("whole-zip-320");
+    await zone.getByRole("button", { name: "Choose another", exact: true }).tap();
+    await choose.waitFor();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await select(second, next);
+    await zone.getByText(second.name, { exact: true }).waitFor();
+    await zone.getByText(/uploads this file/).waitFor();
+    await confirm.waitFor();
+    assert.equal(await zone.locator("bdi").innerText(), team.name);
+    await center(confirm);
+    assert(await unobstructed(confirm));
+    await frame("top-review-1440");
+    assert.deepEqual(reviewTransfers, []);
+    assert.deepEqual(posts.filter(path => [validate, cost].includes(path)), [validate, cost]);
+    verified({ topBarReview: true, workspaceMatched: true, multipleParts: 2, wholeZipNotice: true, fileRequests: 0 });
+  } finally {
+    page.off("request", watchReview);
+  }
+  step("Check the confirmed part from the top bar and reopen the saved record");
+  const two = await result(second, () => confirm.click());
   assert.notEqual(one.id, two.id);
   assert(Math.abs(two.volume - 7680) < 0.01);
   await frame("second-result");

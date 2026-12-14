@@ -1,11 +1,9 @@
 "use client";
 
 /**
- * Home's drop target (board P1 "Start"): one CAD file goes to the check page
- * (gzipped, or a ZIP holding one part, too: the worker unpacks it); several
- * files, or a ZIP of several parts, go to a new catalog run, already picked;
- * anything else is named and refused. "Paste a link" takes a share link
- * instead; the check page imports it (the server fetches the file).
+ * Home checks a single CAD file when the visitor chooses or drops it.
+ * ZIP files get a review step. Multiple parts can enter catalog review.
+ * A pasted share link asks the server to fetch the file.
  * Drag-over shows "Drop to check it". The file or link is handed over in memory only.
  */
 import * as React from "react";
@@ -46,7 +44,7 @@ export function useHomeDrop() {
     if (current !== selection.current) return;
     setDrop(choice);
     if (choice.kind === "ok") {
-      setPendingFile(files[0]);
+      setPendingFile(files[0], "check");
       router.push(R.check);
     }
   };
@@ -59,7 +57,7 @@ export function useHomeDrop() {
   const review = drop?.kind === "many" && canStartBatch(batch) ? () => handOff(drop.files) : null;
   const message = !drop ? null : drop.kind === "bad" ? drop.text
     : drop.kind === "many" ? batchPrompt(batch, drop.files.length, drop.parts)
-    : "Checking now";
+    : /\.zip$/i.test(drop.name) ? "Opening ZIP review" : "Checking now";
   return { drag, setDrag, take, over, drop, batch, review, message };
 }
 
@@ -102,7 +100,7 @@ export function DropZone() {
       data-testid="home-drop"
     >
       <b>{linking ? "Paste a share link" : title}</b>
-      <span>STEP, STL or IGES · one file, or a .zip or .gz of it</span>
+      <span>Choose a STEP, STL, IGES or GZ to upload now. ZIP files wait for review.</span>
       {linking ? (
         <LinkForm
           compact

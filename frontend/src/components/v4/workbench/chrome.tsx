@@ -269,7 +269,7 @@ function NeedFileHost({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => {
                   // A different file is another part: Check a part checks it, priced like this one.
-                  if (ask.other) setPendingFile(ask.other);
+                  if (ask.other) setPendingFile(ask.other, "check");
                   setAsk(null);
                   router.push(carriedCheckHref(shownQty));
                 }}

@@ -151,7 +151,7 @@ export function GetStarted({ onClose }: { onClose: () => void }) {
               e.target.value = "";
               if (!f) return;
               rememberWelcomeSeen();
-              setPendingFile(f);
+              setPendingFile(f, "review");
               router.push(R.check);
             }}
           />
