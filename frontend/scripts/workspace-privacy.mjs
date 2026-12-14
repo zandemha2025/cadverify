@@ -46,6 +46,17 @@ export async function assertAccount(page, email) {
   assert(label?.split(",", 1)[0] === "Account: " + email, "Unexpected signed-in account");
 }
 
+export function sendsPartData(request) {
+  const url = new URL(request.url());
+  return request.method() === "PUT" || /multipart\/form-data/i.test(request.headers()["content-type"] ?? "") ||
+    url.searchParams.has("mesh_hash") || url.href.includes("waiting.stl") ||
+    (url.pathname.startsWith("/api/proxy/") && (
+      !["GET", "HEAD", "OPTIONS"].includes(request.method()) ||
+      url.pathname.startsWith("/api/proxy/validate") ||
+      url.pathname.includes("/uploads/multipart") || /[a-f0-9]{64}/i.test(url.href)
+    ));
+}
+
 async function run(browser, proof) {
   const { BoxGeometry, Mesh } = await import("three");
   const { STLExporter } = await import("three/addons/exporters/STLExporter.js");
@@ -317,15 +328,15 @@ async function run(browser, proof) {
     await page.locator("button.obj canvas").waitFor();
     await clean();
   }
-  // Pick a local part but leave it on the review screen. The other tab will
-  // switch workspaces or accounts before the visitor clicks Check it.
-  async function stageInAnotherTab() {
+  // Switch once with a file still on the review screen and once between
+  // the real limit response and the final membership check.
+  async function stageInAnotherTab(afterLimits) {
     const tab = await context.newPage();
     tab.setDefaultTimeout(30_000);
     tab.on("pageerror", () => errors++);
     const submissions = [];
     tab.on("request", r => {
-      if (r.method() === "POST" && pathname(r).startsWith("/api/proxy/")) submissions.push(pathname(r));
+      if (sendsPartData(r)) submissions.push(r.method());
     });
     await tab.goto("/app/check");
     const drop = tab.getByRole("group", { name: "Drop a CAD file here" });
@@ -333,14 +344,33 @@ async function run(browser, proof) {
     await pending.setFiles({ name: "waiting.stl", mimeType: "model/stl", buffer });
     const start = button("Check it", drop);
     await start.waitFor();
+    const limits = base + "/api/proxy/uploads/capabilities?purpose=part";
+    const boundGet = url => tab.waitForResponse(r => r.url() === url && r.request().method() === "GET" &&
+      r.request().headers()["x-scalecad-workspace-id"] === home);
+    if (afterLimits) {
+      await tab.evaluate(endpoint => {
+        const json = Response.prototype.json;
+        Response.prototype.json = async function () {
+          const body = await json.call(this);
+          if (this.url === endpoint) {
+            Response.prototype.json = json;
+            await new Promise(resolve => { window.resumeLimits = resolve; });
+          }
+          return body;
+        };
+      }, limits);
+      const [allowed] = await Promise.all([expectStatus(boundGet(limits)), start.click()]);
+      assert.equal(allowed.request().headers()["x-scalecad-account-id"], String(ownerId));
+      await tab.waitForFunction(() => typeof window.resumeLimits === "function");
+    }
     return async change => {
-      step("A second tab's " + change + " stops a pending file before transfer");
+      const gate = afterLimits ? "membership" : "limits";
+      step("A second tab's " + change + " stops a pending file at " + gate);
       const [check] = await Promise.all([
-        tab.waitForResponse(r => pathname(r) === orgs && r.request().method() === "GET" &&
-          r.request().headers()["x-scalecad-workspace-id"] === home),
-        start.click(),
+        expectStatus(boundGet(afterLimits ? base + orgs : limits), 409),
+        afterLimits ? tab.evaluate(() => window.resumeLimits()) : start.click(),
       ]);
-      assert.equal(check.status(), 409);
+      assert.equal(check.request().postData(), null);
       assert.equal(check.request().headers()["x-scalecad-account-id"], String(ownerId));
       assert.equal(check.headers()["x-scalecad-workspace-changed"], "1");
       const headline = tab.getByRole("heading", { name: "Your workspace changed" });
@@ -351,7 +381,7 @@ async function run(browser, proof) {
       const message = await main.innerText();
       assert.match(message, /Check the account and organization/);
       assert.doesNotMatch(message, /@|\.stl|[0-9a-f]{20}/i);
-      const name = "changed-" + change;
+      const name = "changed-" + change + (afterLimits ? "-after-limits" : "");
       const bytes = await main.screenshot({ animations: "disabled" });
       await writeFile(new URL(name + ".png", out), bytes);
       proof.frames.push({ name, sha256: hash(bytes) });
@@ -363,14 +393,16 @@ async function run(browser, proof) {
       await tab.getByTestId("home-drop").waitFor();
       assert.deepEqual(submissions, []);
       await tab.close();
-      verified({ membership: check.status(), fileRequests: 0, reopened: true });
+      verified({ [gate]: check.status(), fileRequests: 0, reopened: true });
     };
   }
 
-  const changingWorkspace = await stageInAnotherTab();
+  const changingWorkspace = await stageInAnotherTab(false);
+  const afterWorkspaceLimits = await stageInAnotherTab(true);
   await seedLegacy();
   await switchOrg(home, other);
   await changingWorkspace("organization");
+  await afterWorkspaceLimits("organization");
   step("The other workspace loses access to the saved link and legacy copies");
   await denied("other-workspace");
   step("Returning to the original workspace reopens the authorized model");
@@ -390,7 +422,8 @@ async function run(browser, proof) {
     assert.equal(await page.evaluate(() => sessionStorage.getItem("scalecad.signup-phone")), null);
     assert.equal((await get(orgs)).status(), 401);
   }
-  const changingAccount = await stageInAnotherTab();
+  const changingAccount = await stageInAnotherTab(false);
+  const afterAccountLimits = await stageInAnotherTab(true);
   await seedLegacy();
   await signOut();
   const secondId = (await api("/api/auth/signup", account())).user.id;
@@ -400,6 +433,7 @@ async function run(browser, proof) {
   assert(next.active_org_id && ![home, other].includes(next.active_org_id));
   await page.setViewportSize({ width: 390, height: 844 });
   await changingAccount("account");
+  await afterAccountLimits("account");
   step("A different sign-in in this browser cannot open the old model");
   await denied("different-account-phone");
   step("Billing cannot proceed on a different account in the same browser");
