@@ -22,12 +22,16 @@ import { hoursText, massText, routeResources, runLine } from "./resources";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
 import { ReadOnlyLine, useReadOnly } from "../read-only";
-import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price";
+import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice, supplierDollars } from "./buy-price";
 
 const LABEL: Record<string, string> = { inhouse: "Make in-house", outside: "Make outside", acquire: "Acquire capability", redesign: "Redesign", supplier: "Keep buying from our supplier" };
 
 /** An outcome on the list: the engine's routes, plus "Keep buying from our supplier", which names none of ScaleCAD's. */
 type Option = DecideOption;
+
+function optionPrice(option: Option) {
+  return option.kind === "supplier" && option.cost != null ? supplierDollars(option.cost) : money(option.cost);
+}
 
 /** The part's yearly quantity (its parts list, or set on the part). */
 function yearlyOf(ctx: { resolved_annual_volume?: number | null; annual_volume?: number | null } | null | undefined): number | null {
@@ -165,7 +169,7 @@ export function DecideTicket() {
   return (
     <div className="ticket">
       <span style={{ color: "var(--ink3)", fontSize: 13 }}>{chosen ? `${lead}${chosen.label} · ${chosen.sub.split(" · ").slice(0, 2).join(" · ")}` : "Nothing chosen yet"}</span>
-      <span className="big num">{hoursFirst && r ? `${hoursText(r.hoursRun)} machine time` : chosen?.cost != null ? `${money(chosen.cost)} each` : "—"}</span>
+      <span className="big num">{hoursFirst && r ? `${hoursText(r.hoursRun)} machine time` : chosen?.cost != null ? `${optionPrice(chosen)} each` : "—"}</span>
       <span style={{ color: "var(--ink2)", fontSize: 13.5 }}>
         {inText(facts.join(" · "), unit)}{env && (env.sour_service || env.corrosive || env.max_temp_c != null) ? " · for the declared service conditions" : ""}
       </span>
@@ -261,24 +265,26 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const ih = views.find((v) => v.tone === "ok" && v.cost != null);
   const out = opts.find((o) => o.kind === "outside" && !o.off);
   const pair = pairAt(p.data.cost, p.q);
+  const usingSupplierPrice = (p.data.context?.buy_price?.usd_each ?? 0) > 0;
+  const outsideLabel = usingSupplierPrice ? "Outside estimate" : "Cheapest outside";
   const figs: FigItem[] = [];
   if (pair && !p.costOff) {
     // The engine's own comparison: the cheapest route on a machine of yours next to the cheapest outside one.
     const mine = pair.in_house;
     const mr = resOf({ process: mine.process, quantity: p.q, material: mine.material });
-    const pickNote = pair.pick === "in_house" ? " · ScaleCAD’s pick" : "";
+    const pickNote = !usingSupplierPrice && pair.pick === "in_house" ? " · ScaleCAD’s pick" : "";
     if (mr?.hoursRun != null) {
       const mat = mr.kgRun != null ? ` · ${massText(mr.kgRun)} ${mr.grade}` : "";
       figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: hoursText(mr.hoursRun), s: `machine time on your ${mine.machine ?? methodName(mine.process)}${mat} · ${money(mine.unit_cost_usd)} each · ${days(mine.lead_low_days, mine.lead_high_days)}${pickNote}`, tone: "ok" });
     } else figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: money(mine.unit_cost_usd), s: `${mine.machine ?? methodName(mine.process)} · ${days(mine.lead_low_days, mine.lead_high_days)}${pickNote}`, tone: "ok" });
-    if (pair.outside) figs.push({ k: "Cheapest outside", v: money(pair.outside.unit_cost_usd), s: `${methodName(pair.outside.process)} · ${days(pair.outside.lead_low_days, pair.outside.lead_high_days)}${pair.pick === "outside" ? " · ScaleCAD’s pick" : ""}` });
+    if (pair.outside) figs.push({ k: outsideLabel, v: money(pair.outside.unit_cost_usd), s: `${methodName(pair.outside.process)} · ${days(pair.outside.lead_low_days, pair.outside.lead_high_days)}${!usingSupplierPrice && pair.pick === "outside" ? " · ScaleCAD’s pick" : ""}` });
   } else {
     const ihr = ih ? resOf({ process: ih.process, quantity: p.q }) : null;
     if (ih && ihr?.hoursRun != null) figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: hoursText(ihr.hoursRun), s: `machine time on your ${ih.name}${ihr.kgRun != null ? ` · ${massText(ihr.kgRun)} ${ihr.grade}` : ""} · ${money(ih.cost)} each` });
     else if (ih) figs.push({ k: `In-house at ${qtyWord(p.q)}`, v: money(ih.cost), s: ih.name });
     else if (views.some((v) => v.verdict === "Can't confirm")) figs.push({ k: "In-house", v: "Can't confirm", s: "a machine of yours may fit; declare what it needs on Your shop" });
     else figs.push({ k: "In-house", v: "None", s: p.data.machines.length ? "nothing of yours can make it" : "no machines declared", tone: "bad" });
-    if (out?.cost != null) figs.push({ k: "Cheapest outside", v: money(out.cost), s: out.sub.split(" · ")[0] });
+    if (out?.cost != null) figs.push({ k: outsideLabel, v: money(out.cost), s: out.sub.split(" · ")[0] });
   }
   const owner = user?.email ?? "you";
   const crossover = p.data.cost ? toolingCrossover(p.data.cost) : null;
@@ -313,7 +319,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const yearlyPriced = yearly != null && p.qs.includes(yearly);
   const specsMust = mustHold(normalizeSpecs(p.data.context?.part_specs ?? null));
   const recText = gov?.user_disposition
-    ? `Recorded: ${LABEL[gov.user_disposition] ?? gov.user_disposition}${basis && !basis.supplier ? `, ${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : ""} · ${gov.disposition_updated_at ? new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : ""} · ${basis?.quantity ? `${qtyWord(basis.quantity)} parts · ` : "quantity not recorded · "}${basis?.supplier && basis.usd_each != null ? `${money(basis.usd_each)} each · ` : ""}${shortId(id)}`
+    ? `Recorded: ${LABEL[gov.user_disposition] ?? gov.user_disposition}${basis && !basis.supplier ? `, ${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : ""} · ${gov.disposition_updated_at ? new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : ""} · ${basis?.quantity ? `${qtyWord(basis.quantity)} parts · ` : "quantity not recorded · "}${basis?.supplier && basis.usd_each != null ? `${supplierDollars(basis.usd_each)} each · ` : ""}${shortId(id)}`
     : "";
   return (
     <>
@@ -346,7 +352,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 <b style={{ fontWeight: 600 }}>ScaleCAD’s pick:</b> keep buying. {keepBuying}
               </p>
-            ) : pair && !p.costOff ? (
+            ) : pair && !p.costOff && !usingSupplierPrice ? (
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 <b style={{ fontWeight: 600 }}>ScaleCAD’s pick:</b> {pickWhy(pair, p.q)}
               </p>
@@ -385,7 +391,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
                       {takes ? <small className="num">{`${takes} for ${qtyWord(o.route?.quantity ?? p.q)}`}</small> : null}
                     </span>
                     <span />
-                    <span className="c num">{p.costOff || o.cost == null ? "" : money(o.cost)}</span>
+                    <span className="c num">{p.costOff || o.cost == null ? "" : optionPrice(o)}</span>
                   </button>
                 );
               })}
@@ -536,6 +542,7 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
   const [err, setErr] = React.useState<string | null>(null);
   const priceId = React.useId();
   const perId = React.useId();
+  const hintId = React.useId();
   const key = p.data.key;
   const yearly = p.data.context?.resolved_annual_volume ?? p.data.context?.annual_volume ?? null;
   const compare = buyCompareText(stored, make, yearly);
@@ -588,12 +595,15 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
         >
           <label htmlFor={priceId}>
             Price, US dollars
-            <input id={priceId} inputMode="decimal" autoComplete="off" placeholder="12.40" value={price} onChange={(e) => setPrice(e.target.value)} />
+            <input id={priceId} autoComplete="off" placeholder="12.40" aria-describedby={hintId} value={price} onChange={(e) => { setPrice(e.target.value); setErr(null); }} />
           </label>
           <label htmlFor={perId}>
             Per
-            <input id={perId} inputMode="numeric" autoComplete="off" placeholder="1" value={per} onChange={(e) => setPer(e.target.value)} />
+            <input id={perId} inputMode="numeric" autoComplete="off" placeholder="1" aria-describedby={hintId} value={per} onChange={(e) => { setPer(e.target.value); setErr(null); }} />
           </label>
+          <p id={hintId} className="bp-cmp" style={{ gridColumn: "1 / -1" }}>
+            Use a decimal point, as in 12.40. Enter the number of parts the price covers, or leave Per blank for one.
+          </p>
           <span className="bp-acts">
             <button className="btn sm ink" type="submit" disabled={busy}>
               {busy ? "Saving…" : "Save"}

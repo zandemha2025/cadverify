@@ -26,6 +26,49 @@ test("a typed price is read in dollars with an optional per count", () => {
   assert.match(String(readTypedPrice("3", "1.5")), /how many parts/);
 });
 
+test("a comma or pasted foreign amount cannot silently change the supplier price", () => {
+  for (const value of ["12,40", "12,400", "$12,40", "1.234,56", "1,2,3", "1 234", "1\u202f234,56",
+    "١٢٫٤٠", "１２.４０", "12，40", "1e3", "0x10", "1$2", "1USD2", "USD $10", "0", "10000001", "0.12345"]) {
+    const error = readTypedPrice(value, "1");
+    assert.equal(typeof error, "string", value);
+    assert.match(String(error), /US dollars.*12\.40/, value);
+  }
+  assert.deepEqual(readTypedPrice("  $1,250.00  ", "100"), { price_usd: 1250, per: 100 });
+  assert.deepEqual(readTypedPrice("1,250.00", "100"), { price_usd: 1250, per: 100 });
+  assert.deepEqual(readTypedPrice("USD 0.0124", "2"), { price_usd: 0.0124, per: 2 });
+  assert.deepEqual(readTypedPrice("10000000 USD", "10000000"), { price_usd: 10000000, per: 10000000 });
+  assert.equal(readTypedPrice("  ", "1"), null);
+});
+
+test("the per count must be a whole number of parts, without locale substitutions", () => {
+  for (const count of ["1,5", "1.5", "1e2", "12 34", "１２", "零", "1\u00a0000", "0", "10000001"]) {
+    const error = readTypedPrice("1250", count);
+    assert.equal(typeof error, "string", count);
+    assert.match(String(error), /how many parts/, count);
+  }
+});
+
+test("the stored amount and unit price keep sub-cent precision", () => {
+  assert.equal(buyPriceText({ usd_each: 0.000124, price_usd: 0.0124, per: 100, source: "you" }),
+    "$0.0124 per 100 ($0.000124 each) · you entered it");
+});
+
+test("a tie shows both prices once, without a competing annual saving or a cheaper-buy claim", () => {
+  for (const [usd, paid] of [[32.60, 33.05], [33.50, 33.05], [50, 50], [49, 50], [51, 50], [0.01, 0.02]]) {
+    const make = { usd, machine: "Machine A" };
+    assert.equal(makeOrBuy(make, paid), "buy");
+    const reason = keepBuyingWhy(make, paid);
+    assert.match(reason, /no saving/);
+    assert.ok(reason.includes("$" + usd.toFixed(2)));
+    assert.ok(reason.includes("$" + paid.toFixed(2)));
+    if (paid === 0.02) assert.match(reason, /one cent/);
+    assert.equal(buyCompareText({ usd_each: paid, source: "you" }, make, 500), null);
+  }
+  const price = { usd_each: 50, source: "you" } as const;
+  assert.match(buyCompareText(price, { usd: 48.99, machine: "A" }, 500) ?? "", /saves \$1\.01 each.*\$505\.00 a year/);
+  assert.match(buyCompareText(price, { usd: 51.01, machine: "A" }, 500) ?? "", /buying it is cheaper/);
+});
+
 test("make or buy against what you pay follows the run's rule (op-08)", () => {
   // RFS-21039 at 500 a year: make $26.17 against $33.05 paid; at 100 the make price is $33.92.
   assert.equal(makeOrBuy({ usd: 26.17, low: 22.0 }, 33.05), "make");
