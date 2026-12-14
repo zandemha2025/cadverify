@@ -124,13 +124,16 @@ class Cash(Input):
     discount_bps: Count | None = None
     flows: list[CashFlow] = Field(default_factory=list)
     flow_orders: list[Name] | None = Field(default=None, min_length=1, max_length=1000)
+    flow_candidate: Name | None = None
 
     @model_validator(mode="after")
-    def check_flow_orders(self):
+    def check_flow_scope(self):
+        if not self.flows and (self.flow_orders is not None or self.flow_candidate is not None):
+            raise ValueError("Specify covered orders or an investment only for dated cash flows.")
+        if self.flow_candidate is not None and not any(c.id == self.flow_candidate for c in self.candidates):
+            raise ValueError("Choose a listed investment for this dated estimate.")
         if self.flow_orders is not None:
             scope = set(self.flow_orders)
-            if not self.flows:
-                raise ValueError("Specify covered orders only for dated cash flows.")
             if len(scope) != len(self.flow_orders) or scope - self.annual_benefit_cents.keys():
                 raise ValueError("List each covered order once using its annual benefit ID.")
         return self

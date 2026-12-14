@@ -21,7 +21,22 @@ def _dated_flow_gap(cash, assigned):
     return {"unassigned": sorted(covered - funded), "uncovered": sorted(funded - covered)}
 
 
-def _cash_result(cash, assigned, conflicts, option=None, *, hold=None):
+def _dated_candidate_gap(cash, count, *, candidate=None, allocations=()):
+    """Alternatives can cover identical orders while requiring different operating costs."""
+    expected = cash.get("flow_candidate")
+    if not cash.get("flows") or (expected is None and (not cash.get("selected") or count < 2)):
+        return None
+    actual = candidate or cash.get("selected")
+    if actual is None:
+        # Without a selection the portfolio pools orders across qualifying candidates.
+        funded = [row["id"] for row in allocations if row["orders"] or count == 1]
+        actual = funded[0] if len(funded) == 1 else None
+    if actual != expected:
+        return {"expected": expected, "actual": actual}
+    return None
+
+
+def _cash_result(cash, assigned, conflicts, option=None, *, hold=None, candidate_gap=None):
     orders = cash.get("annual_benefit_cents", {})
     costs = [cash.get("annual_costs_cents"), *cash.get("annual_extras", {}).values()]
     initial = [cash.get("capital_cents"), *cash.get("initial_extras", {}).values()]
@@ -51,7 +66,8 @@ def _cash_result(cash, assigned, conflicts, option=None, *, hold=None):
         flows = [{"day": 365 * year, "cents": net} for year in range(1, years + 1)]
     gap = _dated_flow_gap(cash, assigned)
     npv = None
-    if rate is not None and investment is not None and assigned and net is not None and flows and not gap:
+    known = rate is not None and investment is not None and net is not None
+    if known and assigned and not candidate_gap and flows and not gap:
         npv = round(
             sum(
                 Decimal(flow["cents"]) / (1 + Decimal(rate) / 10000) ** (Decimal(flow["day"]) / 365)
@@ -69,6 +85,7 @@ def _cash_result(cash, assigned, conflicts, option=None, *, hold=None):
         "npv_cents": npv,
         "discounted_schedule": flows if npv is not None else [],
         **({"dated_flow_gap": gap} if gap else {}),
+        **({"dated_candidate_gap": candidate_gap} if candidate_gap else {}),
         "missing_orders": unknown,
         "payback_status": "unknown"
         if investment is None or net is None
@@ -120,7 +137,10 @@ def _capital(case, schedule_result, require_booking):
                     "selected": active,
                     "orders": picked,
                     "qualified_in_scenario": qualified,
-                    **_cash_result(cash, picked, issues, machine if machine.get("kind") else None, hold=hold),
+                    **_cash_result(
+                        cash, picked, issues, machine if machine.get("kind") else None, hold=hold,
+                        candidate_gap=_dated_candidate_gap(cash, len(candidates), candidate=key),
+                    ),
                 }
             )
         if active:
@@ -132,7 +152,10 @@ def _capital(case, schedule_result, require_booking):
         "capital_options": options,
         "conflicting_candidates": conflicts,
         **({"cash_hold": hold} if hold else {}),
-        **_cash_result(cash, assigned, issues, choice if choice.get("kind") else None, hold=hold),
+        **_cash_result(
+            cash, assigned, issues, choice if choice.get("kind") else None, hold=hold,
+            candidate_gap=_dated_candidate_gap(cash, len(candidates), allocations=offers),
+        ),
     }
 
 
@@ -281,12 +304,15 @@ def needs_recalculation(inputs, report):
     if cash_hold(inputs["portfolio"]) and not result.get("cash_hold"):
         return True
     if cash.get("flows"):
-        funded = {order for row in result.get("allocations", []) for order in row["orders"]}
+        count = len({row["id"] for row in cash["candidates"]})
+        allocations = result.get("allocations", [])
+        funded = {order for row in allocations for order in row["orders"]}
         for row in [result, *result.get("capital_options", [])]:
             gap = _dated_flow_gap(cash, row.get("orders", funded))
-            if gap != row.get("dated_flow_gap") or (
-                gap and (row.get("npv_cents") is not None or row.get("discounted_schedule"))
-            ):
+            route = _dated_candidate_gap(cash, count, candidate=row.get("id"), allocations=allocations)
+            if gap != row.get("dated_flow_gap") or route != row.get("dated_candidate_gap"):
+                return True
+            if (gap or route) and (row.get("npv_cents") is not None or row.get("discounted_schedule")):
                 return True
     if result.get("reviewable_family") and result.get("missing_fields"):
         return True

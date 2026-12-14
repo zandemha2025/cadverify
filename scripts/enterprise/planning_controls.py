@@ -35,6 +35,14 @@ CONTROLS = {
         "The missing second order kept its dated cash flow",
         "assert 300 is None",
     ),
+    "DatedCandidate": (
+        "portfolio",
+        "and not candidate_gap and flows",
+        "and flows",
+        "dated_cash::test_dated_estimate_stays_with_its_route_when_the_same_orders_change_hands",
+        "Contract borrowed the extra shift's dated estimate",
+        "assert 24650 is None",
+    ),
     "WeeklyDemand": (
         "family",
         "if accepted < required:",
