@@ -17,8 +17,7 @@ import { formatIssueValue } from "@/lib/inspection-bind";
  * A DFM-blocked route shows its price WITHHELD, never a make-price. Blockers are
  * REAL findings (measured vs required, faces, citation) off the latest verdict —
  * never invented. A part with no declared context has "no home yet". An empty org
- * gets the designed day-zero empty state, not fabricated rows. Bands are HATCHED
- * (assumption, n=0) until the engine reports a validated residual.
+ * gets the designed day-zero empty state. Only validated ranges are solid.
  */
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -659,12 +658,11 @@ function StandingCard({
           {standing.unitCostUsd != null ? ` · ${USD(standing.unitCostUsd)}/unit` : ""}
           {standing.costQty ? ` @ qty ${NUM(standing.costQty)}` : ""}
         </p>
-        <div style={{ margin: "12px 0 0", maxWidth: 320 }}>
-          <ConfidenceBand validated={standing.validated} />
-        </div>
+        {standing.bandFraction != null && <div style={{ margin: "12px 0 0", maxWidth: 320 }}>
+          <ConfidenceBand validated={standing.validated} pointFraction={standing.bandFraction} />
+        </div>}
         <p style={{ margin: "8px 0 0", fontFamily: MONO, fontSize: 11, color: C.ink50 }}>
-          {standing.bandLabel ?? (standing.validated ? "validated band" : "assumption band — not shop-validated")}
-          {!standing.validated ? ` · n=${standing.nSamples ?? 0}` : ""}
+          {standing.bandLabel ?? "Range unavailable"}
           {standing.crossoverQty != null ? ` · crossover ${NUM(standing.crossoverQty)}` : ""}
         </p>
       </div>

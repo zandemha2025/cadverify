@@ -4,6 +4,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
+import { deriveFindings } from "../../frontend/src/lib/findings.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -54,7 +55,6 @@ const files = {
   assemblyFidelity: path.join(outputRoot, `assembly-visual-fidelity-${runId}.json`),
   cube: path.join(repoRoot, "backend/tests/assets/cube.step"),
   enterpriseRunner: path.join(repoRoot, "scripts/e2e/enterprise-domain-runner.mjs"),
-  findings: path.join(repoRoot, "frontend/src/lib/findings.ts"),
   catalog: path.join(repoRoot, "frontend/src/lib/catalog.ts"),
   costPdf: path.join(repoRoot, "backend/src/services/cost_pdf_service.py"),
   materialLibrary: path.join(repoRoot, "backend/src/services/material_library_service.py"),
@@ -260,7 +260,6 @@ async function main() {
     assemblyFidelity,
     cubeBuffer,
     enterpriseRunner,
-    findingsSource,
     catalogSource,
     costPdfSource,
     materialSource,
@@ -273,7 +272,6 @@ async function main() {
     readJson(files.assemblyFidelity),
     readFile(files.cube),
     readFile(files.enterpriseRunner, "utf8"),
-    readFile(files.findings, "utf8"),
     readFile(files.catalog, "utf8"),
     readFile(files.costPdf, "utf8"),
     readFile(files.materialLibrary, "utf8"),
@@ -314,7 +312,27 @@ async function main() {
     }),
 
     await runCheck("METHODOLOGY-HONESTY-001", "Methodology and caveat fidelity", async () => {
-      contains(findingsSource, "assumption band, not a validated quote", "estimate.confidence.validated = false");
+      const estimateCaveats = [];
+      for (const [method, validated, basis] of [
+        ["assumption-band", false, "Assumed range"],
+        ["measured-residual", false, "Based on synthetic data"],
+        ["measured-residual", true, null],
+      ]) {
+        const confidence = { method, validated, low_usd: 9, high_usd: 14, half_width_pct: 40 };
+        const estimate = { quantity: 100, unit_cost_usd: 10, confidence };
+        const findings = deriveFindings({ estimates: [estimate] }, null, { estimate, quantity: estimate.quantity });
+        const caveat = findings.find((finding) => finding.cls === "confidence-caveat");
+        if (validated) {
+          assert(!caveat, "validated costs still show an unverified range warning");
+          continue;
+        }
+        assert(caveat?.source === "estimate.confidence.validated = false", `${method} lost its unvalidated source`);
+        assert(
+          caveat.detail === `$9.00–$14.00 · ${basis}. Ask a supplier to confirm the price.`,
+          `${method} price caveat drifted: ${caveat.detail}`,
+        );
+        estimateCaveats.push(caveat.detail);
+      }
       contains(costPdfSource, "assumption-based, not yet validated", "never");
       matches(catalogSource, /validated["`]? only when/i, /not\s+reachable[\s\S]{0,80}today/i);
       contains(materialSource, "\"validated\": False", "never flips a decision to ``validated``");
@@ -326,7 +344,8 @@ async function main() {
         rateCardSource: enterprise.evidence.rateCard.source,
         rateCardValidated: enterprise.evidence.rateCard.validated,
         groundTruth: enterprise.evidence.groundTruth,
-        caveatSources: ["findings.ts", "cost_pdf_service.py", "catalog.ts", "material_library_service.py"],
+        estimateCaveats,
+        caveatSources: ["findings.ts", "cost-range.ts", "cost_pdf_service.py", "catalog.ts", "material_library_service.py"],
       };
     }),
 

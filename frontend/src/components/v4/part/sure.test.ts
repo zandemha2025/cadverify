@@ -1,11 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildMethods } from "./model.ts";
-import { sureOf, type SureInput } from "./sure.ts";
+import type { CostConfidence, CostEstimate, CostReport, ValidationResult } from "@/lib/api";
+import { sourceSummary } from "./model.ts";
+import { estimateRange, sureOf, type SureInput } from "./sure.ts";
 
-type AnyObj = Record<string, unknown>;
-
-function est(process: string, quantity: number, unit: number, extra: AnyObj = {}) {
+function est(process: string, quantity: number, unit: number, extra: Partial<CostEstimate> = {}): CostEstimate {
   return {
     process,
     material: "PP",
@@ -30,8 +29,8 @@ function est(process: string, quantity: number, unit: number, extra: AnyObj = {}
   };
 }
 
-function input(over: Partial<SureInput> = {}, costExtra: AnyObj = {}): SureInput {
-  const validation = {
+function input(over: Partial<SureInput> = {}, costExtra: Partial<CostEstimate> = {}): SureInput {
+  const validation: ValidationResult = {
     filename: "block.iges",
     file_type: "iges",
     overall_verdict: "pass",
@@ -43,7 +42,7 @@ function input(over: Partial<SureInput> = {}, costExtra: AnyObj = {}): SureInput
     process_scores: [{ process: "mjf", score: 0.9, verdict: "pass", recommended_material: "PP", recommended_machine: null, estimated_cost_factor: null, issues: [] }],
     priority_fixes: [],
   };
-  const cost = {
+  const cost: CostReport = {
     filename: "block.iges",
     status: "OK",
     reason: null,
@@ -56,26 +55,45 @@ function input(over: Partial<SureInput> = {}, costExtra: AnyObj = {}): SureInput
     assumptions: [{ name: "material_class", value: 0, unit: "polymer", provenance: "DEFAULT", source: "fixture" }],
     decision: null,
   };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const v = validation as any, c = cost as any;
-  const methods = buildMethods({ validation: v, cost: c, machines: [] });
-  return { validation: v, cost: c, machines: [], env: null, methods, q: 10, ...over };
+  return { validation, cost, machines: [], env: null, q: 10, estimate: cost.estimates[0], ...over };
 }
 
-test("Cost: the band, how many inputs are yours, and whether real jobs back it", () => {
+test("Cost separates file geometry from the assumptions behind the price", () => {
   const s = sureOf("cost", input())!;
-  assert.equal(s.line, "±50% · 2 of 3 inputs from your file or shop · range not yet measured from your jobs");
-  assert.deepEqual(s.items.map((x) => [x.kind, x.k]), [["typ", "Range"], ["file", "From your file"], ["yours", "From your shop or you"], ["typ", "Typical defaults"], ["typ", "Biggest line"], ["file", "Shape"]]);
-  assert.match(s.items[0].v, /a stated assumption band, not yet measured from your jobs$/);
-  assert.match(s.items[4].v, /55% of the price: a typical value$/);
+  assert.equal(s.line, "Shape from your file · Your inputs and typical costs · Assumed range $3.75–$11.25");
+  assert.match(s.items.find((x) => x.k === "Range")!.v, /assumptions/i);
+  assert.match(s.items.find((x) => x.k === "Biggest line")!.v, /55% of the price/);
   assert.deepEqual(s.next, { text: "Add your rates", to: "rates" }, "the biggest line is typical, so your rates would help most");
 });
 
-test("Cost checked against real jobs says so", () => {
-  const s = sureOf("cost", input({}, { confidence: { low_usd: 6, high_usd: 9, point_usd: 7.5, level: 0.8, method: "measured-residual", validated: true, n_samples: 8, half_width_pct: 20, basis: "", label: "" } }))!;
-  assert.equal(s.line, "±20% · 2 of 3 inputs from your file or shop · checked against real jobs");
-  assert.equal(s.items[0].kind, "yours");
-  assert.match(s.items[0].v, /checked against 8 of your real jobs$/);
+test("Cost keeps the measured shape visible with six default drivers, including on a saved record", () => {
+  const drivers = ["material_cost", "parts_per_build", "machine_cost", "cycle_time", "labor_cost", "setup_cost"]
+    .map((name) => ({ name, value: 1, unit: "$", provenance: "DEFAULT" as const, source: name, error_band_pct: 16 }));
+  for (const over of [{}, { validation: null }]) {
+    const s = sureOf("cost", input(over, { drivers }))!;
+    assert.equal(s.line, "Shape from your file · Typical cost assumptions · Assumed range $3.75–$11.25");
+    assert.match(s.items.find((x) => x.k === "Shape")!.v, /20 × 15 × 10 mm/);
+    assert.doesNotMatch(JSON.stringify(s), /0 of 6|no cost input/);
+  }
+});
+
+test("Cost uses actual endpoints for an asymmetric range and identifies real cost records and synthetic inputs", () => {
+  const confidence: CostConfidence = { low_usd: 6, high_usd: 10, point_usd: 7.5, level: 0.8, method: "measured-residual", validated: true, n_samples: 8, half_width_pct: 33, basis: "", label: "" };
+  const s = sureOf("cost", input({}, { confidence }))!;
+  assert.match(s.line, /\$6\.00–\$10\.00 · Based on 8 real cost records$/);
+  assert.doesNotMatch(JSON.stringify(s), /±/);
+  const standIn = sureOf("cost", input({}, { confidence: { ...confidence, validated: false } }))!;
+  assert.match(standIn.line, /synthetic/i);
+  assert.doesNotMatch(standIn.line, /real cost records|±/);
+});
+
+test("Older reports keep their stated assumption band without inventing sources or prices", () => {
+  const e = est("mjf", 10, 7.5, { confidence: undefined, drivers: [] });
+  assert.equal(sourceSummary(e), "Cost sources unavailable");
+  assert.equal(estimateRange(e)?.range, "±50%");
+  assert.equal(estimateRange(e)?.basis, "Assumed range");
+  assert.equal(estimateRange({ ...e, est_error_band_pct: 0 }), null);
+  assert.equal(estimateRange({ ...e, route_complete: false }), null);
 });
 
 test("Process: shape from the file, typical rules, default material, no conditions", () => {
@@ -118,18 +136,39 @@ test("In-house with no machines says nothing is checked, and where to add one", 
 });
 
 test("Nothing to say before anything is measured or priced", () => {
-  assert.equal(sureOf("make", input({ validation: null, cost: null, methods: [] })), null);
-  assert.equal(sureOf("cost", input({ cost: null, methods: [] })), null);
+  assert.equal(sureOf("make", input({ validation: null, cost: null })), null);
+  assert.equal(sureOf("cost", input({ cost: null })), null);
 });
 
-test("Cost: the range and inputs are the shown route's, the one the header prices (de-19)", () => {
+test("Cost and Decision use the selected material even when another material is cheaper for the same process", () => {
   const i = input();
-  const est2 = { ...i.cost!.estimates[0], process: "cnc_3axis", unit_cost_usd: 20, est_error_band_pct: 55, confidence: { ...i.cost!.estimates[0].confidence!, half_width_pct: 55, low_usd: 9, high_usd: 31 } };
-  const cost = { ...i.cost!, estimates: [...i.cost!.estimates, est2] };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const methods = buildMethods({ validation: i.validation as any, cost: cost as any, machines: [] });
-  const cheapest = sureOf("cost", { ...i, cost: cost as never, methods })!;
-  assert.match(cheapest.line!, /^±50%/);
-  const shown = sureOf("cost", { ...i, cost: cost as never, methods, route: "cnc_3axis" })!;
-  assert.match(shown.line!, /^±55%/);
+  const estimate = { ...i.estimate!, material: "PA12", unit_cost_usd: 20, confidence: { ...i.estimate!.confidence!, point_usd: 20, low_usd: 9, high_usd: 31 } };
+  const cost = { ...i.cost!, estimates: [...i.cost!.estimates, estimate] };
+  const shown = { ...i, estimate, cost };
+  assert.match(sureOf("cost", shown)!.line, /\$9\.00–\$31\.00/);
+  assert.match(sureOf("decide", shown)!.line, /^Selected · Nylon powder printing \(MJF\) · PA12 · \$20\.00 each at 10 · .*\$9\.00–\$31\.00/);
+});
+
+test("Decision distinguishes two CNC choices with the same material and quantity", () => {
+  for (const axes of [3, 5]) {
+    const i = input({}, { process: `cnc_${axes}axis`, material: "6061-T6 Aluminum" });
+    assert.ok(sureOf("decide", i)!.line.startsWith(`Selected · ${axes}-axis milling (CNC) · 6061-T6 Aluminum · $7.50 each at 10 · `));
+  }
+});
+
+test("Cost and Decision never borrow another row's confidence for a supplier, missing, failed or unfinished price", () => {
+  const i = input();
+  for (const lens of ["cost", "decide"] as const) {
+    for (const estimate of [
+      undefined, null,
+      { ...i.estimate!, quantity: 20 },
+      { ...i.estimate!, missing_operations: ["setup"] },
+      { ...i.estimate!, route_complete: false },
+      { ...i.estimate!, spec_excluded: true },
+    ]) {
+      assert.equal(sureOf(lens, { ...i, estimate }), null);
+    }
+    assert.equal(sureOf(lens, { ...i, costError: "Prices failed" }), null);
+  }
+  assert.ok(sureOf("make", { ...i, costError: "Prices failed" }));
 });

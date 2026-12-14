@@ -21,6 +21,7 @@ import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { invalidateSavedParts } from "../home/cache";
 import { type CheckSession, markCheckOpened, recordSavedResult, previewFromFile, retryPreview, retryPrices, setPanel, startCheck, useSession, useSessionForKey } from "./store";
 import { liveData, savedData } from "./data";
+import { recordView, type RecordView } from "./record-view";
 import { openingQty, qtyWord, quantitiesOf, withQuantity } from "./model";
 import { urlSlot, type UrlSlot } from "./mesh-url";
 import { revisionForSession, type Revisions } from "./revision-link";
@@ -78,7 +79,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
   const [askedQty, setAskedQty] = React.useState<number | null>(null);
   const [quotaClosed, setQuotaClosed] = React.useState(false);
   const [reload, setReload] = React.useState(0);
-  const recheckLanding = React.useRef(false);
+  const recheckSummaryPending = React.useRef<string | null>(null);
   // A re-check of a saved part from the file its organization kept (no file here, no check used).
   // worker: the stage, when the kept file is large enough to be re-priced on ScaleCAD's worker.
   // done: what the re-check changed, said until closed (buyer-04: a 4-second note went unseen and the page
@@ -123,15 +124,19 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
         }
         setState("ready");
         // A finished re-check's button reads "Re-checking…" until its record is on the page.
-        if (recheckLanding.current) {
-          recheckLanding.current = false;
+        if (recheckSummaryPending.current != null) {
+          setStored(p.latestError
+            ? { s: "error", msg: "Couldn’t refresh this price.", detail: p.latestError, limit: false }
+            : { s: "done", text: recheckSummaryPending.current });
+          recheckSummaryPending.current = null;
           setStoredRecheck(null);
         }
       })
       .catch((e) => {
         if (!live) return;
-        if (recheckLanding.current) {
-          recheckLanding.current = false;
+        if (recheckSummaryPending.current != null) {
+          setStored({ s: "error", msg: "Couldn’t refresh this price.", detail: e instanceof Error ? e.message : null, limit: false });
+          recheckSummaryPending.current = null;
           setStoredRecheck(null);
         }
         setError(e instanceof Error ? e.message : "This part didn't load.");
@@ -199,6 +204,10 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
     () => (activeCheck ? liveData(activeCheck, saved) : saved ? savedData(partKey, saved) : null),
     [activeCheck, saved, partKey],
   );
+  // A different saved price needs a fresh view. A late save still targets the old one.
+  const [previousView, setPreviousView] = React.useState<RecordView | null>(null);
+  const view = recordView(previousView, data?.decisionId ?? null);
+  if (view !== previousView) setPreviousView(view);
 
   const mesh: MeshSource = React.useMemo(() => {
     if (session?.preview.url) return liveMesh(session);
@@ -293,9 +302,8 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
           }
           invalidateSavedParts();
           // Even an unchanged price needs a successful refresh before showing success.
-          setLoaded(null);
-          recheckLanding.current = true;
-          setStored({ s: "done", text: recheckSummary(before, r.cost, pageQty, answered, knownIds.has(answered)) });
+          setLoaded((prev) => prev?.part.latest?.id === answered ? { ...prev, record: answered } : null);
+          recheckSummaryPending.current = recheckSummary(before, r.cost, pageQty, answered, knownIds.has(answered));
           openPrice();
           // Show the record the re-check answered with, also when it matches an older one (not the newest).
           showRecord(answered);
@@ -414,12 +422,13 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
   );
   const result = (
     <PartView
-      key={partKey}
+      key={view?.key ?? partKey}
       data={data}
       session={activeCheck}
       onAnswerFocus={reportOpen}
       mesh={mesh}
       initialLens={lens}
+      onLensChange={setLens}
       initialQty={askedQty}
       revisions={revisions}
       canRecheck={!!file || kept === true}

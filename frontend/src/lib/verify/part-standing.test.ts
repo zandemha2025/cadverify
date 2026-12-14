@@ -11,8 +11,7 @@
  *   (b) blockers are REAL findings (message / measured / required / faces /
  *       citation), sourced from the record's Issues, the messages, then the
  *       withheld reason — never fabricated, and [] when the part is not blocked;
- *   (c) `validated` defaults false (assumption band, HATCHED, n=0) until the
- *       engine says otherwise;
+ *   (c) the range must match the saved record, grade, quantity and price;
  *   (d) a part with no declared context has NO home (lineage), and history is the
  *       real same-file decisions, newest first.
  */
@@ -132,6 +131,27 @@ test("standingKind: costed / blocked / drafted / invalid from real fields", () =
   assert.equal(standingTag(row({ route_blocker_count: 1 })).tone, "fail");
 });
 
+test("standing shows only the saved record's exact lot, material and price evidence", () => {
+  const confidence = {
+    low_usd: 9, high_usd: 14, point_usd: 11, level: 0.8, method: "measured-residual" as const,
+    validated: false, n_samples: 8, half_width_pct: 40, basis: "synthetic", label: "±40%",
+  };
+  const part = row({ unit_cost: { ...row().unit_cost!, usd: 10 } });
+  const detail = detailWith({ quantity: 1, unit_cost_usd: 10, confidence });
+  assert.equal(deriveStanding(part, detail).bandLabel, "$9.00–$14.00 · Based on synthetic data");
+  assert.equal(deriveStanding(part, detail).bandFraction, 0.4);
+  for (const change of [{ quantity: 1000 }, { material: "304" }, { unit_cost_usd: 17 }]) {
+    assert.equal(deriveStanding(part, detailWith({ quantity: 1, unit_cost_usd: 10, confidence, ...change })).bandLabel, null);
+  }
+  assert.equal(deriveStanding(part, { ...detail, id: "other" }).bandLabel, null);
+  const noGrade = { ...part, recommended_route: { ...part.recommended_route!, material: null } };
+  const other = { ...detail.result.estimates[0], material: "304", confidence: { ...confidence, validated: true } };
+  detail.result.estimates.unshift(other);
+  assert.equal(deriveStanding(noGrade, detail).bandLabel, "$9.00–$14.00 · Based on synthetic data");
+  detail.result.decision = null;
+  assert.equal(deriveStanding(noGrade, detail).bandLabel, null);
+});
+
 test("deriveStanding: a withheld (blocked) price is NEVER carried as a number", () => {
   const blockedRow = row({
     route_blocker_count: 1,
@@ -184,9 +204,11 @@ test("a saved crossover cannot override an excluded lot in the loaded standing",
   assert.equal(held.validated, false);
 });
 
-test("deriveStanding: validated defaults false (assumption band, n=0) → hatched", () => {
+test("deriveStanding: missing detail gives no range or sample count", () => {
   const s = deriveStanding(row(), null);
   assert.equal(s.validated, false);
+  assert.equal(s.nSamples, null);
+  assert.equal(s.bandLabel, null);
   assert.equal(s.unitCostUsd, 14.14);
   assert.equal(s.crossoverQty, null); // no record loaded → withheld, not faked
   const withRecord = deriveStanding(row(), detailWith({}));

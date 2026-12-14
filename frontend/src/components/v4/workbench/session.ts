@@ -37,11 +37,12 @@ import { API_BASE } from "@/lib/api-base";
 import { DEFAULT_COST_OPTIONS } from "@/lib/cost-options";
 import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { fetchSourceKept, recheckStored } from "../part/api";
+import { readPartPrice } from "../part/checked-record";
 import { partCheckHeaders } from "@/lib/verify/check-id";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { fetchPartContext } from "@/lib/verify/part-context-read";
 import { environmentLabel } from "./words";
-import { currentRecord, optionsFromReport, whatIfOf } from "./derive";
+import { optionsFromReport, whatIfOf } from "./derive";
 
 export type Phase = "idle" | "running" | "done" | "error";
 
@@ -51,6 +52,7 @@ export interface Scenario {
   unit: number | null;
   qty: number | null;
   process: string | null;
+  material?: string | null;
   opts: CostOptions;
 }
 
@@ -67,7 +69,8 @@ export interface WbState {
   file: File | null;
   /** "session": costed in this tab; "saved": opened from the part's records. */
   source: "none" | "session" | "saved";
-  load: { phase: Phase; error: string | null };
+  localId: string | null;
+  load: { phase: Phase; error: string | null; requested?: string | null };
   decisions: CostDecisionSummary[] | null;
   decisionsError: string | null;
   decision: { id: string; created_at: string | null; approval_status?: string | null; is_public: boolean; share_url: string | null; rates?: RateBasis | null; whatIf?: string | null } | null;
@@ -95,6 +98,7 @@ function empty(): WbState {
     filename: null,
     file: null,
     source: "none",
+    localId: null,
     load: { phase: "idle", error: null },
     decisions: null,
     decisionsError: null,
@@ -120,6 +124,18 @@ let costSeq = 0;
 let dfmSeq = 0;
 let lastRunFile: File | null = null;
 const listeners = new Set<() => void>();
+
+type Repriced = (previous: WbState, next: WbState) => void;
+const priceListeners = new Set<Repriced>();
+
+export function onRepriced(listener: Repriced) {
+  priceListeners.add(listener);
+  return () => { priceListeners.delete(listener); };
+}
+
+export function matchesLocal(s: WbState, key: string, decision: string | null, local: string | null) {
+  return !!local && decision === null && s.key === key && s.localId === local && !s.decision && !!s.report;
+}
 
 function emit() {
   for (const l of listeners) l();
@@ -220,14 +236,17 @@ async function runCost(runFile: File | null, opts: CostOptions, g: number): Prom
       : await costKept(opts);
     if (g !== gen || seq !== costSeq) return null;
     const noOverrides = !opts.overrides || Object.keys(opts.overrides).length === 0;
+    const previous = state;
     set((s) => ({
       report,
       opts,
       baseline: noOverrides ? report : s.baseline,
+      localId: report.saved ? null : crypto.randomUUID(),
       cost: { phase: "done", error: null, geom: null, pending: null },
-      decision: report.saved ? { id: report.saved.id, created_at: new Date().toISOString(), approval_status: "unreviewed", is_public: false, share_url: null, rates: freshRates(report), whatIf: whatIfOf(report as CostReport & { what_if?: unknown }) } : s.decision,
-      pkgId: report.saved && report.saved.id !== s.decision?.id ? null : s.pkgId,
+      decision: report.saved ? { id: report.saved.id, created_at: new Date().toISOString(), approval_status: "unreviewed", is_public: false, share_url: null, rates: freshRates(report), whatIf: whatIfOf(report as CostReport & { what_if?: unknown }) } : null,
+      pkgId: report.saved && report.saved.id === s.decision?.id ? s.pkgId : null,
     }));
+    for (const notify of priceListeners) notify(previous, state);
     if (state.key) void refreshDecisions(state.key, g);
     return report;
   } catch (e) {
@@ -315,15 +334,15 @@ export function retryDfm(): void {
 export async function loadSaved(key: string, decisionId: string | null): Promise<void> {
   const s = state;
   if (s.key === key) {
-    const same = !decisionId || s.decision?.id === decisionId;
-    if (s.source === "session" && same) return;
-    if (s.source === "saved" && same && s.load.phase !== "error") return;
+    if (s.load.phase === "running" && s.load.requested === decisionId) return;
+    const same = decisionId === null || s.decision?.id === decisionId;
+    if (same && (s.source === "session" || s.load.phase === "done")) return;
     // Otherwise a different saved decision of this part: open it, keep the file.
   }
   const keepFile = s.key === key ? s.file : null;
   const keepScen = s.key === key ? s.scenarios : [];
   const g = ++gen;
-  state = { ...empty(), key, file: keepFile, filename: keepFile?.name ?? null, source: "saved", scenarios: keepScen, load: { phase: "running", error: null } };
+  state = { ...empty(), key, file: keepFile, filename: keepFile?.name ?? null, source: "saved", scenarios: keepScen, load: { phase: "running", error: null, requested: decisionId } };
   emit();
   void loadEnv(key, g);
   void fetchSourceKept(key).then((kept) => {
@@ -337,20 +356,16 @@ export async function loadSaved(key: string, decisionId: string | null): Promise
     if (g !== gen) return;
     const list = page.cost_decisions ?? [];
     const row = catalog?.rows?.find((r) => r.part_key === key) ?? null;
-    set({ decisions: list, filename: state.filename ?? list[0]?.filename ?? row?.filename ?? null });
-    // The chosen record, else the part's current price (its newest that isn't a what-if).
-    const pick = currentRecord(list as (CostDecisionSummary & { what_if?: unknown })[], decisionId);
+    set({ decisions: list });
     const analysisId = row?.analysis?.id ?? null;
-    const shops = await loadShops().catch(() => [] as ShopProfileInfo[]);
-    const [detail, analysis] = await Promise.all([
-      pick ? fetchCostDecision(pick.id) : Promise.resolve(null),
+    const [{ latest: detail, latestError }, analysis, shops] = await Promise.all([
+      readPartPrice(key, decisionId, list, fetchCostDecision),
       analysisId ? fetchAnalysis(analysisId).catch(() => null) : Promise.resolve(null),
+      loadShops().catch(() => [] as ShopProfileInfo[]),
     ]);
     if (g !== gen) return;
-    if (!detail && !analysis && !row) {
-      set({ load: { phase: "error", error: "No saved part has this key in your organization." } });
-      return;
-    }
+    if (latestError) throw new Error(latestError);
+    if (!detail && !analysis && !row) throw new Error("No saved part has this key in your organization.");
     const report = detail?.result ?? null;
     const validation = (analysis?.result_json ?? (analysis as unknown as { result?: ValidationResult } | null)?.result) ?? null;
     const units = validation?.source_units?.declared === "inch" ? "inch" : "mm";
@@ -367,7 +382,7 @@ export async function loadSaved(key: string, decisionId: string | null): Promise
     });
   } catch (e) {
     if (g !== gen) return;
-    set({ load: { phase: "error", error: message(e, "This part’s records didn’t load.") } });
+    set({ load: { phase: "error", error: message(e, "This part’s records didn’t load."), requested: decisionId } });
   }
 }
 
@@ -458,7 +473,9 @@ export async function adoptWhatIf(): Promise<string | null> {
     throw new Error(typeof d === "string" ? d : d?.message ?? "It wasn't saved as the part's price. Try again.");
   }
   const body = (await res.json()) as { id: string };
+  if (state.key !== s.key || state.decision?.id !== s.decision.id || state.report !== s.report) return body.id;
   set((st) => ({ decision: st.decision ? { ...st.decision, id: body.id, created_at: new Date().toISOString(), approval_status: "unreviewed", is_public: false, share_url: null, whatIf: null } : st.decision }));
+  for (const notify of priceListeners) notify(s, state);
   if (state.key) void refreshDecisions(state.key, gen);
   return body.id;
 }

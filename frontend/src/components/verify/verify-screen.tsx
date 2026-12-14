@@ -97,7 +97,7 @@ import {
 } from "@/lib/verify/identity";
 import { confirmIdentity } from "@/lib/verify/identity-api";
 import { useToast } from "./toast";
-import { Card, Kicker, ProvChip, ProvDot, ConfidenceBand, GhostButton, EmptyState, Spinner } from "./primitives";
+import { Card, Kicker, ProvChip, ProvDot, EstimateRange, GhostButton, EmptyState, Spinner } from "./primitives";
 import { PipelineOverlay } from "./pipeline-overlay";
 import { geometryFromResult } from "@/lib/verify/pipeline";
 
@@ -1915,7 +1915,7 @@ function ResourceCost({
   verification: VerificationBlock | null;
   nav: Nav;
 }) {
-  const { estimate: makeAtQty, quantity: scrubQty, computedQuantity: snappedQty, price: makeInterp, confidence: conf } = selection;
+  const { estimate: makeAtQty, quantity: scrubQty, computedQuantity: snappedQty, price: makeInterp } = selection;
   const note = decisionNote(cost);
   const makeProcess = makeAtQty?.process ?? null;
   const toolInterp = toolAtQty ? interpUnitCost(cost, toolAtQty.process, scrubQty, toolAtQty.material) : null;
@@ -1923,12 +1923,6 @@ function ResourceCost({
   // route at its OWN declared rate, the header reads OWNED → MARGINAL and names the
   // machine + declared rate (USER provenance). Absent → the generic MAKE NOW header.
   const marginal = marginalRate(verification, makeProcess);
-  const validated = conf?.validated ?? false;
-  // real tick position inside the engine's band (schematic center only if absent)
-  const pointFrac =
-    conf && conf.high_usd > conf.low_usd
-      ? Math.min(1, Math.max(0, (conf.point_usd - conf.low_usd) / (conf.high_usd - conf.low_usd)))
-      : 0.5;
   const crossFrac = crossover != null && crossover >= selection.min && crossover <= selection.max
     ? qtyToFraction(crossover, selection.min, selection.max) : null;
   const mix = provenanceMix(makeAtQty ?? null);
@@ -1994,13 +1988,7 @@ function ResourceCost({
             hours × your rates + mass × your lot price · {mix.groundedPct}% of drivers grounded (● measured/shop/user)
             <br />route &amp; drivers read at computed qty {NUM(snappedQty)}
           </p>
-          {selection.exact && <div style={{ marginTop: 10 }}>
-            <ConfidenceBand validated={validated} pointFraction={pointFrac} />
-          </div>}
-          <p style={{ margin: "6px 0 0", fontFamily: MONO, fontSize: 9.5, color: validated ? C.pass : C.cond }}>
-            {!selection.exact ? "Confidence withheld — this quantity has not been computed." : conf?.label ??
-              (makeAtQty ? `±${Math.round(makeAtQty.est_error_band_pct)}% [assumption band] · not shop-validated` : "band withheld")}
-          </p>
+          <EstimateRange estimate={selection.evidence} exact={selection.exact} />
         </div>
 
         {/* tooling / acquire */}
@@ -2052,7 +2040,6 @@ function DecideHallmark({
   const [recordedBasis, setRecordedBasis] = useState<CostDispositionBasis | null>(null);
   const selectedIsRecorded = selection.exact && recordedBasis?.quantity === est?.quantity
     && recordedBasis?.process === est?.process && recordedBasis?.material === est?.material;
-  const validated = selection.confidence?.validated ?? false;
   const decidedLabel = costDispositionLabel(decision);
   const [loadingSaved, setLoadingSaved] = useState(Boolean(saved?.id));
   const [saving, setSaving] = useState<
@@ -2367,14 +2354,11 @@ function DecideHallmark({
 
       <div style={{ marginTop: 16, borderTop: `1px solid #efeff2`, paddingTop: 14, display: "flex", alignItems: "center", gap: 14 }}>
         <div style={{ flex: 1 }}>
-          {selection.exact && <ConfidenceBand validated={validated} pointFraction={0.5} />}
-          <p style={{ margin: "7px 0 0", fontFamily: MONO, fontSize: 10, color: C.ink45, lineHeight: 1.6 }}>
-            {est ? `${procLabel(est.process)} · qty ${NUM(selection.quantity)} · ` : ""}
-            {!selection.exact ? "Confidence withheld — this quantity has not been computed. The price is approximate."
-              : validated
-              ? "this verdict is validated — checked against your actuals."
-              : "this verdict is unvalidated — an assumption band, not yet validated against your actuals. It firms up once your real costs come back."}
-          </p>
+          <EstimateRange
+            estimate={selection.evidence}
+            exact={selection.exact}
+            prefix={est ? `${procLabel(est.process)} · qty ${NUM(selection.quantity)} · ` : ""}
+          />
         </div>
         <GhostButton onClick={() => nav("calibration")}>How estimates get validated →</GhostButton>
       </div>

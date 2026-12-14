@@ -18,7 +18,8 @@ import { procLabel } from "@/lib/status";
 
 export interface CompareCell {
   unitCost: number;
-  halfWidthPct: number;
+  halfWidthPct: number | null;
+  range?: string | null;
   dfmReady: boolean;
   /** cost shown is "if redesigned", not a current quote */
   redesign?: boolean;
@@ -44,7 +45,6 @@ function Cell({
     <td className="px-3 py-2.5 align-top">
       <div className="flex items-baseline justify-end gap-2">
         <span className="num text-sm font-semibold text-foreground">{USD(cell.unitCost)}</span>
-        <span className="num text-micro text-muted-foreground">±{Math.round(cell.halfWidthPct)}%</span>
         {onDrill && (
           <button
             type="button"
@@ -56,6 +56,9 @@ function Cell({
           </button>
         )}
       </div>
+      <p className="num mt-0.5 text-right text-micro text-muted-foreground">
+        {cell.range ?? (cell.halfWidthPct != null ? `±${cell.halfWidthPct}% · No verified job data` : "Range unavailable")}
+      </p>
       {cell.redesign && (
         <p className="mt-0.5 text-right text-micro text-warn">⚠ if redesigned</p>
       )}
@@ -83,7 +86,7 @@ export function ProcessComparison({
 }) {
   return (
     <div className={cn("space-y-3", className)}>
-      <div className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-card">
+      <div className="overflow-x-auto rounded-[var(--radius-lg)] border border-border bg-card">
         <table className="w-full text-sm">
           <thead className="bg-muted">
             <tr className="border-b border-border">

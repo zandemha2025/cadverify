@@ -20,6 +20,7 @@ import {
   keepRecord,
   outcomeLocks,
   rangeOf,
+  rangesOverlap,
   recordFacts,
   routeOptions,
   sharedQuantities,
@@ -107,6 +108,54 @@ function report(over: Partial<CostReport> = {}): CostReport {
     ...over,
   } as CostReport;
 }
+
+test("a job shop win carries its price and lead, even at the same unit price as the owned mill", () => {
+  for (const usd of [19.73, 31.54]) {
+    const r = report();
+    const mill = r.estimates.find((e) => e.material === "API 13Cr" && e.quantity === 10)!;
+    r.estimates = [mill];
+    r.decision!.recommendation["10"] = {
+      process: mill.process, material: mill.material, unit_cost_usd: usd, dfm_ready: true,
+      dfm_verdict: "pass", same_process_outside: true, in_house: false, lead_low_days: 7, lead_high_days: 10,
+    };
+    const best = cheapestAt(r, 10);
+    assert.equal(best?.usd, usd);
+    assert.equal(best?.est, null);
+    assert.equal(best?.jobShop, true);
+    assert.deepEqual([best?.leadLo, best?.leadHi], [7, 10]);
+    assert.deepEqual(cheapestWorkableAt(r, 10), best);
+    assert.match(answerLine(r, 10), /job shop/i);
+    const cell = wayCell(r, mill.process, 10);
+    assert.equal(cell?.usd, usd);
+    assert.equal(cell?.jobShop, true);
+    assert.equal(cell?.band, null);
+    const [outside, own] = routeOptions(r, 10);
+    assert.match(outside.label, /job shop/i);
+    assert.equal(outside.est, null);
+    assert.notEqual(outside.value, own.value);
+    assert.equal(own.est, mill);
+    assert.ok(outcomeLocks(r, outside, 10, true).inhouse);
+    assert.equal(outcomeLocks(r, own, 10, true).inhouse, null);
+    assert.equal(cheapestAt(report({ ...r, estimates: [{ ...mill, route_complete: false }] }), 10), null);
+    assert.equal(cheapestAt({ ...r, estimates: [{ ...mill, material: "Other grade" }] }, 10), null);
+  }
+});
+
+test("a recorded job shop choice keeps its own figures when the recommendation is in-house", () => {
+  const r = report();
+  const mill = r.estimates.find((e) => e.process === "cnc_3axis" && e.quantity === 10)!;
+  r.estimates = [mill];
+  const route = { process: mill.process, material: mill.material };
+  const inside = { ...route, unit_cost_usd: mill.unit_cost_usd, low_usd: 15.77, high_usd: 47.31, lead_low_days: 2, lead_high_days: 3 };
+  const outside = { ...route, same_process: true, unit_cost_usd: 41, low_usd: 30, high_usd: 50, lead_low_days: 6, lead_high_days: 12 };
+  r.decision!.recommendation["10"] = { ...inside, in_house: true, dfm_ready: true, dfm_verdict: "pass" };
+  r.decision!.options = { "10": { pick: "in_house", basis: "in_house_cheapest", in_house: inside, outside } };
+  assert.equal(routeOptions(r, 10)[0].est, mill);
+  const [shop] = routeOptions(r, 10, route);
+  assert.equal(shop.est, null);
+  assert.match(shop.label, /job shop.*\$41\.00/i);
+  assert.equal(routeOptions(r, 10, { ...route, material: "another grade" })[0].est, mill);
+});
 
 test("cheapest is the engine's recommendation; your way is your machine's cheapest surviving material", () => {
   const r = report();
@@ -225,9 +274,30 @@ test("cost inputs keep only dollar drivers and say where each came from", () => 
   const e = routeOptions(report(), 10)[0].est;
   const lines = costLines(e);
   assert.deepEqual(lines.map((l) => [l.label, l.usd, l.srcLabel]), [["Material, API 13Cr", 0.12, "Typical"], ["Machine", 1.43, "Yours"]]);
-  assert.deepEqual(rangeOf(e), { text: "$15.77–$47.31", pct: 50, validated: false, n: 0 });
+  assert.deepEqual(rangeOf(e), { low: 15.77, high: 47.31, text: "$15.77–$47.31", pct: 50, basis: "Assumed range" });
   const plain = rangeOf(cheapestAt(report(), 10)?.est);
   assert.equal(plain?.text, "$6.75–$23.25");
+  assert.equal(plain?.basis, "Assumed range");
+});
+
+test("record and comparison keep the measured endpoints and the correct evidence", () => {
+  const e = routeOptions(report(), 10)[0].est;
+  const confidence = { ...e.confidence!, method: "measured-residual" as const, low_usd: 9, high_usd: 14, point_usd: 10, half_width_pct: 40, n_samples: 8, validated: true };
+  const row = { ...e, unit_cost_usd: 10, est_error_band_pct: 40, confidence };
+  assert.deepEqual(rangeOf(row), { low: 9, high: 14, text: "$9.00–$14.00", pct: null, basis: "Based on 8 real cost records" });
+  const second = rangeOf({ ...row, confidence: undefined, unit_cost_usd: 7, est_error_band_pct: 10 });
+  assert.equal(rangesOverlap(rangeOf(row), second), false, "$9–$14 does not overlap $6.30–$7.70");
+  const touching = rangeOf({ ...row, unit_cost_usd: 15, confidence: { ...confidence, low_usd: 14, high_usd: 16, point_usd: 15 } });
+  assert.equal(rangesOverlap(rangeOf(row), touching), true);
+  assert.equal(rangesOverlap(rangeOf(row), null), false);
+  const cell = (estimate: CostEstimate) => wayCell(report({ estimates: [estimate] }), e.process, e.quantity);
+  assert.equal(cell(row)?.band, "$9.00–$14.00 · Based on 8 real cost records");
+  const synthetic = { ...row, confidence: { ...confidence, validated: false } };
+  assert.equal(cell(synthetic)?.band, "$9.00–$14.00 · Based on synthetic data");
+  const reversed = { ...row, confidence: { ...confidence, low_usd: 15 } };
+  assert.equal(rangeOf(reversed), null);
+  assert.equal(cell(reversed)?.band, null);
+  assert.equal(rangeOf({ ...row, confidence: undefined, est_error_band_pct: -40 }), null);
 });
 
 test("a spec's cost input reads as the spec is named (buyer-07)", () => {
@@ -242,7 +312,7 @@ test("a spec's cost input reads as the spec is named (buyer-07)", () => {
 
 test("compare: cheapest workable material per way, redesign-only and ruled-out cells", () => {
   const r = report();
-  assert.deepEqual(wayCell(r, "cnc_3axis", 10), { usd: 31.54, band: 50, state: "ok", material: "API 13Cr" });
+  assert.deepEqual(wayCell(r, "cnc_3axis", 10), { usd: 31.54, band: "±50% · Assumed range", state: "ok", material: "API 13Cr" });
   assert.equal(wayCell(r, "forging", 10)?.state, "redesign");
   assert.equal(wayCell(r, "die_casting", 10)?.state, "out");
   assert.equal(wayCell(r, "sla", 10), null);

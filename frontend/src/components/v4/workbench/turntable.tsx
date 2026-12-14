@@ -15,6 +15,7 @@
  * retained file. This does not consume another check.
  */
 import * as React from "react";
+import { OPENING_YAW, Spin } from "./spin";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Lightformer } from "@react-three/drei";
 import * as THREE from "three";
@@ -146,42 +147,11 @@ function anchorPoint(centres: { c: THREE.Vector3; n: THREE.Vector3 }[], center: 
   return best.c.clone();
 }
 
-/** Turn state shared by the pointer handlers and the render loop (mutable, outside React). */
-class Spin {
-  yaw = -0.6;
-  v = 0;
-  dragging = false;
-  grab() {
-    this.dragging = true;
-    this.v = 0;
-  }
-  drag(dyaw: number, dt: number) {
-    this.yaw += dyaw;
-    this.v = (dyaw / Math.max(1, dt)) * 16;
-  }
-  release(reduce: boolean) {
-    this.dragging = false;
-    this.v = reduce ? 0 : Math.max(-0.12, Math.min(0.12, this.v));
-  }
-  step(by: number | null) {
-    this.v = 0;
-    this.yaw = by == null ? -0.6 : this.yaw + by;
-  }
-  /** Advance momentum one frame; true while still turning. */
-  tick(): boolean {
-    if (this.dragging || Math.abs(this.v) <= 0.0004) return false;
-    this.yaw += this.v;
-    this.v *= 0.93;
-    return true;
-  }
-  degrees(): number {
-    return Math.round(((((this.yaw * 180) / Math.PI) % 360) + 360) % 360);
-  }
-}
 
 function Model({
   loaded,
   spin,
+  onRest,
   highlight,
   pin,
   onPin,
@@ -189,6 +159,7 @@ function Model({
 }: {
   loaded: Loaded;
   spin: Spin;
+  onRest: (angle: number) => void;
   highlight: { faces: number[]; color: string } | null;
   pin: PinSpec | null;
   onPin: (p: { x: number; y: number; hidden: boolean } | null) => void;
@@ -237,8 +208,8 @@ function Model({
     invalidate();
   }, [camera, norm.radius, size.width, size.height, invalidate]);
 
-  // The opening view direction, in the part's own frame (the turntable starts at yaw -0.6).
-  const view = React.useMemo(() => new THREE.Vector3(0, 0.62, 1).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.6), []);
+  // The opening view direction, in the part's own frame relative to its initial rotation.
+  const view = React.useMemo(() => new THREE.Vector3(0, 0.62, 1).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), -OPENING_YAW), []);
   const pinCentres = React.useMemo(() => (pin && !pin.region ? faceCentres(geometry, pin.faces) : []), [pin, geometry]);
   const anchor = React.useMemo(() => {
     if (!pin) return null;
@@ -268,7 +239,7 @@ function Model({
   const ray = React.useMemo(() => new THREE.Raycaster(), []);
   const last = React.useRef("");
   useFrame(() => {
-    if (spin.tick()) invalidate();
+    if (spin.tick(onRest)) invalidate();
     if (group.current) group.current.rotation.y = spin.yaw;
     if (!anchor || !group.current || !mesh.current) {
       if (last.current !== "none") {
@@ -521,7 +492,7 @@ export function Turntable({
           <directionalLight position={[5, 8, 6]} intensity={1.3} />
           <directionalLight position={[-6, 3, -4]} intensity={0.45} />
           <React.Suspense fallback={null}>
-            <Model loaded={loaded!} spin={spin} highlight={hl} pin={pinSpec} onPin={setPinAt} setInvalidate={setInvalidate} />
+            <Model loaded={loaded!} spin={spin} onRest={setDeg} highlight={hl} pin={pinSpec} onPin={setPinAt} setInvalidate={setInvalidate} />
             <Rig />
           </React.Suspense>
         </Canvas>

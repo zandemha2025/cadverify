@@ -6,7 +6,8 @@
  * number, and nothing here re-derives it.
  */
 import { money, wayName, findingName, SEVERITY } from "./words.ts";
-import { hasFinishedPrice, recommendedEstimate, toolingCrossover, type RoutePrice } from "../part/operation-coverage.ts";
+import { estimateRange, type PricePick, type RangeEstimate } from "./parts-derive.ts";
+import { hasFinishedPrice, isOutsideTwin, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
 
 export interface SharedAssumption {
   name: string;
@@ -16,15 +17,12 @@ export interface SharedAssumption {
   source: string;
 }
 
-export interface SharedEstimate extends RoutePrice {
+export interface SharedEstimate extends RangeEstimate {
   dfm_verdict?: string;
-  process: string;
   material: string;
-  quantity: number;
   dfm_ready: boolean;
   dfm_blockers?: string[];
   lead_time?: { low_days?: number; high_days?: number } | null;
-  confidence?: { low_usd: number; high_usd: number; half_width_pct: number; validated: boolean } | null;
 }
 
 export interface SharedCostLite {
@@ -38,7 +36,7 @@ export interface SharedCostLite {
   decision: {
     make_now_process?: string | null;
     make_now_material?: string | null;
-    recommendation?: Record<string, { process: string; material: string; unit_cost_usd: number; dfm_ready?: boolean } | null>;
+    recommendation?: Record<string, PricePick | null>;
     crossover_qty?: number | null;
     tooling_process?: string | null;
     tooling_dfm_ready?: boolean;
@@ -123,9 +121,9 @@ export function priceFigs(d: SharedCostLite): { k: string; v: string; s: string 
   const rec = d.decision?.recommendation ?? {};
   return d.quantities
     .map((q) => ({ q, r: rec[String(q)] }))
-    .filter(({ q, r }) => r && recommendedEstimate(d.estimates, q, r))
+    .filter(({ q, r }) => r && supportsPick(d, q, r))
     .slice(0, 4)
-    .map(({ q, r }) => ({ k: `At ${q.toLocaleString("en-US")}`, v: money(r!.unit_cost_usd), s: wayName(r!.process) }));
+    .map(({ q, r }) => ({ k: `At ${q.toLocaleString("en-US")}`, v: money(r!.unit_cost_usd), s: `${wayName(r!.process)}${isOutsideTwin(r) ? " at a job shop" : ""}` }));
 }
 
 /** Only use a default lot when the buyer didn't request a quantity. */
@@ -154,15 +152,28 @@ function needsRedesign(e: SharedEstimate) {
 /** The cheapest workable method leads. Price alternatives that need a design change separately. */
 export function wayRows(d: SharedCostLite, qty: number | null): WayRow[] {
   if (qty == null) return [];
-  return d.estimates
-    .filter((e) => e.quantity === qty && hasFinishedPrice(e))
-    .sort((a, b) => Number(needsRedesign(a)) - Number(needsRedesign(b)) || a.unit_cost_usd - b.unit_cost_usd)
+  const pick = d.decision?.recommendation?.[String(qty)];
+  const outside = pick && isOutsideTwin(pick) ? pick : null;
+  const rows = d.estimates
+    .filter((e) => e.quantity === qty && hasFinishedPrice(e) && e.process !== outside?.process)
     .map((e) => {
       const lead = e.lead_time && e.lead_time.low_days != null && e.lead_time.high_days != null ? `${Math.round(e.lead_time.low_days)}–${Math.round(e.lead_time.high_days)} days` : "";
       const redesign = needsRedesign(e);
       const why = redesign ? `Only after a design change${e.dfm_blockers?.[0] ? `: ${firstClause(e.dfm_blockers[0]).toLowerCase()}` : ""}` : "";
-      return { redesign, key: `${e.process}-${e.material}`, name: `${wayName(e.process)} · ${e.material}`, note: [why, lead].filter(Boolean).join(" · "), price: money(e.unit_cost_usd) };
+      return { usd: e.unit_cost_usd, row: { redesign, key: `${e.process}-${e.material}`, name: `${wayName(e.process)} · ${e.material}`, note: [why, lead].filter(Boolean).join(" · "), price: money(e.unit_cost_usd) } };
     });
+  if (outside && supportsPick(d, qty, outside)) {
+    const lo = outside.lead_low_days, hi = outside.lead_high_days;
+    const lead = lo != null && hi != null ? `${Math.round(lo)}–${Math.round(hi)} days` : "";
+    const redesign = outside.dfm_ready === false || outside.dfm_verdict === "fail";
+    rows.push({ usd: outside.unit_cost_usd, row: {
+      key: `job-shop-${outside.process}-${outside.material}`,
+      name: `${wayName(outside.process)} at a job shop · ${outside.material}`,
+      price: money(outside.unit_cost_usd), redesign,
+      note: [redesign ? "Only after a design change" : "", lead].filter(Boolean).join(" · "),
+    } });
+  }
+  return rows.sort((a, b) => Number(a.row.redesign) - Number(b.row.redesign) || a.usd - b.usd).map(({ row }) => row);
 }
 
 /** The engine's range for its pick at the list quantity, when it reported one. */
@@ -170,10 +181,9 @@ export function pickRange(d: SharedCostLite, qty: number | null): string | null 
   if (qty == null) return null;
   const r = d.decision?.recommendation?.[String(qty)];
   if (!r) return null;
-  const e = recommendedEstimate(d.estimates, qty, r);
-  const c = e?.confidence;
-  if (!c || !Number.isFinite(c.low_usd) || !Number.isFinite(c.high_usd)) return null;
-  return `${wayName(r.process)} at ${qty.toLocaleString("en-US")}: ${money(c.low_usd)}–${money(c.high_usd)} (±${Math.round(c.half_width_pct)}%${c.validated ? ", from real costs" : ", no real costs yet"})`;
+  const range = estimateRange(d.estimates, qty, r);
+  if (!range) return null;
+  return `${wayName(r.process)} · ${r.material} at ${qty.toLocaleString("en-US")}: ${range.text} (${range.basis})`;
 }
 
 export function crossoverLine(d: SharedCostLite): string | null {

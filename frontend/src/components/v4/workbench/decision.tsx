@@ -43,7 +43,9 @@ import {
   type FormDraft,
 } from "./derive";
 import { findPackage, markShared, recost, retryCost, setPackage, useShops, useWb, type WbState } from "./session";
-import { Dialog, WbHead, WbLink, useNeedFile, useToast, wbHref } from "./chrome";
+import { RangeTrack } from "./range-track";
+import { Dialog, WbHead, WbLink, useNeedFile, useToast, useWbNav, wbHref } from "./chrome";
+import { problemHref, selectedGrade, wbRecord, wbTabHref } from "./cost-url";
 import { familyOf } from "../fix/problems";
 import { OptionsForm } from "./options-form";
 import { Turntable } from "./turntable";
@@ -150,7 +152,6 @@ function SavedCard({ filename }: { filename: string }) {
       setShare({ ...share, copied: false, msg: "Couldn’t copy. Select the link and copy it.", bad: true });
     }
   };
-  const label = s.report?.estimates.find((e) => e.confidence)?.confidence?.label;
   return (
     <div className="saved">
       <div className="row1">
@@ -192,7 +193,7 @@ function SavedCard({ filename }: { filename: string }) {
           Include the CAD file in the ZIP
         </label>
       )}
-      <p style={{ margin: 0, color: "var(--ink3)", fontSize: 12.5 }}>{label ? label[0].toUpperCase() + label.slice(1) + "." : "Assumption-based, not yet validated."}</p>
+      <p style={{ margin: 0, color: "var(--ink3)", fontSize: 12.5 }}>Exports and share links use the saved record. Review which files and costs you include.</p>
       {dialog ? (
         <ShareDialog
           target={{ kind: "record", id, name: filename }}
@@ -241,7 +242,7 @@ function SavedCard({ filename }: { filename: string }) {
   );
 }
 
-export function DecisionTab({ part, qty, setQty }: TabProps) {
+export function DecisionTab({ part, qty }: TabProps) {
   const s = useWb();
   const sp = useSearchParams();
   const toast = useToast();
@@ -249,8 +250,21 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
   const report = s.report;
   const be = React.useMemo(() => (report ? deriveBreakeven(report) : null), [report]);
   const max = scaleMax(be);
-  const q = qty ?? 1;
-  const at = report && be ? decisionAt(report, be, q) : null;
+  const nav = useWbNav();
+  // Preview a drag locally. One completed move replaces this entry's quantity.
+  const dragging = React.useRef(false);
+  const [preview, setPreview] = React.useState<{ query: typeof sp; value: number } | null>(null);
+  const q = preview?.query === sp ? preview.value : qty ?? 1;
+  const selectQty = (value: number) => {
+    setPreview(null);
+    if (value !== qty) nav(wbTabHref("decision", part, wbRecord(s), value, sp), true);
+  };
+  const grade = selectedGrade(sp);
+  const at = report && be ? decisionAt(report, be, q, grade) : null;
+  const priced = at?.estimate;
+  const breakdown = priced
+    ? wbHref("glass", part, { ...wbRecord(s), proc: priced.process, material: priced.material, q: priced.quantity })
+    : wbTabHref("glass", part, wbRecord(s), qty, sp);
   const rows = be ? costsAt(be, q).slice(0, 5) : [];
   const [chartW, setChartW] = React.useState(880);
   const chartBox = React.useRef<HTMLDivElement>(null);
@@ -261,7 +275,7 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [report]);
-  const chart = be ? chartModel(be, q, at?.curve.process ?? null, max, chartW) : null;
+  const chart = be ? chartModel(be, q, at?.curve.process ?? null, max, chartW, at?.curve.material) : null;
   const red = report ? redesignNote(report) : null;
   const trustParam = sp.get("trust") === "1";
   const [trust, setTrust] = React.useState(trustParam);
@@ -359,7 +373,23 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
                   max={1000}
                   step={1}
                   value={qToPos(q, max)}
-                  onChange={(e) => setQty(posToQ(Number(e.target.value), max))}
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    dragging.current = true;
+                  }}
+                  onChange={(e) => {
+                    const value = posToQ(e.currentTarget.valueAsNumber, max);
+                    if (dragging.current) setPreview({ query: sp, value });
+                    else selectQty(value);
+                  }}
+                  onPointerUp={(e) => {
+                    dragging.current = false;
+                    selectQty(posToQ(e.currentTarget.valueAsNumber, max));
+                  }}
+                  onPointerCancel={() => {
+                    dragging.current = false;
+                    setPreview(null);
+                  }}
                   aria-label="Order quantity"
                   aria-valuetext={`${qtyText(q)} ${q === 1 ? "part" : "parts"}`}
                 />
@@ -370,8 +400,8 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
                 </div>
                 <div className="at" role="list" aria-label="Cost each at this quantity" aria-live="polite">
                   {rows.map((r) => (
-                    <div key={r.process + r.material} className={cx(r.pick && "pick")} role="listitem">
-                      <span>{r.name}</span>
+                    <div key={JSON.stringify([r.process, r.material])} className={cx(r.pick && "pick")} role="listitem">
+                      <span>{r.name}{rows.some(o => o !== r && o.process === r.process) ? " · " + r.material : ""}</span>
                       <span className={cx("chip", r.chip)}>
                         <i />
                         {r.tag}
@@ -418,7 +448,7 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
                 {at ? (
                   <span>
                     <i style={{ borderColor: "#141414" }} />
-                    {at.name}, {at.ready ? "cheapest ready" : "cheapest, needs a design change"} at {qtyText(q)}
+                    {at.name}, {grade ? "selected" : at.ready ? "cheapest ready" : "cheapest, needs a design change"} at {qtyText(q)}
                   </span>
                 ) : null}
                 <span>
@@ -440,16 +470,16 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
       </div>
       <aside className="sheet" aria-label="The decision">
         <div className="top">
-          <h2 className="stitle">{at ? `Make by ${at.name}` : "No make-now pick"}</h2>
+          <h2 className="stitle">{at?.inHouse ? `${at.name} in-house` : grade ? at?.name ?? "Selection unavailable" : at ? `Make by ${at.name}` : "No make-now pick"}</h2>
           <p className="smeta">
-            {at ? `${at.curve.material} · ${qtyText(q)} ${q === 1 ? "part" : "parts"} · ${at.ready ? "can make as drawn" : "needs a design change"}` : "No process clears the part’s conditions in this run"}
+            {at ? `${at.curve.material} · ${qtyText(q)} ${q === 1 ? "part" : "parts"} · ${at.ready ? "can make as drawn" : "needs a design change"}` : grade ? `No finished price for ${grade.material} at ${qtyText(q)}.` : "No process clears the part’s conditions in this run"}
           </p>
           {at ? (
             <div className="figs" aria-live="polite">
               <div className="fig">
                 <span>{at.exact ? "Cost each" : "About, each"}</span>
                 <b className="num">{money(at.unit)}</b>
-                <small className="num">{at.band != null ? `±${at.band}%` : "No stated range"}</small>
+                <small className="num">{at.band != null ? `±${at.band}%` : at.basis ?? "No stated range"}</small>
               </div>
               <div className="fig">
                 <span>Lead time</span>
@@ -466,6 +496,17 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
           ) : null}
         </div>
         <div className="scroll">
+          {at?.jobShop ? (
+            <div className="iss">
+              <b>Job shop estimate · {money(at.jobShop.unit_cost_usd)} each</b>
+              <span>The chart and cost lines use your machine. The job shop has a separate estimate for the same part.</span>
+            </div>
+          ) : null}
+          {grade ? (
+            <WbLink className="btn sm" href={wbHref("decision", part, { ...wbRecord(s), q })}>
+              {at?.jobShop ? "Show lowest modeled cost" : "Show ScaleCAD’s pick"}
+            </WbLink>
+          ) : null}
           {s.cost.phase === "error" || (recosting && s.cost.error) ? (
             <div className="errx" role="alert">
               <b>Re-cost didn’t finish</b>
@@ -491,15 +532,15 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
             <div className="red" role="note">
               <b>{red.title}</b>
               <span>{red.text}</span>
-              <Link className="lk" href={`${R.part(part)}?${red.code ? `problem=${encodeURIComponent(familyOf(red.code).id)}&method=${encodeURIComponent(red.process)}` : "problems=all"}`}>
+              <Link className="lk" href={problemHref(part, s.decision?.id ?? null, red.code ? familyOf(red.code).id : null, red.process)}>
                 Why, on the part
               </Link>
             </div>
           ) : null}
           <div style={{ padding: "8px 2px 0" }}>
-            <WbLink className="dis" href={wbHref("glass", part)}>
+            <WbLink className="dis" href={breakdown}>
               <span>
-                Line by line <small>· every cost, its source, its rate</small>
+                Line by line <small>· {priced && priced.quantity !== q ? `priced at ${qtyText(priced.quantity)} ${priced.quantity === 1 ? "part" : "parts"}` : "every cost, its source, its rate"}</small>
               </span>
               <span className="car" aria-hidden="true">
                 ›
@@ -518,25 +559,11 @@ export function DecisionTab({ part, qty, setQty }: TabProps) {
             <div className="dbody">
               <p>
                 Each line is a stated formula on your file’s measured geometry, with typical, shop or your rates.{" "}
-                {at.estimate?.confidence?.validated
-                  ? `The range is measured against ${at.estimate.confidence.n_samples} real jobs.`
-                  : at.band != null
-                    ? `The range is the stated ±${at.band}% assumption band. No real jobs behind it yet.`
-                    : "No range is stated for this estimate."}
+                {at.basis ? at.basis + "." : "No range is stated for this quantity."}
               </p>
-              {at.lo != null && at.hi != null ? (
-                <>
-                  <div className="bandl num">
-                    <span>{money(at.lo)}</span>
-                    <span>{money(at.unit)}</span>
-                    <span>{money(at.hi)}</span>
-                  </div>
-                  <div className={cx("band", at.estimate?.confidence?.validated && "val")} role="img" aria-label={`Range ${money(at.lo)} to ${money(at.hi)}`}>
-                    <i />
-                  </div>
-                </>
-              ) : null}
-              <p>Your uploaded file and its analysis are kept for your organization.</p>
+              {at.lo != null && at.hi != null &&
+                <RangeTrack low={at.lo} high={at.hi} price={at.unit} verified={at.exact && at.estimate?.confidence?.validated} />}
+              <p>Your uploaded file and its analysis are kept in your workspace.</p>
             </div>
           ) : trust ? (
             <div className="dbody">

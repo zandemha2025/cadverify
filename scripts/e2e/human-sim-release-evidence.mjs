@@ -109,6 +109,22 @@ export function hasProcessScopedConfidence(estimates, validatedProcesses) {
     });
 }
 
+// Independent expectation for the calibrated Verify journey. Distinguish the
+// selected grade from another price or another process in the same response.
+export function servedRangeLabel(estimates, pick, quantity, processLabel) {
+  if (!pick?.process || !pick.material || pick.same_process_outside || !processLabel) return null;
+  const matches = estimates.filter(e => e.quantity === quantity && e.process === pick.process && e.material === pick.material);
+  if (matches.length !== 1) return null;
+  const c = matches[0].confidence;
+  if (!Number.isFinite(c?.low_usd) || !Number.isFinite(c.high_usd) || c.low_usd < 0 || c.high_usd < c.low_usd) return null;
+  const measured = c.validated === true && c.method === "measured-residual" && Number.isInteger(c.n_samples) && c.n_samples >= 3;
+  const assumed = c.validated === false && c.method === "assumption-band" && c.n_samples === 0;
+  if (!measured && !assumed) return null;
+  const dollars = value => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+  const basis = measured ? `Based on ${c.n_samples} real cost records` : "Assumed range";
+  return `${processLabel} · qty ${quantity} · ${dollars(c.low_usd)}–${dollars(c.high_usd)} · ${basis}`;
+}
+
 const definitions = [
   {
     id: "PUB-03",

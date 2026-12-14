@@ -60,6 +60,19 @@ test("an incomplete route invalidates the comparison and any pick that uses it",
   assert.equal(followed(r, 100, null), null);
 });
 
+test("a job shop running your process can win without becoming your machine estimate", () => {
+  const grade = { process: inside100.process, material: inside100.material };
+  const outside = { ...outside100, ...grade, unit_cost_usd: 11, same_process: true };
+  const cost = (unit_cost_usd: number) => report({
+    recommendation: { 100: { ...grade, unit_cost_usd, in_house: false, same_process_outside: true } },
+    options: { 100: { in_house: inside100, outside, pick: "outside", basis: "outside_cheaper" } },
+  }, [{ ...inside100, quantity: 100 }]);
+  assert.equal(enginePick(cost(11), 100)?.inHouse, false);
+  assert.equal(pairAt(cost(11), 100)?.outside?.unit_cost_usd, 11);
+  assert.equal(enginePick(cost(10), 100), null);
+  assert.equal(pairAt(cost(10), 100), null);
+});
+
 test("the reason restates the engine's numbers", () => {
   const r = report();
   // op-07: a tie is said with its tolerance; a cheaper outside route is never "made on your machine".

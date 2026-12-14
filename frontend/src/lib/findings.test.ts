@@ -42,8 +42,8 @@ function driver(name: string, provenance: Provenance, source = ""): CostDriver {
 
 function confidence(overrides: Partial<CostConfidence> = {}): CostConfidence {
   return {
-    low_usd: 8,
-    high_usd: 16,
+    low_usd: 12 * (1 - (overrides.half_width_pct ?? 33) / 100),
+    high_usd: 12 * (1 + (overrides.half_width_pct ?? 33) / 100),
     point_usd: 12,
     level: 0.8,
     method: "assumption-band",
@@ -208,6 +208,15 @@ test("confidence caveat fires when the recommended band is not validated", () =>
   assert.equal(c!.severity, "info");
   assert.match(c!.source, /validated = false/);
   assert.match(c!.detail, /±33%/);
+});
+
+test("a synthetic interval shows its recorded endpoints without claiming a symmetric band", () => {
+  const c = confidence({ method: "measured-residual", low_usd: 9, high_usd: 14, half_width_pct: 40, label: "" });
+  const row = estimate({ unit_cost_usd: 10, confidence: c });
+  const caveat = confidenceCaveat(report(), row)!;
+  assert.match(caveat.detail, /\$9\.00–\$14\.00/);
+  assert.match(caveat.detail, /synthetic/i);
+  assert.doesNotMatch(caveat.detail + caveat.title, /±|assumption/i);
 });
 
 test("confidence caveat is null when the band is validated", () => {

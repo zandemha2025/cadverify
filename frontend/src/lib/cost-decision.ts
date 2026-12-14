@@ -24,13 +24,13 @@ import type {
   CostCompareUnitRow,
 } from "@/lib/api";
 import { procLabel } from "./status.ts";
-import { recommendedEstimate, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
+import { supportsPick, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
 
 /** Shared by live, saved and comparison views; a low-volume pick is not a universal winner. */
 export function crossoverSummary(decision: CostDecision | null | undefined, report?: CostReport): string {
   if (!decision) return "";
   const picks = Object.entries(decision.recommendation);
-  if (report && picks.some(([q, pick]) => !pick || !recommendedEstimate(report.estimates, Number(q), pick))) {
+  if (report && picks.some(([q, pick]) => !pick || !supportsPick(report, Number(q), pick))) {
     return "Some quantities lack a finished part price. Compare only the priced routes at your quantity.";
   }
   const processes = [...new Set(picks.map(([, r]) => r.process))];

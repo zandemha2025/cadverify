@@ -256,15 +256,15 @@ export function buildQueue(input: HomeInput): QueueItem[] {
     const approved = recordCount - unreviewed.length;
     if (unreviewed.length) {
       const needsRecheck = unreviewed.some(priorStatus);
-      const byPart = new Map<string, { name: string; n: number }>();
+      const byPart = new Map<string, { name: string; n: number; href: string }>();
       for (const r of unreviewed) {
-        const k = r.mesh_hash ?? r.filename;
-        const g = byPart.get(k) ?? { name: r.label || r.filename, n: 0 };
+        const k = r.mesh_hash || `record:${r.id}`;
+        const g = byPart.get(k) ?? { name: r.label || r.filename, n: 0, href: r.mesh_hash ? R.part(r.mesh_hash, r.id) : R.record(r.id) };
         g.n += 1;
         byPart.set(k, g);
       }
       const groups = [...byPart.entries()].sort((a, b) => b[1].n - a[1].n);
-      const parts: InvolvedPart[] = groups.slice(0, 2).map(([k, g]) => ({ name: g.name, note: plural(g.n, "record"), href: k.length >= 32 ? R.part(k) : undefined }));
+      const parts: InvolvedPart[] = groups.slice(0, 2).map(([, g]) => ({ name: g.name, note: plural(g.n, "record"), href: g.href }));
       if (groups.length > 2) {
         const rest = groups.slice(2).reduce((n, [, g]) => n + g.n, 0);
         parts.push({ name: `${groups.length - 2} more ${groups.length - 2 === 1 ? "part" : "parts"}`, note: plural(rest, "record") });

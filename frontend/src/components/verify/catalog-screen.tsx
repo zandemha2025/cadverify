@@ -14,14 +14,13 @@
  *
  * HONESTY: geometry previews are WITHHELD — production serves no org-scoped part
  * mesh to the product, so a neutral glyph stands in and no shape is invented. A
- * DFM-blocked route shows no price; an un-analyzed part shows no findings; the
- * cost band is an assumption (validated=false, n=0) so it renders HATCHED with an
- * ○ MODEL marker, never as measured. The full part-standing page is wired from
- * the selected catalog row.
+ * DFM-blocked route shows no price. The catalog has a validation flag only.
+ * Open the part standing for the saved estimate's range and basis.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchCatalog, type CatalogFacets, type CatalogPagination } from "@/lib/api";
 import { mapCatalogItems, stateFacetCount, type CatalogItem } from "@/lib/catalog-api";
+import { rangeBasis } from "../../lib/cost-range.ts";
 import { setSelectedPart } from "@/lib/verify/part-selection";
 import { C, MONO, USD, NUM, procLabel } from "@/lib/verify/tokens";
 import {
@@ -30,7 +29,6 @@ import {
   GhostButton,
   EmptyState,
   Spinner,
-  ConfidenceBand,
 } from "./primitives";
 import { LibraryOnboard } from "./library-onboard";
 
@@ -522,7 +520,7 @@ function PartPeek({ item, onClose, onOpenStanding }: { item: CatalogItem; onClos
           {item.lifecycleState} · {item.fileType} · updated {new Date(item.updatedAt).toLocaleDateString()}
         </p>
 
-        {/* recommended route + unit cost (withheld-aware, hatched assumption band) */}
+        {/* recommended route + unit cost */}
         <div style={{ marginTop: 16, border: `1px solid ${C.hair}`, borderRadius: 14, background: C.panel, padding: "16px 18px" }}>
           <Kicker color={C.ink45}>RECOMMENDED ROUTE</Kicker>
           <p style={{ margin: "8px 0 0", fontSize: 15 }}>
@@ -544,12 +542,9 @@ function PartPeek({ item, onClose, onOpenStanding }: { item: CatalogItem; onClos
             <p style={{ margin: "6px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.fail }}>route blocked · {uc.withheldReason}</p>
           )}
           {uc && !uc.withheld && uc.usd != null && (
-            <div style={{ marginTop: 12 }}>
-              <ConfidenceBand validated={uc.validated} />
-              <p style={{ margin: "6px 0 0", fontFamily: MONO, fontSize: 10, color: C.ink45 }}>
-                {uc.validated ? "validated band" : "assumption band · n=0 · not shop-validated"} · hours are ○ MODEL
-              </p>
-            </div>
+            <p style={{ margin: "12px 0 0", fontFamily: MONO, fontSize: 10, color: C.ink45 }}>
+              {rangeBasis({ validated: uc.validated })} · hours are ○ MODEL
+            </p>
           )}
         </div>
 

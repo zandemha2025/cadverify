@@ -2,7 +2,7 @@
 
 /**
  * Make-vs-buy breakeven chart: cost/unit (y) vs quantity (x, log scale), one
- * curve per costed process. The process currently recommended at the slider
+ * curve per process and material. The process currently recommended at the slider
  * quantity is drawn in the steel-blue accent and thicker; everything else is
  * muted slate. The engine's crossover is marked; the live slider quantity is a
  * dashed reference line. Colour discipline: accent = the recommendation,
@@ -53,7 +53,7 @@ function BreakevenTooltip({
   // Recharts v3 omits these from the props type (read-from-context); they are
   // still supplied at runtime to custom tooltip content. Re-declared so the
   // render body type-checks against what Recharts actually passes.
-  payload?: Array<{ value?: number; dataKey: string | number; color?: string }>;
+  payload?: Array<{ name?: string; value?: number; dataKey: string | number; color?: string }>;
   label?: string | number;
 }) {
   if (!active || !payload?.length) return null;
@@ -76,7 +76,7 @@ function BreakevenTooltip({
                 className="inline-block size-2 rounded-full"
                 style={{ background: p.color }}
               />
-              {procLabel(String(p.dataKey))}
+              {p.name}
               {p.dataKey === recommended && (
                 <span className="font-semibold">· pick</span>
               )}
@@ -95,20 +95,29 @@ export function BreakevenChart({
   breakeven,
   qty,
   recommendedProcess,
+  recommendedMaterial,
 }: {
   breakeven: Breakeven;
   qty: number;
   recommendedProcess: string;
+  recommendedMaterial?: string;
 }) {
   const { curves, crossoverQty, qtyMin, qtyMax } = breakeven;
   const samples = sampleQuantities(breakeven);
 
-  // one row per sampled quantity; one key per process
+  const series = curves.map((curve, i) => ({
+    curve,
+    key: "curve" + i,
+    name: procLabel(curve.process) + (curves.some(c => c !== curve && c.process === curve.process) ? " · " + curve.material : ""),
+  }));
+  const matches = series.filter(({ curve }) => curve.process === recommendedProcess
+    && (recommendedMaterial === undefined || curve.material === recommendedMaterial));
+  const selected = matches.length === 1 ? matches[0].key : "";
   const data = samples.map((q) => {
     const row: Record<string, number> = { qty: q };
-    for (const c of curves) {
-      const unit = unitCostAt(c, q);
-      if (Number.isFinite(unit)) row[c.process] = Number(unit.toFixed(2));
+    for (const { curve, key } of series) {
+      const unit = unitCostAt(curve, q);
+      if (Number.isFinite(unit)) row[key] = Number(unit.toFixed(2));
     }
     return row;
   });
@@ -155,7 +164,7 @@ export function BreakevenChart({
             }}
           />
           <Tooltip
-            content={<BreakevenTooltip recommended={recommendedProcess} />}
+            content={<BreakevenTooltip recommended={selected} />}
             isAnimationActive={false}
           />
 
@@ -185,14 +194,14 @@ export function BreakevenChart({
             }}
           />
 
-          {curves.map((c) => {
-            const isRec = c.process === recommendedProcess;
+          {series.map(({ key, name }) => {
+            const isRec = key === selected;
             return (
               <Line
-                key={c.process}
+                key={key}
                 type="monotone"
-                dataKey={c.process}
-                name={procLabel(c.process)}
+                dataKey={key}
+                name={name}
                 stroke={isRec ? ACCENT : MUTED}
                 strokeWidth={isRec ? 2.5 : 1.5}
                 dot={false}

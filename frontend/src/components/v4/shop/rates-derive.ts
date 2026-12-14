@@ -146,13 +146,17 @@ export function headlineEstimate(d: RecordDetail): EstimateRow | null {
   const r = d.result;
   if (!r?.estimates?.length) return null;
   const qty = headlineQty(d.quantities);
-  if (qty == null) return null;
-  const rec = r.decision?.recommendation?.[String(qty)];
-  if (rec) return recommendedEstimate(r.estimates, qty, rec) ?? null;
+  if (qty == null || r.decision === null) return null;
+  const recs = r.decision?.recommendation;
+  if (recs && Object.keys(recs).length) {
+    const rec = recs[String(qty)];
+    return rec ? recommendedEstimate(r.estimates, qty, rec) ?? null : null;
+  }
   const proc = r.decision?.make_now_process ?? d.make_now_process;
   const mat = r.decision?.make_now_material;
-  return r.estimates.find((e) =>
-    e.quantity === qty && e.process === proc && (mat == null || e.material === mat) && hasFinishedPrice(e)) ?? null;
+  const matches = r.estimates.filter((e) => e.quantity === qty && e.process === proc
+    && (mat == null || e.material === mat) && hasFinishedPrice(e));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 const LINE_NAMES: Record<string, string> = {

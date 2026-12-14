@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { captureBuildIdentity, hasProcessScopedConfidence, makeReleaseEvidence } from "./human-sim-release-evidence.mjs";
+import { captureBuildIdentity, hasProcessScopedConfidence, makeReleaseEvidence, servedRangeLabel } from "./human-sim-release-evidence.mjs";
 import {
   makeGoldenPathEvidence,
   validateGoldenPathMap,
@@ -1891,33 +1891,31 @@ class EnterpriseDomainQA {
         state: "hidden",
         timeout: 20_000,
       });
-      // Changing quantity must not borrow the prototype process's calibration.
+      // Check the process, price, both endpoints and provenance together after
+      // each change. A valid FDM label elsewhere on the page cannot satisfy it.
       const quantityChoice = this.page.getByRole("combobox", { name: "Computed quantity", exact: true });
-      await quantityChoice.selectOption("100");
-      const at100 = servedCost.decision?.recommendation?.["100"];
-      const at100Estimate = servedEstimates.find((estimate) => estimate.quantity === 100 &&
-        estimate.process === at100?.process && estimate.material === at100?.material);
-      assert(at100Estimate, "calibration quantity check has no exact recommendation");
-      const at100Text = (await this.visibleText()).replace(/\s+/g, " ");
-      assert(at100Text.includes(`${usdDisplay(at100Estimate.unit_cost_usd)}/unit on ${processDisplay(at100Estimate.process)} at qty 100`),
-        "calibrated Verify headline remained on the prototype quantity");
-      assert(at100Text.includes(`${processDisplay(at100Estimate.process)} · qty 100 · this verdict is ${at100Estimate.confidence?.validated ? "validated" : "unvalidated"}`),
-        "quantity selection borrowed another process's calibration");
-      await quantityChoice.selectOption("1");
-      const verdictPattern = selectedValidated
-        ? /this verdict is validated — checked against your actuals/i
-        : /this verdict is unvalidated — an assumption band/i;
-      const validatedVerdict = this.page.getByText(verdictPattern);
-      await validatedVerdict.waitFor({
-        timeout: 20_000,
-      });
-      await validatedVerdict.scrollIntoViewIfNeeded();
-      await this.page.waitForTimeout(250);
+      const displayed = {};
+      for (const quantity of [100, 1]) {
+        const pick = servedCost.decision?.recommendation?.[String(quantity)];
+        const label = processDisplay(pick?.process);
+        const expected = servedRangeLabel(servedEstimates, pick, quantity, label);
+        assert(expected, `no single calibration range for the recommended grade at ${quantity}`);
+        const row = servedEstimates.find(e => e.quantity === quantity && e.process === pick.process && e.material === pick.material);
+        if (quantity === 1) assert(row.process === selectedProcess && row.confidence.validated === selectedValidated,
+          "the prototype selection must match its process calibration");
+        await quantityChoice.selectOption(String(quantity));
+        const verdict = this.page.getByText(expected, { exact: true });
+        await verdict.waitFor({ state: "visible", timeout: 20_000 });
+        await verdict.scrollIntoViewIfNeeded();
+        const shown = (await this.visibleText()).replace(/\s+/g, " ");
+        const headline = `${usdDisplay(row.unit_cost_usd)}/unit on ${label} at qty ${quantity}`;
+        assert(shown.includes(headline), "Verify price or process did not follow the chosen quantity");
+        displayed[quantity] = (await verdict.innerText()).replace(/\s+/g, " ").trim();
+        assert(displayed[quantity] === expected, "the price range or source belongs to another quantity");
+      }
       const servedText = await this.scanVisibleText("served-measured-band");
-      assert(
-        verdictPattern.test(servedText),
-        "confidence provenance did not match the selected process on the completed verdict",
-      );
+      assert(servedText.replace(/\s+/g, " ").includes(displayed[1]),
+        "confidence provenance did not match the selected process on the completed verdict");
       const servedScreenshot = await this.shot("ENT-02-served-measured-band", true);
 
       this.evidence.calibrationRecovery = {
@@ -1940,6 +1938,7 @@ class EnterpriseDomainQA {
         served_confidence: servedConfidence,
         selected_process: selectedProcess,
         selected_validated: selectedValidated,
+        displayed_ranges: displayed,
         served_visible_text: servedText.replace(/\s+/g, " ").trim(),
         served_screenshot: servedScreenshot,
         url: this.page.url(),
@@ -2431,7 +2430,8 @@ class EnterpriseDomainQA {
             visibleSignal(groundTruth.visible_text, calibrationRefusal, "missing refusal"),
             visibleSignal(calibrationRecovery.calibration_visible_text, measuredCalibration, "missing measured calibration status"),
             visibleSignal(calibrationRecovery.calibration_visible_text, /4 records could not be costed/i, "missing bounded legacy-source warning"),
-            visibleSignal(calibrationRecovery.served_visible_text, calibrationRecovery.selected_validated ? /this verdict is validated — checked against your actuals/i : /this verdict is unvalidated — an assumption band/i, "missing selected-process confidence provenance"),
+            calibrationRecovery.displayed_ranges?.[100] || "missing quantity 100 range",
+            calibrationRecovery.displayed_ranges?.[1] || "missing prototype range",
           ],
           persisted: {
             refusalRecords: groundTruth.records || [],
@@ -2490,7 +2490,11 @@ class EnterpriseDomainQA {
           assertion("only FDM is validated", ["fdm"], calibrationRecovery.recalibration?.validated_processes || [], sameArray(calibrationRecovery.recalibration?.validated_processes || [], ["fdm"])),
           assertion("served confidence respects process scope", "all served estimates: measured FDM and unvalidated alternatives", calibrationRecovery.served_confidence || [], hasProcessScopedConfidence(calibrationRecovery.served_confidence, calibrationRecovery.recalibration?.validated_processes) && calibrationRecovery.served_confidence.length === calibrationRecovery.served_estimate_count),
           assertion("visible measured calibration", "8 costed jobs, 3 held-out FDM parts", visibleSignal(calibrationRecovery.calibration_visible_text, measuredCalibration, "missing"), measuredCalibration.test(calibrationRecovery.calibration_visible_text || "")),
-          assertion("visible selected-process confidence", calibrationRecovery.selected_validated ? "validated" : "unvalidated", calibrationRecovery.served_visible_text || "missing", Boolean(calibrationRecovery.selected_process) && (calibrationRecovery.selected_validated ? /this verdict is validated — checked against your actuals/i : /this verdict is unvalidated — an assumption band/i).test(calibrationRecovery.served_visible_text || "")),
+          assertion("visible selected-process confidence", "matching range and source at quantities 100 and 1",
+            calibrationRecovery.displayed_ranges || "missing",
+            Boolean(calibrationRecovery.selected_process && calibrationRecovery.displayed_ranges?.[1] &&
+              calibrationRecovery.displayed_ranges?.[100] &&
+              calibrationRecovery.served_visible_text?.includes(calibrationRecovery.displayed_ranges[1]))),
         ],
       }),
 

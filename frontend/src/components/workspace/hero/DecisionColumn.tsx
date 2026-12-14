@@ -223,6 +223,7 @@ export function DecisionColumn({
             breakeven={breakeven}
             qty={qty}
             recommendedProcess={rec?.curve.process ?? breakeven.makeNowProcess}
+            recommendedMaterial={rec?.curve.material}
           />
           {note && <p className="mt-2 text-xs text-muted-foreground">{note}</p>}
         </CardContent>

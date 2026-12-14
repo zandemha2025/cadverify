@@ -10,6 +10,8 @@ import type { ServiceEnvironment } from "@/lib/verify/part-context";
 import { buildMethods, cheapestAt, defaultQty, groupUnpriced, quantitiesOf, type Method } from "./model";
 import type { CheckSession } from "./store";
 import type { EarlierChoice } from "./choice";
+import type { CostRoute } from "./cost-selection";
+import type { DecisionPick } from "./decision-selection";
 
 /** The five views of one part. Ids stay as they are in links (?lens=make); the names are what engineers call them. */
 export type Lens = "make" | "cost" | "use" | "shop" | "decide";
@@ -69,12 +71,12 @@ export interface PartCtxValue {
   setLens: (l: Lens) => void;
   sel: Method | null;
   setSel: (code: string) => void;
-  costPick: string | null;
-  setCostPick: (code: string | null) => void;
+  costPick: CostRoute | null;
+  setCostPick: (route: CostRoute | null) => void;
   machinePick: string | null;
   setMachinePick: (id: string) => void;
-  decidePick: string | null;
-  setDecidePick: (id: string | null) => void;
+  decidePick: DecisionPick | null;
+  setDecidePick: (pick: DecisionPick | null) => void;
   checking: boolean;
   interrupted: boolean;
   costOff: boolean;

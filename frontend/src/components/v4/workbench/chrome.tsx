@@ -10,7 +10,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { CostOptions, ShopProfileInfo } from "@/lib/api";
 import { parseCalibration } from "@/lib/cost-views";
 import { R } from "../routes";
@@ -20,7 +20,7 @@ import { cx } from "../ui";
 import { rateChips } from "./derive";
 import { attachFile, canRecost, getWb, recost, adoptWhatIf, useShops, useWb } from "./session";
 import { shortSource } from "./words";
-import { tabOf, tabUrlName, wbHref, type WbTab } from "./cost-url";
+import { tabOf, tabUrlName, wbRecord, wbTabHref, type WbTab } from "./cost-url";
 
 /* ---- tabs and links ------------------------------------------------ */
 
@@ -54,7 +54,7 @@ export function useWbNav(): (href: string, replace?: boolean) => void {
   );
 }
 
-export function WbLink({ href, className, children, onNavigate, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; onNavigate?: () => void }) {
+export function WbLink({ href, className, children, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
   const nav = useWbNav();
   return (
     <a
@@ -65,7 +65,6 @@ export function WbLink({ href, className, children, onNavigate, ...rest }: React
         rest.onClick?.(e);
         if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        onNavigate?.();
         nav(href);
       }}
     >
@@ -540,15 +539,19 @@ export function WbHead({ tab, part, meta, wide }: { tab: WbTab; part: string; me
   const { shops } = useShops();
   const s = useWb();
   const name = s.key === part ? s.filename : null;
+  const record = wbRecord(s);
+  const qty = React.useContext(WbQtyCtx);
+  const sp = useSearchParams();
   return (
     <div className={cx("pagehead", wide && "wide")}>
       <h1 className="ptitle">Cost breakdown</h1>
       <p className="pmeta">
         <span>
-          <Link href={R.part(part)} title="Back to the part: problems, processes, conditions, your machines and the decision">
+          <Link href={R.part(part, record.decision)} title="Back to the part: problems, processes, conditions, your machines and the decision">
             ‹ {name ?? "The part"}
           </Link>
         </span>
+        {record.local ? <span>Only in this tab. Refreshing loses this estimate.</span> : null}
         {meta
           .filter(Boolean)
           .filter((m) => !(name && m === name))
@@ -559,7 +562,7 @@ export function WbHead({ tab, part, meta, wide }: { tab: WbTab; part: string; me
       <div className="wbrow">
         <nav className="subnav" aria-label="Cost breakdown">
           {WB_TABS.map((t) => (
-            <WbLink key={t.tab} href={wbHref(t.tab, part)} className={cx(t.tab === tab && "on")} aria-current={t.tab === tab ? "page" : undefined}>
+            <WbLink key={t.tab} href={wbTabHref(t.tab, part, record, qty, sp)} className={cx(t.tab === tab && "on")} aria-current={t.tab === tab ? "page" : undefined}>
               {t.label}
             </WbLink>
           ))}

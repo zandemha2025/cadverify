@@ -148,8 +148,9 @@ test("verdict: buckets map to plain labels; no bucket row is 'No machine check',
   assert.equal(verdictOf(part(), null).label, "No machine check");
   assert.equal(VERDICT_FILTERS.find((f) => f.key === "unknown")?.label, "No machine check");
   assert.equal(priceText(part()), "$19.05 at 10");
-  assert.equal(partQuery(part()), "?lens=make&qty=10");
-  assert.equal(partQuery(part({ unit_cost: null })), "");
+  assert.equal(partQuery(part()), "?record=D1&lens=make&qty=10");
+  assert.equal(partQuery(part({ unit_cost: null })), "?record=D1");
+  assert.equal(partQuery(part({ cost_decision: null, unit_cost: null })), "");
   const big = verdictOf(part(), { verdict: "makeable_not_on_owned", stale: false, gap: { gap: [{ gate: "envelope", axis: "minimum_width_mm", need: 268.81, have: 254.0000001, human: "x" }] } });
   assert.equal(big.label, "Bigger machine");
   assert.equal(big.where, "Needs 269 mm; your machines take 254 mm");
@@ -198,13 +199,59 @@ test("words", () => {
   assert.equal(shortWhen("2026-10-17T05:00:00", new Date("2026-10-18T12:00:00")), "Oct 17");
 });
 
+test("the part preview identifies the job shop even if the owner's price is identical", async () => {
+  const { peekFigs } = await import("./parts-derive.ts");
+  const row = part();
+  const v = verdictOf(row, { verdict: "makeable_in_house", stale: false, gap: null });
+  const pick = { process: "cnc_3axis", material: "6061-T6 Aluminum", unit_cost_usd: 19.05,
+    same_process_outside: true, lead_low_days: 7, lead_high_days: 10 };
+  const report = {
+    estimates: [{ process: pick.process, material: pick.material, quantity: 10, unit_cost_usd: 19.05,
+      confidence: { low_usd: 16, high_usd: 22, validated: true, n_samples: 8 } }],
+    decision: { recommendation: { "10": pick } },
+    verification: { per_route: { cnc_3axis: { verdict: "makeable_in_house", best_machine: "Fixture mill" } } },
+  };
+  const detail = { id: "D1", result: report };
+  const figs = peekFigs(row, v, detail);
+  assert.equal(figs[0].v, "$19.05");
+  assert.match(figs[0].s ?? "", /job shop/i);
+  assert.ok(!figs.some((f) => f.k === "Range"));
+  assert.match(JSON.stringify(figs), /7–10 days/);
+  const prior = { ...detail, id: "D2" };
+  assert.doesNotMatch(JSON.stringify(peekFigs(row, v, prior)), /Fixture mill|7–10 days|job shop|real cost records/i);
+});
+
+test("Home review opens the exact unreviewed price, never the newest unrelated check", () => {
+  const item = buildQueue({ ...EMPTY, records: [rec({ id: "old+1" })] }).find((i) => i.key === "review")!;
+  assert.equal(item.parts?.[0].href, `/app/part/${"m".repeat(64)}?record=old%2B1`);
+  const noHash = rec({ id: "only", filename: "x".repeat(48), mesh_hash: "" });
+  const noPart = buildQueue({ ...EMPTY, records: [noHash] }).find((i) => i.key === "review")!;
+  assert.equal(noPart.parts?.[0].href, "/app/parts/records/only");
+});
+
+test("a part preview only shows the range for the exact grade, price and quantity", async () => {
+  const { peekFigs, verdictOf } = await import("./parts-derive.ts");
+  const row = part({ unit_cost: { usd: 10, qty: 10, withheld: false, withheld_reason: null, validated: true } });
+  const confidence = { low_usd: 9, high_usd: 14, point_usd: 10, half_width_pct: 40, method: "measured-residual", validated: true, n_samples: 8 };
+  const chosen = { process: "cnc_3axis", material: "6061-T6 Aluminum", quantity: 10, unit_cost_usd: 10, confidence };
+  const other = { ...chosen, material: "7075", confidence: { ...confidence, low_usd: 8 } };
+  const range = (...estimates: typeof chosen[]) => peekFigs(row, verdictOf(row, null), { result: { estimates } }).find((f) => f.k === "Range");
+  assert.deepEqual(range(other, chosen), { k: "Range", v: "$9.00–$14.00", s: "Based on 8 real cost records" });
+  assert.equal(range(other), undefined);
+  assert.equal(range(chosen, chosen), undefined);
+  assert.equal(range({ ...chosen, material: "" }), undefined);
+  assert.equal(range({ ...chosen, quantity: 100 }), undefined);
+  assert.equal(range({ ...chosen, unit_cost_usd: 15 }), undefined);
+  assert.equal(range({ ...chosen, confidence: { ...confidence, high_usd: Infinity } }), undefined);
+});
+
 test("peek figures: price, range and machine; withheld stays withheld", async () => {
   const { peekFigs, verdictOf: vo } = await import("./parts-derive.ts");
   const row = part();
   const v = vo(row, { verdict: "makeable_in_house", stale: false, gap: null });
-  const d = { result: { estimates: [{ process: "cnc_3axis", quantity: 10, unit_cost_usd: 19.05, confidence: { low_usd: 9.53, high_usd: 28.58, half_width_pct: 50, validated: false } }], verification: { per_route: { cnc_3axis: { verdict: "makeable_in_house", best_machine: "Haas VF-2" } } } } };
+  const d = { result: { estimates: [{ process: "cnc_3axis", material: "6061-T6 Aluminum", quantity: 10, unit_cost_usd: 19.05, confidence: { low_usd: 9.53, high_usd: 28.58, half_width_pct: 50, validated: false, method: "assumption-band" } }], verification: { per_route: { cnc_3axis: { verdict: "makeable_in_house", best_machine: "Haas VF-2" } } } } };
   const f = peekFigs(row, v, d);
-  assert.deepEqual(f.map((x) => `${x.k}=${x.v}|${x.s}`), ["Each, at 10=$19.05|Haas VF-2, yours", "Range=$9.53–$28.58|±50%, no real costs yet", "Machines=On your machines|3-axis milling · 6061-T6 Aluminum"]);
+  assert.deepEqual(f.map((x) => `${x.k}=${x.v}|${x.s}`), ["Each, at 10=$19.05|Haas VF-2, yours", "Range=$9.53–$28.58|±50% · Assumed range", "Machines=On your machines|3-axis milling · 6061-T6 Aluminum"]);
   const w = part({ unit_cost: { usd: null, qty: 10, withheld: true, withheld_reason: "thin", validated: false } });
   assert.equal(peekFigs(w, vo(w, null), null)[0].v, "Withheld");
   assert.equal(peekFigs(w, vo(w, null), null).length, 2, "no range for a withheld price");
