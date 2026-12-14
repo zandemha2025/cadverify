@@ -4,10 +4,12 @@ Use the **Website to first part (v4)** job on the pull request. It starts a disp
 
 ## Inspect the product before creating an account
 
-1. At 320, 390 and 1440 pixels, check that **Create account** is visible without scrolling. One tap must reach the email and password fields. Sign in, sign up and switch forms without selecting a file. A managed deployment offers the company sign-in instead.
+1. At 320, 390 and 1440 pixels, check that **Create account** is visible without scrolling. One tap must reach the email and password fields. Sign in, sign up and switch forms without selecting a file. Check that the Notion notice distinguishes the sign-in method from the password. When registration is closed, check the configured sign-in method without an offer to create an account. Test a managed company with a contradictory password signup flag. On a blocked security check, retry and match the new script’s nonce to that page’s response policy without logging it.
 2. Turn the bearing housing by dragging, tapping the controls and using the arrow keys. Change to X-ray. Open the video, close it with Escape and check focus. Block the video and follow **Explore the steps**.
-3. Reveal the highlighted walls, inspect the machine hours and compare 100, 1,000 and 10,000 parts. The lowest molding price requires a design change. The make-or-buy comparison returns to 100 parts. Check all five questions, the workflow pages, file policy and pilot path. Decline tracking. Require no file controls or file submissions.
-4. Use the form after a failed request. With file storage unavailable, a new account must still reach the workspace without a setup tour. Delay the account lookup, fail it and retry. Confirm a viewer cannot choose a file. Simulate a phone check, reload and verify that it precedes file selection. Do not send a text.
+3. Reveal the highlighted walls, inspect the machine hours and compare 100, 1,000 and 10,000 parts. The lowest molding price requires a design change. At each size, confirm that the make-or-buy comparison uses the same quantity and printing estimate as the chart. Switch back to 100 parts from the comparison using the keyboard and check that the chart follows. Check all five questions, the workflow pages, file policy and pilot path. Decline tracking. Require no file controls or file submissions.
+4. Use the form after a failed request. With file storage unavailable, a new account must still reach the workspace without a setup tour. Delay the account lookup, fail it and retry. Confirm a viewer cannot choose a file. Simulate a phone check, reload and verify that it precedes file selection. Do not send a text. With the disposable session, load `/login/complete` with a different destination in the query. Expect a 303 to `/app`, the same session and no new cookie. The provider itself needs a separate test.
+
+On phones, seek to each of the seven caption cues. Confirm the order size, cost and redesign condition stay readable below the playback controls. Follow **How your files are handled** and confirm the first screen explains shared access. The signup privacy link must precede the submit button. A viewer should see saved parts without an invitation to spend checks.
 
 ## Check email sign-in
 
@@ -41,7 +43,7 @@ Download the conversion job artifact and inspect the frames and `evidence.json` 
 
 ## Refresh the public walkthrough
 
-On a reviewed revision, use the CI workflow’s `record_product` option. `frontend/scripts/record-product.mjs` uses an original bearing housing made by `tour-part.py`, a disposable account and a declared 256 mm printer. Review the six order sizes, the report, the first highlighted wall and the machine view. Confirm the comparison is still for the same printer at 100 parts, and check every frame for private data. Keep raw recordings outside the web root.
+Each hosted website check generates the housing again, confirms the returned comparison against the saved decision and compares the displayed printer, job shop and redesign prices with those results. For a new set of frames, select the CI workflow’s `record_product` option. `frontend/scripts/record-product.mjs` uses an original bearing housing made by `tour-part.py`, a disposable account and a declared 256 mm printer. Review the six order sizes, the report, the first highlighted wall and the machine view. Confirm the recording identifies the return to 100 parts for the same printer, and check every frame for private data. Keep raw recordings outside the web root.
 
 Use Node, the frontend dependencies and FFmpeg with H.264 support. Set `recording` to the downloaded `website-redesign/tour` directory and run these commands from the repository root.
 
@@ -60,3 +62,12 @@ Use the existing analytics project only when the person opts in. In that populat
 * `site_demo_started` and `site_order_size_changed` describe optional exploration. Neither is required for signup. Compare visitors with and without those steps without assuming the demo caused the difference.
 * Count `pilot_request_received` separately. It records a request with a receipt, not a booked meeting. No form fields or receipt values go in this event.
 * Refuse analytics on Do Not Track and before consent. The visitor tool and session replay stay off the homepage, signup, workspace and supplier links. Never append file or part metadata, prices, email, receipt IDs or other user fields to the new event calls.
+
+## Revoke consent with limited browser storage
+
+Run `frontend/scripts/site-redesign-states.mjs` against the disposable build. The fixture maps the site hostname to the loopback server and intercepts the business visitor script. Never run this test against a live visitor session.
+
+1. On Security, start with the former and current preferences both on. Confirm one stub visitor script loads. Block writes, choose **Decline all** and check both keys are gone. After two loads all three options must stay off. No second visitor script may load.
+2. Block deletion as well. Check the notice that the opt-out applies only to this tab. Reload and confirm the script stays off.
+3. Block tab storage too. Check the warning that the current script may still run. The page must not reload and restore stale consent.
+4. In a released configuration without an authentication method or password override, an open registration flag must not expose password signup or sign-in. Test explicitly configured password, hybrid, company sign-in and closed registration separately.

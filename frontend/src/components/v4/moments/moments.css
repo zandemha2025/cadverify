@@ -64,6 +64,7 @@
 .ob .mo-x12 .card .links a:focus-visible,.ob .mo-x12 .card .links button:focus-visible{outline:2px solid var(--file);outline-offset:2px;border-radius:4px}
 .ob .mo-x12 .held{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2);overflow-wrap:anywhere}
 .ob .mo-x12 .held i{flex:none;width:8px;height:8px;border-radius:999px;background:var(--ok)}
+.ob .mo-x12 .pmeta a{color:var(--file);text-decoration:underline;text-underline-offset:3px}
 .ob .mo-x12 .card .fn{margin:0;padding:0 22px 18px;color:var(--ink3);font-size:12.5px}
 .ob .mo-x12 .spin{width:20px;height:20px;border-radius:999px;border:2px solid #C9D2E8;border-top-color:var(--file);animation:mo-spin 900ms linear infinite}
 @keyframes mo-spin{to{transform:rotate(360deg)}}

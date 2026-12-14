@@ -4,7 +4,7 @@ import { SiteSessionBoundary } from "@/components/site/site-session";
 import { siteFonts } from "@/lib/site/fonts";
 import { Suspense } from "react";
 import { AuthFrame, AuthTextLink } from "@/components/auth/auth-frame";
-import { challengeSiteKey, publicPasswordSignupEnabled } from "@/lib/public-signup";
+import { challengeSiteKey, passwordAccess } from "@/lib/public-signup";
 import { SignupForm } from "./signup-form";
 import { getPlans } from "@/lib/plans";
 import { UI_V4 } from "@/lib/ui-v4-flag";
@@ -13,10 +13,7 @@ import { V4ManagedAccess, V4SignUp } from "@/components/v4/moments/sign-up";
 export const dynamic = "force-dynamic";
 
 export default async function SignupPage() {
-  const publicPasswordSignup = publicPasswordSignupEnabled(
-    process.env.PUBLIC_PASSWORD_SIGNUP_ENABLED,
-    process.env.RELEASE,
-  );
+  const { signUp: publicPasswordSignup } = passwordAccess(process.env);
   const magicEnabled = process.env.MAGIC_LINK_UI_ENABLED === "1" &&
     Boolean(challengeSiteKey(process.env.TURNSTILE_SITE_KEY, process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY));
   const ssoLoginPath = (process.env.SSO_LOGIN_PATH || "").trim();

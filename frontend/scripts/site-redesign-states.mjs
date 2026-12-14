@@ -73,15 +73,16 @@ async function stopApp() {
 async function startApp(mode) {
   await stopApp();
   const magic=mode==='magic';
+  const existing=mode==='existing';
   app=spawn(process.execPath,['node_modules/next/dist/bin/next','start','--hostname','127.0.0.1','--port',String(port)],{
     cwd:new URL('..',import.meta.url),
     env:{
       PATH:process.env.PATH, NODE_ENV:'production', NEXT_TELEMETRY_DISABLED:'1',
       NEXT_PUBLIC_UI_V4:process.env.NEXT_PUBLIC_UI_V4,
       API_BASE:`http://127.0.0.1:${backend.address().port}`,
-      AUTH_MODE:magic ? 'hybrid' : 'oidc', PUBLIC_PASSWORD_SIGNUP_ENABLED:'0',
+      AUTH_MODE:magic ? 'hybrid' : existing ? 'password' : 'oidc', PUBLIC_PASSWORD_SIGNUP_ENABLED:mode==='managed' ? '1' : '0',
       MAGIC_LINK_UI_ENABLED:magic ? '1' : '0', TURNSTILE_SITE_KEY:magic ? '1x00000000000000000000AA' : '',
-      SSO_LOGIN_PATH:'/test-company-login', AUTH_PROXY_SECRET:randomBytes(32).toString('base64'),
+      SSO_LOGIN_PATH:existing ? '' : '/test-company-login', AUTH_PROXY_SECRET:randomBytes(32).toString('base64'),
     },
     stdio:['ignore','pipe','pipe'],
   });
@@ -118,10 +119,108 @@ async function companyLink(name) {
   await checkNoFileControls(page);
 }
 
+// Map the site's origin to the loopback server. Intercept the vendor loader
+// before it can leave the browser and allow only GETs on this local fixture.
+async function quotaWithdrawal(mode) {
+  const url = new URL(base);
+  url.hostname = 'scalecad.ai';
+  url.pathname = '/security';
+  const key = 'scalecad_privacy_choices_v3';
+  const old = 'scalecad_analytics_consent_v2';
+  const ctx = await browser.newContext({
+    serviceWorkers: 'block', ignoreHTTPSErrors: true, viewport: {width:320, height:740},
+    storageState: {cookies: [], origins: [{origin:url.origin, localStorage:[
+      {name:key, value:JSON.stringify({analytics:true, recordings:true, visitors:true})},
+      {name:old, value:'yes'},
+    ]}]},
+  });
+  let visitors = 0;
+  let loads = 0;
+  try {
+    await ctx.route('**/*', async route => {
+      const req = route.request();
+      const dest = new URL(req.url());
+      if (req.method() !== 'GET') return route.abort();
+      if (dest.hostname === 'ddwl4m2hdecbv.cloudfront.net') {
+        visitors++;
+        return route.fulfill({contentType:'application/javascript', body:'window.testVisitorLoaded=true'});
+      }
+      if (dest.origin !== url.origin) return route.abort();
+      if (req.isNavigationRequest()) loads++;
+      return route.continue();
+    });
+    await ctx.addInitScript(({ key, old, mode }) => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (name, value) {
+        if ((this === localStorage && (name === key || name === old)) ||
+            (mode === 'page' && this === sessionStorage && name === 'scalecad_privacy_paused')) {
+          throw new DOMException('Full', 'QuotaExceededError');
+        }
+        return set.call(this, name, value);
+      };
+      const remove = Storage.prototype.removeItem;
+      Storage.prototype.removeItem = function (name) {
+        if (mode !== 'quota' && this === localStorage && (name === key || name === old)) {
+          throw new DOMException('Locked', 'SecurityError');
+        }
+        return remove.call(this, name);
+      };
+    }, { key, old, mode });
+    page = await ctx.newPage();
+    page.on('pageerror', error => browserErrors.push(error.name));
+    page.setDefaultTimeout(15_000);
+    await page.goto(url.href);
+    await page.waitForFunction(() => window.testVisitorLoaded === true);
+    assert.equal(visitors, 1);
+    const choices = page.getByRole('button', {name:'Privacy choices', exact:true});
+    const dialog = page.getByRole('dialog', {name:'Privacy choices'});
+    await choices.click();
+    assert.equal(await dialog.locator('input:checked').count(), 3);
+    const decline = dialog.getByRole('button', {name:'Decline all'});
+    if (mode === 'page') {
+      await decline.click();
+      const warning = dialog.getByRole('alert');
+      await warning.waitFor();
+      assert.match(await warning.innerText(), /Visitor identification may still be running/);
+      await warning.scrollIntoViewIfNeeded();
+      await page.screenshot({path:new URL('locked-storage-320.png',output).pathname, animations:'disabled'});
+      assert.equal(loads, 1);
+      assert.equal(visitors, 1);
+      evidence.checks.push('Blocked browser and tab storage explains how to stop a loaded script without a blind reload');
+      return;
+    }
+    await Promise.all([page.waitForEvent('load'), decline.click()]);
+    await page.waitForLoadState('networkidle');
+    assert.equal(loads, 2);
+    assert.equal(visitors, 1, 'A storage error must not restart visitor identification');
+    if (mode === 'tab') {
+      const warning = page.getByRole('alert').filter({hasText:'This tab has paused all optional tools'});
+      await warning.waitFor();
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('scalecad_privacy_paused')), 'off');
+      await page.screenshot({path:new URL('tab-protection-320.png',output).pathname, animations:'disabled'});
+    } else {
+      assert.deepEqual(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), [key,old]), [null,null]);
+    }
+    await page.reload({waitUntil:'networkidle'});
+    if (mode === 'tab') await page.getByRole('button', {name:'Dismiss', exact:true}).click();
+    await choices.click();
+    await dialog.waitFor();
+    assert.equal(await dialog.locator('input:checked').count(), 0);
+    assert.equal(visitors, 1);
+    assert.equal(loads, 3);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.screenshot({path:new URL('withdrawal-'+mode+'-320.png',output).pathname, animations:'disabled'});
+    evidence.checks.push(mode === 'tab' ? 'When removal fails the tab stays opted out after two reloads and explains the scope'
+      : 'With full storage, declining revokes both saved choices and the visitor loader stays off across reloads');
+  } finally {
+    await ctx.close();
+  }
+}
+
 try {
   await mkdir(output,{recursive:true});
   await startApp('magic');
-  browser=await chromium.launch({channel:'chrome',headless:true,args:process.env.CI?['--no-sandbox','--disable-dev-shm-usage']:[]});
+  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server','--host-resolver-rules=MAP scalecad.ai 127.0.0.1', ...(process.env.CI?['--no-sandbox','--disable-dev-shm-usage']:[])]});
   const context=await browser.newContext({ignoreHTTPSErrors:true});
   page=await context.newPage();
   page.on('pageerror', error => browserErrors.push(error.name));
@@ -150,7 +249,16 @@ try {
       };`});
   });
   await page.setViewportSize({width:320,height:740});
-  await page.goto(base+'/login');
+  async function checkChallengeNonce(response) {
+    const csp = await response.headerValue("content-security-policy");
+    assert(csp);
+    const present = await page.evaluate(policy => {
+      const loader = [...document.scripts].find(s => s.src.startsWith("https://challenges.cloudflare.com/turnstile/"));
+      return !!loader?.nonce && policy.includes("'nonce-" + loader.nonce + "'");
+    }, csp);
+    assert(present, "The new challenge script must carry this document’s nonce");
+  }
+  const signInPage = await page.goto(base+'/login');
   await blocked.waitFor();
   await companyLink(companyLogin);
   await emptyFrame('security-blocked-login-320');
@@ -158,9 +266,26 @@ try {
   await retry.press('Enter');
   await widget.waitFor();
   assert.equal(await widget.getAttribute('data-test-challenge'),'compact');
+  await checkChallengeNonce(signInPage);
   assert.equal(magicRequests,0,'A security retry must not send a link');
   evidence.checks.push('A blocked sign-in challenge explains the error and retries with the keyboard');
   const create=page.getByRole('link',{name:/Create an account/i});
+  if (workspace==='/app') {
+    const newEmail=page.getByText('A new email creates an account',{exact:true});
+    await newEmail.waitFor();
+    await page.getByRole('button',{name:'Use password',exact:true}).click();
+    await page.getByText('Email and password',{exact:true}).waitFor();
+    await page.locator('input[type=password]').waitFor();
+    assert.equal(await newEmail.count(),0);
+    assert.equal(await create.getAttribute('href'),'/signup','Registration by email remains available');
+    await emptyFrame('hybrid-password-320');
+    await page.getByRole('button',{name:'Use email link',exact:true}).click();
+    await newEmail.waitFor();
+    await widget.waitFor();
+    assert.equal(await page.locator('input[type=password]').count(),0);
+    assert.equal(magicRequests,0);
+    evidence.checks.push('Password sign-in and email registration have distinct instructions when switching methods');
+  }
   await create.click();
   await page.waitForURL(url=>url.pathname==='/signup');
   await page.getByRole('textbox',{name:'Work email',exact:true}).waitFor();
@@ -171,7 +296,7 @@ try {
   const destination='/app/many?new=1';
   const directedSignup='/signup?next='+encodeURIComponent(destination);
   blockChallenge=true;
-  await page.goto(base+directedSignup);
+  const signUpPage = await page.goto(base+directedSignup);
   const email=page.getByRole('textbox',{name:'Work email',exact:true});
   const send=page.getByRole('button',{name:'Try ScaleCAD free',exact:true});
   await blocked.waitFor();
@@ -184,6 +309,8 @@ try {
   await retry.click();
   await widget.waitFor();
   assert.equal(challengeLoads,beforeRetry+1);
+  await checkChallengeNonce(signUpPage);
+  evidence.checks.push('Retried sign-in and registration scripts use the nonce from the current document policy');
   assert.equal(await email.inputValue(),'person@factory.example');
   assert.equal(await widget.getAttribute('data-test-challenge'),'compact');
   await page.waitForFunction(()=>!document.querySelector('.cv-signup-card button[type="submit"]').disabled);
@@ -404,6 +531,7 @@ try {
   evidence.checks.push('Local sign-out on service failure and signed-out navigation after logout');
   await context.close();
 
+  for (const mode of ['quota','tab','page']) await quotaWithdrawal(mode);
   await startApp('managed');
   const managed=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});
   page=await managed.newPage();
@@ -428,9 +556,32 @@ try {
   await emptyFrame('managed-access-390');
   finishManaged();
   assert.deepEqual(writes,[]);
+  evidence.checks.push('Managed access routes to company sign-in and exposes no registration form');
+  await managed.close();
+
+  await startApp('existing');
+  const existingUsers=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:320,height:740}});
+  page=await existingUsers.newPage();
+  page.on('pageerror', error => browserErrors.push(error.name));
+  page.on('request', req=>{ if(req.method()==='POST') writes.push('unexpected POST'); });
+  const finishExisting=watchPublicFiles(page);
+  await page.goto(base,{waitUntil:'load'});
+  await checkPublicPage(page,'/','managed');
+  await page.getByRole('banner').getByRole('link',{name:'Sign in',exact:true}).click();
+  await page.waitForURL(url=>url.pathname==='/login');
+  await page.locator('input[type=email]').waitFor();
+  await page.locator('input[type=password]').waitFor();
+  await page.getByText('Access is managed by your organization administrator.',{exact:true}).waitFor();
+  assert.equal(await page.locator('a[href^="/signup"]').count(),0);
+  assert.equal(await page.getByRole('link',{name:companyLogin}).count(),0);
+  assert.equal(await page.getByRole('button',{name:/send link|email me a sign-in link/i}).count(),0);
+  await checkNoFileControls(page);
+  await emptyFrame('existing-sign-in-320');
+  finishExisting();
+  assert.deepEqual(writes,[]);
+  evidence.checks.push('Existing accounts can sign in by password without a dead-end registration link');
   assert.equal(magicRequests,4);
   assert.deepEqual(browserErrors,[]);
-  evidence.checks.push('Managed access routes to company sign-in and exposes no registration form');
   evidence.passed=true;
   console.log('Passed email entry, retry, SSO, private workspace links, logout and managed-only access');
 } catch (error) {

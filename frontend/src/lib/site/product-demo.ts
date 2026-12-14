@@ -1,17 +1,16 @@
 // Recorded from the same housing, material and printer throughout the tour.
 // The selected process stays fixed when a lower price needs a design change.
-export const processQuote = { make: 1437, buy: 1589 };
-
 export type QuantityView = {
   units: number;
   unitCents: number;
+  buyCents: number;
   redesignCents?: number;
 };
 
 export const quantityViews: QuantityView[] = [
-  { units: 100, unitCents: processQuote.make },
-  { units: 1000, unitCents: 1349 },
-  { units: 10000, unitCents: 1242, redesignCents: 366 },
+  { units: 100, unitCents: 1437, buyCents: 1589 },
+  { units: 1000, unitCents: 1349, buyCents: 1510 },
+  { units: 10000, unitCents: 1242, buyCents: 1414, redesignCents: 366 },
 ];
 
 export function usd(cents: number) {

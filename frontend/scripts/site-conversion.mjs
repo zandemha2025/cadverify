@@ -131,7 +131,34 @@ async function tour(width) {
   await dialog.waitFor();
   await page.waitForFunction(() => document.querySelector("dialog[open] video")?.currentTime > .25);
   assert(await player.evaluate(video => video.duration > 25 && video.videoWidth === 1440 && video.muted));
+  await player.evaluate(video => video.pause());
+  const cueAt = async (at, snippet) => {
+    await player.evaluate((el, seconds) => { el.currentTime = seconds; }, at);
+    await page.waitForFunction(({ at, snippet }) => {
+      const video = document.querySelector("dialog[open] video");
+      const text = video?.textTracks[0]?.activeCues?.[0]?.text;
+      return video && !video.seeking && Math.abs(video.currentTime - at) < 0.1 && text?.includes(snippet);
+    }, { at, snippet });
+    if (width === 320) {
+      const caption = dialog.locator("p").filter({ hasText: snippet });
+      await caption.waitFor();
+      assert(await caption.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const player = el.parentElement.querySelector("video").getBoundingClientRect();
+        return rect.top >= player.bottom - 1 && rect.bottom <= innerHeight && el.scrollWidth <= el.clientWidth;
+      }));
+    }
+  };
+  await cueAt(2, "bearing housing");
   await frame("movie-" + width);
+  await cueAt(8, "2°");
+  await cueAt(12, "113 machine hours");
+  await cueAt(16, "$14.37");
+  await cueAt(19, "$13.49");
+  await cueAt(23, "$3.66");
+  await frame("movie-redesign-" + width);
+  await cueAt(28, "$15.89");
+  await frame("movie-make-buy-" + width);
   assert(await unobstructed(dialog.getByRole("button", { name: "Close demo" })));
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
@@ -141,7 +168,7 @@ async function tour(width) {
   await dialog.getByRole("link", { name: "Explore the steps" }).tap();
   await page.waitForURL(url => url.hash === "#how-it-works");
   await dialog.waitFor({ state: "hidden" });
-  verified({ controls: ["touch", "keyboard", "drag", "xray", "play", "escape", "explore"] });
+  verified({ controls: ["touch", "keyboard", "drag", "xray", "play", "captions", "escape", "explore"], cues: 7 });
 
   step("Review design, machine hours, costs and sourcing before signup at " + width);
   const design = main.locator("#design");
@@ -160,7 +187,23 @@ async function tour(width) {
   await frame("fit-" + width);
   const volume = main.locator("#quantity");
   await center(volume.locator("figure"));
-  for (const [n, cost] of [[100, "$14.37"], [1000, "$13.49"], [10000, "$12.42"], [100, "$14.37"]]) {
+  const comparison = main.locator("#decision");
+  const confirmComparison = async (n, cost, outside, difference) => {
+    const selected = comparison.getByRole("button", { name: n.toLocaleString("en-US"), exact: true });
+    assert.equal(await selected.getAttribute("aria-pressed"), "true");
+    assert.equal(await comparison.locator('button[aria-pressed="true"]').count(), 1);
+    const quotes = comparison.locator("dl > div");
+    assert((await quotes.nth(0).innerText()).includes(cost));
+    assert((await quotes.nth(1).innerText()).includes(outside));
+    const note = await comparison.locator("figcaption").innerText();
+    assert(note.includes(difference + " per part"));
+    assert(note.includes("typical rates"));
+  };
+  for (const [n, cost, outside, difference] of [
+    [100, "$14.37", "$15.89", "$1.52"],
+    [1000, "$13.49", "$15.10", "$1.61"],
+    [10000, "$12.42", "$14.14", "$1.72"],
+  ]) {
     const amount = volume.getByRole("button", { name: n.toLocaleString("en-US"), exact: true });
     await amount.tap();
     assert.equal(await amount.getAttribute("aria-pressed"), "true");
@@ -169,15 +212,28 @@ async function tour(width) {
     const label = await volume.locator("figcaption").innerText();
     assert(label.includes(cost + " each"), "Incorrect price for " + n);
     assert.equal(label.includes("$3.66"), n === 10000);
+    await confirmComparison(n, cost, outside, difference);
+    if (n !== 100) {
+      const announcement = await main.locator('#how-it-works [role="status"]').textContent();
+      assert(announcement.includes(cost + " each in-house, " + outside + " each outside"));
+      assert.equal(announcement.includes("requires a redesign"), n === 10000);
+    }
     if (n === 10000) {
       assert.match(label, /requires a redesign/);
       await frame("redesign-" + width);
     }
     await fits();
   }
-  const comparison = main.locator("#decision");
   await center(comparison.locator("figure"));
-  for (const word of ["$14.37", "$15.89", "$1.52", "typical rates"]) assert((await comparison.innerText()).includes(word));
+  await frame("make-buy-volume-" + width);
+  const small = comparison.getByRole("button", { name: "100", exact: true });
+  await small.focus();
+  await small.press("Enter");
+  await confirmComparison(100, "$14.37", "$15.89", "$1.52");
+  assert.equal(await volume.getByRole("button", { name: "100", exact: true }).getAttribute("aria-pressed"), "true");
+  await volume.locator('img[src="/tour/cost-100.webp"]').evaluate(image => image.decode());
+  assert((await volume.locator("figcaption").innerText()).includes("$14.37 each"));
+  await fits();
   await frame("make-buy-" + width);
   const faq = main.locator("details");
   assert.equal(await faq.count(), 5);
@@ -187,12 +243,27 @@ async function tour(width) {
     await fits();
   }
   await center(main.locator("#before").locator(".."));
+  assert.match(await main.innerText(), /Members can delete.*only if no one else.*Viewers can’t delete/);
   await frame("trust-" + width);
   await center(main.locator("#questions").locator(".."));
   await frame("answers-" + width);
   await checkNoFileControls(page);
   assert.deepEqual(posts.filter(p => [signup, validate, cost].includes(p)), []);
-  verified({ compared: [100, 1000, 10000], disclosedRedesign: true, mandatoryRegistration: false });
+  verified({ compared: [100, 1000, 10000], bidirectionalOrder: true, disclosedRedesign: true, mandatoryRegistration: false });
+
+  step("Understand shared storage without choosing a file at " + width);
+  const files = main.getByRole("link", { name: "How your files are handled" });
+  await files.tap();
+  await page.waitForURL(base + "/security");
+  const explanation = main.getByText(/ScaleCAD processes your design on its servers/).first();
+  await explanation.waitFor();
+  assert.match(await explanation.innerText(), /Everyone in your organization/);
+  await checkNoFileControls(page);
+  await page.waitForFunction(() => scrollY === 0);
+  assert(await explanation.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight),
+    "File-handling answer is below the first screen");
+  await frame("storage-" + width);
+  verified({ submittedFiles: 0 });
 }
 
 async function explore() {
@@ -270,6 +341,11 @@ async function proveWorkspaceAccess() {
     assert.equal(await page.getByTestId("home-drop").count(), 0);
     assert.equal(await main.locator('input[type=file]').count(), 0);
     await fits();
+    if (screen === "/app") {
+      await main.getByRole("heading", { name: "Review saved parts" }).waitFor();
+      assert.doesNotMatch(await main.innerText(), /check your first|free checks|use one check|check another part/i);
+      assert.equal(await main.getByRole("link", { name: "Open your parts" }).getAttribute("href"), "/app/parts");
+    }
     await frame(screen === "/app" ? "viewer-home" : "viewer-check");
   }
   await page.unroute(memberships);
@@ -522,6 +598,17 @@ try {
     await entry().tap();
     await page.waitForURL(base + "/signup");
     await checkPasswordSignup(page);
+    const privacy = page.getByRole("link", { name: "Account privacy", exact: true });
+    assert.equal(await privacy.getAttribute("href"), "/privacy#collect");
+    assert(await privacy.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const submit = document.querySelector("button[form=v4-signup]");
+      return rect.top >= 0 && rect.bottom < innerHeight && rect.bottom < submit.getBoundingClientRect().top;
+    }), "Account privacy must be visible before submitting");
+    const notice = await page.locator("p", { has: page.getByRole("link", { name: "See how we use your data" }) }).innerText();
+    assert.match(notice, /sign-in method and visit dates to Notion/);
+    assert.match(notice, /excludes passwords and CAD files/);
+    assert.doesNotMatch(notice, /sign-in details/);
     await fits();
     await frame("signup-" + width);
     verified({ ...bounds, fields: 2 });
@@ -602,8 +689,21 @@ try {
   await selectButton.waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
   await fits();
+  await page.getByTestId("home-drop").getByText(/starts the upload and check right away/).waitFor();
   await frame("workspace-390");
   verified({ newAccounts: 1, mandatoryTours: 0 });
+
+  step("The provider return uses the existing session and always opens this workspace");
+  const handoffPath = "/login/complete?next=%2Fsettings%2Fdeveloper";
+  const handoff = await context.request.get(base + handoffPath, { maxRedirects: 0 });
+  assert.equal(handoff.status(), 303);
+  assert.equal(new URL(handoff.headers().location, base).href, base + "/app");
+  assert.equal(handoff.headers()["set-cookie"], undefined);
+  await page.goto(base + handoffPath, { waitUntil: "networkidle" });
+  assert.equal(page.url(), base + "/app");
+  await page.getByRole("heading", { name: "Check your first part" }).waitFor();
+  await selectButton.waitFor();
+  verified({ existingSession: true, simulatedProviderReturn: true, newSessions: 0 });
 
   await proveWorkspaceAccess();
   step("A required phone check is explained before file selection and survives reload");
@@ -660,7 +760,7 @@ try {
   const one = await result(first, () => select(first));
   assert(Math.abs(one.volume - 7200) < 0.01);
   await frame("result");
-  verified({ volumeMm3: one.volume, savedPrivate: true, matchedSha256: true });
+  verified({ volumeMm3: one.volume, isPublic: false, matchedSha256: true });
 
   step("Open the mobile result and check displayed unit costs against the estimate");
   verified(await openCosts(one, true));
@@ -699,7 +799,7 @@ try {
   assert.notEqual(one.id, two.id);
   assert(Math.abs(two.volume - 7680) < 0.01);
   await frame("second-result");
-  verified({ volumeMm3: two.volume, savedPrivate: true, matchedSha256: true });
+  verified({ volumeMm3: two.volume, isPublic: false, matchedSha256: true });
 
   step("Open the desktop result and check the second part’s unit costs");
   verified(await openCosts(two, false));

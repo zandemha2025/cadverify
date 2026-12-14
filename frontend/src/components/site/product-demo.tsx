@@ -1,10 +1,10 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
-import { ArrowRight, Check, Info } from "lucide-react";
+import { createContext, useContext, useState, type ReactNode } from "react";
+import { Check, Info } from "lucide-react";
 import { track } from "@/lib/analytics";
-import { costContext, processQuote, quantityViews, usd } from "@/lib/site/product-demo";
+import { costContext, quantityViews, usd, type QuantityView } from "@/lib/site/product-demo";
 import styles from "./product-demo.module.css";
 
 export type Demo = "design" | "machine" | "quantity" | "decision";
@@ -42,55 +42,81 @@ function MachineFit() {
   );
 }
 
-function AtVolume() {
-  const [chosen, setChosen] = useState(quantityViews[0]);
-  const quantity = chosen.units.toLocaleString("en-US");
+const OrderContext = createContext<[QuantityView | null, (selection: QuantityView) => void] | null>(null);
+
+export function DemoOrder({ children }: { children: ReactNode }) {
+  const order = useState<QuantityView | null>(null);
+  const [chosen] = order;
   return (
-    <figure className={styles.visual}>
-      <div className={styles.toolbar}>
-        <span>Order size</span>
-        <div role="group" aria-label="Order size" className={styles.choices}>
-          {quantityViews.map(view => (
-            <button type="button" aria-pressed={view === chosen} key={view.units} onClick={() => {
-              if (chosen !== view) track("site_order_size_changed");
-              setChosen(view);
-            }}>
-              {view.units.toLocaleString("en-US")}
-            </button>
-          ))}
-        </div>
-      </div>
-      <Image unoptimized className={styles.chart} width={1200} height={560} src={"/tour/cost-" + chosen.units + ".webp"}
-        alt={"Filament printing costs an estimated " + usd(chosen.unitCents) + " each at " + quantity + " parts. Dashed lines require a design change."} />
-      <figcaption className={styles.reading} aria-live="polite" aria-atomic="true">
-        <strong>{usd(chosen.unitCents)} each · Filament printing</strong>
-        {costContext(chosen)}
-      </figcaption>
-    </figure>
+    <OrderContext.Provider value={order}>
+      {children}
+      <span className={styles.orderUpdate} role="status" aria-atomic="true">
+        {chosen && (
+          <>{chosen.units.toLocaleString("en-US")} parts. {usd(chosen.unitCents)} each in-house, {usd(chosen.buyCents)} each outside. {costContext(chosen)}</>
+        )}
+      </span>
+    </OrderContext.Provider>
   );
 }
 
-function Compare() {
+function Estimate({ view }: { view: "quantity" | "decision" }) {
+  const order = useContext(OrderContext);
+  if (!order) throw new Error("Wrap pricing previews in DemoOrder");
+  const [selection, setChosen] = order;
+  const chosen = selection ?? quantityViews[0];
+  const quantity = chosen.units.toLocaleString("en-US");
+  const compare = view === "decision";
+  const difference = Math.abs(chosen.buyCents - chosen.unitCents);
+  const orderSize = (
+    <div className={styles.toolbar}>
+      <span>Order size</span>
+      <div role="group" aria-label={compare ? "Make or buy order size" : "Printing order size"} className={styles.choices}>
+        {quantityViews.map(item => (
+          <button type="button" aria-pressed={item === chosen} key={item.units} onClick={() => {
+            if (chosen !== item) track("site_order_size_changed");
+            setChosen(item);
+          }}>
+            {item.units.toLocaleString("en-US")}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  if (!compare) {
+    return (
+      <figure className={styles.visual}>
+        {orderSize}
+        <Image unoptimized className={styles.chart} width={1200} height={560} src={"/tour/cost-" + chosen.units + ".webp"}
+          alt={"Filament printing costs an estimated " + usd(chosen.unitCents) + " each at " + quantity + " parts. Dashed lines require a design change."} />
+        <figcaption className={styles.reading}>
+          <strong>{usd(chosen.unitCents)} each · Filament printing</strong>
+          {costContext(chosen)}
+        </figcaption>
+      </figure>
+    );
+  }
+
   return (
     <figure className={styles.visual}>
+      {orderSize}
       <div className={styles.compare}>
-        <p>Bearing housing <ArrowRight size={16} aria-hidden="true" /> 100 parts</p>
         <dl>
           <div>
             <dt>In-house</dt>
-            <dd>{usd(processQuote.make)} <small>each</small></dd>
+            <dd>{usd(chosen.unitCents)} <small>each</small></dd>
             <dd>Workshop printer</dd>
           </div>
           <div>
             <dt>Outside</dt>
-            <dd>{usd(processQuote.buy)} <small>each</small></dd>
+            <dd>{usd(chosen.buyCents)} <small>each</small></dd>
             <dd>Job shop estimate</dd>
           </div>
         </dl>
       </div>
       <figcaption className={styles.reading}>
-        <strong><Info size={16} aria-hidden="true" /> Difference of {usd(processQuote.buy - processQuote.make)} per part</strong>
-        Both estimates use typical rates. A supplier quote or a different machine rate can change the decision.
+        <strong><Info size={16} aria-hidden="true" /> Difference of {usd(difference)} per part</strong>
+        Both estimates use typical rates for filament printing. A supplier quote or a different machine rate can change the decision.
       </figcaption>
     </figure>
   );
@@ -99,6 +125,5 @@ function Compare() {
 export function ProductDemo({ view }: { view: Demo }) {
   if (view === "design") return <DesignCheck />;
   if (view === "machine") return <MachineFit />;
-  if (view === "quantity") return <AtVolume />;
-  return <Compare />;
+  return <Estimate view={view} />;
 }

@@ -33,13 +33,13 @@ export function V4SignIn({
   nonce,
   passwordEnabled,
   ssoLoginPath,
+  canRegister,
 }: {
   turnstileSiteKey?: string;
   nonce?: string;
   passwordEnabled: boolean;
   ssoLoginPath?: string;
-  /** Sign-up's own page says whether it takes a password or starts from an email link. */
-  passwordSignup?: boolean;
+  canRegister: boolean;
 }) {
   const params = useSearchParams();
   const asked = params.get("next");
@@ -146,8 +146,8 @@ export function V4SignIn({
   const signupHref = `/signup${explicitNext ? `?next=${encodeURIComponent(explicitNext)}` : ""}`;
   const meta =
     !canSignIn
-      ? ["Through your organization’s identity provider"]
-      : step === "password" && !linkOn
+      ? [ssoLoginPath ? "Through your organization’s identity provider" : "Sign-in is unavailable here"]
+      : step === "password"
         ? ["Email and password"]
         : ["A new email creates an account", "No credit card"];
 
@@ -255,18 +255,19 @@ export function V4SignIn({
                         onClick={() => {
                           setStep(step === "password" ? "link" : "password");
                           setError(null);
+                          setNotice(null);
                         }}
                       >
                         {step === "password" ? "Use email link" : "Use password"}
                       </button>
                     </>
                   ) : null}
-                  <span className="links">
-                    <Link href={signupHref}>
-                      New here? Create an account
-                    </Link>
-                  </span>
                 </>
+              ) : null}
+              {canRegister ? (
+                <span className="links">
+                  <Link href={signupHref}>New here? Create an account</Link>
+                </span>
               ) : (
                 <p className="smeta" style={{ margin: 0 }}>
                   Access is managed by your organization administrator.

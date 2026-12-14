@@ -10,7 +10,7 @@ export const revalidate = 300;
 export default async function Page() {
   const hosting = factSection(hostingSection(await getDeploymentFacts()));
   const transit = factSection(TRANSIT);
-  return <DocumentPage label="Security" title="Where your CAD files go, and who can see them." intro="Before you upload a design, check that you have permission to share it with ScaleCAD and your organization." sections={[
+  return <DocumentPage label="Security" title="Who can see your CAD files?" intro="ScaleCAD processes your design on its servers. Everyone in your organization can see saved parts and cost records. Only upload files you have permission to share." sections={[
     { id: "in-short", title: "In short", body: "What happens when you check a part.", bullets: SECTIONS.filter((s) => s.short).map((s) => s.short as string) },
     factSection(WHERE),
     factSection(WHO),

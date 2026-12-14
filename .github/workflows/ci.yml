@@ -482,9 +482,9 @@ jobs:
           echo "Timed out waiting for local app."
           exit 1
 
-      - name: Record the product on an isolated fixture
-        if: matrix.mode == 'conversion' && (inputs.record_product || hashFiles('frontend/public/tour/process.webp') == '')
-        run: node frontend/scripts/record-product.mjs
+      - name: Verify the demo prices against a new check of the housing
+        if: matrix.mode == 'conversion'
+        run: node frontend/scripts/record-product.mjs ${{ inputs.record_product && '--record' || '--prices-only' }}
 
       - name: Verify homepage, account and two private part results
         if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}

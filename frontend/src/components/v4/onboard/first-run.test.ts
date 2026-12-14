@@ -306,7 +306,7 @@ test("the own-part card says the phone check comes first and keeps the catalog a
   assert.equal(fresh.batch, "Many parts at once: up to 50 free, separate from your 15 free checks");
   const later = allowanceLines({ checksLeft: 1, plan: "trial", phoneFirst: false, catalog: { cap: 50, left: 38, started: true } });
   assert.equal(later.uses, "Uses 1 of 1 free check");
-  assert.equal(later.drop, "Choose a file or drop it here to start the check.");
+  assert.equal(later.drop, "Choosing or dropping one part starts the upload and check right away.");
   assert.equal(later.batch, "Many parts at once: 38 of 50 free catalog parts left, separate from your 1 free check");
   assert.equal(allowanceLines({ checksLeft: null, plan: "pilot", phoneFirst: false, catalog: null }).batch, null);
 });
