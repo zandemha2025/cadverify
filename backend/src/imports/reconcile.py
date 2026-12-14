@@ -460,7 +460,7 @@ def _sourcing(rows, as_of):
 
 
 def _quality(rows, as_of):
-    held = quality_holds(rows, as_of, authorized=False)
+    held = quality_holds(rows, as_of)
     return {
         "held_lots": sorted({r["lot"] for r in held}),
         "held_inspections": held,

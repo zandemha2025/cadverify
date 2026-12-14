@@ -216,6 +216,41 @@ def _authorization(grants, usage_id, actor, *, administrator=False):
     return current
 
 
+def _reviewer(binding):
+    if isinstance(binding, dict) and type(binding.get("reviewer")) is int:
+        return binding["reviewer"]
+    return None
+
+
+def _imports_held(items, grants, usage_id, instant):
+    """Only an exact, live deviation can cover its own inspected revision."""
+    digests = {item.normalized["source_key"]: item.digest for item in items}
+    deviations = set()
+    for item in items:
+        row, binding = item.normalized, item.approval
+        if row.get("usage_id") != usage_id or item.digest != row_digest(row):
+            return True
+        if binding == {"sha256": item.digest}:
+            continue
+        reviewer = _reviewer(binding)
+        if reviewer is None or binding.get("sha256") != item.digest:
+            return True
+        current = _authorization(grants, usage_id, reviewer, administrator=True)
+        if not current or binding.get("grants") != current:
+            return True
+        if row["kind"] == "deviation":
+            parent = digests.get(row["parent_key"])
+            if not parent or binding.get("parent_sha256") != parent:
+                return True
+            deviations.add(row["source_key"])
+    return bool(quality_holds([item.normalized for item in items], instant, authorized=deviations))
+
+
+async def planning_inspections_held(session, org, usage_id, items, instant):
+    reviewers = {(usage_id, actor) for item in items if (actor := _reviewer(item.approval)) is not None}
+    return _imports_held(items, await _grants(session, org, reviewers), usage_id, instant)
+
+
 async def _evidence(session, org, events, *, lock=False):
     """Resolve live inspection and authority once per page, including the 101st row as a hold."""
     if not events:
@@ -234,7 +269,7 @@ async def _evidence(session, org, events, *, lock=False):
             original.cursor.label("event_cursor"),
             original.settings["training"].as_boolean().label("event_training"),
             ImportBatch.settings["freshness_hours"].as_integer().label("hours"),
-            ImportBatch.settings["quality_reviews"][uid].label("approval"),
+            ImportBatch.settings["quality_rows"][r.source_key].label("approval"),
             func.row_number().over(partition_by=(uid, lot), order_by=r.digest).label("number"),
         )
         .join_from(r, e, and_(r.org_id == e.org_id, r.batch_id == e.batch_id, r.row_no == e.row_no))
@@ -267,8 +302,8 @@ async def _evidence(session, org, events, *, lock=False):
     ):
         row = entry.normalized
         key = row["usage_id"], row["lot"]
-        if entry.approval:
-            reviewers.add((key[0], entry.approval["reviewer"]))
+        if (actor := _reviewer(entry.approval)) is not None:
+            reviewers.add((key[0], actor))
         rows[key].append(entry)
     return rows, await _grants(session, org, reviewers, lock=lock)
 
@@ -289,14 +324,8 @@ def _inspection(items, grants, usage, scope):
         for item in items
     )
     allowed = not training or local_signing_key() is not None
-    review = items[0].approval if items else None
-    live = not review or review["grants"] == _authorization(
-        grants, usage["id"], review["reviewer"], administrator=True
-    )
     instant = now()
-    held = not live or bool(
-        quality_holds([item.normalized for item in items], instant, authorized=live and bool(review))
-    )
+    held = _imports_held(items, grants, usage["id"], instant)
     evidence = []
     invalid_samples = False
     for item in items:
@@ -321,7 +350,7 @@ def _inspection(items, grants, usage, scope):
             {
                 "sha256": item.digest,
                 "current": current,
-                **({"review_sha256": digest(review)} if review else {}),
+                **({"review_sha256": digest(item.approval)} if _reviewer(item.approval) is not None else {}),
                 **{
                     k: row.get(k)
                     for k in (

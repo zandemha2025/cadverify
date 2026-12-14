@@ -197,6 +197,93 @@ async def test_independent_quality_authority_clears_only_the_exact_failed_inspec
     assert not (await issue(owner, ref, preview=True))["evidence"]["sources"][0]["held"]
 
 
+def linked_quality_records(usage):
+    data, rows = f.editable("quality")
+    data["allowed_sites"] = [usage["site"]]
+    for row in rows:
+        row.update(
+            usage_id=usage["id"], usage_version=str(usage["version"]), site_id=usage["site"],
+            part_id=usage["design"]["part_number"], drawing=usage["design"]["revision"],
+        )
+    return data, rows
+
+
+@pytest.mark.parametrize("revoked", ["quality", "engineering"])
+async def test_quality_reviewer_loss_follows_only_its_corrected_lot(lots, plant, revoked):
+    api, usage, access_owner, path, first_grant = lots
+    owner = api["owner"]
+    for name in ("quality", "engineering"):
+        await admin(plant, name)
+        await grant(access_owner, path, plant[1][name], "write")
+    await grant(access_owner, path, plant[1]["engineering"], "read")
+    second_grant = await grant(access_owner, path, plant[1]["engineering"], "quality")
+    data, rows = linked_quality_records(usage)
+    rows[0].update(disposition="fail", first_article="fail")
+    await f.publish(owner, await f.stage(owner, packet(data, rows)))
+    cases = []
+    for row, reviewer, authority in zip(rows, ("quality", "engineering"), (first_grant, second_grant), strict=True):
+        row.update(revision="0002", event_time=data["as_of"], disposition="pass", first_article="pass")
+        draft = await f.stage(owner, packet(data, rows))
+        await f.publish(api[reviewer], draft)
+        case = await post(owner, q.BASE, {**q.start(usage), "lot": row["lot"]})
+        assert not case["inspection"]["held"]
+        cases.append(case)
+        if reviewer == revoked:
+            await post(access_owner, path + "/grants/" + authority["id"] + "/revoke", f.cmd(reason="Changed"), 200)
+            await grant(access_owner, path, plant[1][reviewer], "quality")
+            current = (await owner.get(q.BASE + "/" + case["id"])).json()
+            assert current["inspection"]["held"]
+
+    for original, name in zip(cases, ("quality", "engineering"), strict=True):
+        archived = (await owner.get(q.BASE + "/" + original["id"] + "/export?version=1")).json()
+        assert archived["inspection"]["held"] == (name == revoked)
+        assert archived["inspection_at_record"] == original["inspection"]
+        assert archived["inspection_changed"] == (name == revoked)
+        assert not archived["release_authorized"]
+    preview = await issue(owner, {"usage_id": usage["id"]}, preview=True)
+    assert next(s for s in preview["evidence"]["sources"] if s["source"] == "quality")["held"]
+
+
+async def test_legacy_usage_review_is_historical_until_independently_rechecked(lots, plant, monkeypatch):
+    from src.imports import service
+
+    api, usage, access_owner, path, _ = lots
+    owner, reviewer = api["owner"], api["quality"]
+    await admin(plant, "quality")
+    await grant(access_owner, path, plant[1]["quality"], "write")
+    data, rows = linked_quality_records(usage)
+    with monkeypatch.context() as old:
+        old.delitem(service.RECONCILIATION_VERSIONS, "quality")
+        await f.publish(owner, await f.stage(owner, packet(data, rows)))
+        rows[1].update(revision="0002", event_time=data["as_of"], disposition="pass", first_article="pass")
+        payload = packet(data, rows)
+        prior = await f.publish(reviewer, await f.stage(owner, payload))
+    # Restore the shape of a pre-migration approval using the same real, still-active grants.
+    async with get_session_factory()() as db:
+        batch = await db.get(f.ImportBatch, (usage["org_id"], prior["id"]))
+        settings = dict(batch.settings)
+        exact = settings.pop("quality_rows")[rows[1]["source_key"]]
+        settings["quality_reviews"] = {usage["id"]: {k: exact[k] for k in ("reviewer", "grants")}}
+        settings["quality_scopes"] = [usage["id"]]
+        batch.settings = settings
+        await db.commit()
+    frozen = (await owner.get(f.path(prior))).json()
+    assert not frozen["fresh"] and frozen["status"] == "blocked"
+    case = await post(owner, q.BASE, {**q.start(usage), "lot": rows[1]["lot"]})
+    assert case["inspection"]["held"]
+    draft = await f.stage(owner, payload)
+    assert draft["digest"] != prior["digest"] and draft["file_sha256"] == prior["file_sha256"]
+    assert (await owner.get(f.path(draft))).json()["independent_quality_review"]
+    assert (await owner.post(f.path(draft) + "/publish", json={"digest": draft["digest"]})).status_code == 403
+    refreshed = await f.publish(reviewer, draft)
+    assert refreshed["applied"] == 0 and refreshed["fresh"]
+    assert not (await owner.get(f.path(refreshed))).json()["can_restore"]
+    latest = (await owner.get(q.BASE + "/" + case["id"])).json()
+    assert not latest["inspection"]["held"] and not latest["release_authorized"]
+    assert latest["inspection_at_record"] == case["inspection"]
+    assert (await owner.get(f.path(prior))).json()["summary"] == frozen["summary"]
+
+
 async def test_not_yet_effective_inspection_cannot_count_as_evidence(lots):
     api, usage, *_ = lots
     owner = api["owner"]

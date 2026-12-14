@@ -13,22 +13,17 @@ from ulid import ULID
 from src.db.imports import ImportBatch, ImportRow, Publication, SourceEvent, SourceHead
 from src.planning.common import digest
 from src.services.audit_service import append_audit_entry
+from src.services.quality import planning_inspections_held
 from src.services.usage_access import lock_key, now, permitted, principal, require_usage
 
 from .contracts import Preview, effective, timestamp
 from .lineage import lineage, preview_digest, staged_digest
 from .practice import MARKER, fictional, is_example, local_signing_key, restriction
-from .quality import (
-    authorization,
-    identity,
-    quality_holds,
-    required_reviews,
-    review_current,
-)
+from .quality import InspectionRow, approve_rows, identity, required_reviews
 from .reconcile import reconcile
 
 # Rule changes require a new preview even when the export bytes and schema are unchanged.
-RECONCILIATION_VERSIONS = {"mes": 2, "sourcing": 3}
+RECONCILIATION_VERSIONS = {"mes": 2, "sourcing": 3, "quality": 2}
 RECHECK = "Reconciliation rules changed. Preview the complete file again before using it."
 
 
@@ -281,16 +276,18 @@ async def preview(session, ctx, body: Preview):
         report["issues"].append("Change mapping version before replacing the column mapping.")
     refs = _references(records)
     await _access(session, ctx, refs, write=True)
-    approvals = []
+    approvals, quality_rows = {}, {}
     if body.source == "quality":
-        approvals = required_reviews(records, previous, as_of, report["issues"])
+        approvals, quality_rows = required_reviews(
+            records, previous, as_of, report["issues"], prior.settings.get("quality_rows", {}) if prior else {}
+        )
     report["publishable"] = report["publishable"] and not report["issues"]
     settings = {
         **metadata,
         "references": refs,
         "quality_closure": bool(approvals),
         "quality_scopes": approvals,
-        "quality_reviews": prior.settings.get("quality_reviews", {}) if prior else {},
+        "quality_rows": quality_rows,
         "staged_sha256": await run_in_threadpool(staged_digest, records),
     }
     if refs and report["publishable"]:
@@ -343,10 +340,10 @@ async def publish(session, ctx, bid, signature):
     if batch.settings["quality_closure"]:
         if ctx.user_id == batch.actor_id:
             raise HTTPException(403, "An independent quality reviewer must publish this correction")
-        reviews = batch.settings.get("quality_reviews", {}).copy()
-        for usage in batch.settings.get("quality_scopes", []):
-            reviews[usage] = await authorization(session, ctx, usage)
-        batch.settings = {**batch.settings, "quality_reviews": reviews}
+        bindings = await approve_rows(
+            session, ctx, batch.settings["quality_scopes"], batch.settings["quality_rows"]
+        )
+        batch.settings = {**batch.settings, "quality_rows": bindings}
     rows = (
         (
             await session.execute(
@@ -583,22 +580,25 @@ async def planning_sources(session, ctx, usage_id, version):
             **linked,
         }
         if record.source == "quality":
-            rows = list(
-                await session.scalars(
-                    select(line.normalized).where(
-                        line.org_id == org_id,
-                        line.batch_id == record.id,
-                        line.normalized["usage_id"].astext == usage_id,
-                        line.status != "duplicate",
-                        line.tombstone.is_(False),
-                    )
+            bindings = record.settings.get("quality_rows", {})
+            selected = await session.execute(
+                select(line.normalized, line.digest, line.source_key)
+                .where(
+                    line.org_id == org_id,
+                    line.batch_id == record.id,
+                    line.normalized["usage_id"].astext == usage_id,
+                    line.status != "duplicate",
+                    line.tombstone.is_(False),
                 )
+                .order_by(line.digest)
             )
-            review = record.settings.get("quality_reviews", {}).get(usage_id)
-            live = await review_current(session, ctx, usage_id, review)
-            item["deviations"] = sum(row["kind"] == "deviation" for row in rows)
-            item["held"] = not live or bool(quality_holds(rows, instant, authorized=live and bool(review)))
-            if review:
-                item["snapshot_hash"] = digest([item["snapshot_hash"], review])
+            rows = [InspectionRow(row, sha, bindings.get(key)) for row, sha, key in selected]
+            item["deviations"] = sum(row.normalized["kind"] == "deviation" for row in rows)
+            item["held"] = len(rows) != linked["linked_rows"] or await planning_inspections_held(
+                session, org_id, usage_id, rows, instant
+            )
+            reviews = [row.approval for row in rows if isinstance(row.approval, dict) and "reviewer" in row.approval]
+            if reviews:
+                item["snapshot_hash"] = digest([item["snapshot_hash"], reviews])
         snapshots.append(item)
     return sorted(snapshots, key=lambda item: item["source"])
