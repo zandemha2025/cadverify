@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { useAuth } from "@/components/ui/auth-provider";
 import { R } from "../routes";
 import { useShell } from "../shell";
+import { isCustomerAdmin } from "../viewer-access";
 import { Badge, Empty, Field, Problem, ScreenTitle, Waiting } from "./components";
 import { useRead } from "./data";
 import { useUsageRefresh } from "./use-usage-refresh";
@@ -168,7 +169,7 @@ function Filters({ criteria }: { criteria: string }) {
   );
 }
 
-function Row({ row, url }: { row: Usage; url: string }) {
+function Row({ row, url, showAction }: { row: Usage; url: string; showAction: boolean }) {
   const price = row.estimate?.unit_cost_usd;
   return (
     <Link className="desk-row" href={url} prefetch={false} data-entry={row.id}>
@@ -206,7 +207,7 @@ function Row({ row, url }: { row: Usage; url: string }) {
         </small>
       </span>
       <span className="desk-next">
-        {row.next_action}
+        {showAction ? row.next_action : "View decision"}
         <ChevronRight size={17} aria-hidden />
       </span>
     </Link>
@@ -215,7 +216,7 @@ function Row({ row, url }: { row: Usage; url: string }) {
 
 export function DecisionQueue() {
   const params = useSearchParams();
-  const { organization } = useShell();
+  const { organization, uploadAccess, checkBlocked } = useShell();
   const { user } = useAuth();
   const router = useRouter();
   const query = queueQuery(params.toString());
@@ -224,7 +225,9 @@ export function DecisionQueue() {
   const usageId = safeId(params.get("usage"));
   const batch = params.get("batch") === "1";
   const creating = params.get("new") === "1";
-  const canCreate = organization?.org_role === "admin" && user?.role !== "superadmin" && user?.role !== "viewer";
+  const controlled = uploadAccess === "controlled";
+  const canCreate = !controlled && isCustomerAdmin(user?.role, organization?.org_role, checkBlocked);
+  const access = [controlled, checkBlocked ? "viewer" : organization?.org_role].join(":");
   const base = listUrl(query, offset);
   const selected = (key: string) => base + (base.includes("?") ? "&" : "?") + key;
   const returnTo = useRef({ id: "", y: 0 });
@@ -252,12 +255,23 @@ export function DecisionQueue() {
         <Link href={R.queue}>Open the queue</Link>
       </Empty>
     );
-  if (creating && canCreate) return <Register key={part ?? "new"} hash={part} back={base} created={goToRecord} />;
-  if (usageId) return <RecordView key={usageId} id={usageId} back={base} created={goToRecord} />;
+  if ((creating && !canCreate) || (batch && (controlled || checkBlocked)))
+    return (
+      <Empty title={creating ? "Registration unavailable" : "Calculation unavailable"}>
+        <p>
+          {controlled
+            ? "You can review existing uses in this workspace. New uses and calculations are unavailable."
+            : checkBlocked || "An administrator can register a use."}
+        </p>
+        <Link href={base}>Return to queue</Link>
+      </Empty>
+    );
+  if (creating) return <Register key={part ?? "new"} hash={part} back={base} created={goToRecord} />;
+  if (usageId) return <RecordView key={usageId + ":" + access} id={usageId} back={base} created={goToRecord} />;
   // Keep the return position across screens, never the list of authorized rows.
   return (
     <QueuePage
-      key={batch ? "batch" : "queue"}
+      key={(batch ? "batch:" : "queue:") + access}
       {...{ query, offset, base, part, canCreate, batch, restore }}
       remember={() => {
         returnTo.current.y = window.scrollY;
@@ -286,6 +300,9 @@ function focusResult(node: HTMLElement | null) {
 }
 
 function QueuePage({ query, offset, base, part, canCreate, batch, remember, restore, select }: PageProps) {
+  const { uploadAccess, checkBlocked } = useShell();
+  const controlled = uploadAccess === "controlled";
+  const canCalculate = !controlled && !checkBlocked;
   const list = useRead<Queue>("/usages?limit=" + PAGE + "&offset=" + offset + (query ? "&" + query : ""));
   const rows = list.data;
   const [missing, setMissing] = useState(false);
@@ -305,7 +322,7 @@ function QueuePage({ query, offset, base, part, canCreate, batch, remember, rest
   );
   useUsageRefresh(rows?.items ?? null, list.revalidate, batch);
   const total = rows?.count ?? 0;
-  const canBatch = rows?.items.some((r) => r.permissions.includes("write") && r.active);
+  const canBatch = canCalculate && rows?.items.some((r) => r.permissions.includes("write") && r.active);
   if (batch) {
     if (list.loading) return <Waiting />;
     if (list.error) return <Problem error={list.error} retry={list.retry} />;
@@ -347,6 +364,9 @@ function QueuePage({ query, offset, base, part, canCreate, batch, remember, rest
           </>
         }
       />
+      {controlled && (
+        <p className="desk-note">You can review existing uses. New uses and calculations are unavailable.</p>
+      )}
       {part && (
         <div className="desk-note">
           <MapPin size={16} aria-hidden />
@@ -384,24 +404,27 @@ function QueuePage({ query, offset, base, part, canCreate, batch, remember, rest
       )}
       {rows && total === 0 && (
         <Empty title={query || offset ? "No matching uses" : "No decisions waiting"}>
-          {query || offset ? (
+          {(query || offset) ? (
             <p>
               Check the filters or <Link href={R.queue}>show all permitted uses</Link>.
             </p>
-          ) : (
+          ) : null}
+          {!controlled && !query && !offset && (
             <p>
               Start with a saved part. Each program, site and duty has its own requirements, costing and review
               history.
             </p>
           )}
-          <div className="desk-actions">
-            <Link className="btn" href={R.records}>
-              Browse cost records
-            </Link>
-            <Link className="btn" href={R.plan}>
-              Check quantities <ArrowRight size={15} aria-hidden />
-            </Link>
-          </div>
+          {!controlled && (
+            <div className="desk-actions">
+              <Link className="btn" href={R.records}>
+                Browse cost records
+              </Link>
+              <Link className="btn" href={R.plan}>
+                Check quantities <ArrowRight size={15} aria-hidden />
+              </Link>
+            </div>
+          )}
           {!canCreate && <p>Ask your administrator to grant access to the use you need.</p>}
         </Empty>
       )}
@@ -415,7 +438,7 @@ function QueuePage({ query, offset, base, part, canCreate, batch, remember, rest
             <span>Next action</span>
           </div>
           {rows.items.map((row) => (
-            <Row key={row.id} row={row} url={select("usage=" + encodeURIComponent(row.id))} />
+            <Row key={row.id} row={row} url={select("usage=" + encodeURIComponent(row.id))} showAction={canCalculate} />
           ))}
         </div>
       )}

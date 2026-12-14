@@ -1,6 +1,7 @@
 "use client";
 
 import type { ViewerHighlight } from "../part/viewer";
+import { useShell } from "../shell";
 import { stamp, type Design } from "./domain";
 import { DownloadFile } from "./components";
 import { SourceData } from "./facts";
@@ -73,6 +74,8 @@ export function Caption({ check }: { check: Check }) {
 }
 
 export function Calculation({ check, inspect }: { check: Check; inspect?: (item: Inspection) => void }) {
+  const { uploadAccess } = useShell();
+  const controlled = uploadAccess === "controlled";
   const x = check.snapshot;
   const { rule } = x;
   const axis = "XYZ".indexOf(rule.axis);
@@ -117,7 +120,7 @@ export function Calculation({ check, inspect }: { check: Check; inspect?: (item:
                 {Number(b.bounds_mm[1][axis])} − ({Number(b.bounds_mm[0][axis])}) = {b.span_mm} mm ±{" "}
                 {b.uncertainty_mm} mm
               </p>
-              {inspect && check.current && (
+              {!controlled && inspect && check.current && (
                 <button
                   className="btn sm"
                   type="button"
@@ -154,12 +157,14 @@ export function Calculation({ check, inspect }: { check: Check; inspect?: (item:
         Calculation SHA-256 <code>{check.sha256}</code>
       </p>
       <SourceData label="Frozen inputs and body coordinates" value={x} />
-      <div className="desk-actions">
-        <DownloadFile
-          label="Save calculation JSON"
-          path={"/engineering/" + x.usage_id + "/checks/" + check.id + "/calculation.json"}
-        />
-      </div>
+      {!controlled && (
+        <div className="desk-actions">
+          <DownloadFile
+            label="Save calculation JSON"
+            path={"/engineering/" + x.usage_id + "/checks/" + check.id + "/calculation.json"}
+          />
+        </div>
+      )}
     </>
   );
 }

@@ -113,6 +113,9 @@ function Revisions({ row, history }: { row: Usage; history: History }) {
 }
 
 function Overview({ row, done }: { row: Usage; done: (s: string) => void }) {
+  const { uploadAccess, checkBlocked } = useShell();
+  const controlled = uploadAccess === "controlled";
+  const showAction = !controlled && !checkBlocked;
   const req = row.requirements;
   const price = row.estimate;
   const decision = row.decision;
@@ -163,33 +166,35 @@ function Overview({ row, done }: { row: Usage; done: (s: string) => void }) {
               {row.requirements.quantity} units
             </p>
           )}
-          <Link href={R.quality + "?usage=" + row.id}>Review quality evidence</Link>
+          {!controlled && <Link href={R.quality + "?usage=" + row.id}>Review quality evidence</Link>}
         </div>
       )}
       <div className={row.blockers.length ? "desk-warning" : "desk-note"}>
-        <b>{row.next_action}</b>
+        <b>{showAction ? row.next_action : "Decision status"}</b>
         {row.blockers.map((r) => (
           <p key={r}>{r}</p>
         ))}
         {!row.blockers.length && (
-          <p>Internal reviews complete. Check facility, recipient and scope before releasing any data.</p>
+          <p>Internal reviews complete.{showAction && " Check facility, recipient and scope before releasing any data."}</p>
         )}
       </div>
-      <div className="desk-actions">
-        {decision?.release_ready && row.permissions.includes("release") && (
-          <Link href={R.sourcing + "?usage=" + row.id} className="btn ink">
-            Review supplier access
+      {!controlled && (
+        <div className="desk-actions">
+          {decision?.release_ready && row.permissions.includes("release") && (
+            <Link href={R.sourcing + "?usage=" + row.id} className="btn ink">
+              Review supplier access
+            </Link>
+          )}
+          {decision?.release_ready && row.permissions.includes("write") && (
+            <Link className="btn" href={R.ledger + "?entry=" + row.id}>
+              Record price evidence
+            </Link>
+          )}
+          <Link href={R.plan + "?usage=" + row.id} className="btn sm">
+            Check quantities
           </Link>
-        )}
-        {decision?.release_ready && row.permissions.includes("write") && (
-          <Link className="btn" href={R.ledger + "?entry=" + row.id}>
-            Record price evidence
-          </Link>
-        )}
-        <Link href={R.plan + "?usage=" + row.id} className="btn sm">
-          Check quantities
-        </Link>
-      </div>
+        </div>
+      )}
       <p>
         Owner · <b dir="auto">{row.owner_label}</b> · Assigned to{" "}
         <b dir="auto">{row.assignee_label ?? row.owner_label}</b> · {dueLabel(row.due_date)}
@@ -205,7 +210,7 @@ function Overview({ row, done }: { row: Usage; done: (s: string) => void }) {
           <SourceData label="Calculation inputs, route breakdowns and exclusions" value={decision.snapshot} />
         </>
       )}
-      {row.active && row.permissions.includes("write") && <Run row={row} done={done} />}
+      {!controlled && row.active && row.permissions.includes("write") && <Run row={row} done={done} />}
     </section>
   );
 }
@@ -215,17 +220,21 @@ type Props = { id: string; back: string; created: (row: Usage) => void };
 
 export function RecordView({ id, back, created }: Props) {
   const params = useSearchParams();
-  const { organization } = useShell();
+  const { organization, uploadAccess, checkBlocked } = useShell();
+  const controlled = uploadAccess === "controlled";
   const base = "/usages/" + id;
   const [revision, bump] = useState(0);
   const data = useRead<Usage>(base, revision);
-  const row = data.data;
+  const row: Usage | null = checkBlocked && data.data
+    ? { ...data.data, permissions: data.data.permissions.filter((permission) => permission === "read") }
+    : data.data;
   const [tab, pickTab] = useState<Tab>("decision");
   const [mode, setMode] = useState<"view" | "edit" | "copy">("view");
   const [message, report] = useState("");
   const [geometry, showGeometry] = useState(false);
   const [inspection, inspect] = useState<Inspection | null>(null);
-  const admin = row?.permissions.includes("admin") ?? false;
+  const admin = organization?.org_role === "admin" && row?.permissions.includes("admin");
+  const canCopy = admin && !controlled;
   const members = useRead<{ items: Member[] }>(
     admin && (tab === "access" || mode === "edit") ? base + "/members" : null,
     revision,
@@ -249,7 +258,7 @@ export function RecordView({ id, back, created }: Props) {
     approvals();
     roster();
   }, [revalidate, approvals, roster]);
-  useUsageRefresh(row, refresh);
+  useUsageRefresh(data.data, refresh);
   function done(status: string) {
     inspect(null);
     showGeometry(false);
@@ -265,7 +274,7 @@ export function RecordView({ id, back, created }: Props) {
         {data.loading && <Waiting />}
       </>
     );
-  if (mode === "copy" && admin)
+  if (mode === "copy" && canCopy)
     return (
       <Register
         copy={row}
@@ -304,14 +313,16 @@ export function RecordView({ id, back, created }: Props) {
                 Refresh
               </button>
             )}
-            <button
-              type="button"
-              className="btn sm desk-show-drawing"
-              aria-pressed={geometry}
-              onClick={() => showGeometry(!geometry)}
-            >
-              {geometry ? "Back to details" : "View geometry"}
-            </button>
+            {!controlled && (
+              <button
+                type="button"
+                className="btn sm desk-show-drawing"
+                aria-pressed={geometry}
+                onClick={() => showGeometry(!geometry)}
+              >
+                {geometry ? "Back to details" : "View geometry"}
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -323,9 +334,14 @@ export function RecordView({ id, back, created }: Props) {
           {message}
         </p>
       )}
-      <div className="desk-split" data-drawing={geometry}>
-        <Geometry row={row} inspection={inspection} reset={() => inspect(null)} />
+      <div className={controlled ? "desk-reading" : "desk-split"} data-drawing={geometry}>
+        {!controlled && <Geometry row={row} inspection={inspection} reset={() => inspect(null)} />}
         <div className="desk-stack">
+          {controlled && (
+            <p className="desk-note">
+              Your workspace restricts CAD previews, downloads, new calculations and supplier releases.
+            </p>
+          )}
           {mode === "view" && (
             <nav className="desk-selector" aria-label="Use details">
               {tabs.map(([id, label]) => (
@@ -397,7 +413,7 @@ export function RecordView({ id, back, created }: Props) {
                       Edit requirements
                     </button>
                   )}
-                  {admin && (
+                  {canCopy && (
                     <button className="btn" onClick={() => setMode("copy")}>
                       Add another use
                     </button>

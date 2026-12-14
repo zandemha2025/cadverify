@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useShell } from "../shell";
 import { Field, Problem, Save, Waiting } from "./components";
 import { useOperation, useRead } from "./data";
 import { stamp, type Usage } from "./domain";
@@ -242,6 +243,7 @@ export function EngineeringReview({
   done: Done;
   inspect: (value: Inspection) => void;
 }) {
+  const { uploadAccess } = useShell();
   const base = "/engineering/" + row.id;
   const query = useRead<Details>(base);
   const details = query.data;
@@ -261,7 +263,9 @@ export function EngineeringReview({
             <Calculation check={latest} inspect={inspect} />
           ))}
       </section>
-      {row.active && row.permissions.includes("write") ? (
+      {uploadAccess === "controlled" ? (
+        <p>This workspace only shows saved measurements.</p>
+      ) : row.active && row.permissions.includes("write") ? (
         <Inputs row={row} base={base} details={details} done={done} />
       ) : (
         <p>Read only. Contact {row.owner_label} to request a check or change of reviewer.</p>
