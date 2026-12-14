@@ -1,3 +1,5 @@
+import { campaignLabels } from "./campaign-attribution.ts";
+
 const PUBLIC_PAGES = new Set(["/", "/pilot", "/contact", "/company", "/about", "/method", "/platform", "/security", "/privacy", "/terms", "/teams", "/for-in-house-manufacturing", "/for-shop-owners", "/for-sourcing", "/for-design-engineering", "/for-cost-engineering"]);
 const SITE = new Set([
   ...PUBLIC_PAGES, "/dpa", "/pilot-report", "/status", "/teams/cost-engineering", "/teams/design-engineering",
@@ -27,11 +29,18 @@ function cleanUrl(value: unknown, referrer = false): string {
 }
 
 // Unknown properties are discarded, including DOM text, identifiers and request bodies.
-const SAFE = new Set(["distinct_id", "$anon_distinct_id", "$device_id", "$session_id", "$window_id", "$insert_id", "$lib", "$lib_version", "$browser", "$browser_version", "$os", "$os_version", "$device_type", "$screen_height", "$screen_width", "$viewport_height", "$viewport_width", "$referring_domain", "$is_identified", "$process_person_profile", "$pageview_id", "$prev_pageview_id", "$event_type", "$time", "$web_vitals_LCP_value", "$web_vitals_INP_value", "$web_vitals_CLS_value", "$web_vitals_FCP_value", "surface", "tool", "method", "status", "duration_ms", "error_code", "plan", "auth_provider", "utm_source", "utm_medium", "utm_campaign", "timezone", "$feature_flag", "$feature_flag_response"]);
+const SAFE = new Set(["distinct_id", "$anon_distinct_id", "$device_id", "$session_id", "$window_id", "$insert_id", "$lib", "$lib_version", "$browser", "$browser_version", "$os", "$os_version", "$device_type", "$screen_height", "$screen_width", "$viewport_height", "$viewport_width", "$referring_domain", "$is_identified", "$process_person_profile", "$pageview_id", "$prev_pageview_id", "$event_type", "$time", "$web_vitals_LCP_value", "$web_vitals_INP_value", "$web_vitals_CLS_value", "$web_vitals_FCP_value", "surface", "tool", "method", "status", "duration_ms", "error_code", "plan", "auth_provider", "timezone", "$feature_flag", "$feature_flag_response"]);
 
-export function cleanAnalyticsEvent<T extends { event: string; properties: Record<string, unknown> }>(event: T | null): T | null {
+export function cleanAnalyticsEvent<T extends { event: string; properties: Record<string, unknown>; $set?: unknown; $set_once?: unknown }>(event: T | null, campaign?: unknown): T | null {
   if (!event) return null;
-  if (event.event === "$snapshot") return event; // Public pages only; inputs/text/network are masked at capture.
+  // The app identifies by account ID only. SDK person properties can retain an earlier visit's URL and campaign.
+  const clean = { ...event };
+  delete clean.$set;
+  delete clean.$set_once;
+  if (event.event === "$snapshot") {
+    clean.properties = Object.fromEntries(Object.entries(event.properties).filter(([key]) => !/^(?:\$initial_)?utm_/.test(key)));
+    return clean;
+  }
   const properties: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(event.properties)) {
     if (key === "token" && typeof value === "string" && /^phc_[A-Za-z0-9]+$/.test(value)) properties[key] = value;
@@ -65,5 +74,5 @@ export function cleanAnalyticsEvent<T extends { event: string; properties: Recor
       })) },
     }));
   }
-  return { ...event, properties };
+  return { ...clean, properties: { ...properties, ...campaignLabels(campaign) } };
 }

@@ -5,11 +5,14 @@
  * the only admin of an organization others are in), what stays (billing
  * records, the email fingerprint behind free checks), and that it can't be
  * undone. The account's email must be typed. The server ends every session
- * at once; this browser's own cookie is cleared before the receipt shows.
+ * at once. Browser sign-out is checked separately from deletion.
  */
 import * as React from "react";
 import Link from "next/link";
-import posthog from "posthog-js";
+import { useAuth } from "@/components/ui/auth-provider";
+import { accountLogout } from "@/lib/account-logout";
+import { resetAccountAnalytics } from "@/lib/analytics";
+import { clearSignupPhone } from "../moments/signup-phone";
 import { Panel } from "../ui";
 import { R } from "../routes";
 import { forget } from "../home/data";
@@ -21,26 +24,27 @@ import { accountRemovalLines, emailMatches, receiptLine, type AccountPreview, ty
 import "./data.css";
 
 export function DeleteAccountPanel({ email }: { email: string | null }) {
+  const { user } = useAuth();
   const [open, setOpen] = React.useState(false);
   const [preview, setPreview] = React.useState<AccountPreview | null>(null);
   const [loadErr, setLoadErr] = React.useState<string | null>(null);
   const [typed, setTyped] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState<string | null>(null);
-  const [done, setDone] = React.useState<Receipt | null>(null);
+  const [done, setDone] = React.useState<{ receipt: Receipt; warning: string | null } | null>(null);
   const inputId = React.useId();
 
   React.useEffect(() => {
-    if (!open || preview) return;
+    if (!open || preview || !user) return;
     let live = true;
-    accountDeletionPreview().then(
+    accountDeletionPreview(user.id).then(
       (p) => live && setPreview(p),
       (e) => live && setLoadErr(e instanceof Error ? e.message : "What your account holds didn't load."),
     );
     return () => {
       live = false;
     };
-  }, [open, preview]);
+  }, [open, preview, user]);
 
   const address = preview?.email ?? email ?? "";
   const close = () => {
@@ -53,14 +57,16 @@ export function DeleteAccountPanel({ email }: { email: string | null }) {
     setBusy(true);
     setErr(null);
     try {
-      const r = await deleteAccount(typed);
+      if (!user) throw new Error("Sign in again to confirm your account.");
+      const receipt = await deleteAccount(typed, user.id);
+      clearSignupPhone();
+      resetAccountAnalytics();
       // The server already refuses this browser's cookie; clear it here too.
-      await fetch("/api/auth/logout", { method: "POST" }).then((x) => x.arrayBuffer()).catch(() => undefined);
-      if (posthog.__loaded) posthog.reset();
+      const notice = await accountLogout(user.id);
       forgetPartSessions();
       forget("");
       forgetLoaded();
-      setDone(r);
+      setDone({ receipt, warning: notice && !notice.localOnly ? notice.message : null });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Your account wasn't deleted. Nothing was changed.");
     } finally {
@@ -68,7 +74,7 @@ export function DeleteAccountPanel({ email }: { email: string | null }) {
     }
   };
 
-  if (done) return <AccountDeleted receipt={done} />;
+  if (done) return <AccountDeleted {...done} />;
 
   return (
     <>
@@ -85,10 +91,10 @@ export function DeleteAccountPanel({ email }: { email: string | null }) {
                 </button>
               </div>
             </>
-          ) : loadErr ? (
+          ) : !user || loadErr ? (
             <>
               <p className="dc-err" role="alert">
-                {loadErr}
+                {loadErr || "Sign in again to confirm your account."}
               </p>
               <div className="dc-acts">
                 <button className="btn sm" type="button" onClick={close}>
@@ -169,7 +175,7 @@ export function DeleteAccountPanel({ email }: { email: string | null }) {
 }
 
 /** Over the page (signed out now): the receipt, and Continue to the public site. */
-function AccountDeleted({ receipt }: { receipt: Receipt }) {
+function AccountDeleted({ receipt, warning }: { receipt: Receipt; warning: string | null }) {
   const id = React.useId();
   const go = () => window.location.replace(new URL("/", window.location.origin).toString());
   const { ref, onKeyDown } = useDialogFocus(go);
@@ -181,8 +187,9 @@ function AccountDeleted({ receipt }: { receipt: Receipt }) {
           {receiptLine(receipt)}
         </p>
         <p className="dc-p">
-          You&apos;re signed out on every browser. Deletion ID <span className="mono">{receipt.id}</span>.
+          Sign-ins for this deleted account have ended. Deletion ID <span className="mono">{receipt.id}</span>.
         </p>
+        {warning && <p className="dc-warn" role="alert">{warning}</p>}
         <details className="dc-kept">
           <summary>What stays</summary>
           <ul>

@@ -74,3 +74,29 @@ test("the homepage and workflow pages count as site visits even where recording 
   assert.equal(analyticsSurface("/app/part/private"), "app");
   assert.equal(analyticsSurface("/signup"), "app");
 });
+
+test("SDK campaign and profile defaults cannot override this tab's filtered attribution", () => {
+  const event = {
+    event: "$identify",
+    $set: { email: "previous@example.test" },
+    $set_once: { $initial_utm_source: "previous" },
+    properties: {
+      distinct_id: "scalecad-user-22",
+      utm_source: "previous",
+      utm_medium: "https://example.test/?token=fixture",
+      utm_term: "previous",
+      $initial_utm_campaign: "previous",
+    },
+  };
+  const actual = cleanAnalyticsEvent(event, {
+    utm_source: "second", utm_campaign: "ديسمبر", utm_medium: "name@example.test", utm_term: "previous",
+  });
+  assert.deepEqual(actual, {
+    event: "$identify",
+    properties: { distinct_id: "scalecad-user-22", utm_source: "second", utm_campaign: "ديسمبر" },
+  });
+  assert.deepEqual(cleanAnalyticsEvent(event)?.properties, { distinct_id: "scalecad-user-22" });
+  const replay = cleanAnalyticsEvent({ ...event, event: "$snapshot" });
+  assert.deepEqual(replay?.properties, { distinct_id: "scalecad-user-22" });
+  assert.equal(event.properties.utm_source, "previous");
+});

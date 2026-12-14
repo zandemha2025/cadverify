@@ -25,7 +25,7 @@ const backend = createServer(async (req, res) => {
     if (!req.headers.cookie?.includes('dash_session=site-test')) { res.statusCode=401; res.end('{}'); return; }
     res.end(JSON.stringify({ id: 1, email: 'engineer@factory.example', role: 'member', auth_provider: 'magic_link' }));
   } else if (req.url === '/auth/me/usage') res.end(JSON.stringify({ cap: 15, remaining: 12 }));
-  else if (req.url === '/auth/logout-all') { res.statusCode=logoutStatus; res.end('{}'); }
+  else if (req.url === '/auth/logout-all') { res.statusCode=logoutStatus; res.end(logoutStatus===200 ? '{"ok":true,"session_version":2}' : '{}'); }
   else if (req.url === '/auth/magic/start') {
     magicRequests++;
     const data=await new Response(req,{headers:{"content-type":req.headers["content-type"]}}).formData();
@@ -149,6 +149,18 @@ async function conflictingAccounts() {
   }
 }
 
+async function previousCampaign(tab) {
+  await tab.evaluate(() => {
+    sessionStorage.setItem('scalecad_attribution', JSON.stringify({utm_campaign:'Spring-order'}));
+    sessionStorage.setItem('scalecad_attribution_account', '1');
+  });
+  assert.deepEqual(await campaignKeys(tab), [true, true]);
+}
+
+const campaignKeys = tab => tab.evaluate(() =>
+  ['scalecad_attribution', 'scalecad_attribution_account'].map(name => sessionStorage.getItem(name) !== null)
+);
+
 async function quotaWithdrawal(mode) {
   const url = new URL(base);
   url.hostname = 'scalecad.ai';
@@ -204,6 +216,7 @@ async function quotaWithdrawal(mode) {
     const dialog = page.getByRole('dialog', {name:'Privacy choices'});
     await choices.click();
     assert.equal(await dialog.locator('input:checked').count(), 3);
+    await previousCampaign(page);
     const decline = dialog.getByRole('button', {name:'Decline all'});
     if (mode === 'page') {
       await decline.click();
@@ -212,6 +225,7 @@ async function quotaWithdrawal(mode) {
       assert.match(await warning.innerText(), /Visitor identification may still be running/);
       await warning.scrollIntoViewIfNeeded();
       await page.screenshot({path:new URL('locked-storage-320.png',output).pathname, animations:'disabled'});
+      assert.deepEqual(await campaignKeys(page), [false, false]);
       assert.equal(loads, 1);
       assert.equal(visitors, 1);
       evidence.checks.push('Blocked browser and tab storage explains how to stop a loaded script without a blind reload');
@@ -242,6 +256,7 @@ async function quotaWithdrawal(mode) {
     assert.equal(await dialog.locator('input:checked').count(), 0);
     assert.equal(visitors, 1);
     assert.equal(loads, 3);
+    assert.deepEqual(await campaignKeys(page), [false, false]);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.screenshot({path:new URL('withdrawal-'+mode+'-320.png',output).pathname, animations:'disabled'});
     evidence.checks.push(mode === 'tab' ? 'When removal fails the tab stays opted out after two reloads and explains the scope'
@@ -547,21 +562,26 @@ try {
   await context.addCookies([{name:'dash_session',value:'site-test',url:base}]);
   await page.goto(base, {waitUntil:'load'});
   await page.getByLabel('Account', {exact:true}).click();
+  await previousCampaign(page);
   const [logoutFailure]=await Promise.all([
     page.waitForResponse(r=>r.url()===base+'/api/auth/logout' && r.request().method()==='POST'),
     page.getByRole('button', {name:'Log out',exact:true}).click(),
   ]);
   assert.equal(logoutFailure.status(),503);
-  await page.getByRole('alert').filter({hasText:'This browser signed out'}).waitFor();
+  await page.getByRole('alert').filter({hasText:'We asked this browser to clear its local sign-in'}).waitFor();
   assert.equal((await context.cookies()).filter(c=>c.name==='dash_session').length,0);
+  assert.deepEqual(await campaignKeys(page), [false, false]);
   logoutStatus=200;
   await context.addCookies([{name:'dash_session',value:'site-test',url:base}]);
   await page.goto(base, {waitUntil:'load'});
   await page.getByLabel('Account', {exact:true}).click();
+  await previousCampaign(page);
   await page.getByRole('button', {name:'Log out',exact:true}).click();
   await page.locator('header[data-signed-in="false"]').waitFor();
 
   await checkPublicPage(page,'/');
+  assert.deepEqual(await campaignKeys(page), [false, false]);
+  evidence.checks.push('With no analytics SDK, either sign-out clears the account and its campaign');
   evidence.checks.push('Local sign-out on service failure and signed-out navigation after logout');
   await context.close();
 

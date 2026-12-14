@@ -29,7 +29,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -62,6 +61,7 @@ from src.auth.models import (
 )
 from src.db.engine import get_db_session
 from src.db.models import AuditLog
+from src.services.customer_sync import attribution_label, merge_profile, profile_metadata, profile_timezone
 
 router = APIRouter(tags=["auth"])
 logger = logging.getLogger("cadverify.auth")
@@ -101,19 +101,19 @@ class ProfileContextIn(BaseModel):
     @field_validator("timezone")
     @classmethod
     def valid_timezone(cls, value: str) -> str:
-        if value:
-            try:
-                ZoneInfo(value)
-            except (ZoneInfoNotFoundError, ValueError):
-                raise ValueError("Choose a valid timezone.") from None
+        if value and not profile_timezone(value):
+            raise ValueError("Choose a valid timezone.")
         return value
 
-    @field_validator("utm_source", "utm_medium", "utm_campaign")
+    @field_validator("analytics_consent", mode="before")
     @classmethod
-    def clean_attribution(cls, value: str) -> str:
-        if value and not re.fullmatch(r"[\w .:/-]{1,100}", value):
-            return ""
-        return value.strip()
+    def explicit_consent(cls, value: object) -> bool:
+        return value is True
+
+    @field_validator("utm_source", "utm_medium", "utm_campaign", mode="before")
+    @classmethod
+    def clean_attribution(cls, value: object) -> str:
+        return attribution_label(value)
 
 
 class SignupIn(ProfileContextIn):
@@ -148,9 +148,10 @@ class CrmLocationIn(BaseModel):
     @field_validator("country", "region", "city")
     @classmethod
     def clean_location(cls, value: str) -> str:
-        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        clean = attribution_label(value, location=True)
+        if any(ord(c) < 32 or ord(c) == 127 for c in value) or (value.strip() and not clean):
             raise ValueError("Invalid location.")
-        return value.strip()
+        return clean
 
 
 class LoginIn(BaseModel):
@@ -459,7 +460,6 @@ async def signup(body: SignupIn, request: Request) -> dict:
     verdict = await _run_abuse_controls(request, email_norm)
 
     password_hash = await asyncio.to_thread(hash_password, body.password)
-    from src.services.customer_sync import profile_metadata
     uid = await create_password_user(
         email=email,
         email_lower=email_norm,
@@ -697,17 +697,20 @@ async def profile_context(
     user_id: int = Depends(require_dashboard_session),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict:
-    from src.services.customer_sync import profile_metadata
     import json
     from sqlalchemy import text
 
+    # Serialize against both GeoIP enrichment and the CRM worker. A change in
+    # consent must be queued immediately, even after a recent profile update.
+    previous = await session.scalar(text(
+        "SELECT signup_metadata FROM users WHERE id = :uid AND is_active FOR UPDATE"
+    ), {"uid": user_id})
     await session.execute(text(
-        "UPDATE users SET signup_metadata = CAST(:metadata AS jsonb) || signup_metadata || "
-        "jsonb_build_object('analytics_consent', CAST(:consent AS boolean)), "
+        "UPDATE users SET signup_metadata = CAST(:metadata AS jsonb), "
         "last_seen_at = now(), crm_sync_after = LEAST(crm_sync_after, now()) "
-        "WHERE id = :uid AND (last_seen_at IS NULL OR last_seen_at < now() - interval '1 hour' "
-        "OR signup_metadata->>'analytics_consent' IS DISTINCT FROM :consent_text)"
-    ), {"uid": user_id, "metadata": json.dumps(profile_metadata(body)), "consent": body.analytics_consent, "consent_text": str(body.analytics_consent).lower()})
+        "WHERE id = :uid AND is_active AND (last_seen_at IS NULL OR last_seen_at < now() - interval '1 hour' "
+        "OR signup_metadata IS DISTINCT FROM CAST(:metadata AS jsonb))"
+    ), {"uid": user_id, "metadata": json.dumps(merge_profile(previous, body))})
     await session.commit()
     return {"ok": True}
 
@@ -734,7 +737,7 @@ async def crm_location(
         await session.execute(text(
             "UPDATE users SET signup_metadata = signup_metadata || CAST(:metadata AS jsonb), "
             "crm_sync_after = LEAST(crm_sync_after, now()) "
-            "WHERE id = :uid AND is_active AND signup_metadata->>'analytics_consent' = 'true' "
+            "WHERE id = :uid AND is_active AND signup_metadata->'analytics_consent' = 'true'::jsonb "
             "AND NOT (signup_metadata @> CAST(:metadata AS jsonb))"
         ), {"uid": int(body.account_id.removeprefix("scalecad-user-")), "metadata": json.dumps(metadata)})
         await session.commit()

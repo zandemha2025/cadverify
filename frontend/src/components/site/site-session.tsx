@@ -22,7 +22,7 @@ export async function SiteSessionBoundary({ children }: { children: React.ReactN
   }
   const session: SiteSession = {
     freeChecks: { work: free.work_checks, personal: free.personal_checks },
-    user: user ? { email: user.email } : null,
+    user: user ? { id: user.id, email: user.email } : null,
     usage,
     passwordSignup: passwordAccess(process.env).signUp,
     siteKey: process.env.MAGIC_LINK_UI_ENABLED === "1"

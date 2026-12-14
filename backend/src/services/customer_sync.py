@@ -4,7 +4,9 @@ from __future__ import annotations
 import logging
 import asyncio
 import os
+import re
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from sqlalchemy import text
@@ -13,20 +15,79 @@ from src.db.engine import get_session_factory
 
 logger = logging.getLogger("cadverify.customer_sync")
 
+_CAMPAIGN = ("utm_source", "utm_medium", "utm_campaign")
+_LOCATION = ("country", "region", "city")
+_PRIVATE_LABEL = re.compile(
+    r"(?:^|[ _-])(?:bearer|password|secret|token|session|api[-_ ]?key|cv_live|phc|phx|sk|pk|ghp)(?:[ _-]|$)"
+    r"|[a-z0-9]{24}|^[0-9a-f-]{32,}$",
+    re.I | re.ASCII,
+)
+
+
+def profile_timezone(value: object) -> str:
+    if not isinstance(value, str) or not value or len(value) > 80:
+        return ""
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return ""
+    return value
+
+
+def attribution_label(value: object, *, location: bool = False) -> str:
+    # Match campaign-attribution.ts, including the browser's UTF-16 length limit.
+    if not isinstance(value, str) or len(value) > 100 or len(value) + sum(ord(c) > 0xFFFF for c in value) > 100:
+        return ""
+    label = value.strip()
+    if not label or not label[0].isalnum() or _PRIVATE_LABEL.search(label):
+        return ""
+    # Place names may contain apostrophes and abbreviations such as St. John's.
+    checked = label.replace(". ", " ") if location else label
+    punctuation = " -'’" if location else " _-"
+    return label if all(c.isalnum() or c in punctuation for c in checked) else ""
+
+
+def _optional_fields(metadata: dict) -> dict:
+    if metadata.get("analytics_consent") is not True:
+        return {}
+    return {
+        key: clean for key in (*_CAMPAIGN, *_LOCATION)
+        if (clean := attribution_label(metadata.get(key), location=key in _LOCATION))
+    }
+
 
 def profile_metadata(body) -> dict:
-    fields = ("timezone", "analytics_consent", "utm_source", "utm_medium", "utm_campaign")
-    return {key: getattr(body, key) for key in fields if getattr(body, key, None)}
+    fields = {"timezone": body.timezone} if body.timezone else {}
+    if body.analytics_consent is True:
+        fields.update(analytics_consent=True)
+        fields.update({key: clean for key in _CAMPAIGN if (clean := attribution_label(getattr(body, key)))})
+    return fields
+
+
+def merge_profile(previous: object, body) -> dict:
+    """Keep the first campaign together and erase optional fields on withdrawal."""
+    previous = previous if isinstance(previous, dict) else {}
+    independent = {k: v for k, v in previous.items() if k not in _LOCATION and not k.startswith("utm_")}
+    retained = _optional_fields(previous) if body.analytics_consent is True else {}
+    incoming = profile_metadata(body)
+    # Only the first profile (including passwordless signup) may attach a
+    # campaign. Replaying an old form after a new opt-in cannot bring it back.
+    if "analytics_consent" in previous or any(key in previous for key in (*_CAMPAIGN, *_LOCATION)):
+        for key in _CAMPAIGN:
+            incoming.pop(key, None)
+    return {**incoming, **independent, **retained, "analytics_consent": body.analytics_consent is True}
 
 
 def notion_properties(user: dict) -> dict:
-    metadata = user["signup_metadata"] or {}
+    metadata = user["signup_metadata"] if isinstance(user["signup_metadata"], dict) else {}
+    # Old rows can predate consent checks. Empty rich_text also clears a previous CRM value.
+    optional = _optional_fields(metadata)
     properties = {}
     for name, value in {
         "Account ID": f"scalecad-user-{user['id']}", "Auth provider": user["auth_provider"],
-        "Timezone": metadata.get("timezone"), "Source": metadata.get("utm_source"),
-        "Campaign": metadata.get("utm_campaign"), "Country": metadata.get("country"),
-        "Region": metadata.get("region"), "City": metadata.get("city"),
+        "Timezone": profile_timezone(metadata.get("timezone")), "Source": optional.get("utm_source"),
+        "Campaign": optional.get("utm_campaign"), "Country": optional.get("country"),
+        "Region": optional.get("region"), "City": optional.get("city"),
     }.items():
         properties[name] = {"rich_text": [{"text": {"content": str(value)[:200]}}] if value else []}
     properties["Company"] = {"title": [{"text": {"content": user["full_name"] or user["email"]}}]}
