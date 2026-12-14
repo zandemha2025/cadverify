@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import * as viewer from "../viewer-access.ts";
 import * as routes from "../routes.ts";
 import * as domain from "./domain.ts";
 import * as sourcing from "./sourcing-model.ts";
@@ -34,6 +35,7 @@ function screen(uploadAccess: string, query = "", {
     react, "react/jsx-runtime": modules("react/jsx-runtime"), "next/link": { default: "a" },
     "next/navigation": { useSearchParams: () => new URLSearchParams(query) },
     "lucide-react": { ArrowLeft: blank, RefreshCw: blank, CircleAlert: blank },
+    "../viewer-access": viewer,
     "../shell": { useShell: () => ({ organization: { org_role }, uploadAccess, checkBlocked }) },
     "@/components/ui/auth-provider": { useAuth: () => ({ user: { role } }) },
     "../routes": routes, "./domain": domain, "./sourcing-model": sourcing,

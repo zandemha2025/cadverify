@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import * as viewer from "../viewer-access.ts";
 import * as routes from "../routes.ts";
 import * as domain from "./domain.ts";
 import * as files from "./plan-files.ts";
@@ -38,6 +39,7 @@ function render(saved: typeof record, library = false) {
     "next/link": { default: "a" },
     "next/navigation": { useRouter: blank, useSearchParams: () => new URLSearchParams(library ? "" : "scenario=scenario-1") },
     "lucide-react": { ArrowLeft: blank, ChevronRight: blank, Download: blank },
+    "../viewer-access": viewer,
     "../shell": { useShell: () => ({ organization: { org_role: "member" } }) },
     "@/components/ui/auth-provider": { useAuth: () => ({ user: { role: "analyst" } }) },
     "./data": {

@@ -6,6 +6,7 @@ import { ArrowLeft, ChevronRight, CircleAlert, Download, RefreshCw } from "lucid
 import { useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@/components/ui/auth-provider";
 import { R, TABS } from "../routes";
+import { isCustomerAdmin, isCustomerWriter } from "../viewer-access";
 import { useShell } from "../shell";
 import { titleCase, type State } from "./domain";
 import { readBlob, requestResource, useRequests, RequestProblem } from "./data";
@@ -13,8 +14,16 @@ import "./workspace.css";
 
 export function Workspace({ children }: { children: ReactNode }) {
   const here = usePathname();
-  const { organization } = useShell();
-  const actor = useAuth().user?.id;
+  const { organization, checkBlocked, uploadAccess } = useShell();
+  const { user } = useAuth();
+  const actor = user?.id;
+  const limited = uploadAccess === "controlled" || uploadAccess === "paused";
+  const tabs = TABS.decisions.filter(({ href }) => {
+    if (href === R.controls) return isCustomerAdmin(user?.role, organization?.org_role, checkBlocked);
+    if (!limited) return true;
+    if (href === R.sourcing) return isCustomerWriter(user?.role, organization?.org_role, checkBlocked);
+    return href === R.queue && uploadAccess === "controlled";
+  });
   const [delayed, setDelayed] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setDelayed(true), 9000);
@@ -26,13 +35,15 @@ export function Workspace({ children }: { children: ReactNode }) {
         <span className="desk-org">
           <span className="desk-label">Organization</span> <b dir="auto">{organization?.name ?? "Loading…"}</b>
         </span>
-        <nav aria-label="Decisions">
-          {TABS.decisions.map((tab) => (
-            <Link key={tab.href} href={tab.href} aria-current={here === tab.href ? "page" : undefined}>
-              {tab.label}
-            </Link>
-          ))}
-        </nav>
+        {tabs.length > 0 && (
+          <nav aria-label="Decisions">
+            {tabs.map((tab) => (
+              <Link key={tab.href} href={tab.href} aria-current={here === tab.href ? "page" : undefined}>
+                {tab.label}
+              </Link>
+            ))}
+          </nav>
+        )}
       </header>
       {organization ? (
         children

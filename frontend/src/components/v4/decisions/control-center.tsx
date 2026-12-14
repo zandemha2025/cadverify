@@ -24,10 +24,10 @@ const sections = {
 type Section = keyof typeof sections;
 
 export function ControlCenter() {
-  const { organization } = useShell();
+  const { organization, checkBlocked } = useShell();
   const { user } = useAuth();
   if (!user || !organization) return <Waiting />;
-  if (!isCustomerAdmin(user.role, organization.org_role)) {
+  if (!isCustomerAdmin(user.role, organization.org_role, checkBlocked)) {
     return (
       <Empty title="Administrator access required">
         <p>

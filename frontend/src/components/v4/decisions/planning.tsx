@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/ui/auth-provider";
+import { isCustomerWriter } from "../viewer-access";
 import { useShell } from "../shell";
 import { R } from "../routes";
 import { Back, Badge, DownloadFile, Empty, Field, Problem, Save, ScreenTitle, Waiting } from "./components";
@@ -37,14 +38,9 @@ import "./planning.css";
 const samplePath = (sector: Sector, usage?: string | null) =>
   R.plan + "?example=" + sector + (usage ? "&usage=" + encodeURIComponent(usage) : "");
 function useWritable() {
-  const { organization } = useShell();
+  const { organization, checkBlocked } = useShell();
   const { user } = useAuth();
-  return !!(
-    user &&
-    organization &&
-    ["admin", "member"].includes(organization.org_role) &&
-    ["analyst", "admin"].includes(user.role)
-  );
+  return isCustomerWriter(user?.role, organization?.org_role, checkBlocked);
 }
 
 function Exercises({ usage }: { usage: Usage | null }) {

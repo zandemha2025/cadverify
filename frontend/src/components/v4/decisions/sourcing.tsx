@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/ui/auth-provider";
 import { R } from "../routes";
+import { isCustomerWriter } from "../viewer-access";
 import { useShell } from "../shell";
 import { Back, Badge, Empty, Problem, ScreenTitle, Waiting } from "./components";
 import { useRead } from "./data";
@@ -83,13 +84,7 @@ export function Sourcing() {
   const params = useSearchParams();
   const { organization, uploadAccess, checkBlocked } = useShell();
   const { user } = useAuth();
-  const buyer = !!(
-    !checkBlocked &&
-    organization &&
-    ["admin", "member"].includes(organization.org_role) &&
-    user &&
-    ["analyst", "admin"].includes(user.role)
-  );
+  const buyer = isCustomerWriter(user?.role, organization?.org_role, checkBlocked);
   const admin = buyer && organization?.org_role === "admin";
   if (uploadAccess === "controlled" || uploadAccess === "paused") {
     if (!buyer)

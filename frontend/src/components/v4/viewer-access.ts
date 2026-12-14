@@ -17,8 +17,12 @@ export function viewerCheckLine(orgName: string | null | undefined): string {
   return `You're a viewer in ${org}: you can open its parts and records. Ask an admin for member access to check new parts.`;
 }
 
-export function isCustomerAdmin(account: string | undefined, organizationRole: string | undefined): boolean {
-  return organizationRole === "admin" && (account === "analyst" || account === "admin");
+export function isCustomerWriter(account: string | undefined, organizationRole: string | undefined, blocked: string | null): boolean {
+  return !blocked && (organizationRole === "admin" || organizationRole === "member") && (account === "analyst" || account === "admin");
+}
+
+export function isCustomerAdmin(account: string | undefined, organizationRole: string | undefined, blocked: string | null = null): boolean {
+  return organizationRole === "admin" && isCustomerWriter(account, organizationRole, blocked);
 }
 
 export const ACCOUNT_READ_ONLY = "Your account is read-only. You can open saved parts. Ask an administrator for permission to check new ones.";

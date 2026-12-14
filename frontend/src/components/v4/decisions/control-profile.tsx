@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useShell } from "../shell";
 import { Field, Save, Problem } from "./components";
 import { useOperation } from "./data";
 import { seats, titleCase } from "./domain";
@@ -8,11 +9,15 @@ import { days, member, type Context, type Evidence, type Profile } from "./contr
 
 function useProfile(ctx: Context) {
   const op = useOperation();
+  const { refreshUsage } = useShell();
   function update(fields: Partial<Profile>, notice: string) {
     return op.send(
       ctx.path("/profile"),
       { expected_version: ctx.policy.version, profile: { ...ctx.policy.profile, ...fields } },
-      () => ctx.done(notice),
+      () => {
+        ctx.done(notice);
+        refreshUsage();
+      },
       "PUT",
     );
   }
