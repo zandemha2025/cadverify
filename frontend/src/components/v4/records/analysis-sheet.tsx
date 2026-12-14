@@ -249,7 +249,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                         type="button"
                         className="btn sm"
                         onClick={() => {
-                          setPendingFile(repairedCopy);
+                          setPendingFile(repairedCopy, "check");
                           router.push(R.check);
                         }}
                       >

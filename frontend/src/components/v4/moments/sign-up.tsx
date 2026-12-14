@@ -131,12 +131,7 @@ export function V4SignUp({
       title="Create account"
       meta={[...meta, <Link key="privacy" href="/privacy#collect">Account privacy</Link>]}
       error={error ?? (inviteProblem ? `${inviteProblem} You can still create an account; ask your admin for a new invite.` : null)}
-      note={
-        <>
-          {invite ? <>{roleMeans(invite.role, org)} </> : null}
-          <SignupDataNote />
-        </>
-      }
+      note={invite ? roleMeans(invite.role, org) : null}
       busy={busy}
       actions={
         <button className="btn ink" type="submit" form="v4-signup" disabled={!hydrated || busy || waitingForInvite} aria-busy={busy}>
@@ -186,6 +181,7 @@ export function V4SignUp({
           maxLength={256}
           hint="8–128 characters, with a letter and a number"
         />
+        <SignupDataNote />
       </form>
     </AuthCard>
   );
@@ -217,14 +213,15 @@ export function V4EmailLinkSignUp() {
     <AuthCard
       label="Create account"
       title="Create account"
-      meta={["Starts with a single-use email link", "Add a password later in Security"]}
-      note={<SignupDataNote />}
+      meta={["Starts with a single-use email link", "Add a password later in Security", <Link key="privacy" href="/privacy#collect">Account privacy</Link>]}
       actions={
         <Link className="btn ink" href="/login#magic-link">
           Continue with email
         </Link>
       }
       links={<Link href="/login">Have an account? Sign in</Link>}
-    />
+    >
+      <div className="form"><SignupDataNote /></div>
+    </AuthCard>
   );
 }

@@ -32,6 +32,7 @@ test("only a confirmed membership in the tab's account allows a file", async () 
   answer = Response.json(active("two"));
   assert.equal(await tab.confirmUpload(), false);
   assert.equal(changes, 1);
+  assert.equal(tab.sessionEnded(), false);
   assert.equal(tab.bind(77, "two"), false);
   assert.equal(tab.bind(77, "one"), false);
   assert.equal(await tab.confirmUpload(), false);
@@ -190,4 +191,122 @@ test("only exact session settings routes take bound account headers", async () =
     assert.equal((await tab.required("/api/auth/" + path)).status, 409);
   }
   assert.equal(calls.length, 8);
+});
+
+test("the first and subsequent membership or usage reads can end a sign-in", async () => {
+  for (const path of ["/api/proxy/orgs", "/api/auth/me/usage?check=1"]) {
+    for (const bound of [false, true]) {
+      for (const denied of [new Response(null, { status: 401 }), Response.json({ detail: { code: "account_deactivated" } }, { status: 403 })]) {
+        let calls = 0;
+        const ended: boolean[] = [];
+        const tab = workspaceBinding(() => { ended.push(tab.sessionEnded()); }, async () => {
+          calls++;
+          return denied;
+        });
+        if (bound) assert(tab.bind(7, "home"));
+        await tab.request(path, { headers: accountHeaders(7) });
+        assert.deepEqual(ended, [true]);
+        assert.equal(tab.identity(), null);
+        assert.equal(tab.bind(7, "home"), false);
+        assert.equal((await tab.request(path)).ok, false);
+        assert.equal(await tab.confirmUpload(), false);
+        assert.equal(calls, 1);
+        assert.deepEqual(ended, [true]);
+      }
+    }
+  }
+});
+
+test("the worker poll recognizes session refusals from both the API and the dashboard proxy", async () => {
+  for (const [status, code] of [[401, "session_revoked"], [401, "auth_missing"], [401, "dashboard_auth_required"], [403, "account_deactivated"]] as const) {
+    for (const body of [{ code }, { detail: { code } }]) {
+      let changes = 0;
+      const tab = workspaceBinding(() => changes++, async () => Response.json(body, { status }));
+      assert(tab.bind(7, "home"));
+      const denied = await tab.required("/api/proxy/checks/synthetic");
+      assert.equal(denied.status, status);
+      assert.deepEqual(await denied.json(), body);
+      assert.equal(changes, 1);
+      assert(tab.sessionEnded());
+      assert.equal(tab.identity(), null);
+    }
+  }
+});
+
+test("resource refusals, external responses and connection errors leave the account in place", async () => {
+  const tab = workspaceBinding(() => assert.fail("not a session refusal"), async path => {
+    if (path.endsWith("/offline")) throw new Error("offline");
+    if (path.endsWith("/orgs")) return Response.json({ code: "insufficient_role" }, { status: 403 });
+    if (path.endsWith("/usage")) return Response.json({ detail: "Forbidden" }, { status: 403 });
+    if (path.endsWith("/checks/a")) return Response.json({ code: "auth_invalid" }, { status: 401 });
+    if (path.endsWith("/checks/b")) return new Response("Unavailable", { status: 401 });
+    return Response.json({ code: "session_revoked" }, { status: 401 });
+  });
+  assert(tab.bind(7, "home"));
+  for (const path of ["/api/proxy/orgs", "/api/auth/me/usage", "/api/proxy/checks/a", "/api/proxy/checks/b",
+    "https://storage.example/api/proxy/orgs", "/api/public-share/checks/c"]) {
+    const response = await tab.request(path);
+    assert.equal(response.ok, false);
+    assert.ok(await response.text());
+  }
+  await assert.rejects(tab.required("/api/proxy/offline"), /offline/);
+  assert.deepEqual(tab.identity(), { userId: 7, orgId: "home" });
+});
+
+test("an abandoned refresh cannot invalidate the next workspace", async () => {
+  for (const denied of [Response.json({ code: "session_revoked" }, { status: 401 }),
+    new Response(null, { status: 409, headers: { "x-scalecad-workspace-changed": "1" } })]) {
+    let reply!: (response: Response) => void;
+    const tab = workspaceBinding(() => assert.fail("cancelled request ended the workspace"), () => new Promise(resolve => { reply = resolve; }));
+    const controller = new AbortController();
+    const pending = tab.request("/api/proxy/orgs", { signal: controller.signal, headers: accountHeaders(7) });
+    controller.abort();
+    assert(tab.bind(8, "new"));
+    reply(denied);
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.deepEqual(tab.identity(), { userId: 8, orgId: "new" });
+  }
+});
+
+test("an in-flight private result is discarded once sign-in ends", async () => {
+  let reply!: (response: Response) => void;
+  const tab = workspaceBinding(() => {}, async path => path.endsWith("/orgs")
+    ? new Response(null, { status: 401 }) : new Promise<Response>(resolve => { reply = resolve; }));
+  assert(tab.bind(7, "home"));
+  const poll = tab.required("/api/proxy/checks/synthetic");
+  await tab.request("/api/proxy/orgs");
+  reply(Response.json({ answer: "private result" }));
+  const result = await poll;
+  assert.equal(result.ok, false);
+  assert.doesNotMatch(await result.text(), /private result/);
+  assert(tab.sessionEnded());
+});
+
+test("cancellation while reading a refusal cannot end a newer visit", async () => {
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const response = new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }), { status: 403 });
+  const tab = workspaceBinding(() => assert.fail("the visit was cancelled"), async () => response);
+  assert(tab.bind(7, "home"));
+  const controller = new AbortController();
+  const pending = tab.request("/api/auth/me/usage", { signal: controller.signal });
+  await Promise.resolve();
+  controller.abort();
+  body.enqueue(new TextEncoder().encode('{"code":"account_deactivated"}'));
+  body.close();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.deepEqual(tab.identity(), { userId: 7, orgId: "home" });
+});
+
+test("a marked workspace conflict aborts the binding without ending the account", async () => {
+  for (const bound of [false, true]) {
+    let changes = 0;
+    const tab = workspaceBinding(() => changes++, async () => new Response(null, {
+      status: 409, headers: { "x-scalecad-workspace-changed": "1" },
+    }));
+    if (bound) assert(tab.bind(7, "home"));
+    await tab.request("/api/proxy/orgs", { headers: accountHeaders(7) });
+    assert.equal(changes, 1);
+    assert.equal(tab.sessionEnded(), false);
+    assert.equal(tab.identity(), null);
+  }
 });

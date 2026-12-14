@@ -68,6 +68,7 @@ export function SignupEmailForm() {
     setToken(null);
   }
   if (user) return <div className="cv-signup-card"><SiteCta /><Link href="/history">View your saved checks</Link></div>;
+  const privacy = <Link href="/privacy#collect">Account privacy</Link>;
   const links = (
     <div className="cv-signup-links" inert={busy}>
       <span>Have an account? <Link href={login}>Sign in</Link></span>
@@ -81,8 +82,9 @@ export function SignupEmailForm() {
   if (siteSignupMethod(siteKey, passwordSignup) !== "magic") return <div className="cv-signup-card">
     {passwordSignup ? <>
       <p>Create your account with an email and password. {freeCheckLimits(freeChecks)}</p>
+      <p className="cv-signup-terms">No credit card. {privacy}</p>
+      <SignupDataNote />
       <Link className="cv-button" href={signupHref(next)}>{hasFreeChecks ? "Try ScaleCAD free" : "Create account"}<ArrowRight size={16} aria-hidden="true" /></Link>
-      <p className="cv-signup-terms">No credit card. <SignupDataNote /></p>
     </> : <p>Contact your organization administrator to create an account.</p>}
     {links}
   </div>;
@@ -95,6 +97,7 @@ export function SignupEmailForm() {
         <button className="cv-button cv-button-secondary" type="button" onClick={changeEmail}>Use a different email</button>
       </div>
     ) : <>
+      <p className="cv-signup-terms">No password. No credit card. {privacy}</p>
       <form method="post" onSubmit={submit}>
         <label htmlFor={id}>Email</label>
         <input
@@ -113,8 +116,8 @@ export function SignupEmailForm() {
         </p>
         {siteKey ? <TurnstileWidget siteKey={siteKey} nonce={nonce} resetSignal={reset} onToken={setToken} /> : <p>Email sign-up is unavailable in this environment. <Link href={login}>Log in</Link> or <Link href="/contact">contact us</Link>.</p>}
         {error && <p role="alert">{error}</p>}
+        <SignupDataNote />
         <button className="cv-button" type="submit" disabled={!siteKey || !token || busy}>{busy ? "Sending…" : hasFreeChecks ? "Try ScaleCAD free" : "Send sign-in link"}<ArrowRight size={16} aria-hidden="true" /></button>
-        <p className="cv-signup-terms">No password. No credit card. <SignupDataNote /></p>
       </form>
       {links}
     </>}

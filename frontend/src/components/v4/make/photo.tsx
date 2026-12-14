@@ -194,7 +194,7 @@ export function PhotoScreen() {
       const res = await workspaceFetchRequired(meshUrl, { cache: "no-store" });
       if (!res.ok) throw new Error(`The mesh didn’t download (${res.status}).`);
       const blob = await res.blob();
-      setPendingFile(new File([blob], `reconstructed_${jobId}.stl`, { type: "model/stl" }));
+      setPendingFile(new File([blob], `reconstructed_${jobId}.stl`, { type: "model/stl" }), "check");
       router.push(R.check);
     } catch (e) {
       setErr(errorText(e, "The mesh didn’t download."));

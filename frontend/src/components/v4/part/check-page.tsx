@@ -69,6 +69,22 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
     setRequest({ url });
   }, []);
 
+  const designImport = React.useRef(0);
+  const receiveFile = React.useCallback((next: NonNullable<ReturnType<typeof takePendingFile>>) => {
+    designImport.current++;
+    if (next.intent === "check") return begin(next.file);
+    // A new selection in the top bar has no connection to the previous part.
+    takePendingRevision();
+    carriedFor.current = null;
+    carriedRef.current = { material: null, qty: null, issue: null };
+    setCarried(carriedRef.current);
+    setDesign(null);
+    setRequest(null);
+    setSid(null);
+    setStored(null);
+    setPicked(next.file);
+  }, [begin]);
+
   React.useEffect(() => {
     if (!request || !canCheck) return;
     if ("file" in request && !request.sample) {
@@ -130,7 +146,7 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
     carriedRef.current = ctx;
     setCarried(ctx);
     const f = takePendingFile();
-    if (f) return begin(f);
+    if (f) return receiveFile(f);
     const pastedLink = takePendingLink();
     if (pastedLink) return beginLink(pastedLink);
     if (query.has("design")) {
@@ -142,19 +158,24 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
       if (!id) return setDesign({ state: "error", revision: null, detail: "That Design Studio link isn't valid. Open the design again from Design Studio." });
       if (rawRevision !== null && revision === null) return setDesign({ state: "error", revision: null, detail: "That design revision isn't valid. Open the design again from Design Studio." });
       setDesign({ state: "loading", revision });
+      const attempt = ++designImport.current;
       void importDesignStep(id, fetch, revision)
         .then((file) => {
+          if (attempt !== designImport.current) return;
           begin(file);
           setDesign({ state: "done", name: file.name, revision, detail: [revision != null ? `Revision ${revision}` : null, "STEP from Design Studio", "checking now"].filter(Boolean).join(" · ") });
         })
-        .catch((e) => setDesign({ state: "error", revision, detail: e instanceof Error ? e.message : "The design couldn't be imported." }));
+        .catch((e) => {
+          if (attempt === designImport.current)
+            setDesign({ state: "error", revision, detail: e instanceof Error ? e.message : "The design couldn't be imported." });
+        });
       return;
     }
     // Back on this page with no new file: the check that was left (still running, or
     // finished and not yet looked at) carries on here, rather than a blank start.
     const resume = resumableSession();
     if (resume != null) setSid(resume);
-  }, [canCheck, begin, beginLink, recoverHeld, held.ready, held.file]);
+  }, [canCheck, begin, beginLink, recoverHeld, held.ready, held.file, receiveFile]);
 
   // Too heavy for the web process: the same file went to the worker's check; show that one.
   React.useEffect(() => {
@@ -175,7 +196,7 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
     const onFocus = () => {
       if (!started.current) return;
       const f = takePendingFile();
-      if (f) begin(f);
+      if (f) receiveFile(f);
     };
     window.addEventListener("focus", onFocus);
     const t = window.setInterval(onFocus, 500);
@@ -183,7 +204,7 @@ export function CheckPage({ recoverHeld = false }: { recoverHeld?: boolean }) {
       window.removeEventListener("focus", onFocus);
       window.clearInterval(t);
     };
-  }, [begin, canCheck]);
+  }, [receiveFile, canCheck]);
 
   // Hand over to the part page once the first answer lands on a closed solid, or on a
   // file of several bodies the part page reads body by body.
