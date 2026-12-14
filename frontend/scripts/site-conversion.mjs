@@ -1123,7 +1123,7 @@ try {
     };
     try {
       await checkFinishedPrice({ page, base, proof, frame, fits, result, reprice });
-      await checkWorkerAnswer({ page, base, proof, frame, fits, select, file: makePart("Rotor.stl", 41) });
+      await checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Rotor.stl", 41) });
       assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost]);
       assert.deepEqual(errors, []);
       proof.passed = true;

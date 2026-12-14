@@ -80,6 +80,7 @@ const transfers = new Map<number, AbortController>();
 const byServer = new Map<string, number>();
 const subs = new Set<() => void>();
 let nextId = 1;
+let openingId: number | null = null;
 
 function emit() {
   for (const s of subs) s();
@@ -93,6 +94,7 @@ export function forgetStoredChecks(keys?: readonly string[]) {
     if (keys && (!c.key || !keys.includes(c.key))) continue;
     transfers.get(id)?.abort();
     checks.delete(id);
+    if (openingId === id) openingId = null;
     removeWork(localWorkKey(id));
     if (c.checkId) {
       byServer.delete(c.checkId);
@@ -510,9 +512,17 @@ export function markStoredOpened(id: number) {
   const c = checks.get(id);
   if (!c || c.opened || (c.phase !== "done" && c.phase !== "failed")) return;
   checks.set(id, { ...c, opened: true });
+  openingId = c.phase === "done" && (c.file || c.link) && c.answer?.priceHref && c.answer.analysisHref ? id : null;
   if (c.checkId) markWorkSeen(storedWorkKey(c.checkId));
   markWorkSeen(localWorkKey(id));
   emit();
+}
+
+/** Only the redirect from this tab's completed upload can move focus to a saved answer. */
+export function takeStoredArrival(partKey: string, recordId: string | null): boolean {
+  const check = getStoredCheck(openingId);
+  openingId = null;
+  return !!recordId && check?.answer?.priceHref === R.part(partKey, recordId);
 }
 
 export function getStoredCheck(id: number | null): StoredCheck | null {

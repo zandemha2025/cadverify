@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { disposable } from "./workspace-privacy.mjs";
 
-export async function checkWorkerAnswer({ page, base, proof, frame, fits, select, file }) {
+export async function checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, file }) {
   if (base !== "http://localhost:3000" || !disposable(process.env)) throw new Error("Requires isolated conversion job");
   const jobPath = base + "/api/proxy/checks";
   async function waitForPart() {
@@ -49,8 +49,13 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   await page.getByRole("heading", { name: record.filename, exact: true }).waitFor();
   await fits();
   await waitForPart();
+  const sheet = page.getByRole("complementary", { name: "The answer" });
+  const methods = sheet.getByRole("heading", { name: "Ways to make it", exact: true });
+  await methods.waitFor();
   await frame("worker-saved-390");
-  proof.checks.push({ name: proof.current, compressed: true, matchingHash: true, matchingRecord: true });
+  assert(await sheet.evaluate(el => el === document.activeElement), "The worker should focus the confirmed answer");
+  assert(await unobstructed(methods), "The worker's answer should appear without scrolling past the model");
+  proof.checks.push({ name: proof.current, compressed: true, matchingHash: true, matchingRecord: true, focusedAnswer: true });
 
   const packages = base + "/api/proxy/rfq-packages";
   const transfers = [];

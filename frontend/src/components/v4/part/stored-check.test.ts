@@ -71,7 +71,7 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
         work.push(entry.state);
         links.push(entry.href);
       },
-      removeWork: () => {}, pausedUploadKey: String,
+      removeWork: () => {}, markWorkSeen: () => {}, pausedUploadKey: String,
     },
     "./store-activity": { trackLocalWork: (run: () => unknown) => run() },
   };
@@ -203,5 +203,33 @@ test("completion refreshes Home and a failed price stays on this job", async () 
       unsubscribe();
       cache.forget(path);
     }
+  }
+});
+
+test("the exact saved price gets one arrival after a check begun in this tab", async () => {
+  const s = session(() => Response.json(done));
+  const id = s.api.startStoredCheck(pick());
+  await s.flush();
+  assert.equal(s.api.getStoredCheck(id)?.phase, "done");
+  assert.equal(s.api.takeStoredArrival(hash, "price-A"), false, "a background completion cannot take focus");
+  s.api.markStoredOpened(id);
+  assert.equal(s.api.takeStoredArrival(hash, "price-A"), true);
+  s.api.markStoredOpened(id);
+  assert.equal(s.api.takeStoredArrival(hash, "price-A"), false, "History never replays a first visit");
+});
+
+test("worker focus excludes mismatches, old jobs, cleared work and incomplete answers", async () => {
+  for (const scenario of ["other part", "other price", "reload", "cleared", "no analysis", "unpriced"]) {
+    const reply = { ...done, analysis_id: scenario === "no analysis" ? null : done.analysis_id,
+      cost_error: scenario === "unpriced" ? "No saved price" : null };
+    const s = session(() => Response.json(reply));
+    const id = scenario === "reload" ? s.api.followServerCheck("job") : s.api.startStoredCheck(pick());
+    await s.flush();
+    assert.equal(s.api.getStoredCheck(id)?.phase, "done");
+    s.api.markStoredOpened(id);
+    if (scenario === "cleared") s.api.forgetStoredChecks();
+    assert.equal(s.api.takeStoredArrival(scenario === "other part" ? "7a".repeat(32) : hash,
+      scenario === "other price" ? "price-B" : "price-A"), false, scenario);
+    assert.equal(s.api.takeStoredArrival(hash, "price-A"), false, scenario + " must not leave a pending focus");
   }
 });

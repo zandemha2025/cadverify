@@ -16,6 +16,7 @@ import { openedSavedResult } from "@/lib/site/activation";
 import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
 import { recheckSummary } from "./recheck-words";
 import { setStoredRecheck } from "./recheck-state";
+import { takeStoredArrival } from "./stored-check";
 import { keptToastLine } from "./kept-job-model";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { invalidateSavedParts } from "../home/cache";
@@ -273,6 +274,13 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
     },
     [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, session?.materialClass, session?.sample, data?.cost, askedQty, shownOrientation],
   );
+
+  React.useEffect(() => {
+    if (!lens || state === "loading" || !takeStoredArrival(partKey, recordId)) return;
+    const price = saved?.latest;
+    if (state !== "ready" || !price?.result || price.id !== recordId || price.mesh_hash !== partKey) return;
+    showPartAnswer(() => track("saved_part_result_opened"));
+  }, [lens, partKey, recordId, state, saved]);
 
   if (!lens) return null;
   if (!data) {
