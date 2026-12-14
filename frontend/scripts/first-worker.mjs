@@ -1,0 +1,98 @@
+// Exercise the real relay and worker, then change only the receipt in a disposable browser.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { disposable } from "./workspace-privacy.mjs";
+
+export async function checkWorkerAnswer({ page, base, proof, frame, fits, select, file }) {
+  if (base !== "http://localhost:3000" || !disposable(process.env)) throw new Error("Requires isolated conversion job");
+  const jobPath = base + "/api/proxy/checks";
+  const get = async url => {
+    const result = await page.context().request.get(url, { maxRedirects: 0 });
+    assert.equal(result.status(), 200);
+    return result.json();
+  };
+  proof.current = "A compressed file reaches the worker and opens its own saved price";
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base + "/app/check", { waitUntil: "networkidle" });
+  const drop = page.getByRole("group", { name: "Drop a CAD file here" });
+  const compressed = { name: file.name + ".gz", mimeType: "application/gzip", buffer: gzipSync(file.buffer) };
+  await select(compressed, drop.getByRole("button", { name: "Choose a file", exact: true }));
+  const [started] = await Promise.all([
+    page.waitForResponse(r => r.url() === jobPath && r.request().method() === "POST", { timeout: 45_000 }),
+    drop.getByRole("button", { name: "Check it", exact: true }).click(),
+  ]);
+  assert.equal(started.status(), 202);
+  const job = await started.json();
+  assert.match(job.check_id, /^[A-Za-z0-9_-]+$/);
+  const endpoint = jobPath + "/" + job.check_id;
+  const key = createHash("sha256").update(file.buffer).digest("hex");
+  const part = "/app/part/" + key;
+  await page.waitForURL(url => url.pathname === part && !!url.searchParams.get("record"), { timeout: 120_000 });
+  const answer = await get(endpoint);
+  assert.equal(answer.status, "done");
+  assert.equal(answer.check_id, job.check_id);
+  assert.equal(answer.mesh_hash, key);
+  assert.equal(answer.cost_error, null);
+  assert(answer.cost_decision_id && answer.analysis_id);
+  assert.equal(answer.part_url, part + "?record=" + answer.cost_decision_id);
+  assert.equal(new URL(page.url()).searchParams.get("record"), answer.cost_decision_id);
+  const record = await get(base + "/api/proxy/cost-decisions/" + answer.cost_decision_id);
+  assert.equal(record.mesh_hash, key);
+  assert.equal(record.is_public, false);
+  await page.getByRole("heading", { name: record.filename, exact: true }).waitFor();
+  await fits();
+  await frame("worker-saved-390");
+  proof.checks.push({ name: proof.current, compressed: true, matchingHash: true, matchingRecord: true });
+
+  proof.current = "A missing saved price never substitutes the available price for that part";
+  const missed = "00000000000000000000000000";
+  const reads = [];
+  const watch = request => {
+    if (request.url().startsWith(base + "/api/proxy/cost-decisions/")) reads.push(request.url());
+  };
+  page.on("request", watch);
+  try {
+    await page.goto(base + part + "?record=" + missed, { waitUntil: "networkidle" });
+    await page.getByRole("heading", { name: "Saved price unavailable" }).waitFor();
+    assert(reads.length && reads.every(url => url === base + "/api/proxy/cost-decisions/" + missed));
+    await fits();
+    await frame("worker-missing-price-390");
+    proof.checks.push({ name: proof.current, fallbackPriceReads: 0 });
+  } finally {
+    page.off("request", watch);
+  }
+
+  proof.current = "A simulated worker pricing failure offers this check’s measurements only";
+  const summary = base + "/app/check?job=" + job.check_id;
+  const requests = [];
+  const observe = request => {
+    if (request.url().startsWith(base + "/api/proxy/cost-decisions/") ||
+        ["PUT", "POST"].includes(request.method()) && request.url().startsWith(base + "/api/proxy/")) {
+      requests.push(request.method());
+    }
+  };
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.route(endpoint, route => route.fulfill({
+    json: { ...answer, cost_error: "Synthetic refusal", cost_decision_id: null, part_url: null },
+  }));
+  page.on("request", observe);
+  const measurements = page.getByRole("link", { name: "Open measurements" });
+  try {
+    await page.goto(summary, { waitUntil: "networkidle" });
+    await page.getByRole("alert").filter({ hasText: "Pricing didn’t finish" }).waitFor();
+    assert.equal(page.url(), summary);
+    assert.equal(await measurements.getAttribute("href"), "/app/parts/analyses/" + answer.analysis_id);
+    assert.doesNotMatch(await page.locator("main").innerText(), /Priced at|Synthetic refusal/);
+    assert.deepEqual(requests, []);
+    await fits();
+    await frame("worker-unpriced-320");
+  } finally {
+    page.off("request", observe);
+    await page.unroute(endpoint);
+  }
+  await measurements.click();
+  await page.waitForURL(url => url.pathname === "/app/parts/analyses/" + answer.analysis_id);
+  await page.getByText(record.filename, { exact: true }).filter({ visible: true }).first().waitFor();
+  proof.checks.push({ name: proof.current, syntheticFailure: true, measurementsOpened: true, unrelatedReads: 0 });
+}

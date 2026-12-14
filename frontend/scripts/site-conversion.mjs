@@ -6,6 +6,7 @@ import { chromium } from "playwright-core";
 import { BoxGeometry, Mesh } from "three";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
+import { checkWorkerAnswer } from "./first-worker.mjs";
 import { checkFinishedPrice } from "./first-cost.mjs";
 import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
 
@@ -938,6 +939,7 @@ try {
   step("Check the first file once from the workspace and read back the private record");
   await page.setViewportSize({ width: 390, height: 844 });
   const first = makePart("Mount.stl", 30);
+  await page.evaluate(() => { window.firstHomeStarted = performance.now(); });
   const one = await result(first, () => select(first));
   assert(Math.abs(one.volume - 7200) < 0.01);
   await frame("result");
@@ -946,6 +948,30 @@ try {
   step("Open the mobile result and check displayed unit costs against the estimate");
   verified(await openCosts(one, true));
   await page.setViewportSize({ width: 390, height: 844 });
+
+  step("Return through Home without reloading and reopen the exact saved result");
+  const records = base + "/api/proxy/cost-decisions?limit=100";
+  const [fresh] = await Promise.all([
+    expectStatus(page.waitForResponse(r => r.url() === records && r.request().method() === "GET")),
+    page.getByRole("navigation", { name: "Main", exact: true }).getByRole("link", { name: "Home", exact: true }).click(),
+  ]);
+  assert.equal((await fresh.json()).cost_decisions[0].id, one.id);
+  await page.waitForURL(base + "/app");
+  const recent = page.getByRole("list", { name: "Recent records" });
+  const item = recent.getByRole("link").filter({ hasText: first.name });
+  await item.waitFor();
+  const elapsedMs = await page.evaluate(() => Math.round(performance.now() - window.firstHomeStarted));
+  assert(Number.isFinite(elapsedMs), "A new document would lose the first Home cache");
+  assert.equal(await page.getByText("Check your first part", { exact: true }).count(), 0);
+  assert.equal(await item.getAttribute("href"), "/app/part/" + one.hash + "?record=" + one.id);
+  await page.getByRole("heading", { name: "Pick up where you left off" }).waitFor();
+  await fits();
+  await frame("recent-first-390");
+  await item.click();
+  await page.waitForURL(url => url.pathname === "/app/part/" + one.hash && url.searchParams.get("record") === one.id);
+  await page.getByRole("heading", { name: first.name, exact: true }).waitFor();
+  assert(await page.evaluate(() => typeof window.firstHomeStarted === "number"));
+  verified({ reloads: 0, elapsedMs, correctRecord: true });
 
   step("Returning user opens the workspace in one tap");
   await home(true);
@@ -1054,11 +1080,12 @@ try {
     };
     try {
       await checkFinishedPrice({ page, base, proof, frame, fits, result, reprice });
+      await checkWorkerAnswer({ page, base, proof, frame, fits, select, file: makePart("Rotor.stl", 41) });
       assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost]);
       assert.deepEqual(errors, []);
       proof.passed = true;
     } catch (error) {
-      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost)\.mjs:\d+:\d+/g) };
+      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker)\.mjs:\d+:\d+/g) };
       if (new URL(page.url()).origin === base && /^\/app\/(check$|part\/|parts\/compare$)/.test(new URL(page.url()).pathname)) {
         await frame("finished-failure").catch(() => {});
       }

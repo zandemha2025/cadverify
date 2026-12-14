@@ -25,6 +25,14 @@ The hosted conversion job uses [account-landing.mjs](../../../../frontend/script
 2. At 390 and 1440 pixels, check that the material buttons are fully visible. At 320 pixels, tab from Close to Plastic. Confirm focus is visible and Open result remains reachable. Open result without dismissing an introductory overlay. Check that the answer gets focus and the heading appears without scrolling. Scroll to the 3D part, verify that the details, model and actions have their own space, then tap Process to return to the answer. Open the Cost tab. Require the order sizes to appear without scrolling on a phone. Compare each visible unit price with the cost response at the displayed quantity. Check the process names and tab through the list above the phone navigation. Change the quantity and check its new prices. At 901, 1024, 1280 and 1440 pixels, select the lowest and highest quantities and compare the unit prices to the stored estimates. Press Home and End in the chart. Read the selected price and tooling crossover at both limits.
 3. Return to the homepage. **Open ScaleCAD** must open the workspace in one tap. Inspect a long multilingual name before submitting. Select a second part from the workspace and verify the separate record. No former walkthrough or search command should run a part. The **Show part tips** command must open a dismissible guide.
 
+## Reopen the result you just checked
+
+1. Use the **Home** tab immediately after opening the first result. Confirm that the original document is still open. The first saved filename must appear in **Recent records**, with its record ID in the link. Reopen it there. Check the elapsed time in `conversion/evidence.json` against the 30 second cache lifetime. If longer, use the short cache test to verify immediate invalidation separately.
+2. In the same isolated conversion job run `frontend/scripts/first-worker.mjs` through `site-conversion.mjs`. Upload a generated gzipped STL. Follow the real job through the local relay, worker and private saved price. Check the uncompressed hash, job ID and price record at 390 pixels. The relay does not exercise a hosted object store.
+3. Open a missing record on that same part. It must report the unavailable record and make no request for an alternative price. At 320 pixels simulate just the worker's pricing failure. Confirm that **Open measurements** reaches that analysis and the page never requests another estimate. Inspect the three `worker-*.png` frames and `conversion/finished-price.json`.
+4. Run `checked-record.test.ts`, `stored-check-model.test.ts`, `kept-job-model.test.ts`, `home-derive.test.ts` and `home/data.test.ts`. Compare two materials on the same geometry. A missing, malformed or mismatched record must keep the price unavailable. A fresh visit without a requested price may still open the current record.
+5. Run `test_stored_check_receipt.py`, `test_data_deletion_checks.py` and the PostgreSQL cases in `test_data_deletion_pg.py`. For a completed worker result, delete the part as its owner. Confirm the check list, check detail and old upload status no longer expose the deleted name or hash. A sibling part, a different organization and a catalog ZIP must remain intact. Verify that a running job can finish and a stalled one does not block deletion.
+
 ## Finished prices on a saved part
 
 The job writes the two-file receipt first. Then [first-cost.mjs](../../../../frontend/scripts/first-cost.mjs) opens **Check a part** in the signed-in workspace. It uses the [synthetic T-slot block](../../../../backend/tests/test_mechanical_disconnects.py) and the runner’s Python environment.
@@ -65,6 +73,8 @@ Use the existing analytics project only when the person opts in. In that populat
 * `site_demo_started` and `site_order_size_changed` describe optional exploration. Neither is required for signup. Compare visitors with and without those steps without assuming the demo caused the difference.
 * Count `pilot_request_received` separately. It records a request with a receipt, not a booked meeting. No form fields or receipt values go in this event.
 * Refuse analytics on Do Not Track and before consent. The visitor tool and session replay stay off the homepage, signup, workspace and supplier links. Never append file or part metadata, prices, email, receipt IDs or other user fields to the new event calls.
+
+Run `components/site/signup-click.test.ts` with the consent and analytics tests. It uses the real signup link and click handlers with inert substitutes for the analytics services. With analytics consent, count one click even if visitor identification also forces a full page change. Require zero after consent withdrawal. These checks do not verify vendor delivery.
 
 ## Revoke consent with limited browser storage
 
