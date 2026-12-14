@@ -22,6 +22,7 @@ import { readVerification } from "@/lib/verify/verification";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { CAD_ACCEPT } from "../pending-file";
 import { currentlyApproved, priorStatus } from "../records/standing";
+import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "./operation-coverage";
 import { R } from "../routes";
 import { Content, ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
 import { startCheck } from "./store";
@@ -83,7 +84,7 @@ function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null) {
   const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
   const q = qs.includes(10) ? 10 : qs[0];
   const rec = r.decision?.recommendation?.[String(q)] ?? null;
-  const est = rec ? r.estimates.find((e) => e.quantity === q && e.process === rec.process && e.material === rec.material) ?? null : null;
+  const est = rec && recommendedEstimate(r.estimates, q, rec);
   const v = readVerification(r);
   const excluded = r.estimates.length > 0 && r.estimates.every((e) => e.environment_excluded);
   const kicker = `Latest check · ${shortId(d.id)} · ${when(d.created_at)}${v?.best_machine ? ` · fits your ${v.best_machine}` : ""}`;
@@ -91,18 +92,20 @@ function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null) {
     const strikes = (v?.env_exclusions ?? []).map((f) => [f.axis || "material", f.human] as [string, string]);
     return { chip: "c-bad", verdict: excluded ? "Ruled out" : "Not priced", title: excluded ? "No route survives the declared conditions" : "No route was priced", line: excluded ? "Price withheld. The declared service conditions rule out every priced route." : r.reason ?? "The record has no recommendation.", rows: strikes.slice(0, 4), kicker };
   }
-  const c = est?.confidence;
+  if (!est) return { chip: "c-warn", verdict: "Not priced", title: "No finished price", line: "Recheck the part before using this recommendation.", rows: [], kicker };
+  const c = est.confidence;
+  const crossover = toolingCrossover(r);
   const rows: [string, string][] = [];
-  const inHouse = v?.best_machine ? r.estimates.find((e) => e.quantity === q && v.per_route?.[e.process]?.best_machine === v.best_machine && !e.environment_excluded) : null;
+  const inHouse = v?.best_machine ? r.estimates.find((e) => e.quantity === q && v.per_route?.[e.process]?.best_machine === v.best_machine && hasFinishedPrice(e)) : null;
   if (inHouse) rows.push([`In-house on your ${v!.best_machine}`, `${money(inHouse.unit_cost_usd)} at ${qtyWord(q)}`]);
   const first = r.decision?.recommendation?.[String(qs[0])];
-  if (first && qs[0] !== q) rows.push([`${methodName(first.process)}, ${first.material}`, `${money(first.unit_cost_usd)} at ${qtyWord(qs[0])}`]);
-  if (est) rows.push(["Lead time", days(est.lead_time?.low_days, est.lead_time?.high_days)]);
+  if (first && qs[0] !== q && recommendedEstimate(r.estimates, qs[0], first)) rows.push([`${methodName(first.process)}, ${first.material}`, `${money(first.unit_cost_usd)} at ${qtyWord(qs[0])}`]);
+  rows.push(["Lead time", days(est.lead_time?.low_days, est.lead_time?.high_days)]);
   return {
     chip: rec.dfm_verdict === "fail" ? "c-bad" : "c-ok",
     verdict: rec.dfm_verdict === "fail" ? "Can't as drawn" : "Can make",
     title: `${methodName(rec.process)}, ${rec.material}`,
-    line: `${money(rec.unit_cost_usd)} each at ${qtyWord(q)}${c ? ` · ${money(c.low_usd)}–${money(c.high_usd)}, a ±${trimNum(c.half_width_pct, 0)}% ${c.validated ? "measured band" : "assumption band, not yet checked against your jobs"}` : ""} · ${r.decision?.crossover_qty ? `tooling crossover ≈ ${qtyWord(Math.round(r.decision.crossover_qty))}` : "no tooling crossover"}`,
+    line: `${money(rec.unit_cost_usd)} each at ${qtyWord(q)}${c ? ` · ${money(c.low_usd)}–${money(c.high_usd)}, a ±${trimNum(c.half_width_pct, 0)}% ${c.validated ? "measured band" : "assumption band, not yet checked against your jobs"}` : ""} · ${crossover ? `tooling crossover ≈ ${qtyWord(Math.round(crossover))}` : "no tooling crossover"}`,
     rows,
     kicker,
   };
@@ -585,8 +588,9 @@ function HistorySheet({ partKey }: { partKey: string }) {
                 const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
                 const q = qs.includes(10) ? 10 : qs[0];
                 const previous = (det && priorStatus(det)) || priorStatus(r);
-                const rec = previous ? null : det?.result.decision?.recommendation?.[String(q)] ?? null;
-                const est = rec && det ? det.result.estimates.find((e) => e.quantity === q && e.process === rec.process && e.material === rec.material) ?? null : null;
+                const pick = previous ? null : det?.result.decision?.recommendation?.[String(q)];
+                const est = pick && det ? recommendedEstimate(det.result.estimates, q, pick) : null;
+                const rec = est ? pick : null;
                 const isOpen = open === r.id;
                 const cls = det?.result.material_class;
                 return (

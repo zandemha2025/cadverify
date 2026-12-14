@@ -17,6 +17,7 @@ import {
   chartModel,
   compareByQty,
   compareByRates,
+  costedQtys,
   costsAt,
   crossText,
   decadeTicks,
@@ -24,6 +25,7 @@ import {
   decisionSummary,
   defaultQty,
   driverValue,
+  estimateFor,
   findingRows,
   formToOptions,
   governance,
@@ -117,6 +119,42 @@ function report(extra: Partial<CostReport> = {}): CostReport {
     ...extra,
   };
 }
+
+test("Workbench leaves incomplete prices out of comparisons, the chart and copied text", () => {
+  const hidden = est("binder_jetting", 10, 15, { missing_operations: ["inspection"] });
+  const clear = est("wire_edm", 10, 31);
+  const r = report({ estimates: [hidden, clear, est("forging", 100, 1, { spec_excluded: true })] });
+  assert.deepEqual(costedQtys(r), [10]);
+  assert.deepEqual(methodsAt(r, 10).map((m) => m.unit), [31]);
+  assert.deepEqual(compareByQty(r).rows.map((m) => m.process), ["wire_edm"]);
+  assert.deepEqual(compareByRates([{ id: "base", report: r }], 10).map((m) => m.process), ["wire_edm"]);
+  assert.deepEqual(deriveBreakeven(r)?.curves.map((c) => c.process), ["wire_edm"]);
+  assert.doesNotMatch(decisionSummary(r, null, 10), /\$15\.00/);
+  r.decision!.crossover_qty = 50;
+  assert.equal(crossText(r), "No tooling crossover");
+  assert.equal(redesignNote(r)?.text, "No finished price is available.");
+  assert.doesNotMatch(decisionSummary(r, null, 10), /pays off/);
+});
+
+test("a valid lot cannot price a different lot with a missing operation", () => {
+  const r = report({
+    estimates: [
+      est("wire_edm", 10, 1, { route_complete: false }),
+      est("wire_edm", 100, 10),
+      est("binder_jetting", 10, 15),
+    ],
+  });
+  const be = deriveBreakeven(r)!;
+  assert.equal(estimateFor(r, "wire_edm", 10), null);
+  assert.equal(decisionAt(r, be, 10)?.unit, 15);
+  assert.equal(decisionAt(r, be, 100)?.unit, 10);
+  assert.deepEqual(costsAt(be, 10).map((c) => c.process), ["binder_jetting"]);
+  r.estimates.pop();
+  const matrix = methodMatrix(validation(), r, 10, []);
+  assert.equal(matrix.qty, 10);
+  assert.equal(matrix.rows.find((e) => e.process === "wire_edm")?.cost, null);
+  assert.doesNotMatch(chartModel(be, 10, "wire_edm", 10000).aria, /At 10:/);
+});
 
 const issue = (code: string, severity: "error" | "warning" | "info", faces: number[] = [], extra = {}) => ({
   code, severity, message: `${code} message.`, fix_suggestion: null, affected_faces_sample: faces, ...extra,

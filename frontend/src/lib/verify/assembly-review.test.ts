@@ -135,7 +135,7 @@ test("partial mesh, deadline, capped, failed and historical scans disclose why t
 });
 
 test("a rejected route or a mismatched review cannot supply a total", () => {
-  for (const issue of ["failed", "withdrawn", "mismatched", "wrong lot", "duplicate"]) {
+  for (const issue of ["failed", "withdrawn", "unfinished", "mismatched", "wrong lot", "duplicate"]) {
     const entry = row("A", 9);
     const cost = entry.should_cost!;
     const chosen = cost.estimates![1];
@@ -144,6 +144,7 @@ test("a rejected route or a mismatched review cannot supply a total", () => {
     cost.cost_quantity = 2;
     if (issue === "failed") chosen.dfm_verdict = "fail";
     if (issue === "withdrawn") cost.withheld_routes = [{ process: "chosen", reasons: ["finish_machining"] }];
+    if (issue === "unfinished") Object.assign(chosen, { route_complete: false });
     if (issue === "mismatched") cost.route_review = { process: "other", verdict: "pass", issue_count: 0, top_issues: [] };
     if (issue === "wrong lot") chosen.quantity = 100;
     if (issue === "duplicate") cost.estimates!.push({ ...chosen, unit_cost_usd: 12 });

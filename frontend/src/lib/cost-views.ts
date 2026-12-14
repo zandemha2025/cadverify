@@ -20,6 +20,7 @@ import { crossoverSummary } from "./cost-decision.ts";
 import { routeScopedDfmVerdict } from "./dfm-scope.ts";
 import { routeDfmOutcome } from "./verify/derive.ts";
 import { deriveBreakeven, posToQty, qtyToPos, recommendAt, unitCostAt } from "./breakeven.ts";
+import { hasFinishedPrice, recommendedEstimate, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
 
 /** Header and copied-summary verdict for the workspace's make-now route.
  * A declared cost report with no route cannot borrow an unrelated geometry pass. */
@@ -32,10 +33,10 @@ export function workspaceDfmSummary(
     ? report.decision?.make_now_process ?? report.routing?.recommended_process ?? null
     : validation?.best_process ?? null;
   const material = selection?.material ?? report?.decision?.make_now_material;
-  let estimates = report?.estimates.filter((e) => e.process === process && !e.environment_excluded
+  const candidates = report?.estimates.filter((e) => e.process === process
     && (!material || e.material === material)) ?? [];
-  const exact = estimates.filter((e) => e.quantity === selection?.quantity);
-  if (exact.length) estimates = exact;
+  const exact = candidates.filter((e) => e.quantity === selection?.quantity);
+  const estimates = (exact.length ? exact : candidates).filter(hasFinishedPrice);
   let verdict = routeScopedDfmVerdict(validation, process);
   for (const estimate of estimates) verdict = routeDfmOutcome(verdict, estimate).verdict;
   if (report && estimates.length === 0 && verdict === "pass") verdict = "unknown";
@@ -50,17 +51,20 @@ export function workspaceSelection(report: CostReport | null, validation: Valida
   const breakeven = report ? deriveBreakeven(report) : null;
   // A chosen route must still exist in this report. A material/input change
   // cannot silently display evidence from an obsolete route.
-  const routeRows = route && report?.estimates.filter((e) => !e.environment_excluded
-    && e.process === route.process && e.material === route.material);
+  const routeRows = route && report?.estimates.filter((e) =>
+    e.process === route.process && e.material === route.material);
   const selectedCurve = routeRows?.length && breakeven
     ? deriveBreakeven({ ...report!, estimates: routeRows })?.curves[0] : null;
-  const selectedRoute = !!selectedCurve && !!route && Number.isFinite(route.quantity) && route.quantity > 0;
+  const selectedRoute = !!routeRows?.length && !!route && Number.isFinite(route.quantity) && route.quantity > 0;
   const pos = selectedRoute && breakeven ? qtyToPos(breakeven, route!.quantity) : position ?? (breakeven
     ? qtyToPos(breakeven, breakeven.crossoverQty ?? Math.max(...(report?.quantities.length ? report.quantities : [1])))
     : 1);
   const quantity = selectedRoute ? route!.quantity : breakeven ? posToQty(breakeven, pos) : null;
-  const recommendation = selectedRoute && selectedCurve && quantity != null
-    ? { curve: selectedCurve, unitCost: unitCostAt(selectedCurve, quantity), dfmReady: selectedCurve.dfmReady }
+  const selectedPrice = selectedCurve && quantity != null ? unitCostAt(selectedCurve, quantity) : null;
+  const recommendation = selectedRoute
+    ? selectedCurve && selectedPrice != null && Number.isFinite(selectedPrice)
+      ? { curve: selectedCurve, unitCost: selectedPrice, dfmReady: selectedCurve.dfmReady }
+      : null
     : breakeven && quantity != null ? recommendAt(breakeven, quantity) : null;
   const estimate = report && recommendation && quantity != null
     ? pickEstimate(report, recommendation.curve.process, quantity, recommendation.curve.material) : null;
@@ -179,7 +183,7 @@ export function parseDriverRate(driver: CostDriver): number | null {
 export function costedProcesses(report: CostReport): string[] {
   const seen: string[] = [];
   for (const e of report.estimates) {
-    if (e.environment_excluded) continue;
+    if (!hasFinishedPrice(e)) continue;
     if (!seen.includes(e.process)) seen.push(e.process);
   }
   return seen;
@@ -187,7 +191,7 @@ export function costedProcesses(report: CostReport): string[] {
 
 /** The costed quantities (sorted ascending). */
 export function costedQuantities(report: CostReport): number[] {
-  return [...new Set(report.estimates.filter((e) => !e.environment_excluded).map((e) => e.quantity))].sort(
+  return [...new Set(report.estimates.filter(hasFinishedPrice).map((e) => e.quantity))].sort(
     (a, b) => a - b
   );
 }
@@ -203,8 +207,10 @@ export function pickEstimate(
   qty?: number,
   material?: string,
 ): CostEstimate | null {
-  const forProc = report.estimates.filter((e) => e.process === process && !e.environment_excluded
+  const candidates = report.estimates.filter((e) => e.process === process
     && (material == null || e.material === material));
+  const exact = candidates.filter((e) => e.quantity === qty);
+  const forProc = (exact.length ? exact : candidates).filter(hasFinishedPrice);
   if (forProc.length === 0) return null;
   if (qty == null) return forProc[0];
   return forProc.reduce((best, e) =>
@@ -291,7 +297,7 @@ export function buildCompareRows(
   for (const process of costedProcesses(report)) {
     const a = pickEstimate(report, process, qtyA);
     const b = pickEstimate(report, process, qtyB);
-    if (!a || !b) continue;
+    if (!a || !b || a.quantity !== qtyA || b.quantity !== qtyB) continue;
     rows.push({
       process,
       a: {
@@ -341,9 +347,11 @@ export function buildAnswerSummary(
     if (pick && selection.estimate?.quantity !== selection.quantity) {
       lines.push("Approximate recommendation at this quantity; re-cost it to include batch rounding and minimum charges.");
     }
+    const recommendation: typeof dec.recommendation = {};
     for (const q of report.quantities) {
       const r = dec.recommendation[String(q)];
-      if (r) {
+      if (r && recommendedEstimate(report.estimates, q, r)) {
+        recommendation[String(q)] = r;
         lines.push(
           `  qty ${q.toLocaleString()}: ${procLabel(r.process)} — $${r.unit_cost_usd.toFixed(2)}/unit${
             r.lead_low_days != null && r.lead_high_days != null
@@ -353,7 +361,9 @@ export function buildAnswerSummary(
         );
       }
     }
-    lines.push(crossoverSummary(dec));
+    if (Object.keys(recommendation).length) {
+      lines.push(crossoverSummary({ ...dec, recommendation, crossover_qty: toolingCrossover(report) }));
+    }
   }
   if (validation || report) {
     const dfm = selection.dfm;

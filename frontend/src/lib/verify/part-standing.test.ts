@@ -143,6 +143,15 @@ test("deriveStanding: a withheld (blocked) price is NEVER carried as a number", 
   assert.equal(s.unitCostUsd, null);
 });
 
+test("an incomplete record overrides a stale catalog price for the same lot", () => {
+  const detail = detailWith({ missing_operations: ["finish_machining"], quantity: 1 });
+  detail.result.estimates.push({ ...detail.result.estimates[0], quantity: 1000, missing_operations: [] });
+  const s = deriveStanding(row(), detail);
+  assert.equal(s.unitCostUsd, null);
+  assert.equal(s.withheld, true);
+  assert.equal(s.kind, "blocked");
+});
+
 test("deriveStanding: an environment-excluded detail estimate withholds fallback price", () => {
   const s = deriveStanding(
     row({ unit_cost: null, route_blocker_count: 0 }),

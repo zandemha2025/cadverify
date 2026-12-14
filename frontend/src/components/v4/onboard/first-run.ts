@@ -11,6 +11,7 @@
  * `.ts` runtime imports, so it runs under `node --test` (first-run.test.ts).
  */
 import { MIN_HELD_OUT, MIN_REAL_RECORDS } from "../calibration-limits.ts";
+import { hasFinishedPrice } from "../part/operation-coverage.ts";
 import type { CostEstimate, CostReport, ValidationResult } from "@/lib/api";
 import type { FieldProvenance, MachineInput, OwnedMachine } from "@/lib/verify/machine-api";
 import type { MachineCatalogTemplate } from "@/lib/verify/machine-catalog-api";
@@ -759,7 +760,7 @@ export function resumeCard(i: {
   const v = readVerification(cost);
   const best = v?.best_machine ?? null;
   const m = best && cost ? Object.entries(v?.per_route ?? {}).find(([, r]) => r.best_machine === best && (r.verdict === "makeable_in_house" || r.verdict === "makeable_with_secondary_op")) : null;
-  const e = m && q != null ? (cost?.estimates ?? []).filter((x) => x.process === m[0] && x.quantity === q && !x.environment_excluded).sort((a, b) => a.unit_cost_usd - b.unit_cost_usd)[0] ?? null : null;
+  const e = m && q != null ? (cost?.estimates ?? []).filter((x) => x.process === m[0] && x.quantity === q && hasFinishedPrice(x)).sort((a, b) => a.unit_cost_usd - b.unit_cost_usd)[0] ?? null : null;
   const lab = driver(e, "labor_cost");
   const labRate = laborRate(cost);
   if (labRate?.yours) {

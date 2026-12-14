@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
 import { R } from "../routes";
+import { hasFinishedPrice } from "../part/operation-coverage";
 import { Chip, Src, cx } from "../ui";
 import { approve, errorText, exportRecord, partFacts, reopen, setOutcome, shareRecord, unshareRecord, useMembers, usePartContext, useRecord } from "./api";
 import { Confirm, Glyph, NotFound, PublicLink, RecSheet, Skeleton, linkStateOf } from "./common";
@@ -83,7 +84,7 @@ export function RecordSheet({ id, toast }: { id: string; toast: (m: string) => v
             {(detail.result.estimates ?? []).map((line, index) => (
               <React.Fragment key={index}>
                 <span>{way(line.process)} · {line.material} · {num(line.quantity)}</span>
-                <b>{money(line.unit_cost_usd)}</b>
+                <b>{hasFinishedPrice(line) ? money(line.unit_cost_usd) : "No finished price"}</b>
               </React.Fragment>
             ))}
           </div>

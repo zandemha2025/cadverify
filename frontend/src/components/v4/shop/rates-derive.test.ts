@@ -96,6 +96,10 @@ test("headline estimate is the decision's pick at 10, else the first quantity", 
   const h = headlineEstimate(d);
   assert.equal(h?.process, "cnc_3axis");
   assert.equal(h?.quantity, 10);
+  Object.assign(h!, { route_complete: false });
+  d.result!.estimates!.push(est({ material: "Delrin" }));
+  assert.equal(headlineEstimate(d), null, "an unfinished route cannot borrow another material's price");
+  assert.equal(previewAt(h!, 35, 45).total, null);
 });
 
 test("only labor-paid lines at the recorded labor rate scale", () => {

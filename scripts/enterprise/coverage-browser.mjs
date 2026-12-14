@@ -107,6 +107,55 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
     }
   }
 
+  async function compareSaved(aluminum, plastic) {
+    const tab = await p.context().newPage();
+    const hash = createHash("sha256").update(block).digest("hex");
+    try {
+      await tab.goto("/app/parts/compare?" + new URLSearchParams({ a: aluminum, b: plastic }));
+      const lot = button(tab.getByRole("group", { name: "Quantity", exact: true }), "10,000");
+      await lot.click();
+      const first = tab.locator(".pair .side").first();
+      const table = tab.getByRole("region", { name: "Cost of each process for A and B" });
+      const casting = table.locator(".tr").filter({ hasText: "Investment casting" });
+      const withheld = casting.locator(":scope > span").nth(1);
+      await tab.getByRole("heading", { name: "Each process at 10,000" }).waitFor();
+      rec("Compare ranks the finished mill route at 10,000",
+        aluminum !== plastic && await tab.getByLabel("Record A", { exact: true }).inputValue() === aluminum &&
+        await tab.getByLabel("Record B", { exact: true }).inputValue() === plastic &&
+        await first.locator(".price").innerText() === "$37.43" &&
+        (await first.locator(".by").innerText()).includes("3-axis milling") &&
+        (await table.locator(".tr.pick").filter({ hasText: "3-axis milling" }).innerText()).includes("$37.43"));
+      rec("Compare withholds the blank and its percentage change",
+        await withheld.locator("b").innerText() === "No finished price" &&
+        await casting.locator(".d").innerText() === "—" && !(await table.innerText()).includes("$15.86"));
+      await casting.scrollIntoViewIfNeeded();
+      await view(tab, "compare-finished");
+      await tab.setViewportSize({ width: 320, height: 770 });
+      await withheld.scrollIntoViewIfNeeded();
+      rec("Compare keeps the missing price readable at 320",
+        await withheld.evaluate((cell) => cell.scrollWidth <= cell.clientWidth + 1 &&
+          document.documentElement.scrollWidth <= innerWidth && cell.getBoundingClientRect().right <= innerWidth));
+      await view(tab, "compare-320");
+
+      await tab.setViewportSize({ width: 1340, height: 890 });
+      await tab.goto("/app/part/" + hash + "/cost?" + new URLSearchParams({ decision: aluminum, tab: "compare" }));
+      const mill = button(tab, "Open 3-axis milling at 10,000 in the sheet");
+      await mill.click();
+      const detail = tab.getByRole("complementary", { name: "This cell, line by line" });
+      await detail.getByRole("heading", { name: "3-axis milling at 10,000" }).waitFor();
+      rec("Cost breakdown opens the mill and omits the unfinished casting",
+        (await mill.innerText()).includes("$37.43") &&
+        await detail.locator(".fig").first().locator("b").innerText() === "$37.43" &&
+        !/Investment casting|\$15\.86/.test(await tab.locator("table.ct").innerText()));
+      await view(tab, "breakdown-finished");
+    } catch (error) {
+      await view(tab, "compare-failure").catch(() => {});
+      throw error;
+    } finally {
+      await tab.close();
+    }
+  }
+
   await p.goto("/app/check");
   await by(p, "Choose a CAD file to check").setInputFiles({
     name: "Desk organizer — ケーブル受け — Ręczna kontrola — 铝制桌面收纳架.stl",
@@ -139,6 +188,7 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
     (await coverage.innerText()).includes("Investment casting · A356 Aluminum · missing finish machining") &&
     !(await coverage.innerText()).includes("$15.86"));
   await view(p, "unfinished");
+  await compareSaved(metal.saved.id, upload.saved.id);
   await omissions.click();
   await assumptions.click();
   const inputs = await coverage.innerText();

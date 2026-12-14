@@ -10,6 +10,7 @@ import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
 import { cx } from "../ui";
 import { usePart } from "./ctx";
+import { hasFinishedPrice } from "./operation-coverage";
 import { days, decideOptions, isWorkable, methodName, money, qtyWord, shortId, type DecideOption } from "./model";
 import { putDisposition, reloadDecision } from "./api";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
@@ -45,7 +46,7 @@ function useRouteRes() {
       let e = m?.prices.get(route.quantity) ?? null;
       // The route's own material when the record priced it in more than one.
       if (route.material && e && e.material !== route.material) {
-        e = (cost?.estimates ?? []).find((x) => x.process === route.process && x.quantity === route.quantity && x.material === route.material && !x.environment_excluded) ?? e;
+        e = (cost?.estimates ?? []).find((x) => x.process === route.process && x.quantity === route.quantity && x.material === route.material && hasFinishedPrice(x)) ?? null;
       }
       return routeResources(e, cost?.geometry?.volume_cm3 ?? null);
     },
@@ -64,7 +65,7 @@ function useOptions() {
     // A route chosen in Process ("Make it this way") that isn't one of the listed outcomes: list its exact material too.
     if ((kind === "inhouse" || kind === "outside") && bp && bm && !opts.some((o) => o.kind === kind && o.route?.process === bp && o.route.material === bm)) {
       const m = p.methods.find((x) => x.code === bp);
-      const e = p.data.cost?.estimates.find((x) => x.process === bp && x.material === bm && x.quantity === p.q && !x.environment_excluded && !x.spec_excluded && x.dfm_ready && x.dfm_verdict !== "fail");
+      const e = p.data.cost?.estimates.find((x) => x.process === bp && x.material === bm && x.quantity === p.q && hasFinishedPrice(x) && x.dfm_ready && x.dfm_verdict !== "fail");
       if (m && e && isWorkable(m) && (kind !== "inhouse" || m.inHouse)) {
         const where = kind === "inhouse" ? `${m.inHouse ?? "your machine"} · ` : `${m.name} · `;
         const at = opts.findIndex((o) => o.kind === "acquire");

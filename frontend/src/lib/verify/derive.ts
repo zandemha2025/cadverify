@@ -6,6 +6,7 @@
 import type { CostReport, CostEstimate, CostDriver } from "@/lib/api";
 import type { Prov } from "./tokens";
 import { recommendationForQty } from "../cost-decision.ts";
+import { hasFinishedPrice, recommendedEstimate } from "../../components/v4/part/operation-coverage.ts";
 
 /** Normalise the engine's provenance string to a Prov key. Inlined (not imported
  *  at runtime) so this pure module stays free of runtime relative imports and can
@@ -25,12 +26,10 @@ export function makeNowEstimate(
 ): CostEstimate | null {
   if (qty != null && Object.keys(cost.decision?.recommendation ?? {}).length > 0) {
     const pick = recommendationForQty(cost.decision, qty);
-    return pick ? cost.estimates.find((e) =>
-      e.quantity === qty && e.process === pick.process && e.material === pick.material && !e.environment_excluded
-    ) ?? null : null;
+    return pick ? recommendedEstimate(cost.estimates, qty, pick) ?? null : null;
   }
   const proc = cost.decision?.make_now_process;
-  const estimates = cost.estimates.filter((e) => !e.environment_excluded);
+  const estimates = cost.estimates.filter(hasFinishedPrice);
   const pool = proc
     ? estimates.filter((e) => e.process === proc)
     : estimates;
@@ -51,7 +50,7 @@ export function makeNowEstimate(
  */
 export function prototypeEstimate(cost: CostReport): CostEstimate | null {
   const proc = cost.decision?.make_now_process;
-  const estimates = cost.estimates.filter((e) => !e.environment_excluded);
+  const estimates = cost.estimates.filter(hasFinishedPrice);
   const pool = proc
     ? estimates.filter((e) => e.process === proc)
     : estimates;
@@ -120,14 +119,10 @@ export function toolingEstimate(
 ): CostEstimate | null {
   const proc = cost.decision?.tooling_process;
   if (!proc) return null;
-  const pool = cost.estimates.filter(
-    (e) => e.process === proc && !e.environment_excluded
-  );
+  const rows = cost.estimates.filter((e) => e.process === proc);
+  const exact = rows.filter((e) => e.quantity === qty);
+  const pool = (exact.length ? exact : rows).filter(hasFinishedPrice);
   if (pool.length === 0) return null;
-  if (qty != null) {
-    const exact = pool.find((e) => e.quantity === qty);
-    if (exact) return exact;
-  }
   return pool.reduce((a, b) => (b.quantity > a.quantity ? b : a));
 }
 
@@ -140,7 +135,7 @@ export function unitCostByQty(
   const out = new Map<number, number>();
   if (!process) return out;
   for (const e of cost.estimates) {
-    if (e.process === process && !e.environment_excluded && (!material || e.material === material)) {
+    if (e.process === process && hasFinishedPrice(e) && (!material || e.material === material)) {
       out.set(e.quantity, e.unit_cost_usd);
     }
   }

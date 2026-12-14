@@ -12,10 +12,10 @@ const outside100 = { process: "mjf", material: "PP (Polypropylene)", unit_cost_u
 const inside1000 = { ...inside100, unit_cost_usd: 15.58, low_usd: 9.35, high_usd: 21.81, lead_low_days: 42.7, lead_high_days: 79.3 };
 const outside1000 = { ...outside100, unit_cost_usd: 12.07, lead_low_days: 7, lead_high_days: 13 };
 
-function report(extra: AnyObj = {}): never {
+function report(extra: AnyObj = {}, estimates: AnyObj[] = []): never {
   return {
     quantities: [100, 1000],
-    estimates: [],
+    estimates,
     decision: {
       make_now_process: "fdm",
       make_now_material: "PLA",
@@ -45,6 +45,19 @@ test("ScaleCAD's pick follows the engine's in-house rule, with both sides kept",
   assert.equal(pairAt(r, 100)?.outside?.process, "mjf");
   assert.equal(pairAt(r, 5), null);
   assert.equal(pairAt({ decision: { recommendation: {} } } as never, 100), null);
+});
+
+test("an incomplete route invalidates the comparison and any pick that uses it", () => {
+  const inside = { ...inside100, quantity: 100, route_complete: true };
+  const outside = { ...outside100, quantity: 100, route_complete: true };
+  const r = report({}, [inside, outside]);
+  assert.equal(pairAt(r, 100)?.outside?.unit_cost_usd, 12.16);
+  outside.route_complete = false;
+  assert.equal(pairAt(r, 100), null);
+  assert.equal(enginePick(r, 100)?.process, "fdm");
+  inside.route_complete = false;
+  assert.equal(enginePick(r, 100), null);
+  assert.equal(followed(r, 100, null), null);
 });
 
 test("the reason restates the engine's numbers", () => {

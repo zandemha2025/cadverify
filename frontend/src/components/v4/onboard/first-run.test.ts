@@ -290,6 +290,13 @@ test("pick up where you left off: machines next, then the labor rate", () => {
   assert.match(lab!.text, /^\$17\.50 of that is labor at a typical \$35\/h/);
 });
 
+test("a machine fit cannot restore an unfinished price in the resume card", () => {
+  const cost = { ...NOW_RATED, estimates: NOW_RATED.estimates.map((e) => ({ ...e, route_complete: false })) };
+  const card = resumeCard({ file: "test.iges", partHref: "/p", cost, machines: 2, onMachines: true, hrefs: { addMachines: "/add", rates: "/r", recheck: "/re" } });
+  assert.equal(card?.title, "test.iges: checked on your machines");
+  assert.doesNotMatch(card!.text, /\$/);
+});
+
 test("the owned machine line reads in the current and the older wording", () => {
   const est = (source: string) => ({ drivers: [{ name: "machine_cost", value: 1, unit: "$", provenance: "USER", source }] }) as never;
   const now = ownedBasis(est("0.0242 hr × $75/hr (machine 'Haas VF-2', at its declared rate) × (1-0.35) on a machine you own: running cost only, the machine is already paid for (typical value, not confirmed by a shop)"));

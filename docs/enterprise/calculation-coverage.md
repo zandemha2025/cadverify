@@ -19,8 +19,9 @@ Expand **Routes without a finished price** to see which operations each route la
 The [browser check](../../scripts/enterprise/coverage-browser.mjs) uploads a synthetic slotted desk block and selects aluminum. Its measured undercut leads the model to assume two setups. With the fixture's reference rate of $35 per hour, the order carries two 45-minute setups, two 30-minute first-article checks and two hours of programming. The total is $157.50, or $6.30 each for 25 parts. An outside finishing order stays a single lot when the part needs a second setup.
 
 1. Select 10,000 parts. The $15.86 investment casting omits finish machining. The cheapest eligible finished estimate is $37.43 for 3-axis milling.
-2. Enter 25 in **Other quantity**, then choose **Price 25**. The preview and fresh calculation both show $51.44 each. Open **History**, return and reload. The selected quantity stays at 25.
-3. Use the [workspace lab](../../scripts/enterprise/workspace_lab.py) to run and verify the flow in a disposable local account.
+2. In **Parts → Compare**, select the saved aluminum record as A and the original plastic record as B. At 10,000 parts, A should show $37.43 for 3-axis milling. The investment casting should show **No finished price** for A and a dash for the percentage change. In the aluminum record’s **Cost breakdown → Compare**, open the 10,000-part milling cell. It should show the same $37.43 and leave casting out of the price table.
+3. Return to **Cost**, enter 25 in **Other quantity**, then choose **Price 25**. The preview and fresh calculation should both show $51.44 each. Open **History**, return and reload. The selected quantity should stay at 25.
+4. Use the [workspace lab](../../scripts/enterprise/workspace_lab.py) to run and verify the flow in a disposable local account.
 
 ```sh
 proof=$(mktemp -d /tmp/scalecad-coverage.XXXXXX)
@@ -29,6 +30,8 @@ backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$proof" --only cov
 ```
 
 After the live workflow, the browser test changes only its local copy of the response to simulate one remaining route, a missing inspection price and an empty result. The [engine tests](../../backend/tests/test_route_scope.py) also exercise a declared setup duration, tighter tolerance and an outside finishing lot. These checks establish arithmetic and presentation on fixtures. They supply no shop measurements, supplier quotes or manufacturing approval.
+
+The [record checks](../../frontend/src/components/v4/records/facts.test.ts) also compare two versions of the same process. They withhold the percentage change when only one version has a finished price. The [quantity tests](../../frontend/src/lib/breakeven.test.ts) check that a valid estimate for one lot cannot fill in a missing operation at a different recorded lot. A summary without the underlying estimates cannot establish which operations were priced.
 
 ## E06 · Pressure trials always require a specialist
 

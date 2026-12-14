@@ -20,16 +20,18 @@ import type {
 } from "@/lib/api";
 import type { MakeabilityLattice } from "./verification";
 import { readVerification, verificationForRoute } from "./verification.ts";
+import { hasFinishedPrice } from "../../components/v4/part/operation-coverage.ts";
 
-/** The make-now route's estimate — the largest-quantity point for the decision's
- *  make-now process (setup fully amortized = the stable read). Inlined (not a
- *  runtime import) so this module stays type-only and runs under the repo's
- *  `node --test` type-stripping runner; mirrors derive.ts's makeNowEstimate. */
-function makeNowEstimate(cost: CostReport): CostEstimate | null {
-  const proc = cost.decision?.make_now_process;
-  const pool = proc ? cost.estimates.filter((e) => e.process === proc) : cost.estimates;
-  if (pool.length === 0) return cost.estimates[0] ?? null;
-  const usable = pool.filter((e) => !e.environment_excluded);
+/** Check the quoted lot first, even if only a different lot has a finished price. */
+function makeNowEstimate(cost: CostReport, row: CatalogRowApi): CostEstimate | null {
+  const proc = row.recommended_route?.process ?? cost.decision?.make_now_process;
+  const rows = proc ? cost.estimates.filter((e) => e.process === proc) : cost.estimates;
+  if (!rows.length) return null;
+  const exact = rows.filter((e) => e.quantity === row.unit_cost?.qty);
+  const candidates = exact.length ? exact : rows;
+  const sameMaterial = candidates.filter((e) => e.material === row.recommended_route?.material);
+  const pool = sameMaterial.length ? sameMaterial : candidates;
+  const usable = pool.filter(hasFinishedPrice);
   const ranked = usable.length > 0 ? usable : pool;
   return ranked.reduce((a, b) => (b.quantity > a.quantity ? b : a));
 }
@@ -126,8 +128,8 @@ export function deriveStanding(
   row: CatalogRowApi,
   detail: CostDecisionDetail | null
 ): PartStanding {
-  const est = detail?.result ? makeNowEstimate(detail.result) : null;
-  const detailWithheld = Boolean(est?.environment_excluded);
+  const est = detail?.result ? makeNowEstimate(detail.result, row) : null;
+  const detailWithheld = !!est && !hasFinishedPrice(est);
   const kind = detailWithheld ? "blocked" : standingKind(row);
   const conf = est?.confidence;
   const rawMakeability = verificationForRoute(
@@ -218,7 +220,7 @@ export function extractBlockers(
   detail: CostDecisionDetail | null
 ): Blocker[] {
   if (detail?.result) {
-    const est = makeNowEstimate(detail.result);
+    const est = makeNowEstimate(detail.result, row);
     const issues = est?.dfm_blocker_details;
     if (issues && issues.length > 0) return issues.map(issueToBlocker);
     const msgs = est?.dfm_blockers;

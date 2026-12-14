@@ -9,6 +9,7 @@
  * and the screen says so. Pure, so it runs under `node --test` (facts.test.ts).
  */
 import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostReport } from "@/lib/api";
+import { hasFinishedPrice, recommendedEstimate } from "../part/operation-coverage.ts";
 import { currentlyApproved, priceHeld, priorStatus } from "./standing.ts";
 import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
@@ -51,10 +52,6 @@ function recAt(r: CostReport, q: number): { process: string; material: string; u
   return hit && hit.process ? hit : null;
 }
 
-function estimateFor(r: CostReport, q: number, process: string, material?: string | null): CostEstimate | null {
-  return r.estimates.find((e) => e.quantity === q && e.process === process && (!material || e.material === material)) ?? null;
-}
-
 export function dfmOk(e: CostEstimate | null | undefined): boolean {
   return !!e && e.dfm_ready === true && e.dfm_verdict !== "fail" && !(e.dfm_blockers && e.dfm_blockers.length);
 }
@@ -73,13 +70,15 @@ export function cheapestAt(r: CostReport | null | undefined, q: number): Cheapes
   if (!r) return null;
   const p = recAt(r, q);
   if (!p) return null;
+  const est = recommendedEstimate(r.estimates, q, p);
+  if (!est) return null;
   return {
     process: p.process,
     material: p.material,
     usd: p.unit_cost_usd,
     leadLo: p.lead_low_days ?? null,
     leadHi: p.lead_high_days ?? null,
-    est: estimateFor(r, q, p.process, p.material),
+    est,
   };
 }
 
@@ -92,7 +91,7 @@ export function cheapestAt(r: CostReport | null | undefined, q: number): Cheapes
  */
 export function cheapestWorkableAt(r: CostReport | null | undefined, q: number): Cheapest | null {
   if (!r) return null;
-  const ok = r.estimates.filter((e) => e.quantity === q && !e.environment_excluded && dfmOk(e) && Number.isFinite(e.unit_cost_usd));
+  const ok = r.estimates.filter((e) => e.quantity === q && hasFinishedPrice(e) && dfmOk(e));
   if (!ok.length) return null;
   const best = ok.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a));
   return {
@@ -120,7 +119,7 @@ export function inHouseAt(r: CostReport | null | undefined, q: number): MineRout
   const out: MineRoute[] = [];
   for (const [process, fit] of Object.entries(v.per_route)) {
     if (!fit || !IN_HOUSE.has(fit.verdict ?? "")) continue;
-    const pool = r.estimates.filter((e) => e.quantity === q && e.process === process && !e.environment_excluded);
+    const pool = r.estimates.filter((e) => e.quantity === q && e.process === process && hasFinishedPrice(e));
     if (!pool.length) continue;
     const best = pool.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a));
     out.push({ process, material: best.material, usd: best.unit_cost_usd, machine: fit.best_machine ?? v.best_machine ?? null, est: best });
@@ -302,6 +301,7 @@ export function outcomeLocks(r: CostReport | null | undefined, route: RouteOptio
   if (r.status === "GEOMETRY_INVALID") return all("The file's geometry didn't pass, so no outcome can be recorded. Check a repaired file.");
   if (route.est.environment_excluded) return all("The part's conditions rule out this route. Pick a route that survives them.");
   if (route.est.spec_excluded) return { ...all("The part's specs rule out this route. Record Redesign, or pick a route that meets them."), redesign: null };
+  if (!hasFinishedPrice(route.est)) return all("No finished price for this route. Check the missing operations.");
   const out = all(null);
   if (!route.mine) out.inhouse = `Make in-house needs a route on your machines.${hasMine ? " Pick your machine's route above." : " None of yours can make this record."}`;
   else if (!dfmOk(route.est)) out.inhouse = "This route doesn't pass the design checks, so Make in-house stays locked. Record Redesign, or pick a route that passes.";
@@ -424,8 +424,7 @@ export function rangeOf(e: CostEstimate | null | undefined): { text: string; pct
 export interface WayCell {
   usd: number | null;
   band: number | null;
-  /** "ok": workable as drawn; "redesign": priced but fails design checks; "out": conditions rule out every material. */
-  state: "ok" | "redesign" | "out";
+  state: "ok" | "redesign" | "out" | "incomplete";
   material: string | null;
 }
 
@@ -434,8 +433,11 @@ export function wayCell(r: CostReport | null | undefined, process: string, q: nu
   if (!r) return null;
   const pool = r.estimates.filter((e) => e.process === process && e.quantity === q);
   if (!pool.length) return null;
-  const alive = pool.filter((e) => !e.environment_excluded);
-  if (!alive.length) return { usd: null, band: null, state: "out", material: null };
+  const alive = pool.filter(hasFinishedPrice);
+  if (!alive.length) {
+    const ruledOut = pool.every((e) => e.environment_excluded || e.spec_excluded);
+    return { usd: null, band: null, state: ruledOut ? "out" : "incomplete", material: null };
+  }
   const ok = alive.filter(dfmOk);
   const from = ok.length ? ok : alive;
   const best = from.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a));

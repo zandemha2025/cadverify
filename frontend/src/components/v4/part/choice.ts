@@ -9,6 +9,7 @@
  */
 import type { CostDecisionGovernance, CostDecisionSummary, CostEstimate, CostOptionPair, CostOptionSide, CostPickBasis, CostReport } from "@/lib/api";
 import { days, methodName, money, qtyWord, type DecideOption } from "./model.ts";
+import { supportsPick } from "./operation-coverage.ts";
 
 /** Within this share of the buy price (or a cent) making and buying are a tie: either way, no saving (backend decision.TIE_PCT). */
 export const TIE_PCT = 2;
@@ -16,7 +17,11 @@ export const TIE_PCT = 2;
 /** In-house and the cheapest outside route at one quantity, when a machine you own clears a route. */
 export function pairAt(cost: CostReport | null | undefined, q: number): CostOptionPair | null {
   const o = cost?.decision?.options?.[String(q)];
-  return o && o.in_house ? o : null;
+  if (!o?.in_house || !cost) return null;
+  for (const side of [o.in_house, o.outside]) {
+    if (side && !supportsPick(cost, q, side)) return null;
+  }
+  return o;
 }
 
 export interface EnginePick {
@@ -30,7 +35,7 @@ export interface EnginePick {
 /** ScaleCAD's pick at a quantity: the engine's recommendation, which already applies the in-house rule. */
 export function enginePick(cost: CostReport | null | undefined, q: number): EnginePick | null {
   const r = cost?.decision?.recommendation?.[String(q)];
-  if (!r?.process) return null;
+  if (!r?.process || !cost || !supportsPick(cost, q, r)) return null;
   return { process: r.process, material: r.material, inHouse: r.in_house === true, machine: r.machine ?? null, basis: r.basis ?? null };
 }
 

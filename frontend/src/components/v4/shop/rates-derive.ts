@@ -6,6 +6,7 @@
  * API data; a value that isn't there isn't shown.
  */
 import type { Assumption, CostLine, EstimateRow, RecordDetail } from "./shop-api";
+import { hasFinishedPrice, recommendedEstimate } from "../part/operation-coverage.ts";
 
 export type Prov = "yours" | "file" | "typ";
 
@@ -147,13 +148,11 @@ export function headlineEstimate(d: RecordDetail): EstimateRow | null {
   const qty = headlineQty(d.quantities);
   if (qty == null) return null;
   const rec = r.decision?.recommendation?.[String(qty)];
-  const proc = rec?.process ?? r.decision?.make_now_process ?? d.make_now_process;
-  const mat = rec?.material ?? r.decision?.make_now_material ?? null;
-  return (
-    r.estimates.find((e) => e.quantity === qty && e.process === proc && (mat == null || e.material === mat)) ??
-    r.estimates.find((e) => e.quantity === qty && e.process === proc) ??
-    null
-  );
+  if (rec) return recommendedEstimate(r.estimates, qty, rec) ?? null;
+  const proc = r.decision?.make_now_process ?? d.make_now_process;
+  const mat = r.decision?.make_now_material;
+  return r.estimates.find((e) =>
+    e.quantity === qty && e.process === proc && (mat == null || e.material === mat) && hasFinishedPrice(e)) ?? null;
 }
 
 const LINE_NAMES: Record<string, string> = {
@@ -243,7 +242,7 @@ export function previewAt(e: EstimateRow, baseRate: number, rate: number, opts: 
     return { ...l, value: v };
   });
   const floor = e.drivers.some((d) => d.name === "min_charge_floor" && /\(applied\)/.test(d.source));
-  const plain = !floor && !(opts.margin ?? 0) && !(opts.overhead ?? 0);
+  const plain = hasFinishedPrice(e) && !floor && !(opts.margin ?? 0) && !(opts.overhead ?? 0);
   return { lines: out, delta, total: plain ? e.unit_cost_usd + delta : null, scaling: lines.filter((l) => l.scales).length };
 }
 

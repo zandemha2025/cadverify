@@ -177,6 +177,19 @@ test("toolingEstimate returns null when the engine declared no tooling route", (
   assert.equal(toolingEstimate(r), null);
 });
 
+test("a missing operation cannot become a prototype or a tooling price at a blocked lot", () => {
+  const held = { ...est("investment_casting", 1, 12), finish_machining_excluded: { per_part_usd: 8, once_usd: 50, source: "finishing" } };
+  const finished = est("investment_casting", 100, 18);
+  const cost = report([held, finished], {
+    make_now_process: held.process, make_now_material: held.material, tooling_process: held.process,
+    tooling_dfm_ready: true, crossover_qty: null, recommendation: {}, if_redesigned: {}, note: "",
+  });
+  assert.equal(makeNowEstimate(cost, 1), null);
+  assert.equal(toolingEstimate(cost, 1), null);
+  assert.equal(prototypeEstimate(cost), finished);
+  assert.deepEqual([...unitCostByQty(cost, held.process)], [[100, 18]]);
+});
+
 test("environment-excluded estimates are withheld from verify cost reads", () => {
   const invalid = {
     ...est("cnc_3axis", 1000, 11.5),

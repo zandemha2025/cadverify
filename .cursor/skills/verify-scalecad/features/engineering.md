@@ -16,3 +16,7 @@ For a single tube, omit grade, omit STL units and enter zero pressure in separat
 
 ## Gotchas
 The separate tests cannot establish that a production deployment loaded those screens. Keep unreviewed pressure assumptions and missing costs visible.
+
+## Finished prices
+
+Use the [hosted coverage journey](../../../../scripts/enterprise/coverage-browser.mjs). Compare the aluminum and original records at 10,000 pieces. A casting that omits finishing must show no finished price and no percentage change. Confirm that the eligible mill, its cost breakdown and the comparison agree. Inspect `compare-finished.png`, `compare-320.png` and `breakdown-finished.png`. A historical summary with no supporting estimates cannot establish operation coverage.

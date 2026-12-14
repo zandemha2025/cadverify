@@ -381,6 +381,10 @@ test("tooling crossover is conditional on readiness and never claims machine pur
   f.cost.decision.crossover_qty = null;
   assert.deepEqual(acquire().route, { process: "dlp", material: "Standard Resin", quantity: 10 }, "generic acquisition still records an exact estimate");
   assert.deepEqual(options().find((o) => o.kind === "redesign")!.route, acquire().route);
+  f.cost.estimates.find((e: CostEstimate) => e.process === "dlp" && e.quantity === 10).route_complete = false;
+  assert.equal(acquire().route, null, "an incomplete recommendation cannot become the acquisition basis");
+  assert.equal(acquire().off, true);
+  assert.equal(options().find((o) => o.kind === "redesign")!.route, null);
 });
 
 test("progress reports each stage from real responses, and stops at an open shell", () => {

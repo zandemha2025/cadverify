@@ -5,6 +5,7 @@
  * return; an absent value stays absent ("Not checked", "—"), never invented.
  */
 import type { Bucket, FitGap, Makeability, PartRow } from "./model.ts";
+import { hasFinishedPrice, type RoutePrice } from "../part/operation-coverage.ts";
 import { money, wallWords, wayName } from "./words.ts";
 
 /** The verdict groups the Machines filter offers. */
@@ -242,7 +243,12 @@ export interface DecisionLite {
   created_at?: string;
   result?: {
     geometry?: { bbox_mm?: number[] } | null;
-    estimates?: { process: string; quantity: number; unit_cost_usd: number; confidence?: { low_usd: number; high_usd: number; half_width_pct: number; validated: boolean } }[];
+    estimates?: (RoutePrice & {
+      process: string;
+      quantity: number;
+      material?: string;
+      confidence?: { low_usd: number; high_usd: number; half_width_pct: number; validated: boolean };
+    })[];
     verification?: { per_route?: Record<string, { verdict: string; best_machine: string | null }> } | null;
   } | null;
 }
@@ -263,14 +269,20 @@ export function peekFigs(row: PartRow, v: Verdict, d: DecisionLite | null): Peek
   const figs: PeekFig[] = [];
   const uc = row.unit_cost;
   const route = row.recommended_route?.process ?? null;
+  const material = row.recommended_route?.material;
+  const estimates = d?.result?.estimates ?? [];
+  const matching = estimates.filter((e) =>
+    e.process === route && e.quantity === uc?.qty && (!material || !e.material || e.material === material));
+  const priced = matching.find(hasFinishedPrice);
+  const blocked = matching.length > 0 && !priced;
   const fit = route ? d?.result?.verification?.per_route?.[route] : undefined;
   const maker = fit && (fit.verdict === "makeable_in_house" || fit.verdict === "makeable_with_secondary_op") && fit.best_machine ? `${fit.best_machine}, yours` : fit ? "Outside" : route ? wayName(route) : "";
   if (uc?.withheld) figs.push({ k: "Price", v: "Withheld", c: "warn", s: "Process needs a design change" });
+  else if (blocked) figs.push({ k: "Price", v: "Withheld", c: "warn", s: "No finished price for this route" });
   else if (uc && uc.usd != null) figs.push({ k: uc.qty != null ? `Each, at ${uc.qty.toLocaleString("en-US")}` : "Each", v: money(uc.usd), s: maker });
   else figs.push({ k: "Price", v: "Not priced", s: row.lifecycle_state === "Drafted" ? "Checked, not costed" : "No price for this way" });
-  if (uc && !uc.withheld && uc.usd != null && route && d?.result?.estimates) {
-    const e = d.result.estimates.find((x) => x.process === route && x.quantity === uc.qty);
-    const c = e?.confidence;
+  if (uc && !uc.withheld && uc.usd != null && priced) {
+    const c = priced.confidence;
     if (c && Number.isFinite(c.low_usd) && Number.isFinite(c.high_usd)) {
       figs.push({ k: "Range", v: `${money(c.low_usd)}–${money(c.high_usd)}`, s: `±${Math.round(c.half_width_pct)}%${c.validated ? ", from your real costs" : ", no real costs yet"}` });
     }
@@ -283,8 +295,9 @@ export function peekFigs(row: PartRow, v: Verdict, d: DecisionLite | null): Peek
     : undefined;
   if (alt) {
     const [proc, r] = alt;
-    const e = (d?.result?.estimates ?? []).filter((x) => x.process === proc && x.quantity === uc?.qty).sort((a, b) => a.unit_cost_usd - b.unit_cost_usd)[0];
-    figs.push({ k: "In-house", v: e ? money(e.unit_cost_usd) : "Can make", s: `${wayName(proc)} on your ${r.best_machine}; outside is the pick${v.stale ? " · out of date" : ""}` });
+    const e = estimates.filter((x) => x.process === proc && x.quantity === uc?.qty && hasFinishedPrice(x)).sort((a, b) => a.unit_cost_usd - b.unit_cost_usd)[0];
+    const outside = blocked || uc?.withheld ? "" : "; outside is the pick";
+    figs.push({ k: "In-house", v: e ? money(e.unit_cost_usd) : "Not priced", s: `${wayName(proc)} on your ${r.best_machine}${outside}${v.stale ? " · out of date" : ""}` });
     return figs;
   }
   figs.push({ k: "Machines", v: v.label, c: v.tone === "ok" ? "ok" : v.tone === "bad" ? "bad" : v.tone === "warn" ? "warn" : undefined, s: v.stale ? `${v.where} · out of date` : v.where });

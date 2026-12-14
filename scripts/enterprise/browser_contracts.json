@@ -337,7 +337,7 @@
     "artifact": "v4-held.png"
   },
   "coverage": {
-    "minimum": 38,
+    "minimum": 42,
     "required": [
       "Setup and inspection survive a quantity change",
       "Incomplete routes stay outside finished prices",
@@ -345,7 +345,11 @@
       "Automatic requests a fresh material decision",
       "Automatic restores DEFAULT in the saved record",
       "Reopened Specs shows Automatic with Default Plastic",
-      "Stored material changes send no new file"
+      "Stored material changes send no new file",
+      "Compare ranks the finished mill route at 10,000",
+      "Compare withholds the blank and its percentage change",
+      "Compare keeps the missing price readable at 320",
+      "Cost breakdown opens the mill and omits the unfinished casting"
     ],
     "artifact": "coverage-320.png"
   },

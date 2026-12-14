@@ -1,4 +1,5 @@
 import type { AssemblyAnalysis, InterferenceBlock, InterferencePair, PartAnalysis, PartInstance } from "./assembly";
+import { hasFinishedPrice } from "../../components/v4/part/operation-coverage.ts";
 
 export function pricedEstimates(part: PartAnalysis | null) {
   const cost = part?.should_cost;
@@ -14,7 +15,7 @@ export function pricedEstimates(part: PartAnalysis | null) {
   return rows.filter((row) => {
     if (!row.process || excluded.has(row.process) || row.dfm_verdict === "fail") return false;
     if (cost.cost_quantity != null && row.quantity !== cost.cost_quantity) return false;
-    return row.unit_cost_usd != null && Number.isFinite(row.unit_cost_usd) && row.unit_cost_usd > 0;
+    return row.unit_cost_usd != null && row.unit_cost_usd > 0 && hasFinishedPrice(row);
   });
 }
 

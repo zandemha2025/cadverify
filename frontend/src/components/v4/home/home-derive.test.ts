@@ -214,6 +214,12 @@ test("peek figures: price, range and machine; withheld stays withheld", async ()
   const bd = { result: { estimates: [{ process: "sheet_metal", quantity: 1, unit_cost_usd: 75 }, { process: "cnc_3axis", quantity: 1, unit_cost_usd: 193.01 }], verification: { per_route: { sheet_metal: { verdict: "makeable_outsource_only", best_machine: null }, cnc_3axis: { verdict: "makeable_in_house", best_machine: "Haas VF-2" } } } } };
   const bf = peekFigs(b, vo(b, { verdict: "makeable_in_house", stale: false, gap: null }), bd);
   assert.deepEqual(bf.map((x) => `${x.k}=${x.v}|${x.s}`), ["Each, at 1=$75.00|Outside", "In-house=$193.01|3-axis milling on your Haas VF-2; outside is the pick"]);
+  Object.assign(bd.result.estimates[1], { route_complete: false });
+  assert.equal(peekFigs(b, v, bd)[1].v, "Not priced");
+  Object.assign(d.result.estimates[0], { spec_excluded: true });
+  const blocked = peekFigs(row, v, d);
+  assert.equal(blocked[0].v, "Withheld");
+  assert.equal(blocked.some((fig) => fig.k === "Range"), false);
 });
 
 test("ce-19: the list's price is at the part page's quantity, and says when that's the yearly one", () => {

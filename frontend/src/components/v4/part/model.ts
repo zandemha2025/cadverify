@@ -15,7 +15,7 @@ import { gapText, readVerification } from "../../../lib/verify/verification.ts";
 import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
-import { missingOperations } from "./operation-coverage.ts";
+import { hasFinishedPrice, missingOperations } from "./operation-coverage.ts";
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
 
@@ -247,7 +247,7 @@ function primaryFinding(issues: Issue[]): Finding | null {
 function cheapestByQty(estimates: CostEstimate[], process: string): Map<number, CostEstimate> {
   const out = new Map<number, CostEstimate>();
   for (const e of estimates) {
-    if (e.process !== process || e.environment_excluded || e.spec_excluded || missingOperations(e).length) continue;
+    if (e.process !== process || !hasFinishedPrice(e)) continue;
     const prev = out.get(e.quantity);
     if (!prev || e.unit_cost_usd < prev.unit_cost_usd) out.set(e.quantity, e);
   }
@@ -1089,7 +1089,7 @@ export function decideOptions(methods: Method[], cost: CostReport | null, q: num
   const toolingMax = tooling?.prices.get(qMax) ?? null;
   const recommendation = d?.recommendation?.[String(q)];
   const fallback = (cost?.estimates ?? []).filter((e) => e.quantity === q && e.process === (recommendation?.process ?? d?.make_now_process) && e.material === (recommendation?.material ?? d?.make_now_material));
-  const defaultRoute = fallback.length === 1 ? route(fallback[0]) : null;
+  const defaultRoute = fallback.length === 1 && hasFinishedPrice(fallback[0]) && (!recommendation || hasFinishedPrice(recommendation)) ? route(fallback[0]) : null;
   const toolingReady = !!tooling && d?.tooling_dfm_ready === true && isWorkable(tooling);
   let acquireSub: string;
   if (tooling && !isPriced(tooling)) acquireSub = `${VERDICT_LABEL[tooling.verdict]}. ${methodWhy(tooling, cost?.material_class ?? null)}`;

@@ -328,6 +328,21 @@ function decision(over: Partial<CostDecision> = {}): CostDecision {
   };
 }
 
+test("a blocked lot cannot reappear in a selected route, comparison or copied price", () => {
+  const ready = est({ process: "sand_casting", quantity: 1, unit_cost_usd: 22 });
+  const held = { ...ready, quantity: 10, unit_cost_usd: 9, finish_machining_excluded: { per_part_usd: 6, once_usd: 35, source: "finishing" } };
+  const r = report({ estimates: [ready, held], quantities: [1, 10], decision: decision({
+    recommendation: { "10": { ...ready, unit_cost_usd: 9, lead_low_days: 3, lead_high_days: 10 } },
+  }) });
+  const selection = workspaceSelection(r, null, undefined, held);
+  assert.equal(selection.recommendation, null);
+  assert.equal(pickEstimate(r, "sand_casting", 10), null);
+  assert.equal(pickEstimate(r, "sand_casting", 1), ready);
+  assert.deepEqual(buildCompareRows(r, 1, 10), []);
+  assert.doesNotMatch(buildAnswerSummary(r, null, selection), /\$9\.00|lowest-cost/);
+  assert.deepEqual(costedQuantities(r), [1]);
+});
+
 test("pickEstimate returns null (never a fabricated estimate) for an uncosted process", () => {
   const r = report({ estimates: [est({ process: "cnc_milling", quantity: 50, unit_cost_usd: 22 })] });
   assert.equal(pickEstimate(r, "die_casting", 50), null);

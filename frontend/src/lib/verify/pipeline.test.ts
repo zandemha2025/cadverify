@@ -253,6 +253,14 @@ test("DFM-blocked not_makeable verdict: gates stops on the route's named design 
   assert.doesNotMatch(m.stages[3].detail, /clears every gate/);
 });
 
+test("the pipeline never substitutes another process for an unfinished winner", () => {
+  const held = { ...est("cnc_turning", 1000, 14.14), route_complete: false };
+  const r = result({ cost: report({ estimates: [held, est("cnc_3axis", 1000, 25)] }) });
+  const record = pipelineModelFrom(r, false, null).stages[4];
+  assert.equal(record.state, "withheld");
+  assert.doesNotMatch(record.detail, /\$/);
+});
+
 test("environment-excluded estimate: record withholds unit cost instead of showing a dollar", () => {
   const excluded = {
     ...est("cnc_turning", 1000, 14.14),

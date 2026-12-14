@@ -120,6 +120,39 @@ test("cheapest is the engine's recommendation; your way is your machine's cheape
   assert.equal(inHouseAt(report({ verification: null }), 10).length, 0);
 });
 
+test("Compare never ranks a cheaper blank or uses it in a price change", () => {
+  const mill = est({ process: "cnc_3axis", material: "6061", quantity: 10000, unit_cost_usd: 37.43 });
+  const casting = est({ process: "investment_casting", material: "A356", quantity: 10000, unit_cost_usd: 15.86 });
+  const before = report({ estimates: [casting, mill] });
+  const after = report({ estimates: [{ ...casting, missing_operations: ["finish_machining"] }, mill] });
+  assert.equal(cheapestWorkableAt(after, 10000)?.usd, 37.43);
+  const row = wayTable(before, after, 10000).find((r) => r.process === casting.process)!;
+  assert.equal(row.a?.usd, 15.86);
+  assert.equal(row.b?.usd, null);
+  assert.equal(row.pct, null);
+  assert.deepEqual(waysCount(after, 10000), { ok: 1, redesign: 0 });
+});
+
+test("a stale recommendation or machine fit cannot restore an excluded price", () => {
+  for (const exclusion of [
+    { route_complete: false },
+    { spec_excluded: true },
+    { environment_excluded: true },
+    { route_complete: true, operation_scope: { required: ["inspection"] } },
+  ]) {
+    const r = report();
+    Object.assign(r.estimates[0], exclusion);
+    Object.assign(r.estimates[2], exclusion);
+    assert.equal(cheapestAt(r, 10), null);
+    assert.equal(inHouseAt(r, 10)[0].usd, 33);
+    assert.deepEqual(routeOptions(r, 10).map((o) => o.material), ["17-4PH"]);
+    assert.equal(cheapestAt(r, 1)?.usd, 150);
+    r.estimates = [r.estimates[0], r.estimates[2]];
+    assert.equal(cheapestWorkableAt(r, 10), null);
+    assert.equal(routeOptions(r, 10).length, 0);
+  }
+});
+
 test("facts and the answer line read the verification block, never invent a verdict", () => {
   const f = recordFacts(report());
   assert.equal(f.material, "Stainless");

@@ -25,6 +25,15 @@ test("a re-check with saved specs says why, which record, and what moved at the 
   assert.match(s, / · no check used$/);
 });
 
+test("a recheck never compares to an unfinished price or claims it as the new pick", () => {
+  const pick = { process: "waam", material: "AlSi10Mg", unit_cost_usd: 3.68 };
+  const held = cost({ "250": pick }, { estimates: [{ ...pick, quantity: 250, missing_operations: ["inspection"] }] });
+  const summary = recheckSummary(held, after, 250, null);
+  assert.match(summary, /\$18\.73 each/);
+  assert.doesNotMatch(summary, /\$3\.68|→/);
+  assert.doesNotMatch(recheckSummary(after, held, 250, null), /\$|ScaleCAD's pick/);
+});
+
 test("the same pick at a new price reads as a price change", () => {
   const b = cost({ "250": { process: "cnc_3axis", material: "6061", unit_cost_usd: 17.89, lead_low_days: 1, lead_high_days: 3, in_house: true, machine: "KCM Mill 3" } });
   const a = cost({ "250": { process: "cnc_3axis", material: "6061", unit_cost_usd: 18.73, lead_low_days: 1, lead_high_days: 3, in_house: true, machine: "KCM Mill 3" } });
