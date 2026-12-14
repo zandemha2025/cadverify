@@ -32,6 +32,8 @@ The job writes the two-file receipt first. Then [first-cost.mjs](../../../../fro
 1. Check the 90,800 mm³ block. When the plastic price arrives, choose **Aluminum** in the Checked panel. Expect two records without public links with distinct IDs and the same file digest. This stage sends one validation and two price requests.
 2. Open **Cost** and select **10,000**. Read the saved and returned amounts for 3-axis milling and investment casting. The casting must be cheaper and explicitly exclude finish machining. Require milling to win among the complete, workable routes. Check its price and the explanation for omitted prices.
 3. In **Compare**, put aluminum in A and plastic in B. Switch from 100 to 10,000 by click at 1440 pixels and tap at 320. Check the milling amount against the API. The casting cell must read **No finished price** with a dash for the difference. Open the milling cell in the cost breakdown and check its unit cost again.
+4. Download the private JSON and cost inputs CSV. The JSON must retain the unedited evidence. The CSV must include the milling lines and omit the unfinished casting price.
+5. Use only this generated part and the disposable runner. Create a one-day link with costs enabled and CAD disabled. At 10,000 units a second, signed-out browser must see the milling amount. At 17 units it must show no finished price. In each case check the file returns 404 and the revoked link returns 410. Never store the actual links or account details.
 
 Review `conversion/finished-price.json` and the `finished-*.png` images. Require both JSON receipts to pass. This checks how the app displays a modeled price. A shop still needs to confirm the process and the cost of finishing the part.
 
