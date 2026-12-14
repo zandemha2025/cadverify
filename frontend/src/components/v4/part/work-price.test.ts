@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { selectedMaterial } from "./material-choice.ts";
 import { R } from "../routes.ts";
 import * as prices from "./checked-record.ts";
 import * as activation from "../../../lib/site/activation.ts";
@@ -39,6 +40,7 @@ function tab() {
     "./store-activity": { trackLocalWork: (fn: () => Promise<void>) => { jobs.push(fn()); } },
     "../work/work-bar": { registerWork: save, markWorkSeen: drop, removeWork: drop, forgetPartWork() {} },
     "../home/cache": { invalidateSavedParts() {} },
+    "./material-choice": { selectedMaterial },
     "./mesh-cache": { forgetPreviews() {} },
     "./stored-check": { forgetStoredChecks() {} },
     "../routes": { R }, "./checked-record": prices,
