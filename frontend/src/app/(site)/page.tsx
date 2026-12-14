@@ -24,7 +24,7 @@ const questions = [
     detail: "You’ll open your workspace. If your account requires phone verification, you’ll be asked for a code before your first check. You can add machines, shop rates and team members later.",
   },
   {
-    title: "What if I don’t know our rates or have a supplier quote?",
+    title: "Can I start without shop rates or a supplier quote?",
     detail: "Start with the part. ScaleCAD uses typical rates where your own are missing. Review the assumptions behind an estimate, then replace them as you learn more.",
     href: "/method",
     link: "How the estimate works",
@@ -50,7 +50,7 @@ export default function HomePage() {
         <section className={styles.start} aria-labelledby="site-title">
           <div className={styles.intro}>
             <h1 id="site-title">See what it takes to make your part<span>.</span></h1>
-            <p>ScaleCAD checks your 3D design for problems, shows which machines can make it and estimates what each part could cost.</p>
+            <p>ScaleCAD checks your 3D design for problems and estimates cost per part at different order sizes. Add your machines to check fit.</p>
             <div className={styles.actions}>
               <SiteCta className={"cv-button " + styles.primary} />
               <WatchDemo />
@@ -80,7 +80,7 @@ export default function HomePage() {
             </div>
             <div>
               <dt>Can I delete a part?</dt>
-              <dd>Yes, from Parts. File cleanup can take longer. Backups, audit records and copies others already downloaded have separate limits.</dd>
+              <dd>Admins can delete any part. Members can delete a part only if no one else checked or priced it. Viewers can’t delete parts. File cleanup can take longer. Backups, audit records and downloaded copies have separate limits.</dd>
             </div>
           </dl>
         </div>

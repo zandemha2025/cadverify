@@ -139,6 +139,11 @@
 .dialog header button:hover { background: #464947 }
 .dialog video { width: 100%; height: auto; aspect-ratio: 16/9; display:block; background:#080909 }
 .dialog p { padding: 14px }
+.dialog .caption { display: none }
+@media (max-width: 760px) {
+  .dialog .caption { display: block; min-height: 9em; margin: 0; font-size: 15px; line-height: 1.4; color: #d7dcda; background: #202322 }
+  .caption strong { color: white; display: block; font-size: 16px; margin-bottom: 4px }
+}
 .after a:first-child { display: inline-flex; align-items:center; font-size:15px }
 @media(max-width: 850px) {
   .viewer { aspect-ratio: 1.36; min-height: 0; width:100%; }

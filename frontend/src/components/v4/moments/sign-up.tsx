@@ -160,7 +160,7 @@ export function V4SignUp({
     <AuthCard
       label="Create account"
       title="Create account"
-      meta={meta}
+      meta={[...meta, <Link key="privacy" href="/privacy#collect">Account privacy</Link>]}
       error={error ?? (inviteProblem ? `${inviteProblem} You can still create an account; ask your admin for a new invite.` : null)}
       note={
         <>

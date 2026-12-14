@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Box, Play, Rotate3D, ShieldCheck, X } from "lucide-react";
 import { track } from "@/lib/analytics";
 import { dragToFrame, framePosition, turn } from "@/lib/site/product-demo";
@@ -95,6 +95,34 @@ export function WatchDemo() {
   const player = useRef<HTMLVideoElement>(null);
   const started = useRef(false);
   const [failed, setFailed] = useState(false);
+  const [caption, setCaption] = useState("");
+
+  // On a narrow screen, native controls cover the words in the picture.
+  // Read the same English cues below it, unless native captions are showing.
+  useEffect(() => {
+    const media = player.current;
+    const captions = media?.textTracks[0];
+    if (!media || !captions) return;
+    const update = () => {
+      const cue = captions.activeCues?.[0];
+      const text = cue && "text" in cue && typeof cue.text === "string" ? cue.text : "";
+      setCaption(captions.mode === "showing" ? "" : text);
+    };
+    const prepare = () => {
+      if (captions.mode === "disabled") captions.mode = "hidden";
+      update();
+    };
+    media.addEventListener("loadedmetadata", prepare);
+    media.textTracks.addEventListener("change", prepare);
+    captions.addEventListener("cuechange", update);
+    return () => {
+      media.removeEventListener("loadedmetadata", prepare);
+      media.textTracks.removeEventListener("change", prepare);
+      captions.removeEventListener("cuechange", update);
+    };
+  }, []);
+
+  const [headline, detail] = caption.split("\n");
   return (
     <>
       <a className={styles.watch} href="#how-it-works" onClick={event => {
@@ -123,6 +151,9 @@ export function WatchDemo() {
             onError={() => setFailed(true)} src="/tour/inside-scalecad.mp4">
             <track kind="captions" srcLang="en" label="English" src="/tour/inside-scalecad.vtt" />
           </video>
+          {caption && !failed && (
+            <p className={styles.caption}><strong>{headline}</strong> {detail}</p>
+          )}
           {failed && <p role="alert">The video couldn’t load. The same steps are on this page.</p>}
           <div className={styles.after}>
             <a href="#how-it-works" onClick={() => dialog.current?.close()}>Explore the steps</a>

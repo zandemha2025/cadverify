@@ -9,6 +9,8 @@ Use the **Website to first part (v4)** job on the pull request. It starts a disp
 3. Reveal the highlighted walls, inspect the machine hours and compare 100, 1,000 and 10,000 parts. The lowest molding price requires a design change. The make-or-buy comparison returns to 100 parts. Check all five questions, the workflow pages, file policy and pilot path. Decline tracking. Require no file controls or file submissions.
 4. Use the form after a failed request. With file storage unavailable, a new account must still reach the workspace without a setup tour. Delay the account lookup, fail it and retry. Confirm a viewer cannot choose a file. Simulate a phone check, reload and verify that it precedes file selection. Do not send a text.
 
+On phones, seek to each of the seven caption cues. Confirm the order size, cost and redesign condition stay readable below the playback controls. Follow **How your files are handled** and confirm the first screen explains shared access. The signup privacy link must precede the submit button. A viewer should see saved parts without an invitation to spend checks.
+
 ## Check a part in the workspace
 
 1. Choose an empty file and a file with the wrong extension. Exercise the 2 GB limit with a simulated file size. None should start a check. Pick a generated solid, read back the saved record and match its filename, private status and SHA-256 digest. Verify the volume independently. Check that the summary reports the save and explains that material and quantity affect prices.
@@ -23,7 +25,7 @@ Download the conversion job artifact and inspect the frames and `evidence.json` 
 
 ## Refresh the public walkthrough
 
-On a reviewed revision, use the CI workflow’s `record_product` option. `frontend/scripts/record-product.mjs` uses an original bearing housing made by `tour-part.py`, a disposable account and a declared 256 mm printer. Review the six order sizes, the report, the first highlighted wall and the machine view. Confirm the comparison is still for the same printer at 100 parts, and check every frame for private data. Keep raw recordings outside the web root.
+Each hosted website check generates the housing again, confirms the returned comparison against the saved decision and compares the displayed printing and redesign prices with those results. For a new set of frames, select the CI workflow’s `record_product` option. `frontend/scripts/record-product.mjs` uses an original bearing housing made by `tour-part.py`, a disposable account and a declared 256 mm printer. Review the six order sizes, the report, the first highlighted wall and the machine view. Confirm the comparison is still for the same printer at 100 parts, and check every frame for private data. Keep raw recordings outside the web root.
 
 Use Node, the frontend dependencies and FFmpeg with H.264 support. Set `recording` to the downloaded `website-redesign/tour` directory and run these commands from the repository root.
 

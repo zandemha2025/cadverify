@@ -6,15 +6,14 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { disposable } from "./workspace-privacy.mjs";
+import { quantityViews } from "../src/lib/site/product-demo.ts";
 
 const base = "http://localhost:3000";
 const out = new URL("../../.gstack/qa-reports/website-redesign/tour/", import.meta.url);
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const commit = process.env.GITHUB_SHA;
-assert.equal(process.env.GITHUB_ACTIONS, "true");
-assert.equal(process.env.NEXT_PUBLIC_UI_V4, "1");
-assert.match(commit, /^[0-9a-f]{40}$/);
-assert.equal(new URL(process.env.DATABASE_URL).hostname, "localhost");
+assert(disposable(process.env), "Requires the isolated conversion job");
 await mkdir(out, { recursive: true });
 const tour = { commit, frames: [], results: [], passed: false };
 const buffer = execFileSync("backend/.venv/bin/python", ["-B", "frontend/scripts/tour-part.py"], {
@@ -79,7 +78,7 @@ async function record() {
   const { filename, geometry } = await checked.json();
   assert.equal(filename, model.name);
   assert(geometry.is_watertight && geometry.volume_mm3 > 0);
-  const { saved, estimates, quantities } = await priced.json();
+  const { saved, estimates, quantities, decision } = await priced.json();
   assert(saved?.id && estimates.length && quantities.length > 2);
   const read = await context.request.get("/api/proxy/cost-decisions/" + encodeURIComponent(saved.id));
   assert.equal(read.status(), 200);
@@ -87,6 +86,38 @@ async function record() {
   assert.equal(record.mesh_hash, hash(buffer));
   assert.equal(record.filename, filename);
   tour.part = { sha256: hash(buffer), volume: geometry.volume_mm3 };
+  // Compare the public price labels with the cost service and the saved record.
+  // Keep only price facts about this generated housing in the evidence.
+  const cents = value => {
+    assert(Number.isFinite(value) && value > 0);
+    return Math.round(value * 100);
+  };
+  tour.options = quantityViews.map(({ units }) => {
+    const pair = decision.options[units];
+    assert(pair?.in_house && pair.outside);
+    assert.deepEqual(pair, record.result.decision.options[units]);
+    const mold = decision.if_redesigned[units];
+    return {
+      units,
+      makeCents: cents(pair.in_house.unit_cost_usd),
+      buyCents: cents(pair.outside.unit_cost_usd),
+      process: pair.in_house.process,
+      outside: pair.outside.process,
+      buySameProcess: !!pair.outside.same_process,
+      redesignCents: mold ? cents(mold.unit_cost_usd) : null,
+      redesignProcess: mold?.process ?? null,
+    };
+  });
+  for (const view of quantityViews) {
+    const prices = tour.options.find(option => option.units === view.units);
+    assert.equal(prices.makeCents, view.unitCents);
+    if (view.redesignCents) assert.equal(prices.redesignCents, view.redesignCents);
+  }
+  if (process.argv.includes("--prices-only")) {
+    assert.deepEqual(errors, []);
+    tour.passed = true;
+    return;
+  }
   const panel = page.getByRole("status", { name: "Checked", exact: true });
   await button("Open result", panel).click();
   await panel.waitFor({ state: "hidden" });
@@ -171,7 +202,7 @@ try {
   await record();
 } catch (error) {
   console.error("Product capture stopped after " + (tour.frames.at(-1)?.name || "setup"));
-  console.error(error.name, String(error.message).split("\n")[0].slice(0, 155));
+  console.error(error.name);
   console.error(error.stack?.split("\n").filter(line => line.includes("record-product.mjs:")).join("\n"));
   process.exitCode = 1;
 } finally {
