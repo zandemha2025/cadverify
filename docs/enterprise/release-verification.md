@@ -2,7 +2,7 @@
 
 The [release drill](../../scripts/enterprise/release_drill.py) uses archived source, two Next.js builds, private PostgreSQL and Redis services, and synthetic STL uploads. Its traffic decisions apply only to the rehearsal. The receipt always says `simulation` and `hold`.
 
-The [baseline pins](../../scripts/enterprise/release_identity.py) identify the version to restore. `PRIOR` and `PRIOR_WEB` both refer to [the first-part release](https://github.com/zandemha2025/cadverify/commit/a1bed27c658dd5ca6a5e5c57a19a09da054b9084) from PR 162. The API, worker and web server use the same commit and schema `0065_draft_editor`. Verify each service independently. The [worker challenge](../../scripts/enterprise/release_identity.py) checks the running process and source archive separately from the API health response.
+The [baseline pins](../../scripts/enterprise/release_identity.py) set the starting versions for this simulation. The API and worker use `PRIOR` from the [supplier reply release](https://github.com/zandemha2025/cadverify/commit/4a9ef22f54f3896e19dbc58ef4d6eb426bfcfab7) in PR 164. The web service uses `PRIOR_WEB` from the [saved price release](https://github.com/zandemha2025/cadverify/commit/89b3e5f7ce461ac884be971f57d89927731ca8ef) in PR 166, which includes the first-visit changes in PR 167. The drill starts on schema `0065_draft_editor`. Compare each running service with its pin before using the exercise to plan a real recovery. The [worker challenge](../../scripts/enterprise/release_identity.py) checks the running process and source archive separately from the API health response.
 
 ## Migration order
 
