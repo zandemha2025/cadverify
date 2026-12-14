@@ -229,8 +229,8 @@ def estimate_at(result_json: dict, process: Optional[str], quantity: int) -> Opt
         cost, c_lo, c_hi, basis = exact["cost"], exact["cost_low"], exact["cost_high"], "exact"
     else:
         model = near_est.get("qty_model")
-        unit = quantity_model.unit_cost_at({"qty_model": model}, q) if isinstance(model, dict) else None
-        if unit is not None and unit > 0:
+        if (isinstance(model, dict)
+                and (unit := quantity_model.unit_cost_at({"qty_model": model}, q)) is not None and unit > 0):
             cost, basis = unit, "model"
             once, per = quantity_model.fixed_and_variable(model, q)
             note = (f"ScaleCAD's model at {q:,}: {_money(once)} once ÷ {q:,} + {_money(per)} a part "
