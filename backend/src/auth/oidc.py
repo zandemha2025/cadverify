@@ -543,7 +543,7 @@ async def oidc_callback(request: Request):
         ) from exc
 
     dashboard_url = dashboard_origin()
-    resp = RedirectResponse(url=f"{dashboard_url}/dashboard", status_code=303)
+    resp = RedirectResponse(url=f"{dashboard_url}/login/complete", status_code=303)
     set_session_cookie(resp, login.user_id, session_version=login.session_version)
     return resp
 

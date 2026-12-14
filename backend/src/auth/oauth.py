@@ -123,7 +123,7 @@ async def google_callback(request: Request):
         user_agent=client_user_agent(request),
     )
 
-    resp = RedirectResponse(url=f"{dashboard_origin()}/verify", status_code=303)
+    resp = RedirectResponse(url=f"{dashboard_origin()}/login/complete", status_code=303)
     set_session_cookie(
         resp,
         user_id,

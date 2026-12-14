@@ -377,6 +377,10 @@ def test_oidc_happy_path_okta_shaped(app, oidc_env, monkeypatch):
     from unittest.mock import AsyncMock
 
     import src.auth.oidc as oidc
+    from src.auth.dashboard_session import unsign
+
+    # The configured callback is on api.cadverify.com, the workspace on cadverify.com.
+    monkeypatch.setenv("SESSION_COOKIE_DOMAIN", "cadverify.com")
 
     assignment = SamlGroupAssignment(
         matched=True, org_id="org1", org_role="member", created=True
@@ -388,15 +392,21 @@ def test_oidc_happy_path_okta_shaped(app, oidc_env, monkeypatch):
     holder: dict = {}
     with respx.mock(assert_all_called=False) as router:
         _wire_idp(router, idp, id_token_holder=holder)
-        client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
+        client = TestClient(
+            app, base_url="https://api.cadverify.com", follow_redirects=False, raise_server_exceptions=False
+        )
         state, nonce = _start_login(client)
         holder["id_token"] = idp.mint(nonce=nonce, claims=OKTA_CLAIMS)
 
         resp = client.get(f"/auth/oidc/callback?code=authz-code-1&state={state}")
 
     assert resp.status_code == 303, resp.text
-    assert resp.headers["location"] == "https://cadverify.com/dashboard"
+    assert resp.headers["location"] == "https://cadverify.com/login/complete"
     assert "dash_session" in resp.headers.get("set-cookie", "")
+    assert "cv_mint_once" not in resp.headers.get("set-cookie", "")
+    assert unsign(client.cookies["dash_session"]) == 42
+    for url in (resp.headers["location"], "https://cadverify.com/app"):
+        assert "dash_session=" in client.build_request("GET", url).headers.get("cookie", "")
     provision.assert_awaited_once_with(
         email="engineer@okta-enterprise.com",
         email_verified=True,

@@ -141,6 +141,31 @@ def test_production_saml_login_records_one_time_request_state(
 
 @patch("src.auth.saml._saml_provision_login", new_callable=AsyncMock)
 @patch("src.auth.saml._build_auth")
+def test_saml_acs_returns_to_the_same_host_workspace(mock_build_auth, mock_provision, monkeypatch):
+    from fastapi import FastAPI
+
+    from src.auth.dashboard_session import unsign
+    from src.auth.saml import router
+
+    monkeypatch.setenv("DASHBOARD_ORIGIN", "https://workspace.example/")
+    monkeypatch.delenv("SESSION_COOKIE_DOMAIN", raising=False)
+    mock_build_auth.return_value = _mock_saml_auth()
+    mock_provision.return_value = _login_result(42)
+    app = FastAPI()
+    app.include_router(router, prefix="/auth")
+    client = TestClient(app, base_url="https://workspace.example", follow_redirects=False)
+    resp = client.post("/auth/saml/acs", data={"SAMLResponse": "base64data"})
+
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "https://workspace.example/login/complete"
+    assert "cv_mint_once" not in resp.headers.get("set-cookie", "")
+    assert unsign(client.cookies["dash_session"]) == 42
+    for url in (resp.headers["location"], "https://workspace.example/app"):
+        assert "dash_session=" in client.build_request("GET", url).headers.get("cookie", "")
+
+
+@patch("src.auth.saml._saml_provision_login", new_callable=AsyncMock)
+@patch("src.auth.saml._build_auth")
 def test_saml_acs_provisions_user(mock_build_auth, mock_provision):
     """POST /auth/saml/acs provisions user and sets session cookie."""
     mock_build_auth.return_value = _mock_saml_auth()

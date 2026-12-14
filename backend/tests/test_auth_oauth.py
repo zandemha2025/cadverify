@@ -168,6 +168,7 @@ async def test_google_callback_records_both_sign_ins_without_creating_credential
 
     import httpx
     from fastapi import Depends, FastAPI
+    from fastapi.responses import RedirectResponse
     from sqlalchemy import text
 
     import src.db.engine as eng
@@ -184,7 +185,11 @@ async def test_google_callback_records_both_sign_ins_without_creating_credential
     app = FastAPI()
     app.include_router(oauth.router, prefix="/auth")
 
-    @app.get("/verify")
+    @app.get("/login/complete")
+    async def complete():
+        return RedirectResponse("/app", status_code=303)
+
+    @app.get("/app")
     async def workspace(user_id: int = Depends(require_dashboard_session)):
         return {"user_id": user_id}
 
@@ -194,10 +199,12 @@ async def test_google_callback_records_both_sign_ins_without_creating_credential
             for _ in range(2):
                 response = await client.get("/auth/google/callback")
                 assert response.status_code == 303
-                assert response.headers["location"] == "https://workspace.example/verify"
+                assert response.headers["location"] == "https://workspace.example/login/complete"
                 assert "dash_session=" in response.headers["set-cookie"]
                 assert "cv_mint_once" not in response.headers["set-cookie"]
-                opened = await client.get(response.headers["location"])
+                bridge = await client.get(response.headers["location"])
+                assert bridge.status_code == 303 and bridge.headers["location"] == "/app"
+                opened = await client.get(bridge.headers["location"])
                 assert opened.status_code == 200
                 visits.append(opened.json()["user_id"])
                 client.cookies.clear()
