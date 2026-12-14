@@ -230,8 +230,19 @@ async def test_a_part_is_uploaded_checked_on_the_worker_and_kept(world):
     async with _client(world["app"], uid) as ac:
         r = await ac.post("/api/v1/checks", json={"direct_upload_id": up["upload_id"]})
         assert r.status_code == 200 and r.json()["check_id"] == done["check_id"]
+        original = {"direct_upload_id": up["upload_id"], "material_class": "polymer", "qty": "10, 100"}
+        same = await ac.post("/api/v1/checks", json=original)
+        assert same.status_code == 200 and same.json()["check_id"] == done["check_id"]
+        changed = await ac.post("/api/v1/checks", json={**original, "qty": "1000"})
+        assert changed.status_code == 409 and changed.json()["detail"]["code"] == "stored_check_options_changed"
         listed = (await ac.get("/api/v1/checks")).json()["checks"]
         assert [c["check_id"] for c in listed] == [done["check_id"]]
+
+    # An org member can read the check, but cannot claim it as their own retry.
+    async with _client(world["app"], world["users"]["pilot"]) as ac:
+        assert (await ac.get(f"/api/v1/checks/{done['check_id']}")).status_code == 200
+        assert (await ac.post("/api/v1/checks", json=original)).status_code == 409
+    assert (await _usage(uid))["used"] == 1
 
 
 @pytest.mark.asyncio

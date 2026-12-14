@@ -413,6 +413,19 @@ def _status_fields(job: Job, params: dict, result: dict, key: Optional[str]) -> 
     }
 
 
+def _check_retry(job: Job, user_id: int, options: dict[str, Any] | None = None) -> None:
+    # An upload ID alone recovers a lost response. Explicit inputs describe
+    # the whole command, including defaults on omitted fields.
+    if job.user_id != user_id or (
+        options is not None and any((job.params_json or {}).get(k) != v for k, v in options.items())
+    ):
+        raise StoredCheckError(
+            409,
+            "stored_check_options_changed",
+            "That upload already has a check. Open it from Records or pick the file again to use different settings.",
+        )
+
+
 async def start_check(
     session: AsyncSession,
     *,
@@ -423,8 +436,8 @@ async def start_check(
 ) -> tuple[Job, bool]:
     """Create the check's job and take the upload for it, in one transaction.
 
-    Returns ``(job, created)``. Starting again on the same upload returns the
-    check already started (idempotent), whatever its state.
+    Returns ``(job, created)``. Repeating the original command returns the
+    same job, whatever its state.
     """
     from src.services import direct_upload_service as uploads
 
@@ -433,6 +446,8 @@ async def start_check(
         upload = await uploads.lock_completed_part_for_check(session, user_id=user_id, upload_ulid=upload_ulid)
     except uploads.DirectUploadError as exc:
         raise StoredCheckError(exc.status_code, exc.code, exc.message) from exc
+    if upload.org_id != org_id:
+        raise StoredCheckError(404, "DIRECT_UPLOAD_NOT_FOUND", "Direct upload not found.")
     existing = (await session.execute(
         select(Job).where(
             Job.org_id == upload.org_id,
@@ -441,6 +456,7 @@ async def start_check(
         ).limit(1)
     )).scalars().first()
     if existing is not None:
+        _check_retry(existing, user_id, opts if any(v is not None for v in options.values()) else None)
         return existing, False
     if upload.status != "completed":
         raise StoredCheckError(
@@ -524,8 +540,10 @@ async def start_link_check(
                 Job.params_json["direct_upload_id"].astext == upload.ulid,
             ).limit(1)
         )).scalars().first()
-        await session.commit()
         if existing is not None:
+            # reserve_link_upload already checked the request fingerprint.
+            _check_retry(existing, user_id)
+            await session.commit()
             return existing, upload, False
         raise StoredCheckError(409, "DIRECT_UPLOAD_NOT_AVAILABLE", "That link's check is no longer available. Paste the link again.")
     job = Job(
