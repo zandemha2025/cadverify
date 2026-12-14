@@ -47,7 +47,8 @@ def test_coverage_counts_and_lists_every_part_not_checked():
 
 
 def _row(part, *, make, price=None, saving=None, outcome=None, qty=500):
-    return {"bucket": "in_house", "part_number": part, "filename": f"{part}.step", "part_key": part, "quantity": qty,
+    return {"bucket": "in_house", "part_number": part, "filename": f"{part}.step", "part_key": part, "cost_decision_id": "saved-" + part,
+            "quantity": qty,
             "route": {"machine": "Haas VF-2"}, "outcome": outcome, "hours_total": 10.0,
             "make": {"process": "cnc_3axis", "machine": "Haas VF-2", "unit_cost_usd": make},
             "current_price": {"usd_each": price, "source": "parts_list"} if price else None,
@@ -58,15 +59,30 @@ def test_biggest_wins_are_against_what_you_pay_where_a_price_is_given():
     rows = [_row("RFS-21061", make=64.81, price=136.07, qty=1000), _row("RFS-21039", make=26.17, price=33.05),
             _row("RFS-21012", make=16.89),  # no price: compared with the model's outside route
             _row("RFS-21040", make=20.0, price=40.0, outcome="supplier")]  # recorded as kept with the supplier
-    records = {"RFS-21012": {"result_json": {"decision": {"options": {"500": {
+    records = {("RFS-21012", "saved-RFS-21012"): {"decision": {"options": {"500": {
         "in_house": {"process": "cnc_3axis", "unit_cost_usd": 16.89},
-        "outside": {"process": "cnc_3axis", "unit_cost_usd": 19.0}}}}}}}
+        "outside": {"process": "cnc_3axis", "unit_cost_usd": 19.0}}}}}}
     w = pr.wins(rows, records)
     assert [(x["part_number"], x["vs"], x["outside_each"], x["saving_total"]) for x in w] == [
         ("RFS-21061", "parts_list", 136.07, 71260.0), ("RFS-21039", "parts_list", 33.05, 3440.0),
         ("RFS-21012", "model", 19.0, 1055.0)]
     # A part recorded as bought adds no machine hours either.
     assert pr.machine_hours(rows)[0]["parts"] == 3
+
+
+def test_model_savings_require_two_eligible_routes_at_the_same_quantity():
+    rows = [_row("Housing", make=3, qty=qty) for qty in (100, 500, 1000)]
+    make = {"process": "cnc_3axis", "unit_cost_usd": 3}
+    buy = {"process": "cnc_5axis", "unit_cost_usd": 9}
+    options = {
+        "100": {"in_house": make, "outside": {**buy, "spec_excluded": True}},
+        "500": {"in_house": make, "outside": buy},
+        "1000": {"in_house": make, "outside": buy},
+    }
+    report = {"decision": {"options": options},
+              "estimates": [{**make, "quantity": 500, "environment_excluded": True}]}
+    wins = pr.wins(rows, {("Housing", "saved-Housing"): report})
+    assert [(w["quantity"], w["saving_total"]) for w in wins] == [(1000, 6000)]
 
 
 def test_the_template_leads_with_the_answer_and_never_splits_a_row():
@@ -98,3 +114,42 @@ def test_the_template_leads_with_the_answer_and_never_splits_a_row():
     # One actual is counted, not judged.
     assert "not enough to say how accurate ScaleCAD is for you (8 or more give a fair picture)" in html
     assert "median error" not in html
+
+
+def test_each_pilot_row_uses_its_own_saved_price_for_the_same_geometry():
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    def calculated(outside):
+        return {"decision": {"options": {"100": {
+            "in_house": {"process": "cnc_3axis", "unit_cost_usd": 3},
+            "outside": {"process": "cnc_5axis", "unit_cost_usd": outside},
+        }}}}
+
+    rows = [{**_row("Housing", make=3, qty=100), "cost_decision_id": name, "filename": f"{name}.step"}
+            for name in ["steel", "aluminum", "deleted", "invalid", "credit", "missing", "unlimited"]]
+    data = [("Housing", name, calculated(amount)) for name, amount in [
+        ("aluminum", 7), ("steel", 9), ("invalid", True), ("credit", -1),
+        ("missing", None), ("unlimited", "Infinity")]]
+    query = Mock()
+    session = Mock(execute=AsyncMock(return_value=query))
+    for order in (data, list(reversed(data))):
+        query.all.return_value = order
+        records = asyncio.run(pr._run_records(session, "workshop", rows))
+        results = pr.wins(rows, records)
+        assert [(w["file_name"], w["saving_total"]) for w in results] == [
+            ("steel.step", 600), ("aluminum.step", 400)]
+
+
+def test_a_tie_or_an_incomplete_current_price_cannot_be_replaced_by_a_modeled_win():
+    current = _row("Housing", make=3, price=8, qty=100)
+    model = _row("Housing", make=3, qty=100)
+    costs = {("Housing", "saved-Housing"): {"decision": {"options": {"100": {
+        "in_house": {"unit_cost_usd": 3}, "outside": {"unit_cost_usd": 9},
+    }}}}}
+    assert pr.wins([current], costs)[0]["saving_total"] == 500
+    assert pr.wins([model], costs)[0]["saving_total"] == 600
+    for row in [{**current, "saving": None}, {**model, "tie": True}, {**current, "quantity": 0},
+                {**current, "current_price": {"usd_each": True}}, {**current, "make": None},
+                {**current, "saving": {"total": 900}}]:
+        assert not pr.wins([row], costs)

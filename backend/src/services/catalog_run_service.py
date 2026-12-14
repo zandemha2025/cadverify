@@ -986,6 +986,12 @@ def make_or_buy_pick(make: dict, price_usd: float) -> tuple[str, str]:
         {"unit_cost_usd": price_usd, "lead_high_days": None})
 
 
+def purchase_saving(make_usd: float, buy_usd: float, qty: int) -> tuple[float, float]:
+    """The run and its pilot report use the same rounded saving per part."""
+    each = round(buy_usd - make_usd, 2)
+    return each, round(each * qty, 2)
+
+
 def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: Optional[dict], qty: int,
                        est: Optional[dict]) -> None:
     """Put a part a machine of yours can make in "Make in-house" or "Buy outside", by cost.
@@ -1035,8 +1041,8 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
         row["tie"] = True
     if pick == "in_house" and not (tie and price is not None):
         if price is not None:
-            each = round(price["usd_each"] - make["unit_cost_usd"], 2)
-            row["saving"] = {"each": each, "total": round(each * qty, 2), "vs": price["source"]}
+            each, total = purchase_saving(make["unit_cost_usd"], price["usd_each"], qty)
+            row["saving"] = {"each": each, "total": total, "vs": price["source"]}
         if tie:
             row["reason"] = (f"{row['reason']} · Either: no saving: within {TIE_PCT:g}% of the outside price "
                              f"(${buy['unit_cost_usd']:,.2f})")
