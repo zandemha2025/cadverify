@@ -164,8 +164,9 @@ async def test_a_big_kept_part_is_repriced_on_the_worker(world, monkeypatch):
         assert reads["n"] == 1
         done = (await ac.get(f"/api/v1/checks/{job['check_id']}")).json()
         assert done["status"] == "done" and done["stage"] == "done" and done["summary"] == "Re-priced"
-        assert done["part_url"] == f"/app/part/{digest}"
         result = done["result"]
+        assert done["cost_decision_id"] == result["saved"]["id"]
+        assert done["part_url"] == f"/app/part/{digest}?record={result['saved']['id']}"
         assert result["quantities"] == [10, 1000] and result["material_class"] == "aluminum"
         assert any(e.get("unit_cost_usd") for e in result["estimates"])
         assert result["recheck"]["checks_used"] == 0 and result["recheck"]["source"] == "kept"

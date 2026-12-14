@@ -386,7 +386,28 @@ def without_sealed_link(params: Optional[dict]) -> Optional[dict]:
     return {k: v for k, v in params.items() if k != LINK_SEALED_PARAM}
 
 
+def _completed_answer(job: Job, params: dict, result: dict, key: Optional[str]) -> tuple[str | None, str | None]:
+    """A mesh can have many prices. Keep the exact receipt even when the list is newer."""
+    if job.status != "done" or not key:
+        return None, None
+    kept = params.get("source") == "kept"
+    if kept and params.get("action") == "repair":
+        return None, f"/app/part/{result.get('open_hash') or key}"
+    record = result.get("cost_decision_id")
+    if kept:
+        report = result.get("result")
+        saved = report.get("saved") if isinstance(report, dict) else None
+        record = saved.get("id") if isinstance(saved, dict) else None
+    if (
+        result.get("cost_error") is not None or result.get("geometry_invalid") is not None
+        or not isinstance(record, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", record)
+    ):
+        return None, None if kept else f"/app/check?job={job.ulid}"
+    return record, f"/app/part/{key}?record={record}"
+
+
 def _status_fields(job: Job, params: dict, result: dict, key: Optional[str]) -> dict[str, Any]:
+    record, href = _completed_answer(job, params, result, key)
     return {
         "check_id": job.ulid,
         "status": job.status,
@@ -407,9 +428,9 @@ def _status_fields(job: Job, params: dict, result: dict, key: Optional[str]) -> 
         "fetched_bytes": result.get("fetched_bytes"),
         "action": params.get("action") or "check",
         "summary": result.get("summary"),
-        "part_url": (f"/app/part/{result.get('open_hash') or key}" if key and job.status == "done" else None),
+        "part_url": href,
         "analysis_id": result.get("analysis_id"),
-        "cost_decision_id": result.get("cost_decision_id"),
+        "cost_decision_id": record,
         "memory": result.get("memory"),
         # Waiting for the worker's compute budget (stored_check_tasks sets it
         # around room.take, and on a requeue for room): the app says so rather

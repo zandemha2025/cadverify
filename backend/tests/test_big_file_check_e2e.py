@@ -204,8 +204,9 @@ async def test_a_part_is_uploaded_checked_on_the_worker_and_kept(world):
 
     assert done["status"] == "done", done
     key = hashlib.sha256(data).hexdigest()
-    assert done["mesh_hash"] == key and done["part_url"] == f"/app/part/{key}"
-    assert done["analysis_id"] and done["cost_decision_id"]
+    assert done["mesh_hash"] == key and done["cost_decision_id"]
+    assert done["part_url"] == f"/app/part/{key}?record={done['cost_decision_id']}"
+    assert done["analysis_id"]
     assert set(done["timings_ms"]) >= {"verifying", "sizing", "measuring", "pricing"}
     assert done["memory"]["need_bytes"] < done["memory"]["budget_bytes"]
 
