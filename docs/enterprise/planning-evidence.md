@@ -92,6 +92,12 @@ The [scenario service](../../backend/src/planning/service.py) checks the stored 
 
 Follow **Inspect this lot** from a linked quality hold. The [review tests](../../backend/tests/test_planning_integrity_pg.py) and [transfer driver](../../scripts/enterprise/planning-transfer-browser.mjs) check rejection, changed expiry on retry, replacement, stale review sets, altered calculations and the route from a held plan to the matching usage. All planning values remain synthetic. A usage link supplies traceability to records the user can read. It confers no supplier or engineering approval.
 
+### Check the day a fixture arrives
+
+The [transfer journey](../../scripts/enterprise/planning-transfer-browser.mjs) compares the saved input and result hashes with the preview. Open **Previous version**. A superseded result keeps its recorded inputs and reviewers. It shows a hold in the library, the worksheet and the result.
+
+In a disposable scenario, suspend the receiving site on day 6 only. The fixture leaves on day 5, arrives on day 6 and would be installed on day 8. Rerun the old inputs with the suspension. All five routes must withhold their arrival dates. At 320 pixels in right-to-left layout, reset the assumptions, discard the changes and reopen **Results**. Verify that the hold returns and that neither saved version changed.
+
 ## What the checks cover
 
 The [engine tests](../../backend/tests/test_planning_engine.py) isolate resource and evidence changes. The [acceptance tests](../../backend/tests/test_planning_acceptance.py) exercise counterexamples and CSV round trips. The [signed API tests](../../backend/tests/test_planning_api_pg.py) exercise all eight examples plus access, revision, retry and review behavior. These tests run against synthetic data. The final column lists limits to retain in any pilot report.

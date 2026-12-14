@@ -623,17 +623,20 @@ function Ledger({ plan, edit }: { plan: Simulation; edit?: EditField }) {
 export function PlanReportView({
   plan: recorded,
   prior: earlier,
+  held,
   dirty,
   edit,
 }: {
   edit?: EditField;
   plan: Simulation;
   prior?: Simulation;
+  held: boolean;
   dirty: boolean;
 }) {
-  const [tab, select] = useState("Result");
+  const [selected, select] = useState("Result");
+  const tab = held ? "Sources" : selected;
   const plan = financeView(recorded);
-  const prior = earlier && financeView(earlier);
+  const prior = earlier && !("stale" in earlier && earlier.stale) ? financeView(earlier) : undefined;
   const r = plan.report;
   const invoice = invoiceComparison(plan.inputs, r.sector);
   const filtered = invoice && invoice.sector !== r.sector ? { ...r, sector: invoice.sector } : null;
@@ -655,16 +658,20 @@ export function PlanReportView({
   return (
     <section className="desk-panel plan-report" aria-label="Scenario results">
       <div className="desk-spread">
-        <h2>{dirty ? "Previous result" : heading}</h2>
-        {heading === r.summary ? (
-          <Badge status={r.status} />
+        <h2>{held ? "Saved result is out of date" : dirty ? "Previous result" : heading}</h2>
+        {held || heading === r.summary ? (
+          <Badge status={held ? "hold" : r.status} />
         ) : (
           <span>
             Whole scenario · <Badge status={r.status} />
           </span>
         )}
       </div>
-      {dirty && (
+      {held ? (
+        <p className="desk-warning" role="status">
+          Check the assumptions and run the scenario again before using the prices or schedule.
+        </p>
+      ) : dirty && (
         <p className="desk-warning" role="status">
           Assumptions changed. Run the scenario to update these results before saving.
         </p>
@@ -674,13 +681,15 @@ export function PlanReportView({
       )}
       {tab === "Result" && <MetricList rows={main} report={r} prior={prior?.report} />}
       {tab === "Result" && plan.sector === "spares" && <TrialPrice plan={plan} />}
-      <nav className="desk-selector" aria-label="Planning results">
-        {["Result", "Schedule", "Finance", "Sources"].map((k) => (
-          <button key={k} type="button" aria-pressed={tab === k} onClick={() => select(k)}>
-            {k}
-          </button>
-        ))}
-      </nav>
+      {!held && (
+        <nav className="desk-selector" aria-label="Planning results">
+          {["Result", "Schedule", "Finance", "Sources"].map((k) => (
+            <button key={k} type="button" aria-pressed={tab === k} onClick={() => select(k)}>
+              {k}
+            </button>
+          ))}
+        </nav>
+      )}
       {tab === "Result" && (
         <>
           {!!r.blockers.length && (
@@ -756,7 +765,9 @@ export function PlanReportView({
             </p>
           )}
           <SourceData
-            label={hiddenFigures ? "Calculation with unsupported " + hiddenFigures + " figures hidden" : "Full calculation"}
+            label={held ? "Historical calculation · on hold" : hiddenFigures
+              ? "Calculation with unsupported " + hiddenFigures + " figures hidden"
+              : "Full calculation"}
             value={filtered ?? r}
           />
         </>

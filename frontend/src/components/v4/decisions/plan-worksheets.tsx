@@ -31,12 +31,13 @@ type Props = {
   linked: { usage_id?: string; usage_version?: number };
   disabled: boolean;
   historical: boolean;
+  held: boolean;
   request: ReturnType<typeof useOperation>;
   apply: (plan: Simulation) => void;
   pending: (hasFile: boolean) => void;
 };
 
-export function Worksheets({ plan, linked, disabled, historical, request, apply, pending }: Props) {
+export function Worksheets({ plan, linked, disabled, historical, held, request, apply, pending }: Props) {
   const tables =
     plan.sector === "spares"
       ? [
@@ -177,7 +178,9 @@ export function Worksheets({ plan, linked, disabled, historical, request, apply,
         )}
         {!!receipts.length && (
           <>
-            {historical || selected || disabled ? (
+            {held ? (
+              <p role="status" className="desk-warning">Saved worksheets on hold. Run the scenario again.</p>
+            ) : historical || selected || disabled ? (
               <p role="status" className="desk-note">
                 {historical
                   ? "Historical worksheets"

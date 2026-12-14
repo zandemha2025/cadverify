@@ -242,7 +242,7 @@ function Library({ usage, refresh, writable }: { usage: Usage | null; refresh: (
                   </span>
                   <Badge
                     status={
-                      row.integrity === false || row.held_sources?.length
+                      row.integrity === false || row.held_sources?.length || (row.stale && !row.quantity_kind)
                         ? "hold"
                         : row.stale
                           ? "superseded"
@@ -250,7 +250,11 @@ function Library({ usage, refresh, writable }: { usage: Usage | null; refresh: (
                     }
                   />
                 </div>
-                <p>{row.summary}</p>
+                <p>
+                  {row.stale && row.integrity && !row.quantity_kind
+                    ? "This saved result is out of date. Open the scenario to check its assumptions."
+                    : row.summary}
+                </p>
                 {row.exception && (
                   <>
                     <p>
@@ -521,7 +525,8 @@ function Model({
   const linked = usage ? { usage_id: usage.id, usage_version: usage.version } : {};
   const missingLink = !!usage && (usage.id !== result.usage_id || usage.version !== result.usage_version);
   const canSave = canSaveScenario(writable, usage, historical);
-  const mustRun = dirty || pilotEdit || sheetEdit || missingLink || (saved?.stale && !prior);
+  const held = !!saved?.stale && !prior;
+  const mustRun = dirty || pilotEdit || sheetEdit || missingLink || held;
   useEffect(() => {
     if (!fromForm) return;
     output.current?.focus({ preventScroll: true });
@@ -701,6 +706,7 @@ function Model({
         apply={applied}
         disabled={dirty || pilotEdit}
         historical={historical}
+        held={held}
         pending={pendingSheet}
       />
       {sheetEdit && (
@@ -813,6 +819,7 @@ function Model({
           <PlanReportView
             plan={result}
             prior={prior}
+            held={held}
             dirty={dirty}
             edit={
               request.busy || pilotEdit || historical

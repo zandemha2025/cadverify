@@ -134,6 +134,12 @@ await checkWorkspace(async (workspace) => {
   await view(p, "changed-insert");
   const next = await clickFor(p, "Save new version", "/revisions", 201);
   await txt(p, "Saved version 2").waitFor();
+  rec(
+    "Version two saves the previewed inputs and result",
+    next.id === saved.id && next.version === 2 &&
+      next.input_sha256 !== saved.input_sha256 && next.input_sha256 === change.input_sha256 &&
+      next.result_sha256 !== saved.result_sha256 && next.result_sha256 === change.result_sha256,
+  );
   rec("Version two needs all reviews", next.pending_reviews.length === 3 && next.reviews.length === 0);
   rec("Old packet refused", (await req(p, path + "/packet?version=1")).status === 409);
   rec("Unaffected usage still reviewed", (await req(p, "usages/" + approved.id)).data.decision.release_ready);
@@ -143,7 +149,62 @@ await checkWorkspace(async (workspace) => {
     "Retain history and deny stale download",
     (await p.getByText(/No longer current/).count()) === 3 && !(await button(p, "Review packet").count()),
   );
+  const oldReport = p.getByRole("region", { name: "Scenario results" });
+  const heldTitle = oldReport.getByRole("heading", { name: "Saved result is out of date", exact: true });
+  await heldTitle.waitFor();
+  rec(
+    "A superseded result keeps its history without a current recommendation",
+    (await oldReport.locator('[data-state="hold"]').count()) > 0 &&
+      (await oldReport.locator(".plan-choice").count()) === 0 &&
+      (await oldReport.getByText("Historical calculation · on hold", { exact: true }).count()) === 1,
+  );
   await view(p, "older-revision");
+  await noClip(p, 320, "rtl");
+  await button(p, "Results").click();
+  await heldTitle.waitFor();
+  await button(p, "Assumptions").click();
+  await button(p, "Edit all inputs").click();
+  const original = await editor.inputValue();
+  const copy = JSON.parse(original);
+  copy.tooling.facility.suspensions = [[6, 7]];
+  await editor.fill(JSON.stringify(copy));
+  const rerun = await clickFor(p, "Run scenario", "/planning/preview");
+  const denied = txt(oldReport, "Site eligibility is denied.");
+  await denied.waitFor();
+  const result = rerun.report.sector;
+  rec(
+    "A suspended receipt blocks every arrival in a historical rerun",
+    copy.tooling.transfer.received_day === 6 && saved.report.sector.options[0].calendar.arrival_min === 582 &&
+      rerun.usage_id === saved.usage_id && rerun.input_sha256 !== saved.input_sha256 &&
+      result.facility_status === "denied" && result.transfer_status === "hold" && result.options.length === 5 &&
+      result.options.every(row => !row.calendar.assignments.length && row.calendar.arrival_min === null) &&
+      !(await button(p, "Save new version").count()) && !(await button(p, "Review packet").count()),
+  );
+  await noClip(p, 320, "rtl");
+  await denied.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await view(p, "suspended-receipt-320");
+  await button(p, "Assumptions").click();
+  await button(p, "Reset assumptions").click();
+  await button(p, "Discard changes").click();
+  await button(p, "Edit all inputs").click();
+  const restored = await editor.inputValue();
+  await button(p, "Use form").click();
+  await button(p, "Results").click();
+  await heldTitle.waitFor();
+  const earlier = (await req(p, path + "?version=1")).data;
+  const latest = (await req(p, path)).data;
+  rec(
+    "Reset on a phone restores the superseded hold without changing either saved version",
+    restored === original && (await oldReport.locator('[data-state="hold"]').count()) > 0 &&
+      !(await oldReport.locator(".plan-choice").count()) && !(await button(p, "Review packet").count()) &&
+      earlier.stale && earlier.input_sha256 === saved.input_sha256 && earlier.result_sha256 === saved.result_sha256 &&
+      latest.version === 2 && latest.input_sha256 === next.input_sha256 && latest.result_sha256 === next.result_sha256,
+  );
+  await noClip(p, 320, "rtl");
+  await heldTitle.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await view(p, "superseded-reset-320");
+  await noClip(p, 1280, "ltr");
+
   const lot = await req(p, "quality/cases", "POST", {
     command_id: crypto.randomUUID(),
     usage_id: use.data.id,
