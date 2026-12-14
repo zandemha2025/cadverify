@@ -67,6 +67,7 @@ async function attempt(browser, proof, email, token, stage, user) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(45_000);
+  let receipt;
   let confirmed = false, posts = 0, profiles = 0;
   const failures = [];
   const visits = [];
@@ -83,7 +84,7 @@ async function attempt(browser, proof, email, token, stage, user) {
       }
     }).observe(document, { childList: true, characterData: true, subtree: true });
   });
-  await context.route("**/*", route => {
+  await context.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== base) return route.abort();
@@ -106,7 +107,11 @@ async function attempt(browser, proof, email, token, stage, user) {
         return route.abort();
       }
     }
-    if (req.isNavigationRequest()) visits.push(url.pathname);
+    if (req.isNavigationRequest()) {
+      // Read the exchange response before Chrome discards the signing-in document.
+      if (url.href === home && receipt) await receipt.catch(() => {});
+      visits.push(url.pathname);
+    }
     return route.continue();
   });
   page.on("pageerror", () => failures.push("page error"));
@@ -128,13 +133,14 @@ async function attempt(browser, proof, email, token, stage, user) {
     if (!replay) await frame(page, page.getByRole("region", { name: "Finish signing in" }), stage + "-continue", proof);
 
     proof.current = stage + " exchange";
-    const synced = replay ? null : page.waitForResponse(r => r.url() === profile && r.request().method() === "POST");
     confirmed = true;
-    const [reply] = await Promise.all([
-      page.waitForResponse(r => r.url() === exchange).then(async r => ({
-        status: r.status(), noStore: r.headers()["cache-control"]?.includes("no-store"),
-        body: await r.json(),
-      })),
+    receipt = page.waitForResponse(r => r.url() === exchange).then(async r => ({
+      status: r.status(), noStore: r.headers()["cache-control"]?.includes("no-store"),
+      body: await r.json(),
+    }));
+    const [reply, synced] = await Promise.all([
+      receipt,
+      replay ? null : page.waitForResponse(r => r.url() === profile && r.request().method() === "POST"),
       mobile ? proceed.tap() : proceed.click(),
     ]);
     assert(reply.noStore);
@@ -147,7 +153,7 @@ async function attempt(browser, proof, email, token, stage, user) {
       await frame(page, page.getByRole("region", { name: "Link expired or used" }), "replay-refused", proof);
     } else {
       assert(redirectOnly(reply.body));
-      assert((await synced).ok());
+      assert(synced.ok());
       await page.waitForURL(home);
       await page.getByRole("heading", { name: "Check your first part" }).waitFor();
       await page.getByRole("button", { name: "Account: " + email, includeHidden: true }).waitFor({ state: "attached" });

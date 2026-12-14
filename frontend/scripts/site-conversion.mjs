@@ -770,13 +770,17 @@ try {
     } });
   });
   await page.route("**/api/proxy/account/phone/**", route => route.abort("blockedbyclient"));
-  const [userId] = await Promise.all([
-    page.waitForResponse(res => res.request().method() === "POST" && pathOf(res) === signup).then(async joined => {
-      assert(joined.ok(), "Signup failed with " + joined.status());
-      return (await joined.json()).user?.id;
-    }),
-    account.tap(),
-  ]);
+  // Chrome can discard the old document's response body when /app commits.
+  // Hold that navigation only until we've read the real signup response.
+  const joined = page.waitForResponse(res => res.request().method() === "POST" && pathOf(res) === signup).then(async res => {
+    assert(res.ok(), "Signup failed with " + res.status());
+    return (await res.json()).user?.id;
+  });
+  await page.route(base + "/app", async route => {
+    await joined.catch(() => {});
+    await route.continue();
+  }, { times: 1 });
+  const [userId] = await Promise.all([joined, account.tap()]);
   assert(Number.isSafeInteger(userId) && userId > 0);
   await page.waitForURL(base + "/app");
   await page.getByRole("heading", { name: "Check your first part" }).waitFor();
