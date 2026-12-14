@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight, Check, Mail } from "lucide-react";
@@ -19,7 +19,9 @@ export function SignupEmailForm() {
   const next = safeLocalPath(useSearchParams().get("next"), "");
   const login = loginHrefForReturnPath(next);
   const id = useId();
+  const emailField = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState("");
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [sent, setSent] = useState<{ recipient: string | null } | null>(null);
   const submission = useAuthSubmission();
   const busy = submission.busy && !sent;
@@ -29,9 +31,16 @@ export function SignupEmailForm() {
   const tier = emailTier(email);
   const hint = tierHint(email, freeChecks);
 
+  function showEmailError() {
+    setError(null);
+    setEmailError(email.trim() ? "Enter a complete email address, like you@example.com." : "Enter your email address.");
+    emailField.current?.focus();
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!tier || busy) return;
+    if (busy) return;
+    if (!tier) return showEmailError();
     if (!token) { setError("Complete the security check first."); return; }
     setError(null);
     try {
@@ -84,7 +93,15 @@ export function SignupEmailForm() {
     ) : <>
       <form onSubmit={submit}>
         <label htmlFor={id}>Email</label>
-        <input id={id} name="email" type="email" autoComplete="email" required readOnly={busy} maxLength={320} placeholder="you@company.com" value={email} onChange={event => setEmail(event.target.value)} aria-describedby={`${id}-tier`} />
+        <input
+          ref={emailField} id={id} name="email" type="email" autoComplete="email" required readOnly={busy}
+          maxLength={320} placeholder="you@company.com" value={email}
+          onChange={event => { setEmail(event.target.value); setEmailError(null); }}
+          onInvalid={event => { event.preventDefault(); showEmailError(); }}
+          aria-invalid={emailError ? true : undefined}
+          aria-describedby={emailError ? `${id}-error` : `${id}-tier`}
+        />
+        {emailError && <p role="alert" id={`${id}-error`}>{emailError}</p>}
         <p id={`${id}-tier`} className="cv-email-tier" data-tier={tier || "empty"} aria-live="polite">
           {tier === "work" && <Check size={16} aria-hidden="true" />}
           <span><strong>{hint.chip}.</strong> {hint.text}</span>

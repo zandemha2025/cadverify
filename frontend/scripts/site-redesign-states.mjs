@@ -385,12 +385,33 @@ try {
   assert.equal(magicRequests,0);
   evidence.checks.push('Switching from signup to sign-in and back preserves the requested workspace page');
   await page.locator('.cv-email-tier').filter({hasText:'Free to start. Up to 15 free checks per work email or 3 per personal email. Previous checks count.'}).waitFor();
+  const invalid = page.getByRole('alert').filter({hasText:'email address'});
+  for (const [width,value] of [[1440,'engineering+production-planning@workshop'],[320,'المشتريات@مصنع'],[320,''],[320,'buyer@plant']]) {
+    await page.setViewportSize({width,height:740});
+    await email.fill(value);
+    await send.click();
+    await invalid.waitFor();
+    assert.equal(await invalid.innerText(),value ? 'Enter a complete email address, like you@example.com.' : 'Enter your email address.');
+    assert.equal(await email.inputValue(),value);
+    assert(await email.evaluate(el=>el===document.activeElement));
+    assert.equal(await email.getAttribute('aria-invalid'),'true');
+    const describedBy = await email.getAttribute('aria-describedby');
+    assert(describedBy?.split(' ').includes(await invalid.getAttribute('id')));
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    assert.equal(magicRequests,0);
+    assert(await send.isEnabled());
+    if (!value) await emptyFrame('email-required-320');
+  }
   await email.fill('person@gmail.com');
+  await invalid.waitFor({state:'detached'});
+  assert.notEqual(await email.getAttribute('aria-invalid'),'true');
   await page.locator('.cv-email-tier').filter({hasText:'Up to 3 free checks. Personal email. Previous checks count.'}).waitFor();
   await email.fill('Engineer+cell@factory.example');
   await page.locator('.cv-email-tier').filter({hasText:'Up to 15 free checks. Work email. Previous checks count.'}).waitFor();
   await page.getByRole('button',{name:'Try ScaleCAD free',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'Email delivery is temporarily unavailable.'}).waitFor();
+  assert.equal(magicRequests,1);
+  evidence.checks.push('An empty or incomplete address returns focus to email. Only a corrected address sends a request.');
   assert.equal(receivedEmail,'Engineer+cell@factory.example');
   assert.equal(receivedNext, '/app/many?new=1');
   sendStatus=200;
