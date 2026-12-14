@@ -386,6 +386,10 @@ class HumanE2E {
       await this.page.getByLabel("Password", { exact: true }).fill(password);
       await this.page.getByRole("button", { name: /^Create account$/ }).click();
       await this.page.waitForURL(/\/verify(?:\?|$)/, { timeout: 20_000 });
+      // The URL changes before Verify has loaded this account's records.
+      const firstPart = this.page.getByRole("button", { name: "Check your first CAD part: upload STEP, STL, or IGES", exact: true });
+      await firstPart.waitFor({ state: "visible", timeout: 20_000 });
+      assert(await firstPart.isEnabled(), "A new account must be able to start the first check");
       await this.expectText(/MAKE THE ESTIMATES YOURS/i, "first-run Verify setup");
       await this.scanVisibleText("first-run Verify setup");
       return { screenshot: await this.shot("first-run-verify-setup") };
