@@ -95,6 +95,13 @@ test("deleting says what goes, who may, what stays, and promises nothing about b
   assert.doesNotMatch(text, /isn’t in ScaleCAD yet/);
 });
 
+test("a work address alone does not grant access to a coworker’s files", () => {
+  const who = facts(WHO);
+  assert.match(who, /work email alone doesn’t give coworkers access/i);
+  assert.match(who, /your own workspace/i);
+  assert.match(who, /invitation.*company sign-in.*active workspace/i);
+});
+
 test("organization members see saved costs and staff access is separate from storage access", () => {
   assert.match(facts(WHO), /members.*saved parts.*cost records/i);
   const staff = WHO.rows.find((r) => r.k === "ScaleCAD staff")!.v;

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { DocumentPage } from "@/components/site/document-page";
 import { factSection, servicesSection } from "@/components/site/fact-sections";
-import { ACCESS, DELETING, SECTIONS, SHARE_LINKS, TRANSIT, USE, WHERE, WHO, hostingSection } from "@/components/v4/trust/facts";
+import { ACCESS, DELETING, SECTIONS, SHARE_LINKS, TRANSIT, USE, WHERE, WHO, WORK_EMAIL_ACCESS, hostingSection } from "@/components/v4/trust/facts";
 import { getDeploymentFacts } from "@/lib/deployment-facts";
 
 export const metadata: Metadata = {"title": "Security — ScaleCAD", "description": "Where ScaleCAD stores your CAD files, who can see them and what happens when you share or delete a part.", "alternates": {"canonical": "/security"}};
@@ -10,7 +10,7 @@ export const revalidate = 300;
 export default async function Page() {
   const hosting = factSection(hostingSection(await getDeploymentFacts()));
   const transit = factSection(TRANSIT);
-  return <DocumentPage label="Security" title="Who can see your CAD files?" intro="ScaleCAD processes your design on its servers. Everyone in your organization can see saved parts and cost records. Only upload files you have permission to share." sections={[
+  return <DocumentPage label="Security" title="Who can see your CAD files?" intro={`ScaleCAD processes your design on its servers. ${WORK_EMAIL_ACCESS} Everyone in your ScaleCAD workspace can see saved parts and cost records. Only upload files you have permission to share.`} sections={[
     { id: "in-short", title: "In short", body: "What happens when you check a part.", bullets: SECTIONS.filter((s) => s.short).map((s) => s.short as string) },
     factSection(WHERE),
     factSection(WHO),
