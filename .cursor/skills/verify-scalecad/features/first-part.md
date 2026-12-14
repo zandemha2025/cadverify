@@ -9,11 +9,15 @@ Use the **Website to first part (v4)** job on the pull request. It starts a disp
 3. Reveal the highlighted walls, inspect the machine hours and compare 100, 1,000 and 10,000 parts. The lowest molding price requires a design change. At each size, confirm that the make-or-buy comparison uses the same quantity and printing estimate as the chart. Switch back to 100 parts from the comparison using the keyboard and check that the chart follows. Check all six questions including the file limit, the workflow pages, file policy and pilot path. Decline tracking. Require no file controls or file submissions.
 4. Use the form after a failed request. With file storage unavailable, a new account must still reach the workspace without a setup tour. Delay the account lookup, fail it and retry. Confirm a viewer cannot choose a file. Simulate a phone check, reload and verify that it precedes file selection. Do not send a text. With the disposable session, load `/login/complete` with a different destination in the query. Expect a 303 to `/app`, the same session and no new cookie. The provider itself needs a separate test.
 
+At 320 and 1440 pixels, change **Time available** from 80 to 120 hours, then use Enter to switch back. The same 100 housings need about 113 machine hours. Check the shift from 33 hours short to 7 hours left in `fit-*.png` and `capacity-*.png`. The dark box represents the part’s outer dimensions. The enlarged view shows its shape. Open all four guides and try **Get started** from the sourcing comparison. It should still take one tap to reach the form.
+
 On phones, seek to each of the seven caption cues. Confirm the order size, cost and redesign condition stay readable below the playback controls. Follow **How your files are handled** and confirm the first screen explains shared access. Look for separate locations for saved files and temporary uploads. Settings cannot verify physical residency. The signup privacy link must precede the submit button. A viewer should see saved parts without an invitation to spend checks.
 
 ## Check email sign-in
 
 The hosted conversion job uses [account-landing.mjs](../../../../frontend/scripts/account-landing.mjs) with a fresh signing secret and a [disposable recipient](../../../../scripts/e2e/account-landing.py). It signs and rotates a link locally on the runner. It skips the email provider and does not establish delivery.
+
+In the email-only form, try an empty address, an address with no full domain and the long and multilingual cases in `site-redesign-states.mjs`. Require an inline message associated with the field, focus on the field and no request. Correct the address, then check that the first attempt sends exactly one request. The test simulates the delivery result.
 
 1. At the confirmation screen, check that the token has gone from the URL. Confirm that no account exists until Continue.
 2. Check the session and the first workspace. The account must have one login and no API key. Reusing the link in a new browser must fail without a session. A second link must open the same account with a second login and no new keys.
@@ -44,6 +48,8 @@ The job writes the two-file receipt first. Then [first-cost.mjs](../../../../fro
 5. Use only this generated part and the disposable runner. Create a one-day link with costs enabled and CAD disabled. At 10,000 units a second, signed-out browser must see the milling amount. At 17 units it must show no finished price. In each case check the file returns 404 and the revoked link returns 410. Never store the actual links or account details.
 6. In **Decision** at 320 pixels, enter `12,40`, try a fractional count, then try $0.0001 for 10 million parts. Each must display a warning without sending a price. Save $12.40 for two. Expect one scoped write, $6.20 each and the source you entered. Reopen at 1440 pixels. Compare the original record with its saved estimates before the edit. No second calculation or change to the estimates is allowed.
 
+Older supplier packages can lack the field that marked an unfinished casting or forging. Run `backend/tests/test_frozen_rfq_prices.py`. The saved request must keep its original process and quantity. A blank price must stay out of the supplier copy unless the record shows finishing was included. Check a mixed order and repeat the export. The original stays unchanged.
+
 Review `conversion/finished-price.json` and the `finished-*.png` images. Require both JSON receipts to pass. This checks how the app displays a modeled price. A shop still needs to confirm the process and the cost of finishing the part.
 
 ## Verify isolation
@@ -54,7 +60,7 @@ Download the conversion job artifact and inspect the frames and `evidence.json` 
 
 ## Refresh the public walkthrough
 
-Each hosted website check generates the housing again, confirms the returned comparison against the saved decision and compares the displayed printer, job shop and redesign prices with those results. For a new set of frames, select the CI workflow’s `record_product` option. `frontend/scripts/record-product.mjs` uses an original bearing housing made by `tour-part.py`, a disposable account and a declared 256 mm printer. Review the six order sizes, the report, the first highlighted wall and the machine view. Confirm the recording identifies the return to 100 parts for the same printer, and check every frame for private data. Keep raw recordings outside the web root.
+Each hosted website check generates the housing again, confirms the returned comparison against the saved decision and compares the displayed printer, job shop and redesign prices with those results. Use `tour/capture.json` to compare the saved printer, dimensions, material, order size and cycle time with the displayed hours. Run `check-workshop.test.mjs` to catch altered quantities, units or times. For a new set of frames, select the CI workflow’s `record_product` option. `frontend/scripts/record-product.mjs` uses an original bearing housing made by `tour-part.py`, a disposable account and a declared 256 mm printer. Review the six order sizes, the report, the first highlighted wall and the machine view. Confirm the recording identifies the return to 100 parts for the same printer, and check every frame for private data. Keep raw recordings outside the web root.
 
 Use Node, the frontend dependencies and FFmpeg with H.264 support. Set `recording` to the downloaded `website-redesign/tour` directory and run these commands from the repository root.
 
@@ -86,6 +92,10 @@ Run `frontend/scripts/site-redesign-states.mjs` against the disposable build. Th
 4. In a released configuration without an authentication method or password override, an open registration flag must not expose password signup or sign-in. Test explicitly configured password, hybrid, company sign-in and closed registration separately.
 
 ## Keep the first check in the right account
+
+Run `check-workspace.test.ts` in both `app/api/proxy` and `components/ui`. Try an older tab with neither workspace header, then one missing header at a time. For dashboard checks with a check ID, fit and repair, part uploads, link import, catalog runs and package creation, the proxy must return 409 before reading the body or calling the API. The browser checks include an account action after a workspace change. Inspect the no-file controls in `workspace-privacy/evidence.json`. The direct API and classic batch client have separate contracts.
+
+Run `backend/tests/test_auth_client_ip.py` to verify that a signed dashboard signup cannot copy a verification number into a customer contact. Keep the explicit direct-contact test. These cases use invented numbers and no external delivery.
 
 Use the signed-in website job on disposable accounts. Read the route replies alongside the visible result.
 
