@@ -22,6 +22,7 @@ export const WHERE: FactSection = {
   title: "Where your files are kept",
   short: "ScaleCAD processes uploads on its servers and saves files and results for your organization.",
   rows: [
+    { k: "Incoming files", v: "Your browser can send large CAD files and batch ZIPs to temporary storage before a check. This can be in a different region from your saved files. Check both locations below." },
     { k: "Saved parts", v: "A check can save the original CAD file and a copy in millimetres for costing. Repairs create a new part and leave the original unchanged." },
     { k: "3D views", v: "The workspace loads saved parts from the server and can keep previews in memory. For large files ScaleCAD can also save a 3D preview in GLB format alongside the part." },
     { k: "Failed checks", v: "A failed check can leave a file name, error details or files already saved. Temporary uploads can remain until cleanup succeeds." },
@@ -85,27 +86,32 @@ export const TRANSIT: FactSection = {
   ],
 };
 
-/** This deployment's own configuration, from GET /api/v1/deployment (null when it couldn't be read). */
+type StorageFacts = { kind: "local" | "s3"; region: string | null; encryption: "sse-kms" | null; s3_compatible: boolean };
+
+/** Older versions of GET /api/v1/deployment describe saved files only. */
 export type DeploymentFacts = {
-  file_storage: { kind: "local" | "s3"; region: string | null; encryption: "sse-kms" | null; s3_compatible: boolean };
+  file_storage: StorageFacts;
+  direct_upload_storage?: StorageFacts | null;
   declared: { hosting: string | null; data_region: string | null; encryption_at_rest: string | null; backup_retention_days: number | null };
 };
 
 const NOT_STATED = "Not stated for this deployment. Ask for it in a security review.";
 
+function storageLocation(store: StorageFacts | null | undefined): string {
+  if (!store) return "The storage location is unconfirmed. Ask for it in a security review.";
+  if (store.kind === "local") return "This deployment uses the server’s own disk.";
+  if (store.s3_compatible) return "An S3-compatible store. Its location is unconfirmed.";
+  return store.region ? `Amazon S3, region ${store.region}.` : "Amazon S3. Its location is unconfirmed.";
+}
+
 /** Where files and data live, as this deployment's configuration states it. */
 export function hostingSection(d: DeploymentFacts | null): FactSection {
   const fs = d?.file_storage;
+  const incoming = d?.direct_upload_storage;
   const declared = d?.declared;
-  const storage = !fs
-    ? NOT_STATED
-    : fs.kind === "local"
-      ? "The main file store uses the server’s own disk."
-      : fs.s3_compatible
-        ? `An S3-compatible object store${fs.region ? ` (${fs.region})` : ""}.`
-        : `Amazon S3${fs.region ? `, region ${fs.region}` : ""}.`;
   const atRest = [
-    fs?.encryption === "sse-kms" ? "The file store requests encryption with an AWS KMS key when writing files." : null,
+    fs?.encryption === "sse-kms" ? "ScaleCAD requests KMS encryption for saved files." : null,
+    incoming?.encryption === "sse-kms" ? "ScaleCAD requests KMS encryption for temporary uploads." : null,
     declared?.encryption_at_rest ? `${declared.encryption_at_rest.replace(/[.\s]+$/, "")}.` : null,
   ].filter(Boolean).join(" ");
   const where = [declared?.hosting, declared?.data_region].filter(Boolean).join(", ");
@@ -114,7 +120,8 @@ export function hostingSection(d: DeploymentFacts | null): FactSection {
     id: "hosting",
     title: "Hosting",
     rows: [
-      { k: "File storage", v: storage },
+      { k: "Saved files", v: storageLocation(fs) },
+      { k: "Temporary uploads", v: storageLocation(incoming) },
       { k: "Encryption at rest", v: atRest || NOT_STATED },
       { k: "Hosting and region", v: where ? `${where.replace(/[.\s]+$/, "")}.` : NOT_STATED },
       { k: "Backups", v: days ? `The hosting configuration states ${days} ${days === 1 ? "day" : "days"}. Deleting in ScaleCAD leaves existing backups unchanged.` : "The host sets backup retention. " + NOT_STATED },
@@ -196,7 +203,7 @@ export const SERVICES: Service[] = [
   { name: "Stripe (payments)", gets: "Billing and payment details", when: "When you use paid services" },
   { name: "Cloudflare Turnstile", gets: "Browser verification details", when: "When enabled for account or pilot forms" },
   { name: "Google or your organization’s sign-in provider", gets: "The sign-in request and account identifiers", when: "When you sign in through that provider" },
-  { name: "Notion (ScaleCAD’s customer list)", gets: "Account ID, email, phone and name if supplied, time zone, sign-in method, registration date and last visit. Saved campaign and location details if available. No CAD files, file names or results", when: "When customer sync is enabled, independent of analytics" },
+  { name: "Notion (ScaleCAD’s customer list)", gets: "Account ID, email, contact phone and name if supplied, time zone, sign-in method, registration date and last visit. Saved campaign and location details if available. No CAD files, file names or results", when: "When customer sync is enabled, independent of analytics" },
   { name: "Replicate (Photo to 3D)", gets: "Processed images from your photos", when: "Only for remote processing with your consent" },
   { name: "Sentry (error reports)", gets: "Error and diagnostic details", when: "When error reporting is enabled and a failure is reported" },
   { name: "PostHog (product analytics)", gets: "Activity, account identifiers and device details, with page text masked", when: "Only with product analytics on" },

@@ -9,7 +9,9 @@ from src.api.deployment_facts import router
 
 _ENV = ("OBJECT_STORE_BACKEND", "OBJECT_STORE_S3_REGION", "OBJECT_STORE_S3_ENDPOINT", "OBJECT_STORE_S3_KMS_KEY_ID",
         "OBJECT_STORE_S3_BUCKET", "DEPLOYMENT_HOSTING", "DEPLOYMENT_DATA_REGION", "DEPLOYMENT_ENCRYPTION_AT_REST",
-        "DEPLOYMENT_BACKUP_RETENTION_DAYS")
+        "DEPLOYMENT_BACKUP_RETENTION_DAYS", "OBJECT_STORE_S3_PREFIX", "DIRECT_UPLOAD_S3_BUCKET",
+        "DIRECT_UPLOAD_S3_PREFIX", "DIRECT_UPLOAD_S3_REGION", "DIRECT_UPLOAD_S3_ENDPOINT",
+        "DIRECT_UPLOAD_S3_KMS_KEY_ID", "AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL", "RELEASE")
 
 
 @pytest.fixture
@@ -25,6 +27,7 @@ def test_nothing_configured_says_nothing_beyond_local_disk(client):
     body = client.get("/api/v1/deployment").json()
     assert body == {
         "file_storage": {"kind": "local", "region": None, "encryption": None, "s3_compatible": False},
+        "direct_upload_storage": {"kind": "local", "region": None, "encryption": None, "s3_compatible": False},
         "declared": {"hosting": None, "data_region": None, "encryption_at_rest": None, "backup_retention_days": None},
     }
 
@@ -46,6 +49,89 @@ def test_s3_without_a_key_claims_no_encryption(client, monkeypatch):
     monkeypatch.setenv("OBJECT_STORE_S3_REGION", "not a region")
     fs = client.get("/api/v1/deployment").json()["file_storage"]
     assert fs == {"kind": "s3", "region": None, "encryption": None, "s3_compatible": True}
+
+
+@pytest.fixture
+def separate_stores(monkeypatch):
+    monkeypatch.setenv("OBJECT_STORE_BACKEND", "s3")
+    monkeypatch.setenv("OBJECT_STORE_S3_BUCKET", "saved-drawings")
+    monkeypatch.setenv("OBJECT_STORE_S3_REGION", "us-west-2")
+    monkeypatch.setenv("DIRECT_UPLOAD_S3_BUCKET", "pending-drawings")
+    monkeypatch.setenv("DIRECT_UPLOAD_S3_PREFIX", "hidden-prefix")
+    monkeypatch.setenv("DIRECT_UPLOAD_S3_REGION", "eu-central-1")
+    monkeypatch.setenv("DIRECT_UPLOAD_S3_KMS_KEY_ID", "internal-key")
+
+
+def test_upload_and_saved_regions_and_encryption_are_independent(client, separate_stores, monkeypatch):
+    monkeypatch.setenv("DEPLOYMENT_HOSTING", "pending-drawings")
+    monkeypatch.setenv("DEPLOYMENT_DATA_REGION", "hidden-prefix")
+    monkeypatch.setenv("DEPLOYMENT_ENCRYPTION_AT_REST", "Uses internal-key")
+    response = client.get("/api/v1/deployment")
+    body = response.json()
+    assert body["file_storage"] == {"kind": "s3", "region": "us-west-2", "encryption": None, "s3_compatible": False}
+    assert body["direct_upload_storage"] == {
+        "kind": "s3", "region": "eu-central-1", "encryption": "sse-kms", "s3_compatible": False,
+    }
+    for value in ("saved-drawings", "pending-drawings", "hidden-prefix", "internal-key"):
+        assert value not in response.text
+
+
+@pytest.mark.parametrize("endpoint, unknown", [
+    ("OBJECT_STORE_S3_ENDPOINT", {"file_storage"}),
+    ("DIRECT_UPLOAD_S3_ENDPOINT", {"direct_upload_storage"}),
+    ("AWS_ENDPOINT_URL_S3", {"file_storage", "direct_upload_storage"}),
+])
+def test_custom_endpoint_signing_region_never_implies_location(client, separate_stores, monkeypatch, endpoint, unknown):
+    monkeypatch.setenv(endpoint, "https://private-gateway.example.org")
+    monkeypatch.setenv("DEPLOYMENT_HOSTING", "private-gateway")
+    response = client.get("/api/v1/deployment")
+    for name, region in (("file_storage", "us-west-2"), ("direct_upload_storage", "eu-central-1")):
+        info = response.json()[name]
+        assert info["region"] == (None if name in unknown else region)
+        assert info["s3_compatible"] is (name in unknown)
+    assert "private-gateway" not in response.text
+
+
+@pytest.mark.parametrize("field, bad", [
+    ("DIRECT_UPLOAD_S3_BUCKET", "saved-drawings"),
+    ("DIRECT_UPLOAD_S3_REGION", ""),
+    ("DIRECT_UPLOAD_S3_KMS_KEY_ID", ""),
+    ("DIRECT_UPLOAD_S3_PREFIX", ""),
+])
+def test_incomplete_upload_settings_never_inherit_saved_store_facts(client, separate_stores, monkeypatch, field, bad):
+    monkeypatch.setenv(field, bad)
+    body = client.get("/api/v1/deployment").json()
+    assert body["direct_upload_storage"] is None
+    assert body["file_storage"]["region"] == "us-west-2"
+
+
+def test_region_is_not_a_free_text_channel_for_identifiers(client, separate_stores, monkeypatch):
+    monkeypatch.setenv("OBJECT_STORE_S3_REGION", "us-tenantname-1")
+    monkeypatch.setenv("DIRECT_UPLOAD_S3_REGION", "us-private-1")
+    response = client.get("/api/v1/deployment")
+    for name in ("file_storage", "direct_upload_storage"):
+        assert response.json()[name]["region"] is None
+    assert "tenantname" not in response.text and "private" not in response.text
+
+
+def test_three_character_upload_bucket_is_not_a_public_declaration(client, separate_stores, monkeypatch):
+    monkeypatch.setenv("DIRECT_UPLOAD_S3_BUCKET", "xyz")
+    monkeypatch.setenv("DEPLOYMENT_HOSTING", "Uploads on xyz")
+    response = client.get("/api/v1/deployment")
+    assert response.json()["direct_upload_storage"]["region"] == "eu-central-1"
+    assert "xyz" not in response.text
+
+
+def test_missing_saved_bucket_does_not_publish_either_region(client, separate_stores, monkeypatch):
+    monkeypatch.delenv("OBJECT_STORE_S3_BUCKET")
+    body = client.get("/api/v1/deployment").json()
+    assert body["file_storage"]["region"] is None
+    assert body["direct_upload_storage"] is None
+
+
+def test_released_service_cannot_use_local_direct_uploads(client, monkeypatch):
+    monkeypatch.setenv("RELEASE", "production")
+    assert client.get("/api/v1/deployment").json()["direct_upload_storage"] is None
 
 
 def test_declared_facts_come_only_from_operator_variables(client, monkeypatch):

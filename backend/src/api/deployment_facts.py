@@ -4,10 +4,9 @@ GET /api/v1/deployment (public, no sign-in) feeds the public Security, Privacy
 and Data processing pages and the in-app Files and data page, so they state
 only what the running configuration makes true:
 
-- ``file_storage``: read from the object-store settings the code itself uses
-  (OBJECT_STORE_BACKEND, OBJECT_STORE_S3_REGION, OBJECT_STORE_S3_ENDPOINT,
-  OBJECT_STORE_S3_KMS_KEY_ID). With a KMS key set, every stored file is
-  written with SSE-KMS (src/storage/s3.py), so that is a code fact.
+- ``file_storage`` and ``direct_upload_storage``: saved files and incoming
+  uploads use separate settings. The S3 adapter requests SSE-KMS when a key
+  is configured. A custom endpoint's signing region says nothing about location.
 - ``declared``: facts the code can't see (hosting provider and region, encryption
   at rest of the database and disks, backup retention). They come only from
   operator-set variables (DEPLOYMENT_HOSTING, DEPLOYMENT_DATA_REGION,
@@ -27,6 +26,9 @@ import os
 import re
 
 from fastapi import APIRouter, Response
+
+from src.config.production import is_production
+from src.storage import DirectUploadStoreConfigurationError, get_direct_upload_store, selected_backend
 
 router = APIRouter(tags=["deployment"])
 
@@ -54,8 +56,13 @@ _STORE_SETTINGS = (
     "OBJECT_STORE_S3_KMS_KEY_ID",
     "DIRECT_UPLOAD_S3_BUCKET",
     "DIRECT_UPLOAD_S3_PREFIX",
+    "DIRECT_UPLOAD_S3_KMS_KEY_ID",
 )
-_STORE_ENDPOINTS = ("OBJECT_STORE_S3_ENDPOINT", "DIRECT_UPLOAD_S3_ENDPOINT")
+_SDK_ENDPOINTS = ("AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL")
+_STORE_ENDPOINTS = ("OBJECT_STORE_S3_ENDPOINT", "DIRECT_UPLOAD_S3_ENDPOINT", *_SDK_ENDPOINTS)
+_REGION = re.compile(
+    r"(?:af|ap|ca|cn|eu|il|me|mx|sa|us)(?:-gov)?-(?:central|east|west|(?:north|south)(?:east|west)?)-[1-9]"
+)
 
 
 def _store_values() -> list[str]:
@@ -71,7 +78,7 @@ def _store_values() -> list[str]:
         except ValueError:
             host = ""
         values += [host, host.split(".", 1)[0]]
-    return [v.lower() for v in values if len(v) >= 4]
+    return [v.lower() for v in values if len(v) >= 3]
 
 
 def _repeats_store_setting(text: str) -> bool:
@@ -97,26 +104,43 @@ def _declared_days(name: str) -> int | None:
     return days if 0 < days <= 3650 else None
 
 
-def file_storage() -> dict:
-    backend = os.getenv("OBJECT_STORE_BACKEND", "local").strip().lower() or "local"
-    if backend != "s3":
-        return {"kind": "local", "region": None, "encryption": None, "s3_compatible": False}
-    custom = bool(os.getenv("OBJECT_STORE_S3_ENDPOINT", "").strip())
-    region = os.getenv("OBJECT_STORE_S3_REGION", "").strip()
-    region = region if re.fullmatch(r"[a-z]{2}(-[a-z]+)+-\d", region) else None
-    kms = bool(os.getenv("OBJECT_STORE_S3_KMS_KEY_ID", "").strip())
+def _s3_storage(prefix: str) -> dict:
+    custom = any(os.getenv(name, "").strip() for name in (f"{prefix}_ENDPOINT", *_SDK_ENDPOINTS))
+    bucket = os.getenv(f"{prefix}_BUCKET", "").strip()
+    region = os.getenv(f"{prefix}_REGION", "").strip()
+    kms = bool(os.getenv(f"{prefix}_KMS_KEY_ID", "").strip())
+    if not bucket or custom or not _REGION.fullmatch(region) or _repeats_store_setting(region):
+        region = None
     return {
         "kind": "s3",
         "region": region,
-        # Set by the code on every write when a KMS key is configured.
         "encryption": "sse-kms" if kms else None,
         "s3_compatible": custom,
     }
 
 
+def file_storage() -> dict:
+    if selected_backend() == "s3":
+        return _s3_storage("OBJECT_STORE_S3")
+    return {"kind": "local", "region": None, "encryption": None, "s3_compatible": False}
+
+
+def _direct_upload_storage() -> dict | None:
+    if selected_backend() == "local":
+        return None if is_production() else file_storage()
+    try:
+        # Validate the same isolation and required settings as an upload. The
+        # factory constructs the S3 adapter without opening a client.
+        get_direct_upload_store()
+    except DirectUploadStoreConfigurationError:
+        return None
+    return _s3_storage("DIRECT_UPLOAD_S3")
+
+
 def deployment_facts() -> dict:
     return {
         "file_storage": file_storage(),
+        "direct_upload_storage": _direct_upload_storage(),
         "declared": {
             "hosting": _declared_text("DEPLOYMENT_HOSTING"),
             "data_region": _declared_text("DEPLOYMENT_DATA_REGION"),
