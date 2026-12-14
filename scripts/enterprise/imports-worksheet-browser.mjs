@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { checkWorkspace } from "./workspace-browser.mjs";
+import { legacyPairs, legacyStock } from "./worksheet-fixtures.mjs";
 
 const bytes = (s) => createHash("sha256").update(s).digest("hex");
 await checkWorkspace(
-  async ({ p, button, link, section, by, txt, rec, view, clickFor, noClip, open, team }) => {
+  async ({ p, button, link, section, by, txt, rec, view, clickFor, noClip, open, team, req }) => {
     p.setDefaultTimeout(8000);
     const url = "/app/decisions/imports";
     const act = async (name) => button(p, name).click();
@@ -19,19 +20,70 @@ await checkWorkspace(
       await txt(p, "Source lines").waitFor();
       return result.id;
     };
-    async function download(control) {
+    async function download(control, expectedName) {
       const [file] = await Promise.all([p.waitForEvent("download"), control.click()]);
+      if (expectedName && file.suggestedFilename() !== expectedName) throw Error("Unexpected template filename");
       return readFile(await file.path());
     }
+    async function checkTemplate(kind, header, row) {
+      const title = kind === "stock" ? "Stock" : "Pairs";
+      const narrow = kind === "stock" ? 320 : 390;
+      await p.getByRole("combobox", { name: "Calculation" }).selectOption(kind);
+      await noClip(p, narrow, "rtl");
+      await view(p, "template-" + kind + "-" + narrow, true);
+      await noClip(p, 1280);
+      const csv = await download(link(p, "Download CSV template"), kind + "-template.csv");
+      rec(title + " CSV template downloads with only six headers", csv.equals(Buffer.from(header)));
+      rec(
+        title + " template leaves the worksheet empty without sample actions",
+        !(await button(p, "Use sample data").count()) &&
+          !(await link(p, "Download sample").count()) &&
+          !(await p.getByLabel(/^Paste or edit rows/).inputValue()) &&
+          (await button(p, "Check columns").isDisabled()),
+      );
+      await load(csv);
+      await wait("File bytes preserved");
+      await clickFor(p, "Check columns", "/imports/worksheets/columns", 422);
+      await wait("at least one data row");
+      rec(title + " headers alone cannot save a worksheet", !(await button(p, "Save worksheet check").count()));
+      await act("Clear worksheet");
+      const filled = csv.toString() + row;
+      await load(filled);
+      await wait("File bytes preserved");
+      const columns = await map();
+      await by(p, "Worksheet name").fill(title + " from template");
+      await by(p, "Data as of").fill("2026-02-28");
+      const id = await save();
+      await wait("Unverified worksheet");
+      const { evidence, training } = (await req(p, "imports/worksheets/" + id)).data;
+      const [first] = evidence.rows;
+      rec(
+        title + " template maps all six columns and saves only the supplied row",
+        columns.records === 1 && Object.keys(columns.mapping).length === 6 &&
+          evidence.policy.kind === kind && evidence.policy.sample === false && training === false &&
+          evidence.file_sha256 === bytes(filled) && evidence.rows.length === 1 &&
+          (kind === "stock"
+            ? first.values.item === "00007" && first.result.gap === 10
+            : first.values.size === "038" && first.result.starts === 67),
+      );
+      await act("Import history");
+      await act("Check a spreadsheet");
+    }
     await p.goto(url);
+    await txt(p, "Working from a spreadsheet?").waitFor();
+    rec("The import introduction offers no sample", !(await p.getByText(/Try a sample/i).count()));
     await act("Check a spreadsheet");
     rec("An empty check never uploads", await button(p, "Check columns").isDisabled());
-    const sample = await download(link(p, "Download sample"));
-    rec("Reusable sample preserves a leading zero", sample.toString().includes("00007"));
     await view(p, "empty");
-    await load(sample);
+    await checkTemplate("stock", "Part number,Site,On hand,Reserved,Demand,Unit\r\n", "00007,東,1250,260,1000,PCS\r\n");
+    await checkTemplate("pairs", "Style,Site,Size,Good pairs,Yield %,Unit\r\n", "RUN-01,شرق,038,60,90%,PAIR\r\n");
+    await load(legacyStock);
     await wait("Fictional sample");
-    rec("The downloaded sample is still labeled after upload");
+    rec(
+      "A legacy stock download preserves a leading zero",
+      (await p.getByLabel(/^Paste or edit rows/).inputValue()).includes("00007"),
+    );
+    rec("The legacy download is still labeled after upload");
     await act("Clear worksheet");
     const header = "\ufeffفبراير 2026\r\n SKU ;Warehouse;Qty on Hand;Reserved;My demand;UOM;Comment\r\n";
     const first = " 00007;A;1.250;260;1000;PCS;ignored-value\r\n";
@@ -155,8 +207,12 @@ await checkWorkspace(
     await act("Import history");
     await act("Check a spreadsheet");
     await p.getByRole("combobox", { name: "Calculation" }).selectOption("pairs");
-    await act("Use sample data");
+    await load(legacyPairs);
+    await wait("Fictional sample");
     await map();
+    await by(p, "Worksheet name").fill("Practice pairs");
+    await by(p, "Data as of").fill("2026-02-28");
+    await p.getByLabel(/^Available starts/).fill("201");
     await save();
     await wait("180 usable pairs require 201 starts.");
     await wait("Fictional sample");

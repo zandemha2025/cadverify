@@ -2,7 +2,7 @@ import { useState } from "react";
 import { DownloadFile, Field, Problem, Waiting } from "./components";
 import { useRead } from "./data";
 import { stamp } from "./domain";
-import { stock, pairs, type Sheet } from "./import-worksheet-model";
+import { isPracticeWorksheet, stock, pairs, type Sheet } from "./import-worksheet-model";
 
 type Props = { id: string; open: (id: string) => void; correct: (sheet: Sheet) => void };
 const pageSize = 20;
@@ -35,7 +35,7 @@ export function WorksheetReview({ id, open, correct }: Props) {
     <div className="desk-stack">
       <section className="desk-panel desk-stack">
         <small dir="auto">
-          {policy.sample ? "Fictional sample" : "Unverified worksheet"} · Data as of {policy.as_of}
+          {isPracticeWorksheet(record) ? "Fictional sample" : "Unverified worksheet"} · Data as of {policy.as_of}
         </small>
         <h2 dir="auto">{policy.label}</h2>
         {next_id && (

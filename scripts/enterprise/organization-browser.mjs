@@ -1,5 +1,6 @@
 // Exercise the same administrator in two tabs and two organizations with separate histories.
 import { checkWorkspace } from "./workspace-browser.mjs";
+import { uploadPracticeExport } from "./imports-fixture-browser.mjs";
 
 await checkWorkspace(
   async ({ p, team, button, by, rec, view, req, clickFor, txt }) => {
@@ -7,8 +8,7 @@ await checkWorkspace(
     p.setDefaultTimeout(10000);
     await p.goto(url);
     await button(p, "New import").click();
-    const example = await clickFor(p, "Load example", "/samples/sap", 200, "GET");
-    await p.getByText("This example uses fictional records", { exact: false }).waitFor();
+    const example = await uploadPracticeExport({ p, req, rec }, "sap");
     const second = await p.context().newPage();
     second.setDefaultTimeout(10000);
     await second.goto(url);

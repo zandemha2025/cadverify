@@ -5,14 +5,13 @@ import { Field, Problem, Save } from "./components";
 import { useOperation } from "./data";
 import {
   blank,
+  hasImportChanges,
   labels,
-  practice,
   practiceContent,
   preview,
   readContents,
   type Batch,
   type Draft,
-  type Sample,
   type Source,
 } from "./import-model";
 
@@ -32,10 +31,10 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const [issue, warn] = useState("");
   const [reading, setReading] = useState(false);
-  const [confirm, request] = useState<"example" | "clear" | null>(null);
+  const [confirm, request] = useState(false);
   function update(patch: Partial<Draft>) {
     warn("");
-    request(null);
+    request(false);
     op.clear();
     edit({ ...d, ...patch });
   }
@@ -58,31 +57,6 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
       setReading(false);
     }
   }
-  function replace(action: "example" | "clear") {
-    if (
-      confirm !== action &&
-      (d.content ||
-        d.cursor ||
-        d.expected_rows ||
-        d.sites ||
-        d.mapping ||
-        d.as_of ||
-        d.quantities ||
-        d.currencies ||
-        d.catalog ||
-        d.version !== "v1" ||
-        d.freshness !== "168")
-    ) {
-      request(action);
-      return;
-    }
-    if (action === "clear") update(blank(d.source));
-    else
-      void op.run(
-        () => op.call<Sample>("/imports/samples/" + d.source),
-        (sample) => update(practice(sample)),
-      );
-  }
   const busy = reading || op.busy;
   return (
     <form
@@ -102,24 +76,21 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
       <fieldset className="desk-form" disabled={busy}>
         <div className="desk-spread">
           <h2>Source file</h2>
-          <div className="desk-actions">
-            <button type="button" className="btn sm" onClick={() => replace("example")}>
-              Load example
-            </button>
-            <button type="button" className="btn sm" onClick={() => replace("clear")}>
+          {hasImportChanges(d) && !confirm && (
+            <button type="button" className="btn sm" onClick={() => request(true)}>
               Clear fields
             </button>
-          </div>
+          )}
         </div>
         {confirm && (
           <div className="desk-warning desk-stack" role="alert">
-            <p>This replaces the entire draft, including its file.</p>
+            <p>Clear the file and export controls? The selected source will stay the same.</p>
             <div className="desk-actions">
-              <button type="button" className="btn sm" onClick={() => request(null)}>
+              <button type="button" className="btn sm" onClick={() => request(false)}>
                 Keep draft
               </button>
-              <button type="button" className="btn sm" onClick={() => replace(confirm)}>
-                {confirm === "example" ? "Replace with example" : "Clear draft"}
+              <button type="button" className="btn sm" onClick={() => update(blank(d.source))}>
+                Clear draft
               </button>
             </div>
           </div>
@@ -144,8 +115,8 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
         </div>
         {d.training && (
           <p className="desk-warning">
-            This example uses fictional records. Edits and replacement files stay fictional. Select Clear fields
-            before starting with your own records.
+            This draft is marked as fictional. Edits and replacement files keep that label.
+            Select Clear fields before starting with your own records.
           </p>
         )}
         <Field label="Choose file" hint="One UTF-8 file up to 8 MB. You can also paste its contents below.">
@@ -305,7 +276,7 @@ export function ImportForm({ draft: d, edit, review, cancel }: Props) {
       )}
       <Problem error={op.error} />
       <div className="desk-actions">
-        <Save busy={busy} disabled={!!confirm} label="Preview import" />
+        <Save busy={busy} disabled={confirm} label="Preview import" />
         <button className="btn" type="button" disabled={busy} onClick={cancel}>
           Back to history
         </button>

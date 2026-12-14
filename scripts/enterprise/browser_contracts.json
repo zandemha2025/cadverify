@@ -146,11 +146,15 @@
     "artifact": "imports-approved-zoom.png"
   },
   "imports": {
-    "minimum": 157,
+    "minimum": 161,
     "required": [
       "Read-back resolves the same operation once",
       "Reason required even after rollback confirmation",
-      "Another organization cannot reopen a known snapshot"
+      "Another organization cannot reopen a known snapshot",
+      "Empty history directs administrators to their own files",
+      "New import starts blank without requesting or offering an example",
+      "Keeping a draft preserves the rejected file and its practice warning",
+      "Clearing removes the file, controls and practice flag but keeps the source"
     ],
     "artifact": "history-mobile.png"
   },
@@ -164,12 +168,21 @@
     "artifact": "reviewed.png"
   },
   "imports-worksheet": {
-    "minimum": 33,
+    "minimum": 52,
     "required": [
       "Corrected source bytes and earlier proof are traceable",
       "Corrected result survives a fresh history load",
       "Invalid UTF-8 never resubmits the prior file",
-      "One-line files retain a singular count and the actual shortage"
+      "One-line files retain a singular count and the actual shortage",
+      "Stock CSV template downloads with only six headers",
+      "Stock template maps all six columns and saves only the supplied row",
+      "Stock headers alone cannot save a worksheet",
+      "Stock template leaves the worksheet empty without sample actions",
+      "Pairs CSV template downloads with only six headers",
+      "Pairs template maps all six columns and saves only the supplied row",
+      "Pairs headers alone cannot save a worksheet",
+      "Pairs template leaves the worksheet empty without sample actions",
+      "The import introduction offers no sample"
     ],
     "artifact": "held.png"
   },
@@ -375,14 +388,16 @@
     "artifact": "practice-1280.png"
   },
   "imports-practice": {
-    "minimum": 31,
+    "minimum": 34,
     "artifact": "zoom.png",
     "required": [
       "Replacing the file and retrying preserves practice provenance and identity",
       "Refresh recovers the exact active practice snapshot",
       "A stale ordinary preview cannot mix with a committed exercise",
       "Exactly one active source survives the two publication attempts",
-      "The full zoomed viewport shows the practice quotation warning"
+      "The full zoomed viewport shows the practice quotation warning",
+      "An ordinary file shows no practice warning",
+      "A normalized practice marker also blocks an ordinary correction"
     ]
   },
   "plant": {
@@ -508,7 +523,7 @@
     ]
   },
   "assembly": {
-    "minimum": 75,
+    "minimum": 76,
     "artifact": "pairs.png",
     "required": [
       "All 44 candidates were measured",
@@ -525,7 +540,8 @@
       "A rejected solid cannot use a matching catalog estimate",
       "An empty partial scan makes no clearance claim",
       "The earlier workspace also opens a measured neighbor",
-      "The earlier workspace shows the same priced rod and rate card"
+      "The earlier workspace shows the same priced rod and rate card",
+      "The assembly redraws on selection and stops drawing at rest"
     ]
   },
   "key": {

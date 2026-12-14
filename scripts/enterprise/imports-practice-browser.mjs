@@ -1,5 +1,7 @@
 // Run only against workspace_lab's loopback fixture. Ordinary exports below are generated test data too.
 import { checkWorkspace } from "./workspace-browser.mjs";
+import { attachExport, uploadPracticeExport } from "./imports-fixture-browser.mjs";
+import { legacyStock } from "./worksheet-fixtures.mjs";
 
 const previewOnly = process.env.EXPECT_PRACTICE_PREVIEW_ONLY === "1";
 
@@ -25,15 +27,17 @@ await checkWorkspace(
     await p.goto(path);
     await txt(p, "No imports yet").waitFor();
     await press("Check a spreadsheet");
-    await press("Use sample data");
+    await box(/Paste or edit rows/).fill(legacyStock);
     await has(p, "Fictional sample.");
     const stock = await box(/Paste or edit rows/).inputValue();
     rec("Keyboard starts a marked stock exercise from an empty history", stock.includes("ScaleCAD practice only"));
     await clickFor(p, "Check columns", "/imports/worksheets/columns");
+    await box("Worksheet name").fill("Practice stock");
+    await p.getByLabel("Data as of", { exact: true }).fill("2026-02-28");
     const sheet = await clickFor(p, "Save worksheet check", "/imports/worksheets", 201);
     await txt(p, "Source lines").waitFor();
     const saved = (await req(p, "imports/worksheets/" + sheet.id)).data;
-    rec("Practice worksheet retains its evidence label", saved.evidence.policy.sample);
+    rec("Practice worksheet retains its evidence label", saved.training && saved.evidence.policy.sample);
     await view(p, "worksheet");
     await press("Import history");
     await history(p, "Practice stock").getByText(/Fictional sample/).waitFor();
@@ -58,15 +62,17 @@ await checkWorkspace(
     rec("Sample cannot supersede an ordinary worksheet", await button(p, "Check columns").isDisabled());
     await view(p, "mixed");
     await press("Clear worksheet");
+    await box(/Paste or edit rows/).fill(stock.replace("ScaleCAD practice only", "ScaleCAD_Practice-Only"));
+    await has(p, "A sample cannot replace your worksheet");
+    rec("A normalized practice marker also blocks an ordinary correction", await button(p, "Check columns").isDisabled());
+    await press("Clear worksheet");
     await box(/Paste or edit rows/).fill("SKU,Required\nA,2");
     rec("Clearing restores ordinary corrections", await button(p, "Check columns").isEnabled());
     await press("Clear worksheet");
     await press("Back to history");
 
     await press("New import");
-    await p.getByRole("combobox", { name: /^Source/ }).selectOption("sourcing");
-    const sample = await clickFor(p, "Load example", "/samples/sourcing", 200, "GET");
-    await has(p, "This example uses fictional records");
+    const sample = await uploadPracticeExport({ p, req, rec }, "sourcing");
     const rows = JSON.parse(sample.content);
     rec("Each example quote carries a practice marker", sample.training && rows.every((r) => r["ScaleCAD practice only"] === "Yes"));
     for (const row of rows) delete row["ScaleCAD practice only"];
@@ -115,9 +121,11 @@ await checkWorkspace(
     await view(p, "quotes");
 
     // Stage a separate file while the organization has no active source.
-    const { data: ordinary, status } = await req(p, "imports/preview", "POST", {
+    const ownFile = await p.context().newPage();
+    await ownFile.goto(path);
+    await button(ownFile, "New import").click();
+    await attachExport(ownFile, {
       source: "sap",
-      schema_version: 1,
       as_of: sample.as_of,
       cursor: "buyer-export-1",
       expected_rows: 1,
@@ -126,7 +134,11 @@ await checkWorkspace(
       format: "csv",
       content: "kind,source_key,revision,event_time,site_id,part_id,description\nproduct,abc,1,2020-01-01T00:00:00Z,BR-01,ABC,Inventory item\n",
     });
-    rec("A practice preview leaves ordinary publication available", status === 201 && !ordinary.training && ordinary.publishable);
+    rec("An ordinary file shows no practice warning", !(await ownFile.getByText(/marked as fictional/).count()));
+    const ordinary = await clickFor(ownFile, "Preview import", "/imports/preview", 201);
+    await has(ownFile, "Reconciliation");
+    rec("A practice preview leaves ordinary publication available", !ordinary.training && ordinary.publishable);
+    await ownFile.close();
     const second = await open(team.deputy, 390, 844);
     await second.goto(path);
     const ordinaryCard = history(second, "buyer-export-1");

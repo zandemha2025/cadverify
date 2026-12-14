@@ -1,4 +1,5 @@
 import { approvedUse } from "./approved-use.mjs";
+import { uploadPracticeExport } from "./imports-fixture-browser.mjs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
 // Two admins in separate signed browser sessions. No vendor traffic or email.
@@ -22,9 +23,7 @@ await checkWorkspace(async (workspace) => {
   const stage = async (source, corrected = false) => {
     await p.goto(path);
     await button(p, "New import").click();
-    await p.getByRole("combobox", { name: /^Source/ }).selectOption(source);
-    const example = await clickFor(p, "Load example", "/samples/" + source, 200, "GET");
-    await p.getByText("This example uses fictional records", { exact: false }).first().waitFor();
+    const example = await uploadPracticeExport(workspace, source);
     const [header, ...lines] = example.content.trimEnd().split("\n");
     const rows = lines.map((line) => {
       // This local CSV sample contains no quoted fields.

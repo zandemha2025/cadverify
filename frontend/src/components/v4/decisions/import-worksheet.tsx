@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
 import { Field, Problem, Save } from "./components";
 import { useOperation } from "./data";
-import { practiceContent, readContents } from "./import-model";
+import { isPracticeColumn, practiceContent, readContents } from "./import-model";
 import {
+  isPracticeWorksheet,
   pairs,
   stock,
-  samples,
-  sampleName,
+  templates,
   separator,
   type Sheet,
   type Kind,
@@ -36,8 +36,9 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
   const [reading, read] = useState(false);
   const [error, warn] = useState("");
   const [file, setFile] = useState("");
-  const [sample, practice] = useState(basis?.sample ?? false);
-  const mixed = !!basis && !basis.sample && sample;
+  const priorSample = isPracticeWorksheet(prior);
+  const [sample, practice] = useState(priorSample);
+  const mixed = !!basis && !priorSample && sample;
   const [columns, inspect] = useState<Columns | null>(null);
   const [mapping, map] = useState<Record<string, string>>({});
   const [site, location] = useState(basis?.single_site ?? "");
@@ -48,7 +49,7 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
   const fields = kind === "stock" ? stock : pairs;
   const busy = reading || op.busy;
   const selection = { content, delimiter, kind, header: Number(header) };
-  const fileUrl = "data:text/plain;charset=utf-8," + encodeURIComponent(samples[kind]);
+  const fileUrl = "data:text/csv;charset=utf-8," + encodeURIComponent(templates[kind]);
 
   function revise() {
     inspect(null);
@@ -57,7 +58,7 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
   }
   function replaceText(text: string, filename = "") {
     revise();
-    if (practiceContent(text)) practice(true);
+    if (practiceContent(text, Number(header))) practice(true);
     setContent(text);
     setFile(filename);
     mark(!!text);
@@ -76,18 +77,9 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
       read(false);
     }
   }
-  function train() {
-    replaceText(samples[kind], sampleName(kind));
-    separate(kind === "stock" ? "comma" : "tab");
-    line("1");
-    format("plain");
-    date("2026-02-28");
-    name(kind === "stock" ? "Practice stock" : "Practice pairs");
-    limit(kind === "stock" ? "" : "201");
-  }
   function reset() {
     replaceText("");
-    practice(basis?.sample ?? false);
+    practice(priorSample);
     if (!basis) {
       name("");
       date("");
@@ -105,6 +97,7 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
     void op.run(
       () => op.submit<Columns>("/imports/worksheets/columns", selection),
       (result) => {
+        if (result.headers.some(isPracticeColumn)) practice(true);
         const next = { ...result.mapping };
         if (basis) {
           for (const [key, field] of Object.entries(basis.mapping)) {
@@ -172,17 +165,17 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
         </Field>
         <p>
           {kind === "stock"
-            ? "One row per site and part. The demand column must exclude existing reservations. Use pieces only."
-            : "One row per site, style and size. Count usable pairs. Enter yield as a whole percentage, such as 90%."}
+            ? "Use one row per site and part. Exclude existing reservations from demand. Enter PCS for individual pieces."
+            : "Use one row per site, style and size. Enter PAIR for usable pairs and yield as a whole percent from 1 to 100."}
         </p>
+        {!content && (
+          <p>
+            The template contains column names only. Format part numbers and sizes as text to keep leading zeros.
+          </p>
+        )}
         <div className="desk-actions">
-          {!basis && !content && !sample && (
-            <button type="button" className="btn sm" onClick={train}>
-              Use sample data
-            </button>
-          )}
-          <a className="btn sm" href={fileUrl} download={sampleName(kind)}>
-            Download sample
+          <a className="btn sm" href={fileUrl} download={kind + "-template.csv"}>
+            Download CSV template
           </a>
           {(!!content || sample) && (
             <button type="button" className="btn sm" onClick={reset}>
@@ -257,6 +250,7 @@ export function Worksheet({ prior, done, cancel, mark }: Props) {
               value={header}
               onChange={(e) => {
                 revise();
+                if (practiceContent(content, Number(e.target.value))) practice(true);
                 line(e.target.value);
               }}
             />

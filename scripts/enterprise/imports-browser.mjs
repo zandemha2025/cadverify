@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { attachExport, uploadPracticeExport } from "./imports-fixture-browser.mjs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
 await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, clickFor, section, noClip }) => {
@@ -12,18 +13,23 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
   const choose = (page, name) => page.getByRole("combobox", { name });
   const field = (page, name) => page.getByRole("textbox", { name });
   const check = (page, name) => page.getByRole("checkbox", { name });
-  const example = async (code) => {
-    await button(p, "New import").click();
-    await choose(p, /^Source/).selectOption(code);
-    const ex = await clickFor(p, "Load example", "/samples/" + code, 200, "GET");
-    await has(p, "This example uses fictional records");
+  const attach = async (code) => {
+    const ex = await uploadPracticeExport({ p, req, rec }, code);
     rec(
       code + " has the exported control values",
       (await field(p, "File contents").inputValue()) === ex.content &&
+        (await choose(p, /^Format/).inputValue()) === ex.format &&
+        (await field(p, /^Exported at/).inputValue()) === ex.as_of &&
+        (await p.getByRole("spinbutton", { name: /^Expected rows/ }).inputValue()) === String(ex.expected_rows) &&
+        (await field(p, /^Allowed facilities/).inputValue()) === ex.allowed_sites.join("\n") &&
         (await field(p, /Cursor/).inputValue()) === ex.cursor &&
         (await check(p, /This export includes/).isChecked()),
     );
     return ex;
+  };
+  const start = async (code) => {
+    await button(p, "New import").click();
+    return attach(code);
   };
   const preview = async () => {
     const draft = await clickFor(p, "Preview import", "/imports/preview", 201);
@@ -63,10 +69,30 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
       .click();
     await has(page, "Reconciliation");
   };
+  let sampleRequests = 0;
+  const trackSamples = (request) => {
+    if (new URL(request.url()).pathname.includes("/imports/samples/")) sampleRequests++;
+  };
+  p.on("request", trackSamples);
   await go(p);
   await txt(p, "No imports yet").waitFor();
   rec("Admin starts with an empty scoped history");
-  const ex = await example("sap");
+  rec(
+    "Empty history directs administrators to their own files",
+    (await p.getByText(/review a CSV or JSON export/).isVisible()) &&
+      !(await p.getByText(/Load example|review fictional records/i).count()),
+  );
+  await button(p, "New import").click();
+  await field(p, "File contents").waitFor();
+  p.off("request", trackSamples);
+  rec(
+    "New import starts blank without requesting or offering an example",
+    sampleRequests === 0 && !(await button(p, "Load example").count()) &&
+      !(await field(p, "File contents").inputValue()) && !(await field(p, /Cursor/).inputValue()) &&
+      !(await check(p, /This export includes/).isChecked()),
+  );
+  await view(p, "new-import", true);
+  const ex = await attach("sap");
   await noClip(p, 320);
   await noClip(p, 390, "rtl");
   await noClip(p, 1280);
@@ -246,7 +272,7 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
   );
   await history(p);
 
-  await example("sap");
+  await start("sap");
   const edited = ex.content.replace("Training label holder", "Updated training label");
   await field(p, /Cursor/).fill("next-page");
   await field(p, "File contents").fill(edited);
@@ -298,7 +324,7 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
     quality: (s) => !s.release_authorized && s.held_lots.join() === "H-02",
   };
   for (const [code, evaluate] of Object.entries(comparisons)) {
-    const fixture = await example(code);
+    const fixture = await start(code);
     if (code === "windchill") {
       const without = JSON.parse(fixture.content).filter((line) => line.source_key !== "insert");
       await field(p, "File contents").fill(JSON.stringify(without));
@@ -310,9 +336,25 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
           blocked.rejects.some((r) => r.key === "line-1" && r.reason === "Missing critical BOM child"),
       );
       await edit();
-      await button(p, "Load example").click();
-      await button(p, "Replace with example").click();
-      await has(p, "This example uses fictional records");
+      await button(p, "Clear fields").click();
+      await button(p, "Keep draft").click();
+      rec(
+        "Keeping a draft preserves the rejected file and its practice warning",
+        (await field(p, "File contents").inputValue()) === JSON.stringify(without) &&
+          (await p.getByText("This draft is marked as fictional.").isVisible()),
+      );
+      await button(p, "Clear fields").click();
+      await button(p, "Clear draft").click();
+      rec(
+        "Clearing removes the file, controls and practice flag but keeps the source",
+        (await choose(p, /^Source/).inputValue()) === code &&
+          !(await field(p, "File contents").inputValue()) &&
+          !(await field(p, /Cursor/).inputValue()) &&
+          !(await check(p, /This export includes/).isChecked()) &&
+          !(await p.getByText("This draft is marked as fictional.").count()),
+      );
+      await attachExport(p, fixture);
+      await has(p, "This draft is marked as fictional.");
     }
     const batch = await preview();
     if (code === "quality") {
@@ -378,7 +420,7 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
     (await req(p, "imports/" + pending.id)).data.simulation.proposals.length === 4,
   );
   await history(p);
-  await example("sap");
+  await start("sap");
   await field(p, /Cursor/).fill("Later export");
   const replacement = await preview();
   await publish(replacement);
@@ -400,7 +442,7 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
   );
   await view(p, "historical-readback", true);
   await history(p);
-  await example("sap");
+  await start("sap");
   const lines = ex.content.trimEnd().split("\n");
   const extra = Array.from({ length: 95 }, (_, i) => lines[1].replaceAll("000017", String(200 + i).padStart(6, "0")));
   await field(p, /Cursor/).fill("ملف تدريب · " + "長い資料番号".repeat(18));

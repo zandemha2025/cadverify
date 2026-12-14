@@ -1,6 +1,7 @@
 // A private launcher for synthetic workshops. No route is added to the deployed site.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { legacyStock } from "./worksheet-fixtures.mjs";
 import { approvedUse } from "./approved-use.mjs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
@@ -14,7 +15,8 @@ await checkWorkspace(
     const { approved } = await approvedUse(workspace);
     const start = new URL("/__practice", base).href;
     const use = "usages/" + approved.id;
-    const html = await readFile(new URL("./practice.html", import.meta.url), "utf8");
+    const guide = await readFile(new URL("./practice.html", import.meta.url), "utf8");
+    const html = guide.replace("WORKSHEET_ROWS", () => legacyStock.replaceAll("&", "&amp;").replaceAll("<", "&lt;"));
     const deadline = Date.now() + minutes * 60000;
     let review;
     let end;
@@ -147,11 +149,16 @@ await checkWorkspace(
       );
       await review.context().close();
 
+      await section(p, "Practice rows").click();
+      const rows = await by(p, "Practice rows").inputValue();
+      assert.equal(rows, legacyStock.replaceAll("\r\n", "\n"));
       const sheet = await launch("Spreadsheet");
       await button(sheet, "Check a spreadsheet").click();
-      await button(sheet, "Use sample data").click();
+      await sheet.getByLabel(/^Paste or edit rows/).fill(rows);
       await clickFor(sheet, "Check columns", "/imports/worksheets/columns");
       await sheet.getByText("Fictional sample").first().waitFor();
+      await by(sheet, "Worksheet name").fill("Practice stock");
+      await by(sheet, "Data as of").fill("2026-02-28");
       await clickFor(sheet, "Save worksheet check", "/imports/worksheets", 201);
       await txt(sheet, "Source lines").waitFor();
       rec("The checked worksheet shows its source lines in the disposable workshop");

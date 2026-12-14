@@ -11,7 +11,7 @@ import { ImportReview } from "./import-review";
 import { Worksheet } from "./import-worksheet";
 import type { Sheet } from "./import-worksheet-model";
 import { WorksheetReview } from "./import-worksheet-review";
-import { batchState, blank, labels, type Batch, type Draft } from "./import-model";
+import { batchState, blank, hasImportChanges, labels, type Batch, type Draft } from "./import-model";
 
 type Screen = "history" | "upload" | "review" | "worksheet" | "result";
 type HistoryBatch = Batch | (Omit<Batch, "source"> & { source: "worksheet" });
@@ -146,8 +146,8 @@ function Imports({ actor }: { actor: number }) {
                 <div className="desk-panel desk-stack">
                   <h2>Working from a spreadsheet?</h2>
                   <p>
-                    Find stock shortages or calculate how many pairs to start. Try a sample or use your own
-                    CSV without supplier prices.
+                    Use your spreadsheet to find stock shortages or calculate how many pairs to start.
+                    No supplier prices needed.
                   </p>
                   <div className="desk-actions">
                     <button className="btn sm" onClick={() => worksheet(null)}>
@@ -159,8 +159,8 @@ function Imports({ actor }: { actor: number }) {
               {list.data.imports.length === 0 ? (
                 <Empty title="No imports yet">
                   <p>
-                    Choose New import, then Load example to review fictional records. You can start without a
-                    vendor login or supplier prices.
+                    Choose {draft ? "Resume draft" : "New import"} to review a CSV or JSON export from your
+                    system. You can upload a file or paste its contents.
                   </p>
                 </Empty>
               ) : (
@@ -252,7 +252,7 @@ function Imports({ actor }: { actor: number }) {
           draft={draft}
           edit={(next) => {
             edit(next);
-            mark(Boolean(next.content || next.cursor || next.as_of));
+            mark(hasImportChanges(next));
           }}
           review={(batch) => {
             if (batch.training && !draft.training) edit({ ...draft, training: true });

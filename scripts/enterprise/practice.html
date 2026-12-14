@@ -134,6 +134,22 @@
       li a {
         justify-self: stretch;
       }
+      details {
+        margin-top: 0.5em;
+        min-width: 0;
+      }
+      summary {
+        display: list-item;
+        min-height: 44px;
+        padding: 0.6em 0;
+        cursor: pointer;
+      }
+      textarea {
+        display: block;
+        width: 100%;
+        resize: vertical;
+        font-size: 1rem;
+      }
       .roles {
         display: grid;
         gap: 0.5em;
@@ -293,7 +309,17 @@
           <li>
             <span aria-hidden="true" class="num">04</span>
             <h2>Can you trace a number?</h2>
-            <p>Choose “Check a spreadsheet” and “Use sample data”. Check the columns, save the check and find out why part 00007 runs short.</p>
+            <div>
+              <p>
+                Copy the rows below. Choose “Check a spreadsheet” and paste them into “Paste or edit rows”.
+                Check the columns, name the sheet “Practice stock” and use February 28, 2026 as the data date.
+                Save the check and find out why part 00007 runs short.
+              </p>
+              <details>
+                <summary>Practice rows</summary>
+                <textarea aria-label="Practice rows" readonly rows="5" wrap="off">WORKSHEET_ROWS</textarea>
+              </details>
+            </div>
             <a href="/app/decisions/imports" target="_blank" rel="noopener">Spreadsheet</a>
           </li>
         </ol>

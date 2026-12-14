@@ -562,6 +562,11 @@ jobs:
             ${{ runner.temp }}/decision-proof/fusion-guide/*.png
             ${{ runner.temp }}/decision-proof/assembly/*.json
             ${{ runner.temp }}/decision-proof/assembly/*.png
+            ${{ runner.temp }}/decision-proof/imports/new-import.png
+            ${{ runner.temp }}/decision-proof/imports-worksheet/template-*.png
+            ${{ runner.temp }}/decision-proof/imports-worksheet/held.png
+            ${{ runner.temp }}/decision-proof/imports-practice/worksheet.png
+            ${{ runner.temp }}/decision-proof/practice/practice-*.png
             ${{ runner.temp }}/decision-proof/basis/*.json
             ${{ runner.temp }}/decision-proof/basis/*.png
             ${{ runner.temp }}/decision-proof/industrial/calendar-*.png

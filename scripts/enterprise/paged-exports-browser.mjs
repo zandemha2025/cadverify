@@ -96,7 +96,7 @@ await checkWorkspace(
       await button(p, "New import").click();
       await p.getByRole("combobox", { name: /^Source/ }).selectOption({ label: values.Source });
       await p.getByLabel(/^Choose file/).setInputFiles(csv);
-      await p.getByText("This example uses fictional records").waitFor();
+      await p.getByText("This draft is marked as fictional.").waitFor();
       const fill = (name, value) => p.getByRole("textbox", { name }).fill(value);
       await fill(/^Exported at/, values["Exported at"]);
       await fill(/^Cursor/, values.Cursor);

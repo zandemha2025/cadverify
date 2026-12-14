@@ -9,18 +9,14 @@ export const labels = {
 
 export type Source = keyof typeof labels;
 type Format = "csv" | "json";
-export type Sample = {
+export type Draft = {
   source: Source;
   schema_version: 1;
   as_of: string;
   cursor: string;
   complete: boolean;
-  expected_rows: number;
   format: Format;
   content: string;
-  allowed_sites: string[];
-};
-export type Draft = Omit<Sample, "allowed_sites" | "expected_rows"> & {
   expected_rows: string;
   sites: string;
   freshness: string;
@@ -151,14 +147,9 @@ export function blank(source: Source = "sap"): Draft {
     training: false,
   };
 }
-export function practice({ allowed_sites, expected_rows, ...sample }: Sample): Draft {
-  return {
-    ...blank(),
-    ...sample,
-    expected_rows: String(expected_rows),
-    sites: allowed_sites.join("\n"),
-    training: true,
-  };
+export function hasImportChanges(draft: Draft) {
+  const empty = blank(draft.source);
+  return (Object.keys(empty) as (keyof Draft)[]).some((key) => draft[key] !== empty[key]);
 }
 const lines = (value: string) =>
   value

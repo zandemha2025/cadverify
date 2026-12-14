@@ -34,6 +34,7 @@ type Entry = {
 };
 export type Sheet = {
   id: string;
+  training?: boolean;
   created_at: string;
   actor: number;
   next_id: string | null;
@@ -72,15 +73,15 @@ export const pairs = {
   unit: "Unit",
 };
 
-export const samples = {
-  stock:
-    "SKU,Warehouse,Qty on hand,Reserved,Required,UOM,ScaleCAD practice only\r\n00007,East,1250,260,1000,PCS,Yes\r\n00008,East,20,0,10,PCS,Yes\r\n",
-  pairs:
-    "Style\tLocation\tSize\tGood pairs\tYield %\tUnit\tScaleCAD practice only\r\nRUN-01\tEast\t038\t60\t90%\tPAIR\tYes\r\nRUN-01\tEast\t040\t120\t90%\tPAIR\tYes\r\n",
+export const templates: Record<Kind, string> = {
+  stock: "Part number,Site,On hand,Reserved,Demand,Unit\r\n",
+  pairs: "Style,Site,Size,Good pairs,Yield %,Unit\r\n",
 };
-export function sampleName(kind: Kind) {
-  return kind === "stock" ? "stock-example.csv" : "pairs-example.tsv";
+
+export function isPracticeWorksheet(sheet: Sheet | null) {
+  return Boolean(sheet?.training || sheet?.evidence.policy.sample);
 }
+
 export function separator(text: string): Separator {
   const first = text.slice(0, 5000).split(/\r?\n/).slice(0, 20);
   const count = (c: string) => first.reduce((n, line) => n + line.split(c).length - 1, 0);

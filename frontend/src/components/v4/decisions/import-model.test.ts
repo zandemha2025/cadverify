@@ -1,23 +1,38 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  blank, isPracticeColumn, pageCount, practice, practiceContent, preview, readContents, resultUnknown, type Sample,
+  blank, hasImportChanges, isPracticeColumn, labels, pageCount, practiceContent, preview, readContents,
+  resultUnknown, type Source,
 } from "./import-model.ts";
 
-const sample: Sample = {
-  source: "sap",
-  format: "csv",
-  schema_version: 1,
+const draft = {
+  ...blank(),
   cursor: "00091",
   as_of: "2026-02-27T00:30:10+03:00",
-  expected_rows: 1,
-  allowed_sites: ["0001"],
+  expected_rows: "1",
+  sites: "0001",
   content: "part_id\r\n000014\r\n",
   complete: true,
+  training: true,
 };
 
+test("every source starts empty and clearing removes all supplied controls and practice status", () => {
+  for (const source of Object.keys(labels) as Source[]) {
+    const fresh = blank(source);
+    assert.equal(fresh.source, source);
+    for (const value of [fresh.content, fresh.fileName, fresh.cursor, fresh.as_of, fresh.expected_rows, fresh.sites]) {
+      assert.equal(value, "");
+    }
+    assert.equal(fresh.training, false);
+    assert.equal(fresh.complete, false);
+    assert.equal(hasImportChanges(fresh), false);
+    for (const change of [{ content: "data" }, { complete: true }, { training: true }, { sites: "東京" }]) {
+      assert.equal(hasImportChanges({ ...fresh, ...change }), true);
+    }
+  }
+});
+
 test("export controls keep IDs, original offsets and decimal strings without UI-only metadata", () => {
-  const draft = practice(sample);
   const body = preview({
     ...draft,
     quantities: "stock/EA=0\norder/EA=50",
@@ -25,7 +40,15 @@ test("export controls keep IDs, original offsets and decimal strings without UI-
     mapping: "SKU=part_id",
   });
   assert.deepEqual(body, {
-    ...sample,
+    source: "sap",
+    format: "csv",
+    schema_version: 1,
+    cursor: "00091",
+    as_of: "2026-02-27T00:30:10+03:00",
+    expected_rows: 1,
+    allowed_sites: ["0001"],
+    content: "part_id\r\n000014\r\n",
+    complete: true,
     training: true,
     quantity_totals: { "stock/EA": "0", "order/EA": "50" },
     currency_totals: { SAR: "000.10", USD: "16.00" },
@@ -34,10 +57,8 @@ test("export controls keep IDs, original offsets and decimal strings without UI-
     freshness_hours: 168,
     catalog_revision: null,
   });
-  assert.equal(blank().complete, false);
 });
 test("a practice edit stays fictional and a cleared ordinary draft omits the practice flag", () => {
-  const draft = practice(sample);
   const corrected = { ...draft, cursor: "corrected", content: "part_id\n000018" };
   assert.equal(preview(corrected).training, true);
   const normal = { ...corrected, training: false };
@@ -59,7 +80,6 @@ test("reformatted worksheet headers keep their practice warning across export fo
   assert.equal(isPracticeColumn("ScaleCAD_Practice-Only"), true);
 });
 test("ambiguous controls and local timestamps are never sent", () => {
-  const draft = practice(sample);
   for (const override of [
     { currencies: "USD=1\n USD = 2" },
     { quantities: "qty=1=2" },
@@ -73,7 +93,7 @@ test("ambiguous controls and local timestamps are never sent", () => {
   }
 });
 test("file hashing retains UTF-8 preamble, CRLF and trailing line", async () => {
-  const data = "\ufeff" + sample.content;
+  const data = "\ufeff" + draft.content;
   assert.equal(await readContents(new Blob([data])), data);
   await assert.rejects(readContents(new Blob([new Uint8Array([0xc0, 0x80])])), /UTF-8/);
   await assert.rejects(readContents(new Blob([])), /nonempty/);

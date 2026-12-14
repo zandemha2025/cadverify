@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { approvedUse } from "./approved-use.mjs";
+import { uploadPracticeExport } from "./imports-fixture-browser.mjs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
 await checkWorkspace(
@@ -116,9 +117,7 @@ await checkWorkspace(
     async function publish(source, update = 0) {
       await p.goto("/app/decisions/imports");
       await button(p, "New import").click();
-      await p.getByRole("combobox", { name: /^Source/ }).selectOption(source);
-      const example = await clickFor(p, "Load example", "/samples/" + source, 200, "GET");
-      await p.getByText("This example uses fictional records", { exact: false }).first().waitFor();
+      const example = await uploadPracticeExport(workspace, source);
       let rows;
       if (example.format === "csv") {
         const [header, ...lines] = example.content.trimEnd().split("\n");
