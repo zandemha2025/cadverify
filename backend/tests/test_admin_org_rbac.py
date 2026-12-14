@@ -210,6 +210,15 @@ async def test_admin_org_rbac_matrix():
             )
             assert r.status_code == 403
 
+            async def dashboard_versions():
+                async with eng.get_session_factory()() as session:
+                    result = await session.execute(
+                        text("SELECT id, session_version FROM users WHERE id IN (:a, :b)"),
+                        {"a": a_member, "b": b_admin},
+                    )
+                    return dict(result.all())
+
+            before = await dashboard_versions()
             # Only platform superadmin can change the global role.
             _act_as(app, superadmin, "superadmin")
             r = await ac.patch(
@@ -217,6 +226,10 @@ async def test_admin_org_rbac_matrix():
             )
             assert r.status_code == 200
             assert r.json()["role"] == "viewer"
+            assert await dashboard_versions() == {**before, a_member: before[a_member] + 1}
+            retry = await ac.patch(f"/api/v1/admin/users/{a_member}/role", json={"role": "viewer"})
+            assert retry.status_code == 200
+            assert await dashboard_versions() == {**before, a_member: before[a_member] + 1}
 
             # Verify persistence + that B was untouched.
             async with eng.get_session_factory()() as s2:

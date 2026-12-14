@@ -218,7 +218,10 @@
     ],
     "tests": [
       "backend/tests/test_identity_lifecycle_pg.py::test_directory_key_rotation_respects_tightened_policy",
-      "backend/tests/test_identity_lifecycle_pg.py::test_delayed_role_sync_cannot_restore_a_suspended_member"
+      "backend/tests/test_identity_lifecycle_pg.py::test_delayed_role_sync_cannot_restore_a_suspended_member",
+      "backend/tests/test_audit.py::test_platform_role_change_retires_old_dashboard_sessions_once",
+      "backend/tests/test_admin_org_rbac.py::test_admin_org_rbac_matrix",
+      "frontend/src/components/v4/account/derive.test.ts::a global role change warns about all organizations and the next sign-in"
     ],
     "gap": "Exercise key rotation and delayed membership updates with the customer's identity provider."
   },

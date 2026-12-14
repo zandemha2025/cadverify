@@ -70,13 +70,14 @@ export function orgRoleLocked(target: { role: OrgRole }, adminCount: number): bo
 }
 
 export function workspaceRoleChange(target: { email: string }, next: string): { question: string; detail: string } {
-  const detail =
+  const effect =
     next === "viewer"
-      ? "Viewers can’t check parts or save decisions, in every organization they belong to."
-      : next === "admin"
-        ? "Workspace admins can change rates and approvals, in every organization they belong to."
-        : "Analysts can check parts and save decisions, in every organization they belong to.";
-  return { question: `Change ${target.email}’s workspace role to ${roleName(next)}?`, detail };
+      ? "They won’t be able to check new parts or save decisions."
+      : "Their organization permissions still determine what they can change.";
+  return {
+    question: `Change ${target.email}’s workspace role to ${roleName(next)}?`,
+    detail: `This affects every organization they belong to. ${effect} They’ll need to sign in again on all devices.`,
+  };
 }
 
 export function inviteChip(status: string): { tone: "ok" | "warn" | "bad" | "unk"; label: string } {

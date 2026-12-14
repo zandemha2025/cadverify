@@ -16,6 +16,7 @@ The automatic browser loop covers sharing and supplier quotes. HTTP tests cover 
 ## Price history and managed sessions
 
 * In the hosted `decision-browser.mjs` run, change the tolerance for a 250-unit order. Require no current price. Compare **Historical output** with the original unit price, lot, snapshot digest and reviews. In `backend/tests/test_usage_price_scope.py` and `test_usages_pg.py`, try an incomplete blank, a hold that exists only on one option and a changed requirements digest. None can supply a historical price. The source record still shows how the estimate was calculated.
+* In `test_admin_org_rbac.py`, have the platform administrator change a disposable analyst to viewer. Check that only this account’s session version increases and a repeat changes nothing. In `test_audit.py`, fail the audit write and confirm no commit.
 * In `backend/tests/test_identity_lifecycle_pg.py`, use the simulated identity provider and select **Sign out other browsers**. The replacement session must still meet the organization’s sign-in policy. Both prior sessions must fail. Race a revocation against rotation. Check that rotation cannot refresh the time of a local recovery code. This exercise cannot verify the customer’s identity provider.
 
 ## Plan with incomplete records

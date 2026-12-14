@@ -15,6 +15,8 @@ Suspend the directory identity first. A delayed group update, a sign-in group ma
 
 Before requiring OIDC MFA, select a separate local recovery administrator with a password and an enrolled authenticator. The owner must enable the policy from a session with the expected signed MFA claim. Test the provider's actual policy separately. In a recovery exercise, the designated administrator signs in locally with a fresh authenticator code and confirms **Restore standard sign-in** for that organization within 15 minutes. The recovery form accepts neither a backup code session nor the previous confirmation after restoration. Review the emergency change before restoring the strict policy.
 
+Changing a user’s global platform role ends their existing dashboard sessions in every organization. The administrator sees this consequence before confirming. The next request with an old session requires sign-in. Repeating the same role leaves the session version unchanged. The [two-organization check](../../backend/tests/test_admin_org_rbac.py) compares both users’ versions after the change and a retry. Organization membership changes and API keys follow separate rules.
+
 **Sign out other browsers** invalidates the old sessions and replaces the current one. A verified OIDC sign-in keeps its original timestamp and proof. A local session loses its recovery proof, so the administrator must verify again for recovery. If another action has already revoked this session, sign in again.
 
 ## Run a disposable local check

@@ -21,6 +21,7 @@ import {
   kindName,
   notificationHref,
   orgRoleChange,
+  workspaceRoleChange,
   orgRoleLocked,
   partOf,
   passwordProblem,
@@ -282,4 +283,12 @@ test("Activity counts cost records as cost records, not decisions (it-21)", asyn
   const src = readFileSync(new URL("./activity-screen.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(src, /Decisions saved/);
   assert.match(src, /\["Cost records", counts\?\.cost_decisions\]/);
+});
+
+test("a global role change warns about all organizations and the next sign-in", () => {
+  for (const role of ["admin", "analyst", "viewer"]) {
+    const { detail } = workspaceRoleChange({ email: "team@example.test" }, role);
+    assert.match(detail, /every organization/);
+    assert.match(detail, /sign in again/i);
+  }
 });

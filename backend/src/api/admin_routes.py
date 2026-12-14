@@ -291,25 +291,30 @@ async def update_user_role(
             ),
         )
 
+    # Serialize retries and concurrent changes to the same account.
     target = (
-        await session.execute(select(User).where(User.id == user_id))
+        await session.execute(
+            select(User).where(User.id == user_id).with_for_update().execution_options(populate_existing=True)
+        )
     ).scalars().first()
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")
 
-    old_role = target.role
-    target.role = body.role
-    from src.services.audit_service import emit_event
+    if target.role != body.role:
+        from src.services.audit_service import emit_event
 
-    await emit_event(
-        session,
-        actor_id=ctx.user_id,
-        action="user.role_changed",
-        resource_type="user",
-        resource_id=str(user_id),
-        detail={"old_role": old_role, "new_role": body.role, "changed_by": ctx.user_id},
-        org_id=ctx.org_id,
-    )
+        old_role = target.role
+        target.role = body.role
+        target.session_version += 1
+        await emit_event(
+            session,
+            actor_id=ctx.user_id,
+            action="user.role_changed",
+            resource_type="user",
+            resource_id=str(user_id),
+            detail={"old_role": old_role, "new_role": body.role, "changed_by": ctx.user_id},
+            org_id=ctx.org_id,
+        )
     await session.commit()
 
     return {

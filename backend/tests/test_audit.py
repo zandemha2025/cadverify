@@ -137,6 +137,28 @@ async def test_api_key_creation_does_not_commit_when_audit_append_fails():
 
 
 @pytest.mark.asyncio
+async def test_platform_role_change_retires_old_dashboard_sessions_once():
+    from src.api import admin_routes
+    from src.services import audit_service
+
+    target = MagicMock(id=9, email="target@example.test", role="analyst", session_version=7)
+    session = AsyncMock()
+    result = MagicMock()
+    result.scalars.return_value.first.return_value = target
+    session.execute.return_value = result
+    ctx = MagicMock(user_id=7, is_superadmin=True, org_id=None)
+
+    with patch.object(audit_service, "emit_event", new=AsyncMock()) as audit:
+        for role, expected in [("viewer", 8), ("viewer", 8), ("analyst", 9)]:
+            reply = await admin_routes.update_user_role(
+                9, admin_routes.RoleUpdate(role=role), ctx=ctx, session=session
+            )
+            assert reply["role"] == role
+            assert target.session_version == expected
+        assert [c.kwargs["detail"]["new_role"] for c in audit.await_args_list] == ["viewer", "analyst"]
+
+
+@pytest.mark.asyncio
 async def test_role_change_does_not_commit_when_audit_append_fails():
     """A privileged role mutation and its audit evidence are one transaction."""
     from src.api import admin_routes
