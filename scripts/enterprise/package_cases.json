@@ -197,6 +197,10 @@
       {
         "journey": "scoped",
         "label": "Viewer opens the right scoped record and has no editing controls"
+      },
+      {
+        "journey": "session",
+        "label": "Controlled access keeps the decision history but removes geometry and original CAD"
       }
     ],
     "tests": [
@@ -209,11 +213,15 @@
   "S03": {
     "title": "Propagate identity changes",
     "source": "docs/enterprise/trust.md#L40",
-    "shows": "In the test, rotating a directory key applies the tighter expiry policy to its replacement.",
+    "shows": "The test applies a shorter limit when a directory key rotates. Changing the platform role ends prior dashboard sessions. A simulated read-only response closes open administration.",
     "browser": [
       {
         "journey": "key",
         "label": "Replacement respects the shorter limit"
+      },
+      {
+        "journey": "session",
+        "label": "A simulated read-only refresh closes open administrator controls"
       }
     ],
     "tests": [
@@ -221,7 +229,8 @@
       "backend/tests/test_identity_lifecycle_pg.py::test_delayed_role_sync_cannot_restore_a_suspended_member",
       "backend/tests/test_audit.py::test_platform_role_change_retires_old_dashboard_sessions_once",
       "backend/tests/test_admin_org_rbac.py::test_admin_org_rbac_matrix",
-      "frontend/src/components/v4/account/derive.test.ts::a global role change warns about all organizations and the next sign-in"
+      "frontend/src/components/v4/account/derive.test.ts::a global role change warns about all organizations and the next sign-in",
+      "frontend/src/components/v4/decisions/decision-access.test.ts::losing account permission closes administration even with a previous organization role"
     ],
     "gap": "Exercise key rotation and delayed membership updates with the customer's identity provider."
   },
@@ -312,11 +321,16 @@
       {
         "journey": "supplier",
         "label": "Revoking one request leaves the other facility's manifest unchanged"
+      },
+      {
+        "journey": "session",
+        "label": "A paused buyer can check sent requests without opening an inbox or a new release"
       }
     ],
     "tests": [
       "backend/tests/test_supplier_evidence_pg.py::test_approval_withdrawal_and_explicit_renewal",
-      "backend/tests/test_supplier_access_lifecycle_pg.py::test_inflight_export_finishes_before_revocation_and_no_new_release_follows"
+      "backend/tests/test_supplier_access_lifecycle_pg.py::test_inflight_export_finishes_before_revocation_and_no_new_release_follows",
+      "frontend/src/components/v4/decisions/sourcing.test.ts::a read-only account loses open buyer actions even if the organization role has not changed"
     ],
     "gap": "Verify recipient identity and the revocation process with an approved supplier."
   },
@@ -333,7 +347,7 @@
   "S10": {
     "title": "Incident response drill",
     "source": "docs/enterprise/trust.md#L88",
-    "shows": "The drill traces recipients, checks replacement transfers and rejects altered incident records. File deletion stays paused when the legal hold ends.",
+    "shows": "The drill checks that a pause closes an open drawing and a failed membership refresh keeps it closed. It also traces recipients, checks replacement transfers and rejects altered incident records.",
     "browser": [
       {
         "journey": "retention",
@@ -354,6 +368,22 @@
       {
         "journey": "session",
         "label": "The paused owner opens organization controls at 320 pixels"
+      },
+      {
+        "journey": "controls",
+        "label": "A saved pause removes the picker without a reload"
+      },
+      {
+        "journey": "controls",
+        "label": "Resuming restores the picker in the same tab"
+      },
+      {
+        "journey": "session",
+        "label": "A pause closes the open decision on return to the tab"
+      },
+      {
+        "journey": "session",
+        "label": "A simulated membership outage cannot reopen a paused decision"
       }
     ],
     "tests": [

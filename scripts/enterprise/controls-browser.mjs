@@ -57,10 +57,21 @@ await checkWorkspace(async ({ p, team, open, rec, view, button, noClip, req }) =
       first.profile.max_key_days === 45,
   );
   rec("Local session cannot force single sign-on", await field("Require single sign-on").isDisabled());
+  const picker = p.locator('input[aria-label="Check a part (top bar file picker)"]');
+  await picker.waitFor({ state: "attached" });
   for (const paused of [true, false]) {
     await field("Pause uploads").setChecked(paused);
     await field("I reviewed how").check();
-    await save("Save policy", "Organization policy saved.");
+    const [membership] = await Promise.all([
+      p.waitForResponse((r) => new URL(r.url()).pathname === "/api/proxy/orgs"),
+      save("Save policy", "Organization policy saved."),
+    ]);
+    await picker.waitFor({ state: paused ? "detached" : "attached" });
+    rec(
+      paused ? "A saved pause removes the picker without a reload" : "Resuming restores the picker in the same tab",
+      membership.ok() && (await membership.json()).upload_mode === (paused ? "paused" : "standard") &&
+        (await title(p).isVisible()) && (await p.getByRole("button", { name: "Check a part", exact: true }).isDisabled()) === paused,
+    );
     rec(
       paused ? "Incident pause recorded" : "Incident pause lifted",
       (await state()).profile.incident_hold === paused,

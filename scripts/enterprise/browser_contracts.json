@@ -67,24 +67,31 @@
     "artifact": "wrong-org-blocked.png"
   },
   "controls": {
-    "minimum": 36,
+    "minimum": 38,
     "required": [
       "Open hold prevents ownership transfer",
       "Downloaded original matches synthetic bytes",
       "Standard policy keeps the receipt and withholds the original",
-      "Restoring the restricted policy returns the same original"
+      "Restoring the restricted policy returns the same original",
+      "A saved pause removes the picker without a reload",
+      "Resuming restores the picker in the same tab"
     ],
     "artifact": "audit.png"
   },
   "session": {
-    "minimum": 16,
+    "minimum": 21,
     "required": [
       "Incident hold blocks owner",
       "Resolved hold restores standard account eligibility",
       "Owner can reach controls without a file picker",
       "Paused viewer has neither a picker nor admin controls",
       "Ending the pause restores the normal picker",
-      "The paused owner opens organization controls at 320 pixels"
+      "The paused owner opens organization controls at 320 pixels",
+      "Controlled access keeps the decision history but removes geometry and original CAD",
+      "A pause closes the open decision on return to the tab",
+      "A simulated membership outage cannot reopen a paused decision",
+      "A paused buyer can check sent requests without opening an inbox or a new release",
+      "A simulated read-only refresh closes open administrator controls"
     ],
     "artifact": "paused-owner-320.png"
   },
