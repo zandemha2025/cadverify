@@ -1,6 +1,6 @@
 import { checkWorkspace } from "./workspace-browser.mjs";
 
-await checkWorkspace(async ({ p, rec, team, acc, open, req }) => {
+await checkWorkspace(async ({ p, rec, team, acc, open, req, view, noClip }) => {
   const other = await open(team.another),
     colleague = await open(team.viewer);
   const flag = async (page, expected, note, path = "/app") => {
@@ -28,6 +28,26 @@ await checkWorkspace(async ({ p, rec, team, acc, open, req }) => {
   await flag(p, "off", "Incident hold blocks owner");
   await flag(colleague, "off", "Incident hold blocks viewer");
   await flag(other, "on", "Independent organization unchanged");
+  for (const tab of [p, colleague]) {
+    await tab.getByRole("heading", { name: "Uploads paused" }).waitFor();
+    rec(
+      tab === p ? "Owner can reach controls without a file picker" : "Paused viewer has neither a picker nor admin controls",
+      (await tab.locator('input[type="file"]').count()) === 0 &&
+        (await tab.getByRole("link", { name: "Organization controls" }).count()) === (tab === p ? 1 : 0),
+    );
+  }
+  await view(p, "paused-owner");
+  await noClip(p, 320);
+  const controls = p.getByRole("link", { name: "Organization controls" });
+  await controls.scrollIntoViewIfNeeded();
+  await view(p, "paused-owner-320");
+  await controls.click();
+  await p.getByRole("heading", { name: "Organization controls" }).waitFor();
+  rec("The paused owner opens organization controls at 320 pixels",
+    new URL(p.url()).pathname === "/app/decisions/controls" && (await req(p, "tenant-controls")).status === 200);
+  await p.setViewportSize({ width: 1280, height: 900 });
   await change(1, false);
   await flag(p, "on", "Resolved hold restores standard account eligibility");
+  await p.locator('input[aria-label="Check a part (top bar file picker)"]').waitFor({ state: "attached" });
+  rec("Ending the pause restores the normal picker", (await req(p, "orgs")).data.upload_mode === "standard");
 });

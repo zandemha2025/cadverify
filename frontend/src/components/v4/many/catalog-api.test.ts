@@ -11,7 +11,7 @@ const input = { zip, zipName: zip.name };
 const stored = { ...input, zip: new File(["xyz"], zip.name) };
 const list = new File(["part\nA"], "quantities.csv");
 const membership = (id = "studio") => Response.json({
-  active_org_id: id, organizations: [{ org_id: id, org_role: "member", is_active: true }],
+  upload_mode: "standard", account_can_write: true, active_org_id: id, organizations: [{ org_id: id, org_role: "member", is_active: true }],
 });
 let sequence = 0;
 

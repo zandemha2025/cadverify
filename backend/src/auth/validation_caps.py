@@ -52,6 +52,7 @@ from starlette.datastructures import UploadFile
 
 from src.auth.catalog_allowance import catalog_usage, counted_catalog_hashes
 from src.auth.email_tiers import email_tier, tier_checks
+from src.auth.phone_verify import sms_available
 from src.auth.require_api_key import AuthedUser, require_api_key
 from src.db.engine import get_session_factory
 from src.db.models import Analysis, BillingAccount, TrialCheck, User
@@ -229,6 +230,7 @@ async def user_trial_usage(user_id: int) -> dict:
                 "tier": allowance.tier,
                 "resets_at": allowance.resets_at.isoformat() if allowance.resets_at else None,
                 "phone_verification_required": allowance.phone_required,
+                "phone_verification_available": await sms_available(user_id, session),
             }
             # The free catalog run's own allowance (separate from checks).
             base["catalog"] = await catalog_usage(user_id, session)

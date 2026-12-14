@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ACCOUNT_HEADER, WORKSPACE_HEADER, accountHeaders, workspaceBinding } from "./workspace-binding.ts";
 
 const active = (id = "one", role = "member") => ({
-  active_org_id: id, organizations: [{ org_id: id, org_role: role, is_active: true }],
+  upload_mode: "standard", account_can_write: true, active_org_id: id, organizations: [{ org_id: id, org_role: role, is_active: true }],
 });
 
 test("only a confirmed membership in the tab's account allows a file", async () => {
@@ -190,4 +190,32 @@ test("only exact session settings routes take bound account headers", async () =
     assert.equal((await tab.required("/api/auth/" + path)).status, 409);
   }
   assert.equal(calls.length, 8);
+});
+
+test("a file waiting in this tab stays local if normal uploads close after the picker opens", async () => {
+  let mode: unknown = "standard";
+  let resets = 0;
+  const calls: string[] = [];
+  const tab = workspaceBinding(() => resets++, async (path, init) => {
+    calls.push(String(path));
+    assert.equal(init?.body, undefined);
+    return Response.json({ ...active(), upload_mode: mode });
+  });
+  assert(tab.bind(8, "one"));
+  assert(await tab.confirmUpload());
+  for (mode of ["paused", "controlled", null, undefined, 1, "open"]) {
+    assert.equal(await tab.confirmUpload(), false);
+  }
+  mode = "standard";
+  assert(await tab.confirmUpload());
+  assert.equal(resets, 0);
+  assert.deepEqual(calls, Array(8).fill("/api/proxy/orgs"));
+});
+
+test("a platform demotion blocks the selected file even when the organization still lists an admin", async () => {
+  for (const account_can_write of [false, null, "true", 1, undefined]) {
+    const tab = workspaceBinding(() => {}, async () => Response.json({ ...active("one", "admin"), account_can_write }));
+    assert(tab.bind(7, "one"));
+    assert.equal(await tab.confirmUpload(), false);
+  }
 });

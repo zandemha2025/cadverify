@@ -43,7 +43,7 @@ import { useToast } from "./toast";
 
 const PAGE = 50;
 
-export function RecordsScreen({ nav }: { nav: (s: string) => void }) {
+export function RecordsScreen({ nav, canCheck }: { nav: (s: string) => void; canCheck: boolean }) {
   const [rows, setRows] = useState<CostDecisionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -111,7 +111,7 @@ export function RecordsScreen({ nav }: { nav: (s: string) => void }) {
             title="No records yet — and that's the point."
             body="Your first verification becomes your first record: a keepable artifact with its world, its verdict, and every receipt. This page becomes the org's make-vs-buy memory."
           >
-            <GhostButton primary onClick={() => nav("verify")}>Verify your first part</GhostButton>
+            {canCheck && <GhostButton primary onClick={() => nav("verify")}>Verify your first part</GhostButton>}
           </EmptyState>
         </div>
       ) : (

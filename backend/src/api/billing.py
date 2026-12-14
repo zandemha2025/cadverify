@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.auth.catalog_allowance import free_catalog_parts
 from src.auth.email_tiers import personal_checks, work_checks
+from src.auth.phone_verify import sms_configured
 from src.auth.rate_limit import limiter
 from src.auth.require_api_key import AuthedUser, require_api_key
 from src.auth.validation_caps import PRO_ACTIVE_STATUSES, pro_monthly_checks, sms_verification_required
@@ -116,7 +117,8 @@ async def public_plans() -> dict:
     enabled = billing_enabled()
     return {
         "free": {"work_checks": work_checks(), "personal_checks": personal_checks(),
-                 "catalog_parts": free_catalog_parts(), "phone_verification_required": sms_verification_required()},
+                 "catalog_parts": free_catalog_parts(), "phone_verification_required": sms_verification_required(),
+                 "phone_verification_available": sms_configured()},
         "pro": {
             "checkout_available": enabled,
             "monthly_checks": pro_monthly_checks(),

@@ -22,7 +22,7 @@ import { Palette, PaletteProvider, searchWords, usePalette } from "./palette";
 import { cx } from "./ui";
 import { WorkBar } from "./work/work-bar";
 import { useFocusTrap } from "./moments/focus";
-import { checkBlockedLine } from "./viewer-access";
+import { checkBlockedLine, isCustomerAdmin } from "./viewer-access";
 import { accessNotice, accessReader, checkoutNotice, initialAccess, type Usage, type Orgs, type UploadAccess } from "./upload-access";
 import { retireLegacyPreviews } from "./part/mesh-cache";
 import { switchBlockReason } from "./part/store-activity";
@@ -46,9 +46,10 @@ const ShellContext = React.createContext<{
   usage: Usage | null;
   uploadAccess: UploadAccess;
   refreshUsage: () => void;
+  reportUnavailablePhone: () => void;
   /** Set for an org viewer: the line saying why Check a part is off. */
   checkBlocked: string | null;
-}>({ organization: null, pickFile: () => {}, openShortcuts: () => {}, usage: null, uploadAccess: "pending", refreshUsage: () => {}, checkBlocked: null });
+}>({ organization: null, pickFile: () => {}, openShortcuts: () => {}, usage: null, uploadAccess: "pending", refreshUsage: () => {}, reportUnavailablePhone: () => {}, checkBlocked: null });
 
 export function useShell() {
   return React.useContext(ShellContext);
@@ -64,6 +65,29 @@ export function UploadAccessNotice() {
       {uploadAccess === "failed" && <button className="btn ink sm" type="button" onClick={refreshUsage}>Retry access</button>}
       {uploadAccess === "changed" && <button className="btn ink sm" type="button" onClick={() => window.location.replace(R.home)}>Open Home</button>}
     </>
+  );
+}
+
+type HoldReason = "phone-unavailable" | "controlled" | "paused";
+
+export function UploadHold({ reason, showControls = false }: { reason: HoldReason; showControls?: boolean }) {
+  return (
+    <main className="world page" style={{ display: "grid", placeItems: "center", padding: 24 }}>
+      <section style={{ maxWidth: 460, minWidth: 0, overflowWrap: "anywhere" }}>
+        <h1 className="lead">
+          {reason === "phone-unavailable" ? "Phone codes unavailable" : reason === "paused" ? "Uploads paused" : "Controlled uploads only"}
+        </h1>
+        <p className="sub" role="status">{accessNotice[reason]}</p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 20 }}>
+          {showControls && <Link className="btn ink" href={R.controls}>Organization controls</Link>}
+          {reason === "phone-unavailable" && <>
+            <Link className="btn ink" href="/contact#general">Contact support</Link>
+            <Link className="btn" href={R.parts}>Saved parts</Link>
+          </>}
+          <button type="button" className="btn" onClick={() => window.location.reload()}>Check access again</button>
+        </div>
+      </section>
+    </main>
   );
 }
 
@@ -112,7 +136,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     }
     return response;
   }), [accountId]);
-  const refreshUsage = reader.refresh;
+  const { refresh: refreshUsage, reportUnavailablePhone } = reader;
 
   React.useEffect(() => setSingleKeys(readSingleKeyShortcuts()), []);
   const changeSingleKeys = (enabled: boolean) => {
@@ -161,7 +185,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   // is off, and anything that would open the file picker lands on the check
   // page, which says why.
   const organization = orgs?.list.find((o) => o.org_id === orgs.active) ?? null;
-  const checkBlocked = checkBlockedLine(organization);
+  const checkBlocked = checkBlockedLine(organization, orgs?.accountCanWrite);
   const blocked = accessNotice[uploadAccess] ?? checkBlocked;
 
   const pickFile = React.useCallback(() => {
@@ -195,9 +219,18 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     return () => { live = false; };
   }, [canResume, workspaceId]);
 
+  const section = sectionOf(pathname);
+  const limited = uploadAccess === "controlled" || uploadAccess === "paused";
+  const firstPart = pathname === R.home || pathname === R.check || pathname === R.phone;
+  // A phone requirement for a single check does not govern existing batches or imports.
+  const holdEntry = (limited && (firstPart || section === "many")) || (uploadAccess === "phone-unavailable" && firstPart);
+  const phonePageBlocked = pathname === R.phone && uploadAccess !== "phone" && uploadAccess !== "ready";
+  const showControls = limited && orgs?.accountCanWrite && isCustomerAdmin(me?.role, organization?.org_role);
+  const canSearch = Boolean(workspaceId) && !limited && !phonePageBlocked && !holdEntry;
+
   // ⌘K / Ctrl K opens search from anywhere; ? and go-to letters only outside text fields and dialogs.
   React.useEffect(() => {
-    if (!workspaceId) return;
+    if (!canSearch) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -219,7 +252,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [palette, shortcuts, singleKeys, router, workspaceId]);
+  }, [palette, shortcuts, singleKeys, router, canSearch]);
 
   if (uploadAccess === "unassigned") return (
     <main className="ob" data-ui="v4" style={{ display: "grid", placeItems: "center", padding: 24 }}>
@@ -251,9 +284,8 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     </main>
   );
 
-  const section = sectionOf(pathname);
   return (
-    <ShellContext.Provider value={{ organization, pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked, uploadAccess }}>
+    <ShellContext.Provider value={{ organization, pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, reportUnavailablePhone, checkBlocked, uploadAccess }}>
       <div className="ob" data-ui="v4">
         <header className="bar">
           <Link className="brand" href={R.home}>
@@ -271,7 +303,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               </Link>
             ))}
           </nav>
-          <button className="find" type="button" disabled={!workspaceId} onClick={() => palette.setOpen(true)} aria-keyshortcuts="Meta+K Control+K">
+          <button className="find" type="button" disabled={!canSearch} onClick={() => palette.setOpen(true)} aria-keyshortcuts="Meta+K Control+K">
             <span className="find-copy">{searchWords(palette.extra).button}</span>
             <span className="kbd" aria-hidden="true">⌘K</span>
           </button>
@@ -304,7 +336,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               router.push(R.check);
             }}
           />}
-          {workspaceId && <Bell />}
+          {workspaceId && !limited && <Bell />}
           <AccountMenu usage={usage} orgs={orgs} singleKeys={singleKeys} onShortcuts={() => setShortcuts(true)} />
         </header>
         {returned ? (
@@ -321,15 +353,19 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         ) : null}
-        {workspaceId ? (
+        {holdEntry ? (
+          <UploadHold reason={uploadAccess} showControls={showControls} />
+        ) : workspaceId && !phonePageBlocked ? (
           <>
             {children}
             <WorkBar />
-            <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} singleKeys={singleKeys} checkBlocked={blocked} />
+            {canSearch && <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} singleKeys={singleKeys} checkBlocked={blocked} />}
           </>
         ) : (
           <main style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "center", padding: 24 }}>
-            <UploadAccessNotice />
+            {uploadAccess === "viewer" ? (
+              <><span role="status">{checkBlocked}</span><Link className="btn" href={R.home}>Open Home</Link></>
+            ) : <UploadAccessNotice />}
           </main>
         )}
         {shortcuts ? <Shortcuts onClose={() => setShortcuts(false)} singleKeys={singleKeys} onSingleKeysChange={changeSingleKeys} /> : null}

@@ -48,10 +48,12 @@ import {
   type WorkspaceScreen,
 } from "@/lib/verify/workspace-screen-route";
 import type { OrganizationAccess } from "@/lib/organization-access";
+import { verifyCheckAccess } from "@/lib/verify/check-access";
+import { accessNotice } from "@/components/v4/upload-access";
+import { ACCOUNT_READ_ONLY, viewerCheckLine } from "@/components/v4/viewer-access";
 import { isLifetimeQuotaErrorMessage, isPhoneVerificationMessage } from "@/lib/api-recovery";
-import { useAuth } from "@/components/ui/auth-provider";
 import { UpgradeButton } from "@/components/billing/upgrade-button";
-import { accountHeaders } from "@/lib/workspace-binding";
+import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { PhoneGate } from "./phone-gate";
 import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
 import type { ServiceEnvironment } from "@/lib/verify/part-context";
@@ -138,8 +140,15 @@ export function VerifyApp({
     | null
   >(null);
   const designImportStarted = useRef(false);
-  const { user } = useAuth();
-  const [phoneRequired, setPhoneRequired] = useState(false);
+  const [allowance, setAllowance] = useState<unknown>();
+  const mode = organizationAccess?.uploadMode;
+  const accountCanWrite = organizationAccess?.accountCanWrite;
+  const role = accountCanWrite === false ? "viewer" : accountCanWrite ? activeOrganization?.role : undefined;
+  const checkAccess = verifyCheckAccess(mode, role, allowance,
+    isPhoneVerificationMessage(uploadRejection?.action)
+    || isPhoneVerificationMessage(result?.validationError)
+    || isPhoneVerificationMessage(result?.costError));
+  const canCheck = checkAccess === "ready";
   const [upgradedNotice, setUpgradedNotice] = useState(false);
   const workspaceDestinationApplied = useRef(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -453,6 +462,7 @@ export function VerifyApp({
   }, [closeWelcome]);
 
   useEffect(() => {
+    if (!canCheck) return;
     const params = new URLSearchParams(window.location.search);
     const forced = params.get("welcome") === "1";
     if (forced) {
@@ -461,7 +471,7 @@ export function VerifyApp({
       const next = params.toString();
       window.history.replaceState(null, "", `${window.location.pathname}${next ? `?${next}` : ""}`);
     }
-  }, []);
+  }, [canCheck]);
 
   useEffect(() => {
     if (workspaceDestinationApplied.current) return;
@@ -475,6 +485,7 @@ export function VerifyApp({
   // generated artifact gets no privileged shortcut through DFM or costing.
   useEffect(() => {
     if (!hasActiveOrganization) return;
+    if (!canCheck) return;
     if (designImportStarted.current) return;
     const rawDesignId = new URLSearchParams(window.location.search).get("design");
     if (!rawDesignId) return;
@@ -503,21 +514,19 @@ export function VerifyApp({
           message: caught instanceof Error ? caught.message : "Could not import this design.",
         });
       });
-  }, [hasActiveOrganization, runVerify]);
+  }, [hasActiveOrganization, canCheck, runVerify]);
 
   useEffect(() => {
-    if (!hasActiveOrganization || !user?.id) return;
+    if (!hasActiveOrganization || mode !== "standard" || !role || role === "viewer") return;
     const controller = new AbortController();
-    void fetch("/api/auth/me/usage", {
-      headers: accountHeaders(user.id), signal: controller.signal, cache: "no-store",
+    void workspaceFetchRequired("/api/auth/me/usage", {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), cache: "no-store",
     })
       .then((res) => res.ok ? res.json() : null)
-      .then((usage) => {
-        if (!controller.signal.aborted) setPhoneRequired(usage?.phone_verification_required === true);
-      })
-      .catch(() => {});
+      .catch(() => null)
+      .then((usage) => { if (!controller.signal.aborted) setAllowance(usage); });
     return () => controller.abort();
-  }, [hasActiveOrganization, user?.id]);
+  }, [hasActiveOrganization, mode, role]);
 
   // Back from Stripe Checkout: the webhook may land a moment later.
   useEffect(() => {
@@ -531,13 +540,8 @@ export function VerifyApp({
     return () => window.clearTimeout(refresh);
   }, []);
 
-  const phoneBlocked = phoneRequired
-    || isPhoneVerificationMessage(uploadRejection?.action)
-    || isPhoneVerificationMessage(result?.validationError)
-    || isPhoneVerificationMessage(result?.costError);
-
   const onPhoneVerified = useCallback(() => {
-    setPhoneRequired(false);
+    setAllowance({ phone_verification_required: false, phone_verification_available: true });
     setUploadRejection(null);
     window.dispatchEvent(new Event("proofshape:usage-changed"));
     if (latestFile.current) void runVerify(latestFile.current);
@@ -545,10 +549,10 @@ export function VerifyApp({
 
   // Recompute the retained file when returning from a changed machine inventory.
   useEffect(() => {
-    if (screen === "verify" && inventoryDirty.current && latestFile.current) {
+    if (canCheck && screen === "verify" && inventoryDirty.current && latestFile.current) {
       void runVerify(latestFile.current);
     }
-  }, [screen, runVerify]);
+  }, [canCheck, screen, runVerify]);
 
   // The rail footer's bound-rate signal.
   useEffect(() => {
@@ -556,13 +560,14 @@ export function VerifyApp({
       setRatesBound(null);
       return;
     }
+    if (mode !== "standard") return;
     let live = true;
     effectiveRateCard().then(
       (card) => { if (live) setRatesBound(card.using_governed); },
       () => { if (live) setRatesBound(null); }
     );
     return () => { live = false; };
-  }, [hasActiveOrganization]);
+  }, [hasActiveOrganization, mode]);
 
   const firstMaterial = useRef(true);
   useEffect(() => {
@@ -632,12 +637,16 @@ export function VerifyApp({
   if (!hasActiveOrganization) {
     return <OrganizationAccessGate access={organizationAccess} />;
   }
+  if (mode !== "standard") return <CheckNotice message={accessNotice[mode ?? "failed"]} />;
+  // Fit and library imports do not consume a part check.
+  const canImport = canCheck || checkAccess === "phone" || checkAccess === "phone-unavailable";
+  const checkScreen = screen === "home" || screen === "verify" || (screen === "context-fit" && !canImport);
 
   return (
     <ToastProvider>
     <div className="cv-verify-shell" style={{ height: "100%", minHeight: 0, display: "flex", flexDirection: "column", background: C.bg, color: C.ink, fontFamily: SANS, WebkitFontSmoothing: "antialiased", fontSize: 14 }}>
       <style>{KEYFRAMES}</style>
-      <input
+      {canCheck && <input
         ref={fileRef}
         id={VERIFY_PART_CAD_INPUT.id}
         name={VERIFY_PART_CAD_INPUT.name}
@@ -651,9 +660,9 @@ export function VerifyApp({
           if (f) void runVerify(f);
           e.target.value = "";
         }}
-      />
+      />}
 
-      <WelcomeGuide
+      {canCheck && <WelcomeGuide
         open={welcomeOpen}
         onOpenChange={(open) => {
           if (open) setWelcomeOpen(true);
@@ -662,7 +671,7 @@ export function VerifyApp({
         onUpload={startOwnUpload}
         onDesign={startDesign}
         onMachines={startMachines}
-      />
+      />}
       {/* Verify-local navigation. Platform navigation stays in AppShell. */}
       <nav className="cv-verify-workspace-nav" aria-label="Verify workspace sections" style={{ minHeight: 52, flexShrink: 0, borderBottom: `1px solid ${C.hair2}`, background: C.panel, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "6px 14px" }}>
         <div className="cv-verify-workspace-tabs" style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0, overflowX: "auto" }}>
@@ -723,6 +732,7 @@ export function VerifyApp({
             />
           </button>
           <span className="cv-verify-rate-switcher"><CalibrationSwitcher onOpenCalibration={() => setScreen("calibration")} /></span>
+          {canCheck && <>
           <button
             className="cv-verify-start-button"
             type="button"
@@ -733,12 +743,20 @@ export function VerifyApp({
           </button>
           <button className="cv-verify-command-button" type="button" data-workspace-command-trigger onClick={() => { setShortcutsOpen(false); setPaletteOpen((open) => !open); }} title="Verify commands (⌘K)" aria-label="Open Verify command palette" style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 36, border: `1px solid ${C.hair}`, background: "#fff", borderRadius: 999, padding: "7px 12px", fontFamily: MONO, fontSize: 11, color: C.ink55, cursor: "pointer" }}>Jump <span aria-hidden>⌘K</span></button>
           <button className="cv-verify-primary-action" type="button" onClick={pickOwnFile} style={{ minHeight: 36, background: C.ink, color: "#fff", border: "none", borderRadius: 999, padding: "8px 16px", fontSize: 13, fontWeight: 500, cursor: "pointer", fontFamily: "inherit" }}>Check my CAD</button>
+          </>}
         </div>
       </nav>
 
       {/* main */}
       <div className="cv-verify-main" style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-        {phoneBlocked && <PhoneGate onVerified={onPhoneVerified} />}
+        {checkScreen && checkAccess === "pending" && <p role="status" className="p-6">{accessNotice.pending}</p>}
+        {checkScreen && checkAccess === "phone" && <PhoneGate onVerified={onPhoneVerified} />}
+        {checkScreen && !canCheck && checkAccess !== "pending" && checkAccess !== "phone" && (
+          <CheckNotice message={checkAccess === "viewer"
+            ? (accountCanWrite === false ? ACCOUNT_READ_ONLY : viewerCheckLine(activeOrganization.orgName))
+            : accessNotice[checkAccess]}
+            onRecords={() => nav("records")} />
+        )}
         {upgradedNotice && (
           <div role="status" style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 12, padding: "10px 20px", borderBottom: `1px solid ${C.hair}`, background: "#eef7f1", color: C.ink, fontSize: 13 }}>
             <span style={{ fontWeight: 650 }}>Back from checkout.</span>
@@ -746,7 +764,7 @@ export function VerifyApp({
             <button type="button" aria-label="Dismiss" onClick={() => setUpgradedNotice(false)} style={{ marginLeft: "auto", border: 0, background: "transparent", cursor: "pointer", fontSize: 18, color: "inherit" }}>×</button>
           </div>
         )}
-        {uploadRejection && !isPhoneVerificationMessage(uploadRejection.action) && (
+        {canCheck && uploadRejection && !isPhoneVerificationMessage(uploadRejection.action) && (
           <div
             role="alert"
             data-testid="verify-upload-rejection"
@@ -824,7 +842,7 @@ export function VerifyApp({
           </div>
         )}
 
-        {screen === "home" && (
+        {canCheck && screen === "home" && (
           <HomeScreen
             onPickFile={pickOwnFile}
             onDropFile={(dropped) => void runVerify(dropped)}
@@ -832,7 +850,7 @@ export function VerifyApp({
             nav={nav}
           />
         )}
-        {screen === "verify" && (
+        {canCheck && screen === "verify" && (
           <div className="cv-verify-screen-split" style={{ flex: 1, minHeight: 0, display: "flex" }}>
             <Stage
               file={file}
@@ -891,10 +909,10 @@ export function VerifyApp({
             )}
           </div>
         )}
-        {screen === "context-fit" && <ContextFitPanel initialPart={file} />}
+        {canImport && screen === "context-fit" && <ContextFitPanel initialPart={file} />}
         {screen === "machines" && <MachinesScreen onChanged={onInventoryChanged} />}
-        {screen === "records" && <RecordsScreen nav={nav} />}
-        {screen === "catalog" && <CatalogScreen nav={nav} />}
+        {screen === "records" && <RecordsScreen nav={nav} canCheck={canCheck} />}
+        {screen === "catalog" && <CatalogScreen nav={nav} canCheck={canCheck} canImport={canImport} />}
         {screen === "part" && <PartScreen nav={nav} onOpenProgram={(name) => {
           setSelectedProgram(name);
           nav("program");
@@ -911,7 +929,7 @@ export function VerifyApp({
       </div>
 
       {screen === "acquisition" && <AcquisitionModal onClose={() => setScreen("verify")} result={result} nav={nav} />}
-      {paletteOpen && (
+      {canCheck && paletteOpen && (
         <CommandPalette
           onClose={() => setPaletteOpen(false)}
           nav={nav}
@@ -919,9 +937,23 @@ export function VerifyApp({
           onShortcuts={() => { setPaletteOpen(false); setShortcutsOpen(true); }}
         />
       )}
-      {shortcutsOpen && <ShortcutsOverlay onClose={() => setShortcutsOpen(false)} />}
+      {canCheck && shortcutsOpen && <ShortcutsOverlay onClose={() => setShortcutsOpen(false)} />}
     </div>
     </ToastProvider>
+  );
+}
+
+function CheckNotice({ message, onRecords }: { message: string; onRecords?: () => void }) {
+  return (
+    <section className="mx-auto w-full max-w-2xl overflow-auto p-6 [overflow-wrap:anywhere]">
+      <h1 className="mb-2 text-xl font-semibold">Part checks are unavailable</h1>
+      <p role="alert">{message}</p>
+      <div className="flex flex-wrap items-center gap-x-5">
+        {onRecords && <button type="button" className="min-h-11 underline" onClick={onRecords}>View saved records</button>}
+        <button type="button" className="min-h-11 underline" onClick={() => window.location.reload()}>Reload workspace</button>
+        <Link className="inline-flex min-h-11 items-center underline" href="/settings/organization">Open organization settings</Link>
+      </div>
+    </section>
   );
 }
 

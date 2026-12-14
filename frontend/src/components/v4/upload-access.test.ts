@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accessReader, allowanceNote, checkoutNotice, reviewAllowance, initialAccess, uploadAccess } from "./upload-access.ts";
+import { accessNotice, accessReader, allowanceNote, checkoutNotice, reviewAllowance, initialAccess, uploadAccess } from "./upload-access.ts";
 
 const trial = { plan: "trial", unlimited: false, used: 1, cap: 5, remaining: 4, phone_verification_required: false };
-const phone = { ...trial, phone_verification_required: true };
+const phone = { ...trial, phone_verification_required: true, phone_verification_available: true };
 const org = (role: string, id = "home") => ({ org_id: id, name: "الرسم 部品", org_role: role, is_active: true });
-const group = (role: string) => ({ active_org_id: "home", organizations: [org(role)] });
+const group = (role: string) => ({ upload_mode: "standard", account_can_write: true, active_org_id: "home", organizations: [org(role)] });
 const team = group("member");
 const noWorkspace = { active_org_id: null, organizations: [] };
 
@@ -77,7 +77,7 @@ test("only active members and admins pass, including a counted part at zero rema
 test("a refresh in another workspace never transfers a waiting file to it", () => {
   const first = uploadAccess(trial, team);
   const failed = uploadAccess(trial, null, first);
-  const different = uploadAccess(trial, { active_org_id: "new", organizations: [org("member", "new")] }, failed);
+  const different = uploadAccess(trial, { upload_mode: "standard", account_can_write: true, active_org_id: "new", organizations: [org("member", "new")] }, failed);
   assert.equal(different.uploadAccess, "changed");
   assert.equal(uploadAccess(trial, team, different).uploadAccess, "changed");
 });
@@ -169,4 +169,96 @@ test("a review explains the counting rule without inferring a charge from organi
   assert.equal(reviewAllowance(null), "");
   assert.match(reviewAllowance(uploadAccess({ ...trial, remaining: 0 }, team).usage), /No new checks/);
   assert.match(reviewAllowance(uploadAccess({ ...trial, unlimited: true, remaining: null, used: null, cap: null }, team).usage), /aren’t counted/);
+});
+
+test("workspace restrictions take precedence over available checks and phone prompts", async () => {
+  const pilot = { ...trial, plan: "pilot", unlimited: true, used: null, cap: null, remaining: null };
+  for (const mode of ["paused", "controlled"] as const) {
+    for (const usage of [pilot, phone, null]) {
+      const state = uploadAccess(usage, { ...team, upload_mode: mode });
+      assert.equal(state.uploadAccess, mode);
+      assert.equal(state.orgs?.active, "home");
+      assert.match(accessNotice[state.uploadAccess] ?? "", /upload/i);
+    }
+  }
+  for (const unknown of [undefined, "", 1, null, "active"]) {
+    assert.equal(uploadAccess(pilot, { ...team, upload_mode: unknown }).uploadAccess, "failed");
+  }
+  let active = initialAccess;
+  let mode = "controlled";
+  const reader = accessReader(next => { active = next; }, async path =>
+    Response.json(path === "/api/proxy/orgs" ? { ...team, upload_mode: mode } : pilot));
+  for (const next of ["controlled", "paused", "standard"]) {
+    mode = next;
+    await reader.refresh();
+    assert.equal(active.uploadAccess, next === "standard" ? "ready" : next);
+  }
+});
+
+test("a required phone check cannot be waived or started when messages are unavailable", () => {
+  const blocked = { ...phone, phone_verification_available: false };
+  const access = uploadAccess(blocked, team);
+  assert.equal(access.uploadAccess, "phone-unavailable");
+  assert.match(accessNotice[access.uploadAccess] ?? "", /text message/i);
+  assert.equal(uploadAccess({ ...phone, phone_verification_available: true }, team).uploadAccess, "phone");
+  for (const value of ["false", 1, null, undefined]) {
+    assert.equal(uploadAccess({ ...phone, phone_verification_available: value }, team).uploadAccess, "failed");
+  }
+  assert.equal(uploadAccess({ ...trial, phone_verification_available: false }, team).uploadAccess, "ready");
+  assert.equal(uploadAccess(blocked, group("viewer")).uploadAccess, "viewer");
+  assert.equal(uploadAccess(blocked, { ...team, upload_mode: "paused" }).uploadAccess, "paused");
+});
+
+test("an organization admin cannot start a check on a read-only account", () => {
+  const admin = group("admin");
+  for (const reply of [phone, trial, null]) {
+    const denied = { ...admin, account_can_write: false };
+    assert.equal(uploadAccess(reply, denied).uploadAccess, "viewer");
+    assert.equal(uploadAccess(reply, { ...denied, upload_mode: "paused" }).uploadAccess, "paused");
+  }
+  for (const unknown of [undefined, "true", null, 1]) {
+    assert.equal(uploadAccess(trial, { ...admin, account_can_write: unknown }).uploadAccess, "failed");
+  }
+});
+
+test("a refresh never reopens upload controls while a restriction is checked", async () => {
+  for (const held of ["paused", "controlled", "phone-unavailable", "viewer", "failed"]) {
+    let active = initialAccess;
+    let ready = false;
+    const reader = accessReader(next => { active = next; }, async path => {
+      if (path !== "/api/proxy/orgs") {
+        return Response.json(!ready && held === "phone-unavailable" ? { ...phone, phone_verification_available: false } : trial);
+      }
+      if (!ready && held === "failed") return new Response(null, { status: 503 });
+      if (!ready && held === "viewer") return Response.json(group("viewer"));
+      return Response.json({ ...team, upload_mode: !ready && held !== "phone-unavailable" ? held : "standard" });
+    });
+    await reader.refresh();
+    assert.equal(active.uploadAccess, held);
+    ready = true;
+    const retry = reader.refresh();
+    if (held === "failed") {
+      assert.equal(active.uploadAccess, "pending");
+      assert.equal(active.usage, null);
+    } else {
+      assert.equal(active.uploadAccess, held);
+    }
+    await retry;
+    assert.equal(active.uploadAccess, "ready");
+  }
+});
+
+test("a phone outage discovered after navigation retires a pending grant", async () => {
+  let active = initialAccess;
+  const reader = accessReader(next => { active = next; }, async path =>
+    Response.json(path === "/api/proxy/orgs" ? team : phone));
+  await reader.refresh();
+  assert.equal(active.uploadAccess, "phone");
+  const early = reader.refresh();
+  reader.reportUnavailablePhone();
+  await early;
+  assert.equal(active.uploadAccess, "phone-unavailable");
+  assert.equal(active.usage?.phone_verification_available, false);
+  await reader.refresh();
+  assert.equal(active.uploadAccess, "phone");
 });

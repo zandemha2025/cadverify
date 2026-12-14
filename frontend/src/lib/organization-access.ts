@@ -10,6 +10,8 @@ export type OrganizationSummary = {
 export type OrganizationAccess = {
   activeOrgId: string | null;
   organizations: OrganizationSummary[];
+  accountCanWrite?: boolean;
+  uploadMode?: "standard" | "controlled" | "paused";
 };
 
 const ORGANIZATION_ROLES = new Set<OrganizationRole>([
@@ -64,7 +66,10 @@ export function parseOrganizationAccess(value: unknown): OrganizationAccess | nu
     return null;
   }
 
+  const mode = raw.upload_mode;
   return {
+    ...(typeof raw.account_can_write === "boolean" ? { accountCanWrite: raw.account_can_write } : {}),
+    ...(mode === "standard" || mode === "controlled" || mode === "paused" ? { uploadMode: mode } : {}),
     activeOrgId,
     organizations: organizations.map((org) => ({
       ...org,

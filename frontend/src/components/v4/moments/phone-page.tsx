@@ -7,19 +7,19 @@ import { useRouter } from "next/navigation";
 import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { safeLocalPath } from "@/lib/safe-return-path";
 import { R } from "../routes";
-import { useShell } from "../shell";
+import { UploadHold, useShell } from "../shell";
 import { Empty, World } from "../ui";
 import { PageError } from "./banners";
 import { useWaitingPartName } from "./held-part";
 import { PhoneGateView } from "./phone-gate";
-import type { CheckUsage } from "./out-of-checks";
+import { phonePageAccess } from "./phone-page-access";
 import "./moments.css";
 
 export function PhonePage() {
   const router = useRouter();
-  const { pickFile } = useShell();
+  const { pickFile, reportUnavailablePhone } = useShell();
   const fileName = useWaitingPartName();
-  const [usage, setUsage] = React.useState<CheckUsage | null | "failed">(null);
+  const [access, setAccess] = React.useState<ReturnType<typeof phonePageAccess> | null>(null);
   const [next, setNext] = React.useState("");
   const [attempt, setAttempt] = React.useState(0);
 
@@ -31,14 +31,18 @@ export function PhonePage() {
     let live = true;
     workspaceFetchRequired("/api/auth/me/usage", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((u: CheckUsage) => live && setUsage(u))
-      .catch(() => live && setUsage("failed"));
+      .then((reply: unknown) => {
+        if (!live) return;
+        const access = phonePageAccess(reply);
+        if (access === "phone-unavailable") reportUnavailablePhone();
+        setAccess(access);
+      })
+      .catch(() => live && setAccess("failed"));
     return () => {
       live = false;
     };
-  }, [attempt]);
+  }, [attempt, reportUnavailablePhone]);
 
-  const required = usage && usage !== "failed" ? usage.phone_verification_required === true : null;
   const checkHeldPart = R.check + "?held=1";
 
   function openPart() {
@@ -48,10 +52,11 @@ export function PhonePage() {
   }
 
   React.useEffect(() => {
-    if (required === false && fileName) router.replace(checkHeldPart);
-  }, [required, fileName, router, checkHeldPart]);
+    if (access === "ready" && fileName) router.replace(checkHeldPart);
+  }, [access, fileName, router, checkHeldPart]);
 
-  if (usage === "failed")
+  if (access === "phone-unavailable") return <UploadHold reason={access} />;
+  if (access === "failed")
     return (
       <World label="Verify your phone">
         <div className="mo-pagefail">
@@ -59,7 +64,7 @@ export function PhonePage() {
         </div>
       </World>
     );
-  if (!usage || fileName === undefined || (required === false && fileName))
+  if (!access || fileName === undefined || (access === "ready" && fileName))
     return (
       <World label="Verify your phone">
         <div className="mo-pagefail" role="status">
@@ -67,7 +72,7 @@ export function PhonePage() {
         </div>
       </World>
     );
-  if (!required)
+  if (access === "ready")
     return (
       <World label="Phone check">
         <div className="mo-pagefail">

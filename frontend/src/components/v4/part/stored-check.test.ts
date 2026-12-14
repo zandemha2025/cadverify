@@ -47,7 +47,7 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
     const h = new Headers(init.headers);
     calls.push([path, h.get(binding.ACCOUNT_HEADER), h.get(binding.WORKSPACE_HEADER)].join("/"));
     if (path.endsWith("/orgs")) return Response.json({
-      active_org_id: "A", organizations: [{ org_id: "A", is_active: true, org_role: "member" }],
+      upload_mode: "standard", account_can_write: true, active_org_id: "A", organizations: [{ org_id: "A", is_active: true, org_role: "member" }],
     });
     return reply(path, init);
   };

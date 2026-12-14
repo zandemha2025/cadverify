@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
 
-from src.api import imports, tenant_controls, usages
+from src.api import imports, org_routes, tenant_controls, usages
 from src.auth.dashboard_session import COOKIE_NAME, sign
 from src.auth.keys_api import CreateIn, create_key
 from src.auth.rate_limit import limiter
@@ -38,6 +38,7 @@ async def lab(plant, monkeypatch):
     app = FastAPI()
     app.state.limiter = limiter
     app.include_router(tenant_controls.router, prefix=ROOT)
+    app.include_router(org_routes.router, prefix="/api/v1/orgs")
     app.include_router(usages.router, prefix=API)
     app.include_router(imports.router, prefix="/api/v1/imports")
     app.add_middleware(TenantIngress)
@@ -68,6 +69,39 @@ def evidence(users):
                                "disposal": "delete", "contract_ref": "demo", "evidence_date": str(date.today()),
                                "valid_until": str(date.today() + timedelta(days=30)),
                                "decision": "allowed"} for kind in COPY_PURPOSES])
+
+
+async def test_entry_separates_workspace_uploads_from_account_phone_policy(lab, monkeypatch):
+    from src.auth.password import me_usage
+    from src.db.models import Membership
+
+    tenant, users, clients, _, _ = lab
+    monkeypatch.delenv("ENTERPRISE_RESTRICTED", raising=False)
+    monkeypatch.setenv("ENTERPRISE_PROCESSORS", "on")
+    monkeypatch.setenv("SMS_VERIFICATION_REQUIRED", "on")
+    for key in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_VERIFY_SERVICE_SID"):
+        monkeypatch.setenv(key, "fixture")
+
+    async def access(role):
+        response = await clients[role].get("/api/v1/orgs")
+        assert response.status_code == 200
+        usage = await me_usage(users[role])
+        return response.json()["upload_mode"], usage["phone_verification_available"]
+
+    assert await access("engineering") == ("standard", True)
+    await put(clients["owner"], 0, evidence(users))
+    assert await access("engineering") == ("controlled", False)
+    assert await access("other") == ("standard", True)
+    async with get_session_factory()() as db:
+        db.add(Membership(user_id=users["other"], org_id=tenant["org"], org_role="member"))
+        await db.commit()
+    assert await access("other") == ("standard", False)
+    await put(clients["owner"], 1, profile(users, incident_hold=True))
+    assert await access("engineering") == ("paused", False)
+    assert (await me_usage(users["engineering"]))["phone_verification_required"] is True
+    await put(clients["owner"], 2, profile(users))
+    assert await access("engineering") == ("standard", True)
+    assert await access("other") == ("standard", True)
 
 
 async def test_inventory_drift_ingress_stops_before_receiving_a_body(lab):

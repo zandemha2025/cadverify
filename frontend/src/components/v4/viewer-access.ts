@@ -17,8 +17,14 @@ export function viewerCheckLine(orgName: string | null | undefined): string {
   return `You're a viewer in ${org}: you can open its parts and records. Ask an admin for member access to check new parts.`;
 }
 
-/** The viewer line for the active org, or null when the role may check parts (or isn't known yet). */
-export function checkBlockedLine(active: ActiveOrg | null | undefined): string | null {
+export function isCustomerAdmin(account: string | undefined, organizationRole: string | undefined): boolean {
+  return organizationRole === "admin" && (account === "analyst" || account === "admin");
+}
+
+export const ACCOUNT_READ_ONLY = "Your account is read-only. You can open saved parts. Ask an administrator for permission to check new ones.";
+
+export function checkBlockedLine(active: ActiveOrg | null | undefined, accountCanWrite?: boolean): string | null {
+  if (accountCanWrite === false) return ACCOUNT_READ_ONLY;
   if (!active || active.org_role !== "viewer") return null;
   return viewerCheckLine(active.name);
 }

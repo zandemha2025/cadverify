@@ -15,6 +15,9 @@ import {
   breakdownOf,
   capabilityGroups,
   catalogAccess,
+  batchEntryNote,
+  batchPrompt,
+  canStartBatch,
   filterRows,
   fitNote,
   hoursText,
@@ -134,16 +137,33 @@ test("bucket totals say how many parts each sum covers", () => {
   assert.equal(totalsText({ parts: 0, quantity: 0, hours: null, hours_parts: 0, mass_kg: null, mass_parts: 0, cost_usd: null, cost_parts: 0 }), "");
 });
 
+test("a Pro single check can start while its free batch still needs a phone", () => {
+  const pro = { plan: "pro", phone_verification_required: false };
+  const catalog = { eligible: true, cap: 7, remaining: 7, phone_verification_required: true };
+  const allowed = catalogAccess({ ...pro, catalog, phone_verification_available: true });
+  assert.ok(allowed.kind === "free" && allowed.phone === "required");
+  assert.equal(canStartBatch(allowed), true);
+  const blocked = catalogAccess({ ...pro, catalog, phone_verification_available: false });
+  assert.equal(canStartBatch(blocked), false);
+  assert.match(batchPrompt(blocked, 1, 2), /phone check.*Unzip it and choose one part/);
+  assert.match(batchEntryNote(blocked), /phone check/);
+  const verified = catalogAccess({ ...pro, catalog: { ...catalog, phone_verification_required: false }, phone_verification_available: false });
+  assert.equal(canStartBatch(verified), true);
+  assert.ok(verified.kind === "free" && verified.phone === "none");
+  assert.equal(canStartBatch(catalogAccess({ ...pro, catalog })), false);
+  assert.equal(canStartBatch(catalogAccess({ ...pro, catalog: { eligible: true, remaining: 7 } })), false);
+});
+
 test("who may run one: pilot, a work email's free parts, or personal email", () => {
   assert.equal(catalogAccess({ plan: "pilot" }).kind, "pilot");
   assert.equal(catalogAccess({ plan: "trial", catalog: { eligible: false, unlimited: false, cap: 0 } }).kind, "personal");
   assert.equal(catalogAccess(null).kind, "unknown");
-  const free = catalogAccess({ plan: "trial", phone_verification_required: true, catalog: { eligible: true, unlimited: false, cap: 50, used: 12, reserved: 0, remaining: 38 } });
+  const free = catalogAccess({ plan: "trial", phone_verification_available: true, catalog: { eligible: true, phone_verification_required: true, unlimited: false, cap: 50, used: 12, reserved: 0, remaining: 38 } });
   assert.equal(free.kind, "free");
-  assert.equal(free.kind === "free" && free.phoneNeeded, true);
+  assert.equal(free.kind === "free" && free.phone, "required");
   assert.equal(allowanceText(free), "38 of 50 free catalog parts left");
-  assert.equal(allowanceText(catalogAccess({ plan: "trial", catalog: { eligible: true, cap: 50, used: 0, reserved: 0, remaining: 50 } })), "50 free catalog parts");
-  assert.equal(allowanceText(catalogAccess({ plan: "trial", catalog: { eligible: true, cap: 50, used: 50, reserved: 0, remaining: 0 } })), "All 50 free catalog parts used");
+  assert.equal(allowanceText(catalogAccess({ plan: "trial", catalog: { eligible: true, phone_verification_required: false, cap: 50, used: 0, reserved: 0, remaining: 50 } })), "50 free catalog parts");
+  assert.equal(allowanceText(catalogAccess({ plan: "trial", catalog: { eligible: true, phone_verification_required: false, cap: 50, used: 50, reserved: 0, remaining: 0 } })), "All 50 free catalog parts used");
   assert.match(fitNote(52, free) ?? "", /^52 files and 38 free parts left/);
   assert.equal(fitNote(10, free), null);
 });

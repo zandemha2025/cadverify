@@ -370,7 +370,7 @@ async function checkArchiveChoice(usage) {
       "A personal account can choose one part without entering a gated batch");
     const width = eligible ? 1440 : 320;
     await page.setViewportSize({ width, height: eligible ? 900 : 568 });
-    const catalog = { eligible, unlimited: false, cap: eligible ? 7 : 0, remaining: eligible ? 7 : 0, used: 0, reserved: 0 };
+    const catalog = { eligible, unlimited: false, phone_verification_required: false, cap: eligible ? 7 : 0, remaining: eligible ? 7 : 0, used: 0, reserved: 0 };
     await page.route(usage, async route => {
       const response = await route.fetch();
       assert.equal(response.status(), 200);
@@ -503,6 +503,116 @@ async function provePhoneHandoff(userId) {
   await frame("phone-account-changed");
   assert.deepEqual(posts.filter(path => path.startsWith(endpoint)), [endpoint + "/check", endpoint + "/start"]);
   verified({ wrongAccountLookup: 409, simulated: "lookup, code and send conflicts", messagesSent: 0 });
+}
+
+async function proveWorkspaceHold(mode) {
+  const textUnavailable = mode === "phone-unavailable";
+  step(textUnavailable ? "A phone rule cannot ask for a number when texts are unavailable" :
+    "A controlled workspace keeps standard part pickers closed");
+  const path = textUnavailable ? "**/api/auth/me/usage" : "**/api/proxy/orgs";
+  const routes = textUnavailable ? ["/app/phone", "/app"] : ["/app/check", "/app/many", "/app"];
+  const start = posts.length;
+  const before = page.viewportSize();
+  await page.route(path, async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    const current = await response.json();
+    const flags = textUnavailable ?
+      { phone_verification_required: true, phone_verification_available: false } :
+      { upload_mode: mode };
+    await route.fulfill({ response, json: { ...current, ...flags } });
+  });
+  try {
+    for (const route of routes) {
+      const width = route === "/app" ? 320 : 1440;
+      await page.setViewportSize({ width, height: 780 });
+      await page.goto(base + route, { waitUntil: "networkidle" });
+      await main.getByRole("heading", {
+        name: textUnavailable ? "Phone codes unavailable" : "Controlled uploads only", exact: true,
+      }).waitFor();
+      await checkNoFileControls(page);
+      assert.equal(await page.locator('input[type="tel"], #mo-phone-number, #mo-phone-code').count(), 0);
+      assert(await page.locator(".check-action button").isDisabled());
+      const action = main.getByRole("link", {name: textUnavailable ? "Contact support" : "Organization controls"});
+      assert.equal(await action.getAttribute("href"), textUnavailable ? "/contact#general" : "/app/decisions/controls");
+      await fits();
+      await frame(mode + "-" + route.split("/").pop() + "-" + width);
+    }
+    assert.deepEqual(posts.slice(start).filter(path => /\/(phone|validate|batch|uploads)(\/|$)/.test(path)), []);
+  } finally {
+    await page.unroute(path);
+    await page.setViewportSize(before);
+  }
+  await main.getByRole("button", { name: "Check access again" }).tap();
+  await selectButton.waitFor({ state: "attached" });
+  verified({ simulated: mode, routes, submittedFiles: 0, messagesSent: 0, recovered: true });
+}
+
+async function proveRoleAndBatch(usage) {
+  const orgs = "**/api/proxy/orgs";
+  const before = page.viewportSize();
+  const { transfers, recordTransfer } = watchFileTransfers();
+  const start = posts.length;
+  let available = false;
+  try {
+    step("A read-only account can open saved parts even if its organization role is admin");
+    await page.route(orgs, async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      assert.equal(data.organizations.find(o => o.is_active)?.org_role, "admin");
+      await route.fulfill({ response, json: { ...data, account_can_write: false } });
+    });
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.goto(base + "/app/check", { waitUntil: "networkidle" });
+    const readOnly = main.getByRole("note", { name: "Read-only access" });
+    await readOnly.getByText(/Your account is read-only/).waitFor();
+    assert.equal(await page.locator('input[type="file"]').count(), 0);
+    assert(await page.locator(".check-action button").isDisabled());
+    const parts = readOnly.getByRole("link", { name: "Open your parts" });
+    assert.equal(await parts.getAttribute("href"), "/app/parts");
+    await fits();
+    await frame("account-read-only-320");
+    await parts.tap();
+    await page.waitForURL(base + "/app/parts");
+    await page.waitForLoadState("networkidle");
+    await page.unroute(orgs);
+    verified({ simulated: "read-only account", picker: false, savedPartsReachable: true });
+
+    step("A Pro single check stays available when text delivery holds a free batch");
+    await page.route(usage, async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.fulfill({ response, json: { ...await response.json(),
+        plan: "pro", phone_verification_required: false, phone_verification_available: available,
+        catalog: { eligible: true, unlimited: false, cap: 7, remaining: 7, used: 0, reserved: 0, phone_verification_required: true },
+      } });
+    });
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 820 });
+      await page.goto(base + "/app/many?new=1", { waitUntil: "networkidle" });
+      const notice = page.getByRole("heading", { name: "Phone codes unavailable for batches" });
+      await notice.waitFor();
+      await page.getByRole("heading", { name: "Recent batches" }).waitFor();
+      assert.equal(await page.locator('input[type="file"]').count(), 1);
+      assert.equal(await page.locator('input[type="file"]').getAttribute("aria-label"), "Check a part (top bar file picker)");
+      assert.equal(await page.locator('input[type="tel"], #mo-phone-number, #mo-phone-code').count(), 0);
+      assert(await page.locator(".check-action button").isEnabled());
+      await notice.scrollIntoViewIfNeeded();
+      await fits();
+      await frame("batch-sms-held-" + width);
+    }
+    available = true;
+    await page.getByRole("button", { name: "Check access again" }).tap();
+    await page.getByRole("button", { name: "Choose a folder", exact: true }).waitFor();
+    assert.deepEqual(transfers, []);
+    assert.deepEqual(posts.slice(start).filter(path => /\/(phone|validate|batch|uploads)(\/|$)/.test(path)), []);
+    verified({ simulated: "batch phone only", recentBatches: true, singlePicker: true, retry: true, filesSent: 0 });
+  } finally {
+    await page.unroute(orgs);
+    await page.unroute(usage);
+    page.off("request", recordTransfer);
+    await page.setViewportSize(before);
+  }
 }
 
 async function proveWorkspaceAccess() {
@@ -1028,27 +1138,47 @@ try {
   verified({ existingSession: true, simulatedProviderReturn: true, newSessions: 0, accountMatched: true });
 
   await proveWorkspaceAccess();
-  step("A required phone check is explained before file selection and survives reload");
+  await proveWorkspaceHold("controlled");
+  await proveWorkspaceHold("phone-unavailable");
   const usage = "**/api/auth/me/usage";
+  await proveRoleAndBatch(usage);
+  step("A required phone check is explained before file selection and survives reload");
+  let deliveryAvailable = true;
   await page.route(usage, async route => {
     const response = await route.fetch();
     assert.equal(response.status(), 200);
-    await route.fulfill({ response, json: { ...await response.json(), phone_verification_required: true } });
+    await route.fulfill({ response, json: { ...await response.json(), phone_verification_required: true, phone_verification_available: deliveryAvailable } });
   });
   await page.goto(base + "/app", { waitUntil: "networkidle" });
   const verifyPhone = page.getByRole("link", { name: "Verify phone", exact: true }).first();
   await verifyPhone.waitFor();
   assert.equal(await page.getByTestId("home-drop").count(), 0);
   await frame("phone-required");
+  const phoneReads = [];
+  const watchPhone = request => {
+    if (pathOf(request).startsWith("/api/proxy/account/phone")) phoneReads.push(request.method());
+  };
+  deliveryAvailable = false;
+  page.on("request", watchPhone);
   await verifyPhone.tap();
   await page.waitForURL(url => url.pathname === "/app/phone" && url.searchParams.get("next") === "/app");
+  await main.getByRole("heading", { name: "Phone codes unavailable", exact: true }).waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.equal(await page.locator('input[type="tel"], #mo-phone-number, #mo-phone-code').count(), 0);
+  assert(await page.locator(".check-action button").isDisabled());
+  assert.equal(await main.getByRole("link", { name: "Contact support" }).getAttribute("href"), "/contact#general");
+  assert.deepEqual(phoneReads, []);
+  await frame("phone-held-on-return");
+  page.off("request", watchPhone);
+  deliveryAvailable = true;
+  await main.getByRole("button", { name: "Check access again" }).tap();
   await page.locator('#mo-phone-number[aria-busy="false"]').waitFor();
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('#mo-phone-number[aria-busy="false"]').waitFor();
   await fits();
   await frame("phone-reload");
   assert.deepEqual(posts.filter(path => path.startsWith("/api/proxy/account/phone/")), []);
-  verified({ simulated: "phone required", messagesSent: 0 });
+  verified({ simulated: "phone required", lostDeliveryBeforePrompt: true, recovered: true, messagesSent: 0 });
   await provePhoneHandoff(userId);
   await page.unroute(usage);
   await page.goto(base + "/app", { waitUntil: "networkidle" });

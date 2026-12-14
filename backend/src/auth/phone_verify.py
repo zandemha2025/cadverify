@@ -36,6 +36,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.client_ip import client_ip
 from src.auth.redis_util import register_redis_client, require_redis_url
@@ -257,14 +258,22 @@ async def phone_on_file(user: AuthedUser = Depends(require_api_key)) -> dict:
     return {"phone": (normalize_phone(typed) or typed) if typed else None, "verified": False}
 
 
+async def sms_available(user_id: int, session: AsyncSession | None = None) -> bool:
+    """Check the service configuration and all of this account's memberships."""
+    if not sms_configured():
+        return False
+    if session is not None:
+        return await account_allowed(session, user_id)
+    async with get_session_factory()() as db:
+        return await account_allowed(db, user_id)
+
+
 async def _require_sms(user: AuthedUser) -> None:
-    if sms_configured():
-        try:
-            async with get_session_factory()() as db:
-                if await account_allowed(db, user.user_id):
-                    return
-        except SQLAlchemyError as exc:
-            raise _problem(503, "sms_unavailable", "Phone verification isn't available right now.") from exc
+    try:
+        if await sms_available(user.user_id):
+            return
+    except SQLAlchemyError as exc:
+        raise _problem(503, "sms_unavailable", "Phone verification isn't available right now.") from exc
     raise _problem(503, "sms_unavailable", "Phone verification isn't available right now.")
 
 

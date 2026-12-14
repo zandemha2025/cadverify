@@ -100,7 +100,10 @@ export function workspaceBinding(
       const active = data.organizations.filter((o: { is_active?: boolean } | null) => o?.is_active === true);
       if (active.length !== 1 || active[0].org_id !== organization) return false;
       if (!["admin", "member"].includes(active[0].org_role)) return stop();
-      return !changed;
+      // A new restriction can take effect while a picker is open. A pause
+      // can lift again without a change of account or organization.
+      if (data.account_can_write === false) return stop();
+      return data.account_can_write === true && data.upload_mode === "standard" && !changed;
     } catch {
       return false;
     }

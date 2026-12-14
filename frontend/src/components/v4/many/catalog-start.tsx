@@ -186,7 +186,7 @@ export function CatalogStartSheet({ access, onStarted }: { access: CatalogAccess
     });
   };
 
-  const phoneFirst = free && access.phoneNeeded && !phoneOk;
+  const phoneFirst = free && access.phone === "required" && !phoneOk;
   const start = async (e?: React.FormEvent, verified = false) => {
     e?.preventDefault();
     if (off || qtyVal == null) return;
@@ -242,10 +242,9 @@ export function CatalogStartSheet({ access, onStarted }: { access: CatalogAccess
         setFiles([]);
       }
       if (e2.code === "phone_verification_required") {
-        setPhase({ k: "idle" });
         setPhoneOk(false);
-        setPhoneStep(true);
-        return;
+        // Check delivery again before showing a number field after a policy change.
+        window.dispatchEvent(new Event("proofshape:usage-changed"));
       }
       setPhase({ k: "err", title: refusalTitle(e2), message: e2.message, code: e2.code, batchId: e2.batchId, problems: listProblemsOf(e2.detail) });
     } finally {

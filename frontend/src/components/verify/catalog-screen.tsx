@@ -91,7 +91,7 @@ function findingsText(item: CatalogItem): string {
   return `${f.total} finding${f.total === 1 ? "" : "s"} on route${crit}`;
 }
 
-export function CatalogScreen({ nav }: { nav: (s: string) => void }) {
+export function CatalogScreen({ nav, canCheck, canImport }: { nav: (s: string) => void; canCheck: boolean; canImport: boolean }) {
   const [rows, setRows] = useState<CatalogItem[] | null>(null);
   const [facets, setFacets] = useState<CatalogFacets | null>(null);
   const [pag, setPag] = useState<CatalogPagination | null>(null);
@@ -211,7 +211,7 @@ export function CatalogScreen({ nav }: { nav: (s: string) => void }) {
       {/* Parts-master feeder (identity Slice 2): bulk-onboard the org's existing
           part library so the identity corpus knows their parts by name on day one —
           the flywheel's cold start. Refreshes the grid after a successful onboard. */}
-      <LibraryOnboard onChanged={() => void load(facet)} />
+      {canImport && <LibraryOnboard onChanged={() => void load(facet)} />}
 
       {error && (
         <p style={{ margin: "14px 0 0", fontFamily: MONO, fontSize: 11, color: C.fail }}>
@@ -229,7 +229,7 @@ export function CatalogScreen({ nav }: { nav: (s: string) => void }) {
             title="No parts yet — and the grid won't invent any."
             body="Your catalog fills itself as the org verifies parts: each becomes a row here with its route, its cost, and its findings. Until then this stays honestly empty."
           >
-            <GhostButton primary onClick={() => nav("verify")}>Verify your first part</GhostButton>
+            {canCheck && <GhostButton primary onClick={() => nav("verify")}>Verify your first part</GhostButton>}
           </EmptyState>
         </div>
       ) : facets ? (

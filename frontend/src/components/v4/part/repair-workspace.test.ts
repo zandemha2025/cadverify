@@ -19,7 +19,7 @@ const changed = () => Response.json({ code: "workspace_changed" }, {
   status: 409, headers: { "x-scalecad-workspace-changed": "1" },
 });
 const role = (org_role = "member") => Response.json({
-  active_org_id: "first", organizations: [{ is_active: true, org_id: "first", org_role }],
+  upload_mode: "standard", account_can_write: true, active_org_id: "first", organizations: [{ is_active: true, org_id: "first", org_role }],
 });
 const repaired = () => Response.json({ repair_applied: true, repaired_file_b64: btoa("repaired") });
 const queued = { check_id: "test", source: "kept", action: "repair", stage: "queued", status: "queued" };

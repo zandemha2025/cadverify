@@ -19,7 +19,7 @@ test("actuals preview and import each confirm membership and calibration stops w
   const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
     requests.push(url);
     return url.endsWith("/orgs")
-      ? Response.json({ active_org_id: active, organizations: [{ org_id: active, is_active: true, org_role: "member" }] })
+      ? Response.json({ upload_mode: "standard", account_can_write: true, active_org_id: active, organizations: [{ org_id: active, is_active: true, org_role: "member" }] })
       : Response.json({ rows: [], mapping: { columns: {} } });
   });
   await assert.rejects(api.previewActuals(file, null, null));

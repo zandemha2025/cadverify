@@ -11,7 +11,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { downloadBatchCsv, listBatches, type BatchSummaryRow } from "@/lib/api/batch";
 import { R } from "../routes";
-import { Chip, Content, Empty, Loading, PageHead, Panel } from "../ui";
+import { useShell } from "../shell";
+import { Chip, Content, Empty, Loading, PageHead, Panel, Sheet } from "../ui";
 import { ManyWorld, PilotGate, errorText, unchanged, isPaidAccessError, revealSheetOnPhone, saveBlob, useManyTabs, useToast, whenLabel } from "./common";
 import { batchStatus } from "./batch-model";
 import { NewBatchSheet } from "./new-batch";
@@ -34,9 +35,10 @@ export const BATCH_GATE = {
 export function BatchesScreen() {
   const router = useRouter();
   const catalog = useCatalogAccess();
+  const { uploadAccess, checkBlocked, refreshUsage } = useShell();
   const [refused, setRefused] = React.useState(false);
   const gate = React.useCallback(() => setRefused(true), []);
-  const access = refused || catalog.kind === "personal" ? "gated" : catalog.kind === "loading" ? "loading" : "open";
+  const readOnly = uploadAccess === "viewer" || !!checkBlocked;
   const [sheet, setSheet] = React.useState<"catalog" | "dfm">("catalog");
   // ?new=1 (Home, Your shop): on a phone the sheet sits under the list, so bring it into view.
   React.useEffect(() => {
@@ -101,15 +103,19 @@ export function BatchesScreen() {
 
   const tabs = useManyTabs(rows ? { count: rows.length, exact: !more } : null);
 
-  if (access === "gated") return <PilotGate {...BATCH_GATE} />;
+  if (refused || (!readOnly && catalog.kind === "personal")) return <PilotGate {...BATCH_GATE} />;
 
   const n = rows?.length ?? 0;
   const pilot = catalog.kind === "pilot";
   const free = catalog.kind === "free";
+  const unavailable = uploadAccess === "phone-unavailable" || (free && catalog.phone === "unavailable");
+  const blocked = unavailable || uploadAccess === "failed" || catalog.kind === "unknown";
+  const showLimits = !readOnly && !blocked && (free || pilot);
   return (
     <ManyWorld label="Batches">
       <PageHead
         title="Batches"
+        wide={readOnly}
         meta={[
           rows ? (
             <>
@@ -118,21 +124,23 @@ export function BatchesScreen() {
           ) : (
             "Batches loading"
           ),
-          free ? allowanceText(catalog) : "ZIP up to 5 GB",
-          free ? "4 parts at a time" : "1 to 12 files at a time",
-          pilot ? "Pilot plan" : free ? "Free with a work email" : "",
+          readOnly && "Read-only",
+          showLimits && (free ? allowanceText(catalog) : "ZIP up to 5 GB"),
+          showLimits && (free ? "4 parts at a time" : "1 to 12 files at a time"),
+          showLimits && (pilot ? "Pilot plan" : "Free with a work email"),
         ].filter(Boolean)}
         tabs={tabs}
         tabsLabel="Many parts"
         actions={
-          pilot ? (
+          pilot && !readOnly && !blocked ? (
             <button className="btn sm ghost" type="button" onClick={() => setSheet((x) => (x === "dfm" ? "catalog" : "dfm"))} aria-pressed={sheet === "dfm"}>
               {sheet === "dfm" ? "New catalog run" : "DFM batch with webhook"}
             </button>
           ) : undefined
         }
       />
-      <Content>
+      <Content full={readOnly}>
+        {readOnly && <p className="smeta" role="status">You can open saved batches. Ask an administrator for permission to start a run.</p>}
         <Panel title="Recent batches" note="Newest first · 20 per page">
           {err && !rows ? (
             <Empty
@@ -148,7 +156,9 @@ export function BatchesScreen() {
           ) : !rows ? (
             <Loading rows={3} label="Loading batches" />
           ) : rows.length === 0 ? (
-            <Empty title="No runs yet">Start one with many parts, a folder or a ZIP. Each part is checked against your machines and sorted.</Empty>
+            <Empty title="No runs yet">
+              {showLimits ? "Start one with many parts, a folder or a ZIP. Each part is checked against your machines and sorted." : "Saved runs will appear here."}
+            </Empty>
           ) : (
             <div style={{ padding: "0 8px 8px" }}>
               <table className="bt stack">
@@ -225,7 +235,7 @@ export function BatchesScreen() {
             </div>
           )}
         </Panel>
-        <Panel title="Limits" note={free ? "Free catalog run" : "Per run"}>
+        {showLimits && <Panel title="Limits" note={free ? "Free catalog run" : "Per run"}>
           <div className="lim num">
             <div>
               <b>{free && catalog.usage.cap != null ? `${catalog.usage.cap} parts` : "5 GB"}</b>
@@ -242,11 +252,26 @@ export function BatchesScreen() {
               <b>CSV · PDF</b>Board, summary to print
             </div>
           </div>
-        </Panel>
+        </Panel>}
       </Content>
-      {pilot && sheet === "dfm" ? (
+      {readOnly || catalog.kind === "loading" ? null : blocked ? (
+        <Sheet label="New catalog run" style={{ bottom: "auto" }}>
+          <div className="top">
+            <h2 className="stitle">{unavailable ? "Phone codes unavailable for batches" : "Batch access unconfirmed"}</h2>
+            <p className="smeta" role="status">
+              {unavailable ? "Free batches need a phone check. We can’t send this account a code right now." : "We couldn’t confirm your batch allowance. Check access before choosing any files."}
+            </p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+              <button type="button" className="btn ink sm" disabled={uploadAccess === "pending"} onClick={refreshUsage}>
+                {uploadAccess === "pending" ? "Checking access…" : "Check access again"}
+              </button>
+              <Link className="btn sm" href="/contact#general">Contact support</Link>
+            </div>
+          </div>
+        </Sheet>
+      ) : pilot && sheet === "dfm" ? (
         <NewBatchSheet onCreated={() => void load()} onPaidAccess={gate} toast={toast} />
-      ) : catalog.kind === "loading" ? null : (
+      ) : (
         <CatalogStartSheet access={catalog} onStarted={() => void load()} />
       )}
       {toastNode}

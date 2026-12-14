@@ -10,7 +10,7 @@ const orgs = "/api/proxy/orgs";
 const batch = "/api/proxy/batch";
 const uploads = "/api/proxy/uploads";
 const active = (id = "A") => Response.json({
-  active_org_id: id, organizations: [{ org_id: id, org_role: "admin", is_active: true }],
+  upload_mode: "standard", account_can_write: true, active_org_id: id, organizations: [{ org_id: id, org_role: "admin", is_active: true }],
 });
 const created = () => Response.json({ batch_id: "run", status: "pending" });
 const changed = () => new Response(null, { status: 409, headers: { "x-scalecad-workspace-changed": "1" } });

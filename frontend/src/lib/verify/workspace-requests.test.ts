@@ -26,7 +26,7 @@ test("shop files, fit and design edits stay bound after a retry and stop on a ch
   t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit = {}) => {
     seen.push({ path, body: init.body, headers: new Headers(init.headers) });
     if (path.endsWith("/orgs")) return Response.json({
-      active_org_id: "shop", organizations: [{ is_active: true, org_role: "member", org_id: "shop" }],
+      upload_mode: "standard", account_can_write: true, active_org_id: "shop", organizations: [{ is_active: true, org_role: "member", org_id: "shop" }],
     }, { status });
     if (path.endsWith("/designs") && ++reads === 1) throw new Error("lost reply");
     if (path.endsWith("/designs/one")) return new Response(null, { status: 409, headers: { "x-scalecad-workspace-changed": "1" } });

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+from typing import Literal
 
 from fastapi import HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,9 +13,29 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from src.auth.dashboard_session import COOKIE_NAME, unsign_payload
 from src.auth.org_binding import bind_gate_org, release_gate_org
 from src.auth.require_api_key import require_api_key
+from src.auth.workspace_binding import changed
 from src.db.engine import get_session_factory
 from src.services.tenant_controls import control_event, external_blocked, policy_for
 from src.services.tenant_processors import restricted as dedicated
+
+
+def upload_mode(restricted: bool, incident: bool) -> Literal["standard", "controlled", "paused"]:
+    if incident:
+        return "paused"
+    return "controlled" if restricted or dedicated() else "standard"
+
+
+async def workspace_upload_mode(request: Request, session: AsyncSession, active: str | None) -> str:
+    """Describe the policy used by ingress for this workspace, without granting access."""
+    boundary = getattr(request.state, "tenant_boundary", None)
+    if boundary is not None:
+        org, restricted, incident = boundary
+        if org != active:
+            raise changed()
+        return upload_mode(restricted, incident)
+    policy = await policy_for(session, active) if active else None
+    profile = policy.profile if policy else {}
+    return upload_mode(profile.get("mode") == "restricted", bool(profile.get("incident_hold")))
 
 
 async def check_ingress(session: AsyncSession, org_id: str) -> None:
@@ -68,7 +89,7 @@ class TenantIngress:
                 if login and login.user_id != user.user_id:
                     raise HTTPException(403, "Use one identity per request")
             org, restricted, incident = request.state.tenant_boundary
-            if (dedicated() or restricted or incident) and not permitted(scope["method"], scope["path"], incident):
+            if upload_mode(restricted, incident) != "standard" and not permitted(scope["method"], scope["path"], incident):
                 async with get_session_factory()() as db:
                     policy = await policy_for(db, org)
                     if policy:

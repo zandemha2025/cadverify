@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useAuth } from "@/components/ui/auth-provider";
 import { useShell } from "../shell";
+import { isCustomerAdmin } from "../viewer-access";
 import { Empty, Problem, ScreenTitle, Waiting } from "./components";
 import { useRead } from "./data";
 import { explainBlocker, member, type Admin, type Context, type Policy } from "./control-model";
@@ -26,7 +27,7 @@ export function ControlCenter() {
   const { organization } = useShell();
   const { user } = useAuth();
   if (!user || !organization) return <Waiting />;
-  if (organization.org_role !== "admin" || user.role === "viewer" || user.role === "superadmin") {
+  if (!isCustomerAdmin(user.role, organization.org_role)) {
     return (
       <Empty title="Administrator access required">
         <p>

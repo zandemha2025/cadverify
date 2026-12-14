@@ -29,6 +29,21 @@ test("keeps a valid no-organization account distinct from unavailable data", () 
   });
 });
 
+test("upload mode comes only from the authenticated top-level workspace response", () => {
+  const group = {
+    active_org_id: "shop",
+    organizations: [{ org_id: "shop", name: "Werkstatt", org_role: "member", is_active: true, upload_mode: "standard" }],
+  };
+  for (const upload_mode of ["controlled", "paused", "standard"]) {
+    assert.equal(parseOrganizationAccess({ ...group, upload_mode })?.uploadMode, upload_mode);
+  }
+  for (const upload_mode of [undefined, "pending", "", false, null, ["standard"]]) {
+    const result = parseOrganizationAccess({ ...group, upload_mode });
+    assert.equal(result?.activeOrgId, "shop");
+    assert.equal(result?.uploadMode, undefined);
+  }
+});
+
 test("uses the single server-marked active membership when the pointer is null", () => {
   assert.equal(
     parseOrganizationAccess({
@@ -70,4 +85,16 @@ test("fails closed on malformed or contradictory organization state", () => {
     },
   ];
   for (const value of invalid) assert.equal(parseOrganizationAccess(value), null);
+});
+
+test("classic Verify checks account access separately from organization membership", () => {
+  const group = {
+    active_org_id: "shop", upload_mode: "standard",
+    organizations: [{ org_id: "shop", name: "Plant", org_role: "admin", is_active: true }],
+  };
+  for (const account_can_write of [true, false, null, "false", undefined]) {
+    const parsed = parseOrganizationAccess({ ...group, account_can_write });
+    assert.equal(parsed?.accountCanWrite, typeof account_can_write === "boolean" ? account_can_write : undefined);
+    assert.equal(parsed?.organizations[0].role, "admin");
+  }
 });

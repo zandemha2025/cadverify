@@ -307,6 +307,32 @@ async def test_phone_verification_applies_as_for_free_checks(db, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_active_pro_keeps_single_checks_when_the_free_catalog_requires_a_phone(db, monkeypatch):
+    from src.auth.require_api_key import AuthedUser
+    from src.db.models import BillingAccount
+
+    monkeypatch.setenv("SMS_VERIFICATION_REQUIRED", "1")
+    monkeypatch.setenv("ENTERPRISE_PROCESSORS", "off")
+    async with db() as session, session.begin():
+        connection = await session.connection()
+        await connection.run_sync(BillingAccount.__table__.create)
+        await session.execute(text("UPDATE users SET plan = 'pro' WHERE id = :uid"), {"uid": UNVERIFIED})
+        await session.execute(text(
+            "INSERT INTO billing_accounts (user_id, stripe_customer_id, status, current_period_start) "
+            "VALUES (:uid, 'cus_fixture', 'active', now())"
+        ), {"uid": UNVERIFIED})
+    usage = await vc.user_trial_usage(UNVERIFIED)
+    assert usage["plan"] == "pro" and usage["phone_verification_required"] is False
+    assert usage["phone_verification_available"] is False
+    assert usage["catalog"]["phone_verification_required"] is True
+    with pytest.raises(ca.HTTPException) as blocked:
+        await ca.require_catalog_access(AuthedUser(user_id=UNVERIFIED, api_key_id=0, key_prefix="session"))
+    assert blocked.value.detail["code"] == "phone_verification_required"
+    assert (await ca.catalog_usage(WORK))["phone_verification_required"] is False
+    assert (await ca.catalog_usage(PILOT))["phone_verification_required"] is False
+
+
+@pytest.mark.asyncio
 async def test_the_allowance_size_is_an_operator_setting(db, monkeypatch):
     monkeypatch.setenv("FREE_CATALOG_PARTS", "3")
     bid, items = await _batch(db, WORK, 4)

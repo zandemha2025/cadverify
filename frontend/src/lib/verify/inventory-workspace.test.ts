@@ -28,7 +28,7 @@ test("a library, identity mapping and bill of materials stay in the workspace th
   t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit = {}) => {
     calls.push({ path, headers: new Headers(init.headers), body: init.body });
     if (path === "/api/proxy/orgs") return Response.json({
-      active_org_id: active, upload_mode: "standard",
+      active_org_id: active, upload_mode: "standard", account_can_write: true,
       organizations: [{ is_active: true, org_id: active, org_role: "member" }],
     }, { status });
     return Response.json({ onboarded: 2, library_size: 2, imported: 1 });
