@@ -50,13 +50,13 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
   const input = React.useRef<HTMLInputElement>(null);
   const [rename, setRename] = React.useState("");
 
-  // Done on a closed solid: the part's own page, from its saved records.
+  const priceHref = c?.answer?.priceHref;
   React.useEffect(() => {
-    if (c?.phase === "done" && c.key && !c.geometryInvalid) {
+    if (priceHref) {
       markStoredOpened(id);
-      router.replace(R.part(c.key));
+      router.replace(priceHref);
     }
-  }, [c?.phase, c?.key, c?.geometryInvalid, id, router]);
+  }, [priceHref, id, router]);
 
   // Closing the tab mid-upload loses the browser's half: ask first.
   const uploading = c?.phase === "hashing" || c?.phase === "uploading" || c?.phase === "finishing";
@@ -71,13 +71,14 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
   }, [uploading]);
 
   if (!c) return null;
-  const steps = storedSteps(c);
+  const steps = storedSteps({ ...c, priceSaved: !!priceHref });
+  const unpriced = c.phase === "done" && !priceHref;
   const frac = overallFraction(c);
   const failed = c.phase === "failed";
   const unconfirmed = !!c.failure?.unconfirmed;
   const name = c.partName ?? c.name;
   const fetching = !c.waitingForRoom && !!c.linkLabel && (c.phase === "starting" || c.phase === "queued" || c.phase === "fetching");
-  const title = unconfirmed ? "Check not confirmed" : failed ? "Not checked" : c.phase === "done" ? "Checked" : uploading ? `Uploading ${name}` : fetching ? importingLabel(c) : `Checking ${name}`;
+  const title = unconfirmed ? "Check not confirmed" : failed ? "Not checked" : unpriced ? "Measured without a price" : c.phase === "done" ? "Checked" : uploading ? `Uploading ${name}` : fetching ? importingLabel(c) : `Checking ${name}`;
   const manyParts = c.failure?.code === "ARCHIVE_MANY_PARTS";
   // The link's file wasn't named as a CAD file: name it here and fetch it again.
   const needsName = failed && !!c.link && c.failure?.code === "LINK_UNKNOWN_TYPE";
@@ -135,6 +136,11 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
                 </form>
               ) : null}
             </div>
+          ) : unpriced ? (
+            <div className="sc-fail" role="alert">
+              <b>{c.answer?.detail ?? "No confirmed price record"}</b>
+              <span>{c.geometryInvalid || "Any earlier price for this part belongs to a different check."}</span>
+            </div>
           ) : (
             <>
               <div className="sc-bar" role="progressbar" aria-label={title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={frac == null ? undefined : Math.round(frac * 100)}>
@@ -170,9 +176,13 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
                 Check them as a catalog run
               </Link>
             ) : null}
-            {c.phase === "done" && c.key ? (
-              <Link className="btn ink sm" href={R.part(c.key)} onClick={() => markStoredOpened(id)}>
-                Open the part
+            {priceHref ? (
+              <Link className="btn ink sm" href={priceHref} onClick={() => markStoredOpened(id)}>
+                Open result
+              </Link>
+            ) : unpriced && c.answer?.analysisHref ? (
+              <Link className="btn ink sm" href={c.answer.analysisHref} onClick={() => markStoredOpened(id)}>
+                Open measurements
               </Link>
             ) : null}
             {failed || c.phase === "done" ? (

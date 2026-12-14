@@ -109,12 +109,14 @@ export function FirstHome({
   const headRef = React.useRef<HTMLDivElement>(null);
   const x = useExtra(input, mode);
 
-  const latest = x.latest;
+  const newest = input.records?.[0]?.id;
+  const latest = x.latest?.id === newest ? x.latest : null;
   const cost = latest?.result ?? null;
   const key = latest?.mesh_hash ?? input.records?.[0]?.mesh_hash ?? null;
   const file = latest?.filename ?? input.records?.[0]?.filename ?? null;
-  const partHref = key ? R.part(key) : R.parts;
-  const addHref = key ? `${R.part(key)}?shop=add` : `${R.shop}?add=1`;
+  const partHref = key ? R.part(key, newest) : R.parts;
+  const query = newest && key ? "&" : "?";
+  const addHref = key ? `${partHref}${query}shop=add` : `${R.shop}?add=1`;
   const onMachines = ranOnMachines(cost);
   const nMachines = input.machines ? input.machines.reduce((n, m) => n + (m.count ?? 1), 0) : null;
   const labor = cost?.assumptions?.find((a) => a.name === "labor_rate")?.value ?? null;
@@ -136,7 +138,7 @@ export function FirstHome({
   const done = steps.filter((s) => s.tone === "done").length;
   const checkedAt = latest?.created_at ? Date.parse(latest.created_at) : NaN;
   const addedAfter = input.machines && Number.isFinite(checkedAt) ? input.machines.some((m) => !!m.created_at && Date.parse(m.created_at) > checkedAt) : null;
-  const resume = mode === "back" && file && key ? resumeCard({ file, partHref, cost, machines: nMachines, onMachines, addedAfter, hrefs: { addMachines: addHref, rates: R.rates, recheck: `${partHref}?lens=shop` } }) : null;
+  const resume = mode === "back" && file && key ? resumeCard({ file, partHref, cost, machines: nMachines, onMachines, addedAfter, hrefs: { addMachines: addHref, rates: R.rates, recheck: `${partHref}${query}lens=shop` } }) : null;
 
   const left = usage ? (usage.unlimited ? null : usage.remaining) : null;
   const checksFact = checkBlocked || !usage ? null : usage.unlimited ? "Pilot plan · checks aren’t counted" : `${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} ${usage.remaining === 1 ? "check" : "checks"}${mode === "back" ? " left" : ""}`;

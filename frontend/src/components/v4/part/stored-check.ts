@@ -25,6 +25,8 @@ import { sizeText } from "@/lib/upload-limit";
 import { LINK_FAILURE_TITLE, readLink } from "@/lib/link-import";
 import { markWorkSeen, pausedUploadKey, registerWork, removeWork } from "../work/work-bar";
 import { R } from "../routes";
+import { completedCheck, type CheckReceipt } from "./checked-record";
+import { invalidateSavedParts } from "../home/cache";
 import { trackLocalWork } from "./store-activity";
 import { WAITING_FOR_ROOM_ON_CHECKER, type StoredPhaseName } from "./stored-check-model";
 
@@ -60,6 +62,7 @@ export interface StoredCheck {
   key: string | null;
   memory: { need_bytes: number; budget_bytes: number } | null;
   geometryInvalid: string | null;
+  answer?: ReturnType<typeof completedCheck>;
   failure: StoredFailure | null;
   startedAt: number;
   finishedAt: number | null;
@@ -139,9 +142,9 @@ function workItem(c: StoredCheck) {
   const name = c.partName ?? c.name;
   const browser = c.phase === "hashing" || c.phase === "uploading" || c.phase === "finishing";
   const fetching = !!c.linkLabel && (c.phase === "starting" || c.phase === "queued" || c.phase === "fetching");
-  const href = c.phase === "done" && c.key && !c.geometryInvalid ? R.part(c.key) : c.checkId ? `${R.check}?job=${encodeURIComponent(c.checkId)}` : R.check;
+  const href = c.answer?.priceHref ?? (c.checkId ? `${R.check}?job=${encodeURIComponent(c.checkId)}` : R.check);
   if (c.phase === "done") {
-    registerWork({ key, href, persist: true, state: "done", label: `Checked ${name}`, detail: c.geometryInvalid ? "Not a closed solid" : "Ready", progress: 1 });
+    registerWork({ key, href, persist: true, state: "done", label: `Checked ${name}`, detail: c.answer?.detail ?? "No confirmed price record", progress: 1 });
   } else if (c.phase === "failed") {
     const unknown = c.failure?.unconfirmed;
     registerWork({ key, href, persist: !unknown, state: "stopped", label: unknown ? "Check not confirmed" : `${name}: not checked`, detail: c.failure?.title ?? "The check didn’t finish", progress: null });
@@ -166,6 +169,7 @@ function patch(id: number, p: Partial<StoredCheck>) {
   if (!cur) return;
   const next = { ...cur, ...p };
   checks.set(id, next);
+  if (next.answer && !cur.answer) invalidateSavedParts();
   if (next.checkId) byServer.set(next.checkId, id);
   workItem(next);
   emit();
@@ -196,7 +200,7 @@ const SERVER_FAILURE: Record<string, string> = {
   ...LINK_FAILURE_TITLE,
 };
 
-interface ServerCheck {
+interface ServerCheck extends CheckReceipt {
   check_id: string;
   upload_id: string | null;
   status: "queued" | "running" | "done" | "failed";
@@ -206,7 +210,6 @@ interface ServerCheck {
   part_filename: string | null;
   size_bytes: number | null;
   part_bytes: number | null;
-  mesh_hash: string | null;
   memory: { need_bytes: number; budget_bytes: number } | null;
   geometry_invalid: string | null;
   error: { code: string; message: string } | null;
@@ -233,6 +236,7 @@ function fromServer(s: ServerCheck): Partial<StoredCheck> {
     partName: s.part_filename,
     partBytes: s.part_bytes,
     key: s.mesh_hash,
+    answer: phase === "done" ? completedCheck(s) : undefined,
     memory: s.memory ? { need_bytes: s.memory.need_bytes, budget_bytes: s.memory.budget_bytes } : null,
     geometryInvalid: s.geometry_invalid ?? null,
     waitingForRoom: !!s.waiting_for_room && s.status !== "done" && s.status !== "failed",

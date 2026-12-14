@@ -8,7 +8,7 @@ export const R = {
   check: "/app/check",
   phone: "/app/phone",
   notices: "/app/notices",
-  part: (key: string) => `/app/part/${encodeURIComponent(key)}`,
+  part: (key: string, record?: string) => `/app/part/${encodeURIComponent(key)}${record ? "?record=" + encodeURIComponent(record) : ""}`,
   partHistory: (key: string) => `/app/part/${encodeURIComponent(key)}/history`,
   /** The part's cost breakdown (it used to be /app/make/workbench?part=…, which redirects here). */
   cost: (key: string) => `/app/part/${encodeURIComponent(key)}/cost`,

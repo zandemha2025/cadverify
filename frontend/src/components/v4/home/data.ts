@@ -6,10 +6,10 @@
  */
 import { API_BASE } from "@/lib/api-base";
 import { browserWorkspace, workspaceFetchRequired } from "@/lib/workspace-binding";
+import { cached } from "./cache.ts";
 import { BUCKETS, type Bucket, type ChangeRow, type MachineRow, type MakeRow, type MakeSummary, type PartRow, type Posture, type RateSource, type RecordRow } from "./model";
 
-const TTL = 30_000;
-const cache = new Map<string, { at: number; p: Promise<unknown> }>();
+export { forget } from "./cache.ts";
 
 export class LoadError extends Error {
   status: number;
@@ -35,18 +35,7 @@ export function load<T>(path: string, fresh = false): Promise<T> {
   // A stopped tab may still have a warm cache. Ask the binding for its
   // refusal instead of returning data or caching an unbound request.
   if (!browserWorkspace.identity()) return getJson<T>(path);
-  const hit = cache.get(path);
-  if (!fresh && hit && Date.now() - hit.at < TTL) return hit.p as Promise<T>;
-  const p = getJson<T>(path);
-  cache.set(path, { at: Date.now(), p });
-  p.catch(() => {
-    if (cache.get(path)?.p === p) cache.delete(path);
-  });
-  return p;
-}
-
-export function forget(prefix: string): void {
-  for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k);
+  return cached(path, fresh, () => getJson<T>(path));
 }
 
 export function errorText(e: unknown): string {

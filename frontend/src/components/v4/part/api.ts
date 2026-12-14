@@ -6,6 +6,7 @@
  */
 import { workspaceFetch } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "@/lib/api-base";
+import { readPartPrice } from "./checked-record";
 import { isKeptJob } from "./kept-job-model";
 import { waitForKeptJob } from "./kept-job";
 import {
@@ -47,10 +48,6 @@ export interface SavedPart {
   machines: OwnedMachine[];
 }
 
-function msg(e: unknown, fallback: string): string {
-  return e instanceof Error && e.message ? e.message : fallback;
-}
-
 /**
  * Everything saved about one part (by mesh hash): its records, the analysis, its context.
  * `recordId`: the record to show (a re-check's answer, ?record= in the URL), else the newest.
@@ -67,26 +64,10 @@ export async function loadSavedPart(key: string, recordId: string | null = null)
   const decisions = page.cost_decisions ?? [];
   const analysisId = catalog?.analysis?.id ?? null;
   // The record and the analysis load side by side, not one after the other (phone load time).
-  const record = async (): Promise<{ latest: CostDecisionDetail | null; latestError: string | null }> => {
-    let latest: CostDecisionDetail | null = null;
-    if (recordId) {
-      // Only a record of this part: another part's id in the URL is ignored.
-      latest = await fetchCostDecision(recordId).then((d) => (d.mesh_hash === key ? d : null)).catch(() => null);
-    }
-    // The part's current price: its newest record that isn't a what-if (ce-17).
-    const current = decisions.find((d) => !(d as { what_if?: string | null }).what_if) ?? decisions[0];
-    if (!latest && current) {
-      try {
-        latest = await fetchCostDecision(current.id);
-      } catch (e) {
-        return { latest: null, latestError: msg(e, "The saved record didn't load.") };
-      }
-    }
-    return { latest, latestError: null };
-  };
+  const record = readPartPrice(key, recordId, decisions, fetchCostDecision);
   const analysis = (): Promise<ValidationResult | null> =>
     analysisId ? fetchAnalysis(analysisId).then((a) => a.result_json).catch(() => null) : Promise.resolve(null);
-  const [{ latest, latestError }, validation] = await Promise.all([record(), analysis()]);
+  const [{ latest, latestError }, validation] = await Promise.all([record, analysis()]);
   return { decisions, hasMore: !!page.has_more, latest, latestError, catalog, validation, analysisId, context, machines };
 }
 

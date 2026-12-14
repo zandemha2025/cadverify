@@ -28,6 +28,7 @@ import { fetchAssemblyAnalysisV4, fetchAssemblyGlbV4, fetchSourceKept, probeAsse
 import type { StillBusyLike } from "./assembly-calls";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { forgetPartWork, markWorkSeen, registerWork, removeWork } from "../work/work-bar";
+import { invalidateSavedParts } from "../home/cache";
 import { forgetStoredChecks, startStoredCheck } from "./stored-check";
 import { R } from "../routes";
 import { plainError, ranOutOfTime } from "./plain-errors";
@@ -143,6 +144,8 @@ function patch(id: number, p: Partial<CheckSession> | ((s: CheckSession) => Part
   const next = { ...s, ...(typeof p === "function" ? p(s) : p) };
   sessions.set(id, next);
   if (next.key) byKey.set(next.key, id);
+  const receipt = next.result?.cost?.saved;
+  if (!next.sample && receipt?.id && receipt !== s.result?.cost?.saved) invalidateSavedParts();
   if (next.status !== s.status || next.key !== s.key || !!next.validation !== !!s.validation) syncWork(next);
   emit();
 }

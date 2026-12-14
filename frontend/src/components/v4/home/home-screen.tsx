@@ -15,6 +15,7 @@ import { DropZone } from "./drop";
 import { PartialAlert, NoneYet, Skeleton, InlineFailed } from "./states";
 import { PartThumb } from "./thumb";
 import { useGetStarted } from "./welcome";
+import { onSavedPartsChanged } from "./cache.ts";
 import * as api from "./data";
 import { buildQueue, homeFacts, recentRows, setupSteps, STEP_CHIP, type HomeInput, type InvolvedPart, type QueueItem } from "./home-derive";
 import { verdictOf } from "./parts-derive";
@@ -38,28 +39,34 @@ const SOURCE_NAME: Record<Source, string> = {
 
 const ALL: Source[] = ["records", "parts", "make", "machines", "changes", "actuals", "portfolio", "rates"];
 
+const EMPTY_PARTS = {
+  records: null,
+  recordsMore: false,
+  parts: null,
+  partsTotal: null,
+  make: null,
+  posture: null,
+  programs: null,
+  withVolume: null,
+};
+
 function useHomeData() {
   const [input, setInput] = React.useState<HomeInput>({
-    records: null,
-    recordsMore: false,
-    parts: null,
-    partsTotal: null,
-    make: null,
+    ...EMPTY_PARTS,
     machines: null,
     changes: null,
     actuals: null,
-    posture: null,
     rates: null,
-    programs: null,
-    withVolume: null,
   });
   const [failed, setFailed] = React.useState<Set<Source>>(new Set());
   const [pending, setPending] = React.useState<Set<Source>>(new Set(ALL));
+  const latest = React.useRef(new Map<Source, Promise<unknown>>());
 
   const run = React.useCallback((which: Source[], fresh: boolean) => {
     setPending((p) => new Set([...p, ...which]));
     setFailed((f) => new Set([...f].filter((s) => !which.includes(s))));
     const done = (s: Source, ok: boolean) => {
+      latest.current.delete(s);
       setPending((p) => {
         const n = new Set(p);
         n.delete(s);
@@ -68,14 +75,20 @@ function useHomeData() {
       if (!ok) setFailed((f) => new Set([...f, s]));
     };
     const patch = (p: Partial<HomeInput>) => setInput((cur) => ({ ...cur, ...p }));
-    const go = <T,>(s: Source, p: Promise<T>, on: (v: T) => void) =>
+    const go = <T,>(s: Source, p: Promise<T>, on: (v: T) => void) => {
+      // A read started before the save can finish after its replacement.
+      latest.current.set(s, p);
       p.then(
         (v) => {
+          if (latest.current.get(s) !== p) return;
           on(v);
           done(s, true);
         },
-        () => done(s, false),
+        () => {
+          if (latest.current.get(s) === p) done(s, false);
+        },
       );
+    };
     for (const s of which) {
       if (s === "records") go(s, api.records(fresh), (b) => patch({ records: b.cost_decisions, recordsMore: b.has_more }));
       if (s === "parts") go(s, api.catalogPage(1, fresh), (b) => patch({ parts: b.rows, partsTotal: api.catalogTotal(b.facets) }));
@@ -93,7 +106,16 @@ function useHomeData() {
   }, []);
 
   React.useEffect(() => {
+    const requests = latest.current;
     run(ALL, false);
+    const leave = onSavedPartsChanged(() => {
+      setInput((cur) => ({ ...cur, ...EMPTY_PARTS }));
+      run(["records", "parts", "make", "portfolio"], false);
+    });
+    return () => {
+      leave();
+      requests.clear();
+    };
   }, [run]);
 
   return { input, failed, pending, retry: () => run([...failed], true) };
