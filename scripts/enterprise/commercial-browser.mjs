@@ -61,10 +61,13 @@ await checkWorkspace(async (workspace) => {
   await view(p, "narrow");
   await noClip(p, 320, "rtl");
   await noClip(p, 1440);
-  await p.goto("/verify");
-  await p.getByRole("dialog", { name: "What do you want ScaleCAD to help you do?" }).waitFor();
+  await p.goto("/verify?welcome=1");
+  const welcome = p.getByRole("dialog", { name: "What do you want ScaleCAD to help you do?", exact: true });
+  await welcome.waitFor();
   await p.keyboard.press("Escape");
-  await p.getByText("Calibration & truth", { exact: true }).first().click();
+  await welcome.waitFor({ state: "hidden" });
+  const sections = p.getByRole("navigation", { name: "Verify workspace sections", exact: true });
+  await sections.getByRole("button", { name: "Calibration & truth", exact: true }).click();
   await p.getByText("real records (held-out pool)", { exact: true }).first().waitFor();
   const legacy = await p.locator("body").innerText();
   rec(

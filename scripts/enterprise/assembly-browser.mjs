@@ -388,7 +388,9 @@ await checkWorkspace(
     await view(p, "invalid");
     // Exercise the earlier workspace on the same signed tenant.
     await p.goto("/verify");
-    const welcome = p.getByRole("dialog", { name: /What do you want ScaleCAD/ });
+    const sections = p.getByRole("navigation", { name: "Verify workspace sections", exact: true });
+    await sections.getByRole("button", { name: "Start here", exact: true }).click();
+    const welcome = p.getByRole("dialog", { name: "What do you want ScaleCAD to help you do?", exact: true });
     await welcome.waitFor();
     await p.keyboard.press("Escape");
     await welcome.waitFor({ state: "hidden" });

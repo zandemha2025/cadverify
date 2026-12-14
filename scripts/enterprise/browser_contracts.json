@@ -53,8 +53,13 @@
     "artifact": "320-result.png"
   },
   "organization": {
-    "minimum": 22,
+    "minimum": 45,
     "required": [
+      "Switch replaces the imports document with Home",
+      "A fresh imports document reads the intended empty history",
+      "Reopened menu shows the selected organization",
+      "Stale preview carries the original file and both identity constraints",
+      "Snapshot read refused for the original actor and organization",
       "Retry writes one staged batch only",
       "A stale read cannot render the other organization's snapshot"
     ],
