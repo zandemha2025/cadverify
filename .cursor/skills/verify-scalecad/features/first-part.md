@@ -17,6 +17,8 @@ At 320 and 1440 pixels, change **Time available** from 80 to 120 hours, then use
 
 On phones, seek to each of the seven caption cues. Confirm the order size, cost and redesign condition stay readable below the playback controls. Follow **How your files are handled** and confirm the first screen explains shared access. Look for separate locations for saved files and temporary uploads. Settings cannot verify physical residency. The signup privacy link must precede the submit button. A viewer should see saved parts without an invitation to spend checks.
 
+At 320 and 1440 pixels, follow **Account privacy** from signup. Compare the homepage, Privacy and Security. All three should explain that a work email alone gives coworkers no access and that everyone in the workspace can see saved parts and costs. Inspect `privacy-audience-320.png`. After signup, check that the same audience appears above **Choose file** in `workspace-320.png` and `workspace-390.png`. Open **Your files and data**. Verify that **In short** also explains how share links and quote packages give others access. Inspect `workspace-audience-390.png`.
+
 ## Confirm entry conditions and alternate paths
 
 * At 320, 390 and 1440 pixels, open **What counts?** on signup. Try touch and keyboard. Rechecking the same file uses the same check. A free allowance doesn’t reset. Close the answer, try a work address and a personal address and verify that the form stays on signup. Inspect `allowance-320.png` and `free-checks-320.png`. The security page must distinguish workspace membership from a matching email domain.

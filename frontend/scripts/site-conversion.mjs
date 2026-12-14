@@ -76,6 +76,8 @@ const entry = (signedIn = false) => main.getByRole("link", {
 const selectButton = page.getByTestId("home-drop").locator('input[type="file"]');
 const verifyPhone = page.getByRole("link", { name: "Verify phone", exact: true }).first();
 const account = page.getByRole("button", { name: "Create account", exact: true });
+const workspaceAudience = "Everyone in your workspace can see saved parts and costs.";
+const publicAudience = "A work email alone doesn’t give coworkers access. " + workspaceAudience;
 
 async function home(signedIn = false) {
   const response = await page.goto(base + "/", { waitUntil: "networkidle" });
@@ -301,8 +303,9 @@ async function tour(width) {
   assert.match(await usage.innerText(), /Free checks don’t reset.*new file uses 1 check.*same name and contents uses none/s);
   await center(usage);
   await frame("free-checks-" + width);
-  await center(main.locator("#before").locator(".."));
-  assert.match(await main.innerText(), /work email alone doesn’t give coworkers access.*Everyone in your workspace/s);
+  const audience = main.getByText(publicAudience);
+  await center(audience);
+  assert(await unobstructed(audience));
   assert.match(await main.innerText(), /Members can delete.*only if no one else.*Viewers can’t delete/);
   await frame("trust-" + width);
   await center(main.locator("#questions").locator(".."));
@@ -317,7 +320,7 @@ async function tour(width) {
   await page.waitForURL(base + "/security");
   const explanation = main.getByText(/ScaleCAD processes your design on its servers/).first();
   await explanation.waitFor();
-  assert.match(await explanation.innerText(), /work email alone doesn’t give coworkers access.*Everyone in your ScaleCAD workspace/s);
+  assert((await explanation.innerText()).includes(publicAudience));
   assert.match(await main.innerText(), /your own workspace.*invitation.*company sign-in.*active workspace/s);
   await checkNoFileControls(page);
   await page.waitForFunction(() => scrollY === 0);
@@ -930,6 +933,20 @@ async function result(file, action) {
   return { ...receipt, volume: geometry.volume_mm3 };
 }
 
+async function checkUploadNotice() {
+  const drop = page.getByTestId("home-drop");
+  const notice = drop.getByText(workspaceAudience);
+  const choose = drop.getByText("Choose file", { exact: true });
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /Only upload files you have permission to share/);
+  assert(await unobstructed(notice), "The workspace notice is covered");
+  assert(await unobstructed(choose), "Choose file is covered");
+  const copy = await notice.boundingBox();
+  const action = await choose.boundingBox();
+  assert(copy.y + copy.height <= action.y, "The workspace notice must precede Choose file");
+  return drop.getByRole("link", { name: "Your files and data", exact: true });
+}
+
 async function checkAllowance(width, height) {
   const form = page.locator("#v4-signup");
   const rule = form.locator("details").filter({ hasText: "What counts?" });
@@ -1015,6 +1032,16 @@ try {
     await page.getByText(/Free checks don’t reset/).waitFor();
     await frame("signup-" + width);
     const allowance = await checkAllowance(width, height);
+    if (width !== 390) {
+      await privacy.tap();
+      await page.waitForURL(base + "/privacy#collect");
+      const intro = main.getByText(publicAudience);
+      await center(intro);
+      assert(await unobstructed(intro));
+      await checkNoFileControls(page);
+      if (width === 320) await frame("privacy-audience-320");
+      disclosure.privacyAudience = true;
+    }
     verified({ ...bounds, ...disclosure, ...allowance, width, fields: 2 });
     if (width !== 390) {
       await home();
@@ -1145,8 +1172,18 @@ try {
   assert.equal(await page.getByRole("dialog").count(), 0);
   await fits();
   await page.getByTestId("home-drop").getByText(/starts the upload and check right away/).waitFor();
+  const files = await checkUploadNotice();
   await frame("workspace-390");
-  verified({ newAccounts: 1, mandatoryTours: 0, accountMatched: true });
+  await files.tap();
+  await page.waitForURL(base + "/app/account/data");
+  const data = page.getByRole("main", { name: "Your files and data", exact: true });
+  await data.getByText("Saved to your workspace", { exact: true }).waitFor();
+  const audience = data.getByRole("complementary", { name: "In short" }).getByText(workspaceAudience);
+  await center(audience);
+  assert(await unobstructed(audience));
+  assert.match(await audience.innerText(), /Share links and quote packages can give others access/);
+  await frame("workspace-audience-390");
+  verified({ newAccounts: 1, mandatoryTours: 0, accountMatched: true, noticeBeforePicker: true, dataAudience: true });
 
   step("The provider return uses the existing session and always opens this workspace");
   const handoffPath = "/login/complete?next=%2Fsettings%2Fdeveloper";
@@ -1195,6 +1232,7 @@ try {
   await page.setViewportSize({ width: 320, height: 568 });
   const drop = page.getByTestId("home-drop");
   await center(drop);
+  await checkUploadNotice();
   await frame("workspace-320");
   await select({ name: "empty.stl", mimeType: "model/stl", buffer: Buffer.alloc(0) });
   await drop.getByRole("alert").filter({ hasText: "empty" }).waitFor();
@@ -1211,7 +1249,7 @@ try {
   await drop.getByRole("alert").filter({ hasText: "over the 2 GB limit" }).waitFor();
   await fits();
   assert.deepEqual(posts.filter(path => [signup, validate, cost].includes(path)), [signup, signup]);
-  verified({ fileRequests: 0 });
+  verified({ fileRequests: 0, noticeBeforePicker: true });
 
   step("Compare a large STEP with the live checker limits before any file transfer");
   await drop.getByText(/Processing limits vary by file type/).waitFor();

@@ -5,7 +5,7 @@ import { EntryNote, PartSpin, WatchDemo } from "@/components/site/product-intro"
 import { ProductStories } from "@/components/site/product-stories";
 import { SiteCta, SiteShell } from "@/components/site/site-shell";
 import { FREE_CHECK_DETAILS, FREE_PERIOD } from "@/components/v4/check-allowance";
-import { WORK_EMAIL_ACCESS } from "@/components/v4/trust/facts";
+import { WORK_EMAIL_ACCESS, WORKSPACE_ACCESS } from "@/components/v4/trust/facts";
 import styles from "./home.module.css";
 
 export const metadata: Metadata = {
@@ -82,7 +82,7 @@ export default function HomePage() {
           <dl>
             <div>
               <dt>Who can see it?</dt>
-              <dd>{WORK_EMAIL_ACCESS} Everyone in your workspace can see saved parts and costs. Anyone with a public link can open what it shares. Server operators can access storage.</dd>
+              <dd>{WORK_EMAIL_ACCESS} {WORKSPACE_ACCESS} Anyone with a public link can open what it shares. Server operators can access storage.</dd>
             </div>
             <div>
               <dt>What does ScaleCAD keep?</dt>
