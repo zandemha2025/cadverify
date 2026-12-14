@@ -1,18 +1,19 @@
 "use client";
 
 import Image from "next/image";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { useId } from "react";
 import { Check, Info } from "lucide-react";
 import { track } from "@/lib/analytics";
 import { WorkVolume } from "@/components/work-volume";
 import { workVolume } from "@/lib/work-volume";
-import { availableTime, workshop, costContext, quantityViews, usd, type QuantityView } from "@/lib/site/product-demo";
+import { availableTime, workshop, costContext, printingCosts, quantityViews, usd, type QuantityView } from "@/lib/site/product-demo";
+import { useDemoVisit } from "./demo-visit";
 import styles from "./product-demo.module.css";
 
 export type Demo = "design" | "machine" | "quantity" | "decision";
 
 function DesignCheck() {
-  const [highlight, setHighlight] = useState(true);
+  const [highlight, setHighlight] = useDemoVisit().highlight;
   return (
     <figure className={styles.visual}>
       <div className={styles.toolbar}>
@@ -32,7 +33,7 @@ function DesignCheck() {
 }
 
 function MachineFit() {
-  const [hours, setHours] = useState(80);
+  const [hours, setHours] = useDemoVisit().hours;
   const space = workVolume(workshop.printer, workshop.housing);
   return (
     <figure className={styles.visual}>
@@ -66,64 +67,85 @@ function MachineFit() {
   );
 }
 
-const OrderContext = createContext<[QuantityView | null, (selection: QuantityView) => void] | null>(null);
-
-export function DemoOrder({ children }: { children: ReactNode }) {
-  const order = useState<QuantityView | null>(null);
-  const [chosen] = order;
+export function OrderUpdate() {
+  const [chosen] = useDemoVisit().order;
   return (
-    <OrderContext.Provider value={order}>
-      {children}
-      <span className={styles.orderUpdate} role="status" aria-atomic="true">
-        {chosen && (
-          <>{chosen.units.toLocaleString("en-US")} parts. {usd(chosen.unitCents)} each in-house, {usd(chosen.buyCents)} each outside. {costContext(chosen)}</>
-        )}
-      </span>
-    </OrderContext.Provider>
+    <span className={styles.orderUpdate} role="status" aria-atomic="true">
+      {chosen && (
+        <>{chosen.units.toLocaleString("en-US")} parts. {usd(chosen.unitCents)} each in-house, {usd(chosen.buyCents)} each outside. {costContext(chosen)}</>
+      )}
+    </span>
+  );
+}
+
+const maxCost = Math.max(...quantityViews.map(row => row.unitCents));
+
+function PrintingCosts({ chosen, select }: { chosen: QuantityView; select: (item: QuantityView) => void }) {
+  const id = useId();
+  return (
+    <figure className={styles.visual}>
+      <div className={styles.pricePlot} role="group" aria-label="Printing order size">
+        <div className={styles.plotHead}><span>Order size</span><span>Cost per part</span></div>
+        {quantityViews.map(item => (
+          <button type="button" key={item.units} aria-pressed={chosen === item}
+            aria-labelledby={id + "-order-" + item.units} aria-describedby={id + "-cost-" + item.units}
+            onClick={() => select(item)}>
+            <span className={styles.choiceMark} aria-hidden="true">{chosen === item && <Check size={14} />}</span>
+            <span id={id + "-order-" + item.units}>{item.units.toLocaleString("en-US")}</span>
+            <span className={styles.track} aria-hidden="true">
+              <span style={{ width: item.unitCents * 100 / maxCost + "%" }}>
+                <span style={{ width: item.laborCents * 100 / item.unitCents + "%" }} />
+              </span>
+            </span>
+            <span id={id + "-cost-" + item.units}>{usd(item.unitCents)}</span>
+          </button>
+        ))}
+        <div className={styles.key}>
+          <span>Machine, setup &amp; material</span><span>Labor</span>
+        </div>
+      </div>
+      <figcaption className={styles.reading}>
+        <strong>{usd(chosen.unitCents)} each · Filament printing</strong>
+        {costContext(chosen)}
+        <details className={styles.costDetails}>
+          <summary>See the cost breakdown</summary>
+          <dl>
+            <div><dt>Printer time</dt><dd>{usd(printingCosts.machine)}</dd></div>
+            <div><dt>Plate setup</dt><dd>{usd(printingCosts.setup)}</dd></div>
+            <div><dt>PLA filament</dt><dd>{usd(printingCosts.material)}</dd></div>
+            <div><dt>Labor</dt><dd>{usd(chosen.laborCents)}</dd></div>
+          </dl>
+          <p>Estimated range per part for {chosen.units.toLocaleString("en-US")} parts is {usd(chosen.lowCents)} to {usd(chosen.highCents)}. This range uses typical rates and hasn’t been checked against completed jobs.</p>
+        </details>
+      </figcaption>
+    </figure>
   );
 }
 
 function Estimate({ view }: { view: "quantity" | "decision" }) {
-  const order = useContext(OrderContext);
-  if (!order) throw new Error("Wrap pricing previews in DemoOrder");
-  const [selection, setChosen] = order;
+  const [selection, setChosen] = useDemoVisit().order;
   const chosen = selection ?? quantityViews[0];
-  const quantity = chosen.units.toLocaleString("en-US");
-  const compare = view === "decision";
-  const difference = Math.abs(chosen.buyCents - chosen.unitCents);
-  const orderSize = (
-    <div className={styles.toolbar}>
-      <span>Order size</span>
-      <div role="group" aria-label={compare ? "Make or buy order size" : "Printing order size"} className={styles.choices}>
-        {quantityViews.map(item => (
-          <button type="button" aria-pressed={item === chosen} key={item.units} onClick={() => {
-            if (chosen !== item) track("site_order_size_changed");
-            setChosen(item);
-          }}>
-            {item.units.toLocaleString("en-US")}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
 
-  if (!compare) {
-    return (
-      <figure className={styles.visual}>
-        {orderSize}
-        <Image unoptimized className={styles.chart} width={1200} height={560} src={"/tour/cost-" + chosen.units + ".webp"}
-          alt={"Filament printing costs an estimated " + usd(chosen.unitCents) + " each at " + quantity + " parts. Dashed lines require a design change."} />
-        <figcaption className={styles.reading}>
-          <strong>{usd(chosen.unitCents)} each · Filament printing</strong>
-          {costContext(chosen)}
-        </figcaption>
-      </figure>
-    );
+  function select(item: QuantityView) {
+    if (chosen !== item) track("site_order_size_changed");
+    setChosen(item);
   }
 
+  if (view === "quantity") return <PrintingCosts chosen={chosen} select={select} />;
+
+  const difference = Math.abs(chosen.buyCents - chosen.unitCents);
   return (
     <figure className={styles.visual}>
-      {orderSize}
+      <div className={styles.toolbar}>
+        <span>Order size</span>
+        <div role="group" aria-label="Make or buy order size" className={styles.choices}>
+          {quantityViews.map(item => (
+            <button type="button" aria-pressed={item === chosen} key={item.units} onClick={() => select(item)}>
+              {item.units.toLocaleString("en-US")}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className={styles.compare}>
         <dl>
           <div>
@@ -140,7 +162,7 @@ function Estimate({ view }: { view: "quantity" | "decision" }) {
       </div>
       <figcaption className={styles.reading}>
         <strong><Info size={16} aria-hidden="true" /> Difference of {usd(difference)} per part</strong>
-        Both estimates use typical rates for filament printing. A supplier quote or a different machine rate can change the decision.
+        Both estimates use typical rates. The outside price falls within the printer’s estimated range of {usd(chosen.lowCents)} to {usd(chosen.highCents)}. Check your shop rate or ask for a quote.
       </figcaption>
     </figure>
   );

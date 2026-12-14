@@ -16,7 +16,7 @@ import { openedSavedResult } from "@/lib/site/activation";
 import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
 import { recheckSummary } from "./recheck-words";
 import { setStoredRecheck } from "./recheck-state";
-import { takeStoredArrival } from "./stored-check";
+import { getStoredCheck, takeStoredArrival } from "./stored-check";
 import { keptToastLine } from "./kept-job-model";
 import { ownedProcessesFrom } from "@/lib/verify/machine-api";
 import { invalidateSavedParts } from "../home/cache";
@@ -53,7 +53,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
   const local = useSession(recheckId);
   const current = useSessionForKey(recordId === null && recheckId === null ? partKey : null);
   const session = local ?? current;
-  const [loaded, setLoaded] = React.useState<{ record: string | null; part: SavedPart } | null>(null);
+  const [loaded, setLoaded] = React.useState<{ record: string | null; part: SavedPart; retryWorker: boolean } | null>(null);
   const saved = loaded?.record === recordId ? loaded.part : null;
   const [state, setState] = React.useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = React.useState<string | null>(null);
@@ -91,14 +91,21 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
     setLens(l && LENS_KEYS.includes(l) ? l : qty ? "cost" : "make");
   }, []);
 
+  // Keep the one-time arrival on this page through a failed read and Retry.
+  // A later history visit, a different price or a cleared workspace cannot use it.
+  const arrival = React.useRef<number | null | undefined>(undefined);
+
   // What's saved about the part (records, analysis, context). Reloaded once a live check finishes.
   React.useEffect(() => {
     let live = true;
+    if (arrival.current === undefined) arrival.current = takeStoredArrival(partKey, initialRecordId);
     setState((s) => (saved ? s : "loading"));
     loadSavedPart(partKey, recordId)
       .then((p) => {
         if (!live) return;
-        setLoaded({ record: recordId, part: p });
+        const retryWorker = !!p.latestError && recordId === initialRecordId &&
+          arrival.current != null && getStoredCheck(arrival.current) !== null;
+        setLoaded({ record: recordId, part: p, retryWorker });
         setState("ready");
         // A finished re-check's button reads "Re-checking…" until its record is on the page.
         if (recheckLanding.current) {
@@ -119,7 +126,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [partKey, sessionDone, reload, recordId]);
+  }, [partKey, sessionDone, reload, recordId, initialRecordId]);
   // Leaving the part forgets its re-check's button state (the re-check itself goes on server-side).
   React.useEffect(() => () => setStoredRecheck(null), [partKey]);
 
@@ -276,11 +283,13 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
   );
 
   React.useEffect(() => {
-    if (!lens || state === "loading" || !takeStoredArrival(partKey, recordId)) return;
+    if (arrival.current == null || !lens || state !== "ready" || saved?.latestError) return;
+    const id = arrival.current;
+    arrival.current = null;
     const price = saved?.latest;
-    if (state !== "ready" || !price?.result || price.id !== recordId || price.mesh_hash !== partKey) return;
-    showPartAnswer(() => track("saved_part_result_opened"));
-  }, [lens, partKey, recordId, state, saved]);
+    if (session || recordId !== initialRecordId || !price?.result || price.id !== recordId || price.mesh_hash !== partKey) return;
+    showPartAnswer(() => track("saved_part_result_opened"), () => getStoredCheck(id) !== null);
+  }, [lens, partKey, initialRecordId, recordId, state, saved, session]);
 
   if (!lens) return null;
   if (!data) {
@@ -308,7 +317,7 @@ export function PartPage({ partKey, initialRecordId }: { partKey: string; initia
       </main>
     );
   }
-  if (!session && saved && !saved.latest && !saved.validation && !saved.decisions.length) {
+  if (!session && saved && !loaded?.retryWorker && !saved.latest && !saved.validation && !saved.decisions.length) {
     return (
       <main className="world pv" aria-label="Part">
         <div className="pagehead wide">
