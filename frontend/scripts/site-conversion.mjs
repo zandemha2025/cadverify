@@ -294,6 +294,96 @@ async function select(file, button = selectButton) {
   await picker.setFiles(file);
 }
 
+async function provePhoneHandoff(userId) {
+  step("Only this account can resume a phone check, with or without a saved number");
+  const key = "scalecad.signup-phone";
+  const endpoint = "/api/proxy/account/phone";
+  const own = "+16165550199";
+  const prior = "+16165550142";
+  const header = "x-scalecad-account-id";
+  const number = page.locator('#mo-phone-number[aria-busy="false"]');
+  const resume = page.getByRole("button", { name: "I already have a code", exact: true });
+  const code = page.getByRole("heading", { name: "Enter code", exact: true });
+  const stored = () => page.evaluate(k => sessionStorage.getItem(k), key);
+  async function reloadWith(record, expectedPhone) {
+    await page.evaluate(({ key, record }) => {
+      const at = Date.now();
+      sessionStorage.setItem(key, JSON.stringify({ sentAt: at, at, error: null, ...record }));
+    }, { key, record });
+    const [lookup] = await Promise.all([
+      page.waitForResponse(res => res.request().method() === "GET" && pathOf(res) === endpoint),
+      page.reload({ waitUntil: "domcontentloaded" }),
+    ]);
+    assert.equal(lookup.status(), 200);
+    assert.equal(lookup.request().headers()[header], String(userId));
+    assert.equal((await lookup.json()).phone, expectedPhone);
+    await number.or(code).waitFor();
+    assert.equal(await page.getByText(prior, { exact: false }).count(), 0);
+  }
+  // This new account really has no phone. Even a fresh send marker needs a number on file.
+  for (const record of [{ phone: prior }, { userId }]) {
+    await reloadWith(record, null);
+    assert.equal(await number.inputValue(), "");
+    assert(await resume.isDisabled());
+    assert.equal(await code.count(), 0);
+    if (record.phone) assert.equal(await stored(), null);
+  }
+  // Simulate only the account lookup. No text or verification may be sent.
+  await page.route("**" + endpoint, route => route.fulfill({ json: { phone: own, verified: false } }));
+  await reloadWith({ userId: userId + 1 }, own);
+  assert.equal(await number.inputValue(), own);
+  assert.equal(await code.count(), 0);
+  assert.equal(await stored(), null);
+  await reloadWith({ userId }, own);
+  await code.waitFor();
+  await page.getByText("Code for " + own, { exact: true }).waitFor();
+  assert.equal(JSON.parse(await stored()).phone, undefined);
+  await fits();
+  await frame("phone-matched");
+  await page.getByRole("button", { name: "Change number", exact: true }).tap();
+  assert.equal(await number.inputValue(), own);
+  assert.equal(await stored(), null);
+  await resume.tap();
+  await code.waitFor();
+  assert.deepEqual(posts.filter(path => path.startsWith(endpoint)), []);
+  verified({ simulated: "signup send markers and a number on file", missingNumber: true, messagesSent: 0 });
+
+  step("Switching accounts stops the phone check before it can continue in a different workspace");
+  const mismatch = await context.request.get(base + endpoint, { headers: { [header]: String(userId + 1) } });
+  assert.equal(mismatch.status(), 409);
+  const problem = await mismatch.json();
+  assert.equal((problem.detail ?? problem).code, "workspace_changed");
+  const reload = page.getByRole("button", { name: "Reload workspace", exact: true });
+  async function conflict(suffix, action) {
+    const path = endpoint + suffix;
+    const body = { code: "workspace_changed" };
+    await page.route("**" + path, route => route.fulfill({
+      status: 409, json: suffix === "/start" ? { detail: body } : body,
+    }), { times: 1 });
+    const [refusal] = await Promise.all([page.waitForResponse(res => pathOf(res) === path), action()]);
+    assert.equal(refusal.status(), 409);
+    assert.equal(refusal.request().method(), suffix ? "POST" : "GET");
+    assert.equal(refusal.request().headers()[header], String(userId));
+    await page.getByRole("alert").filter({ hasText: "The signed-in account changed" }).waitFor();
+    await reload.waitFor();
+    assert.equal(await page.locator("#mo-phone-number, #mo-phone-code").count(), 0);
+    assert.equal(await page.getByText(own, { exact: false }).count(), 0);
+    assert.equal(await stored(), null);
+    await fits();
+  }
+  // All writes are intercepted here. The outer guard blocks any unexpected sends.
+  await conflict("/check", () => page.locator("#mo-phone-code").fill("000000"));
+  await reload.tap();
+  await number.waitFor();
+  assert.equal(await number.inputValue(), own);
+  await conflict("/start", () => page.getByRole("button", { name: "Send code", exact: true }).tap());
+  await page.unroute("**" + endpoint);
+  await conflict("", () => reload.tap());
+  await frame("phone-account-changed");
+  assert.deepEqual(posts.filter(path => path.startsWith(endpoint)), [endpoint + "/check", endpoint + "/start"]);
+  verified({ wrongAccountLookup: 409, simulated: "lookup, code and send conflicts", messagesSent: 0 });
+}
+
 async function proveWorkspaceAccess() {
   step("Wait for access before offering a picker, then recover from a failed lookup");
   const path = "**/api/auth/me/usage";
@@ -679,10 +769,15 @@ try {
       throw new DOMException("Storage disabled", "SecurityError");
     } });
   });
-  const [joined] = await Promise.all([
-    page.waitForResponse(res => res.request().method() === "POST" && pathOf(res) === signup), account.tap(),
+  await page.route("**/api/proxy/account/phone/**", route => route.abort("blockedbyclient"));
+  const [userId] = await Promise.all([
+    page.waitForResponse(res => res.request().method() === "POST" && pathOf(res) === signup).then(async joined => {
+      assert(joined.ok(), "Signup failed with " + joined.status());
+      return (await joined.json()).user?.id;
+    }),
+    account.tap(),
   ]);
-  assert(joined.ok(), "Signup failed with " + joined.status());
+  assert(Number.isSafeInteger(userId) && userId > 0);
   await page.waitForURL(base + "/app");
   await page.getByRole("heading", { name: "Check your first part" }).waitFor();
   await page.waitForLoadState("networkidle");
@@ -720,17 +815,18 @@ try {
   await frame("phone-required");
   await verifyPhone.tap();
   await page.waitForURL(url => url.pathname === "/app/phone" && url.searchParams.get("next") === "/app");
-  await page.locator("#mo-phone-number").waitFor();
-  await page.reload({ waitUntil: "networkidle" });
-  await page.locator("#mo-phone-number").waitFor();
+  await page.locator('#mo-phone-number[aria-busy="false"]').waitFor();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('#mo-phone-number[aria-busy="false"]').waitFor();
   await fits();
   await frame("phone-reload");
-  await page.unroute(usage);
   assert.deepEqual(posts.filter(path => path.startsWith("/api/proxy/account/phone/")), []);
+  verified({ simulated: "phone required", messagesSent: 0 });
+  await provePhoneHandoff(userId);
+  await page.unroute(usage);
   await page.goto(base + "/app", { waitUntil: "networkidle" });
   await selectButton.waitFor();
   finishPublic();
-  verified({ simulated: "phone required", messagesSent: 0 });
 
   step("Reject empty, unsupported and oversized files inside the workspace without uploading");
   await page.setViewportSize({ width: 320, height: 568 });

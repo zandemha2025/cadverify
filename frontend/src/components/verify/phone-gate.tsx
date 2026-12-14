@@ -1,13 +1,10 @@
 "use client";
 
 import { useState, type CSSProperties, type FormEvent } from "react";
+import { useAuth } from "@/components/ui/auth-provider";
+import { accountPhone, PHONE_WORKSPACE_CHANGED } from "@/lib/account-phone";
 import { apiProblemDetail } from "@/lib/api-recovery";
 import { C, MONO } from "@/lib/verify/tokens";
-
-async function post(path: string, body: unknown): Promise<{ ok: boolean; status: number; data: unknown }> {
-  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  return { ok: res.ok, status: res.status, data: await res.json().catch(() => null) };
-}
 
 const field: CSSProperties = {
   minHeight: 40, minWidth: 0, flex: "1 1 200px", border: `1px solid ${C.hair}`, borderRadius: 8,
@@ -24,7 +21,14 @@ const quiet: CSSProperties = {
 
 /** One text, one code: the free allowance unlocks once the number is verified. */
 export function PhoneGate({ onVerified }: { onVerified: () => void }) {
+  const { user } = useAuth();
+  if (!user) return <p role="alert">Sign in again to verify your phone.</p>;
+  return <AccountPhoneGate key={user.id} userId={user.id} onVerified={onVerified} />;
+}
+
+function AccountPhoneGate({ userId, onVerified }: { userId: number; onVerified: () => void }) {
   const [step, setStep] = useState<"phone" | "code">("phone");
+  const [changed, setChanged] = useState(false);
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [working, setWorking] = useState(false);
@@ -35,9 +39,9 @@ export function PhoneGate({ onVerified }: { onVerified: () => void }) {
     setError(null);
     setWorking(true);
     try {
-      const res = await post("/api/proxy/account/phone/start", { phone });
-      const status = (res.data as { status?: unknown } | null)?.status;
-      if (res.ok && status === "verified") onVerified();
+      const res = await accountPhone(userId, { phone });
+      if (res.workspaceChanged) return setChanged(true);
+      if (res.ok && res.data?.status === "verified") onVerified();
       else if (res.ok) setStep("code");
       else setError(apiProblemDetail(res.data) ?? "We couldn't send a text. Try again.");
     } catch {
@@ -52,7 +56,8 @@ export function PhoneGate({ onVerified }: { onVerified: () => void }) {
     setError(null);
     setWorking(true);
     try {
-      const res = await post("/api/proxy/account/phone/check", { phone, code });
+      const res = await accountPhone(userId, { phone, code });
+      if (res.workspaceChanged) return setChanged(true);
       if (res.ok) onVerified();
       else setError(apiProblemDetail(res.data) ?? "That code didn't work. Try again.");
     } catch {
@@ -60,6 +65,15 @@ export function PhoneGate({ onVerified }: { onVerified: () => void }) {
     } finally {
       setWorking(false);
     }
+  }
+
+  if (changed) {
+    return (
+      <section>
+        <p role="alert">{PHONE_WORKSPACE_CHANGED}</p>
+        <button type="button" style={primary} onClick={() => window.location.reload()}>Reload workspace</button>
+      </section>
+    );
   }
 
   return (

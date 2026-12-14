@@ -21,6 +21,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { apiProblemDetail, authErrorMessage } from "@/lib/api-recovery";
+import { accountPhone, PHONE_WORKSPACE_CHANGED } from "@/lib/account-phone";
 import { identifyAccount, signupMetadata, track } from "@/lib/analytics";
 import { useAuthSubmission } from "@/components/auth/use-auth-submission";
 import { safeLocalPath } from "@/lib/safe-return-path";
@@ -35,25 +36,24 @@ import { inviteNext } from "./invite-next";
 import { fetchInviteSummary, inviteTokenFrom, inviterLine, roleMeans, roleWord, type InviteSummary } from "./invite-summary";
 import { R } from "../routes";
 import { PHONE_WHY } from "./phone-gate";
-import { rememberSignupPhone, sessionStore } from "./signup-phone";
+import { clearSignupPhone, rememberSignupPhone, sessionStore } from "./signup-phone";
 import "./moments.css";
 
 /** Send the code to the number typed at sign-up; what happened goes to the phone check. */
-async function sendSignupCode(phone: string): Promise<"sent" | "failed"> {
+async function sendSignupCode(phone: string, userId: number): Promise<"sent" | "failed" | "changed"> {
   try {
-    const res = await fetch("/api/proxy/account/phone/start", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ phone }),
-    });
-    const data = await res.json().catch(() => null);
-    if (res.ok) {
-      rememberSignupPhone(sessionStore(), { phone, sentAt: Date.now(), error: null });
+    const { ok, data, workspaceChanged } = await accountPhone(userId, { phone });
+    if (workspaceChanged) {
+      clearSignupPhone();
+      return "changed";
+    }
+    if (ok) {
+      rememberSignupPhone(sessionStore(), userId, { sentAt: Date.now(), error: null });
       return "sent";
     }
-    rememberSignupPhone(sessionStore(), { phone, sentAt: null, error: apiProblemDetail(data) ?? "We couldn't send a text. Try again." });
+    rememberSignupPhone(sessionStore(), userId, { sentAt: null, error: apiProblemDetail(data) ?? "We couldn't send a text. Try again." });
   } catch {
-    rememberSignupPhone(sessionStore(), { phone, sentAt: null, error: "We couldn't send a text. Check your connection and try again." });
+    rememberSignupPhone(sessionStore(), userId, { sentAt: null, error: "We couldn't send a text. Check your connection and try again." });
   }
   return "failed";
 }
@@ -79,6 +79,7 @@ export function V4SignUp({
   const [email, setEmail] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [password, setPassword] = React.useState("");
+  const [changed, setChanged] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const submission = useAuthSubmission();
   const busy = submission.busy;
@@ -142,11 +143,24 @@ export function V4SignUp({
         window.location.href = data.two_step ? twoStepHref(after) : data.signed_out ? `/login?next=${encodeURIComponent(after)}` : after;
         return;
       }
-      const sent = phoneNeeded && phone.trim() ? await sendSignupCode(phone.trim()) : null;
+      const sent = phoneNeeded && phone.trim() ? await sendSignupCode(phone.trim(), data?.user?.id) : null;
+      if (sent === "changed") {
+        setChanged(true);
+        return;
+      }
       window.location.href = afterSignup({ next, phone: sent });
     } catch {
       setError("Could not connect. Please try again in a moment.");
     }
+  }
+
+  if (changed) {
+    return <AuthCard
+      label="Account created"
+      title="Your account was created"
+      error={PHONE_WORKSPACE_CHANGED}
+      actions={<button className="btn ink" type="button" onClick={() => window.location.replace(V4_HOME)}>Reload workspace</button>}
+    />;
   }
 
   const hint = tierHint(email, freeChecks);

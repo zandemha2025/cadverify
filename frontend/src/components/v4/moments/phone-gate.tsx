@@ -21,7 +21,9 @@
  * Same props, plus `fileName` (the part that checks after verification, if any).
  */
 import * as React from "react";
+import { accountPhone, PHONE_WORKSPACE_CHANGED } from "@/lib/account-phone";
 import { apiProblemDetail } from "@/lib/api-recovery";
+import { useAuth } from "@/components/ui/auth-provider";
 import { cx } from "../ui";
 import { useUsage } from "./out-of-checks";
 import { RESEND_S, clearSignupPhone, gateStart, readSignupPhone, sessionStore } from "./signup-phone";
@@ -30,11 +32,6 @@ import "./moments.css";
 const BOXES = 6;
 /** What the phone check says it is for, everywhere it is asked. */
 export const PHONE_WHY = "Needed for free checks: we text you a code once";
-
-async function post(path: string, body: unknown): Promise<{ ok: boolean; status: number; data: unknown }> {
-  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  return { ok: res.ok, status: res.status, data: await res.json().catch(() => null) };
-}
 
 function mmss(s: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -56,38 +53,50 @@ export function PhoneGate(props: Omit<StepsProps, "level">) {
   );
 }
 
-export function PhoneSteps({ onVerified, onContinue, continueLabel = "Open part", level = 1 }: StepsProps) {
+export function PhoneSteps(props: StepsProps) {
+  const { user } = useAuth();
+  if (!user) return <p role="alert">Sign in again to verify your phone.</p>;
+  return <AccountPhoneSteps key={user.id} userId={user.id} {...props} />;
+}
+
+function AccountPhoneSteps({ userId, onVerified, onContinue, continueLabel = "Open part", level = 1 }: StepsProps & { userId: number }) {
   const usage = useUsage();
   const [step, setStep] = React.useState<"phone" | "code" | "done">("phone");
   const [phone, setPhone] = React.useState("");
   const [code, setCode] = React.useState("");
   const [working, setWorking] = React.useState(false);
+  const [lookingUp, setLookingUp] = React.useState(true);
+  const [changed, setChanged] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [badCode, setBadCode] = React.useState(false);
   const [left, setLeft] = React.useState(0);
   const typed = React.useRef(false);
 
-  // The number from sign-up (code already sent, or why it wasn't), else the one on the account.
+  function stopOnAccountChange() {
+    clearSignupPhone();
+    setChanged(true);
+  }
+
   React.useEffect(() => {
-    const start = gateStart(readSignupPhone(sessionStore()), null);
-    if (start.phone) {
-      setStep(start.step);
-      setPhone(start.phone);
-      setError(start.error);
-      setLeft(start.resendIn);
-      return;
-    }
     let live = true;
-    fetch("/api/proxy/account/phone", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { phone?: unknown } | null) => {
-        if (live && !typed.current && typeof d?.phone === "string" && d.phone) setPhone(d.phone);
-      })
-      .catch(() => undefined);
+    accountPhone(userId)
+      .catch(() => null)
+      .then((reply) => {
+        if (!live) return;
+        setLookingUp(false);
+        if (reply?.workspaceChanged) return stopOnAccountChange();
+        if (typed.current) return;
+        const onFile = reply?.ok && typeof reply.data?.phone === "string" ? reply.data.phone : null;
+        const start = gateStart(readSignupPhone(sessionStore(), userId), onFile);
+        setStep(start.step);
+        setPhone(start.phone);
+        setError(start.error);
+        setLeft(start.resendIn);
+      });
     return () => {
       live = false;
     };
-  }, []);
+  }, [userId]);
   const tried = React.useRef("");
   const codeRef = React.useRef<HTMLInputElement>(null);
   const phoneRef = React.useRef<HTMLInputElement>(null);
@@ -100,7 +109,7 @@ export function PhoneSteps({ onVerified, onContinue, continueLabel = "Open part"
   }, [step, left]);
 
   const verified = React.useCallback(() => {
-    clearSignupPhone(sessionStore());
+    clearSignupPhone();
     setStep("done");
     setError(null);
     window.dispatchEvent(new Event("proofshape:usage-changed"));
@@ -123,9 +132,9 @@ export function PhoneSteps({ onVerified, onContinue, continueLabel = "Open part"
     setBadCode(false);
     setWorking(true);
     try {
-      const res = await post("/api/proxy/account/phone/start", { phone });
-      const status = (res.data as { status?: unknown } | null)?.status;
-      if (res.ok && status === "verified") verified();
+      const res = await accountPhone(userId, { phone });
+      if (res.workspaceChanged) return stopOnAccountChange();
+      if (res.ok && res.data?.status === "verified") verified();
       else if (res.ok) {
         setStep("code");
         setCode("");
@@ -146,7 +155,8 @@ export function PhoneSteps({ onVerified, onContinue, continueLabel = "Open part"
     setBadCode(false);
     setWorking(true);
     try {
-      const res = await post("/api/proxy/account/phone/check", { phone, code: value });
+      const res = await accountPhone(userId, { phone, code: value });
+      if (res.workspaceChanged) return stopOnAccountChange();
       if (res.ok) verified();
       else {
         setError(apiProblemDetail(res.data) ?? "That code didn't work. Check it and try again.");
@@ -159,11 +169,20 @@ export function PhoneSteps({ onVerified, onContinue, continueLabel = "Open part"
     }
   }
 
+  if (changed) {
+    return (
+      <div className="form">
+        <p role="alert">{PHONE_WORKSPACE_CHANGED}</p>
+        <button className="btn ink" type="button" onClick={() => window.location.reload()}>Reload workspace</button>
+      </div>
+    );
+  }
+
   const lead =
     step === "phone"
       ? ["Verify your phone", PHONE_WHY]
       : step === "code"
-        ? ["Enter code", `Sent to ${phone}`]
+        ? ["Enter code", `Code for ${phone}`]
         : ["Phone verified", usage?.cap ? `${usage.cap} free checks · ${usage.tier === "personal" ? "personal" : "work"} email` : "Free checks unlocked"];
   const boxes = Math.max(BOXES, Math.min(10, code.length));
   const canConfirm = code.length >= 4 && !working;
@@ -198,6 +217,7 @@ export function PhoneSteps({ onVerified, onContinue, continueLabel = "Open part"
             <input
               ref={phoneRef}
               id="mo-phone-number"
+              aria-busy={lookingUp}
               type="tel"
               autoComplete="tel"
               inputMode="tel"
@@ -223,6 +243,14 @@ export function PhoneSteps({ onVerified, onContinue, continueLabel = "Open part"
           ) : null}
           <button className="btn ink big" type="submit" disabled={working || !phone.trim()}>
             {working ? "Sending…" : "Send code"}
+          </button>
+          <button
+            className="btn ghost sm"
+            type="button"
+            disabled={working || !phone.trim()}
+            onClick={() => { setError(null); setStep("code"); }}
+          >
+            I already have a code
           </button>
         </form>
       ) : null}
@@ -284,6 +312,7 @@ export function PhoneSteps({ onVerified, onContinue, continueLabel = "Open part"
               className="btn ghost sm"
               type="button"
               onClick={() => {
+                clearSignupPhone();
                 setStep("phone");
                 setCode("");
                 setError(null);
