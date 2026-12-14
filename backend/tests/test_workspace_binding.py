@@ -33,6 +33,15 @@ def browser(monkeypatch):
         writes.append(("phone", user.user_id))
         return {"accepted": True}
 
+    @app.get("/records")
+    async def records(user: AuthedUser = Depends(rbac.require_role(rbac.Role.viewer))):
+        return {"workspace": rbac.gate_org(user.user_id)}
+
+    @app.post("/approve")
+    async def approve(user: AuthedUser = Depends(rbac.require_role(rbac.Role.analyst))):
+        writes.append(("approve", user.user_id, rbac.gate_org(user.user_id)))
+        return {"accepted": True}
+
     @app.post("/check")
     async def check(user: AuthedUser = Depends(rbac.require_org_checker)):
         writes.append(("check", user.user_id, rbac.gate_org(user.user_id)))
@@ -85,4 +94,25 @@ def test_expected_identifiers_alone_cannot_sign_in(browser):
     for path in ("/profile", "/phone", "/check"):
         response = client.post(path, headers={"x-scalecad-account-id": "4", "x-scalecad-workspace-id": "current"})
         assert response.status_code == 401
+    assert not writes
+
+
+def test_records_and_approval_require_the_tab_workspace_even_without_a_write_gate(browser):
+    client, writes = browser
+    key = "x-scalecad-workspace-id"
+    assert client.get("/records").json() == {"workspace": None}
+    for value in ("other", "", "current, other"):
+        stopped(client.get("/records", headers={key: value}))
+        stopped(client.post("/approve", headers={key: value}))
+    assert not writes
+    assert client.get("/records", headers={key: "current"}).json() == {"workspace": "current"}
+    assert client.post("/approve", headers={key: "current"}).status_code == 200
+    assert writes == [("approve", 4, "current")]
+    assert client.get("/records").json() == {"workspace": None}
+
+
+def test_missing_membership_refuses_the_sent_workspace_even_for_an_active_session(browser, monkeypatch):
+    client, writes = browser
+    monkeypatch.setattr(rbac, "lookup_org_membership", AsyncMock(return_value=None))
+    stopped(client.post("/approve", headers={"x-scalecad-workspace-id": "current"}))
     assert not writes

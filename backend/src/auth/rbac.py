@@ -57,6 +57,27 @@ class Role(str, Enum):
         return {"viewer": 1, "analyst": 2, "admin": 3, "superadmin": 4}[self.value]
 
 
+async def _workspace_user(
+    request: Request, user: AuthedUser = Depends(require_api_key)
+) -> AsyncIterator[AuthedUser]:
+    """Keep a tab's reads and approvals on the same verified membership.
+
+    Some routes check only a platform role. Bind their downstream org lookups
+    as the write gates do, so a concurrent switch cannot move this request.
+    """
+    if user.key_prefix != "session" or "x-scalecad-workspace-id" not in request.headers:
+        yield user
+        return
+    membership = await lookup_org_membership(user.user_id)
+    org_id = membership[0] if membership else None
+    require_expected(request, "x-scalecad-workspace-id", org_id)
+    token = bind_gate_org(user.user_id, org_id)
+    try:
+        yield user
+    finally:
+        release_gate_org(token)
+
+
 def require_role(min_role: Role):
     """Return a FastAPI dependency enforcing a minimum PLATFORM role.
 
@@ -65,7 +86,7 @@ def require_role(min_role: Role):
     existing ``require_role(Role.admin)`` gates now also admit platform staff.
     """
 
-    async def _check(user: AuthedUser = Depends(require_api_key)) -> AuthedUser:
+    async def _check(user: AuthedUser = Depends(_workspace_user)) -> AuthedUser:
         try:
             rank = Role(user.role).rank
         except ValueError:
