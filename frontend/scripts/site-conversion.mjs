@@ -164,7 +164,11 @@ async function openCosts(result, mobile) {
   const modes = page.getByRole("navigation", { name: "Questions about this part" });
   const costTab = modes.getByRole("button", { name: /^Cost/ });
   const sheet = page.getByRole("complementary", { name: "The answer" });
-  const answerTitle = sheet.locator(".stitle").first();
+  // The inactive Specs form remains mounted to preserve edits. Target the actual process answer.
+  const answerTitle = sheet.getByRole("heading", { name: "Ways to make it", exact: true });
+  await answerTitle.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "The answer");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await frame(mobile ? "opened-320" : "opened-1440");
   assert.equal(await page.getByRole("button", { name: "Skip tips" }).count(), 0, "Open result must show the answer directly");
   assert(await unobstructed(costTab), "The Cost tab is covered after opening the result");
@@ -174,6 +178,7 @@ async function openCosts(result, mobile) {
     const preview = page.getByRole("region", { name: "The part", exact: true });
     const model = preview.getByRole("button", { name: /^The part\. Drag/ });
     await model.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await frame("model-320");
     const [meta, body, tools] = await Promise.all([preview.locator(".hud"), model, preview.locator(".ptools")].map(el => el.boundingBox()));
     assert(meta.y + meta.height <= body.y && body.y + body.height <= tools.y, "File details or controls overlap the model");

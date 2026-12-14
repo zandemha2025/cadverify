@@ -471,10 +471,12 @@ jobs:
 
       - name: Verify homepage, account and two private part results
         if: matrix.mode == 'conversion'
-        run: |
-          set -euo pipefail
-          node frontend/scripts/site-conversion.mjs
-          node frontend/scripts/site-redesign-states.mjs
+        id: first_part
+        run: node frontend/scripts/site-conversion.mjs
+
+      - name: Verify email signup after a client-side sign-in transition
+        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.first_part.outcome != 'skipped' }}
+        run: node frontend/scripts/site-redesign-states.mjs
 
       - name: Run human and enterprise browser journeys
         if: matrix.mode == 'legacy'
