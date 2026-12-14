@@ -104,6 +104,7 @@ def main(out):
             SOURCE / "src/__init__.py",
             SOURCE / "src/imports/__init__.py",
             SOURCE / "src/imports/contracts.py",
+            SOURCE / "src/imports/worksheet.py",
             SOURCE / "src/services/__init__.py",
             SOURCE / "src/services/csv_safe.py",
         ]
