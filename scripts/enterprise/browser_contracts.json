@@ -72,8 +72,9 @@
     "artifact": "history.png"
   },
   "queue": {
-    "minimum": 53,
+    "minimum": 54,
     "required": [
+      "Each width retains one draft through five warm trials and a separate reload",
       "1280px retains the exact selection and filters after link",
       "320px retains the exact selection and filters after link",
       "An inaccessible record cannot reappear on return to the queue",

@@ -424,6 +424,10 @@ class Lab:
             for k in ("DATABASE_URL", "REDIS_URL", "OBJECT_STORE_LOCAL_ROOT", "SOURCE_ARTIFACT_BLOB_DIR")
         }
         env["E2E_ARTIFACT_DIR"] = str(destination)
+        if name == "queue":
+            for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
+                if os.getenv(key):
+                    env[key] = os.environ[key]
         if name == "controls":
             env.update(CONTROLS_VAULT_FIXTURE="1", CONTROLS_FIXTURE_ORG=self.org)
         with ExitStack() as cleanup:

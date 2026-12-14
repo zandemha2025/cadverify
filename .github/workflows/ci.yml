@@ -558,12 +558,17 @@ jobs:
           backend/.venv/bin/python scripts/enterprise/package_receipts.py collect browser \
             "$evidence" "$RUNNER_TEMP/browser.json" --revision "$GITHUB_SHA"
 
+          python3 -ESB scripts/enterprise/queue_receipt.py collect "$evidence" "$RUNNER_TEMP/queue.json" \
+            --revision "$GITHUB_SHA" --tree "$(git rev-parse 'HEAD^{tree}')"
+
       - name: Save browser case matches
         if: matrix.suite == 'signed'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: case-${{ github.run_id }}-${{ github.run_attempt }}-browser
-          path: ${{ runner.temp }}/browser.json
+          path: |
+            ${{ runner.temp }}/browser.json
+            ${{ runner.temp }}/queue.json
           retention-days: 7
           if-no-files-found: error
 

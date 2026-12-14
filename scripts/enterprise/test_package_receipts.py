@@ -13,6 +13,7 @@ from unittest.mock import patch
 import package_receipts as proof
 import recovery_receipt as recovery
 from test_reference_receipt import example_summary
+from test_queue_receipt import example_summary as queue_example
 
 TREE = "a" * 40
 
@@ -107,6 +108,7 @@ class ReceiptTests(unittest.TestCase):
     def generate(self):
         data = recovery.summary(REV, TREE, "893", "2", "b" * 64, recovery.EXPECTED)
         (self.folder / "recovery.json").write_text(json.dumps(data))
+        (self.folder / "queue.json").write_text(json.dumps(queue_example(REV, TREE, "893", "2")))
         (self.folder / "reference.json").write_text(json.dumps(example_summary(REV, TREE, "893", "2")))
         for stage in ("backend", "frontend", "lab", "browser"):
             (self.folder / f"{stage}.json").write_text(json.dumps(self.collect(stage)))
@@ -117,6 +119,10 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(len(report["packages"]), 71)
         self.assertFalse(report["authority"])
         self.assertEqual(report["tree"], TREE)
+        queue = report["packages"]["U09"]["queue"]
+        self.assertEqual(queue["warm_trials_per_width"], 5)
+        self.assertEqual(queue["comparison"], "not_run")
+        self.assertEqual(report["queue_sha256"], json.loads((self.folder / "queue.json").read_text())["sha256"])
         native = report["packages"]["E02"]["native"]
         self.assertEqual(native["cases"], 12)
         self.assertEqual(native["ap242"], 2)
@@ -128,6 +134,16 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(report["packages"]["U09"]["browser"], [{**LINK, "count": 1}])
         self.assertEqual({t["test"] for t in report["packages"]["Q01"]["tests"]}, {LAB, FRONT})
         self.assertNotIn("different suite", json.dumps(report))
+
+    def test_no_queue_trace_no_complete_report(self):
+        self.generate()
+        path = self.folder / "queue.json"
+        path.write_text(json.dumps(queue_example(REV, TREE, "894", "2")))
+        with self.assertRaises(ValueError):
+            proof.verify(self.folder, REV, TREE)
+        path.unlink()
+        with self.assertRaises(ValueError):
+            proof.verify(self.folder, REV, TREE)
 
     def test_no_native_run_no_complete_report(self):
         self.generate()

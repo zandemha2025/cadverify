@@ -485,8 +485,12 @@
   "U09": {
     "title": "Accessibility, recovery and performance",
     "source": "docs/enterprise/product.md#L26",
-    "shows": "At 200% browser zoom, a keyboard change keeps quantity, slider and ranked estimate in sync.",
+    "shows": "At 200% zoom, a keyboard change keeps the quantity and price in sync. The 1,000-record queue preserves the chosen draft through five warm trials and a reload at each width.",
     "browser": [
+      {
+        "journey": "queue",
+        "label": "Each width retains one draft through five warm trials and a separate reload"
+      },
       {
         "journey": "access",
         "label": "200% keyboard selection syncs the slider, quantity and ranked estimate"
@@ -496,7 +500,9 @@
         "label": "cost-zoom-keyboard keyboard visits the content and exits with visible focus"
       }
     ],
-    "tests": [],
+    "tests": [
+      "scripts/enterprise/test_queue_receipt.py::QueueTimingTests.test_missing_duplicate_or_lost_selections_are_not_fast_successes"
+    ],
     "gap": "Check screen readers and other browsers with users, then measure performance on representative workloads."
   },
   "Q01": {

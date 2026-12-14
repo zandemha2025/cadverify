@@ -11,6 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from recovery_receipt import verify_summary
+from queue_receipt import verify_summary as verify_queue
 from reference_receipt import verify_summary as verify_reference
 
 CASES = Path(__file__).with_name("package_cases.json")
@@ -224,10 +225,12 @@ def verify(folder, revision, tree):
     checked = verify_summary(rehearsal, revision, tree, metadata["run_id"], metadata["attempt"])
     for key, actions in checked.items():
         packages[key]["recovery"] = actions
+    queue = decode(read(folder / "queue.json"))
+    packages["U09"]["queue"] = verify_queue(queue, revision, tree, metadata["run_id"], metadata["attempt"])
     native = decode(read(folder / "reference.json"))
     packages["E02"]["native"] = verify_reference(native, revision, tree, metadata["run_id"], metadata["attempt"])
     return {**metadata, "tree": tree, "recovery_sha256": rehearsal["sha256"], "reference_sha256": native["sha256"],
-            "package_count": len(packages), "packages": packages,
+            "queue_sha256": queue["sha256"], "package_count": len(packages), "packages": packages,
             "scope": "Synthetic and public reference checks in one CI attempt. TAP identifies test titles only. No customer qualification or release approval."}
 
 

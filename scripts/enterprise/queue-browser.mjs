@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkWorkspace } from "./workspace-browser.mjs";
@@ -52,72 +53,144 @@ async function queueJourney(workspace) {
   const docs = p.locator("[data-entry]");
   const settled = () =>
     p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  // Validate the whole disposable workload before starting any timers. IDs differ between runs.
+  const all = await req(p, "usages?limit=1");
+  const drafts = [];
+  for (const offset of [0, 500]) {
+    const batch = await req(p, "usages?limit=500&offset=" + offset + "&status=draft&site=Plant%20North");
+    if (batch.status !== 200 || batch.data.count !== 999) throw Error("Incomplete draft fixture");
+    drafts.push(...batch.data.items);
+  }
   const anchor = await req(p, "usages?limit=50&offset=500&status=draft&site=Plant%20North");
+  const variants = ["Größenanpassung", "測定具", "وحدة القياس"];
   rec(
     "A thousand uses include 999 drafts of one drawing",
-    anchor.status === 200 && anchor.data.count === 999 && anchor.data.items.length === 50,
+    all.status === 200 &&
+      all.data.count === 1000 &&
+      approved.status === "reviewed" &&
+      approved.design_id &&
+      approved.requirements_hash &&
+      drafts.length === 999 &&
+      anchor.status === 200 &&
+      anchor.data.count === 999 &&
+      anchor.data.items.length === 50 &&
+      anchor.data.items.every((row, i) => row.id === drafts[500 + i].id) &&
+      new Set([approved.id, ...drafts.map((row) => row.id)]).size === 1000 &&
+      drafts.every(
+        (row, index) =>
+          row.design_id === approved.design_id &&
+          row.requirements_hash === approved.requirements_hash &&
+          row.version === 1 &&
+          row.site === "Plant North" &&
+          row.status === "draft" &&
+          row.occurrence === "Gauge " + String(index + 1).padStart(4, "0") &&
+          row.variant === variants[(index + 1) % 3],
+      ),
   );
-  const record = anchor.data.items[37];
+  const page = anchor.data.items;
+  const record = page[37];
   const chosen = p.locator('[data-entry="' + record.id + '"]');
   const route = queue + "?site=Plant%20North&status=draft&offset=500";
-  const inspect = async () =>
-    chosen.evaluate((e) => ({
-      y: scrollY,
-      top: e.getBoundingClientRect().top,
-      bottom: e.getBoundingClientRect().bottom,
-      focused: document.activeElement === e,
-      onscreen: e.getBoundingClientRect().bottom > 0 && e.getBoundingClientRect().top < innerHeight,
-    }));
-  const results = [];
-  const save = () => fs.writeFileSync(dir + "/queue-1000.json", JSON.stringify(results, null, 2));
-  const run = async (width, reload, mode) => {
-    await p.setViewportSize({ width, height: 805 });
-    const start = performance.now();
-    await p.goto(route);
-    await chosen.waitFor();
-    await settled();
-    const ready = performance.now() - start;
-    await chosen.evaluate((row) => row.scrollIntoView({ block: "center" }));
-    await chosen.focus();
-    await settled();
-    const before = await inspect();
-    const enter = performance.now();
-    await p.keyboard.press("Enter");
+  const selected = (id) => {
+    const url = new URL(p.url());
+    const params = url.searchParams;
+    return (
+      url.pathname === queue &&
+      params.get("status") === "draft" &&
+      params.get("site") === "Plant North" &&
+      params.get("offset") === "500" &&
+      params.get("usage") === id
+    );
+  };
+  const restored = () =>
+    chosen.evaluate(
+      (node, ids) => {
+        const rows = [...document.querySelectorAll("[data-entry]")];
+        const { top, bottom, left, right } = node.getBoundingClientRect();
+        return (
+          document.activeElement === node &&
+          node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)) &&
+          rows.length === ids.length &&
+          rows.every((row, i) => row.dataset.entry === ids[i])
+        );
+      },
+      page.map((r) => r.id),
+    );
+  const detail = async () => {
     await button(p, "History").waitFor();
     await p.locator(".desk-context").filter({ hasText: record.occurrence }).first().waitFor();
     await settled();
-    const selected = performance.now() - enter;
+    return selected(record.id);
+  };
+  const results = {
+    revision: process.env.PROOFSHAPE_BUILD_ID,
+    run_id: process.env.GITHUB_RUN_ID ?? null,
+    attempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
+    fixture: { rows: all.data.count, drafts: drafts.length, route, page_size: page.length, occurrence: record.occurrence },
+    environment: {
+      platform: process.platform,
+      arch: process.arch,
+      cores: availableParallelism(),
+      chromium: p.context().browser().version(),
+      node: process.versions.node,
+    },
+    trials: [],
+  };
+  const elapsed = (start) => Math.round((performance.now() - start) * 1000) / 1000;
+  const run = async (width, index) => {
+    const reload = index === 6;
+    const mode = reload ? "history" : "link";
+    await p.setViewportSize({ width, height: 805 });
+    const start = performance.now();
+    await p.goto(route, { waitUntil: "commit" });
+    await chosen.waitFor();
+    await settled();
+    const ready = elapsed(start);
+    await chosen.evaluate((row) => row.scrollIntoView({ block: "center" }));
+    await chosen.focus();
+    await settled();
+    const before = selected(null) && (await restored());
+    const enter = performance.now();
+    await p.keyboard.press("Enter");
+    const opened = await detail();
+    const select = elapsed(enter);
+    let refreshed = null;
     if (reload) {
       await p.reload();
-      await button(p, "History").waitFor();
-      await settled();
+      refreshed = await detail();
     }
     const back = performance.now();
     if (mode === "link") await link(p, "Work queue").last().click();
     else await p.goBack();
     await chosen.waitFor();
     await settled();
-    const after = await inspect();
-    const restore = performance.now() - back;
-    const params = new URL(p.url()).searchParams;
+    const after = selected(null) && (await restored());
+    const restore = elapsed(back);
+    const ms = { ready, select, restore };
+    results.trials.push({ width, index, mode, before, opened, refreshed, after, ms });
+    fs.writeFileSync(dir + "/queue-1000.json", JSON.stringify(results, null, 2));
     rec(
       width + "px retains the exact selection and filters after " + mode + (reload ? " and reload" : ""),
-      after.focused &&
-        after.onscreen &&
-        params.get("status") === "draft" &&
-        params.get("site") === "Plant North" &&
-        params.get("offset") === "500" &&
-        !params.has("usage"),
+      before && opened && (!reload || refreshed) && after && Object.values(ms).every((t) => Number.isFinite(t) && t > 0),
     );
-    results.push({ ready, selected, restore, width, reload, mode, before, after });
-    save();
   };
   for (const width of [1280, 320]) {
-    // Discard the first trial before comparing five warm medians.
-    for (let i = 0; i < 6; i++) await run(width, false, "link");
-    await run(width, true, "history");
+    // Warm up once. The reload and history return are separate from the five warm link trials.
+    for (let i = 0; i < 7; i++) await run(width, i);
     await view(p, "return-" + width);
   }
+  rec(
+    "Each width retains one draft through five warm trials and a separate reload",
+    [1280, 320].every((width) => {
+      const trials = results.trials.filter((row) => row.width === width);
+      return (
+        trials.length === 7 &&
+        trials.slice(1, 6).every((row) => row.mode === "link" && row.before && row.opened && row.after) &&
+        trials[6].refreshed &&
+        trials[6].after
+      );
+    }),
+  );
   await desktop.goto(route);
   const moved = desktop.locator('[data-entry="' + record.id + '"]');
   await moved.waitFor();

@@ -23,6 +23,13 @@ For S09 and S10, the recovery job restores an isolated tenant and reconciles the
 
 For E02, the Linux image runs [all 12 reference cases](evidence.md#e01-and-e02) with network access disabled. The worker checks its installed source against the revision. The [reader](../../scripts/enterprise/reference_receipt.py) checks the archive and test hashes, all native exits, two AP242 comparisons and five recovery trials. A missing archive or failed case leaves E02 open. These public drawings cannot establish performance on a customer's files.
 
+For U09, the browser artifact contains `queue.json`. Its [reader](../../scripts/enterprise/queue_receipt.py) checks the selection and filters, omits warm-up and reload times from the medians, and checks the runner, browser and fixture. A single run contains no comparison with the previous release. To compare compatible, independently verified attempts, pass their `queue_sha256` values from the two combined artifacts.
+
+```sh
+python3 -ESB scripts/enterprise/queue_receipt.py compare prior/queue.json current/queue.json \
+  --before-sha256 "$prior_pin" --after-sha256 "$current_pin"
+```
+
 For the first seven days, download the six `case-RUN-ATTEMPT-*` artifacts from the same attempt to an empty directory. Use the source tree and Python 3.12 from the tested revision. Run from the repository root. Supply the numeric run ID and attempt, the 40-character tested revision and an unused output file.
 
 ```sh
