@@ -79,6 +79,10 @@ export function uploadAccess(usageReply: unknown, orgReply: unknown, prior: Acce
     return { ...initialAccess, uploadAccess: "changed" };
   }
   if (orgs === "unassigned") return { ...initialAccess, uploadAccess: "unassigned" };
+  if (!orgs && prior.orgs && prior.orgs.mode !== "standard") {
+    // A failed membership read cannot restore the old part or confirm an admin's rights.
+    return { usage: null, orgs: { ...prior.orgs, accountCanWrite: false }, uploadAccess: prior.orgs.mode };
+  }
   if (!orgs) return { usage, orgs: prior.orgs, uploadAccess: "failed" };
   if (orgs.mode !== "standard") return { usage, orgs, uploadAccess: orgs.mode };
   if (!orgs.accountCanWrite || orgs.list.some(o => o.is_active && o.org_role === "viewer")) return { usage, orgs, uploadAccess: "viewer" };

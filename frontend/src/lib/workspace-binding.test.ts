@@ -338,3 +338,19 @@ test("a marked workspace conflict aborts the binding without ending the account"
     assert.equal(tab.identity(), null);
   }
 });
+
+test("a company MFA requirement removes the previous session and requests company sign-in", async () => {
+  for (const body of [{ code: "oidc_mfa_required" }, { detail: { code: "oidc_mfa_required" } }]) {
+    for (const path of ["/api/auth/me/usage", "/api/proxy/orgs", "/api/proxy/checks/current"]) {
+      const states: boolean[] = [];
+      const tab = workspaceBinding(() => states.push(tab.sessionEnded()), async () =>
+        Response.json(body, { status: 403 }));
+      assert(tab.bind(4, "shop"));
+      assert.equal((await tab.required(path)).status, 403);
+      assert.deepEqual(states, [true]);
+      assert.equal(tab.identity(), null);
+      assert.equal(tab.companySignInRequired(), true);
+      assert.equal(await tab.confirmUpload(), false);
+    }
+  }
+});

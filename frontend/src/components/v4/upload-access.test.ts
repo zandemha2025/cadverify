@@ -337,6 +337,34 @@ test("returning after sign-out or a workspace switch ignores both delayed grants
   }
 });
 
+test("a failed or partial membership refresh never releases a confirmed upload restriction", async () => {
+  for (const mode of ["paused", "controlled"] as const) {
+    let role = { ...group("admin"), upload_mode: mode as string };
+    let online = true;
+    let active = initialAccess;
+    const reader = accessReader(next => { active = next; }, async path => {
+      if (path.endsWith("/usage")) return Response.json(trial);
+      return online ? Response.json(role) : new Response(null, { status: 503 });
+    });
+    await reader.refresh();
+    assert.equal(active.uploadAccess, mode);
+    online = false;
+    await reader.resume();
+    assert.equal(active.uploadAccess, mode);
+    assert.equal(active.orgs?.accountCanWrite, false);
+    online = true;
+    role = { ...role, upload_mode: "incomplete" };
+    const retry = reader.refresh();
+    assert.equal(active.uploadAccess, mode);
+    await retry;
+    assert.equal(active.uploadAccess, mode);
+    role = { ...role, upload_mode: "standard" };
+    await reader.refresh();
+    assert.equal(active.uploadAccess, "ready");
+    assert.equal(active.orgs?.accountCanWrite, true);
+  }
+});
+
 test("a new membership limit stops optional tools in the open tab while usage is still loading", async (t) => {
   const dataset = { processors: "on" };
   for (const [key, value] of Object.entries({ document: { documentElement: { dataset } }, window: new EventTarget() })) {

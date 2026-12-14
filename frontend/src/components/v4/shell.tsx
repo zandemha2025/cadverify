@@ -22,7 +22,7 @@ import { Palette, PaletteProvider, searchWords, usePalette } from "./palette";
 import { cx } from "./ui";
 import { WorkBar } from "./work/work-bar";
 import { useFocusTrap } from "./moments/focus";
-import { checkBlockedLine, isCustomerAdmin } from "./viewer-access";
+import { checkBlockedLine, isCustomerAdmin, isCustomerWriter } from "./viewer-access";
 import { accessNotice, accessReader, checkoutNotice, initialAccess, type Usage, type Orgs, type UploadAccess } from "./upload-access";
 import { retireLegacyPreviews } from "./part/mesh-cache";
 import { switchBlockReason } from "./part/store-activity";
@@ -70,7 +70,24 @@ export function UploadAccessNotice() {
 
 type HoldReason = "phone-unavailable" | "controlled" | "paused";
 
-export function UploadHold({ reason, showControls = false }: { reason: HoldReason; showControls?: boolean }) {
+
+// Only recovery, containment and account safety stay available during an incident.
+// Controlled workspaces can also read their governed decisions.
+function holdForPage(access: UploadAccess, path: string): HoldReason | null {
+  if (access === "phone-unavailable") {
+    return path === R.home || path === R.check || path === R.phone ? access : null;
+  }
+  if (access !== "paused" && access !== "controlled") return null;
+  if (path === R.controls || path === R.security || path === R.data || path === R.sourcing) return null;
+  if (access === "controlled" && path === R.queue) return null;
+  return access;
+}
+
+export function UploadHold({ reason, showControls = false, showSent = false }: {
+  reason: HoldReason;
+  showControls?: boolean;
+  showSent?: boolean;
+}) {
   return (
     <main className="world page" style={{ display: "grid", placeItems: "center", padding: 24 }}>
       <section style={{ maxWidth: 460, minWidth: 0, overflowWrap: "anywhere" }}>
@@ -80,6 +97,8 @@ export function UploadHold({ reason, showControls = false }: { reason: HoldReaso
         <p className="sub" role="status">{accessNotice[reason]}</p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 20 }}>
           {showControls && <Link className="btn ink" href={R.controls}>Organization controls</Link>}
+          {reason === "controlled" && <Link className="btn" href={R.queue}>Decisions</Link>}
+          {showSent && <Link className="btn" href={R.sourcing + "?tab=sent"}>Sent requests</Link>}
           {reason === "phone-unavailable" && <>
             <Link className="btn ink" href="/contact#general">Contact support</Link>
             <Link className="btn" href={R.parts}>Saved parts</Link>
@@ -230,11 +249,10 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
   const section = sectionOf(pathname);
   const limited = uploadAccess === "controlled" || uploadAccess === "paused";
-  const firstPart = pathname === R.home || pathname === R.check || pathname === R.phone;
-  // A phone requirement for a single check does not govern existing batches or imports.
-  const holdEntry = (limited && (firstPart || section === "many")) || (uploadAccess === "phone-unavailable" && firstPart);
+  const holdEntry = holdForPage(uploadAccess, pathname);
+  const showSent = limited && isCustomerWriter(me?.role, organization?.org_role, checkBlocked);
   const phonePageBlocked = pathname === R.phone && uploadAccess !== "phone" && uploadAccess !== "ready";
-  const showControls = limited && orgs?.accountCanWrite && isCustomerAdmin(me?.role, organization?.org_role);
+  const showControls = limited && isCustomerAdmin(me?.role, organization?.org_role, checkBlocked);
   const canSearch = Boolean(workspaceId) && !limited && !phonePageBlocked && !holdEntry;
 
   // ⌘K / Ctrl K opens search from anywhere; ? and go-to letters only outside text fields and dialogs.
@@ -305,7 +323,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             ScaleCAD
           </Link>
           <nav ref={navRef} aria-label="Main" className={cx(navMore.left && "more-l", navMore.right && "more-r")} style={{ display: "flex", flexWrap: "wrap" }} onScroll={measureNav}>
-            {NAV.map((n) => (
+            {NAV.filter(n => !limited || n.href === R.home || (uploadAccess === "controlled" && n.href === R.queue)).map((n) => (
               <Link key={n.key} className={cx("pl", section === n.key && "on")} href={n.href} aria-current={section === n.key ? "page" : undefined}>
                 {n.label}
                 {n.pilot ? <small>{navTag(n.key, usage)}</small> : null}
@@ -348,7 +366,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           {workspaceId && !limited && <Bell />}
           <AccountMenu usage={usage} orgs={orgs} singleKeys={singleKeys} onShortcuts={() => setShortcuts(true)} />
         </header>
-        {returned ? (
+        {returned && !limited ? (
           <div className="toast" role="status" style={{ position: "absolute", right: 16, top: 66, zIndex: 20, maxWidth: "calc(100% - 32px)", flexWrap: "wrap" }}>
             <span>{checkoutNotice({ usage, orgs, uploadAccess })}</span>
             {canResume && waiting && (
@@ -363,11 +381,11 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           </div>
         ) : null}
         {holdEntry ? (
-          <UploadHold reason={uploadAccess} showControls={showControls} />
+          <UploadHold reason={holdEntry} showControls={showControls} showSent={showSent} />
         ) : workspaceId && !phonePageBlocked ? (
           <>
             {children}
-            <WorkBar />
+            {!limited && <WorkBar />}
             {canSearch && <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} singleKeys={singleKeys} checkBlocked={blocked} />}
           </>
         ) : (
@@ -377,7 +395,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             ) : <UploadAccessNotice />}
           </main>
         )}
-        {shortcuts ? <Shortcuts onClose={() => setShortcuts(false)} singleKeys={singleKeys} onSingleKeysChange={changeSingleKeys} /> : null}
+        {shortcuts && canSearch ? <Shortcuts onClose={() => setShortcuts(false)} singleKeys={singleKeys} onSingleKeysChange={changeSingleKeys} /> : null}
       </div>
     </ShellContext.Provider>
   );
@@ -458,6 +476,7 @@ function AccountMenu({
   }, [open]);
 
   const active = orgs?.list.find((o) => o.org_id === orgs.active) ?? null;
+  const limited = orgs?.mode === "controlled" || orgs?.mode === "paused";
   const email = user?.email ?? "";
   const who = initials(email);
   const role = active?.org_role ? active.org_role[0].toUpperCase() + active.org_role.slice(1) : user?.role ?? "";
@@ -558,7 +577,7 @@ function AccountMenu({
             </label>
           ) : null}
           {switchError && <p role="alert" style={{ margin: "0 10px 8px" }}>{switchError}</p>}
-          {usage && !usage.unlimited ? (
+          {!limited && usage && !usage.unlimited ? (
             <div style={{ margin: "0 10px 8px", padding: "10px 12px", borderRadius: 12, background: "rgba(20,24,31,.04)", display: "flex", flexDirection: "column", gap: 6 }}>
               <span style={{ display: "flex", justifyContent: "space-between" }}>
                 <span style={{ color: "var(--ink2)" }}>{pro ? "Pro checks this month" : "Free checks"}</span>
@@ -578,7 +597,7 @@ function AccountMenu({
             </div>
           ) : null}
           <div style={{ height: 1, background: "var(--rule)", margin: "2px 10px 4px" }} />
-          {links.map(([label, href, note]) => (
+          {links.filter(([, href]) => !limited || href === R.security || href === R.data).map(([label, href, note]) => (
             <Link key={href} href={href} onClick={() => setOpen(false)} style={{ display: "flex", justifyContent: "space-between", padding: "7px 10px", borderRadius: 10, color: "var(--ink)", textDecoration: "none" }}>
               {label}
               <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{note}</span>
@@ -607,21 +626,23 @@ function AccountMenu({
             </button>
           </div>
           <div style={{ height: 1, background: "var(--rule)", margin: "4px 10px" }} />
-          <Link href={`${R.home}?welcome=1`} onClick={() => setOpen(false)} style={{ display: "flex", justifyContent: "space-between", padding: "7px 10px", borderRadius: 10, color: "var(--ink)", textDecoration: "none" }}>
-            Start here<span style={{ color: "var(--ink3)", fontSize: 12.5 }}>get started</span>
-          </Link>
-          <button
-            type="button"
-            className="btn sm ghost"
-            onClick={() => {
-              setOpen(false);
-              buttonRef.current?.focus();
-              onShortcuts();
-            }}
-            style={{ justifyContent: "space-between", color: "var(--ink)", margin: "0 2px", fontWeight: 400, fontSize: 13.5 }}
-          >
-            Keyboard shortcuts{singleKeys ? <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>?</span> : null}
-          </button>
+          {!limited && <>
+            <Link href={`${R.home}?welcome=1`} onClick={() => setOpen(false)} style={{ display: "flex", justifyContent: "space-between", padding: "7px 10px", borderRadius: 10, color: "var(--ink)", textDecoration: "none" }}>
+              Start here<span style={{ color: "var(--ink3)", fontSize: 12.5 }}>get started</span>
+            </Link>
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={() => {
+                setOpen(false);
+                buttonRef.current?.focus();
+                onShortcuts();
+              }}
+              style={{ justifyContent: "space-between", color: "var(--ink)", margin: "0 2px", fontWeight: 400, fontSize: 13.5 }}
+            >
+              Keyboard shortcuts{singleKeys ? <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>?</span> : null}
+            </button>
+          </>}
           {askOut ? (
             <div className="swap" role="alertdialog" aria-label="Sign out" style={{ margin: "4px 6px 2px", padding: "10px 12px", borderRadius: 12, background: "var(--bad-bg)", display: "flex", flexDirection: "column", gap: 8 }}>
               <span style={{ color: "var(--ink2)" }}>Sign out{active ? ` of ${active.name}` : ""}? You&apos;re signed out on every device. Saved parts and decisions stay.</span>
