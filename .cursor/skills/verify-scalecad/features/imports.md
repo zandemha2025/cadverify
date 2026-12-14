@@ -1,0 +1,17 @@
+# Compare offers and inspect lots
+
+Use the hosted **Backend Tests** and **Signed enterprise decisions** jobs on the same revision. Use generated exports. No step here requires a supplier contact or a live purchase.
+
+## Offers
+
+1. Check the sourcing case in [imports](../../../../scripts/enterprise/imports-browser.mjs). The two offers use the same terms and show totals of $97.50 and $105.00. Neither authorizes an award.
+2. In the [reconciliation tests](../../../../backend/tests/test_import_reconciliation.py), change one material, drawing configuration or annual volume. Repeat with the value missing on one side. Both offers remain available, but the comparison is withheld. A recorded award with different terms must fail. A withdrawal may identify just its original offer.
+3. Check that a price comparison for an earlier rules version stays in history and requires a new preview.
+
+## Inspection reviews
+
+1. Check the failed lot in [imports-linked](../../../../scripts/enterprise/imports-linked-browser.mjs). A second authorized reviewer can lift the import hold. That action alone does not approve a part or release an order.
+2. In the [database cases](../../../../backend/tests/test_import_assurance_pg.py), use two independently reviewed lots on one use. Revoke one reviewer's grant, then reverse the order. Only the corresponding lot should return to review. Earlier reviews without an exact row must stay historical.
+3. Check [the reader](../../../../backend/tests/test_import_quality_reviews.py) against another lot, another characteristic, a changed revision, a new grant and a missing approval. A deviation must reference the inspected parent revision.
+
+Review the [data requirements and limits](../../../../docs/enterprise/import-verification.md) before evaluating any buyer export.

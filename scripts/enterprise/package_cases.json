@@ -98,7 +98,7 @@
   "I07": {
     "title": "RFQ lines and purchase events",
     "source": "docs/enterprise/integrations.md#L56",
-    "shows": "The sourcing import compares two offers without authorizing an award.",
+    "shows": "Only active offers with matching requirements can be compared. An imported award must match its quote and cannot place an order.",
     "browser": [
       {
         "journey": "imports",
@@ -106,14 +106,17 @@
       }
     ],
     "tests": [
-      "backend/tests/test_import_assurance.py::test_award_amount_must_match_the_recipient_and_quantity_break"
+      "backend/tests/test_import_assurance.py::test_award_amount_must_match_the_recipient_and_quantity_break",
+      "backend/tests/test_import_reconciliation.py::test_sourcing_requires_matching_declared_scope_for_comparison_and_award",
+      "backend/tests/test_import_reconciliation.py::test_matching_numeric_breaks_and_sparse_withdrawals_preserve_offer_identity",
+      "backend/tests/test_import_reconciliation.py::test_sourcing_pack_and_numeric_terms_must_match_the_parent"
     ],
     "gap": "Reconcile supplier terms, line charges and award authority with purchasing records."
   },
   "I08": {
     "title": "QMS measurements and disposition",
     "source": "docs/enterprise/integrations.md#L57",
-    "shows": "A fresh review of the failed inspection clears only the import hold for the identified drawing, lot and plant.",
+    "shows": "Each corrected inspection retains its own review. Losing one reviewer’s authority reopens only the affected lot or characteristic.",
     "browser": [
       {
         "journey": "imports",
@@ -125,7 +128,10 @@
       }
     ],
     "tests": [
-      "backend/tests/test_import_assurance_pg.py::test_independent_quality_authority_clears_only_the_exact_failed_inspection"
+      "backend/tests/test_import_assurance_pg.py::test_independent_quality_authority_clears_only_the_exact_failed_inspection",
+      "backend/tests/test_import_assurance_pg.py::test_quality_reviewer_loss_follows_only_its_corrected_lot",
+      "backend/tests/test_import_assurance_pg.py::test_legacy_usage_review_is_historical_until_independently_rechecked",
+      "backend/tests/test_import_quality_reviews.py::test_only_the_same_inspection_and_current_grant_ids_supply_a_review"
     ],
     "gap": "Verify real lot identities and reviewer authority against the customer's quality system."
   },
