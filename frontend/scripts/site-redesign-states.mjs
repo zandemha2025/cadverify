@@ -190,7 +190,13 @@ async function quotaWithdrawal(mode) {
       return;
     }
     await Promise.all([page.waitForEvent('load'), decline.click()]);
-    await page.waitForLoadState('networkidle');
+    // Verify that the new document has read the saved choices. A network
+    // connection can stay open for the lifetime of the page.
+    if (mode === 'quota') {
+      await choices.click();
+      await dialog.waitFor();
+      assert.equal(await dialog.locator('input:checked').count(), 0);
+    }
     assert.equal(loads, 2);
     assert.equal(visitors, 1, 'A storage error must not restart visitor identification');
     if (mode === 'tab') {
@@ -201,7 +207,7 @@ async function quotaWithdrawal(mode) {
     } else {
       assert.deepEqual(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), [key,old]), [null,null]);
     }
-    await page.reload({waitUntil:'networkidle'});
+    await page.reload({waitUntil:'load'});
     if (mode === 'tab') await page.getByRole('button', {name:'Dismiss', exact:true}).click();
     await choices.click();
     await dialog.waitFor();
