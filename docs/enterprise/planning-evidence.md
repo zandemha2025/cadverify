@@ -2,9 +2,24 @@
 
 The signed-in planning API calculates synthetic scenarios. A reviewer can inspect the same revision later. Linking a usage supplies its revision and accessible source references. The scenario still carries the synthetic label. No route qualifies a supplier or process, releases a part, changes a stock level, sends an order or books a saving.
 
+## Check one item with your own numbers
+
+On **Decisions → Planning**, any signed-in organization member can use **Check quantities**. Start with one site and item or one footwear size. The form leaves the counts blank. Enter zero only when it is known.
+
+* **Stock shortage** subtracts reserved pieces from stock on hand, then compares the balance with additional demand. Include reserved stock in the first number. Exclude the reserved orders from the demand you enter.
+* **Starts for usable pairs** divides usable demand by the expected yield and rounds up to a whole start. Enter a whole percent from 1 to 100. Leave available starts blank if capacity is unknown.
+
+The check needs no price, supplier name or import access. The server calculates the result without creating a scenario, changing inventory or approving a part. Opening a check from a part supplies a reference. It grants no additional permissions. If you lose access to the use, you must regain it before calculating against that reference again.
+
+In a normal installation, direct requests for a practice case return 404. Saved simulations remain labeled and visible to authorized readers. The **Website to first part (v4)** job opens the [ordinary member flow](../../scripts/enterprise/ordinary-planning.mjs) with practice disabled. Inspect the empty form and both answers under `website-redesign/quantities`.
+
+## Workshop setup
+
+The **Signed enterprise decisions** job creates an isolated workspace and enables exercises for its API only. On a disposable runner, use `ENABLE_LOCAL_PLANNING_EXERCISES=1`, `APP_ENV=test` and `RELEASE=test`. Keep this setting out of deployed environments. The gate rejects hosted Render services and release names outside the local allowlist.
+
 ## Try both examples without a supplier quote
 
-Open **Decisions → Planning** in a test organization. These two examples use invented numbers. Leave the controlled reference blank. In either example, **How the example works** explains the assumptions. Each button under **Try one change** recalculates the result and keeps your other inputs. After typing a value, choose **Run scenario** or reset the edits before trying another change. The shared schedule and finance tabs use separate practice orders.
+Open **Decisions → Planning** in the isolated workshop. These two examples use invented numbers. Leave the controlled reference blank. In either example, **How the example works** explains the assumptions. Each button under **Try one change** recalculates the result and keeps your other inputs. After typing a value, choose **Run scenario** or reset the edits before trying another change. The shared schedule and finance tabs use separate practice orders.
 
 ### Can the store cover demand?
 
@@ -26,7 +41,7 @@ An older saved comparison may have applied one fee limit across options with sep
 
 ## Inspect and edit a request
 
-Use a development or test organization. With a signed-in session, `GET /api/v1/planning/examples` lists the cases. Fetch `GET /api/v1/planning/examples/{id}` and send that JSON object unchanged to `POST /api/v1/planning/preview`. Change one field, preview again and inspect `report.sector`, `report.portfolio`, `report.blockers` and the input and result hashes. Preview creates no scenario rows. Add a title and unique command ID before posting the same body to `/api/v1/planning/scenarios` to save a revision. Protected usage linkage requires both `usage_id` and `usage_version`.
+With workshop exercises enabled and a signed-in session, `GET /api/v1/planning/examples` lists the cases. Fetch `GET /api/v1/planning/examples/{id}` and send that JSON object unchanged to `POST /api/v1/planning/preview`. Change one field, preview again and inspect `report.sector`, `report.portfolio`, `report.blockers` and the input and result hashes. Preview creates no scenario rows. Add a title and unique command ID before posting the same body to `/api/v1/planning/scenarios` to save a revision. Protected usage linkage requires both `usage_id` and `usage_version`.
 
 The [example generator](../../scripts/enterprise/planning_examples.py) emits the same bodies without a session or a network. Run from the repository root with the backend Python environment. The CLI accepts synthetic CSV replacements for uses, demand, evidence, invoices, plants and movements. Identifiers stay text. Use integers for counts and money in minor units, JSON for arrays and lowercase JSON booleans. Empty cells omit optional fields.
 

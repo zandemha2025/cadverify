@@ -188,7 +188,7 @@ function Overview({ row, done }: { row: Usage; done: (s: string) => void }) {
           </Link>
         )}
         <Link href={R.plan + "?usage=" + row.id} className="btn sm">
-          Plan a scenario
+          Check quantities
         </Link>
       </div>
       <p>

@@ -860,9 +860,7 @@ class ToolPlan(Input):
     returns: ReturnedFile | None = None
 
 
-class Preview(Input):
-    sector: Literal["spares", "tooling"]
-    inputs: ToolPlan | SparePlan
+class UsageReference(Input):
     usage_id: Name | None = None
     usage_version: Positive | None = None
 
@@ -870,6 +868,32 @@ class Preview(Input):
     def validate_reference(self):
         if (self.usage_id is None) != (self.usage_version is None):
             raise ValueError("Provide both usage ID and version.")
+        return self
+
+
+class StockCheck(UsageReference):
+    kind: Literal["stock"]
+    on_hand: Count
+    reserved: Count
+    demand: Count
+
+
+class PairCheck(UsageReference):
+    kind: Literal["pairs"]
+    demand: Count
+    yield_percent: Annotated[int, Field(ge=1, le=100)]
+    capacity: Count | None = None
+
+
+QuantityCheck = Annotated[StockCheck | PairCheck, Field(discriminator="kind")]
+
+
+class Preview(UsageReference):
+    sector: Literal["spares", "tooling"]
+    inputs: ToolPlan | SparePlan
+
+    @model_validator(mode="after")
+    def validate_sector(self):
         if (self.sector == "spares") != isinstance(self.inputs, SparePlan):
             raise ValueError("Inputs do not match the sector.")
         return self

@@ -53,7 +53,8 @@ page.on("console", (message) => {
   // The frame's touching bodies fail as a single solid. Verify its exact response below.
   if (resource === new URL("/api/proxy/validate/cost", app).href &&
       /^Failed to load resource: the server responded with a status of 400\b/.test(message.text())) return;
-  errors.push(resource ? new URL(resource).pathname : "console error");
+  // Keep access URLs and filenames out of the retained failure receipt.
+  errors.push(resource ? "resource error" : "console error");
 });
 
 async function post(route, data) {

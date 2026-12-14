@@ -1,8 +1,107 @@
 import { checkWorkspace } from "./workspace-browser.mjs";
 
-await checkWorkspace(async ({ p, rec, team, open, button, by, link, txt, view, clickFor, section, noClip }) => {
+const planning = "/app/decisions/planning";
+
+async function checkQuantities({ rec, team, open, button, by, view, clickFor, noClip }) {
+  const member = await open(team.editor);
+  const check = "/planning/quantity-check";
+  const requests = [];
+  member.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(check))
+      requests.push(request.postDataJSON());
+  });
+  await member.goto(planning);
+  const panel = member.getByRole("region", { name: "Check quantities" });
+  const mode = panel.getByRole("combobox", { name: "Calculation", exact: true });
+  const status = panel.getByRole("status");
+  const clear = button(panel, "Clear quantities");
+  const hand = by(panel, "Pieces on hand");
+  const held = by(panel, "Reserved pieces");
+  const demand = by(panel, "Additional demand");
+  const pairs = by(panel, "Usable pairs needed");
+  const yieldField = by(panel, "Expected yield (%)");
+  const capacity = by(panel, "Available starts (optional)");
+  await panel.waitFor();
+  rec(
+    "Members start without assumed stock or demand",
+    (await hand.inputValue()) === "" && (await held.inputValue()) === "" && (await demand.inputValue()) === "",
+  );
+  await hand.fill("10");
+  await demand.fill("11");
+  await demand.press("Enter");
+  await panel.getByRole("alert").waitFor();
+  rec(
+    "Unknown reservations stop the check and focus the missing count",
+    requests.length === 0 && (await held.evaluate((node) => node === document.activeElement)),
+  );
+  await held.fill("2");
+  const stock = await clickFor(member, "Check quantities", check);
+  await status.waitFor();
+  rec(
+    "A member sees the shortage after reservations without supplying a price",
+    requests.length === 1 &&
+      Object.keys(requests[0]).sort().join() === "demand,kind,on_hand,reserved" &&
+      stock.result.available === 8 &&
+      stock.result.gap === 3 &&
+      (await status.innerText()) === "8 pieces available. 3 pieces short.",
+  );
+  await noClip(member, 1280);
+  await view(member, "quantity-stock");
+  await held.fill("١٢".repeat(200));
+  rec("Editing a count clears the previous quantity result", (await status.count()) === 0);
+  await button(panel, "Check quantities").click();
+  await panel.getByRole("alert").waitFor();
+  rec(
+    "Ambiguous pasted quantities are kept for correction",
+    requests.length === 1 && (await held.inputValue()).length === 400,
+  );
+  await held.fill("");
+  await mode.selectOption("pairs");
+  rec(
+    "Pair demand and yield do not inherit piece quantities",
+    (await pairs.inputValue()) === "" && (await yieldField.inputValue()) === "" && (await capacity.inputValue()) === "",
+  );
+  await pairs.fill("61");
+  await yieldField.fill("90");
+  const unknown = await clickFor(member, "Check quantities", check);
+  await status.waitFor();
+  rec(
+    "Missing capacity stays unknown after rounding up starts",
+    unknown.result.starts === 68 &&
+      unknown.result.short_starts === null &&
+      (await status.innerText()) === "68 starts needed. Capacity unknown.",
+  );
+  await capacity.fill("65");
+  const short = await clickFor(member, "Check quantities", check);
+  await status.waitFor();
+  rec(
+    "Explicit capacity exposes the three missing starts",
+    short.result.short_starts === 3 && (await status.innerText()) === "68 starts needed. 3 starts over capacity.",
+  );
+  await noClip(member, 320, "rtl");
+  await status.scrollIntoViewIfNeeded();
+  await view(member, "quantity-pairs-rtl");
+  await mode.selectOption("stock");
+  rec(
+    "Switching quantities preserves unfinished stock without reusing a result",
+    (await hand.inputValue()) === "10" &&
+      (await demand.inputValue()) === "11" &&
+      (await held.inputValue()) === "" &&
+      (await status.count()) === 0,
+  );
+  await clear.click();
+  await mode.selectOption("pairs");
+  rec(
+    "Clear also removes the other quantity draft",
+    (await pairs.inputValue()) === "" && (await yieldField.inputValue()) === "" && (await capacity.inputValue()) === "",
+  );
+  await member.context().close();
+}
+
+await checkWorkspace(async (workspace) => {
+  const { p, rec, team, open, button, by, link, txt, view, clickFor, section, noClip } = workspace;
   p.setDefaultTimeout(7000);
-  const planning = "/app/decisions/planning";
+  await checkQuantities(workspace);
   const loadLibrary = async () => {
     await p.goto(planning);
     await link(p, "Try spare parts").waitFor();

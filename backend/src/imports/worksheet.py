@@ -153,6 +153,19 @@ def _whole(s, field, numbers):
     return value
 
 
+def stock_balance(on_hand: int, reserved: int, demand: int) -> dict[str, int]:
+    available = on_hand - reserved
+    return {"available": available, "gap": max(0, demand - available)}
+
+
+def pair_starts(demand: int, yield_percent: int) -> int:
+    return (100 * demand + yield_percent - 1) // yield_percent
+
+
+def start_shortage(starts: int, capacity: int | None) -> int | None:
+    return None if capacity is None else max(0, starts - capacity)
+
+
 def _check(cells, policy):
     stock = policy["kind"] == "stock"
     values = {name: _name(cells[name], name) for name in (("item",) if stock else ("item", "size"))}
@@ -169,13 +182,12 @@ def _check(cells, policy):
         hand = _whole(cells["on_hand"], "on hand", policy["numbers"])
         reserved = _whole(cells.get("reserved", "0"), "reserved", policy["numbers"])
         values.update(on_hand=hand, reserved=reserved)
-        available = hand - reserved
-        return values, {"available": available, "gap": max(0, demand - available)}
+        return values, stock_balance(hand, reserved, demand)
     percent = cells.get("yield_percent", str(policy.get("assumed_yield"))).removesuffix("%").strip()
     if not re.fullmatch(r"[0-9]{1,3}", percent) or not 1 <= int(percent) <= 100:
         raise ValueError("Use a whole percent yield between 1 and 100, such as 90%.")
     values["yield_percent"] = int(percent)
-    return values, {"starts": (100 * demand + int(percent) - 1) // int(percent)}
+    return values, {"starts": pair_starts(demand, values["yield_percent"])}
 
 
 def calculate(content, policy):
@@ -248,7 +260,7 @@ def _calculate(content, policy, *, replay_v1):
             summary = {
                 "required_pairs": sum(r["values"]["demand"] for r in rows),
                 "starts": starts,
-                "short_starts": max(0, starts - policy["capacity"]) if shared else None,
+                "short_starts": start_shortage(starts, policy.get("capacity")),
             }
     return {
         "version": 2 if reformatted else 1,

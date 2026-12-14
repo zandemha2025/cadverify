@@ -18,10 +18,11 @@ from src.services.supplier_evidence import query_planning_evidence
 from src.services.usage_access import lock_key, now, permitted, principal, require_usage
 
 from .common import digest
-from .contracts import Create, Preview, Review, Revision, Worksheet
+from .contracts import Create, Preview, QuantityCheck, Review, Revision, Worksheet
 from .evaluate import evaluate
 from .ledger import needs_reconciliation, posting_changes
 from .portfolio import needs_recalculation
+from .quantities import calculate
 from .samples import TITLES, inputs_for
 from .schedule import reserved_calendar
 from .spares import needs_calendar_review
@@ -47,6 +48,15 @@ async def _member(session, ctx, *, write=False):
     _, _, writable = await principal(session, ctx.org_id, ctx.user_id, ctx.api_key_id, lock=write)
     if write and not writable:
         raise HTTPException(403, "Planning requires a writable membership")
+
+
+async def quantity_check(session, ctx, body: QuantityCheck):
+    await _member(session, ctx)
+    if body.usage_id:
+        usage = await require_usage(session, ctx, body.usage_id, expected_version=body.usage_version)
+        if not usage["active"]:
+            raise HTTPException(409, "Choose an active use to check quantities.")
+    return calculate(body)
 
 
 async def _basis(session, ctx, usage_id, expected_version=None, *, action="read", lock=False):

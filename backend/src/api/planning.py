@@ -9,7 +9,7 @@ from src.auth.rate_limit import limiter
 from src.auth.rbac import OrgAuthContext, OrgRole, require_org_role, require_org_writer
 from src.db.engine import get_db_session
 from src.planning import examples, service
-from src.planning.contracts import Create, Preview, Review, Revision, Worksheet
+from src.planning.contracts import Create, Preview, QuantityCheck, Review, Revision, Worksheet
 
 
 def _private(response: Response) -> None:
@@ -30,6 +30,8 @@ async def sample(
     sector: Literal["spares", "tooling"],
     ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
 ):
+    if not examples.exercises_enabled():
+        raise HTTPException(404, "Unknown planning example")
     return await service.sample(sector)
 
 
@@ -40,7 +42,7 @@ async def examples_list(
     response: Response,
     ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
 ):
-    return examples.catalog()
+    return examples.catalog() if examples.exercises_enabled() else []
 
 
 @router.get("/examples/{name}")
@@ -53,13 +55,25 @@ async def example(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     calculate: bool = False,
 ):
-    if name not in examples.EXAMPLES:
+    if not examples.exercises_enabled() or name not in examples.EXAMPLES:
         raise HTTPException(404, "Unknown planning example")
     body = examples.preview_body(name)
     if calculate:
         run = await service.preview(session, ctx, Preview.model_validate(body))
         return {"title": examples.EXAMPLES[name], **run}
     return body
+
+
+@router.post("/quantity-check")
+@limiter.limit("600/hour")
+async def quantity_check(
+    request: Request,
+    response: Response,
+    body: QuantityCheck,
+    ctx: Annotated[OrgAuthContext, Depends(require_org_role(OrgRole.viewer))],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+):
+    return await service.quantity_check(session, ctx, body)
 
 
 @router.post("/preview")

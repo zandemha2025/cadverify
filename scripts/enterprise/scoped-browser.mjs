@@ -1,6 +1,139 @@
 // A single file can be a different commitment at each site. Never choose by hash alone.
+import { isDeepStrictEqual } from "node:util";
 import { checkWorkspace } from "./workspace-browser.mjs";
 import { approvedUse } from "./approved-use.mjs";
+
+async function checkLinkedQuantities({ p, team, open, by, button, req, rec, view, noClip }, use) {
+  const viewer = await open(team.viewer, 390, 840);
+  const path = "usages/" + use.id;
+  const check = "planning/quantity-check";
+  const reference = (version) =>
+    viewer.getByText("Reference only · " + use.design.part_number + " · " + use.site + " · v" + version);
+  const read = (response) =>
+    response.request().method() === "GET" && new URL(response.url()).pathname.endsWith("/" + path);
+  const reconnect = async () => {
+    await viewer.context().setOffline(true);
+    await viewer.waitForFunction(() => !navigator.onLine);
+    await viewer.context().setOffline(false);
+  };
+  await viewer.goto("/app/decisions/planning?usage=" + use.id);
+  await reference(use.version).waitFor();
+  const panel = viewer.locator("#quantity-check");
+  const hand = by(panel, "Pieces on hand");
+  const held = by(panel, "Reserved pieces");
+  const demand = by(panel, "Additional demand");
+  const preserved = async () =>
+    (await hand.inputValue()) === "17" &&
+    (await held.inputValue()) === "6" &&
+    (await demand.inputValue()) === "15";
+  const answer = panel.getByText("11 pieces available. 4 pieces short.", { exact: true });
+  const expected = (version) => ({
+    kind: "stock",
+    on_hand: 17,
+    reserved: 6,
+    demand: 15,
+    usage_id: use.id,
+    usage_version: version,
+  });
+  const submit = async () => {
+    const [reply] = await Promise.all([
+      viewer.waitForResponse(
+        (r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/" + check),
+      ),
+      button(panel, "Check quantities").click(),
+    ]);
+    return { status: reply.status(), sent: reply.request().postDataJSON(), data: await reply.json() };
+  };
+  const calculated = async (reply, version) => {
+    await answer.waitFor();
+    return (
+      reply.status === 200 &&
+      isDeepStrictEqual(reply.sent, expected(version)) &&
+      reply.data.result.available === 11 &&
+      reply.data.result.gap === 4
+    );
+  };
+
+  await hand.fill("17");
+  await held.fill("6");
+  await demand.fill("15");
+  rec(
+    "A read grant permits a quantity check for the exact use version",
+    await calculated(await submit(), use.version),
+  );
+  await noClip(viewer, 320);
+  await view(viewer, "quantity-linked");
+
+  // Interrupt only the reference read. The retry and all policy decisions reach the real API.
+  await viewer.route((url) => url.pathname.endsWith("/" + path), (route) => route.abort(), { times: 1 });
+  await reconnect();
+  const retry = button(viewer, "Retry");
+  await retry.waitFor();
+  rec(
+    "Interrupted access verification hides the linked quantity result",
+    !(await panel.isVisible()) && !(await reference(use.version).isVisible()) && !(await answer.isVisible()),
+  );
+  await view(viewer, "quantity-interrupted");
+  const [resumed] = await Promise.all([viewer.waitForResponse(read), retry.click()]);
+  await reference(use.version).waitFor();
+  await answer.waitFor();
+  rec("Retry restores all three linked quantity inputs", resumed.status() === 200 && (await preserved()));
+  await view(viewer, "quantity-retry");
+
+  const update = await req(p, path, "PATCH", {
+    command_id: crypto.randomUUID(),
+    expected_version: use.version,
+    requirements: { quantity: use.requirements.quantity + 1 },
+  });
+  const next = use.version + 1;
+  const [changed] = await Promise.all([viewer.waitForResponse(read), reconnect()]);
+  await reference(next).waitFor();
+  const warning = panel.getByText("The reference changed. Review your entries and check again.", { exact: true });
+  await warning.waitFor();
+  const stale = await req(viewer, check, "POST", expected(use.version));
+  rec(
+    "A revised use hides the old result and rejects the stale quantity request",
+    update.status === 200 &&
+      update.data.version === next &&
+      changed.status() === 200 &&
+      stale.status === 409 &&
+      !(await answer.count()) &&
+      (await preserved()),
+  );
+  await noClip(viewer, 1280);
+  await view(viewer, "quantity-changed");
+  rec(
+    "An explicit recheck uses the revised reference",
+    (await calculated(await submit(), next)) && !(await warning.count()),
+  );
+
+  const history = await req(p, path + "/history");
+  const grant = history.data.grants.find(
+    (g) => g.user_id === team.viewer.id && g.action === "read" && !g.revoked_at,
+  );
+  const revoked = await req(p, path + "/grants/" + grant.id + "/revoke", "POST", {
+    command_id: crypto.randomUUID(),
+    expected_version: next,
+    reason: "The linked-use review ended",
+  });
+  const [denied, refused] = await Promise.all([viewer.waitForResponse(read), submit()]);
+  await panel.waitFor({ state: "detached" });
+  await viewer.getByText("This record is unavailable or you no longer have access.").waitFor();
+  rec(
+    "Revocation denies the linked check and removes the draft and reference",
+    revoked.status === 200 &&
+      revoked.data.id === grant.id &&
+      typeof revoked.data.revoked_at === "string" &&
+      refused.status === 404 &&
+      isDeepStrictEqual(refused.sent, expected(next)) &&
+      denied.status() === 404 &&
+      !(await reference(next).count()) &&
+      !(await viewer.getByText(use.site).count()),
+  );
+  await view(viewer, "quantity-denied");
+  await viewer.context().close();
+}
+
 await checkWorkspace(async (workspace) => {
   const { p, team, tube, rec, req, open, button, view, link, clickFor, noClip } = workspace;
   const { approved: north, field } = await approvedUse(workspace);
@@ -40,7 +173,17 @@ await checkWorkspace(async (workspace) => {
     console.log("second use", create.status, JSON.stringify(create.data?.detail).slice(0, 210));
   rec(
     "A second use references the same file, part and revision",
-    create.status === 201 && create.data.id !== north.id && create.data.mesh_hash === north.mesh_hash,
+    create.status === 201 &&
+      create.data.id !== north.id &&
+      create.data.site === southSite &&
+      create.data.mesh_hash === tube &&
+      north.mesh_hash === tube &&
+      typeof north.design_id === "string" &&
+      north.design_id.length > 0 &&
+      create.data.design_id === north.design_id &&
+      north.design.part_number === "00017" &&
+      north.design.revision === "B" &&
+      isDeepStrictEqual(create.data.design, north.design),
   );
   const south = create.data;
   const picker = (page) => page.getByRole("navigation", { name: "Uses of this part" });
@@ -352,4 +495,5 @@ await checkWorkspace(async (workspace) => {
     "API rejects an oversized submission before calculating",
     blocked.status === 422 && (await req(p, "usages/" + extras[0].id + "/history")).data.decisions.length === 0,
   );
+  await checkLinkedQuantities(workspace, north);
 });

@@ -497,7 +497,7 @@ jobs:
         if: matrix.suite == 'release'
         run: |
           set -euo pipefail
-          backend/.venv/bin/python -m unittest discover -s scripts/enterprise -p 'test_*.py'
+          backend/.venv/bin/python -m unittest discover -v -s scripts/enterprise -p 'test_*.py'
           scripts/enterprise/verify.sh "$RUNNER_TEMP/supplier-proof"
 
       - name: Replay directory suspension across two browsers and an API key
@@ -580,9 +580,11 @@ jobs:
             ${{ runner.temp }}/decision-proof/footwear/*scoped-bid.png
             ${{ runner.temp }}/decision-proof/footwear/results.json
             ${{ runner.temp }}/decision-proof/progress/stored-*-result.png
-            ${{ runner.temp }}/decision-proof/progress/results.json
+            ${{ runner.temp }}/decision-proof/progress/progress.json
             ${{ runner.temp }}/decision-proof/coverage/material-*.png
             ${{ runner.temp }}/decision-proof/coverage/results.json
+            ${{ runner.temp }}/decision-proof/planning/quantity-*.png
+            ${{ runner.temp }}/decision-proof/scoped/quantity-*.png
             ${{ runner.temp }}/decision-proof/planning/reserved-tool.png
             ${{ runner.temp }}/decision-proof/planning/held-job.png
             ${{ runner.temp }}/decision-proof/planning-portfolio/dated-cash-*.png
@@ -623,6 +625,15 @@ jobs:
           NEXT_PUBLIC_UI_V4: "1"
           DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
         run: node frontend/scripts/site-conversion.mjs
+
+      - name: Check quantities as an ordinary member with exercises disabled
+        if: matrix.suite == 'conversion'
+        env:
+          APP_URL: http://localhost:3000
+          API_URL: http://127.0.0.1:8000
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          E2E_ARTIFACT_DIR: ${{ github.workspace }}/.gstack/qa-reports/website-redesign/quantities
+        run: node scripts/enterprise/ordinary-planning.mjs
 
       - name: Run human and enterprise browser journeys
         if: matrix.suite == 'app'

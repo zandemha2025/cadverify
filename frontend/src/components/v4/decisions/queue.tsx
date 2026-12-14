@@ -399,7 +399,7 @@ function QueuePage({ query, offset, base, part, canCreate, batch, remember, rest
               Browse cost records
             </Link>
             <Link className="btn" href={R.plan}>
-              Try a planning example <ArrowRight size={15} aria-hidden />
+              Check quantities <ArrowRight size={15} aria-hidden />
             </Link>
           </div>
           {!canCreate && <p>Ask your administrator to grant access to the use you need.</p>}

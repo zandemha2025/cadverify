@@ -10,6 +10,8 @@ import { Back, Badge, DownloadFile, Empty, Field, Problem, Save, ScreenTitle, Wa
 import { useOperation, useRead } from "./data";
 import { age, safeId, stamp, titleCase, type Action, type Usage } from "./domain";
 import { PlanGuide } from "./plan-guide";
+import { QuantityCheck } from "./plan-quantity-check";
+import { useUsageRefresh } from "./use-usage-refresh";
 import { Pilot } from "./plan-pilot";
 import { Worksheets } from "./plan-worksheets";
 import { PlanFields } from "./plan-fields";
@@ -43,36 +45,60 @@ function useWritable() {
 
 function Exercises({ usage }: { usage: Usage | null }) {
   const examples = useRead<{ id: string; title: string; sector: Sector }[]>("/planning/examples");
+  if (!examples.data?.length) return null;
   return (
-    <section className="desk-panel plan-exercises">
-      <h2>More planning exercises</h2>
-      {examples.loading && <Waiting />}
-      <Problem error={examples.error} retry={examples.retry} />
-      <ul className="desk-list">
-        {examples.data?.map((row) => (
-          <li key={row.id}>
-            <Link
-              href={
-                R.plan +
-                "?exercise=" +
-                encodeURIComponent(row.id) +
-                (usage ? "&usage=" + encodeURIComponent(usage.id) : "")
-              }
-            >
-              {row.title}
-            </Link>
-            <small>{row.id.startsWith("portfolio-") ? "Portfolio" : sectors[row.sector]}</small>
-          </li>
+    <>
+      <p className="desk-note">Local practice only. These exercises use invented quantities and prices.</p>
+      <div className="plan-examples">
+        {(Object.keys(sectors) as Sector[]).map((k) => (
+          <section className="desk-panel" key={k}>
+            <span className="desk-label">Synthetic example · {sectors[k]}</span>
+            <h2>
+              {k === "spares"
+                ? "Will stock last until the next receipt?"
+                : "Will refurbishment fit the shift and budget?"}
+            </h2>
+            <p>
+              {k === "spares"
+                ? "Move a delivery forward, check when the crew and machine overlap, then find the most you could pay for a label holder."
+                : "See how many attempts it takes to make usable pairs. Change the shift length and find the highest refurbishment fee that meets the target."}
+            </p>
+            <div className="desk-actions">
+              <Link href={samplePath(k, usage?.id)} className="btn ink">
+                Try {sectors[k].toLowerCase()}
+              </Link>
+            </div>
+          </section>
         ))}
-      </ul>
-    </section>
+      </div>
+      <section className="desk-panel plan-exercises">
+        <h2>More planning exercises</h2>
+        <ul className="desk-list">
+          {examples.data.map((row) => (
+            <li key={row.id}>
+              <Link
+                href={
+                  R.plan +
+                  "?exercise=" +
+                  encodeURIComponent(row.id) +
+                  (usage ? "&usage=" + encodeURIComponent(usage.id) : "")
+                }
+              >
+                {row.title}
+              </Link>
+              <small>{row.id.startsWith("portfolio-") ? "Portfolio" : sectors[row.sector]}</small>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
   );
 }
 
 function countLabel(n: number | undefined, noun: string) {
   return String(n ?? 0) + " " + noun + (n === 1 ? "" : "s");
 }
-function Library({ usage }: { usage: Usage | null }) {
+function Library({ usage, refresh }: { usage: Usage | null; refresh: () => void }) {
   const [exceptions, issues] = useState(false);
   const [offset, skip] = useState(0);
   const results = useRead<{
@@ -97,40 +123,17 @@ function Library({ usage }: { usage: Usage | null }) {
     <>
       <ScreenTitle
         title="Planning"
-        subtitle="Try a change before committing stock, machine time or money. All figures here are simulations."
+        subtitle="Check stock or production starts with your own quantities. No supplier prices needed."
       />
       {usage && (
         <div className="desk-note">
-          Reference · {usage.design.part_number} · {usage.site} · v{usage.version}
+          Reference only · {usage.design.part_number} · {usage.site} · v{usage.version}
           <Link href={R.queue + "?usage=" + usage.id}>Back to decision</Link>
         </div>
       )}
-      <p className="desk-note">
-        Start with the supplied numbers. No supplier list, paid data or connection to a factory is needed.
-      </p>
-      <div className="plan-examples">
-        {(Object.keys(sectors) as Sector[]).map((k) => (
-          <section className="desk-panel" key={k}>
-            <span className="desk-label">Synthetic example · {sectors[k]}</span>
-            <h2>
-              {k === "spares"
-                ? "Will stock last until the next receipt?"
-                : "Will refurbishment fit the shift and budget?"}
-            </h2>
-            <p>
-              {k === "spares"
-                ? "Move a delivery forward, check when the crew and machine overlap, then find the most you could pay for a label holder."
-                : "See how many attempts it takes to make usable pairs. Change the shift length and find the highest refurbishment fee that meets the target."}
-            </p>
-            <div className="desk-actions">
-              <Link href={samplePath(k, usage?.id)} className="btn ink">
-                Try {sectors[k].toLowerCase()}
-              </Link>
-            </div>
-          </section>
-        ))}
-      </div>
+      <QuantityCheck usage={usage} refresh={refresh} />
       <Exercises usage={usage} />
+      {usage && <p className="desk-note">The library includes saved simulations across all uses you can read.</p>}
       <nav className="desk-selector" aria-label="Scenario library">
         {["Saved scenarios", "Exceptions"].map((label, i) => (
           <button
@@ -179,7 +182,7 @@ function Library({ usage }: { usage: Usage | null }) {
           <p>
             {exceptions
               ? "Assign an exception in a scenario and save it to track the next action."
-              : "Run an example to save and compare versions."}
+              : "Quantity checks are temporary. Saved simulations appear here."}
           </p>
         </Empty>
       )}
@@ -206,7 +209,7 @@ function Library({ usage }: { usage: Usage | null }) {
                     </Link>
                   )}
                   <span>
-                    {sectors[row.sector]} · {age(row.updated_at)}
+                    Simulation only · {sectors[row.sector]} · {age(row.updated_at)}
                   </span>
                   <Badge
                     status={
@@ -788,13 +791,16 @@ export function Planning() {
   const data = useRead<Example | Saved>(path);
   const related = id ? data.data?.usage_id : safeId(params.get("usage"));
   const reference = useRead<Usage>(valid && related ? "/usages/" + related : null);
+  useUsageRefresh(reference.data, reference.revalidate, !valid || !related || !!path);
   if (!valid)
     return (
       <Empty title="Invalid scenario link">
         <Link href={R.plan}>Open planning</Link>
       </Empty>
     );
-  if (data.error || reference.error)
+  const status = reference.error?.status;
+  const interrupted = !path && status != null && (status === 0 || status === 429 || status >= 500);
+  if (data.error || (reference.error && !interrupted))
     return (
       <>
         <Back href={R.plan} label="Planning" />
@@ -802,8 +808,17 @@ export function Planning() {
         <Problem error={reference.error} retry={reference.retry} />
       </>
     );
-  if (data.loading || reference.loading) return <Waiting label="Loading the exercise…" />;
-  if (!data.data) return <Library usage={reference.data} />;
+  if (data.loading || reference.loading) return <Waiting label="Opening planning…" />;
+  if (!data.data)
+    return (
+      <>
+        <Problem error={reference.error} retry={reference.revalidate} />
+        {/* Hide an interrupted check until access is confirmed. A denied read above discards the draft. */}
+        <div hidden={interrupted}>
+          <Library key={related} usage={reference.data} refresh={reference.revalidate} />
+        </div>
+      </>
+    );
   return (
     <Model
       key={[path, related, version].join("/")}

@@ -121,10 +121,17 @@
     "artifact": "replayed.png"
   },
   "scoped": {
-    "minimum": 75,
+    "minimum": 83,
     "required": [
       "A transposed response cannot swap plant prices",
-      "Twenty selected items prevent a twenty-first selection"
+      "Twenty selected items prevent a twenty-first selection",
+      "A second use references the same file, part and revision",
+      "A read grant permits a quantity check for the exact use version",
+      "Interrupted access verification hides the linked quantity result",
+      "Retry restores all three linked quantity inputs",
+      "A revised use hides the old result and rejects the stale quantity request",
+      "An explicit recheck uses the revised reference",
+      "Revocation denies the linked check and removes the draft and reference"
     ],
     "artifact": "two-results.png"
   },
@@ -205,13 +212,18 @@
     "artifact": "inspection-history.png"
   },
   "planning": {
-    "minimum": 136,
+    "minimum": 151,
     "required": [
       "Qualified opportunities = $300.00",
       "One cent difference quarantines the duplicate",
       "Week-two worker absence removes exactly the affected job",
       "Refurbishment leaves 150 cycles after reservations and the order is 51 short",
-      "Releasing 51 cycles restores the exact fit"
+      "Releasing 51 cycles restores the exact fit",
+      "Members start without assumed stock or demand",
+      "A member sees the shortage after reservations without supplying a price",
+      "Missing capacity stays unknown after rounding up starts",
+      "Explicit capacity exposes the three missing starts",
+      "Switching quantities preserves unfinished stock without reusing a result"
     ],
     "artifact": "held-job.png"
   },

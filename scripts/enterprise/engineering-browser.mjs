@@ -2,6 +2,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
 await checkWorkspace(async ({ p, team, open, rec, req, view, clickFor, button, noClip, dir }) => {
@@ -114,11 +115,15 @@ print(json.dumps([base64.b64encode(m.export(file_type="stl")).decode() for m in 
   rec("Blank uncertainty cannot be submitted", !(await field("uncertainty").evaluate((e) => e.form.checkValidity())));
   await field("limit").fill(rule.limit);
   await field("uncertainty").fill(rule.uncertainty);
-  await field("reference").fill("Drawing B · 検査 · التصنيع · " + "Vorrichtungsgrenzwert".repeat(6));
+  const reference = "Drawing B · 検査 · التصنيع · " + "Vorrichtungsgrenzwert".repeat(6);
+  await field("reference").fill(reference);
   const result = await clickFor(p, "Check dimensions", "/checks", 201);
   rec(
     "Correct converted measurement",
-    result.snapshot.bodies.length === 2 &&
+    result.snapshot.usage_id === b &&
+      isDeepStrictEqual(result.snapshot.rule, { ...rule, reference }) &&
+      result.snapshot.bodies.length === 2 &&
+      result.snapshot.bodies.every((body) => /^[a-f0-9]{64}$/.test(body.id)) &&
       result.snapshot.bodies[1].span_mm === "76.2" &&
       result.snapshot.verdict === "exceeds",
   );
@@ -194,7 +199,13 @@ print(json.dumps([base64.b64encode(m.export(file_type="stl")).decode() for m in 
   const check = await clickFor(p, "Recheck dimensions", "/checks", 201);
   rec(
     "Recheck preserves measured body and rule",
-    check.snapshot.version === 2 && check.snapshot.bodies[1].id === result.snapshot.bodies[1].id,
+    check.id !== result.id &&
+      check.current === true &&
+      check.replayed === true &&
+      check.snapshot.usage_id === b &&
+      check.snapshot.version === 2 &&
+      isDeepStrictEqual(check.snapshot.rule, result.snapshot.rule) &&
+      isDeepStrictEqual(check.snapshot.bodies, result.snapshot.bodies),
   );
   await button(p, "Isolate body 2").waitFor();
   await configure();

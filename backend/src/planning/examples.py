@@ -1,9 +1,20 @@
 """Independent synthetic request bodies shared by the signed preview and benchmark."""
 
+import os
 import random
 
 from .industrial import pin_sample
 from .samples import inputs_for
+
+
+def exercises_enabled() -> bool:
+    return (
+        os.getenv("ENABLE_LOCAL_PLANNING_EXERCISES") == "1"
+        and os.getenv("APP_ENV") in {"local", "test"}
+        and os.getenv("RELEASE", "").strip().lower() in {"", "local", "test", "ci"}
+        and not os.getenv("RENDER_GIT_COMMIT")
+        and not os.getenv("RENDER_SERVICE_ID")
+    )
 
 
 def trial(uses):

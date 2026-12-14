@@ -1,6 +1,6 @@
 # What the two industry exercises prove
 
-Start in **Decisions → Planning** with a disposable organization. [Try both examples without a supplier quote](planning-evidence.md#try-both-examples-without-a-supplier-quote). For a larger case, open **Reconcile inventory and four routes** or **Check paired demand and weekly capacity**. Change a single assumption, run again and compare the results. A preview creates no scenario. Saving writes an internal version. No step contacts a supplier, reserves real capacity, changes stock, authorizes a release or posts a saving.
+Use the [isolated workshop](planning-evidence.md#workshop-setup) and open **Decisions → Planning** in its disposable organization. [Try both examples without a supplier quote](planning-evidence.md#try-both-examples-without-a-supplier-quote). For a larger case, open **Reconcile inventory and four routes** or **Check paired demand and weekly capacity**. Change a single assumption, run again and compare the results. A preview creates no scenario. Saving writes an internal version. No step contacts a supplier, reserves real capacity, changes stock, authorizes a release or posts a saving.
 
 These exercises use fictional inputs. The [spare-parts proposal](aramco.md) and [fixture proposal](nike.md) do not establish a customer relationship. A matching measurement or reported qualification can support a simulated comparison. The customer still has to confirm scope, supplier access, supporting records, location and authority.
 

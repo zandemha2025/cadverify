@@ -276,6 +276,7 @@ class Lab:
             "DEPLOYMENT_DATA_REGION": "fixture-east",
             "TENANT_KEYRING_JSON": json.dumps(ring),
             "ENABLE_LOCAL_IMPORT_SANDBOX": "1",
+            "ENABLE_LOCAL_PLANNING_EXERCISES": "1",
             "LOCAL_IMPORT_SIGNING_KEY": secrets.token_hex(32),
             "APP_ENV": "local",
             "ACCEPTING_NEW_ANALYSES": "true",

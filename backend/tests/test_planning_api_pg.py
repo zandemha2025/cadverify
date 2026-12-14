@@ -30,6 +30,16 @@ pytestmark = [
 ]
 BASE = "/api/v1/planning"
 SCENARIOS = BASE + "/scenarios"
+QUANTITIES = BASE + "/quantity-check"
+
+
+@pytest.fixture
+def local_exercises(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.delenv("RELEASE", raising=False)
+    monkeypatch.delenv("RENDER_GIT_COMMIT", raising=False)
+    monkeypatch.delenv("RENDER_SERVICE_ID", raising=False)
+    monkeypatch.setenv("ENABLE_LOCAL_PLANNING_EXERCISES", "1")
 
 
 @pytest_asyncio.fixture
@@ -62,7 +72,63 @@ async def count(model):
         return await db.scalar(select(func.count()).select_from(model))
 
 
-async def test_signed_preview_does_not_write_or_accept_authority_claims(planning):
+async def test_exercise_gate_keeps_saved_simulations_and_direct_member_checks(
+    planning, local_exercises, monkeypatch
+):
+    owner = planning["owner"]
+    saved = await post(owner, SCENARIOS, new())
+    before = await count(ScenarioRevision)
+    monkeypatch.delenv("ENABLE_LOCAL_PLANNING_EXERCISES")
+    catalog = await owner.get(BASE + "/examples")
+    assert catalog.status_code == 200 and catalog.json() == []
+    for path in (
+        "/samples/spares",
+        "/samples/tooling",
+        "/examples/spares-replay",
+        "/examples/spares-replay?calculate=true",
+    ):
+        assert (await owner.get(BASE + path)).status_code == 404
+    path = SCENARIOS + "/" + saved["id"]
+    assert (await owner.get(path)).json()["synthetic"] is True
+    assert (await owner.post(path + "/replay")).json()["matches"]
+    assert (await planning["engineering"].get(path)).status_code == 404
+    data = {"kind": "stock", "on_hand": 10, "reserved": 2, "demand": 11}
+    assert (await planning["anonymous"].post(QUANTITIES, json=data)).status_code == 401
+    for role in ("engineering", "viewer"):
+        reply = await planning[role].post(QUANTITIES, json=data)
+        assert reply.status_code == 200 and reply.headers["cache-control"] == "private, no-store"
+        assert reply.json() == {"kind": "stock", "result": {"available": 8, "gap": 3}}
+    assert (await owner.post(QUANTITIES, json={**data, "synthetic": False})).status_code == 422
+    assert await count(ScenarioRevision) == before
+
+
+async def test_quantity_check_revalidates_linked_use_without_writing(planning, plant):
+    _, users, clients, mesh, _ = plant
+    admin = clients["owner"]
+    usage = await post(admin, API, body(mesh))
+    ref = API + "/" + usage["id"]
+    member = planning["engineering"]
+    data = {"kind": "pairs", "demand": 61, "yield_percent": 90, "capacity": 65}
+    before = await count(Scenario)
+    assert (await member.post(QUANTITIES, json={**data, "usage_id": usage["id"]})).status_code == 422
+    linked = {**data, "usage_id": usage["id"], "usage_version": 1}
+    for role in ("engineering", "other"):
+        assert (await planning[role].post(QUANTITIES, json=linked)).status_code == 404
+    read = await grant(admin, ref, users["engineering"], "read")
+    result = await post(member, QUANTITIES, linked, 200)
+    assert result == {"kind": "pairs", "result": {"starts": 68, "short_starts": 3}}
+    assert (await admin.get(ref)).json()["version"] == 1
+    await post(admin, ref + "/grants/" + read["id"] + "/revoke", cmd(reason="Transferred"), 200)
+    assert (await member.post(QUANTITIES, json=linked)).status_code == 404
+    update = cmd(requirements={"valid_from": test_usages_pg.future()})
+    assert (await admin.patch(ref, json=update)).status_code == 200
+    assert (await planning["owner"].post(QUANTITIES, json=linked)).status_code == 409
+    inactive = await planning["owner"].post(QUANTITIES, json={**linked, "usage_version": 2})
+    assert inactive.status_code == 409 and "active use" in inactive.json()["detail"]
+    assert await count(Scenario) == before
+
+
+async def test_signed_preview_does_not_write_or_accept_authority_claims(planning, local_exercises):
     owner = planning["owner"]
     before = await count(Scenario)
     assert (await planning["anonymous"].get(BASE + "/samples/spares")).status_code == 401
@@ -273,7 +339,7 @@ async def test_accepted_scope_is_rechecked_without_promoting_sample_prices(evide
         assert replay["matches"] and replay["stale"]
 
 
-async def test_every_example_previews_through_the_signed_in_boundary(planning):
+async def test_every_example_previews_through_the_signed_in_boundary(planning, local_exercises):
     owner = planning["owner"]
     endpoint = BASE + "/examples"
     for path in (endpoint, endpoint + "/spares-replay"):
@@ -419,7 +485,7 @@ async def test_baseline_record_cannot_be_repriced_behind_a_newer_version(plannin
     assert rejected.status_code == 409 and "baseline" in rejected.text
 
 
-async def test_posting_trace_is_derived_from_both_immutable_versions(planning):
+async def test_posting_trace_is_derived_from_both_immutable_versions(planning, local_exercises):
     owner = planning["owner"]
     data = (await owner.get(BASE + "/examples/portfolio-100")).json()
     lines = data["inputs"]["portfolio"]["ledger"]["lines"]
@@ -448,7 +514,7 @@ async def test_posting_trace_is_derived_from_both_immutable_versions(planning):
     assert again["posting_trace"] == trace
 
 
-async def test_reopened_exception_needs_a_fresh_resolution_reference(planning):
+async def test_reopened_exception_needs_a_fresh_resolution_reference(planning, local_exercises):
     owner = planning["owner"]
     sample = (await owner.get(BASE + "/examples/portfolio-exception")).json()
     saved = await post(owner, SCENARIOS, dict(title="Handoff", **sample))

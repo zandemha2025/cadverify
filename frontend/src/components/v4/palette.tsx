@@ -81,7 +81,7 @@ const GO: [string, string, string, string?, string[]?][] = [
   ["Home", "Needs you, recent parts, setup", R.home, "H"],
   ["Parts", "Every checked part", R.parts, "P"],
   ["Decision queue", "Review a revision by program, site and use", R.queue, undefined, ["approvals", "requirements", "usage"]],
-  ["Planning", "Compare inventory, tooling and capacity scenarios", R.plan, undefined, ["shortage", "fixture"]],
+  ["Planning", "Check stock or calculate how many pairs to start", R.plan, undefined, ["stock", "shortage", "yield", "quantities", "simulations"]],
   ["Supplier requests", "Named recipients, questions and offers", R.sourcing, undefined, ["inbox", "bids"]],
   ["Price evidence", "Review private quotes, receipts and invoices", R.ledger, undefined, ["evidence", "invoice"]],
   ["Cost records", "Saved costs and decisions, with their sources", R.records, "R", ["records"]],
