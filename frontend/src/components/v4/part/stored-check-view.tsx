@@ -74,9 +74,10 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
   const steps = storedSteps(c);
   const frac = overallFraction(c);
   const failed = c.phase === "failed";
+  const unconfirmed = !!c.failure?.unconfirmed;
   const name = c.partName ?? c.name;
   const fetching = !c.waitingForRoom && !!c.linkLabel && (c.phase === "starting" || c.phase === "queued" || c.phase === "fetching");
-  const title = failed ? "Not checked" : c.phase === "done" ? "Checked" : uploading ? `Uploading ${name}` : fetching ? importingLabel(c) : `Checking ${name}`;
+  const title = unconfirmed ? "Check not confirmed" : failed ? "Not checked" : c.phase === "done" ? "Checked" : uploading ? `Uploading ${name}` : fetching ? importingLabel(c) : `Checking ${name}`;
   const manyParts = c.failure?.code === "ARCHIVE_MANY_PARTS";
   // The link's file wasn't named as a CAD file: name it here and fetch it again.
   const needsName = failed && !!c.link && c.failure?.code === "LINK_UNKNOWN_TYPE";
@@ -150,7 +151,7 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
               )}
               <span className="sc-note">
                 {uploading
-                  ? "Keep this tab open while it uploads. If the connection drops, it carries on; if the tab closes, pick the same file again and only the missing parts are sent."
+                  ? "Keep this tab open while it uploads. To resume, choose the same file in this workspace. ScaleCAD checks what arrived and sends only the missing parts."
                   : fetching
                     ? `The server fetches the file from ${c.linkLabel}; nothing downloads to this browser. You can leave this page: the bar at the foot of every page shows it, and opens the part when it’s ready.`
                     : "You can leave this page. The check runs on the server; the bar at the foot of every page shows it, and opens the part when it’s ready."}
@@ -158,6 +159,7 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
             </>
           )}
           <span className="sc-acts">
+            {unconfirmed && <Link className="btn ink sm" href={R.records}>Open Records</Link>}
             {failed && c.failure?.retry && (c.file || c.link) ? (
               <button className="btn ink sm" type="button" onClick={() => retry()}>
                 Try again
@@ -175,7 +177,7 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
             ) : null}
             {failed || c.phase === "done" ? (
               <button className="btn sm" type="button" onClick={() => input.current?.click()}>
-                Choose another file
+                {unconfirmed ? "Choose a file" : "Choose another file"}
               </button>
             ) : null}
           </span>
@@ -192,7 +194,7 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
           />
         </div>
 
-        <section className="prog sc-prog" role="status" aria-live="polite" aria-labelledby="sc-title">
+        {!unconfirmed && <section className="prog sc-prog" role="status" aria-live="polite" aria-labelledby="sc-title">
           <div className="hd">
             <div style={{ minWidth: 0 }}>
               <h2 className="stitle" id="sc-title">
@@ -230,11 +232,11 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
               </ul>
             </details>
           ) : null}
-          {!failed && (c.file || c.link) && <StoredMaterial id={id} current={c.materialClass} open={!c.checkId && !c.link} />}
+          {!failed && (c.file || c.link) && <StoredMaterial id={id} current={c.materialClass} open={uploading && !c.link} />}
           <div className="ft">
             <span>{failed ? (c.failure?.code === "CHECK_TOO_LARGE" || c.failure?.code?.startsWith("LINK_") || !c.checkId ? "Nothing was charged." : "Nothing after this step ran.") : PRICE_BASIS_NOTE}</span>
           </div>
-        </section>
+        </section>}
       </section>
     </main>
   );

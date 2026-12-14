@@ -5,7 +5,7 @@
  * visitor's IP).
  */
 import { API_BASE } from "@/lib/api-base";
-import { accountHeaders, workspaceFetch } from "@/lib/workspace-binding";
+import { accountHeaders, workspaceFetch, workspaceFetchRequired } from "@/lib/workspace-binding";
 import type { AccountPreview, ExpiryChoice, LinkStatus, OrgPreview, PartPreview, Receipt } from "./words";
 
 export class DataApiError extends Error {
@@ -37,7 +37,7 @@ function message(body: unknown, status: number): { text: string; code: string | 
   return { text: `The server answered ${status}.`, code: null };
 }
 
-async function call<T>(path: string, init?: RequestInit, send: typeof workspaceFetch = fetch): Promise<T> {
+async function call<T>(path: string, init?: RequestInit, send: typeof workspaceFetch = workspaceFetchRequired): Promise<T> {
   let res: Response;
   try {
     res = await send(`${API_BASE}${path}`, { cache: "no-store", ...init });

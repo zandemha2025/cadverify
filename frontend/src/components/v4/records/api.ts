@@ -13,6 +13,7 @@
  */
 import * as React from "react";
 import { API_BASE } from "@/lib/api-base";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetchRequired } from "@/lib/workspace-binding";
 import type {
   CostDecisionDetail,
   CostDecisionGovernance,
@@ -63,7 +64,7 @@ function detailText(body: unknown, status: number): string {
 async function send(path: string, init?: RequestInit): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { cache: "no-store", ...init });
+    res = await workspaceFetchRequired(`${API_BASE}${path}`, { cache: "no-store", ...init });
   } catch {
     throw new ApiError("The server couldn't be reached. Check your connection and retry.", 0);
   }
@@ -533,7 +534,8 @@ export async function analysisPdf(id: string, filename: string): Promise<string>
 }
 
 /** Repair a copy of the file the user picks (the server re-checks the copy). */
-export function repairFile(file: File): Promise<RepairResult> {
+export async function repairFile(file: File): Promise<RepairResult> {
+  if (!(await browserWorkspace.confirmUpload())) throw new ApiError(UNCONFIRMED_WORKSPACE, 0);
   const fd = new FormData();
   fd.append("file", file);
   return json<RepairResult>(`/validate/repair`, { method: "POST", body: fd });

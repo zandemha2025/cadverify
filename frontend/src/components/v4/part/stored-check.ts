@@ -17,7 +17,7 @@
  * stays in this tab's memory only (for Try again); the server keeps it sealed
  * until its worker reads it.
  */
-import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetch } from "../../../lib/workspace-binding.ts";
+import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import { API_BASE } from "@/lib/api-base";
 import { forgetResume, PartUploadError, uploadPart, type UploadProgress } from "@/lib/api/part-upload";
@@ -36,6 +36,8 @@ export interface StoredFailure {
   code: string | null;
   /** Re-sending the same file can help (a dropped connection, a server error). */
   retry: boolean;
+  /** No reliable claim about progress or charges can be made from this response. */
+  unconfirmed?: boolean;
 }
 
 export interface StoredCheck {
@@ -71,6 +73,7 @@ export interface StoredCheck {
 }
 
 const checks = new Map<number, StoredCheck>();
+const transfers = new Map<number, AbortController>();
 const byServer = new Map<string, number>();
 const subs = new Set<() => void>();
 let nextId = 1;
@@ -85,6 +88,7 @@ const localWorkKey = (id: number) => `stored-local:${id}`;
 export function forgetStoredChecks(keys?: readonly string[]) {
   for (const [id, c] of checks) {
     if (keys && (!c.key || !keys.includes(c.key))) continue;
+    transfers.get(id)?.abort();
     checks.delete(id);
     removeWork(localWorkKey(id));
     if (c.checkId) {
@@ -139,7 +143,8 @@ function workItem(c: StoredCheck) {
   if (c.phase === "done") {
     registerWork({ key, href, persist: true, state: "done", label: `Checked ${name}`, detail: c.geometryInvalid ? "Not a closed solid" : "Ready", progress: 1 });
   } else if (c.phase === "failed") {
-    registerWork({ key, href, persist: true, state: "stopped", label: `${name}: not checked`, detail: c.failure?.title ?? "The check didn’t finish", progress: null });
+    const unknown = c.failure?.unconfirmed;
+    registerWork({ key, href, persist: !unknown, state: "stopped", label: unknown ? "Check not confirmed" : `${name}: not checked`, detail: c.failure?.title ?? "The check didn’t finish", progress: null });
   } else {
     registerWork({
       key,
@@ -168,6 +173,7 @@ function patch(id: number, p: Partial<StoredCheck>) {
 
 function failureOf(e: unknown): StoredFailure {
   if (e instanceof PartUploadError) {
+    if (e.code === "access_unconfirmed") return { title: "Check your workspace", detail: e.message, code: e.code, retry: e.retryable };
     if (e.status === 413) return { title: "Too large to upload", detail: e.message, code: e.code, retry: false };
     if (e.status === 429) return { title: "Uploads are busy for your organization", detail: e.message, code: e.code, retry: true };
     if (e.status === 0) return { title: "The connection dropped", detail: "Pick the same file again to send the rest; the parts already uploaded stay.", code: e.code, retry: true };
@@ -192,6 +198,7 @@ const SERVER_FAILURE: Record<string, string> = {
 
 interface ServerCheck {
   check_id: string;
+  upload_id: string | null;
   status: "queued" | "running" | "done" | "failed";
   stage: StoredPhase;
   progress: number | null;
@@ -234,20 +241,34 @@ function fromServer(s: ServerCheck): Partial<StoredCheck> {
   };
 }
 
-async function readCheck(checkId: string): Promise<ServerCheck> {
-  const res = await workspaceFetch(`${API_BASE}/checks/${encodeURIComponent(checkId)}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+async function readCheck(checkId: string): Promise<ServerCheck | null> {
+  const res = await workspaceFetchRequired(`${API_BASE}/checks/${encodeURIComponent(checkId)}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+  if ([401, 403, 404, 409].includes(res.status)) return null;
   if (!res.ok) throw new Error(`check ${res.status}`);
-  return (await res.json()) as ServerCheck;
+  return res.json().catch(() => null);
 }
 
-async function follow(id: number) {
+function unconfirmed(id: number, retry = false) {
+  patch(id, {
+    phase: "failed", finishedAt: Date.now(),
+    failure: {
+      title: "The server may have started this check", code: "stored_check_unconfirmed", retry, unconfirmed: true,
+      detail: "Look in Records and check your usage before trying again.",
+    },
+  });
+}
+
+async function follow(id: number, restore = false) {
   for (let misses = 0; ; ) {
     const c = checks.get(id);
     if (!c?.checkId || c.phase === "done" || c.phase === "failed") return;
     try {
       const s = await readCheck(c.checkId);
+      if (!s || s.check_id !== c.checkId || (c.uploadId && s.upload_id !== c.uploadId)) return unconfirmed(id);
       misses = 0;
-      patch(id, fromServer(s));
+      const info = restore ? { name: s.filename ?? (s.link ? unnamedLink(s.link.label) : "Part"), size: s.size_bytes ?? 0, sent: s.size_bytes ?? 0, uploadId: s.upload_id } : {};
+      restore = false;
+      patch(id, { ...info, ...fromServer(s) });
       if (s.status === "done" || s.status === "failed") {
         window.dispatchEvent(new Event("proofshape:usage-changed"));
         return;
@@ -271,39 +292,53 @@ async function destinationReady(id: number) {
 
 async function run(id: number) {
   const c0 = checks.get(id);
-  if (!c0?.file || !await destinationReady(id)) return;
+  if (!c0?.file) return;
   const file = c0.file;
   let uploadId: string;
   let resumeKey: string;
+  const transfer = new AbortController();
+  transfers.set(id, transfer);
   try {
-    const up = await uploadPart(file, (p: UploadProgress) => patch(id, { phase: p.phase, sent: p.done, resumed: p.resumed ?? 0 }));
+    const up = await uploadPart(file, (p: UploadProgress) => patch(id, { phase: p.phase, sent: p.done, resumed: p.resumed ?? 0 }), transfer.signal);
     uploadId = up.uploadId;
     resumeKey = up.resumeKey;
     removeWork(pausedUploadKey(up.uploadId));
   } catch (e) {
     patch(id, { phase: "failed", failure: failureOf(e), finishedAt: Date.now() });
     return;
+  } finally {
+    transfers.delete(id);
   }
   if (!checks.has(id)) return;
   patch(id, { phase: "starting", uploadId, sent: file.size });
   try {
-    const res = await workspaceFetch(`${API_BASE}/checks`, {
+    const res = await workspaceFetchRequired(`${API_BASE}/checks`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ direct_upload_id: uploadId, material_class: checks.get(id)?.materialClass ?? c0.materialClass, orientation: c0.orientation ?? undefined }),
     });
     const body = (await res.json().catch(() => null)) as ServerCheck & { detail?: { code?: string; message?: string }; code?: string; message?: string };
-    if (!res.ok || !body?.check_id) {
+    if (!res.ok) {
       // The API answers {code, message} at the top level, or under detail.
       const d = body?.detail ?? (body ? { code: body.code, message: body.message } : undefined);
-      patch(id, { phase: "failed", finishedAt: Date.now(), failure: { title: "The check didn’t start", detail: d?.message ?? `The server answered ${res.status}.`, code: d?.code ?? null, retry: res.status >= 500 } });
+      if (res.status >= 500) return unconfirmed(id, true);
+      const conflict = res.status === 409 && d?.code === "stored_check_options_changed";
+      if (conflict || d?.code === "DIRECT_UPLOAD_NOT_AVAILABLE") forgetResume(resumeKey);
+      const failure: StoredFailure = conflict ? {
+        title: "This upload already has a different check",
+        detail: "Open Records to review the original check, or choose the file again to start a new check with different settings.",
+        code: "stored_check_options_changed", retry: false, unconfirmed: true,
+      } : {
+        title: "The check didn’t start", detail: d?.message ?? `The server answered ${res.status}.`, code: d?.code ?? null, retry: false,
+      };
+      patch(id, { phase: "failed", finishedAt: Date.now(), failure });
       return;
     }
+    if (!body?.check_id || body.upload_id !== uploadId) return unconfirmed(id);
     forgetResume(resumeKey);
     patch(id, { checkId: body.check_id, ...fromServer(body) });
   } catch {
-    patch(id, { phase: "failed", finishedAt: Date.now(), failure: { title: "The check didn’t start", detail: "The server couldn’t be reached. The file is uploaded; try again to start its check.", code: "network", retry: true } });
-    return;
+    return unconfirmed(id, true);
   }
   void follow(id);
 }
@@ -321,21 +356,21 @@ async function runLink(id: number) {
   const c0 = checks.get(id);
   if (!c0?.link || !await destinationReady(id)) return;
   try {
-    const res = await workspaceFetch(`${API_BASE}/uploads/from-link`, {
+    const res = await workspaceFetchRequired(`${API_BASE}/uploads/from-link`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ url: c0.link.url, filename: c0.link.filename ?? undefined, material_class: c0.materialClass, orientation: c0.orientation ?? undefined }),
     });
     const body = (await res.json().catch(() => null)) as ServerCheck & { detail?: { code?: string; message?: string }; code?: string; message?: string };
-    if (!res.ok || !body?.check_id) {
+    if (res.status >= 500 || (res.ok && !body?.check_id)) return unconfirmed(id);
+    if (!res.ok) {
       const d = body?.detail ?? (body ? { code: body.code, message: body.message } : undefined);
       patch(id, { phase: "failed", finishedAt: Date.now(), failure: linkFailure(res.status, d) });
       return;
     }
-    patch(id, { checkId: body.check_id, ...fromServer(body) });
+    patch(id, { checkId: body.check_id, uploadId: body.upload_id, ...fromServer(body) });
   } catch {
-    patch(id, { phase: "failed", finishedAt: Date.now(), failure: { title: "The check didn’t start", detail: "The server couldn’t be reached. Try again.", code: "network", retry: true } });
-    return;
+    return unconfirmed(id);
   }
   void follow(id);
 }
@@ -445,10 +480,7 @@ export function followServerCheck(checkId: string): number {
     fetchedBytes: null,
   });
   byServer.set(checkId, id);
-  void readCheck(checkId)
-    .then((s) => patch(id, { name: s.filename ?? (s.link ? unnamedLink(s.link.label) : "Part"), size: s.size_bytes ?? 0, sent: s.size_bytes ?? 0, ...fromServer(s) }))
-    .catch(() => undefined)
-    .finally(() => void follow(id));
+  void follow(id, true);
   emit();
   return id;
 }
@@ -465,7 +497,7 @@ export function retryStoredCheck(id: number, file?: File, filename?: string | nu
 /** The material the check prices in; it can change until the check starts (the upload runs first). */
 export function setStoredMaterial(id: number, materialClass: string): boolean {
   const c = checks.get(id);
-  if (!c || c.checkId || c.phase === "failed" || c.phase === "done") return false;
+  if (!c?.file || !["hashing", "uploading", "finishing"].includes(c.phase)) return false;
   patch(id, { materialClass });
   return true;
 }
