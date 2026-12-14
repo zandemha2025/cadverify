@@ -111,7 +111,7 @@ await checkWorkspace(async ({ p, rec, open, req, tube, button, by, tubeBytes, no
   const group = p.getByRole("link", { name: "Review replies" });
   await group.waitFor();
   rec("The unread quote keeps its price and offers a direct route to replies",
-    (await alert.innerText()).includes("$0.004") && (await openReply.getAttribute("href")) === route &&
+    /— \$0\.004 each at 1,000,000(?:\D|$)/.test(await alert.innerText()) && (await openReply.getAttribute("href")) === route &&
       (await group.getAttribute("href")) === route);
   await view(p, "buyer-alert");
   await openReply.click();
@@ -121,7 +121,8 @@ await checkWorkspace(async ({ p, rec, open, req, tube, button, by, tubeBytes, no
   const location = new URL(p.url());
   rec("The buyer opens an unverified reply with the original quantity and price",
     location.pathname + location.search + location.hash === route &&
-      (await row.innerText()).includes("$0.004 each") && (await row.innerText()).includes("1,000,000 parts") &&
+      await row.getByText("$0.004 each", { exact: true }).isVisible() &&
+      await row.getByText("1,000,000 parts", { exact: true }).isVisible() &&
       (await p.getByRole("heading", { name: "Unverified quotes" }).isVisible()));
   await row.locator("summary").click();
   await row.getByText(/Supplier lead time · 7 days/).waitFor();
@@ -143,7 +144,9 @@ await checkWorkspace(async ({ p, rec, open, req, tube, button, by, tubeBytes, no
   await jobs.getByRole("link", { name: "Supplier replies" }).waitFor();
   const logged = jobs.locator(".tr").filter({ hasText: shop });
   rec("The same sub-cent quote stays excluded in actual costs",
-    (await logged.innerText()).includes("$0.004") && (await logged.innerText()).includes("Unverified"));
+    await logged.locator(".num").filter({ hasText: /^Cost each\s*\$0\.004$/ }).isVisible() &&
+      await logged.locator(".num").filter({ hasText: /^Quantity\s*1000000$/ }).isVisible() &&
+      await logged.getByText("Unverified", { exact: true }).isVisible());
   await jobs.getByRole("link", { name: "Supplier replies" }).click();
   await row.waitFor();
   await noClip(p, 390);
