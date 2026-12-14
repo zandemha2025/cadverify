@@ -431,6 +431,12 @@ export function editableConfirmations(inputs: Inputs): Inputs {
   return result();
 }
 
+/** Older stock records can represent an incoming receipt using only a signed quantity. */
+export function isReceipt(row: Inputs) {
+  return !row.reverses && (row.kind === "receipt" ||
+    (row.kind == null && typeof row.quantity === "number" && row.quantity > 0));
+}
+
 /** Let a planner fill a missing calendar value without changing historical inputs. */
 export function editableCalendar(inputs: Inputs): Inputs {
   const { expose, result } = blankFields(inputs);
@@ -440,7 +446,7 @@ export function editableCalendar(inputs: Inputs): Inputs {
   } else {
     expose(["spares", "calendar"], { site: null });
     rowsAt(inputs, ["spares", "movements"]).forEach((row, index) => {
-      if (row.kind === "receipt")
+      if (isReceipt(row))
         expose(["spares", "movements", index], { ordered_day: null, promised_day: null });
     });
   }
@@ -461,10 +467,9 @@ export function finishCalendar(draft: Inputs, original?: Inputs) {
       return { field: "transfer_day", message: "Plan the transfer on or after the order and by the run day." };
   }
   rowsAt(draft, ["spares", "movements"]).forEach((row, i) => {
-    if (row.kind !== "receipt") return;
-    if (row.ordered_day == null) delete row.ordered_day;
+    if (row.ordered_day === null) delete row.ordered_day;
     // A previously recorded explicit null is valid for the promise. Keep its original shape.
-    if (row.promised_day == null && readPath(original, ["spares", "movements", i, "promised_day"]) !== null)
+    if (row.promised_day === null && readPath(original, ["spares", "movements", i, "promised_day"]) !== null)
       delete row.promised_day;
   });
 }

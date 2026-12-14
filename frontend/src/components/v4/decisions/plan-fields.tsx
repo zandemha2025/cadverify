@@ -13,6 +13,7 @@ import {
   editableCalendar,
   editableConfirmations,
   finishCalendar,
+  isReceipt,
   applyWindow,
   addStockMovement,
   editOccurrence,
@@ -71,7 +72,7 @@ function controls({ inputs, sector }: Simulation) {
       totals(["spares", "movements", i, "location"], prefix + " location", "text", true);
       main(["spares", "movements", i, "day"], prefix + " day");
       main(["spares", "movements", i, "quantity"], prefix + " change in pieces", "integer");
-      if (r.kind === "receipt") {
+      if (isReceipt(r)) {
         main(["spares", "movements", i, "ordered_day"], prefix + " order day", "count", true);
         main(["spares", "movements", i, "promised_day"], prefix + " promised day", "count", true);
       }
