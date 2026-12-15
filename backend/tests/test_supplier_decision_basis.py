@@ -183,3 +183,42 @@ async def test_private_exports_keep_signed_terms_but_flag_a_supplier_change(save
         assert json.loads(row["disposition_basis"]) == decision.disposition_basis
         assert row["approval_status"] == "approved" and row["unit_cost_usd"] == "1.5"
     db.commit.assert_not_awaited()
+
+
+async def test_private_pdf_cache_follows_supplier_review_and_recovers_the_original_after_restore(saved, monkeypatch):
+    from src.services import cost_pdf_service as pdf, length_units, rate_card_basis, signoff_service
+
+    decision, ctx, db = saved
+    decision.filename = "plate.step"
+    decision.file_type = "step"
+    decision.created_at = decision.approved_at
+    decision.result_json = {}
+    found = Mock()
+    found.scalar_one_or_none.return_value = decision
+    db.execute.return_value = found
+    monkeypatch.setattr(rate_card_basis, "basis_for", AsyncMock(return_value={}))
+    monkeypatch.setattr(length_units, "length_unit_for", AsyncMock(return_value="mm"))
+    monkeypatch.setattr(signoff_service, "names_for", AsyncMock(return_value={8: "Reviewer"}))
+    cache = {}
+    store = SimpleNamespace(exists=cache.__contains__, get=cache.__getitem__,
+                            put=lambda key, value, **kwargs: cache.__setitem__(key, value))
+    monkeypatch.setattr(pdf, "_pdf_store", lambda: store)
+    render = AsyncMock(side_effect=lambda _, html: html.encode())
+    monkeypatch.setattr(pdf, "generate_cost_pdf", render)
+
+    async def read(price):
+        ctx.buy_price = price
+        raw, _ = await pdf.get_or_generate_cost_pdf(decision.ulid, 8, db)
+        return raw.decode()
+
+    price = {"usd_each": 0.004, "source": "you"}
+    original = await read(price)
+    changed = await read({"usd_each": 0.05, "source": "you"})
+    assert changed != original and "Prior approval" in changed and "Out of date." in changed
+    assert "Out of date." not in original and "Prior approval" not in original
+    assert "Review the supplier price" in changed and "$0.05" not in changed
+    assert all("100 parts" in page and "$0.004 each" in page and "entered manually" in page
+               for page in (original, changed))
+    assert await read(None) == changed
+    assert await read(price) == original
+    assert len(cache) == render.await_count == 2

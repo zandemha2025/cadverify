@@ -256,3 +256,41 @@ def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path, unit, materi
         for word in words:
             assert 35 <= float(word.attrib["xMin"]), word.text
             assert float(word.attrib["xMax"]) <= float(page.attrib["width"]) - 35, word.text
+
+
+def test_supplier_pdf_review_stays_private_and_keeps_an_independent_rate_warning():
+    from src.services.cost_decision_service import governance_fields
+
+    decision = _decision()
+    decision.user_disposition = "supplier"
+    decision.disposition_basis = {"supplier": True, "quantity": 1, "usd_each": 0.004, "price_source": "parts_list"}
+    gov = {**governance_fields(decision), "supplier_basis_changed": True}
+    rates = {"out_of_date": True, "text": "Rates changed."}
+    html = render_cost_html(decision, rates=rates, governance=gov)
+    assert "1 part " in html and "1 parts " not in html
+    assert "$0.004 each" in html and "parts list" in html and "None /" not in html
+    assert "Rates changed." in html and "Review the supplier price" in html
+    supplier = render_cost_html(decision, outbound={}, governance=gov, rates=rates)
+    assert supplier == render_cost_html(decision, outbound={})
+    assert "$0.004" not in supplier and "Review the supplier price" not in supplier
+    decision.disposition_basis.update(usd_each=None, price_source=None)
+    assert "No price entered" in render_cost_html(decision)
+
+
+def test_supplier_price_and_prior_approval_are_readable_in_print(tmp_path):
+    from src.services.cost_decision_service import governance_fields
+
+    pdftotext = shutil.which("pdftotext")
+    if not pdftotext:
+        pytest.skip("pdftotext is required to check the printed decision")
+    decision = _decision()
+    decision.user_disposition = "supplier"
+    decision.disposition_basis = {"supplier": True, "quantity": 50, "usd_each": 0.004, "price_source": "you"}
+    gov = {**governance_fields(decision), "supplier_basis_changed": True}
+    html = render_cost_html(decision, governance=gov)
+    output = tmp_path / "prior-approval.pdf"
+    output.write_bytes(_render_cost_pdf_sync(decision, html))
+    text = subprocess.run([pdftotext, str(output), "-"], check=True, capture_output=True, text=True).stdout
+    content = " ".join(text.split())
+    for phrase in ("Out of date.", "Review the supplier price", "Prior approval", "50 parts", "$0.004 each", "entered manually"):
+        assert phrase in content

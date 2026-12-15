@@ -87,7 +87,7 @@
   {% else %}
   <h2>Decision Governance</h2>
   <div class="governance">
-    <strong>Status:</strong> {{ governance.get('approval_status', 'unreviewed') }}
+    <strong>Status:</strong> {% if stale_lines and governance.get('approval_status') == 'approved' %}Prior approval{% else %}{{ governance.get('approval_status', 'unreviewed') }}{% endif %}
     {% if governance.get('user_disposition_label') %}
       &middot; <strong>Recorded outcome:</strong> {{ governance.get('user_disposition_label') }}
     {% else %}
@@ -95,7 +95,16 @@
     {% endif %}
     {% if governance.get('disposition_basis') %}
       {% set basis = governance.get('disposition_basis') %}
-      &middot; <strong>Outcome basis:</strong> {{ basis.get('process') | process_name }} / {{ basis.get('material') | pdf_text }} / quantity {{ basis.get('quantity') }}
+      &middot; <strong>Outcome basis:</strong>
+      {% if basis.get('supplier') %}
+        {% if basis.get('quantity') %}{{ basis.quantity }} part{% if basis.quantity != 1 %}s{% endif %} &middot; {% else %}Quantity not recorded &middot; {% endif %}
+        {% if basis.get('usd_each') is not none %}
+          {{ basis.usd_each | format_money(unit=true) }} each
+          {% if basis.get('price_source') == 'parts_list' %} &middot; parts list{% elif basis.get('price_source') == 'you' %} &middot; entered manually{% endif %}
+        {% else %}No price entered{% endif %}
+      {% else %}
+        {{ basis.get('process') | process_name }} / {{ basis.get('material') | pdf_text }} / quantity {{ basis.get('quantity') }}
+      {% endif %}
     {% elif governance.get('user_disposition') %}
       &middot; <strong>Outcome basis:</strong> Process and quantity were not recorded
     {% endif %}
