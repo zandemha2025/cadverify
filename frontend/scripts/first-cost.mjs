@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 
 const quantity = 10_000;
 const money = value => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+export { money as expectedUnit };
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 
 function slottedBlock() {
@@ -666,6 +667,7 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   await checkHandoff({ page, base, metal, proof, frame });
   await checkTypedPrice({ page, base, metal, proof, frame, fits, visit });
   await checkBuyerReplies({ page, base, proof, frame, fits });
+  return metal;
 }
 
 async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit }) {

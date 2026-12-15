@@ -20,10 +20,8 @@ import { CAD_ACCEPT } from "../pending-file";
 import { R } from "../routes";
 import { cx } from "../ui";
 import { usePart } from "../part/ctx";
-import { startCheck } from "../part/store";
 import { rateSource } from "../home/data";
 import { MATERIALS, catKind, catWhat, catalogGroups, draftFrom, draftMaterials, envText, machineBody, materialWord, missingFor, ownedRate, parseNum, provenanceOf, typicalRate, weightNeeded, type Draft } from "./first-run";
-import { startRecheck } from "./state";
 import "./onboard.css";
 
 const CNC_CUTS = MATERIALS.filter(([k]) => k !== "polymer").concat([["polymer", "Plastic"]]);
@@ -88,7 +86,9 @@ export function ShopSheet({ onClose, onSkip }: { onClose: () => void; onSkip: ()
   const [ask, setAsk] = React.useState(false);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [needFile, setNeedFile] = React.useState<string | null>(null);
+  const [added, setAdded] = React.useState<OwnedMachine[]>([]);
+  const [needFile, setNeedFile] = React.useState(false);
+  const names = added.map(m => m.name ?? catWhat(m.process)).join(", ");
   const ref = React.useRef<HTMLElement>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
@@ -170,24 +170,18 @@ export function ShopSheet({ onClose, onSkip }: { onClose: () => void; onSkip: ()
     }
   };
 
-  /** Re-check the same file: from this browser's copy, or the file chosen again (its fingerprint must match). */
-  const recheckWith = (file: File | null, names: string[]) => {
-    const key = p.data.key;
+  /** Keep the saved machine IDs and original estimate together through re-checks and retries. */
+  const recheckWith = (saved: OwnedMachine[], file?: File) => {
     const before = p.data.cost;
-    if (!key || !before) return false;
-    // The re-check runs against every machine the shop has, the ones already there and these.
-    const all = [...p.data.machines.map((m) => m.name ?? catWhat(m.process)), ...names.filter((n) => !p.data.machines.some((m) => m.name === n))];
-    startRecheck({ key, before, sessionId: null, machines: all });
-    const materialClass = before.material_class ?? p.session?.materialClass ?? "polymer";
-    if (file) startCheck(file, { materialClass });
-    else p.recheck({ materialClass });
-    return true;
+    if (!p.data.key || !before) return;
+    const machines = [...new Map([...p.data.machines, ...saved].map(m => [m.id, m])).values()];
+    p.recheck({ materialClass: before.material_class ?? p.session?.materialClass ?? "polymer", shop: { before, machines, file } });
   };
 
   const save = async () => {
     if (!ready) return;
     setError(null);
-    const done: OwnedMachine[] = [];
+    const done = [...added];
     let left = [...mine];
     for (const d of mine) {
       const t = list[d.idx];
@@ -196,6 +190,7 @@ export function ShopSheet({ onClose, onSkip }: { onClose: () => void; onSkip: ()
         done.push(await createMachine(machineBody(t, d)));
         left = left.filter((x) => x.idx !== d.idx);
       } catch (e) {
+        setAdded(done);
         setMine(left);
         setBusy(null);
         setError(`Couldn’t save the ${t.name ?? "machine"}: ${e instanceof Error ? e.message : "try again"}.${done.length ? ` ${done.map((m) => m.name).join(", ")} ${done.length === 1 ? "is" : "are"} saved.` : " Nothing was saved."}`);
@@ -204,13 +199,13 @@ export function ShopSheet({ onClose, onSkip }: { onClose: () => void; onSkip: ()
     }
     setBusy(null);
     setMine([]);
-    const names = done.map((m) => m.name ?? catWhat(m.process));
+    setAdded(done);
     if (p.canRecheck) {
-      recheckWith(null, names);
+      recheckWith(done);
       onClose();
     } else {
       // This browser doesn't hold the file (a later visit): choose it again to re-check.
-      setNeedFile(names.join(", "));
+      setNeedFile(true);
     }
   };
 
@@ -222,7 +217,7 @@ export function ShopSheet({ onClose, onSkip }: { onClose: () => void; onSkip: ()
       setError(`That isn’t ${p.data.fileName}: its fingerprint doesn’t match this part. Choose the same file.`);
       return;
     }
-    recheckWith(f, needFile.split(", "));
+    recheckWith(added, f);
     onClose();
   };
 
@@ -255,7 +250,7 @@ export function ShopSheet({ onClose, onSkip }: { onClose: () => void; onSkip: ()
         <div className="body" ref={bodyRef}>
           {needFile ? (
             <div className="nb-need swap" role="status">
-              <b>Saved: {needFile}</b>
+              <b>Saved: {names}</b>
               <span>This browser doesn’t hold {p.data.fileName} any more. Choose the same file to re-check it against your machines; re-checking the same file doesn’t use a check.</span>
               <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button ref={chooseRef} className="btn ink sm" type="button" onClick={() => fileRef.current?.click()}>
@@ -398,8 +393,8 @@ export function ShopSheet({ onClose, onSkip }: { onClose: () => void; onSkip: ()
           {needFile ? (
             <>
               <span className="m" aria-live="polite">
-                <b>Saved: {needFile}</b>
-                <span>{error ? <span className="nb-err" role="alert">{error}</span> : `Choose ${p.data.fileName} to re-check it against ${needFile.split(", ").length === 1 ? "it" : "them"}`}</span>
+                <b>Saved: {names}</b>
+                <span>{error ? <span className="nb-err" role="alert">{error}</span> : `Choose ${p.data.fileName} to re-check it against ${added.length === 1 ? "it" : "them"}`}</span>
               </span>
               <button className="btn ghost" type="button" onClick={onClose}>
                 Later

@@ -109,7 +109,7 @@ export function PartView({
   /** A quantity from the link (?qty=N): shown at that quantity, or the nearest one the check priced. */
   initialQty?: number | null;
   canRecheck: boolean;
-  onRecheck: (opts?: { materialClass?: string; qty?: number }) => void;
+  onRecheck: PartCtxValue["recheck"];
   onRetryPrices: () => void;
   onAnswerFocus?: () => void;
   onDropFile?: (file: File) => void;

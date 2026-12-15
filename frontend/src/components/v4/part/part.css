@@ -17,6 +17,13 @@
 /* stage tools and HUD */
 .ob .pv .ptools{position:absolute;right:492px;top:20px;display:flex;gap:4px;z-index:3;flex-wrap:wrap;justify-content:flex-end}
 .ob .pv .hud{z-index:3;max-width:calc(100% - 520px - 380px)}
+/* Leave the file name and the tools separate space. Two rows of touch controls
+   must also clear the enlarged part below them. */
+@media (min-width:1181px){
+.ob .pv:not(.price-view,.assembly-view) .stage:has(> .ptools){--part-info:min(380px, 100% - 900px)}
+.ob .pv:not(.price-view,.assembly-view) .stage:has(> .ptools) > .hud{max-width:var(--part-info)}
+.ob .pv:not(.price-view,.assembly-view) .stage:has(> .ptools) > .ptools{top:8px;max-width:calc(100% - 24px - var(--part-info) - 16px - 492px)}
+}
 .ob .pv .hud h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ob .pv .hud .chips{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
 .ob .pv .hud .chips .src{max-width:100%;min-height:20px;height:auto;white-space:normal;gap:4px}

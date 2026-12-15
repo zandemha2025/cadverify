@@ -1,33 +1,9 @@
 "use client";
 
-/**
- * The first run's client state, in memory and in this browser only:
- *
- * - the re-check after "Make it about your shop": the part, the answer it was
- *   re-checked from ("before"), and the check that is running ("now");
- * - the tips and shop card, remembered per person in localStorage (a private
- *   window simply shows them again; nothing depends on it).
- */
+/** The shop dialog is local to this tab. Tips are remembered per person. */
 import * as React from "react";
-import type { CostReport } from "@/lib/api";
 import { parseTips, tipsKey, type TipsState } from "./first-run";
 
-/* ── the re-check on your machines ─────────────────────────────────────── */
-
-export interface Recheck {
-  key: string;
-  /** the answer before your machines: the first check's report */
-  before: CostReport;
-  /** the check session that re-checks it (null until it starts) */
-  sessionId: number | null;
-  /** names of the machines it re-checks against */
-  machines: string[];
-  startedAt: number;
-  /** closed by the person (Done, another lens); the part page reads normally again */
-  closed: boolean;
-}
-
-let recheck: Recheck | null = null;
 const listeners = new Set<() => void>();
 let shopOpenFor: string | null = null;
 
@@ -38,31 +14,6 @@ function emit() {
 function subscribe(l: () => void): () => void {
   listeners.add(l);
   return () => listeners.delete(l);
-}
-
-export function startRecheck(r: Omit<Recheck, "closed" | "startedAt">): void {
-  recheck = { ...r, startedAt: Date.now(), closed: false };
-  emit();
-}
-
-export function attachSession(key: string, sessionId: number): void {
-  if (recheck?.key !== key) return;
-  recheck = { ...recheck, sessionId };
-  emit();
-}
-
-export function closeRecheck(): void {
-  if (!recheck) return;
-  recheck = { ...recheck, closed: true };
-  emit();
-}
-
-export function useRecheck(key: string | null): Recheck | null {
-  return React.useSyncExternalStore(
-    subscribe,
-    () => (key && recheck?.key === key && !recheck.closed ? recheck : null),
-    () => null,
-  );
 }
 
 /** "Make it about your shop" opened over a part (from the shop card, Home or a link). */

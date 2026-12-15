@@ -157,7 +157,7 @@ test("before/now on staging: an unedited Haas VF-2, rate blank, priced as a mach
   assert.deepEqual([each.b, each.a], ["$21.64", "$20.97"]);
   const mt = m.rows.find((r) => r.k === "Machine time")!;
   assert.deepEqual([mt.b, mt.bs, mt.a, mt.as], ["$1.81", "typical $75/h", "$1.18", "typical $75/h, owned"]);
-  assert.match(m.foot, /^Only the machine line moved, by \$0\.67: a machine you own is priced without its paid-off capital share, 35% of the typical \$75\/h \(\$48\.75\/h in-house\)\. Add your rate to price it at yours\./);
+  assert.match(m.foot, /^Each part costs \$0\.67 less\. The in-house rate of \$48\.75\/h excludes 35% of the typical \$75\/h/);
   assert.equal(m.machines[0].verdict, "Can make");
   assert.equal(m.ticket?.big, "$20.97 each");
   assert.match(m.labor ?? "", /^\$17\.50 of the \$20\.97 at 100 is labor at a typical \$35\/h/);
@@ -172,17 +172,25 @@ test("before/now when the price didn't move: says where it's made changed, not t
   assert.equal(m.machines.find((x) => x.name === "Haas ST-20")?.tone, "bad");
 });
 
-test("before/now with your rate: only the machine line moves, by the engine's amount", () => {
+test("before and now with your rate show the change in the unit price", () => {
   const m = ahaModel({ before: BEFORE, now: NOW_RATED, machines: MACHINES_RATED, validation: null, q: 10, showBefore: false });
   const each = m.rows.find((r) => r.k === "3-axis milling, each")!;
   assert.equal(each.a, "$31.38");
   const mt = m.rows.find((r) => r.k === "Machine time")!;
   assert.equal(mt.a, "$1.34");
   assert.match(mt.as, /your \$85\/h, owned/);
-  assert.match(m.foot, /^Only the machine line moved, by \$0\.50/);
+  assert.match(m.foot, /^Each part costs \$0\.50 less\. The in-house rate of \$55\.25\/h excludes 35% of your \$85\/h/);
   const before = ahaModel({ before: BEFORE, now: NOW_RATED, machines: MACHINES_RATED, validation: null, q: 10, showBefore: true });
   assert.deepEqual(before.lead, { a: "In-house ", b: "not checked", tone: "plain" });
   assert.match(before.sub, /3-axis milling at a typical shop: \$31\.88 each at 10/);
+});
+
+test("a higher unit price reports the increase separately from machine time", () => {
+  const now = structuredClone(STAGING_NOW);
+  const estimate = now.estimates.find(e => e.quantity === 100 && e.process === "cnc_3axis")!;
+  estimate.unit_cost_usd = 22.64;
+  const m = ahaModel({ before: STAGING_BEFORE, now, machines: STAGING_MACHINES, validation: null, q: 100, showBefore: false });
+  assert.match(m.foot, /^Each part costs \$1\.00 more\./);
 });
 
 test("a machine added later: before is the earlier answer on your machines, not \"outside\"", () => {
