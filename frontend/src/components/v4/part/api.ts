@@ -46,6 +46,7 @@ export interface SavedPart {
   validation: ValidationResult | null;
   analysisId: string | null;
   context: PartContext | null;
+  contextError: string | null;
   machines: OwnedMachine[];
 }
 
@@ -56,10 +57,10 @@ export interface SavedPart {
  * not the newest by date (buyer-04): the page shows what the re-check answered.
  */
 export async function loadSavedPart(key: string, recordId: string | null = null): Promise<SavedPart> {
-  const [page, catalog, context, machines] = await Promise.all([
+  const [page, catalog, details, machines] = await Promise.all([
     fetchCostDecisions({ meshHash: key, limit: 50 }),
     fetchCatalog({ partKey: key, pageSize: 1 }).then((p) => p.rows.find((r) => r.part_key === key) ?? null).catch(() => null),
-    fetchPartContext(key).then((r) => r.context).catch(() => null),
+    fetchPartContext(key).catch(() => ({ context: null, error: "Couldn't read the saved details." })),
     listMachines().then((p) => p.machines).catch(() => [] as OwnedMachine[]),
   ]);
   const decisions = page.cost_decisions ?? [];
@@ -69,7 +70,7 @@ export async function loadSavedPart(key: string, recordId: string | null = null)
   const analysis = (): Promise<ValidationResult | null> =>
     analysisId ? fetchAnalysis(analysisId).then((a) => a.result_json).catch(() => null) : Promise.resolve(null);
   const [{ latest, latestError }, validation] = await Promise.all([record, analysis()]);
-  return { decisions, hasMore: !!page.has_more, latest, latestError, catalog, validation, analysisId, context, machines };
+  return { decisions, hasMore: !!page.has_more, latest, latestError, catalog, validation, analysisId, context: details.context, contextError: details.error, machines };
 }
 
 export async function reloadDecision(id: string): Promise<CostDecisionDetail> {
