@@ -270,7 +270,8 @@ async def test_pilot_report_decisions_carry_the_signoff_and_say_when_it_is_out_o
                 "approval_note = 'Run on cell 4', stale_at = now(), stale_reason = 'part_specs_changed' "
                 "WHERE ulid = :d"), {"u": admin, "d": d})
             await s.commit()
-            rows = await pr._decisions(s, org, {mesh}, {mesh: {"filename": "b.step"}})
+            line = {"part_key": mesh, "cost_decision_id": d, "filename": "b.step"}
+            rows = await pr._decisions(s, org, [line])
         assert len(rows) == 1
         so = rows[0]["signoff"]
         assert so["by"] == "Ada Admin" and so["note"] == "Run on cell 4"
