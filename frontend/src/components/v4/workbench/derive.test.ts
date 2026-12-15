@@ -422,6 +422,13 @@ test("history rows and the copied summary use the engine's own numbers", () => {
   assert.equal(rows[1].title, "No make-now pick");
   assert.equal(rows[1].sub, "10 and 100 · tooling pays off near 4,018");
   assert.equal(rows[1].tag, "Approved");
+  const [changed] = historyRows([{
+    id: "c", filename: "x", file_type: "iges", label: null, make_now_process: null, crossover_qty: null,
+    quantities: [100], created_at: "2026-10-18T05:00:22Z", is_public: false, share_url: null,
+    approval_status: "approved", user_disposition: "supplier", supplier_basis_changed: true,
+  }], null);
+  assert.equal(changed.tag, "Out of date");
+  assert.equal(changed.chip, "c-warn");
   assert.equal(rows[1].share, "Shared");
   const s = decisionSummary(report(), validation(), 10).split("\n");
   assert.equal(s[0], "ScaleCAD — bored-block-mm.iges");

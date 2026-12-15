@@ -399,6 +399,10 @@ test("list rows: summary lines, status, filters and grouping by part", () => {
   assert.deepEqual(statusOf({ ...decided, approval_status: "approved" }), { label: "Approved", tone: "ok" });
   assert.deepEqual(statusOf({ ...decided, is_stale: true }), { label: "Out of date", tone: "warn" });
   const held = { ...decided, approval_status: "approved" as const, is_stale: true, stale_reason: "unverified_calibration" };
+  const changed = { ...decided, approval_status: "approved" as const, supplier_basis_changed: true };
+  assert.deepEqual(statusOf(changed), { label: "Out of date", tone: "warn" });
+  assert.equal(keepRecord(changed, "review"), true);
+  assert.equal(keepRecord(changed, "stale"), true);
   assert.deepEqual(statusOf(held), { label: "Quarantined", tone: "warn" });
   assert.equal(keepRecord(held, "review"), true);
   assert.equal(summaryLines(held).what, "Historical result only");

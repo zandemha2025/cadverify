@@ -95,6 +95,15 @@ test("queue order and content come from real signals", () => {
   assert.equal(q.find((i) => i.key === "rates")!.short, "Default rate card (v0) · 8 of 72 cost inputs yours");
 });
 
+test("a changed supplier price reopens review without asking for another CAD check", () => {
+  const changed = rec({ approval_status: "approved", user_disposition: "supplier", supplier_basis_changed: true });
+  const review = buildQueue({ ...EMPTY, records: [changed] }).find((item) => item.key === "review")!;
+  assert.equal(review.short, "0 approved");
+  assert.match(review.meta, /supplier price/);
+  assert.doesNotMatch(review.meta, /Recheck/);
+  assert.match(recentRows([changed], new Date("2026-12-01T12:00:00Z"))[0].sub, /supplier terms changed/);
+});
+
 test("governed rates and approved records produce no nudges", () => {
   const q = buildQueue({ ...EMPTY, records: [rec({ approval_status: "approved" })], actuals: 2, rates: { using_governed: true, source: "x", provenance: "user" } });
   assert.deepEqual(q, []);

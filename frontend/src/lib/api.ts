@@ -1391,6 +1391,8 @@ export function costEstimate(
 
 /** One row of the cost-decision history list (denormalized for listing). */
 export interface CostDecisionGovernance {
+  /** The original supplier choice no longer matches this part’s current price or source. */
+  supplier_basis_changed?: boolean;
   approval_status?: "unreviewed" | "approved" | string;
   approved_by_user_id?: number | null;
   approved_at?: string | null;

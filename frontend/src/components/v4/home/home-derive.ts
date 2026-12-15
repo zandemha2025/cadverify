@@ -256,6 +256,8 @@ export function buildQueue(input: HomeInput): QueueItem[] {
     const approved = recordCount - unreviewed.length;
     if (unreviewed.length) {
       const needsRecheck = unreviewed.some(priorStatus);
+      const supplierChanged = unreviewed.some((r) => r.supplier_basis_changed);
+      const needsAttention = needsRecheck || supplierChanged;
       const byPart = new Map<string, { name: string; n: number; href: string }>();
       for (const r of unreviewed) {
         const k = r.mesh_hash || `record:${r.id}`;
@@ -271,17 +273,18 @@ export function buildQueue(input: HomeInput): QueueItem[] {
       }
       out.push({
         key: "review",
-        icon: needsRecheck ? "↻" : "✓",
-        tone: needsRecheck ? "warn" : "ok",
+        icon: needsAttention ? "↻" : "✓",
+        tone: needsAttention ? "warn" : "ok",
         n: `${unreviewed.length}${more}`,
-        title: needsRecheck
+        title: needsAttention
           ? `${unreviewed.length}${more} ${unreviewed.length === 1 && !more ? "record needs" : "records need"} attention`
           : `${unreviewed.length}${more} ${unreviewed.length === 1 && !more ? "record" : "records"} not reviewed`,
         short: `${approved} approved`,
         name: "Records",
-        meta: needsRecheck ? "Recheck out-of-date records before approval" : "Approval reopens when an outcome changes",
+        meta: needsRecheck ? "Recheck out-of-date records before approval"
+          : supplierChanged ? "Review the supplier price before signing off again" : "Approval reopens when an outcome changes",
         figs: [
-          { k: needsRecheck ? "Needs attention" : "Not reviewed", v: `${unreviewed.length}${more}`, s: "records" },
+          { k: needsAttention ? "Needs attention" : "Not reviewed", v: `${unreviewed.length}${more}`, s: "records" },
           { k: "Approved", v: String(approved), s: "records" },
         ],
         partsLabel: "By part",
@@ -368,7 +371,7 @@ export function recentRows(records: RecordRow[] | null, now: Date = new Date(), 
       return { id: r.id, file: r.label || r.filename, sub: "Price quarantined · recheck required", time: shortWhen(r.created_at, now), href: R.record(r.id) };
     }
     const way = r.make_now_process ? wayName(r.make_now_process) : "No price";
-    const state = r.is_stale ? "out of date" : r.user_disposition_label
+    const state = r.is_stale ? "out of date" : r.supplier_basis_changed ? "supplier terms changed" : r.user_disposition_label
       ? `decided: ${r.user_disposition_label.toLowerCase()}`
       : r.approval_status === "approved"
         ? "approved"

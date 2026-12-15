@@ -266,6 +266,8 @@ export async function reopen(id: string): Promise<void> {
 
 const GOV_KEYS: (keyof CostDecisionGovernance)[] = [
   "approval_status",
+  "supplier_basis_changed",
+  "signoff",
   "approved_by_user_id",
   "approved_at",
   "approval_note",

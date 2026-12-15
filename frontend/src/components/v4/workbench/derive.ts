@@ -26,6 +26,7 @@ import { flattenIssues, issueProcesses } from "../../../lib/dfm-scope.ts";
 import { estimateInterval } from "../../../lib/cost-range.ts";
 import { parseCalibration } from "../../../lib/cost-views.ts";
 import { DEFAULT_COST_OPTIONS, materialFromSelect } from "../../../lib/cost-options.ts";
+import { approvalWarning } from "../records/standing.ts";
 import { declaredMaterial } from "../part/material-choice.ts";
 import { jobShopComparison } from "../part/cost-selection.ts";
 import { finishedRows, gradeKey, hasFinishedPrice, readyToMake, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
@@ -943,6 +944,7 @@ export function historyRows(list: readonly CostDecisionSummary[], currentId: str
   return list.map((d) => {
     const cur = d.id === currentId;
     const cross = d.crossover_qty && Number.isFinite(d.crossover_qty) ? ` · tooling pays off near ${qtyText(d.crossover_qty)}` : " · no tooling crossover";
+    const warning = approvalWarning(d);
     const approved = d.approval_status === "approved";
     const wi = whatIfOf(d as CostDecisionSummary & { what_if?: unknown });
     return {
@@ -951,8 +953,8 @@ export function historyRows(list: readonly CostDecisionSummary[], currentId: str
       // A what-if is listed as one, never as the part's make-now answer (ce-17).
       title: wi ?? (d.make_now_process ? `Make now: ${methodName(d.make_now_process)}` : "No make-now pick"),
       sub: `${qtyListText(d.quantities ?? [])}${cross}${cur ? " · this decision" : ""}`,
-      chip: d.is_stale ? "c-warn" : approved ? "c-ok" : "c-unk",
-      tag: d.is_stale ? "Out of date" : approved ? "Approved" : "Unreviewed",
+      chip: warning ? "c-warn" : approved ? "c-ok" : "c-unk",
+      tag: warning ?? (approved ? "Approved" : "Unreviewed"),
       share: d.is_public ? "Shared" : "Private",
       cur,
     };

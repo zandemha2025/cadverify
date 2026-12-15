@@ -11,7 +11,7 @@
 import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostRecommendation, CostReport } from "@/lib/api";
 import { jobShopComparison, machinePrice, type CostRoute } from "../part/cost-selection.ts";
 import { hasFinishedPrice, isOutsideTwin, makeForComparison, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
-import { currentlyApproved, priceHeld, priorStatus } from "./standing.ts";
+import { approvalWarning, currentlyApproved, priceHeld, type Standing } from "./standing.ts";
 import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { estimateInterval } from "../../../lib/cost-range.ts";
@@ -224,12 +224,13 @@ export function answerLine(r: CostReport | null | undefined, q: number | null): 
 
 /* ── the record list (summary fields only) ──────────────────────────────── */
 
+type RecordStanding = Standing & Picked<CostDecisionSummary, "user_disposition">;
 export type RecordStatus = { label: string; tone: Tone };
 
 export { priceHeld };
 
-export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale" | "stale_reason">): RecordStatus {
-  const prior = priorStatus(r);
+export function statusOf(r: RecordStanding): RecordStatus {
+  const prior = approvalWarning(r);
   if (prior) return { label: prior, tone: "warn" };
   if (r.approval_status === "approved") return { label: "Approved", tone: "ok" };
   if (r.user_disposition) return { label: "Decided", tone: "ok" };
@@ -238,10 +239,10 @@ export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "use
 
 export type RecordFilter = "all" | "review" | "decided" | "stale";
 
-export function keepRecord(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale" | "stale_reason">, f: RecordFilter): boolean {
+export function keepRecord(r: RecordStanding, f: RecordFilter): boolean {
   if (f === "review") return !currentlyApproved(r);
   if (f === "decided") return !!r.user_disposition;
-  if (f === "stale") return !!priorStatus(r);
+  if (f === "stale") return !!approvalWarning(r);
   return true;
 }
 

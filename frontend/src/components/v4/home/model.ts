@@ -91,6 +91,7 @@ export interface RecordRow {
   make_now_process: string | null;
   created_at: string;
   approval_status?: string | null;
+  supplier_basis_changed?: boolean;
   is_stale?: boolean;
   stale_reason?: string | null;
   user_disposition?: string | null;
