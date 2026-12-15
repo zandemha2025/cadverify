@@ -40,8 +40,7 @@ ADD --checksum=sha256:6d1aa6f30de5c92224f8172114de081d104bbd23dd9dc5c58996f0cad5
 
 # Backport upstream fixes while Debian trixie packages are still affected.
 # Pin the signed sid source index so routine mirror rotation cannot remove the build inputs.
-# Only source packages come from sid; all compilation and binary dependencies
-# remain trixie. Build real .debs so inventory/SBOM versions stay truthful.
+# Compile against trixie. Only the source packages and their unpacking tools come from sid.
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS native-security
 WORKDIR /build
 RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
@@ -56,6 +55,15 @@ ADD --checksum=sha256:dd9ecf20d2ca40c7ec3d8cdf3727c729f9fae3b6cc010e9436f152ae7c
     https://gitlab.freedesktop.org/xorg/lib/libx11/-/merge_requests/309.patch /patches/x11.patch
 ADD --checksum=sha256:565e816e88ca223cebc6f833cfcfa63d20aaa22c8293d878bdd059910c4a66fc \
     https://gitlab.freedesktop.org/xorg/lib/libxrender/-/merge_requests/19.patch /patches/xrender.patch
+# Use Debian's fixed unpacker before apt-get source reads any source archives.
+ADD --checksum=sha256:c967c1a7632833faf4fad478d6ba3bfbe9e24f9b046810e140421cd6d6f6b034 \
+    https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/d/dpkg/dpkg-dev_1.23.12_all.deb /build/dpkg-dev_1.23.12_all.deb
+ADD --checksum=sha256:9ab275eed9c584e4915fbca8e10aed9a30908f66b609768473497b8f3c103de8 \
+    https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/d/dpkg/libdpkg-perl_1.23.12_all.deb /build/libdpkg-perl_1.23.12_all.deb
+RUN apt-get install -y --no-install-recommends /build/dpkg-dev_1.23.12_all.deb /build/libdpkg-perl_1.23.12_all.deb \
+    && for package in dpkg-dev libdpkg-perl; do \
+         test "$(dpkg-query -W -f='${Version}' "$package")" = 1.23.12 || exit 1; \
+       done
 COPY security/build-patched-debs.sh /build-patched-debs.sh
 RUN sh /build-patched-debs.sh
 
@@ -220,6 +228,13 @@ COPY . .
 
 # Copy compliance files (from repo root, placed in build context)
 COPY NOTICE THIRD_PARTY_LICENSES.md /app/
+
+# CVE-2026-91094 applies to the source unpacker. Enforce the runtime VEX claim after the last copy.
+RUN packages="$(dpkg-query -W -f='${Package}\n')" \
+    && printf '%s\n' "$packages" | grep -qx dpkg \
+    && ! printf '%s\n' "$packages" | grep -Ex 'dpkg-dev|libdpkg-perl' \
+    && ! command -v dpkg-source \
+    && test ! -e /usr/share/perl5/Dpkg/Source
 
 # Switch to non-root user
 USER cadverify
