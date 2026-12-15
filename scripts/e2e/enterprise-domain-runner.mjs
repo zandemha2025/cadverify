@@ -1,7 +1,7 @@
 import { firstVerifyCheck, withStepPreview } from "./verify-ready.mjs";
 import { grantLocalPaidAccess } from "./local-admin-api-key.mjs";
 import { postCalibrationCost } from "./calibration-cost.mjs";
-import { verifyProgramEconomics } from "./program-economics.mjs";
+import { verifyProgramEconomics, verifySavedPrices } from "./program-economics.mjs";
 import { createRequire } from "node:module";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -1736,6 +1736,52 @@ class EnterpriseDomainQA {
     });
   }
 
+  async verifySavedComparison() {
+    await this.step("Saved estimates preserve the process, grade and price by quantity", async () => {
+      const viewport = this.page.viewportSize();
+      const a = this.evidence.exactVerification.cost.saved.id;
+      const b = this.evidence.excludedVerification.cost.saved.id;
+      const choose = async (side, id) => {
+        await this.page.locator(`#compare-decision-${side}`).click();
+        await this.page.getByRole("option", { name: new RegExp("#" + escapeRegExp(id.slice(-6)) + "$") }).click();
+      };
+      const views = [];
+      try {
+        for (const width of [1440, 320]) {
+          await this.page.setViewportSize({ width, height: width === 320 ? 780 : 960 });
+          await this.goto("/cost-decisions/compare", `compare-prices-${width}`);
+          await choose("a", a);
+          await choose("b", b);
+          const reply = this.page.waitForResponse(r => {
+            const url = new URL(r.url());
+            return url.pathname === "/api/proxy/cost-decisions/compare" && url.searchParams.get("ids") === `${a},${b}`;
+          });
+          await this.page.getByRole("button", { name: "Compare", exact: true }).click();
+          const result = await (await reply).json();
+          assert(result.a.id === a && result.b.id === b, "Compared records changed order");
+          await this.page.getByText(/These records use different materials/).waitFor();
+          const table = this.page.getByRole("table");
+          const rows = await table.locator("tbody tr").evaluateAll(lines => lines.map(line =>
+            [...line.cells].map(td => td.innerText.replace(/^(Qty|Decision A|Decision B|B vs A)/, "").trim().replace(/\s+/g, " "))));
+          verifySavedPrices(rows);
+          const readable = await table.evaluate(el => [...el.querySelectorAll("td")].every(td => {
+            const { left, right, width } = td.getBoundingClientRect();
+            return width > 0 && left >= -1 && right <= window.innerWidth + 1 && td.scrollWidth <= td.clientWidth + 1;
+          }));
+          assert(readable, `Saved prices do not fit at ${width}px`);
+          await table.scrollIntoViewIfNeeded();
+          views.push({ width, rows, screenshot: await this.shot(`saved-prices-${width}`, true) });
+          await choose("b", this.evidence.initialVerification.cost.saved.id);
+          await table.waitFor({ state: "detached" });
+        }
+      } finally {
+        await this.page.setViewportSize(viewport);
+      }
+      this.evidence.savedComparison = views;
+      return { screenshot: views[0].screenshot };
+    });
+  }
+
   async prepareCalibrationJobs() {
     const { BoxGeometry, Mesh } = require("three");
     const { STLExporter } = require("three/addons/exporters/STLExporter.js");
@@ -2933,6 +2979,7 @@ try {
   await runner.assertExactQuantityPortfolioCorrectness();
   await runner.verifyHistoryAnalysisDetail();
   await runner.verifyProgramUiAndHistory();
+  await runner.verifySavedComparison();
   await runner.verifyReconstructionRecovery();
   await runner.verifySourceBoundCalibrationRecovery();
 } finally {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { postCalibrationCost } from "./calibration-cost.mjs";
-import { verifyProgramEconomics } from "./program-economics.mjs";
+import { verifyProgramEconomics, verifySavedPrices } from "./program-economics.mjs";
 
 const source = await readFile(
   new URL("./enterprise-domain-runner.mjs", import.meta.url),
@@ -132,6 +132,7 @@ test("browser orchestration executes all owned journeys before finish", () => {
     "assertExactQuantityPortfolioCorrectness",
     "verifyHistoryAnalysisDetail",
     "verifyProgramUiAndHistory",
+    "verifySavedComparison",
     "verifyReconstructionRecovery",
     "verifySourceBoundCalibrationRecovery",
   ];
@@ -210,4 +211,23 @@ test("Programs must show the price and quantity behind the yearly total in both 
   ]) {
     assert.throws(() => verifyProgramEconomics({ ...view, ...wrong }), assert.AssertionError);
   }
+});
+
+test("saved price proof rejects a rounded figure, borrowed grade, missing row and false saving", () => {
+  const full = [
+    ["100", "$7.2657 Binder Jetting · SS316L", "$5.193 FDM / FFF · PEEK", "-$2.0727 (-28.5%)"],
+    ["5,000", "—", "$3.9452 FDM / FFF · PEEK", "—"],
+    ["12,000", "$7.1636 Binder Jetting · SS316L", "—", "—"],
+  ];
+  verifySavedPrices(full);
+  for (const [row, col, text] of [
+    [0, 1, "$7.27 Binder Jetting · SS316L"], [0, 2, "$5.193 FDM / FFF · SS316L"],
+    [0, 3, "-$2.07 (-28.5%)"], [1, 3, "-$3.9452 (-100%)"], [2, 3, "no change"],
+  ]) {
+    const variant = structuredClone(full);
+    variant[row][col] = text;
+    assert.throws(() => verifySavedPrices(variant), assert.AssertionError);
+  }
+  assert.throws(() => verifySavedPrices(full.slice(0, 2)), assert.AssertionError);
+  assert.throws(() => verifySavedPrices([...full, full[0]]), assert.AssertionError);
 });
