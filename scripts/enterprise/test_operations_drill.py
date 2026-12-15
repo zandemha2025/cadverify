@@ -25,12 +25,23 @@ class ReviewTests(unittest.TestCase):
         )
 
     def test_side_database_success_without_service_receipt_stays_incomplete(self):
+        from test_recovery_receipt import rehearsal
+        from test_release_drill import example
+
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            (root / "postgres-restore-drill-id.json").write_text('{"status":"PASS"}')
-            report, pin = drill.seal(root, SHA, ["recovery:CalledProcessError"])
+            for name, row in {**rehearsal(), "release-example.json": example()}.items():
+                (root / name).write_text(json.dumps(row))
+            complete, _ = drill.evaluate(root, SHA, [])
+            self.assertTrue(complete["completed"], complete["checks_failed"])
+            self.assertEqual(complete["decision"], "hold")
+
+            (root / "recovery-0123456789ab.json").unlink()
+            report, pin = drill.seal(root, SHA, [])
             self.assertFalse(report["completed"])
-            self.assertEqual(drill.verify(root, pin)["decision"], "hold")
+            self.assertEqual(report["errors"], [])
+            self.assertEqual(report["checks_failed"], ["missing_or_invalid_receipt"])
+            self.assertEqual(drill.verify(root, pin), report)
             self.assertIn("Incomplete exercise", (root / "review.html").read_text())
             with self.assertRaises(ValueError):
                 drill.verify(root, "0" * 64)

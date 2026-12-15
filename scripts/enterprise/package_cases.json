@@ -359,10 +359,11 @@
   "S09": {
     "title": "Restore a complete tenant",
     "source": "docs/enterprise/trust.md#L81",
-    "shows": "The drill reconciles restored tables and refuses altered copies. A missing service recovery receipt keeps the rehearsal on hold.",
+    "shows": "The drill reconciles the restored tables and refuses altered copies. The rehearsal needs both database and service recovery receipts. Each follow-up needs an owner and an action.",
     "browser": [],
     "tests": [
-      "scripts/enterprise/test_operations_drill.py::ReviewTests.test_side_database_success_without_service_receipt_stays_incomplete"
+      "scripts/enterprise/test_operations_drill.py::ReviewTests.test_side_database_success_without_service_receipt_stays_incomplete",
+      "scripts/enterprise/test_recovery_receipt.py::CaptureTests.test_restored_data_needs_a_named_follow_up_with_an_action"
     ],
     "gap": "Restore production-sized files, keys and records in approved staging and measure recovery time and data loss."
   },
@@ -419,7 +420,7 @@
   "S11": {
     "title": "Service levels and release recovery",
     "source": "docs/enterprise/trust.md#L94",
-    "shows": "A stale worker stops a simulated rollout. Replay rejects a reopened legacy service or a lost hold. Downgrades 0066 through 0076 refuse to drop tables that contain rows.",
+    "shows": "A stale worker stops the simulated rollout. The old API serves a held link in the rollback drill. Replay fails if the old API takes traffic or the hold disappears. The downgrade tests simulate occupied tables for migrations 0066 through 0076.",
     "browser": [],
     "tests": [
       "scripts/enterprise/test_rollout_sequence.py::SequenceTests.test_partial_resume_requires_independent_migration_and_worker_evidence",
