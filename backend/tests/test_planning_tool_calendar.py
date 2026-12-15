@@ -128,3 +128,36 @@ def test_a_saved_shortfall_that_ignores_prior_commitments_needs_review_without_a
     assert not needs_tooling_review(case, report)
     report["options"][0]["short_min"] = 552
     assert needs_tooling_review(case, report)
+
+
+def test_an_unavailable_option_does_not_create_a_tool_conflict_outside_staffed_hours():
+    inputs = sample()
+    case = inputs["tooling"]
+    case["shift_min"] = 641
+    case["calendar"]["commitments"] = [{"resource": "tool", "start": 580, "end": 590}]
+    report = run(inputs)
+    repair, replace, reuse = report["options"][:3]
+    for row in (repair, replace, reuse):
+        assert row["calendar"]["conflicts"] == 0
+        assert not row["calendar"].get("reservation_conflicts")
+    assert repair["calendar"]["unbooked"][0]["reason"] == "not enough shift time"
+    assert repair["calendar"]["arrival_min"] is None
+    assert reuse["calendar"]["unbooked"][0]["reason"] == "not enough tool cycles"
+    assert replace["calendar"]["arrival_min"] == 462
+    assert not needs_tooling_review(case, report)
+    repair["calendar"]["unbooked"][0]["reason"] = "tool"
+    assert needs_tooling_review(case, report)
+
+
+def test_a_held_shift_still_reports_the_real_part_of_an_overlapping_reservation():
+    inputs = sample()
+    case = inputs["tooling"]
+    case["shift_min"] = 641
+    case["calendar"]["commitments"] = [{"resource": "tool", "start": 595, "end": 601}]
+    report = run(inputs)
+    for row in report["options"]:
+        window = row["calendar"]
+        assert window["conflicts"] == 1
+        assert window["reservation_conflicts"][0]["blocked_start"] == 600
+        assert window["arrival_min"] is None
+    assert not needs_tooling_review(case, report)

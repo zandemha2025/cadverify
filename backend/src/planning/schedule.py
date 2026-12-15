@@ -51,7 +51,7 @@ def _slot(free, resources, earliest, duration):
             return earliest, limiting
 
 
-def _book(job, free, prior, earliest, skills):
+def _book(job, free, prior, earliest, skills, booking_hold):
     require = sorted(set(job["resources"]))
     if not require or len(require) != len(job["resources"]):
         return None, "missing or repeated resource", None
@@ -64,6 +64,8 @@ def _book(job, free, prior, earliest, skills):
         return None, "external lead time unknown", None
     if "material_ready" in job and job["material_ready"] is None:
         return None, "material readiness unknown", None
+    if booking_hold:
+        return None, booking_hold, None
     earliest = max(earliest, job.get("material_ready", 0), job.get("qualified_at", 0)) + (job.get("lead_min") or 0)
     setup = job.get("setup_min", 0)
     station = job.get("station")
@@ -202,7 +204,7 @@ def reserved_calendar(case, outage=None):
     return free, issues
 
 
-def schedule(case, *, outage=None):
+def schedule(case, *, outage=None, booking_hold=None):
     free, issues = reserved_calendar(case, outage)
     conflicts = [f"{row['resource']} at {row['blocked_start']}" for row in issues]
     first_reservation = None
@@ -251,7 +253,7 @@ def schedule(case, *, outage=None):
             placement, reason, later = None, "predecessor unavailable", None
         else:
             ready = max([job["ready"], *(assignments[p]["available"] for p in parents)])
-            placement, reason, later = _book(job, free, prior, ready, case.get("skills", {}))
+            placement, reason, later = _book(job, free, prior, ready, case.get("skills", {}), booking_hold)
         if placement:
             assignments[key] = placement
         else:

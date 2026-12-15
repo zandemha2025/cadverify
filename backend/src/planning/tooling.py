@@ -140,10 +140,19 @@ def needs_tooling_review(case, report):
         if row.get("shift_needed_min") != needed or row.get("short_min") != short:
             return True
     if case.get("calendar"):
-        held = _calendar_blocked(report.get("blockers", [])) or case["calendar"].get("material_ready") is None
-        for row in report.get("options", []):
+        blocked = _calendar_blocked(report.get("blockers", []))
+        for index, row in enumerate(report.get("options", [])):
             window = row.get("calendar") or {}
-            unavailable = held or row.get("cycles_short") or row.get("short_min")
+            hold = _booking_hold(blocked, row.get("cycles_short"), row.get("short_min"))
+            if hold:
+                if index >= len(case["options"]) or not report.get("starts"):
+                    return True
+                current = _option_schedule(case, report["starts"], case["options"][index], hold)
+                if not current or any(
+                    window.get(k) != current.get(k) for k in ("unbooked", "reservation_conflicts", "conflicts")
+                ):
+                    return True
+            unavailable = hold or case["calendar"].get("material_ready") is None
             if unavailable and window.get("assignments"):
                 return True
             if (unavailable or window.get("conflicts")) and window.get("arrival_min") is not None:
@@ -455,12 +464,20 @@ def _actuals(case, total, estimate):
     }
 
 
-def _option_schedule(case, starts, option, unavailable):
+def _booking_hold(blocked, cycles_short, shift_short):
+    if blocked:
+        return "production checks on hold"
+    if cycles_short:
+        return "not enough tool cycles"
+    if shift_short:
+        return "not enough shift time"
+    return None
+
+
+def _option_schedule(case, starts, option, hold):
     calendar = case.get("calendar")
     if not calendar:
         return None
-    if unavailable:
-        calendar = {**calendar, "calendars": {**calendar["calendars"], calendar["tool"]: []}}
     tasks = []
     for size, quantity in sorted(starts.items()):
         tasks.append(
@@ -484,7 +501,11 @@ def _option_schedule(case, starts, option, unavailable):
         {"resource": calendar["tool"], "start": b["start"], "end": b["end"]}
         for b in unique(case["tool"].get("reservations", ()))[0].values()
     ]
-    return schedule({**calendar, "jobs": tasks, "commitments": [*calendar.get("commitments", ()), *reservations]})
+    # Keep existing bookings against the real staffed hours even when the new order is on hold.
+    return schedule(
+        {**calendar, "jobs": tasks, "commitments": [*calendar.get("commitments", ()), *reservations]},
+        booking_hold=hold,
+    )
 
 
 def tooling(case: dict) -> dict:
@@ -700,7 +721,8 @@ def tooling(case: dict) -> dict:
             if life > available and cycles > available:
                 limit = {"rated": tool["rated"], "reserved": reserved, "available": available}
             life = min(life, available)
-        calendar = _option_schedule(case, starts, opt, calendar_blocked or cycles > life or short > 0)
+        hold = _booking_hold(calendar_blocked, cycles > life, short)
+        calendar = _option_schedule(case, starts, opt, hold)
         if calendar is not None:
             shipping = sum(case["calendar"].get(k, 0) for k in ("packing_min", "freight_min", "receiving_min"))
             completion = max((row["available"] for row in calendar["assignments"]), default=0)
