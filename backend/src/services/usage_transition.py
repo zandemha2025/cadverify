@@ -82,9 +82,9 @@ def _changed_review_amount(req: dict) -> bool:
     """Only reopen a prior source review when the earlier unit-based comparison showed different cents."""
     quantity = annual_units(req)
     price = req.get("buy_price")
-    current = annual_spend(price, quantity)
-    if current is None:
+    if quantity is None or not price or price.get("usd_each") is None:
         return False
+    current = annual_spend(price, quantity)
     with localcontext() as ctx:
         ctx.prec = 60
         prior = Decimal(str(price["usd_each"])) * quantity

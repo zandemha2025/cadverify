@@ -29,7 +29,9 @@ def matching_lot(unit: float, data: dict | None) -> dict | None:
     if not isinstance(data, dict):
         return None
     per, amount = data.get("per"), data.get("price_usd")
-    if type(per) is not int or per <= 1 or type(amount) not in (int, float) or not 0 < amount <= MAX_PRICE_USD:
+    if type(per) is not int or per <= 1:
+        return None
+    if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not 0 < amount <= MAX_PRICE_USD:
         return None
     if float(Decimal(str(amount)) / per) != unit:
         return None
