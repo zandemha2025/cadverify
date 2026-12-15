@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertSavedShop, gapResponse, assertSearchTarget, assertTransfer, checkUnitColumn, expectedPrices, expectedUnit } from "./first-cost.mjs";
+import { assertReviewedShop, assertSavedShop, gapResponse, assertSearchTarget, assertTransfer, checkUnitColumn, expectedPrices, expectedUnit } from "./first-cost.mjs";
 
 const blank = { quantity: 10000, process: "investment_casting", unit_cost_usd: 1.75,
   finish_machining_excluded: { per_part_usd: 0.4, once_usd: 21 } };
@@ -107,4 +107,20 @@ test("the incomplete-input fixture changes one grade at one quantity and leaves 
   for (const bad of [{ material: "6063" }, { quantity: 1 }, { process: "fdm" }, { unit_cost_usd: 4 }])
     assert.throws(() => gapResponse(detail, { ...priced, ...bad }));
   assert.throws(() => gapResponse({ result: { estimates: [priced, priced] } }, priced));
+});
+
+test("a changed estimate must show the old pick separately from the cheaper offer", () => {
+  const prices = { own: 46.7115, unit: 19.7301 };
+  const actual = {
+    reason: "ScaleCAD’s pick: Review the saved pick. Compare $46.7115 each on your mill with milling outside at $19.7301 each.",
+    headline: "$19.7301", row: "$19.7301", source: "Job shop · no range",
+    by: "cheapest that works at 100, 3-axis milling at a job shop · 7–10 days · ScaleCAD’s pick: 3-axis milling, $46.7115 · 2–3 days",
+  };
+  assertReviewedShop(actual, prices);
+  for (const change of [
+    { reason: "Made on your mill, $26.9814 less than milling outside." },
+    { reason: actual.reason.replace("19.7301", "19.73") },
+    { headline: "$46.7115" }, { row: "$19.73" }, { source: "±50%" },
+    { by: actual.by.split(" · ScaleCAD")[0] }, { by: actual.by.replace("7–10", "2–3") },
+  ]) assert.throws(() => assertReviewedShop({ ...actual, ...change }, prices));
 });

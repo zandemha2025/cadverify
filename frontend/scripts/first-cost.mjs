@@ -493,9 +493,21 @@ export function assertSavedShop({ amount, row, subtitle, detail }, { unit, mater
   }
 }
 
+export function assertReviewedShop({ reason, headline, by, row, source }, { own, unit }) {
+  assert(own > unit);
+  assert.match(reason, /Review the saved pick/);
+  assert(reason.includes(money(own) + " each") && reason.includes(money(unit) + " each"));
+  assert.doesNotMatch(reason, /less|cheaper|within/);
+  assert.equal(headline, money(unit));
+  assert.equal(row, money(unit));
+  assert.equal(source, "Job shop · no range");
+  assert.equal(by, "cheapest that works at 100, 3-axis milling at a job shop · 7–10 days" +
+    " · ScaleCAD’s pick: 3-axis milling, " + money(own) + " · 2–3 days");
+}
+
 // The saved part has no declared machine. Exercise a job shop using the same
 // operation on a read-only response, with no supplier or disposition write.
-async function checkJobShop({ page, base, metal, frame, fits, visit }) {
+async function checkJobShop({ page, base, metal, plastic, sizes, frame, fits, visit }) {
   const path = "/app/part/" + metal.hash + "?" + new URLSearchParams({ record: metal.id, lens: "decide", qty: "100" });
   const endpoint = base + "/api/proxy/cost-decisions/" + encodeURIComponent(metal.id);
   const rows = metal.stored.estimates.filter(e => e.process === "cnc_3axis" && e.quantity === 100);
@@ -527,7 +539,11 @@ async function checkJobShop({ page, base, metal, frame, fits, visit }) {
       same_process_outside: true, in_house: false, basis };
     decision.options = { ...decision.options, 100: { in_house: machine, outside: {
       ...shop, same_process: true, low_usd: 14.21, high_usd: 23.84 }, pick: "outside", basis } };
-    if (state !== "decide") {
+    if (state === "adjusted") {
+      decision.recommendation["100"] = { ...machine, dfm_ready: true, dfm_verdict: "pass",
+        in_house: true, basis: "in_house_cheapest" };
+      decision.options["100"] = { ...decision.options["100"], pick: "in_house", basis: "in_house_cheapest" };
+    } else if (state !== "decide") {
       data.user_disposition = "outside";
       data.disposition_basis = { process, material, quantity: 100 };
       if (state === "withdrawn") {
@@ -597,8 +613,44 @@ async function checkJobShop({ page, base, metal, frame, fits, visit }) {
         saved.push({ condition, width, ...shown });
       }
     }
+    state = "adjusted";
+    const reviewed = [];
+    const before = reads;
+    await visit(path);
+    const warning = sheet.locator("p").filter({ hasText: "Review the saved pick" });
+    await warning.waitFor();
+    assert(reads > before);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: width === 320 ? 770 : 900 });
+      await warning.scrollIntoViewIfNeeded();
+      await frame("finished-job-review-" + width);
+      await fits();
+      reviewed.push({ width, reason: await warning.innerText() });
+    }
+    const opened = reads;
+    await visit("/app/parts/compare?" + new URLSearchParams({ a: metal.id, b: plastic.id }));
+    await button(sizes, "100").click();
+    await page.getByRole("heading", { name: "Each process at 100", exact: true }).waitFor();
+    assert(reads > opened);
+    assert.equal(await page.getByLabel("Record A", { exact: true }).inputValue(), metal.id);
+    const first = page.locator(".pair .side").first();
+    const table = page.getByRole("region", { name: "Cost of each process for A and B" });
+    const cell = table.locator(".tr").filter({ hasText: "3-axis milling" }).locator(":scope > span").nth(1);
+    for (const view of reviewed) {
+      await page.setViewportSize({ width: view.width, height: view.width === 320 ? 770 : 900 });
+      await first.scrollIntoViewIfNeeded();
+      await frame("finished-job-compare-" + view.width);
+      await cell.scrollIntoViewIfNeeded();
+      await frame("finished-job-table-" + view.width);
+      await fits();
+      view.headline = await first.locator(".price").innerText();
+      view.by = await first.locator(".by").innerText();
+      view.row = await cell.locator("b").innerText();
+      view.source = await cell.locator("small").innerText();
+      assertReviewedShop(view, { own, unit: savedRate });
+    }
     assert.equal(writes, 0);
-    return { fixture: true, own, unit, days: [7, 10], widths, writes, saved };
+    return { fixture: true, own, unit, days: [7, 10], widths, writes, saved, reviewed };
   } finally {
     page.off("request", watch);
     await page.unroute(endpoint, fixture);
@@ -845,7 +897,7 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   await link.click();
   const breakdown = await checkBreakdown({ page, base, metal, target, selected, frame, fits });
   const rangeProbe = await checkAsymmetricRange({ page, base, metal, target, selected, frame, fits });
-  const jobShop = await checkJobShop({ page, base, metal, frame, fits, visit });
+  const jobShop = await checkJobShop({ page, base, metal, plastic, sizes, frame, fits, visit });
   proof.checks.push({ name: proof.current, evidence, breakdown, rangeProbe, jobShop });
   proof.current = "A partial set of inputs flags a difference on the part and the saved record";
   const inputGap = await checkInputGap({ page, base, metal, frame, fits, visit });
