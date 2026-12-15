@@ -14,7 +14,7 @@
  * the page never invents a program a part was never assigned to.
  */
 import { workspaceFetch } from "../workspace-binding.ts";
-import { API_BASE } from "@/lib/api-base";
+import { API_BASE } from "../api-base.ts";
 
 /** The org-scoped declared context for a part, exactly the shape the backend
  *  serializes (part_context_service.serialize_context). Every field is a USER
@@ -66,22 +66,25 @@ export async function fetchPartContext(meshHash: string): Promise<PartContextRes
       cache: "no-store",
     });
   } catch (e) {
-    return { context: null, error: e instanceof Error ? e.message : "Network error" };
+    return { context: null, error: e instanceof Error && e.message ? e.message : "Network error" };
   }
   // 204 (org resolved, nothing declared) and the legacy 404 are the same
   // standing to this reader: no context, not an error.
   if (res.status === 404 || res.status === 204) return { context: null, error: null };
   if (!res.ok) {
-    const body: Record<string, unknown> = await res.json().catch(() => ({}));
+    const body: Record<string, unknown> | null = await res.json().catch(() => null);
     const detail =
-      (body.detail as string) ||
-      (body.message as string) ||
+      (body?.detail as string) ||
+      (body?.message as string) ||
       `part-context read failed (${res.status})`;
     return {
       context: null,
       error: typeof detail === "string" ? detail : JSON.stringify(detail),
     };
   }
-  const context = (await res.json()) as PartContext;
+  const context: PartContext | null = await res.json().catch(() => null);
+  if (typeof context?.mesh_hash !== "string" || context.mesh_hash.toLowerCase() !== meshHash.toLowerCase()) {
+    return { context: null, error: "The saved details for this part could not be read." };
+  }
   return { context, error: null };
 }
