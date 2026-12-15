@@ -223,10 +223,12 @@ def weldment_breakdown(
         components["Order minimum adjustment"] = max(0.0, total - subtotal)
         from src.costing.confidence import ConfidenceInterval
 
+        # Anchor the range to the per-frame amount. Keep the unrounded order above.
+        per_frame = round(total, 2)
         ci = ConfidenceInterval(
-            low_usd=total * (1 - WELDMENT_ASSUMPTION_BAND_PCT / 100.0),
-            high_usd=total * (1 + WELDMENT_ASSUMPTION_BAND_PCT / 100.0),
-            point_usd=total, level=0.80,
+            low_usd=per_frame * (1 - WELDMENT_ASSUMPTION_BAND_PCT / 100.0),
+            high_usd=per_frame * (1 + WELDMENT_ASSUMPTION_BAND_PCT / 100.0),
+            point_usd=per_frame, level=0.80,
             method="assumption-band", validated=False, n_samples=0,
             basis=(f"±{WELDMENT_ASSUMPTION_BAND_PCT:.0f}% assumption band "
                    "(the stated wide tier for deposition-rate models); rates "
@@ -234,7 +236,7 @@ def weldment_breakdown(
             label="assumption-based, not yet validated",
         )
         per_qty[str(q)] = {
-            "unit_cost_usd": round(total, 2),
+            "unit_cost_usd": per_frame,
             "batch_cost_usd": round(batch, 2),
             "components_usd": {name: round(value, 2) for name, value in components.items()},
             "confidence": ci.to_dict(),
