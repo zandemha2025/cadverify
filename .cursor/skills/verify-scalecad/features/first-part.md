@@ -46,7 +46,11 @@ Continue the classic journey with the pinned STEP cube. At 1,000 parts the saved
 
 ### Compare a supplier invoice
 
-Use the generated invoice in `backend/tests/test_actuals_bought.py`. The original outside estimate is $0.014 and the invoice is $0.006 per part. Verify that the comparison says +133.3%. Applying a shop adjustment must leave a separate job shop offer alone. If a historical adjustment lost the original outside price, the invoice must show no comparison. In `test_outbound_copies.py` verify the supplier copy preserves the engine amount and omits shop adjustments. For a welded frame, compare the displayed amount with the center of its range in `test_weldment_costing.py`. Check the ten-frame order independently of the rounded unit price.
+1. Run the invoice cases in `backend/tests/test_actuals_validation.py`. A $4.00 total for 100,000 parts must survive preview, payload conversion and comparison as $0.00004 each. Reject a total that would disappear during division. In `validation/words.test.ts` keep $1,299.9945 intact and mark the unit price for $1 split three ways as approximate. When the comparison rounds its inputs, show the figures used in the formula.
+2. Run `frontend/scripts/invoice-preview.mjs` through the hosted first-part job at 320 and 1280 pixels. Use the checked file in three synthetic invoices. Compare the preview response and visible prices with $0.00004, $1,299.9945 and about $0.333333. Check the selected supplier source and whole-quantity basis. Inspect the `invoice-source` and `invoice-row` frames, then cancel each preview. Require zero import requests. This exercise stops before saving.
+3. In `test_actuals_bought.py` compare a $0.014 outside estimate with an invoice of $0.006 each. Expect +133.3%. A shop adjustment must leave an independent supplier offer alone. If the original outside price is missing, withhold the comparison.
+4. In `test_outbound_copies.py` check the public and RFQ copies. A $10 original unit with a declared 35% range must show $6.50 to $13.50 on both. The private $15 adjustment and measured $9.90 to $10.10 range must stay private. Without the declared percentage, omit the range.
+5. In `test_weldment_costing.py` compare a welded frame’s unit price with the center of its range. Check the ten-frame order independently of the rounded unit price.
 
 ## Check a part in the workspace
 
