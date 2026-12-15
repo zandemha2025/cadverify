@@ -45,7 +45,10 @@
 .ob .val-steps{display:flex;gap:6px;font-size:12.5px;color:var(--ink3)}
 .ob .val-steps b{color:var(--ink);font-weight:600}
 .ob .val-map{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
+.ob .val-map .field{min-width:0}
 .ob .val-map .field select{width:100%}
+.ob .val-map .seg{max-width:100%;flex-wrap:wrap;border-radius:18px}
+.ob .val-map .seg[role="radiogroup"] button{flex:auto;text-align:center}
 .ob .val-map .opts{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 .ob .val-map .opts .seg button{height:26px;padding:0 10px;font-size:12px}
 .ob .val-grp{font-size:12px;font-weight:600;color:var(--ink3);margin:4px 0 -2px;grid-column:1/-1}
@@ -103,10 +106,10 @@
 
 @media (max-width:900px){
   .ob .val-note{display:none}
-  .ob .val-map{grid-template-columns:1fr}
+  .ob .val-map{grid-template-columns:minmax(0,1fr)}
   .ob .val-row{grid-template-columns:36px minmax(0,1fr)}
   .ob .val-row > :nth-child(n+3){grid-column:2}
-  .ob .val-pv{grid-template-columns:1fr}
+  .ob .val-pv{grid-template-columns:minmax(0,1fr)}
   .ob .val-rep .rbk{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ob .val-paper{padding:16px}
   .ob .val-wide{overflow-x:auto;-webkit-overflow-scrolling:touch}
