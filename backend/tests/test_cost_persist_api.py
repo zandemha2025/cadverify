@@ -76,6 +76,7 @@ def _make_decision(
 ) -> CostDecision:
     dec = CostDecision(
         ulid=ulid,
+        org_id="persistence-test-org",
         user_id=user_id,
         api_key_id=1,
         mesh_hash="mesh_" + ulid,
