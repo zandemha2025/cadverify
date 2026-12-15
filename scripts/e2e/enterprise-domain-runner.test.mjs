@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { postCalibrationCost } from "./calibration-cost.mjs";
+import { verifyProgramEconomics } from "./program-economics.mjs";
 
 const source = await readFile(
   new URL("./enterprise-domain-runner.mjs", import.meta.url),
@@ -189,4 +190,24 @@ test("severe-service and program rollup are checked across visible and persisted
   assert.match(source, /Programs source decision did not equal the newest Records decision/);
   assert.match(source, /program\.row\.cost_decision\.id === program\.records_selected_decision_id/);
   assert.match(source, /\$85,963\\\.20\\\/yr/);
+});
+
+test("Programs must show the price and quantity behind the yearly total in both places", () => {
+  const view = {
+    card: "$85,963.20 a year",
+    yearly: "$85,963.20",
+    member: "$85,963.20 a year",
+    basis: "Binder jetting · $7.1636 each at 12,000",
+  };
+  verifyProgramEconomics(view);
+  for (const wrong of [
+    { card: "$85,963 a year" },
+    { yearly: "$85,920" },
+    { member: "$85,920.00 a year" },
+    { basis: "Binder jetting · $7.16 each at 12,000" },
+    { basis: "Binder jetting · $7.1636 each at 12,000,000" },
+    { basis: "Binder jetting · $7.2657 each at 100" },
+  ]) {
+    assert.throws(() => verifyProgramEconomics({ ...view, ...wrong }), assert.AssertionError);
+  }
 });
