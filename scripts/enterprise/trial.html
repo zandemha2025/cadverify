@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Try a decision · ScaleCAD</title>
+<style>
+:root{color-scheme:light;--paper:#f4f6f6;--ink:#162324;--dim:#4d605f;--line:#d9e1df;--teal:#006e5b;--warn:#a83b0c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+header,main,footer{max-width:64rem;margin:auto;padding-inline:clamp(.875rem,4vw,2.5rem)}
+header,nav,.choices,.bar-title,footer{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+header,footer,.bar-title{justify-content:space-between}
+header{padding-block:1.35rem}
+.brand{display:flex;align-items:center;gap:.45rem;font-weight:750;letter-spacing:-.035em;font-size:1.2rem}
+.tag{font-size:.84rem;color:var(--dim)}
+nav{gap:.375rem;margin-bottom:1rem}
+button{border:1px solid #b1c1be;background:#fff;border-radius:.7rem;cursor:pointer;color:inherit;min-height:44px;max-width:100%;padding:.55rem .95rem;font:inherit;font-weight:600;line-height:1.3}
+button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+button:hover{border-color:#006e5b;box-shadow:inset 0 0 0 1px #006e5b}
+button:focus-visible,summary:focus-visible{outline:3px solid #0069a7;outline-offset:3px}
+.panel{background:#fff;border:1px solid var(--line);border-radius:1.25rem;padding:clamp(1rem,3.5vw,2.25rem);box-shadow:0 5px 24px #15252205}
+h1,h2,p{margin:0}
+h1{font-size:clamp(1.7rem,4.5vw,2.6rem);line-height:1.12;letter-spacing:-.04em;text-wrap:balance}
+h2{font-size:1rem;margin-bottom:.6rem;line-height:1.35}
+p{color:var(--dim);margin-top:.55rem;max-width:61ch}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);gap:1.6rem;margin-block:1.8rem;align-items:start}
+.choices{gap:.4rem}
+.choices button{font-size:.94rem;flex:1 0 auto}
+.choices button[aria-pressed=true]{background:var(--teal);border-color:var(--teal)}
+#outcome{font-size:1.45rem;font-weight:700;line-height:1.17;letter-spacing:-.025em;margin-bottom:1.1rem;text-wrap:balance}
+.good{color:var(--teal)}.short{color:var(--warn)}
+.balance{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.25rem;text-align:center}
+.balance div{border-radius:.5rem;padding:.55rem .1rem;background:var(--paper)}
+.balance strong,.balance small{display:block}
+.balance strong{font-size:1.35rem}
+.balance div.emphasis{background:#e5f5ef}
+.balance div.missing{background:#ffede4}
+small,footer{font-size:.86rem}
+.bar-title{gap:.25rem;font-size:.91rem}
+.track{background:var(--paper);border-radius:4px;height:12px;position:relative;margin:.55rem 0 .25rem}
+.track i{display:block;background:var(--teal);height:100%;border-radius:4px}
+.track .extra{position:absolute;top:0;background:repeating-linear-gradient(-45deg,#a83b0c,#a83b0c 3px,#ffddd1 3px,#ffddd1 6px);border-radius:0 4px 4px 0}
+.track b{position:absolute;top:-4px;width:2px;height:20px;background:var(--ink)}
+.tool+.tool{margin-top:1.25rem}
+.tool small{font-weight:650}
+.reason{font-size:.94rem;margin-top:.9rem}
+aside{padding-top:1.1rem;border-top:1px solid var(--line);display:grid;grid-template-columns:auto 1fr;gap:1rem;align-items:start}
+aside strong{display:inline-flex;align-items:center;gap:.45rem;line-height:1.5rem}
+aside strong:before{content:"";display:inline-block;background:#e25e16;width:.65rem;height:.65rem;border-radius:50%}
+aside p{font-size:.93rem;margin:0}
+footer{padding-block:1rem;color:var(--dim);align-items:flex-start}
+summary{cursor:pointer;padding:.65rem 0;font-weight:600}
+details{min-width:0;max-width:100%}
+footer button{border:none;padding:.5rem;background:transparent;text-decoration:underline;text-underline-offset:.25rem}
+@media(max-width:46rem){
+  .layout,aside{grid-template-columns:minmax(0,1fr);gap:1.15rem}
+  aside{gap:.4rem}
+  .layout{margin-block:1.25rem}
+  nav button{flex:auto;font-size:.92rem;padding-inline:.5rem}
+  header{padding-block:.9rem}
+  .choices button{padding-inline:.5rem}
+}
+@media(max-width:22rem){.balance{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M8 5l9 5v5"/></svg>ScaleCAD</div>
+  <span class="tag">Simulation only · Offline</span>
+</header>
+<main>
+  <nav aria-label="Planning exercise">
+    <button data-case="stock">Spare parts</button>
+    <button data-case="tools">Footwear tooling</button>
+  </nav>
+  <div class="panel">
+    <h1 id="title">Try a decision</h1>
+    <noscript>Open this file in a browser with JavaScript enabled to switch between the two exercises.</noscript>
+    <p id="intro"></p>
+    <div class="layout">
+      <div>
+        <h2 id="question">Choose a scenario</h2>
+        <div class="choices" role="group" aria-labelledby="question"></div>
+        <p class="reason" id="basis"></p>
+      </div>
+      <div role="status" aria-live="polite" aria-atomic="true">
+        <div id="outcome"></div>
+        <div id="chart"></div>
+        <p class="reason" id="reason"></p>
+      </div>
+    </div>
+    <aside><strong>Release on hold</strong><p id="hold">Both exercises use fictional records. No orders can be placed.</p></aside>
+  </div>
+</main>
+<footer>
+  <details><summary>How this was calculated</summary>
+    Five fixed scenarios use the ScaleCAD planning engine. All quantities are fictional. No files or supplier prices are required.
+    Reopen a scenario by bookmarking it. Only the selected option appears in the address.
+    <p><code>@SOURCE@</code></p>
+  </details>
+  <button id="reset">Reset exercise</button>
+</footer>
+<script>
+"use strict";
+const cases = @CASES@;
+const element = id => document.getElementById(id);
+const text = (id, value) => { element(id).textContent = value; };
+const initial = { stock: 12, tools: 390 };
+const choices = document.querySelector(".choices");
+let active;
+function choose(kind, value) {
+  const hash = "#" + kind + "-" + value;
+  if (location.hash !== hash) location.hash = hash;
+}
+function balance(day) {
+  const values = cases.stock[day];
+  const late = values[2] < 0;
+  text("title", "Will stock last until day 10?");
+  text("intro", "You need five label holders on day 10. Six are on hand, but two are reserved. One more is on the way.");
+  text("question", "When will the extra part arrive?");
+  text("basis", "Start with four available. Change the delivery day to see the balance after each event.");
+  text("outcome", late ? "1 part short on day 10" : "All 5 parts covered on day 10");
+  element("outcome").className = late ? "short" : "good";
+  const grid = document.createElement("div");
+  grid.className = "balance";
+  values.forEach((value, index) => {
+    const cell = document.createElement("div");
+    const label = document.createElement("small");
+    const number = document.createElement("strong");
+    label.textContent = ["Start", "Day 9", "Day 10", "Day 12"][index];
+    number.textContent = String(value).replace("-", "−");
+    if (index === 2) cell.className = late ? "missing short" : "emphasis good";
+    cell.append(label, number);
+    grid.append(cell);
+  });
+  element("chart").replaceChildren(grid);
+  text("reason", late ? "The delivery clears the shortage two days after the order is due." : "The delivery arrives one day before the order is due. No spare remains.");
+  text("hold", "The supplier price is unknown. Neither plant has current approval for this part. Making it in-house would require another 120 minutes of milling.");
+}
+function capacity(free) {
+  text("title", "Which tool fits this shift?");
+  text("intro", "You need 180 pairs across two sizes. At 90% yield, plan for 67 small and 134 medium starts.");
+  text("question", "How many minutes are free?");
+  text("basis", "Each start takes two minutes. Setup takes 15 minutes per size. Refurbishing adds a two-hour stop.");
+  const options = cases.tools[free];
+  const fits = Object.values(options).filter(minutes => minutes <= free).length;
+  text("outcome", ["Neither option fits", "Only replacement fits", "Both options fit"][fits]);
+  element("outcome").className = fits ? "good" : "short";
+  const chart = element("chart");
+  chart.replaceChildren();
+  for (const [action, label] of [["replace", "Replace"], ["refurbish", "Refurbish"]]) {
+    const minutes = options[action];
+    const gap = free - minutes;
+    const row = document.createElement("div");
+    row.className = "tool";
+    const title = document.createElement("div");
+    title.className = "bar-title";
+    const name = document.createElement("b");
+    name.textContent = label;
+    title.append(name, minutes + " min needed");
+    const track = document.createElement("div");
+    track.className = "track";
+    track.setAttribute("aria-hidden", "true");
+    const used = document.createElement("i");
+    const extra = document.createElement("i");
+    const limit = document.createElement("b");
+    used.style.width = Math.min(minutes, free) / 6 + "%";
+    extra.className = "extra";
+    extra.style.left = limit.style.left = free / 6 + "%";
+    extra.style.width = Math.max(-gap, 0) / 6 + "%";
+    track.append(used, extra, limit);
+    const status = document.createElement("small");
+    status.className = gap >= 0 ? "good" : "short";
+    status.textContent = Math.abs(gap) + (gap >= 0 ? " minutes left" : " more minutes needed");
+    row.append(title, track, status);
+    chart.append(row);
+  }
+  text("reason", "The black mark shows the time available. Stripes show work beyond the shift.");
+  text("hold", "Tooling fees, production costs and a target price are missing. The time comparison alone cannot tell you which option costs less.");
+}
+function update() {
+  const match = /^#(stock|tools)-(\d+)$/.exec(location.hash);
+  const valid = match && Object.hasOwn(cases[match[1]], match[2]);
+  const kind = valid ? match[1] : "stock";
+  const value = valid ? Number(match[2]) : initial.stock;
+  if (kind !== active) {
+    active = kind;
+    choices.replaceChildren();
+    for (const option of kind === "stock" ? [12, 9] : [390, 450, 580]) {
+      const button = document.createElement("button");
+      button.dataset.value = String(option);
+      button.textContent = kind === "stock" ? "Day " + option : option + " min";
+      button.onclick = () => choose(kind, option);
+      choices.append(button);
+    }
+  }
+  for (const button of document.querySelectorAll("nav button")) button.setAttribute("aria-pressed", String(button.dataset.case === kind));
+  for (const button of choices.children) button.setAttribute("aria-pressed", String(+button.dataset.value === value));
+  if (kind === "stock") balance(value);
+  else capacity(value);
+}
+for (const button of document.querySelectorAll("nav button")) button.onclick = () => choose(button.dataset.case, initial[button.dataset.case]);
+element("reset").onclick = () => choose(active, initial[active]);
+window.addEventListener("hashchange", update);
+update();
+</script>
+</body>
+</html>
