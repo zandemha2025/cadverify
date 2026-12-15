@@ -740,6 +740,8 @@ async function supplierReview(workspace, fx) {
   await view(p, "supplier-reprice-320");
   const revised = await clickFor(p, "Record decision", "/" + record + "/disposition", 200, "PUT");
   await button(sheet, "Sign off").waitFor();
+  const reviewNote = "50 parts at $0.05 each";
+  await sheet.getByLabel("Note with the sign-off, optional", { exact: true }).fill(reviewNote);
   const approved = await clickFor(p, "Sign off", "/" + record + "/approve");
   await button(sheet, "Reopen sign-off").waitFor();
   rec(
@@ -756,6 +758,9 @@ async function supplierReview(workspace, fx) {
   rec(
     "The refreshed report retains the newly signed supplier decision",
     after.counts.out_of_date === 0 && after.d?.signoff?.by === approved.signoff.by &&
+      approved.signoff.at && approved.signoff.at !== signed.data.signoff.at && approved.signoff.note === reviewNote &&
+      after.d.signoff.at === approved.signoff.at && after.d.signoff.note === reviewNote &&
+      (await after.row.textContent()).includes(reviewNote) &&
       !after.d.signoff.stale && !(await after.row.textContent()).includes("Out of date") &&
       (await after.row.textContent()).includes(approved.signoff.by),
   );
