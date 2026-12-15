@@ -123,6 +123,30 @@ async def test_board_and_split_file_read_the_signed_supplier_price(records):
         assert saved[original.ulid]["governance"]["disposition_basis"] == original.disposition_basis
 
 
+async def test_all_parts_excludes_an_older_signature_but_the_selected_run_retains_it(records):
+    client, w = records
+    async with get_session_factory()() as db, db.begin():
+        older = (await db.scalars(select(CostDecision).filter_by(ulid=w["original"]))).one()
+        older.user_disposition = "supplier"
+        older.disposition_basis = {"supplier": True, "quantity": 250, "usd_each": 0.004, "price_source": "you"}
+        older.approved_by_user_id = w["user"]
+        db.add(PartContext(org_id=w["org"], mesh_hash=w["mesh"], buy_price={"usd_each": 0.05, "source": "you"}))
+        newer = (await db.scalars(select(CostDecision).filter_by(ulid=w["rechecked"]))).one()
+        newer.filename = "new-name.step"
+        newer.user_disposition = None
+        newer.disposition_updated_at = None
+
+    all_parts = await get(client, "/report")
+    assert all_parts["decisions"] == []
+    assert all_parts["signoffs"] == {"signed_off": 0, "out_of_date": 0, "recorded": 0}
+
+    selected = await get(client, "/report?run=" + w["run"])
+    choice, = selected["decisions"]
+    assert choice["code"] == "supplier" and choice["file_name"] == "plate-with-boss.step"
+    assert choice["signoff"]["stale_reason"] == "supplier_basis_changed"
+    assert selected["signoffs"] == {"signed_off": 1, "out_of_date": 1, "recorded": 1}
+
+
 async def test_unknown_origin_cannot_join_a_shop_comparison(records):
     client, _ = records
     result = await get(client, "/accuracy")

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Optional, cast
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from sqlalchemy import select, true
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.price_scope import display_decision
@@ -229,28 +229,27 @@ async def selected_run(session: AsyncSession, org_id: str, run_id: str):
     return batch, board, acc.Scope(run_id=run_id, keys=keys, records=by_key), bool(unavailable)
 
 
-async def _decisions(session: AsyncSession, org_id: str, keys: set[str], names: dict[str, dict],
-                     run_ids: set[str] | None = None) -> list[dict]:
+async def _decisions(session: AsyncSession, org_id: str, parts: list[dict]) -> list[dict]:
     from src.db.models import CostDecision
     from src.services.cost_decision_service import (
         DISPOSITION_LABELS,
         current_price_clause,
     )
 
-    if not keys:
+    lines: dict[tuple[str, str], list[dict]] = {}
+    for part in parts:
+        if part.get("part_key") and part.get("cost_decision_id"):
+            lines.setdefault((part["part_key"], part["cost_decision_id"]), []).append(part)
+    if not lines:
         return []
     rows = (await session.execute(
         select(CostDecision.mesh_hash, CostDecision.filename, CostDecision.user_disposition,
                CostDecision.disposition_note, CostDecision.disposition_updated_at,
                CostDecision.disposition_updated_by_user_id, CostDecision.disposition_basis,
                CostDecision.approval_status, CostDecision.approved_by_user_id, CostDecision.approved_at,
-               CostDecision.approval_note, CostDecision.stale_at, CostDecision.stale_reason)
-        .where(CostDecision.org_id == org_id, CostDecision.mesh_hash.in_(sorted(keys)),
-               CostDecision.user_disposition.isnot(None), current_price_clause(),
-               CostDecision.ulid.in_(run_ids) if run_ids is not None else true())
-        .distinct(CostDecision.mesh_hash)
-        .order_by(CostDecision.mesh_hash, CostDecision.disposition_updated_at.desc().nulls_last(),
-                  CostDecision.created_at.desc())
+               CostDecision.approval_note, CostDecision.stale_at, CostDecision.stale_reason, CostDecision.ulid)
+        .where(CostDecision.org_id == org_id, CostDecision.ulid.in_([uid for _, uid in lines]),
+               CostDecision.user_disposition.isnot(None), current_price_clause())
     )).all()
     from src.services import signoff_service as so
 
@@ -260,15 +259,19 @@ async def _decisions(session: AsyncSession, org_id: str, keys: set[str], names: 
     now = datetime.now(timezone.utc)
     out = []
     for (key, filename, disp, note, at, by, basis,
-         approval, signer, signed_at, signoff_note, stale_at, stale_reason) in rows:
-        meta = names.get(key) or {}
+         approval, signer, signed_at, signoff_note, stale_at, stale_reason, uid) in rows:
+        matching = lines.get((key, uid))
+        if not matching:
+            continue
+        meta = matching[0]
         if stale_at is not None and stale_at.tzinfo is None:
             stale_at = stale_at.replace(tzinfo=timezone.utc)
-        signoff = so.signoff_view({
+        signoff = so.signoff_for_rows({
+            "user_disposition": disp, "disposition_basis": basis,
             "approval_status": approval, "approved_by_user_id": signer,
             "approved_at": signed_at.isoformat() if signed_at else None, "approval_note": signoff_note,
             "is_stale": stale_at is not None and stale_at <= now, "stale_reason": stale_reason,
-            "stale_at": stale_at.isoformat() if stale_at else None}, signers)
+            "stale_at": stale_at.isoformat() if stale_at else None}, signers, matching)
         out.append({
             "part_key": key,
             "file_name": meta.get("filename") or filename,
@@ -493,7 +496,6 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
         if unavailable:
             raise ReportHeld("An original estimate is missing, on hold or ambiguous. Review the run before exporting.")
         rows = board["rows"]
-        keys = comparison.keys or set()
         records = comparison.records or {}
         scope = {"kind": "run", "run_id": batch.ulid, "created_at": board.get("created_at"),
                  "completed_at": board.get("completed_at"), "status": board.get("status"),
@@ -527,7 +529,6 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
     # material by grade, and for "needs a new machine" the capability missing.
     buckets = [{"key": k, "label": BUCKET_WORDS[k], **totals.get(k, {}), **breakdown.get(k, {})} for k in BUCKET_ORDER]
     other = {k: totals[k]["parts"] for k in ("not_sorted", "not_checked", "checking") if totals.get(k, {}).get("parts")}
-    names = {r["part_key"]: {"filename": r.get("filename"), "part_number": r.get("part_number")} for r in rows if r.get("part_key")}
 
     actuals = await acc.accuracy(session, org_id, comparison)
     comp, summary = actuals["rows"], actuals["summary"]
@@ -570,8 +571,7 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
         "missing": (breakdown.get("new_machine") or {}).get("missing", []),
         "outside": (breakdown.get("outside") or {}).get("machines", []),
         "wins": wins(scoped, {(key, rec["id"]): rec["result_json"] or {} for key, rec in records.items()}),
-        "decisions": (decisions := await _decisions(
-            session, org_id, keys, names, {r["id"] for r in records.values()} if run_id else None)),
+        "decisions": (decisions := await _decisions(session, org_id, rows)),
         "signoffs": {
             "signed_off": sum(1 for d in decisions if d.get("signoff")),
             "out_of_date": sum(1 for d in decisions if (d.get("signoff") or {}).get("stale")),

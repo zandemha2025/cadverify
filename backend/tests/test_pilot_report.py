@@ -210,3 +210,36 @@ def test_all_parts_never_inherits_an_outcome_from_an_earlier_check(monkeypatch):
     assert {r["cost_decision_id"]: r["outcome"] for r in rows} == {"new": None, "saved": "supplier"}
     answer = catalog.make_or_buy_answer(rows)
     assert (answer["make"], answer["decided_buy"], answer["saving_usd"]) == (1, 1, 3.51)
+
+
+def test_signatures_are_bound_to_the_exact_mesh_and_record_and_every_line():
+    import asyncio
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock, Mock
+
+    when = datetime(2026, 10, 5, tzinfo=timezone.utc)
+    basis = {"supplier": True, "quantity": 100, "usd_each": 0.004, "price_source": "you"}
+    line = {"part_key": "plate", "cost_decision_id": "new", "filename": "plate.step",
+            "quantity": 100, "current_price": {"usd_each": 0.004, "source": "you"}}
+
+    def read(*lines, key="plate", uid="new", stale=None):
+        data = Mock()
+        data.all.return_value = [(key, "stored.step", "supplier", None, when, None, basis, "approved", None,
+                                  when, "fixture", when if stale else None, stale, uid)]
+        session = Mock(execute=AsyncMock(return_value=data))
+        return asyncio.run(pr._decisions(session, "shop", list(lines)))
+
+    assert read(line, uid="old") == []
+    assert read(line, key="different") == []
+    choice, = read(line)
+    assert choice["file_name"] == "plate.step" and not choice["signoff"]["stale"]
+    for change in [{"quantity": 200}, {"current_price": None},
+                   {"current_price": {"usd_each": 0.004, "source": "parts_list"}},
+                   {"current_price": {"usd_each": 0.0049, "source": "you"}}]:
+        changed = {**line, **change}
+        for rows in [(changed,), (line, changed), (changed, line)]:
+            choice, = read(*rows)
+            assert choice["quantity"] == 100 and choice["code"] == "supplier"
+            assert choice["signoff"]["stale_reason"] == "supplier_basis_changed"
+        choice, = read(changed, stale="calibration_changed")
+        assert choice["signoff"]["stale_reason"] == "calibration_changed"

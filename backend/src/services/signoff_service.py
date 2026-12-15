@@ -133,10 +133,11 @@ def supplier_basis_matches(basis: object, quantity: int, current_price: Optional
             and source == current_price.get("source"))
 
 
-def row_signoff(gov: dict, names: dict, *, quantity: int, current_price: Optional[dict]) -> Optional[dict]:
-    """Compare the approval with this line without changing the saved estimate or its history."""
+def signoff_for_rows(gov: dict, names: dict, lines: list[dict]) -> Optional[dict]:
+    """The signature must cover every displayed line for this record."""
     signed = signoff_view(gov, names)
     if signed and not signed["stale"] and gov.get("user_disposition") == "supplier":
-        if not supplier_basis_matches(gov.get("disposition_basis"), quantity, current_price):
+        basis = gov.get("disposition_basis")
+        if not lines or not all(supplier_basis_matches(basis, r.get("quantity", 0), r.get("current_price")) for r in lines):
             signed.update(stale=True, stale_reason="supplier_basis_changed", stale_at=None)
     return signed
