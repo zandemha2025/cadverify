@@ -278,11 +278,14 @@ def recovery_checks(report, side, journal):
         or journal["internal_only"] != report["draft_only"]
     ):
         issues.append("internal_notice")
+    follow_up = report.get("follow_up")
     if (
         set(report["roles"]) != {"technical_lead", "alternate", "privacy", "buyer", "communications"}
         or len(set(report["roles"].values())) != 5
         or not all(report["roles"].values())
-        or not report["follow_up"]
+        or not isinstance(follow_up, dict)
+        or not follow_up
+        or not all(isinstance(value, str) and value.strip() for pair in follow_up.items() for value in pair)
     ):
         issues.append("exercise_owners")
 

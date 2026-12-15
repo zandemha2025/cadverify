@@ -91,7 +91,7 @@ def rehearsal():
     recovery = dict(
         scope="Synthetic local database and files", restore_point_utc=at, verified_seconds=11,
         recovery_point_age_seconds=2, detection_seconds=0, containment_seconds=0, audit_replay=audit,
-        counts={key: row["expected"] for key, row in current.items()}, follow_up=["retry"],
+        counts={key: row["expected"] for key, row in current.items()}, follow_up={"operations": "retry"},
         timeline=dict.fromkeys(("manifest_B_received", "reported", "detected", "contained",
                                 "verified_replacement", "restore_verified"), at),
         roles={key: key for key in ("technical_lead", "alternate", "privacy", "buyer", "communications")},
@@ -130,6 +130,14 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(summary["checks"]["S09"]["Restored tables reconciled"], 13)
         self.assertEqual(summary["checks"]["S10"]["Altered incident records refused"], 3)
         self.assertEqual(len(list(self.folder.iterdir())), 3)
+
+    def test_restored_data_needs_a_named_follow_up_with_an_action(self):
+        for follow_up in ([], ["retry"], {}, {" ": "retry"}, {"owner": "\t"}, {"owner": 1},
+                          {"owner": "retry", "another": None}):
+            self.rows["recovery-0123456789ab.json"]["follow_up"] = follow_up
+            self.write()
+            with self.subTest(follow_up=follow_up), self.assertRaises(ValueError):
+                drill.recovery_summary(self.folder, self.identity)
 
     def test_correct_counts_cannot_hide_changed_holds_or_unauthorized_access(self):
         for path, changed in [
