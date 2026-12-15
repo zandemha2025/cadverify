@@ -764,6 +764,8 @@ async def approve_owned(
     expected_review: dict | None = None,
 ) -> CostDecision:
     """Approve/sign off a saved decision in the caller's org."""
+    from src.services import supplier_links
+
     d = await _lock_review_inputs(session, ulid, user_id)
     _require_same_review(d, expected_review)
     require_usable_price(d)
@@ -779,6 +781,8 @@ async def approve_owned(
     d.approved_by_user_id = user_id
     d.approved_at = datetime.now(timezone.utc)
     d.approval_note = _clean_note(note)
+    if share_links.status(d) == "active" and not supplier_links.review_matches(d):
+        share_links.close_link(d)
     await session.commit()
     logger.info("Cost decision %s approved by user %d", ulid, user_id)
     return d
@@ -794,7 +798,7 @@ async def reopen_owned(
     """Remove approval from a saved decision without deleting the artifact."""
     d = await get_owned(session, ulid, user_id, lock=True)
     _require_same_review(d, expected_review)
-    if d.share_short_id and d.is_public:
+    if share_links.status(d) == "active":
         share_links.close_link(d)
     d.approval_status = APPROVAL_UNREVIEWED
     d.approved_by_user_id = None
@@ -1019,7 +1023,7 @@ async def set_disposition_owned(
     d.disposition_updated_by_user_id = user_id
 
     if approval_reopened:
-        if d.share_short_id and d.is_public:
+        if share_links.status(d) == "active":
             share_links.close_link(d)
         d.approval_status = APPROVAL_UNREVIEWED
         d.approved_by_user_id = None

@@ -164,12 +164,8 @@ def _share_shows(row: ShareRow) -> Optional[dict]:
     return {k: options[k] for k in ("include_cost", "include_cad", "note", "quantity") if k in options}
 
 
-def fields(row: ShareRow) -> dict[str, Any]:
-    """The link fields every record serialization carries.
-
-    ``is_public`` means "the link works right now" (an ended link is not
-    public any more even though its row still says so).
-    """
+def state_fields(row: ShareRow) -> dict[str, Any]:
+    """Private link status and dates, without the supplier's note or request."""
     st = status(row)
     return {
         "is_public": st == "active",
@@ -180,10 +176,15 @@ def fields(row: ShareRow) -> dict[str, Any]:
         "share_ended_at": _iso(ended_at(row)),
         # Made before links had an end date; it was given one at the release.
         "share_end_date_added": bool(row.share_short_id) and row.share_created_at is None,
-        # What the link shows (a record's or a package's link); None for a check's.
-        **({"share_shows": _share_shows(row) if row.share_short_id else None}
-           if hasattr(row, "share_options") else {}),
     }
+
+
+def fields(row: ShareRow) -> dict[str, Any]:
+    """Record reads also include the options a buyer selected for a link."""
+    result = state_fields(row)
+    if hasattr(row, "share_options"):
+        result["share_shows"] = _share_shows(row) if row.share_short_id else None
+    return result
 
 
 def open_link(row: ShareRow, user_id: int, days: Optional[int], short_id: str, *,

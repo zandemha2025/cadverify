@@ -375,6 +375,57 @@ async def test_changing_a_signed_review_retires_the_existing_record_link(saved, 
     assert decision.share_revoked_at is not None
 
 
+@pytest.mark.parametrize("action,status", [
+    ("approve", "off"), ("sign_again", "off"), ("reopen", "off"),
+    ("withdraw", "off"), ("note", "off"), ("retry", "active"),
+    ("legacy", "active"), ("never_shared", None), ("expired", "expired"),
+])
+async def test_review_writes_return_the_saved_link_state_without_share_options(saved, monkeypatch, action, status):
+    from inspect import unwrap
+
+    from src.api import cost_decisions as api
+    from src.services import share_links, signoff_service, supplier_links
+
+    decision, ctx, db = saved
+    ctx.buy_price = {"usd_each": 0.004, "source": "you"}
+    monkeypatch.setattr(api, "_require_signoff_role", AsyncMock())
+    monkeypatch.setattr(signoff_service, "names_for", AsyncMock(return_value={}))
+    if action in ("approve", "legacy", "never_shared"):
+        decision.approval_status = "unreviewed"
+        decision.approved_at = decision.approved_by_user_id = None
+    if action != "never_shared":
+        options = {"note": "Supplier only", "request_v1": {"quantity": 100}}
+        if action != "legacy":
+            options["review_v1"] = supplier_links.review_stamp(decision)
+        share_links.open_link(decision, 8, 7, "synthetic", shows=options)
+    if action == "expired":
+        decision.share_expires_at = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    prior = share_links.fields(decision)
+    stamp = _review(decision)
+    if action in ("withdraw", "note", "retry"):
+        route = api.set_cost_decision_disposition
+        body = api.DispositionBody(disposition=None if action == "withdraw" else "supplier",
+                                   note="Edit" if action == "note" else "Keep", expected_review=stamp)
+    elif action in ("reopen", "expired"):
+        route, body = api.reopen_cost_decision_approval, api.ReviewBody(expected_review=stamp)
+    else:
+        route, body = api.approve_cost_decision, api.ApprovalBody(expected_review=stamp)
+    reply = await unwrap(route)(decision_id="check", body=body, request=None, response=None,
+                                session=db, user=SimpleNamespace(user_id=8))
+    if action == "sign_again":
+        assert reply["approved_at"] != stamp["approved_at"]
+    expected = share_links.fields(decision)
+    assert expected.pop("share_shows") == prior["share_shows"]
+    assert expected["share_status"] == status
+    if status == "off":
+        assert not expected["is_public"] and expected["share_url"] is None
+        assert expected["share_ended_at"] == decision.share_revoked_at.isoformat()
+    else:
+        assert expected == {k: v for k, v in prior.items() if k != "share_shows"}
+    assert {k: v for k, v in reply.items() if k == "is_public" or k.startswith("share_")} == expected
+    assert not {"request_v1", "review_v1", "note"} & reply.keys()
+
+
 async def test_unknown_price_is_not_an_explicit_unpriced_choice(saved):
     decision, _, db = saved
     decision.disposition_basis.update(usd_each=None, price_source=None)

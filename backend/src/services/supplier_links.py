@@ -39,11 +39,16 @@ def review_stamp(d: CostDecision) -> dict:
             "at": d.approved_at.isoformat() if d.approved_at else None}
 
 
+def review_matches(d: CostDecision) -> bool:
+    """Older links have no stamp. A stamped link belongs to one review."""
+    old = (d.share_options or {}).get("review_v1")
+    return old is None or old == review_stamp(d)
+
+
 async def require_record(session: AsyncSession, d: CostDecision) -> None:
     await share_links.check_public_scope(session, d)
-    old = (d.share_options or {}).get("review_v1")
     stale = d.stale_at and d.stale_at <= share_links.now_utc()
-    if stale or (old is not None and old != review_stamp(d)):
+    if stale or not review_matches(d):
         raise HTTPException(404, "Shared record not found")
 
 
