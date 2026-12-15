@@ -29,6 +29,7 @@ The ground-truth ``ResidualModel`` is passed in duck-typed as ``residual_provide
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from math import isfinite
 from typing import Callable, Optional, Sequence, Tuple
 
@@ -42,6 +43,11 @@ MIN_RESIDUALS = 3
 # errors e_i = predicted_i/actual_i - 1, from_real is True iff every residual
 # came from REAL (non-stand-in) ground truth, and n is the count.
 ResidualProvider = Callable[[Optional[str]], Tuple[Optional[Sequence[float]], bool, int]]
+
+
+def band_price(value: float) -> float:
+    """Keep the engine's four places and at least two significant digits on very small bounds."""
+    return round(value, max(4, 1 - Decimal(str(value)).adjusted()))
 
 
 @dataclass
@@ -72,9 +78,9 @@ class ConfidenceInterval:
 
     def to_dict(self) -> dict:
         return {
-            "low_usd": round(self.low_usd, 2),
-            "high_usd": round(self.high_usd, 2),
-            "point_usd": round(self.point_usd, 2),
+            "low_usd": band_price(self.low_usd),
+            "high_usd": band_price(self.high_usd),
+            "point_usd": band_price(self.point_usd),
             "level": self.level,
             "method": self.method,
             "validated": self.validated,

@@ -24,7 +24,7 @@ import src.analysis.processes  # noqa: F401  populate registry
 
 from src.costing import estimate_decision, EstimateOptions
 from src.costing.ensemble import (
-    ensemble_estimate, combine_inverse_variance, scale_ranges,
+    EnsembleBand, ensemble_estimate, combine_inverse_variance, scale_ranges,
     UNCERTAIN_COEFFICIENTS, ASSUMPTION_LABEL, ensemble_enabled, COST_ENSEMBLE_ENABLED,
 )
 
@@ -89,6 +89,19 @@ def test_band_ordered_and_brackets_point():
     cnc = ens.band("cnc_3axis", 100)
     assert cnc is not None
     assert cnc.std_usd > 0.0 and cnc.disagreement_cov > 0.0
+
+
+def test_low_cost_band_preserves_point_and_nonzero_spread():
+    band = EnsembleBand(
+        process="fdm", quantity=100_000, point_usd=0.004, mean_usd=0.0041, std_usd=0.00004,
+        p10_usd=0.0039, p50_usd=0.0041, p90_usd=0.0042,
+        disagreement_cov=0.01, n_members=5, method="assumption-ensemble",
+        validated=False, label=ASSUMPTION_LABEL, basis="Synthetic rates",
+    )
+    data = band.to_dict()
+    assert (data["point_usd"], data["mean_usd"], data["std_usd"]) == (0.004, 0.0041, 0.00004)
+    assert (data["p10_usd"], data["p50_usd"], data["p90_usd"]) == (0.0039, 0.0041, 0.0042)
+    assert not data["validated"] and "combined_usd" not in data
 
 
 def test_combine_inverse_variance():

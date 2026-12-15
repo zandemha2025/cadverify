@@ -32,6 +32,7 @@ from typing import Optional
 
 from src.analysis.models import ProcessType
 from src.analysis.process_names import process_label, process_phrase
+from src.costing.confidence import band_price
 from src.costing.rates import process_family
 from src.money import unit_dollars
 
@@ -179,8 +180,8 @@ def _side(est, lt, rng) -> dict:
         "process": est.process,
         "material": est.material,
         "unit_cost_usd": est.unit_cost_usd,
-        "low_usd": round(lo, 2),
-        "high_usd": round(hi, 2),
+        "low_usd": band_price(lo),
+        "high_usd": band_price(hi),
         "lead_low_days": lt.low_days if lt else None,
         "lead_high_days": lt.high_days if lt else None,
         "dfm_verdict": est.dfm_verdict,
