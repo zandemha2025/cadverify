@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkDecisionLayout, checkComparison, checkOrderControls, checkRetainedPrice, labelMachine } from "./machine-compare.mjs";
+import { checkAnnualQuote, checkDecisionLayout, checkComparison, checkOrderControls, checkRetainedPrice, labelMachine } from "./machine-compare.mjs";
 
 const rate = (unit, machine, owned) => ({
   quantity: 100, process: "cnc_3axis", material: "6061-T6 Aluminum", unit_cost_usd: unit, owned_in_house: owned,
@@ -164,4 +164,15 @@ test("after opening the saved decision on a phone, all five tabs clear the answe
   }
   assert.throws(() => checkDecisionLayout({ ...view, selected: "In-house" }));
   assert.throws(() => checkDecisionLayout({ ...view, top: 900 }));
+});
+
+test("annual savings must use the price at the declared demand, even if the selected part is cheaper", () => {
+  const estimates = [rate(37.9956, 1, true), { ...rate(33.1107, 1, true), quantity: 1000 }];
+  const preview = "Making it on your mill at $37.9956 each saves $62.0044 each against what you pay.";
+  const annual = "Making it on your mill at $33.1107 each saves $66.8893 each against what you pay, $66,889.30 a year for 1,000 parts.";
+  checkAnnualQuote(preview, estimates, 100);
+  checkAnnualQuote(annual, estimates, 1000);
+  assert.throws(() => checkAnnualQuote(preview + " $62,004.40 a year for 1,000 parts.", estimates, 100));
+  assert.throws(() => checkAnnualQuote(annual.replace("66,889.30", "62,004.40"), estimates, 1000));
+  assert.throws(() => checkAnnualQuote(preview, estimates, 1000));
 });

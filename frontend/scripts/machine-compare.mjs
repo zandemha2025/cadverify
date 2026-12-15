@@ -343,4 +343,61 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   proof.checks.push({ name: proof.current, machineComparisons: evidence, desktopCards, decisions, catalogLabel: label, missingReceiptKeptOriginal: true,
     checksUsed: report.recheck.checks_used, savedMachines: writes.filter(w => w === "add").length,
     uploads: writes.filter(w => w === "upload").length, samePart: true, reopened: true });
+  await checkAnnualSelection(page, base, record, frame, fits, proof);
+}
+
+// The price of 1,000 parts cannot be inferred from the 100-part rate.
+export function checkAnnualQuote(text, estimates, quantity) {
+  const matches = estimates.filter(e => e.quantity === quantity && e.owned_in_house && e.process === "cnc_3axis");
+  assert.equal(matches.length, 1);
+  const cost = matches[0].unit_cost_usd;
+  assert(cost > 0 && cost < 98);
+  assert(text.includes(`at ${expectedUnit(cost)} each saves ${expectedUnit(100 - cost)} each`));
+  if (quantity !== 1000) return assert(!text.includes("a year"));
+  const yearly = (100 - cost) * quantity;
+  const total = yearly.toLocaleString("en-US", { style: "currency", currency: "USD" });
+  assert(text.endsWith(`${total} a year for 1,000 parts.`));
+}
+
+async function checkAnnualSelection(page, base, record, frame, fits, proof) {
+  proof.current = "Compare an order of 100 with the declared demand of 1,000";
+  const context = base + "/api/proxy/part-context/" + record.mesh_hash;
+  const previous = page.url();
+  const selected = new URL(previous);
+  selected.searchParams.set("qty", "100");
+  const trial = async route => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const stored = await response.json();
+    assert.equal(stored.buy_price.usd_each, 6.2);
+    await route.fulfill({ response, json: { ...stored, annual_volume: 1000, resolved_annual_volume: 1000,
+      buy_price: { price_usd: 200, per: 2, usd_each: 100, source: "you" } } });
+  };
+  await page.route(context, trial);
+  try {
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(selected.href, { waitUntil: "domcontentloaded" });
+    const show = button(page, "Show 1,000");
+    const comparison = page.locator(".bp-cmp");
+    await show.waitFor();
+    await comparison.waitFor();
+    checkAnnualQuote(await comparison.innerText(), record.result.estimates, 100);
+    await comparison.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await fits();
+    await frame("annual-before-320");
+    await show.click();
+    await comparison.filter({ hasText: "a year for 1,000 parts" }).waitFor();
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      checkAnnualQuote(await comparison.innerText(), record.result.estimates, 1000);
+      await comparison.evaluate(el => el.scrollIntoView({ block: "center" }));
+      await fits();
+      await frame("annual-matched-" + width);
+    }
+  } finally {
+    await page.unroute(context, trial);
+  }
+  await page.goto(previous, { waitUntil: "domcontentloaded" });
+  await page.locator(".bp-head").getByText("$12.40 per 2 ($6.20 each) · you entered it", { exact: true }).waitFor();
+  proof.checks.push({ name: proof.current, displayOnly: true, annualAt: 1000, withheldAt: 100, originalRestored: true });
 }
