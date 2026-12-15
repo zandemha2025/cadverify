@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import * as measurements from "../measurements.ts";
 import * as names from "../process-names.ts";
 import * as routes from "../routes.ts";
 import * as viewer from "../viewer-access.ts";
@@ -29,7 +30,8 @@ const row = {
   },
 };
 
-function queue() {
+function queue(estimate: { unit_cost_usd: number; quantity: number } | null = null) {
+  const usage = { ...row, estimate };
   let query = "";
   const state = { organization: { org_role: "admin" }, uploadAccess: "ready", checkBlocked: null as string | null };
   const blank = () => null;
@@ -40,11 +42,12 @@ function queue() {
     "lucide-react": new Proxy({}, { get: () => blank }),
     "../shell": { useShell: () => state },
     "@/components/ui/auth-provider": { useAuth: () => ({ user: { id: 7, role: "analyst" } }) },
+    "../measurements": measurements,
     "../routes": routes, "../viewer-access": viewer, "../process-names": names, "./domain": domain, "./batch": batch,
     "./data": {
       useRead: (path: string | null) => ({
-        data: path?.startsWith("/usages?") ? { items: [row], count: 1 }
-          : path?.endsWith("/history") ? { requirements: [] } : path ? row : null,
+        data: path?.startsWith("/usages?") ? { items: [usage], count: 1 }
+          : path?.endsWith("/history") ? { requirements: [] } : path ? usage : null,
       }),
       useOperation: () => ({}),
     },
@@ -79,6 +82,7 @@ test("a saved queue URL follows current access even while the same writable reco
     const standard = mode === "ready";
     const list = show("", mode, readOnly);
     assert.match(list, /Fixture 約/);
+    assert.match(list, /No current estimate/);
     assert.equal(list.includes("Calculate selected uses"), standard);
     assert.equal(list.includes("Register a use"), standard);
     assert.equal(show("new=1", mode, readOnly).includes("Registration form"), standard);
@@ -91,4 +95,14 @@ test("a saved queue URL follows current access even while the same writable reco
     assert.equal(detail.includes("Recalculate this use"), standard);
     assert.equal(detail.includes("Record price evidence"), standard);
   }
+});
+
+test("the queue and the saved use render the same price below a cent", () => {
+  const show = queue({ unit_cost_usd: 0.004, quantity: 10 });
+  const list = show();
+  assert.match(list, /\$0\.004/);
+  assert.match(list, /USD each · 10 units/);
+  const detail = show("usage=" + id);
+  assert.match(detail, /\$0\.004/);
+  assert.match(detail, /Estimated USD each/);
 });
