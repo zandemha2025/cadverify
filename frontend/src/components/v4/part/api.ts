@@ -6,6 +6,7 @@
  */
 import { workspaceFetch } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "@/lib/api-base";
+import { rememberGovernance } from "../records/api";
 import { readPartPrice } from "./checked-record";
 import { isKeptJob } from "./kept-job-model";
 import { waitForKeptJob } from "./kept-job";
@@ -92,6 +93,7 @@ export async function putDisposition(
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(apiProblemDetail(data) ?? apiRecoveryMessage({ status: res.status, payload: data, resource: "decision" }));
+  rememberGovernance(id, data);
   return data as CostDispositionResult;
 }
 

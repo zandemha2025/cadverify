@@ -11,6 +11,7 @@ import * as React from "react";
 import type { CostDecisionDetail } from "@/lib/api";
 import { API_BASE } from "@/lib/api-base";
 import { ConfirmButton } from "../ui";
+import { rememberGovernance } from "../records/api";
 import { staleText } from "../records/words";
 import "./specs.css";
 
@@ -72,7 +73,9 @@ async function call(id: string, method: "POST" | "DELETE", note?: string): Promi
     const d = body?.detail as { message?: string } | string | undefined;
     throw new Error(typeof d === "string" ? d : d?.message ?? `The sign-off wasn't saved (${res.status}).`);
   }
-  return (body ?? {}) as Partial<CostDecisionDetail>;
+  const updated = (body ?? {}) as Partial<CostDecisionDetail>;
+  rememberGovernance(id, updated);
+  return updated;
 }
 
 export function SignOff({ id, gov, onChange }: { id: string | null; gov: CostDecisionDetail | null; onChange: (patch: Partial<CostDecisionDetail>) => void }) {

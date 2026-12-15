@@ -240,6 +240,11 @@ function applyGovernance(id: string, patch: Partial<CostDecisionGovernance> & Li
   patchRecordRow(id, patch as Partial<CostDecisionSummary>);
 }
 
+/** Apply one server reply to both the open detail and any loaded list row. */
+export function rememberGovernance(id: string, record: CostDecisionGovernance): void {
+  applyGovernance(id, pickGovernance(record));
+}
+
 export async function setOutcome(
   id: string,
   input: { disposition: string | null; note?: string; quantity?: number; process?: string; material?: string },
@@ -251,17 +256,17 @@ export async function setOutcome(
     if (input.material) payload.material = input.material;
   }
   const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/disposition`, body("PUT", payload));
-  applyGovernance(id, pickGovernance(res));
+  rememberGovernance(id, res);
 }
 
 export async function approve(id: string, note: string): Promise<void> {
   const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, body("POST", { note: note.trim() || null }));
-  applyGovernance(id, pickGovernance(res));
+  rememberGovernance(id, res);
 }
 
 export async function reopen(id: string): Promise<void> {
   const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, { method: "DELETE" });
-  applyGovernance(id, pickGovernance(res));
+  rememberGovernance(id, res);
 }
 
 const GOV_KEYS: (keyof CostDecisionGovernance)[] = [
