@@ -30,15 +30,26 @@ python3 -ESB scripts/enterprise/queue_receipt.py compare prior/queue.json curren
   --before-sha256 "$prior_pin" --after-sha256 "$current_pin"
 ```
 
-For the first seven days, download the six `case-RUN-ATTEMPT-*` artifacts from the same attempt to an empty directory. Use the source tree and Python 3.12 from the tested revision. Run from the repository root. Supply the numeric run ID and attempt, the 40-character tested revision and an unused output file.
+The six case artifacts expire after seven days. The combined report lasts 14 days. Set `run` and `attempt` to the workflow's numeric IDs and `revision` to the 40-character commit in the report. In a clean checkout of that revision, run the following from the repository root with Python 3.12 and GitHub CLI.
 
 ```sh
-GITHUB_RUN_ID="$run" GITHUB_RUN_ATTEMPT="$attempt" GITHUB_SHA="$revision" \
-  python3 -ESB scripts/enterprise/package_receipts.py verify "$receipts" \
-  "$output" --revision "$revision" --tree "$(git rev-parse 'HEAD^{tree}')"
+(
+  set -eu
+  test "$(git rev-parse HEAD)" = "$revision"
+  work=$(mktemp -d)
+  printf 'Evidence directory %s\n' "$work"
+  gh run download "$run" --pattern "case-$run-$attempt-*" --dir "$work/cases"
+  gh run download "$run" --name "package-evidence-$run-$attempt" --dir "$work/hosted"
+  GITHUB_RUN_ID="$run" GITHUB_RUN_ATTEMPT="$attempt" GITHUB_SHA="$revision" \
+    python3 -ESB scripts/enterprise/package_receipts.py verify "$work/cases" \
+    "$work/packages.json" --revision "$revision" --tree "$(git rev-parse 'HEAD^{tree}')"
+  cmp "$work/packages.json" "$work/hosted/packages.json"
+)
 ```
 
-Compare the result with the combined artifact, retained for 14 days. The command checks consistency between files. It cannot authenticate who provided them. Use the original workflow for provenance. After a failure, rerun all jobs together. Mixing attempts, branches, registry versions or individual case files must fail.
+A successful `cmp` exits silently. Keep the six download folders intact. The browser artifact contains both `browser.json` and `queue.json`. CI also accepts all seven files together in a single directory. Mixing layouts, attempts, revisions or registry versions fails the check.
+
+The comparison establishes that the reports agree byte for byte. Use the original workflow to confirm their provenance. If an attempt fails, rerun all jobs together.
 
 ## Maintain the checks
 

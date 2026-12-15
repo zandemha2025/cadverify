@@ -203,12 +203,35 @@ def collect(stage, path, revision):
     return receipt(stage, metadata, links[stage], counts)
 
 
+def receipt_files(folder, metadata):
+    """CI merges the seven files. GitHub CLI keeps a folder per artifact."""
+    require(folder.is_dir() and not folder.is_symlink(), "Expected an evidence directory")
+    groups = {stage: [stage] for stage in (*STAGES, "recovery", "reference")}
+    groups["browser"].append("queue")
+    flat = {name: folder / f"{name}.json" for group in groups.values() for name in group}
+    entries = set(folder.iterdir())
+    if entries == set(flat.values()):
+        return flat
+
+    prefix = f"case-{metadata['run_id']}-{metadata['attempt']}-"
+    downloads = {folder / (prefix + stage): names for stage, names in groups.items()}
+    require(entries == set(downloads), "Expected one complete set of case artifacts for this attempt")
+    paths = {}
+    for directory, names in downloads.items():
+        require(directory.is_dir() and not directory.is_symlink(), "Expected a case artifact directory")
+        files = {name: directory / f"{name}.json" for name in names}
+        require(set(directory.iterdir()) == set(files.values()), "Unexpected case artifact contents")
+        paths.update(files)
+    return paths
+
+
 def verify(folder, revision, tree):
     """Reconstruct each receipt from reviewed links rather than trusting the collector's package claims."""
     metadata, links = manifest(revision)
+    files = receipt_files(folder, metadata)
     packages = {key: {"tests": [], "browser": []} for key in IDS}
     for stage in STAGES:
-        data = decode(read(folder / f"{stage}.json"))
+        data = decode(read(files[stage]))
         require(isinstance(data, dict) and isinstance(data.get("packages"), dict)
                 and set(data["packages"]) == set(links[stage]), f"Missing or unexpected {stage} package")
         counts = Counter()
@@ -221,13 +244,13 @@ def verify(folder, revision, tree):
         require(digest(data) == digest(expected), f"Inconsistent {stage} receipt")
         for key, rows in expected["packages"].items():
             packages[key]["browser" if stage == "browser" else "tests"].extend(rows)
-    rehearsal = decode(read(folder / "recovery.json"))
+    rehearsal = decode(read(files["recovery"]))
     checked = verify_summary(rehearsal, revision, tree, metadata["run_id"], metadata["attempt"])
     for key, actions in checked.items():
         packages[key]["recovery"] = actions
-    queue = decode(read(folder / "queue.json"))
+    queue = decode(read(files["queue"]))
     packages["U09"]["queue"] = verify_queue(queue, revision, tree, metadata["run_id"], metadata["attempt"])
-    native = decode(read(folder / "reference.json"))
+    native = decode(read(files["reference"]))
     packages["E02"]["native"] = verify_reference(native, revision, tree, metadata["run_id"], metadata["attempt"])
     return {**metadata, "tree": tree, "recovery_sha256": rehearsal["sha256"], "reference_sha256": native["sha256"],
             "queue_sha256": queue["sha256"], "package_count": len(packages), "packages": packages,

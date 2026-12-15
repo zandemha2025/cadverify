@@ -135,6 +135,60 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual({t["test"] for t in report["packages"]["Q01"]["tests"]}, {LAB, FRONT})
         self.assertNotIn("different suite", json.dumps(report))
 
+    def download(self):
+        self.generate()
+        folder = self.base / "download"
+        for path in self.folder.iterdir():
+            group = "browser" if path.stem == "queue" else path.stem
+            target = folder / f"case-893-2-{group}"
+            target.mkdir(parents=True, exist_ok=True)
+            (target / path.name).write_bytes(path.read_bytes())
+        return folder
+
+    def test_six_downloaded_artifacts_produce_the_same_report_as_the_flat_ci_input(self):
+        download = self.download()
+        output = self.base / "packages.json"
+        self.assertEqual(proof.main(["verify", str(download), str(output), "--revision", REV, "--tree", TREE]), 0)
+        self.assertEqual(json.loads(output.read_text()), proof.verify(self.folder, REV, TREE))
+
+    def test_join_requires_exactly_one_layout_for_the_requested_attempt(self):
+        download = self.download()
+        backend = download / "case-893-2-backend"
+        for wrong in ("case-894-2-backend", "case-893-3-backend", "backend"):
+            other = backend.rename(download / wrong)
+            with self.assertRaises(proof.Invalid):
+                proof.verify(download, REV, TREE)
+            other.rename(backend)
+        for folder in (self.folder, download, backend):
+            extra = folder / ("backend.json" if folder == download else "other.json")
+            extra.write_bytes((backend / "backend.json").read_bytes())
+            with self.assertRaises(proof.Invalid):
+                proof.verify(folder, REV, TREE)
+            extra.unlink()
+        (download / "case-893-2-browser/queue.json").rename(backend / "queue.json")
+        with self.assertRaises(proof.Invalid):
+            proof.verify(download, REV, TREE)
+
+    def test_download_checks_the_files_inside_each_artifact(self):
+        download = self.download()
+        frontend = download / "case-893-2-frontend"
+        path = frontend / "frontend.json"
+        path.write_text(path.read_text().replace(REV, "b" * 40))
+        with self.assertRaises(proof.Invalid):
+            proof.verify(download, REV, TREE)
+        path.unlink()
+        path.symlink_to(self.folder / "frontend.json")
+        with self.assertRaises(proof.Invalid):
+            proof.verify(download, REV, TREE)
+        path.unlink()
+        frontend.rmdir()
+        original = self.base / "frontend-original"
+        original.mkdir()
+        (original / "frontend.json").write_bytes((self.folder / "frontend.json").read_bytes())
+        frontend.symlink_to(original, target_is_directory=True)
+        with self.assertRaises(proof.Invalid):
+            proof.verify(download, REV, TREE)
+
     def test_no_queue_trace_no_complete_report(self):
         self.generate()
         path = self.folder / "queue.json"
