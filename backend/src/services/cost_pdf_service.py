@@ -13,6 +13,7 @@ import hashlib
 import logging
 import os
 import re
+from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
@@ -23,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src import __version__ as _app_version
 from src.auth.org_context import caller_org_subquery
 from src.db.models import CostDecision
+from src.money import unit_dollars
 from src.services.pdf_service import _format_number, _process_name
 
 logger = logging.getLogger("cadverify.cost_pdf")
@@ -70,26 +72,27 @@ _jinja_env = Environment(
 )
 
 
-def _format_money(value) -> str:
-    """Format a number as USD, tolerating None/'N/A'. Cents round half-up on the
-    stored number, as the screen does (src.costing.footing): $0.175 reads $0.18 in
-    both, not $0.17 here and $0.18 there."""
+def _format_money(value, *, unit=False) -> str:
+    """Keep printed line precision. Other dollar amounts default to half-up cents."""
+    if isinstance(value, Decimal):
+        return f"${value:,f}"
     if value is None or value == "N/A":
         return "N/A"
     try:
         from src.costing.footing import cents
 
+        if unit:
+            return unit_dollars(float(value))
         return f"${cents(float(value)) / 100:,.2f}"
     except (ValueError, TypeError, ArithmeticError):
         return str(value)
 
 
 def _footed(estimate) -> dict:
-    """An estimate's lines to the cent with the Rounding line that makes them add up (ce-01)."""
-    from src.costing.footing import footed_items
+    from src.costing.footing import printed_items
 
     e = estimate or {}
-    return footed_items(e.get("line_items") or {}, e.get("unit_cost_usd"))
+    return printed_items(e.get("line_items") or {}, e.get("unit_cost_usd"))
 
 
 def _line_keys(estimates) -> list:

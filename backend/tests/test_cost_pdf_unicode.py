@@ -176,7 +176,51 @@ def test_cost_pdf_keeps_table_row_together_at_page_boundary(tmp_path):
     assert all(p.count("ROWSTART") == p.count("ROWEND") == p.count("$3.80") for p in table_pages), "keep each table row on one page"
 
 
-def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path):
+def _fractional_estimate():
+    return {
+        "process": "fdm", "material": "PLA", "quantity": 100000, "dfm_ready": True,
+        "unit_cost_usd": 0.0149, "fixed_cost_usd": 400, "variable_cost_usd": 0.0109,
+        "confidence": {"low_usd": 0.0099, "high_usd": 0.0199, "level": 0.8,
+                       "half_width_pct": 33.6, "basis": "Synthetic rates", "validated": False},
+        "line_items": {"machine": 0.004, "labor": 0.0109}, "drivers": [],
+        "est_error_band_pct": 33.6, "dfm_blockers": [],
+        "lead_time": {"components": {}, "low_days": 4, "high_days": 8},
+    }
+
+
+def test_text_report_and_print_table_preserve_the_charged_fractions():
+    from src.costing.report import render_text
+
+    decision = _decision()
+    line = _fractional_estimate()
+    decision.result_json = {"estimates": [line]}
+    report = SimpleNamespace(filename="part.stl", geometry={"bbox_mm": [1, 1, 1], "watertight": True,
+                             "volume_cm3": 0.001, "face_count": 12}, status="OK", material_class="polymer",
+                             estimates=[line], decision=None, assumptions=[], notes=[], engine_feasibility=[])
+    html = render_cost_html(decision)
+    text = render_text(report)
+    for price in ("$0.0149", "$0.0109", "$0.0040", "$0.0099", "$0.0199"):
+        assert price in text and price in html
+    assert "rounded to cents" not in html
+
+
+def test_low_cost_pdf_keeps_its_prices_in_print(tmp_path):
+    pdftotext = shutil.which("pdftotext")
+    if not pdftotext:
+        pytest.skip("pdftotext is required for printed amount coverage")
+    decision = _decision()
+    decision.result_json = {"estimates": [_fractional_estimate()]}
+    output = tmp_path / "unit-price.pdf"
+    output.write_bytes(_render_cost_pdf_sync(decision))
+    text = subprocess.run([pdftotext, "-layout", str(output), "-"],
+                          check=True, capture_output=True, text=True).stdout
+    assert text.count("$0.0149") >= 2
+    for amount in ("$0.0040", "$0.0109", "$0.0099", "$0.0199"):
+        assert amount in text
+
+
+@pytest.mark.parametrize("unit,material", [(6000, 0.02), (6000.004, 0.024)])
+def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path, unit, material):
     pdftotext = shutil.which("pdftotext")
     if not pdftotext:
         pytest.skip("pdftotext is required for PDF column-boundary regression coverage")
@@ -184,9 +228,9 @@ def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path):
     decision = _decision()
     decision.result_json = {"estimates": [{
         "process": "injection_molding", "material": "PP (Polypropylene)",
-        "quantity": 10000, "unit_cost_usd": 6000,
+        "quantity": 10000, "unit_cost_usd": unit,
         "line_items": {
-            "nre": 105, "labor": 17.50, "machine": 3.17, "material": 0.02,
+            "nre": 105, "labor": 17.50, "machine": 3.17, "material": material,
             "inspection": 28, "consumables": 0.16, "amortized_fixed": 5791.10,
             "min_charge_floor": 55.05,
         },
