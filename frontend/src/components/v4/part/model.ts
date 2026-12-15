@@ -702,14 +702,14 @@ export function costLines(e: CostEstimate | null | undefined): CostLine[] {
       if (d && folded && l.key === "amortized_fixed") {
         // Priced before tooling was its own line: this one holds the setup and the tool's share.
         const tool = byName.get("tooling_cost");
-        return { ...driverLine(d, e.quantity, l.cents / 100), name: `Setup and tooling, shared over ${qtyWord(e.quantity)}`, how: `${d.source}; ${tool?.source ?? ""} ÷ ${qtyWord(e.quantity)}` };
+        return { ...driverLine(d, e.quantity, l.usd), name: `Setup and tooling, shared over ${qtyWord(e.quantity)}`, how: `${d.source}; ${tool?.source ?? ""} ÷ ${qtyWord(e.quantity)}` };
       }
-      if (d) return driverLine(d, e.quantity, l.cents / 100);
-      return { key: l.key, name: l.key.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()), value: l.cents / 100, src: { kind: "typ" as const, label: "Typical" }, how: "", band: "no stated band" };
+      if (d) return driverLine(d, e.quantity, l.usd);
+      return { key: l.key, name: l.key.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()), value: l.usd, src: { kind: "typ" as const, label: "Typical" }, how: "", band: "no stated band" };
     })
     .sort((a, b) => b.value - a.value);
-  if (f.roundingCents && f.isRounding) {
-    lines.push({ key: ROUNDING_KEY, name: "Rounding", value: f.roundingCents / 100, src: { kind: "typ", label: "Arithmetic" }, how: roundingWords(f), band: "the lines rounded to the cent" });
+  if (f.adjustment && f.isRounding) {
+    lines.push({ key: ROUNDING_KEY, name: "Rounding", value: f.adjustment, src: { kind: "typ", label: "Arithmetic" }, how: roundingWords(f), band: f.places === 4 ? "four decimal places" : "the lines rounded to the cent" });
   }
   return lines;
 }

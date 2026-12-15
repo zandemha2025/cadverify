@@ -1,21 +1,15 @@
-/**
- * Cost lines that add up to the unit cost to the cent (ce-01): the screen's twin of
- * backend/src/costing/footing.py, which the PDF line table and the CSV use.
- *
- * The engine keeps each line to four decimals and rounds the unit cost once, from
- * the unrounded sum, so lines rounded one by one can miss it by a cent or two
- * ($0.70 + 17.50 + 15.69 + 0.52 + 1.23 + 0.78 + 0.26 = $36.68 against $36.69).
- * Each line is rounded on its own, so it still matches its own formula, and a
- * visible Rounding line carries the difference: the column adds up.
- */
-
+/** Reconcile a printed unit price the same way as the two CSVs and PDF in costing/footing.py. */
 export const ROUNDING_KEY = "rounding";
 
-/** Dollars as whole cents, half-up on the decimal form (as toLocaleString shows them: 1.225 → 1.23). */
-export function cents(v: number): number {
+function scaled(v: number, places: 2 | 4) {
   if (!Number.isFinite(v)) return 0;
-  const x = Number((Math.abs(v) * 100).toPrecision(12));
-  return Math.sign(v) * Math.round(x);
+  // Shift the decimal string first. Multiplying 1.005 by 100 loses the half step.
+  const [digits, exponent = "0"] = Math.abs(v).toString().split("e");
+  return Math.sign(v) * Math.round(Number(digits + "e" + (Number(exponent) + places)));
+}
+
+export function cents(v: number): number {
+  return scaled(v, 2);
 }
 
 /** The engine driver that explains a line (its formula, tag and band). */
@@ -38,43 +32,43 @@ export function foldedTooling(e: { line_items?: Record<string, number> | null; d
   return "amortized_fixed" in items && !("tooling" in items) && (e.drivers ?? []).some((d) => d.name === "tooling_cost");
 }
 
-export interface FootedLine {
-  key: string;
-  /** The line's own value as the engine keeps it (four decimals). */
-  usd: number;
-  /** The line rounded to the cent, as printed. */
-  cents: number;
-}
-
 export interface Footing {
-  lines: FootedLine[];
-  /** Cents that make the printed lines add up to the printed unit cost (0 when they already do). */
-  roundingCents: number;
-  /** False when the gap is more than rounding can make (half a cent a line, and the unit's own):
-   *  the lines then don't account for the price, and nothing may say they add up. */
+  lines: { key: string; usd: number }[];
+  places: 2 | 4;
+  unit: number;
+  adjustment: number;
   isRounding: boolean;
-  unitCents: number;
-  /** The lines added unrounded ("$36.6878"), for the words under the Rounding line. */
   exactSum: number;
+  printedSum: number;
 }
 
-/** The lines in cents and the rounding that makes them add up to `unit`. A line of exactly $0 is left out. */
 export function footLines(items: Record<string, number> | null | undefined, unit: number): Footing {
-  const lines: FootedLine[] = [];
+  const places = cents(unit) / 100 === unit ? 2 : 4;
+  const scale = 10 ** places;
+  const lines: Footing["lines"] = [];
   let exactSum = 0;
+  let printed = 0;
   for (const [key, usd] of Object.entries(items ?? {})) {
-    if (typeof usd !== "number" || !Number.isFinite(usd) || usd === 0) continue;
-    lines.push({ key, usd, cents: cents(usd) });
+    if (!Number.isFinite(usd) || usd === 0) continue;
+    const amount = scaled(usd, places);
+    lines.push({ key, usd: amount / scale });
+    printed += amount;
     exactSum += usd;
   }
-  const unitCents = cents(unit);
-  const roundingCents = unitCents - lines.reduce((s, l) => s + l.cents, 0);
-  return { lines, roundingCents, isRounding: Math.abs(roundingCents) <= Math.ceil((lines.length + 1) / 2), unitCents, exactSum };
+  const price = scaled(unit, places);
+  // At most half the last printed digit can be lost in rounding the sum.
+  const error = Number.EPSILON * Math.max(1, Math.abs(unit)) * lines.length;
+  const isRounding = Math.abs(exactSum - price / scale) <= 0.5 / scale + error;
+  return {
+    lines, places, unit: price / scale, isRounding, adjustment: (price - printed) / scale,
+    exactSum, printedSum: printed / scale,
+  };
 }
 
-/** "Each line is rounded to the cent; unrounded they add to $36.6878, which is $36.69." */
 export function roundingWords(f: Footing): string {
   const usd = (v: number, d: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
-  if (!f.isRounding) return `The lines add to ${usd(f.exactSum, 4)}, not ${usd(f.unitCents / 100, 2)}: they don’t account for the price.`;
-  return `Each line is rounded to the cent; unrounded they add to ${usd(f.exactSum, 4)}, which is ${usd(f.unitCents / 100, 2)}.`;
+  const unit = usd(f.unit, f.places);
+  if (!f.isRounding) return `The source lines add to ${usd(f.exactSum, 4)}. Check the difference from ${unit}.`;
+  if (f.places === 4) return `Each line shows four decimal places. The original amounts add up to ${unit} per part.`;
+  return `We round each line to the nearest cent. Left unrounded they add to ${usd(f.exactSum, 4)}, which is ${unit}.`;
 }

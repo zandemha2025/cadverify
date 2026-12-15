@@ -422,10 +422,10 @@ export function costLines(e: CostEstimate | null | undefined): CostLine[] {
   const byName = new Map((e.drivers ?? []).map((d) => [d.name, d]));
   const out: CostLine[] = f.lines.map((l) => {
     const d = byName.get(lineDriver(l.key));
-    if (d && l.key === "amortized_fixed" && foldedTooling(e)) return { ...asLine(d, l.cents / 100), label: "Setup and tooling" };
-    return d ? asLine(d, l.cents / 100) : { key: l.key, label: driverLabel(l.key), usd: l.cents / 100, src: "typ", srcLabel: "Typical", source: "" };
+    if (d && l.key === "amortized_fixed" && foldedTooling(e)) return { ...asLine(d, l.usd), label: "Setup and tooling" };
+    return d ? asLine(d, l.usd) : { key: l.key, label: driverLabel(l.key), usd: l.usd, src: "typ", srcLabel: "Typical", source: "" };
   });
-  if (f.roundingCents && f.isRounding) out.push({ key: ROUNDING_KEY, label: "Rounding", usd: f.roundingCents / 100, src: "typ", srcLabel: "Arithmetic", source: roundingWords(f) });
+  if (f.adjustment && f.isRounding) out.push({ key: ROUNDING_KEY, label: "Rounding", usd: f.adjustment, src: "typ", srcLabel: "Arithmetic", source: roundingWords(f) });
   return out;
 }
 

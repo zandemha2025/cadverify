@@ -502,7 +502,7 @@ test("sum check: her pocket block's lines foot to the cent with a Rounding line 
   const sc = sumCheck(e);
   assert.ok(sc.coherent);
   assert.equal(sc.sum.toFixed(2), "36.69");
-  assert.equal(sc.note, "Each line is rounded to the cent; unrounded they add to $36.6878, which is $36.69.");
+  assert.equal(sc.note, "We round each line to the nearest cent. Left unrounded they add to $36.6878, which is $36.69.");
   // 5-axis at 100: the lines read $50.16 against $50.15, so Rounding is −$0.01.
   const five = { ...e, unit_cost_usd: 50.15, line_items: { nre: 1.05, labor: 17.5, machine: 26.9374, material: 0.9574, inspection: 2.0125, consumables: 1.3469, amortized_fixed: 0.35 } };
   assert.equal(lineRows(five).at(-1)!.v, -0.01);
