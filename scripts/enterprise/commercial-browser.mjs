@@ -669,7 +669,7 @@ async function supplierReview(workspace, fx) {
       signed.data.signoff?.by && !signed.data.signoff.stale && retry.data.approved_at === signed.data.approved_at &&
       old?.quantity === 50 && old.usd_each === 0.004 && old.price_source === "you" &&
       retry.data.signoff?.stale_reason === "supplier_basis_changed" &&
-      blocked.status === 409 && blocked.data?.detail?.code === "supplier_basis_changed",
+      blocked.status === 409 && blocked.data?.code === "supplier_basis_changed",
   );
   const history = await req(p, "cost-decisions?mesh_hash=" + fx.micro);
   const detail = await req(p, record);
@@ -746,7 +746,7 @@ async function supplierReview(workspace, fx) {
   const kept = await req(p, record);
   rec(
     "A different price between review and save leaves the old decision intact",
-    moved.status === 200 && refused.detail?.code === "supplier_price_changed" &&
+    moved.status === 200 && refused.code === "supplier_price_changed" &&
       kept.data?.disposition_basis?.usd_each === 0.004 && kept.data.approved_at === signed.data.approved_at &&
       kept.data.signoff?.stale && kept.data.disposition_updated_at === signed.data.disposition_updated_at &&
       await warning.isVisible(),
@@ -772,7 +772,7 @@ async function supplierReview(workspace, fx) {
   const note = sheet.getByLabel(/Why, and what would change it/);
   rec(
     "A change to the rationale blocks approval until the buyer reads it again",
-    changedNote.status === 200 && rejected.detail?.code === "decision_changed" && wasWarned &&
+    changedNote.status === 200 && rejected.code === "decision_changed" && wasWarned &&
       unsigned.data?.signoff === null && unsigned.data.approval_status === "unreviewed" &&
       unsigned.data.disposition_updated_at !== revised.disposition_updated_at &&
       unsigned.data.disposition_updated_at === changedNote.data.disposition_updated_at &&
