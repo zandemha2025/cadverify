@@ -44,10 +44,13 @@ git diff 0d98fa0fec533f0fbce61c154f7e1f5ccdf9bf31 -- \
   backend/src/services/{release_programs,tenant_controls,part_context_service,part_signature_service}.py \
   backend/src/services/{cost_decision_service,signoff_service}.py \
   scripts/enterprise/{Release.tla,Release.cfg,release-view.mjs,NamedRelease.tla,NamedRelease.cfg,named-view.mjs,ReleaseAuthority.tla,ReleaseAuthority.cfg,authority-view.mjs,prove.sh,chart-release.sh,verify.sh,check_release_guard.py} \
+  backend/tests/test_supplier_decision_basis.py scripts/e2e/cost-governance-draft-validation.mjs \
   backend/src/services/{usage_access,usage_service,usage_reviews,quality}.py backend/src/jobs/release_tasks.py
 ```
 
 ### Release
+
+A request from an open workspace tab needs the two review timestamps from the displayed record. Both can be null on a new decision. The API returns 409 with `decision_review_required` when the tab sends no review. A stale pair fails under the record lock with `decision_changed`. A rejected write leaves the release state unchanged. The model starts from the saved decision. It does not check browser requests. Use `test_supplier_decision_basis.py` and the hosted order journey for this boundary. Clients outside a bound browser session can still omit the review.
 
 `NoReleaseWithoutReview` covers one package, one short ID and the buyer archive. Review eligibility and agreement with the signed supplier terms may change independently during archive preparation. The active program rule remains stable under the transaction lock. A fresh ID starts a separate run.
 
