@@ -157,7 +157,8 @@ export function Pilot({ plan, usage, saved, preview, writable, busy, dirty, pend
   const aligns = !!usage && (!plan.usage_id || plan.report.sector.reference_matches === false);
   const editable = writable && !busy && !dirty && !reading;
   const same = saved && !saved.stale && saved.input_sha256 === plan.input_sha256;
-  const canUpload = !!chosen && same && !aligns && !plan.report.sector.process_review;
+  const gap = plan.report.sector.fixture_gap;
+  const canUpload = !!chosen && same && !aligns && !plan.report.sector.process_review && !gap;
   const updates = rowsAt(saved, ["source_changes"]);
   const order = readPath(plan.inputs, ["tooling", "order"]);
   if (
@@ -227,7 +228,8 @@ export function Pilot({ plan, usage, saved, preview, writable, busy, dirty, pend
           <p>Rerun with the current exports and save a new version for review.</p>
         </div>
       )}
-      {aligns && usage && writable && (
+      {gap && <p role="status">Check fixture assignments in Results before comparing returned records.</p>}
+      {aligns && !gap && usage && writable && (
         <div>
           <h3>Compare the saved part with this simulation</h3>
           <p>
@@ -297,7 +299,7 @@ export function Pilot({ plan, usage, saved, preview, writable, busy, dirty, pend
           {!!route && (!chosen || plan.report.sector.process_review) && (
             <p role="status">Check paired yield and process eligibility before attaching a returned file.</p>
           )}
-          {!!chosen && !plan.report.sector.process_review && !saved?.stale && !canUpload && (
+          {!!chosen && !gap && !plan.report.sector.process_review && !saved?.stale && !canUpload && (
             <p role="status">
               {trial
                 ? "Save this comparison as a new version."

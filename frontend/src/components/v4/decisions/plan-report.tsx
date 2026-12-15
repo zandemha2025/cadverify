@@ -14,6 +14,7 @@ import { titleCase } from "./domain";
 import {
   describeImpact,
   financeView,
+  fixtureChecks,
   inspectionComparisons,
   invoiceComparison,
   calendarWeeks,
@@ -254,13 +255,44 @@ function Stock({ plan }: { plan: Simulation }) {
   );
 }
 
-function Tools({ plan, invoice }: { plan: Simulation; invoice: ReturnType<typeof invoiceComparison> }) {
+function Tools({ plan, invoice, edit }: {
+  plan: Simulation;
+  invoice: ReturnType<typeof invoiceComparison>;
+  edit?: EditField;
+}) {
   const result = invoice?.sector ?? plan.report.sector;
+  const gap = result.fixture_gap;
+  const checks = fixtureChecks(plan.inputs, gap);
   const hasBid = !!readPath(plan.inputs, ["tooling", "bid"]);
   const noTarget = readPath(plan.inputs, ["tooling", "target_cents_per_pair"]) === null;
   const unscoped = !!readPath(result, ["bid_missing"]) && readPath(result, ["converted_bid_cents"]) != null;
   return (
     <>
+      {gap && (
+        <section className="desk-warning" aria-label="Fixture coverage" dir="ltr">
+          <h3>Check both sides on fixture <bdi>{gap.fixture}</bdi></h3>
+          {!!gap.sizes.length && <p>Missing pairs by size · <bdi>{gap.sizes.join(", ")}</bdi>.</p>}
+          <p>Check the left and right assignments for the ordered size and market. Delivery is on hold.</p>
+          {!!readPath(plan.inputs, ["sheets", "uses"]) && (
+            <p>Replace the family worksheet or detach it from this draft before running edited rows.</p>
+          )}
+          <ul className="desk-list">
+            {checks.map((row) => (
+              <li className="desk-spread" key={row.index}>
+                <span>
+                  <bdi>{row.id}</bdi> · Size <bdi>{row.size}</bdi> · <bdi>{row.market}</bdi> · Fixture <bdi>{row.fixture}</bdi>
+                </span>
+                {edit && (
+                  <button className="btn sm" type="button" aria-label={"Review fixture for " + row.id}
+                    onClick={() => edit(["tooling", "uses", row.index, "fixture"])}>
+                    Review fixture
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <h3>Pairs and tool life</h3>
       <Facts
         values={{
@@ -270,6 +302,7 @@ function Tools({ plan, invoice }: { plan: Simulation; invoice: ReturnType<typeof
           available_cycles: readPath(result, ["available_cycles"]),
           distinct_uses: readPath(result, ["use_count"]),
           affected_uses: readPath(result, ["affected_uses"]),
+          ...(result.conflict_ids?.length ? { conflicting_uses: result.conflict_ids } : {}),
         }}
       />
       <p>
@@ -402,6 +435,11 @@ function Tools({ plan, invoice }: { plan: Simulation; invoice: ReturnType<typeof
                     : "Modeled arrival · " + shiftCalendar(row.calendar.arrival_min)}
                   {row.calendar.late ? " · After launch" : ""}
                 </p>
+                {row.short_min > 0 && (
+                  <p className="desk-warning" dir="ltr">
+                    The shift needs {row.short_min} more {row.short_min === 1 ? "minute" : "minutes"} for this option.
+                  </p>
+                )}
                 <Schedule result={row.calendar} />
               </details>
             ) : (
@@ -721,7 +759,7 @@ export function PlanReportView({
               ))}
             </section>
           )}
-          {plan.sector === "spares" ? <Stock plan={plan} /> : <Tools plan={plan} invoice={invoice} />}
+          {plan.sector === "spares" ? <Stock plan={plan} /> : <Tools plan={plan} invoice={invoice} edit={edit} />}
           <details className="desk-fold">
             <summary>All measurements and denominators</summary>
             <MetricList rows={r.metrics} report={r} prior={prior?.report} />

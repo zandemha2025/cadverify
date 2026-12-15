@@ -551,3 +551,35 @@ test("station messages keep the reported shortfall separate from an unknown amou
     { station: longName, detail: "Confirm job time and free minutes" },
   ]);
 });
+
+test("a planner can reach and correct the fixture for one pair without moving the family", async () => {
+  const { exercises, fieldEdits } = await import("./plan-exercises.ts");
+  const { fixtureChecks } = await import("./simulation.ts");
+  const other = "幅 · " + "فحص".repeat(22);
+  const uses = Array.from({ length: 104 }, (_, i) => ({
+    id: "variant-" + i, fixture: i < 102 ? "F-02" : other,
+    size: i < 102 ? "S" : "M", market: "NA", side: i % 2 ? "R" : "L",
+  }));
+  const inputs = { tooling: { uses } };
+  const gap = { fixture: "F-02", uses: ["variant-102"], sizes: ["M"] };
+  const checks = fixtureChecks(inputs, gap);
+  assert.deepEqual(checks.map((r) => r.index), [102]);
+  assert.equal(checks[0].id, "variant-102");
+  assert.equal(checks[0].fixture, other);
+  assert.deepEqual(fixtureChecks(inputs, { ...gap, uses: [] }).map((r) => r.index), [102]);
+  assert.deepEqual(fixtureChecks(inputs, undefined), []);
+  const fields: import("./plan-exercises.ts").Control[] = [];
+  exercises(inputs, (name) => (path, label, kind = "count", allowUnknown = false) => {
+    if (name === "Fixture assignments") fields.push({ path, label, kind, allowUnknown });
+  });
+  assert.equal(fields.length, 104);
+  assert.equal(fields[102].label, "variant-102 · fixture ID");
+  const form = new FormData();
+  for (const index of [102, 103]) form.set("plan_0_" + index, "F-02");
+  const changes = fieldEdits([{ label: "Fixture assignments", fields }], inputs, form, () => assert.fail());
+  assert.equal(changes.length, 2);
+  const corrected = applyEdits(inputs, changes);
+  assert.equal(corrected.tooling.uses[103].fixture, "F-02");
+  assert.deepEqual(corrected.tooling.uses.slice(0, 102), inputs.tooling.uses.slice(0, 102));
+  assert.equal(inputs.tooling.uses[103].fixture, other);
+});

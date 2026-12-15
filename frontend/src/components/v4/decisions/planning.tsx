@@ -643,8 +643,8 @@ function Model({
       )}
       {saved?.recheck_footwear && (
         <p className="desk-warning">
-          Recheck weekly demand, material availability, tool reservations and transfer evidence. Verify the
-          bid covers each use. Run the assumptions again and save a new version before using the result.
+          Recheck weekly demand, fixture assignments, shift time and transfer evidence. Verify material
+          availability, reservations and bid coverage. Run again and save a new version before using the result.
         </p>
       )}
       {saved?.stale &&

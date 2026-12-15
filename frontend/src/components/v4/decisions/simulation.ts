@@ -242,6 +242,8 @@ export type SectorResult = {
   downtime_hold?: string;
   location_conflicts?: string[];
   scope_eligible?: boolean;
+  fixture_gap?: { fixture: string; uses: string[]; sizes: string[] };
+  conflict_ids?: string[];
   process_review?: boolean;
   reference_matches?: boolean;
   calendar_hold?: string;
@@ -745,6 +747,25 @@ export function metricText(metric: Metric) {
   if (money && money[1] !== "HHI") return exactMoney(metric.value, money[1]) + (money[2] ?? "");
   return metric.value + " " + metric.unit;
 }
+
+/** Jump to each named use, or the first row of an uncovered size without a named order line. */
+export function fixtureChecks(inputs: Inputs, gap: SectorResult["fixture_gap"]) {
+  if (!gap) return [];
+  const uses = rowsAt(inputs, ["tooling", "uses"]);
+  const wanted = new Set(gap.uses);
+  const sizes = new Set(gap.sizes);
+  for (const use of uses) {
+    if (wanted.has(String(use.id))) sizes.delete(String(use.size));
+  }
+  return uses.flatMap((use, index) => {
+    const id = String(use.id);
+    const size = String(use.size);
+    if (!wanted.has(id) && !sizes.has(size)) return [];
+    sizes.delete(size);
+    return [{ id, index, size, market: String(use.market), fixture: String(use.fixture) }];
+  });
+}
+
 export function stationGaps(result: SectorResult) {
   return Object.entries(result.overload_min ?? {}).flatMap(([station, minutes]) => {
     if (minutes === 0) return [];

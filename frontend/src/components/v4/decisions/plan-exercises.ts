@@ -123,12 +123,17 @@ export function exercises(inputs: Inputs, group: GroupBuilder) {
       "Change the trial revision to find the styles and sizes that need another look.",
     );
     links(["tooling", "tool", "revision"], "Fixture revision", "text");
+    const assignments = group(
+      "Fixture assignments",
+      "Check both sides of each ordered pair against the fixture record. Keep other sizes and markets on their own fixtures.",
+    );
     const references = group("Tool and geometry references");
     references(["tooling", "tool", "serial"], "Tool serial number", "text");
     references(["tooling", "tool", "site"], "Current tool site", "text");
     references(["tooling", "tool", "fixture"], "Fixture ID", "text", true);
     rowsAt(inputs, ["tooling", "uses"]).forEach((row, i) => {
       const id = String(row.id) + " · ";
+      assignments(["tooling", "uses", i, "fixture"], id + "fixture ID", "text");
       links(["tooling", "uses", i, "revision"], id + "revision", "text");
       links(["tooling", "uses", i, "style"], id + "style", "text");
       links(["tooling", "uses", i, "market"], id + "market", "text");
