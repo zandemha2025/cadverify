@@ -397,7 +397,9 @@
       "The new supplier price needs its own decision and signature",
       "The refreshed report retains the newly signed supplier decision",
       "A different price between review and save leaves the old decision intact",
-      "A change to the rationale blocks approval until the buyer reads it again"
+      "A change to the rationale blocks approval until the buyer reads it again",
+      "A failed review in Records cannot record an empty supplier price",
+      "Canceling a supplier review leaves the draft and the signed record intact"
     ],
     "artifact": "history-320.png"
   },

@@ -802,4 +802,43 @@ async function supplierReview(workspace, fx) {
       !after.d.signoff.stale && !(await after.row.textContent()).includes("Out of date") &&
       (await after.row.textContent()).includes(approved.signoff.by),
   );
+
+  await p.goto("/app/parts/records/" + fx.micro_id);
+  const detailSheet = p.getByRole("complementary", { name: "The selected record" });
+  await detailSheet.getByText("Saved supplier terms", { exact: true }).waitFor();
+  const draft = detailSheet.getByLabel("Outcome note", { exact: true });
+  const reason = "Compare a second source — قيد المراجعة · 共同工場";
+  await draft.fill(reason);
+  await p.route(read, fail);
+  await detailSheet.getByRole("radio", { name: "Keep buying from our supplier" }).click();
+  const review = detailSheet.getByRole("group", { name: "Review supplier terms" });
+  const retryPrice = button(review, "Retry price");
+  await retryPrice.waitFor();
+  rec(
+    "A failed review in Records cannot record an empty supplier price",
+    (await review.innerText()).includes("Nothing has been recorded") &&
+      !(await button(review, "Record supplier choice").count()) &&
+      !(await button(review, "Record without price").count()),
+  );
+  await p.unroute(read, fail);
+  await retryPrice.click();
+  const confirm = button(review, "Record supplier choice");
+  await confirm.waitFor();
+  for (const width of [1280, 320]) {
+    await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    await review.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await view(p, "supplier-record-" + width);
+  }
+  const terms = await review.innerText();
+  await button(review, "Cancel").click();
+  await review.waitFor({ state: "hidden" });
+  const untouched = await req(p, record);
+  rec(
+    "Canceling a supplier review leaves the draft and the signed record intact",
+    /\b50 parts\b/.test(terms) && terms.includes("$0.05 each · you entered it") &&
+      (await draft.inputValue()) === reason && untouched.status === 200 &&
+      untouched.data.disposition_note === replacement && untouched.data.approved_at === approved.approved_at &&
+      untouched.data.disposition_updated_at === approved.disposition_updated_at &&
+      untouched.data.signoff?.note === reviewNote && !untouched.data.signoff.stale,
+  );
 }

@@ -863,6 +863,14 @@
       {
         "journey": "commercial",
         "label": "A change to the rationale blocks approval until the buyer reads it again"
+      },
+      {
+        "journey": "commercial",
+        "label": "A failed review in Records cannot record an empty supplier price"
+      },
+      {
+        "journey": "commercial",
+        "label": "Canceling a supplier review leaves the draft and the signed record intact"
       }
     ],
     "tests": [
@@ -879,7 +887,8 @@
       "frontend/src/lib/decision-review.test.ts::approval and disposition timestamps survive a round trip to the microsecond",
       "frontend/src/lib/decision-review.test.ts::every explicit supplier decision echoes the amount and source shown, including a known empty price",
       "backend/tests/test_supplier_decision_basis.py::test_a_signer_must_review_a_replacement_decision_even_at_the_same_price",
-      "backend/tests/test_supplier_decision_basis.py::test_recording_requires_the_supplier_terms_the_buyer_reviewed"
+      "backend/tests/test_supplier_decision_basis.py::test_recording_requires_the_supplier_terms_the_buyer_reviewed",
+      "backend/tests/test_supplier_decision_basis.py::test_an_unpriced_choice_does_not_pick_up_a_price_entered_in_another_tab"
     ],
     "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
   },
