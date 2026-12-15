@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
+import { expectedUnit } from "./first-cost.mjs";
 import { disposable } from "./workspace-privacy.mjs";
 
 export async function checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, waitForPriceAccess, file }) {
@@ -127,7 +128,7 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   for (const link of await open.all()) assert.equal(await link.getAttribute("href"), answer.part_url);
   const atHundred = record.result.decision.recommendation["100"].unit_cost_usd;
   assert(atHundred > 0 && atHundred !== record.result.decision.recommendation["1"].unit_cost_usd);
-  const amount = "$" + atHundred.toFixed(2);
+  const amount = expectedUnit(atHundred);
   const decisions = page.getByRole("complementary", { name: "Decision history" });
   await decisions.getByText(amount + " a part at 100", { exact: false }).waitFor();
   await page.getByText(amount + " each at 100", { exact: false }).waitFor();

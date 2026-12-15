@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertSearchTarget, assertTransfer, expectedPrices } from "./first-cost.mjs";
+import { assertSearchTarget, assertTransfer, checkUnitColumn, expectedPrices, expectedUnit } from "./first-cost.mjs";
 
 const blank = { quantity: 10000, process: "investment_casting", unit_cost_usd: 1.75,
   finish_machining_excluded: { per_part_usd: 0.4, once_usd: 21 } };
@@ -60,4 +60,20 @@ test("finding a price requires the right record, grade, process and order size t
     assert.throws(() => assertSearchTarget(url + "&" + record + "=NEWER", base, part, price, view));
     assert.throws(() => assertSearchTarget(url.replace("block", "other"), base, part, price, view));
   }
+});
+
+test("a saved fractional price agrees with every exported line to the fourth place", () => {
+  const row = (line, line_usd) => ({ ...mill, line, line_usd, unit_cost_usd: "0.0025" });
+  const valid = [row("Labor", "0.0013"), row("Machine", "0.0013"), row("Rounding", "-0.0001")];
+  const proof = { ...prices, millingUsd: 0.0025 };
+  assert.equal(checkUnitColumn(valid, proof), 3);
+  for (const broken of [
+    valid.slice(0, 2), [...valid, valid[0]], [], [valid[0], row("Machine", "0.0012"), valid[2]],
+    [...valid, row("Not in the lines", "0.0000")], [row("Labor", "0.00249")],
+    [row("Labor", "'-0.0025")], [row("Labor", "0.0025"), row("Machine", "")],
+    [{ ...row("Labor", "0.0025"), quantity: "100" }],
+  ]) assert.throws(() => checkUnitColumn(broken, proof));
+  assert.equal(expectedUnit(0.004), "$0.004");
+  assert.equal(expectedUnit(1.021), "$1.021");
+  assert.equal(expectedUnit(10), "$10.00");
 });

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { disposable } from "./workspace-privacy.mjs";
 import { checkWorkshop } from "./check-workshop.mjs";
-import { finishedEstimate } from "./first-cost.mjs";
+import { expectedUnit, finishedEstimate } from "./first-cost.mjs";
 import { printingCosts, quantityViews } from "../src/lib/site/product-demo.ts";
 
 const base = "http://localhost:3000";
@@ -107,7 +107,7 @@ async function record() {
     assert(pair?.in_house && pair.outside);
     assert.deepEqual(pair, record.result.decision.options[units]);
     const matches = rows => rows.filter(e => e.process === "fdm" && e.quantity === units &&
-      e.material === pair.in_house.material && cents(e.unit_cost_usd) === cents(pair.in_house.unit_cost_usd));
+      e.material === pair.in_house.material && e.unit_cost_usd === pair.in_house.unit_cost_usd);
     const rows = matches(estimates);
     assert.equal(rows.length, 1);
     assert.deepEqual(rows, matches(record.result.estimates));
@@ -206,7 +206,7 @@ async function record() {
     await prices.first().waitFor();
     const cheapest = (await prices.first().innerText()).trim();
     const candidates = estimates.filter(e => e.quantity === amount && finishedEstimate(e)).map(e =>
-      e.unit_cost_usd?.toLocaleString("en-US", { style: "currency", currency: "USD" }));
+      expectedUnit(e.unit_cost_usd));
     assert(candidates.includes(cheapest));
     const selected = (await page.locator(".cost-caption b").first().innerText()).trim();
     const conditional = /if redesigned/i.test(await sheet.locator(".rank .mr").first().innerText());

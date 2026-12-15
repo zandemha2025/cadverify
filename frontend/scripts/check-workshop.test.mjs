@@ -12,7 +12,7 @@ test("the printer, selected process, lot size, geometry and duration all refer t
   assert.equal(Math.round(check().hoursRun), 113);
   for (const [row, key, change] of [[geometry, "bounding_box_mm", [94, 85, 28]], [printer.capabilities, "x", 260],
     [estimate.drivers[0], "value", 0.79], [estimate.drivers[0], "unit", "min"], [pick, "machine", "Elsewhere"],
-    [pick, "machine_count", 2], [pick, "material", "ABS"], [estimate, "quantity", 101],
+    [pick, "machine_count", 2], [pick, "unit_cost_usd", 14.3701], [pick, "material", "ABS"], [estimate, "quantity", 101],
     [saved, "estimates", [{ ...estimate, drivers: [] }]], [saved, "estimates", [estimate, estimate]]]) {
     const previous = row[key];
     row[key] = change;

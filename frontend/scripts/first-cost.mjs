@@ -3,7 +3,13 @@ import { checkBuyerReplies, submitReply } from "./buyer-replies.mjs";
 import { execFileSync } from "node:child_process";
 
 const quantity = 10_000;
-const money = value => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+// Derive expected text from the saved amounts, independently of the product formatter.
+const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+export { money as expectedUnit };
+function money(value) {
+  assert(Number.isFinite(value));
+  return dollars.format(value);
+}
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 
 function slottedBlock() {
@@ -942,6 +948,23 @@ export function assertTransfer(rows, prices) {
   assert(!rows.some(row => row.process === "investment_casting" && row.unit_cost_usd != null));
 }
 
+export function checkUnitColumn(rows, prices) {
+  assertTransfer(rows, prices);
+  const lines = rows.filter(row => row.process === "cnc_3axis" && Number(row.quantity) === prices.quantity);
+  const places = value => {
+    const [, sign, whole, digits = ""] = /^(-?)(\d+)(?:\.(\d{1,4}))?$/.exec(String(value)) ?? [];
+    assert(whole, "Expected a numeric amount at engine precision");
+    return BigInt(sign + whole + digits.padEnd(4, "0"));
+  };
+  let total = 0n;
+  for (const row of lines) {
+    assert(row.line && row.line !== "Not in the lines");
+    total += places(row.line_usd);
+  }
+  assert.equal(total, places(prices.millingUsd));
+  return lines.length;
+}
+
 async function checkHandoff({ page, base, metal, proof, frame }) {
   const { disposable } = await import("./workspace-privacy.mjs");
   assert(disposable(process.env));
@@ -960,8 +983,8 @@ async function checkHandoff({ page, base, metal, proof, frame }) {
     "import csv, json, sys; json.dump(list(csv.DictReader(sys.stdin)), sys.stdout)"], {
     input: await csv.body(), stdio: ["pipe", "pipe", "pipe"], timeout: 5_000, maxBuffer: 4_194_304,
   }));
-  assertTransfer(rows, proof.prices);
-  proof.checks.push({ name: proof.current, costLines: rows.length });
+  const reconciled = checkUnitColumn(rows, proof.prices);
+  proof.checks.push({ name: proof.current, costLines: rows.length, reconciled });
 
   const browser = page.context().browser();
   for (const n of [quantity, 17]) {

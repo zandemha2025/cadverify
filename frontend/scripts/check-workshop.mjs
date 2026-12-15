@@ -16,7 +16,7 @@ export function checkWorkshop(machine, geometry, prices, saved) {
   assert.equal(pick.machine_count, 1);
   const matches = rows => rows.filter(row =>
     row.quantity === order && row.process === pick.process && row.material === pick.material &&
-    Math.round(row.unit_cost_usd * 100) === Math.round(pick.unit_cost_usd * 100));
+    Number.isFinite(row.unit_cost_usd) && row.unit_cost_usd === pick.unit_cost_usd);
   const rows = matches(saved.estimates);
   assert.equal(rows.length, 1);
   assert.deepEqual(matches(prices), rows);

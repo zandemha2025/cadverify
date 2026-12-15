@@ -9,7 +9,7 @@ import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
 import { checkWorkerAnswer, checkWorkerReturn } from "./first-worker.mjs";
 import { checkDirectReturn } from "./direct-return.mjs";
-import { checkFinishedPrice, finishedEstimate } from "./first-cost.mjs";
+import { checkFinishedPrice, expectedUnit, finishedEstimate } from "./first-cost.mjs";
 import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
 
 const base = "http://localhost:3000";
@@ -955,8 +955,7 @@ async function openCosts(result, mobile) {
   async function verifyPrices() {
     const quantity = Number((await group.innerText()).match(/[\d,]+/)[0].replaceAll(",", ""));
     const values = result.estimates.filter(row => row.quantity === quantity && finishedEstimate(row))
-      .map(row => row.unit_cost_usd).filter(Number.isFinite).map(value => value.toLocaleString("en-US",
-        { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+      .map(row => row.unit_cost_usd).filter(Number.isFinite).map(expectedUnit);
     const ranking = sheet.locator(".rank .mr .c.num");
     await ranking.first().waitFor();
     const displayed = (await ranking.allInnerTexts()).map(v => v.trim());
