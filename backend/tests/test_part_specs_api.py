@@ -317,6 +317,10 @@ async def test_supplier_review_follows_the_recorded_price_and_source():
             detail = (await c.get(base)).json()
             assert detail["signoff"]["stale_reason"] == "supplier_basis_changed" and not detail["is_stale"]
             assert detail["supplier_basis_changed"] and detail["signoff"]["by"] == "Ada Admin"
+            for suffix, field in [("", "cost_decisions"), ("/latest-per-part", "parts")]:
+                listing = await c.get("/api/v1/cost-decisions" + suffix)
+                entry, = [item for item in listing.json()[field] if item["id"] == uid]
+                assert entry["supplier_basis_changed"] and not entry["is_stale"]
 
             _act_as(app, admin)
             rejected = await c.post(base + "/approve", json={})

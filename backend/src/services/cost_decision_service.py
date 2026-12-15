@@ -21,7 +21,7 @@ import logging
 import math
 import os
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
@@ -489,7 +489,7 @@ def listing_prices(d: CostDecision, result) -> dict:
     return {"make_now_process": dec.get("make_now_process"), "crossover_qty": dec.get("crossover_qty")}
 
 
-def _list_item(d: CostDecision, result_json: Any = _LOADED) -> dict:
+def _list_item(d: CostDecision, result_json: Any = _LOADED, *, supplier_changed: bool = False) -> dict:
     """A record's list fields. ``result_json``: its slim inputs
     (``catalog_inputs.cost_inputs``) when the list left the column unloaded;
     by default the loaded column, if any."""
@@ -508,6 +508,7 @@ def _list_item(d: CostDecision, result_json: Any = _LOADED) -> dict:
         "created_at": d.created_at.isoformat(),
         **share_links.fields(d),
         **governance_fields(d),
+        **({"supplier_basis_changed": True} if supplier_changed else {}),
     }
 
 
@@ -597,13 +598,14 @@ async def latest_per_part(
 
     rates = await basis_for(session, rows[0].org_id, rows) if rows else {}
     details = await catalog_inputs.latest_details(session, shown) if shown else {}
+    changed = await changed_supplier_records(session, rows)
     return {
-        "parts": [{**_list_item(d), "rates": rates.get(d.ulid)} for d in rows],
+        "parts": [{**_list_item(d, supplier_changed=d.ulid in changed), "rates": rates.get(d.ulid)} for d in rows],
         "total_parts": int(total or 0),
         "has_more": int(total or 0) > len(rows),
         "details": [
             {
-                **_list_item(d),
+                **_list_item(d, supplier_changed=d.ulid in changed),
                 "rates": rates.get(d.ulid),
                 "headline_qty": headline_qty(d.quantities),
                 "result": (details[(d.id, d.ulid)] if (d.id, d.ulid) in details
@@ -702,18 +704,35 @@ async def _lock_review_inputs(session: AsyncSession, ulid: str, user_id: int) ->
     return await get_owned(session, ulid, user_id, lock=True)
 
 
+def _supplier_price_matches(d: CostDecision, price: dict | None) -> bool:
+    from src.services.signoff_service import supplier_basis_matches
+
+    basis = d.disposition_basis
+    if not d.mesh_hash or not isinstance(basis, dict):
+        return False
+    return supplier_basis_matches(basis, basis.get("quantity", 0), price)
+
+
+async def changed_supplier_records(session: AsyncSession, records: Sequence[CostDecision]) -> set[str]:
+    """Compare a page of this organization's decisions with one read of current prices."""
+    from src.services.part_context_service import buy_prices_for
+
+    suppliers = [d for d in records if d.user_disposition == "supplier"]
+    if not suppliers:
+        return set()
+    org = suppliers[0].org_id
+    prices = await buy_prices_for(session, org, (d.mesh_hash for d in suppliers if d.org_id == org))
+    return {d.ulid for d in suppliers if d.org_id != org or not _supplier_price_matches(d, prices.get(d.mesh_hash))}
+
+
 async def supplier_terms_match(session: AsyncSession, d: CostDecision) -> bool:
     """The recorded quantity may differ from yearly demand. Compare the part's current price."""
     from src.services import part_context_service as pcs
-    from src.services.signoff_service import supplier_basis_matches
 
     if d.user_disposition != "supplier":
         return True
-    if not d.mesh_hash or not isinstance(d.disposition_basis, dict):
-        return False
-    ctx = await pcs.get_context(session, d.org_id, d.mesh_hash)
-    basis = d.disposition_basis
-    return supplier_basis_matches(basis, basis.get("quantity", 0), ctx.buy_price if ctx is not None else None)
+    ctx = await pcs.get_context(session, d.org_id, d.mesh_hash) if d.mesh_hash else None
+    return _supplier_price_matches(d, ctx.buy_price if ctx is not None else None)
 
 
 async def approve_owned(

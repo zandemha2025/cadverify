@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import math
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -216,6 +216,18 @@ async def get_context(
             )
         )
     ).scalars().first()
+
+
+async def buy_prices_for(session: AsyncSession, org_id: str, part_keys: Iterable[str]) -> dict[str, dict]:
+    """``{mesh_hash: buy_price}`` stored on the parts' declared contexts."""
+    keys = sorted({k for k in part_keys if k})
+    if not keys:
+        return {}
+    rows = (await session.execute(
+        select(PartContext.mesh_hash, PartContext.buy_price)
+        .where(PartContext.org_id == org_id, PartContext.mesh_hash.in_(keys), PartContext.buy_price.isnot(None))
+    )).all()
+    return {h: p for h, p in rows if isinstance(p, dict)}
 
 
 async def list_contexts(session: AsyncSession, org_id: str) -> list:

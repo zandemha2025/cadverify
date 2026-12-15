@@ -133,9 +133,11 @@ async def list_cost_decisions(
     inputs = await catalog_inputs.cost_inputs(session, [(d.id, d.ulid) for d in items])
     results = {d.ulid: inputs.get((d.id, d.ulid)) for d in items}
     rates = await basis_for(session, items[0].org_id, items, results=results) if items else {}
+    changed = await svc.changed_supplier_records(session, items)
     return {
         "cost_decisions": [
-            {**svc._list_item(d, result_json=results[d.ulid]), "rates": rates.get(d.ulid)}
+            {**svc._list_item(d, result_json=results[d.ulid], supplier_changed=d.ulid in changed),
+             "rates": rates.get(d.ulid)}
             for d in items
         ],
         "next_cursor": items[-1].ulid if has_more and items else None,

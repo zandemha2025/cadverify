@@ -1494,20 +1494,6 @@ def machine_entry(name, process, count=1, rate=None, capital_frac=None) -> dict:
     return out
 
 
-async def _buy_prices(session: AsyncSession, org_id: str, part_keys: Iterable[str]) -> dict[str, dict]:
-    """``{mesh_hash: buy_price}`` stored on the parts' declared contexts."""
-    from src.db.models import PartContext
-
-    keys = sorted({k for k in part_keys if k})
-    if not keys:
-        return {}
-    rows = (await session.execute(
-        select(PartContext.mesh_hash, PartContext.buy_price)
-        .where(PartContext.org_id == org_id, PartContext.mesh_hash.in_(keys), PartContext.buy_price.isnot(None))
-    )).all()
-    return {h: p for h, p in rows if isinstance(p, dict)}
-
-
 def run_meta(batch: Batch) -> dict:
     return dict((batch.manifest_json or {}).get("catalog") or {})
 
@@ -1825,6 +1811,7 @@ async def build_board(session: AsyncSession, batch: Batch) -> dict:
     per_file = meta.get("items") or {}
     default_qty = int(meta.get("quantity") or DEFAULT_RUN_QUANTITY)
     from src.services import signoff_service
+    from src.services.part_context_service import buy_prices_for
 
     # Files the run checked body by body: completed, no decision of their own.
     from src.services.catalog_bodies import read_file_bodies
@@ -1835,7 +1822,7 @@ async def build_board(session: AsyncSession, batch: Batch) -> dict:
     split_decisions, split_analyses = await _split_records(session, batch.org_id, split)
     signers = await signoff_service.names_for(
         session, [it[12] for it in items] + [d["governance"]["approved_by_user_id"] for d in split_decisions.values()])
-    buy_prices = await _buy_prices(session, batch.org_id, [it[8] for it in items if it[8]] + [
+    buy_prices = await buy_prices_for(session, batch.org_id, [it[8] for it in items if it[8]] + [
         v["decision"]["mesh_hash"] for v in split_decisions.values()])
     now = datetime.now(timezone.utc)
 

@@ -1,7 +1,7 @@
 """A signature belongs to the supplier terms actually recorded."""
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
@@ -121,3 +121,24 @@ async def test_record_detail_marks_a_previous_signature_without_expiring_the_eng
     ctx.buy_price = {"usd_each": 0.004, "source": "you"}
     fields = await _signoff_fields(db, decision)
     assert not fields["supplier_basis_changed"] and not fields["signoff"]["stale"]
+
+
+async def test_supplier_history_checks_each_price_on_a_page_with_one_context_read(saved):
+    decision, _, db = saved
+    other = CostDecision(
+        ulid="other", org_id=decision.org_id, mesh_hash=decision.mesh_hash, user_disposition="supplier",
+        disposition_basis={**decision.disposition_basis, "usd_each": 0.05},
+    )
+    unsigned = CostDecision(ulid="setup", org_id="shop", user_disposition="inhouse")
+    assert await cd.changed_supplier_records(db, [unsigned]) == set()
+    db.execute.assert_not_awaited()
+    data = Mock()
+    data.all.return_value = [(decision.mesh_hash, {"usd_each": 0.05, "source": "you"})]
+    db.execute.return_value = data
+    changed = await cd.changed_supplier_records(db, [decision, other, unsigned])
+    assert changed == {"check"}
+    for record in [decision, other, unsigned]:
+        record.created_at = decision.approved_at
+        listed = cd._list_item(record, supplier_changed=record.ulid in changed)
+        assert ("supplier_basis_changed" in listed) == (record is decision)
+    db.execute.assert_awaited_once()
