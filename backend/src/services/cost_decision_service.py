@@ -878,8 +878,9 @@ async def _supplier_basis(session: AsyncSession, d: CostDecision, quantity: int 
     if quantity is None and ctx is not None:
         quantity = getattr(ctx, "annual_volume", None)
     # An equivalent price quoted in a new lot must not rewrite an existing approval.
-    if d.user_disposition == "supplier" and supplier_basis_matches(d.disposition_basis, quantity, price):
-        return d.disposition_basis
+    prior = d.disposition_basis
+    if d.user_disposition == "supplier" and isinstance(prior, dict) and supplier_basis_matches(prior, quantity, price):
+        return prior
     basis = {"supplier": True, "quantity": int(quantity) if quantity else None,
              "usd_each": float(usd) if isinstance(usd, (int, float)) and usd > 0 else None,
              "price_source": price.get("source") if isinstance(price, dict) and usd else None}
