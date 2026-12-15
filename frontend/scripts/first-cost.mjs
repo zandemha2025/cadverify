@@ -474,6 +474,92 @@ async function checkJobShop({ page, base, metal, frame, fits, visit }) {
   }
 }
 
+export function assertSearchTarget(href, base, metal, estimate, view) {
+  const url = new URL(href);
+  const lines = view === "lines";
+  assert.equal(url.origin + url.pathname, base + "/app/part/" + metal.hash + (lines ? "/cost" : ""));
+  const expected = {
+    [lines ? "tab" : "lens"]: view,
+    [lines ? "decision" : "record"]: metal.id,
+    [lines ? "q" : "qty"]: String(estimate.quantity),
+    proc: estimate.process,
+    material: estimate.material,
+  };
+  assert.deepEqual([...url.searchParams].sort(), Object.entries(expected).sort());
+}
+
+async function checkPriceSearch({ page, base, metal, sheet, sizes, frame, fits, visit, proof }) {
+  const [estimate] = metal.stored.estimates.filter(e => e.process === "cnc_3axis" && e.quantity === quantity);
+  const amount = money(estimate.unit_cost_usd);
+  const dialog = page.getByRole("dialog", { name: "Search and commands" });
+  const nav = page.getByRole("navigation", { name: "Questions about this part" });
+  const start = "/app/part/" + metal.hash + "?" + new URLSearchParams({ record: metal.id, lens: "cost", qty: "100" });
+  for (const width of [1440, 320]) {
+    proof.current = "Search the earlier estimate for 10,000 from a different quantity and process at " + width;
+    await page.setViewportSize({ width, height: width === 320 ? 770 : 900 });
+    await visit(start);
+    await sheet.getByText("At 100, cheapest first", { exact: true }).waitFor();
+    const rank = sheet.locator(".rank");
+    const other = rank.getByRole("button", { name: /^5-axis milling/ });
+    await other.click();
+    assert.equal(await other.getAttribute("aria-pressed"), "true");
+
+    async function search(label, query = label) {
+      await page.mouse.move(1, 1);
+      await page.keyboard.press("Control+k");
+      const input = dialog.getByRole("combobox");
+      await input.fill(query);
+      const choice = dialog.getByRole("option").filter({ has: page.getByText(label, { exact: true }) });
+      await choice.waitFor();
+      assert.equal(await choice.getAttribute("aria-selected"), "true");
+      if (label === "Cheapest at 10,000") {
+        await dialog.getByText("3-axis milling · CNC " + estimate.material + ": " + amount + " each", { exact: true }).waitFor();
+        await fits();
+        await frame("finished-search-" + width);
+      }
+      if (width === 320) await choice.tap();
+      else await input.press("Enter");
+      await dialog.waitFor({ state: "hidden" });
+    }
+
+    async function checkMill() {
+      await sheet.getByText("At 10,000, cheapest first", { exact: true }).waitFor();
+      assertSearchTarget(page.url(), base, metal, estimate, "cost");
+      assert.equal(await button(sizes, "10,000").getAttribute("aria-pressed"), "true");
+      const picked = rank.getByRole("button", { name: /^3-axis milling/, pressed: true });
+      assert.equal(await picked.locator(".c.num").innerText(), amount);
+      const link = sheet.getByRole("link", { name: "Open the cost breakdown", exact: true });
+      assertSearchTarget(new URL(await link.getAttribute("href"), base), base, metal, estimate, "lines");
+      await picked.scrollIntoViewIfNeeded();
+      await fits();
+    }
+
+    await search("Cheapest at 10,000", width === 320 ? "cheapest at 10000" : "Cheapest at 10,000");
+    await checkMill();
+    await frame("finished-search-price-" + width);
+    await search("Specs");
+    const material = sheet.getByRole("radio", { name: /^Aluminum/, checked: true });
+    await material.waitFor();
+    assertSearchTarget(page.url(), base, metal, estimate, "use");
+    assert.equal(await material.locator(".c.num").innerText(), "from " + amount);
+    await material.scrollIntoViewIfNeeded();
+    await fits();
+    await frame("finished-search-specs-" + width);
+    await nav.getByRole("button", { name: /^Cost/ }).click();
+    await checkMill();
+    await search("Cost breakdown");
+    const section = page.getByRole("region", { name: "3-axis milling at 10,000", exact: true });
+    await section.getByText(estimate.material, { exact: true }).waitFor();
+    assertSearchTarget(page.url(), base, metal, estimate, "lines");
+    assert.equal(await section.locator(".big5 b").innerText(), amount);
+    await fits();
+    await frame("finished-search-lines-" + width);
+    proof.checks.push({ name: proof.current, quantity, unitUsd: estimate.unit_cost_usd, grade: estimate.material,
+      input: width === 320 ? "touch" : "keyboard", sameRecord: true, samePriceOnSpecsAndLines: true });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
 async function checkQuantityReturn({ page, base, metal, sheet, sizes, frame, fits, visit }) {
   const part = "/app/part/" + metal.hash;
   const endpoint = "/api/proxy/parts/" + metal.hash + "/recheck";
@@ -612,6 +698,7 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   proof.current = "History, Back and reload keep the price for 25 on the new record";
   const returned = await checkQuantityReturn({ page, base, metal, sheet, sizes, frame, fits, visit });
   proof.checks.push({ name: proof.current, ...returned });
+  await checkPriceSearch({ page, base, metal, sheet, sizes, frame, fits, visit, proof });
   proof.current = ranking;
   await visit("/app/part/" + metal.hash + "?" + new URLSearchParams({ record: metal.id, lens: "cost", qty: String(quantity) }));
   await sheet.getByText("At 10,000, cheapest first", { exact: true }).waitFor();

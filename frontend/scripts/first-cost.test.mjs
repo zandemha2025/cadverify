@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertTransfer, expectedPrices } from "./first-cost.mjs";
+import { assertSearchTarget, assertTransfer, expectedPrices } from "./first-cost.mjs";
 
 const blank = { quantity: 10000, process: "investment_casting", unit_cost_usd: 1.75,
   finish_machining_excluded: { per_part_usd: 0.4, once_usd: 21 } };
@@ -33,5 +33,31 @@ test("reopening must flag the omitted operation without changing the amount or r
   for (const saved of [blank, { ...storedBlank, route_complete: true }, { ...storedBlank, missing_operations: [] },
     { ...storedBlank, unit_cost_usd: 1.70 }, { ...storedBlank, finish_machining_excluded: null }]) {
     assert.throws(() => expectedPrices({ material: "aluminum", estimates, stored: { ...stored, estimates: [mill, saved] } }));
+  }
+});
+
+test("finding a price requires the right record, grade, process and order size together", () => {
+  const base = "http://localhost:3000";
+  const part = { id: "ORIGINAL", hash: "block" };
+  const price = { ...mill, material: "6061 + T6" };
+  for (const view of ["cost", "use", "lines"]) {
+    const breakdown = view === "lines";
+    const path = base + "/app/part/block" + (breakdown ? "/cost" : "");
+    const record = breakdown ? "decision" : "record";
+    const qty = breakdown ? "q" : "qty";
+    const params = new URLSearchParams({
+      [record]: part.id, [qty]: "10000", proc: mill.process, material: price.material, [breakdown ? "tab" : "lens"]: view,
+    });
+    const url = path + "?" + params;
+    assertSearchTarget(url, base, part, price, view);
+    for (const [key, value] of [[qty, "100"], [record, "NEWER"], ["proc", "cnc_5axis"], ["material", "PLA"]]) {
+      const wrong = new URL(url);
+      wrong.searchParams.set(key, value);
+      assert.throws(() => assertSearchTarget(wrong, base, part, price, view));
+      wrong.searchParams.delete(key);
+      assert.throws(() => assertSearchTarget(wrong, base, part, price, view));
+    }
+    assert.throws(() => assertSearchTarget(url + "&" + record + "=NEWER", base, part, price, view));
+    assert.throws(() => assertSearchTarget(url.replace("block", "other"), base, part, price, view));
   }
 });
