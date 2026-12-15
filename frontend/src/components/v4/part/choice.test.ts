@@ -88,6 +88,29 @@ test("a small model tie names the one-cent limit and keeps both unit prices", ()
   assert.match(why, /\$0\.015 each, within one cent .* outside at \$0\.025/);
 });
 
+test("a saved pick never claims a discount or tie that the displayed prices contradict", () => {
+  for (const [basis, machine, shop] of [
+    ["in_house_cheapest", 12, 10], ["outside_cheaper", 8, 10], ["outside_sooner", 8, 10],
+    ["tie", 8, 10], ["in_house_cheapest", 10, 10], ["outside_cheaper", 10.1, 10],
+  ] as const) {
+    const pair = {
+      pick: basis.startsWith("outside") ? "outside" as const : "in_house" as const,
+      basis, in_house: { ...inside100, unit_cost_usd: machine }, outside: { ...outside100, unit_cost_usd: shop },
+    };
+    const reason = pickWhy(pair, 100);
+    assert.match(reason, /Review the saved pick/);
+    assert.ok(reason.includes(`$${machine.toFixed(2)} each`));
+    assert.match(reason, /outside at \$10\.00 each/);
+    assert.doesNotMatch(reason, /cheaper|less|within|no saving/);
+  }
+});
+
+test("an earlier delivery can explain an outside pick within the tie margin", () => {
+  const why = pickWhy({ pick: "outside", basis: "outside_sooner",
+    in_house: inside1000, outside: { ...outside1000, unit_cost_usd: 15.57 } }, 1000);
+  assert.match(why, /cheaper .* and sooner/);
+});
+
 test("the reason restates the engine's numbers", () => {
   const r = report();
   // op-07: a tie is said with its tolerance; a cheaper outside route is never "made on your machine".
