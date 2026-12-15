@@ -182,3 +182,26 @@ def test_matching_a_single_variant_cannot_validate_the_entire_usage_reference():
     report = evaluate("tooling", checked, basis)
     assert not report["sector"]["reference_matches"]
     assert {issue["code"] for issue in report["blockers"]} >= {"pair", "scope"}
+
+
+def test_another_fixture_uses_its_own_revision_approval():
+    data = example()
+    case = data["tooling"]
+    previous = result(data)
+    other = [use for use in case["uses"] if use["market"] == "EU"]
+    for use in other:
+        use.update(fixture="F-03", fixture_revision="C", approved_fixtures=["C"])
+    valid = result(data)
+    assert valid["plan"] == "review" and valid["conflict_ids"] == []
+    assert valid["options"][0]["calendar"]["arrival_min"] == 582
+    assert not needs_tooling_review(case, valid)
+
+    other[0]["approved_fixtures"] = ["B"]
+    held = result(data)
+    assert held["conflict_ids"] == [other[0]["id"]] and not held["affected_uses"]
+    assert held["plan"] == "hold" and held["options"][0]["calendar"]["arrival_min"] is None
+    assert needs_tooling_review(case, previous)
+    assert not needs_tooling_review(case, held)
+    other[0]["approved_fixtures"] = ["C"]
+    assert needs_tooling_review(case, held)
+    assert not needs_tooling_review(case, result(data))

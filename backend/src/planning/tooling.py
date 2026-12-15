@@ -112,6 +112,8 @@ def needs_tooling_review(case, report):
     if report.get("pairs") and case.get("tool"):
         if fixture_gap(case) != report.get("fixture_gap"):
             return True
+        if _uses(case, case["tool"])["conflict_ids"] != report.get("conflict_ids", []):
+            return True
         eligibility = _facility(case["facility"], facility_request(case))
         if report.get("facility_status") != eligibility:
             return True
@@ -207,14 +209,16 @@ def _uses(case, tool):
     fixture = transfer.get("fixture") or tool.get("fixture")
     for use in records.values():
         ident = pair_key(use)
+        selected = not fixture or fixture == use["fixture"]
+        revision = tool["revision"] if selected else use.get("fixture_revision")
         if use.get("match", "id") != "id" or (
-            "approved_fixtures" in use and tool["revision"] not in use["approved_fixtures"]
+            "approved_fixtures" in use and revision not in use["approved_fixtures"]
         ):
             conflicts.append(use["id"])
         if use["side"] in groups[ident]:
             conflicts.append(use["id"])
         groups[ident].add(use["side"])
-        if (not fixture or fixture == use["fixture"]) and (
+        if selected and (
             use.get("fixture_revision", use["revision"]) != tool["revision"]
             or transfer.get("insert", tool["revision"]) != tool["revision"]
             or transfer.get("insert") != transfer.get("reviewed_insert")
