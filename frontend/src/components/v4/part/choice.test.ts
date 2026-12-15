@@ -154,6 +154,20 @@ test("a supplier outcome must match its saved quantity and current entered price
   assert.equal(isRecordedOption({ ...gov, disposition_basis: null }, option, 100), false);
 });
 
+test("the saved supplier decision belongs to the recorded source, even when the amounts match", () => {
+  const option: DecideOption = { id: "supplier", kind: "supplier", label: "Keep buying", sub: "", cost: 0.025, off: false, route: null };
+  for (const from of ["parts_list", "you", null] as const) {
+    const gov = { user_disposition: "supplier", approval_status: "approved",
+      disposition_basis: { supplier: true, quantity: 100000, usd_each: 0.025, price_source: from } } as CostDecisionGovernance;
+    for (const source of ["parts_list", "you", null] as const) {
+      assert.equal(isRecordedOption(gov, { ...option, priceSource: source }, 100000), from === source);
+    }
+  }
+  const unpriced = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100, usd_each: null } } as CostDecisionGovernance;
+  assert.equal(isRecordedOption(unpriced, { ...option, cost: null }, 100), true);
+  assert.equal(isRecordedOption(unpriced, option, 100), false);
+});
+
 test("a choice on an earlier check of the part is offered on the new record", () => {
   const recs = [
     { id: "NEW", user_disposition: null, disposition_basis: null },

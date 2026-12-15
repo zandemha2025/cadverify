@@ -67,7 +67,10 @@ export function recordedChoice(gov: CostDecisionGovernance | null | undefined): 
 export function isRecordedOption(gov: CostDecisionGovernance | null | undefined, option: DecideOption | null, q: number): boolean {
   const b = gov?.disposition_basis;
   if (!option || option.kind !== gov?.user_disposition || !b || !Number.isInteger(b.quantity) || b.quantity <= 0 || b.quantity !== q) return false;
-  if (option.kind === "supplier") return b.supplier === true && (b.usd_each ?? null) === option.cost;
+  if (option.kind === "supplier") {
+    return b.supplier === true && (b.usd_each ?? null) === option.cost
+      && (b.price_source ?? null) === (option.priceSource ?? null);
+  }
   const r = option.route;
   return !!r && !!b.process && !!b.material && !b.supplier && r.process === b.process && r.material === b.material && r.quantity === b.quantity;
 }

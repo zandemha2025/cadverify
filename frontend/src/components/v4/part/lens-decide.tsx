@@ -5,6 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } from "@/lib/api";
+import { recordedSupplierPrice } from "@/lib/cost-disposition";
 import { partFacts, shareRecord } from "../records/api";
 import { cadNotice, draftNext, isDraft, singlePartPackage } from "../records/package-cad";
 import { ShareDialog } from "../share/share-dialog";
@@ -73,6 +74,7 @@ function useOptions() {
       label: "Keep buying from our supplier",
       sub: price ? `What you pay today · ${buyPriceText(price)}` : "At what you pay today · no price entered yet",
       cost: price?.usd_each ?? null,
+      priceSource: price?.source ?? null,
       off: false,
       route: null,
     });
@@ -312,9 +314,14 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const yearly = yearlyOf(p.data.context);
   const yearlyPriced = yearly != null && p.qs.includes(yearly);
   const specsMust = mustHold(normalizeSpecs(p.data.context?.part_specs ?? null));
-  const recText = gov?.user_disposition
-    ? `Recorded: ${LABEL[gov.user_disposition] ?? gov.user_disposition}${basis && !basis.supplier ? `, ${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : ""} · ${gov.disposition_updated_at ? new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : ""} · ${basis?.quantity ? `${qtyWord(basis.quantity)} parts · ` : "quantity not recorded · "}${basis?.supplier && basis.usd_each != null ? `${unitDollars(basis.usd_each)} each · ` : ""}${shortId(id)}`
-    : "";
+  const recText = gov?.user_disposition ? [
+    `${isSaved ? "Recorded" : "Previously recorded"}: ${LABEL[gov.user_disposition] ?? gov.user_disposition}`,
+    basis && !basis.supplier ? `${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : null,
+    gov.disposition_updated_at && new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }),
+    basis?.quantity ? `${qtyWord(basis.quantity)} ${basis.quantity === 1 ? "part" : "parts"}` : "quantity not recorded",
+    basis?.supplier ? recordedSupplierPrice(basis) : null,
+    shortId(id),
+  ].filter(Boolean).join(" · ") : "";
   return (
     <>
       <SheetTop title="Decision" meta={`Owner ${owner} · ${isSaved ? "recorded on this part’s record" : "selection not recorded"}`} figs={figs} sure="decide" estimate={estimate} />
@@ -402,7 +409,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
             <div style={{ padding: "8px 12px 0", display: "flex", flexDirection: "column", gap: 8 }}>
               {gov?.user_disposition && !askW && !loadErr ? (
                 <div className="swap" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13 }}>
-                  <span style={{ color: "var(--ok)", fontWeight: 600 }}>✓ {recText}</span>
+                  <span style={{ color: isSaved ? "var(--ok)" : "var(--ink2)", fontWeight: 600 }}>{isSaved ? "✓ " : ""}{recText}</span>
                   <button className="btn sm ghost" type="button" aria-label={`Withdraw ${LABEL[gov.user_disposition] ?? "decision"}`} onClick={() => setAskW(true)} style={{ height: 26, marginLeft: "auto" }}>
                     Withdraw
                   </button>
