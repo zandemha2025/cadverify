@@ -6,9 +6,10 @@ import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } from "@/lib/api";
 import { fetchPartContext } from "@/lib/verify/part-context-read";
+import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
 import { afterSupplierPrice } from "@/lib/decision-review";
 import { recordedSupplierPrice } from "@/lib/cost-disposition";
-import { unitDollars } from "../measurements";
+import { quotedDollars, unitDollars } from "../measurements";
 import { partFacts, rememberSupplierPrice, setOutcome, shareRecord } from "../records/api";
 import { outOfDate } from "../records/facts";
 import { supplierOrder } from "../records/supplier-order";
@@ -37,10 +38,8 @@ const LABEL: Record<string, string> = { inhouse: "Make in-house", outside: "Make
 /** An outcome on the list: the engine's routes, plus "Keep buying from our supplier", which names none of ScaleCAD's. */
 type Option = DecideOption;
 
-/** The part's yearly quantity (its parts list, or set on the part). */
-function yearlyOf(ctx: { resolved_annual_volume?: number | null; annual_volume?: number | null } | null | undefined): number | null {
-  const y = ctx?.resolved_annual_volume ?? ctx?.annual_volume ?? null;
-  return y != null && y > 0 ? y : null;
+function optionDollars(option: Option): string {
+  return option.kind === "supplier" && option.cost != null ? quotedDollars(option.cost) : unitDollars(option.cost);
 }
 
 /** What an outcome's route takes at its quantity (machine time, material), from the engine's estimate for that process. */
@@ -159,7 +158,7 @@ export function DecideTicket() {
   return (
     <div className="ticket">
       <span style={{ color: "var(--ink3)", fontSize: 13 }}>{chosen ? `${lead}${chosen.label} · ${chosen.sub.split(" · ").slice(0, 2).join(" · ")}` : "Nothing chosen yet"}</span>
-      <span className="big num">{hoursFirst && r ? `${hoursText(r.hoursRun)} machine time` : chosen?.cost != null ? `${unitDollars(chosen.cost)} each` : "—"}</span>
+      <span className="big num">{hoursFirst && r ? `${hoursText(r.hoursRun)} machine time` : chosen?.cost != null ? `${optionDollars(chosen)} each` : "—"}</span>
       <span style={{ color: "var(--ink2)", fontSize: 13.5 }}>
         {inText(facts.join(" · "), unit)}{env && (env.sour_service || env.corrosive || env.max_temp_c != null) ? " · for the declared service conditions" : ""}
       </span>
@@ -263,7 +262,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     }
   };
 
-  const pair = pairAt(p.data.cost, p.q);
+  const pair = offAt ? null : pairAt(p.data.cost, p.q);
   const usingSupplierPrice = (p.data.context?.buy_price?.usd_each ?? 0) > 0;
   const estimate = offAt ? null : decisionEstimate(p.data.cost, chosen, p.q);
   const savedSupplier = !offAt && isSaved ? supplierOrder(gov) : null;
@@ -290,7 +289,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   } else if (!offAt && chosen?.kind === "supplier" && chosen.cost != null) {
     figs.push({
       k: "Supplier price each",
-      v: unitDollars(chosen.cost),
+      v: optionDollars(chosen),
       s: p.data.context?.buy_price?.source === "you" ? "You entered it" : "From your parts list",
     });
   }
@@ -322,9 +321,14 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
               ? { text: "check which parts fit the capability, then assess machine purchase costs and utilization separately.", link: "Check machine fit", href: R.triage }
               : { text: "fix what blocks it (see Process), then check the revised file." };
   const basis = gov?.disposition_basis;
-  // The part's yearly quantity from its parts list: the run's answer is at it (op-08).
-  const yearly = yearlyOf(p.data.context);
+  const demand = p.data.contextError ? null : resolvedAnnualVolume(p.data.context);
+  const yearly = demand != null && Number.isSafeInteger(demand) && demand > 0 ? demand : null;
   const yearlyPriced = yearly != null && p.qs.includes(yearly);
+  const comparison = buyCompareText(p.data.context?.buy_price, pair ? {
+    usd: pair.in_house.unit_cost_usd,
+    machine: pair.in_house.machine ?? methodName(pair.in_house.process),
+    quantity: p.q,
+  } : null, yearly);
   const specsMust = mustHold(normalizeSpecs(p.data.context?.part_specs ?? null));
   const recText = gov?.user_disposition ? [
     `${isSaved ? "Recorded" : "Previously recorded"}: ${LABEL[gov.user_disposition] ?? gov.user_disposition}`,
@@ -348,7 +352,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
             {yearly != null && yearly !== p.q ? (
               <p className="note" role="status" style={{ margin: "0 12px 6px" }}>
                 <span>
-                  This part is {qtyWord(yearly)} a year on its parts list; this shows {qtyWord(p.q)}.{" "}
+                  Annual demand is {qtyWord(yearly)} {yearly === 1 ? "part" : "parts"}. You’re viewing {qtyWord(p.q)}.{" "}
                   {yearlyPriced ? (
                     <button className="btn sm" type="button" onClick={() => { p.setQ(yearly); p.setOq(""); }}>
                       Show {qtyWord(yearly)}
@@ -365,12 +369,12 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 <b style={{ fontWeight: 600 }}>ScaleCAD’s pick:</b> keep buying. {keepBuying}
               </p>
-            ) : pair && !p.costOff && !p.data.contextError && !usingSupplierPrice ? (
+            ) : pair && !p.data.contextError && !usingSupplierPrice ? (
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 <b style={{ fontWeight: 600 }}>ScaleCAD’s pick:</b> {pickWhy(pair, p.q)}
               </p>
             ) : null}
-            <BuyPriceBlock editing={editingPrice} setEditing={setEditingPrice} make={pair && !p.costOff ? { usd: pair.in_house.unit_cost_usd, machine: pair.in_house.machine ?? methodName(pair.in_house.process) } : null} />
+            <BuyPriceBlock editing={editingPrice} setEditing={setEditingPrice} compare={comparison} />
             {p.decidePick && !chosen && !offAt ? (
               <p role="status" style={{ margin: "0 12px 8px", fontSize: 14 }}>Your selection is unavailable at {qtyWord(p.q)}. Choose another outcome or change the quantity.</p>
             ) : null}
@@ -407,7 +411,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
                       {takes ? <small className="num">{`${takes} for ${qtyWord(o.route?.quantity ?? p.q)}`}</small> : null}
                     </span>
                     <span />
-                    <span className="c num">{p.costOff || o.cost == null ? "" : unitDollars(o.cost)}</span>
+                    <span className="c num">{p.costOff || o.cost == null ? "" : optionDollars(o)}</span>
                   </button>
                 );
               })}
@@ -570,8 +574,8 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
  * cleared here (a typed price wins over a parts list's), and set against making
  * it on your machine. A changed price can put a supplier decision out of date.
  */
-function BuyPriceBlock({ make, editing, setEditing }: {
-  make: { usd: number; machine: string } | null;
+function BuyPriceBlock({ compare, editing, setEditing }: {
+  compare: string | null;
   editing: boolean;
   setEditing: (value: boolean) => void;
 }) {
@@ -586,8 +590,6 @@ function BuyPriceBlock({ make, editing, setEditing }: {
   const perId = React.useId();
   const hintId = React.useId();
   const key = p.data.key;
-  const yearly = p.data.context?.resolved_annual_volume ?? p.data.context?.annual_volume ?? null;
-  const compare = buyCompareText(stored, make, yearly);
   if (p.data.contextError) {
     const retry = async () => {
       if (!key || busy) return;

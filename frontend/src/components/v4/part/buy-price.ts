@@ -3,12 +3,11 @@
  * read from the part's declared context (``buy_price``: typed here, or from a
  * catalog run's parts list), typed or cleared here, and set against making it
  * on a machine of yours. A price is the person's own figure, never a model's.
- * It moves the part between make and buy and sets the saving; it never changes
- * the engine's figures, so it never marks the record out of date.
+ * Changing it can invalidate a supplier approval without changing the engine's figures.
  *
  * Pure except ``saveBuyPrice`` (one PUT through the authed proxy).
  */
-import { unitDollars } from "../measurements.ts";
+import { quotedDollars, unitDollars } from "../measurements.ts";
 import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "../../../lib/api-base.ts";
 
@@ -21,25 +20,56 @@ export interface BuyPrice {
   updated_at?: string | null;
 }
 
-/** "$1,250.00 per 100 · from your parts list" / "$12.40 each · you entered it". */
-export function buyPriceText(b: BuyPrice | null | undefined): string | null {
-  if (!b || !Number.isFinite(b.usd_each)) return null;
-  const per = b.per && b.per > 1 ? b.per : 1;
-  const price = per === 1 ? b.usd_each : (b.price_usd ?? b.usd_each * per);
-  return `${unitDollars(price)}${per > 1 ? ` per ${per.toLocaleString("en-US")} (${unitDollars(b.usd_each)} each)` : " each"} · ${b.source === "you" ? "you entered it" : "from your parts list"}`;
+/** Legacy records can have a rounded unit price that no longer matches the original lot. */
+function purchaseBasis({ price_usd, per, usd_each }: BuyPrice) {
+  if (per != null && Number.isSafeInteger(per) && per > 1 && price_usd != null && price_usd > 0
+    && price_usd <= 10_000_000 && Math.abs(price_usd / per - usd_each) <= Number.EPSILON * usd_each) {
+    return { amount: price_usd, per };
+  }
+  return { amount: usd_each, per: 1 };
 }
 
-/**
- * Making it against what you pay: "Making it on your Haas VF-2 at $38.71 each costs 7.5× what you pay" or
- * "saves $11.29 each, $1,354.80 a year at 120 a year". The pick already explains ties.
- */
-export function buyCompareText(b: BuyPrice | null | undefined, make: { usd: number; machine: string } | null, yearly: number | null): string | null {
-  if (!b || !make || !Number.isFinite(b.usd_each) || !Number.isFinite(make.usd) || b.usd_each <= 0) return null;
+/** "$1,250.00 per 100 ($12.50 each) · from your parts list" / "$12.40 each · you entered it". */
+export function buyPriceText(b: BuyPrice | null | undefined): string | null {
+  if (!b || !Number.isFinite(b.usd_each)) return null;
+  const { amount, per } = purchaseBasis(b);
+  const unit = per > 1 ? `per ${per.toLocaleString("en-US")} (${quotedDollars(b.usd_each)} each)` : "each";
+  return `${quotedDollars(amount)} ${unit} · ${b.source === "you" ? "you entered it" : "from your parts list"}`;
+}
+
+/** Read the decimal sent by the API, including prices expressed in scientific notation. */
+function decimal(value: number) {
+  const [mantissa, exponent = "0"] = value.toString().split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  const places = fraction.length - Number(exponent);
+  return {
+    units: BigInt(whole + fraction + "0".repeat(Math.max(0, -places))),
+    scale: BigInt("1" + "0".repeat(Math.max(0, places))),
+  };
+}
+
+/** Mirror purchase_saving. Keep a matching lot intact and round only the final saving, half up. */
+function annualSaving(price: BuyPrice, makeEach: number, quantity: number): string {
+  const { amount, per } = purchaseBasis(price);
+  const buy = decimal(amount);
+  const make = decimal(makeEach);
+  const divisor = buy.scale * BigInt(per);
+  const denominator = divisor * make.scale;
+  const difference = buy.units * make.scale - make.units * divisor;
+  const hundred = BigInt(100);
+  const cents = (difference * BigInt(quantity) * hundred + denominator / BigInt(2)) / denominator;
+  return `$${(cents / hundred).toLocaleString("en-US")}.${String(cents % hundred).padStart(2, "0")}`;
+}
+
+/** The selected order's unit price only supports an annual total at that exact demand. */
+export function buyCompareText(b: BuyPrice | null | undefined, make: { usd: number; machine: string; quantity: number } | null, yearly: number | null): string | null {
+  if (!b || !make || !Number.isFinite(b.usd_each) || !Number.isFinite(make.usd) || b.usd_each <= 0 || make.usd < 0) return null;
   if (isTie(make.usd, b.usd_each)) return null;
   const diff = b.usd_each - make.usd;
   const lead = `Making it on your ${make.machine} at ${unitDollars(make.usd)} each`;
   if (diff >= 0) {
-    const year = yearly && yearly > 0 ? `, ${unitDollars(diff * yearly)} a year at ${yearly.toLocaleString("en-US")} a year` : "";
+    const year = yearly === make.quantity && Number.isSafeInteger(yearly) && yearly > 0
+      ? `, ${annualSaving(b, make.usd, yearly)} a year for ${yearly.toLocaleString("en-US")} ${yearly === 1 ? "part" : "parts"}` : "";
     return `${lead} saves ${unitDollars(diff)} each against what you pay${year}.`;
   }
   const times = make.usd / b.usd_each;
@@ -81,10 +111,10 @@ export function makeOrBuy(make: { usd: number; low?: number | null } | null, pri
 export function keepBuyingWhy(make: { usd: number; low?: number | null; high?: number | null; machine: string }, priceEach: number): string {
   if (isTie(make.usd, priceEach)) {
     const margin = tieMargin(priceEach);
-    return `Either: no saving. Making it on your ${make.machine} costs ${unitDollars(make.usd)} each, within ${margin} of what you pay today (${unitDollars(priceEach)}), so it stays bought.`;
+    return `Either: no saving. Making it on your ${make.machine} costs ${unitDollars(make.usd)} each, within ${margin} of what you pay today (${quotedDollars(priceEach)}), so it stays bought.`;
   }
   const range = make.low != null && make.high != null ? `, ${unitDollars(make.low)}–${unitDollars(make.high)}` : "";
-  return `What you pay today, ${unitDollars(priceEach)} each, is below making it on your ${make.machine} (${unitDollars(make.usd)} each${range}).`;
+  return `What you pay today, ${quotedDollars(priceEach)} each, is below making it on your ${make.machine} (${unitDollars(make.usd)} each${range}).`;
 }
 
 /** Read a typed price: "$1,250", "12.40", with a "per" count. Null for nothing typed; an error string when it can't be read. */
