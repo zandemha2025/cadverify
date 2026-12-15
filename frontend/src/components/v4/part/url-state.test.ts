@@ -61,3 +61,13 @@ test("links without a complete grade still open their requested view", () => {
   assert.deepEqual(open("?lens=shop&qty=25"), { lens: "shop", qty: 25, grade: null });
   assert.deepEqual(open("?lens=bogus&qty=-3"), { lens: "make", qty: null, grade: null });
 });
+
+test("Decide opens the saved record and only requests a positive whole order", () => {
+  for (const qty of [50, 125_000, null, -1, 0, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    const url = new URL(partViewHref("件/ب", "r/&?=", "decide", qty, null), "https://example.test");
+    assert.equal(url.pathname, "/app/part/%E4%BB%B6%2F%D8%A8");
+    assert.equal(openingRecord(url.searchParams), "r/&?=");
+    assert.equal(url.searchParams.has("qty"), qty === 50 || qty === 125_000);
+    assert.deepEqual(openingView(url.searchParams), { lens: "decide", qty: qty === 50 || qty === 125_000 ? qty : null, grade: null });
+  }
+});

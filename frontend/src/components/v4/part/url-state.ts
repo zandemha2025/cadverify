@@ -42,7 +42,7 @@ export interface PartView {
 
 function viewSearch(u: URLSearchParams, lens: string, qty: number | null, grade?: CostRoute | null) {
   u.set("lens", lens);
-  if (qty != null) u.set("qty", String(qty));
+  if (qty != null && Number.isSafeInteger(qty) && qty > 0) u.set("qty", String(qty));
   else u.delete("qty");
   if (grade) {
     u.set("proc", grade.process);

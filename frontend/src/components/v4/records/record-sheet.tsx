@@ -13,6 +13,7 @@ import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
 import { R } from "../routes";
 import { hasFinishedPrice } from "../part/operation-coverage";
+import { partViewHref } from "../part/url-state";
 import { days } from "../part/model";
 import { Chip, Src, cx } from "../ui";
 import { approve, errorText, exportRecord, partFacts, reopen, setOutcome, shareRecord, unshareRecord, useMembers, usePartContext, useRecord } from "./api";
@@ -495,7 +496,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           </Link>
           {detail.mesh_hash ? (
             <Link className="btn sm ink" href={route?.jobShop && q != null
-              ? `${R.part(detail.mesh_hash, detail.id, { lens: "decide" })}&qty=${q}`
+              ? partViewHref(detail.mesh_hash, detail.id, "decide", q, null)
               : R.part(detail.mesh_hash, detail.id)}>
               Open part
             </Link>
