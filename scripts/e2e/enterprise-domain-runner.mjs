@@ -1,3 +1,4 @@
+import { showsRoutePrice, usdDisplay } from "./program-economics.mjs";
 import { firstVerifyCheck, withStepPreview } from "./verify-ready.mjs";
 import { grantLocalPaidAccess } from "./local-admin-api-key.mjs";
 import { createRequire } from "node:module";
@@ -182,15 +183,6 @@ function assertion(name, expected, actual, pass) {
 
 function exactJson(actual, expected) {
   return JSON.stringify(actual) === JSON.stringify(expected);
-}
-
-function usdDisplay(value) {
-  if (!isFiniteNumber(value)) return "missing cost";
-  const digits = value < 100 ? 2 : value < 1000 ? 1 : 0;
-  return `$${value.toLocaleString("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  })}`;
 }
 
 function processDisplay(value) {
@@ -1925,7 +1917,7 @@ class EnterpriseDomainQA {
     const recommendationCard = (stage, recommendation) => {
       const process = processDisplay(recommendation?.process);
       const cost = usdDisplay(recommendation?.unit_cost_usd);
-      return stage.resource_cards?.find((card) => card.includes(process) && card.includes(cost)) ||
+      return stage.resource_cards?.find((card) => showsRoutePrice(card, process, recommendation?.unit_cost_usd)) ||
         `missing resource card for ${process} at ${cost}`;
     };
     const initialCard = recommendationCard(initial, initialRecommendation);

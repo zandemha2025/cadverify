@@ -120,7 +120,7 @@ export function servedRangeLabel(estimates, pick, quantity, processLabel) {
   const measured = c.validated === true && c.method === "measured-residual" && Number.isInteger(c.n_samples) && c.n_samples >= 3;
   const assumed = c.validated === false && c.method === "assumption-band" && c.n_samples === 0;
   if (!measured && !assumed) return null;
-  const dollars = value => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+  const dollars = value => value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
   const basis = measured ? `Based on ${c.n_samples} real cost records` : "Assumed range";
   return `${processLabel} · qty ${quantity} · ${dollars(c.low_usd)}–${dollars(c.high_usd)} · ${basis}`;
 }

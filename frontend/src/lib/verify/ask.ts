@@ -17,6 +17,7 @@
  */
 import type { CostReport, CostComparison } from "@/lib/api";
 import { compareCostDecisions, fetchCostDecisions } from "@/lib/api";
+import { priceChangePct } from "../cost-decision";
 import { nearestQty, makeNowEstimate, toolingEstimate } from "./derive";
 import { normProv, type Prov } from "./tokens";
 import { decisionNote, hasFinishedPrice, toolingCrossover } from "../../components/v4/part/operation-coverage";
@@ -331,10 +332,7 @@ export function compareRoutesAtQty(cost: CostReport, qty: number | null): RouteC
   }
   if (!bEst) return { status: "single", snappedQty: snapped, filename: cost.filename };
 
-  const deltaPct =
-    make.unit_cost_usd > 0
-      ? Math.round(((bEst.unit_cost_usd - make.unit_cost_usd) / make.unit_cost_usd) * 1000) / 10
-      : null;
+  const deltaPct = priceChangePct(make.unit_cost_usd, bEst.unit_cost_usd);
 
   // the driver with the largest absolute delta between the two routes
   let divergent: DriverDelta | null = null;

@@ -1,3 +1,4 @@
+import { showsRoutePrice, usdDisplay } from "./program-economics.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -115,4 +116,14 @@ test("severe-service and program rollup are checked across visible and persisted
   assert.match(source, /Programs source decision did not equal the newest Records decision/);
   assert.match(source, /program\.row\.cost_decision\.id === program\.records_selected_decision_id/);
   assert.match(source, /\$85,963\\\.20\\\/yr/);
+});
+
+test("the estimate card must carry the exact selected price per part", () => {
+  const card = "Binder Jetting — MAKE NOW $7.1636 /unit at this qty";
+  assert.equal(usdDisplay(110), "$110.00");
+  assert.equal(usdDisplay(.000025), "$0.000025");
+  assert.equal(showsRoutePrice(card, "Binder Jetting", 7.1636), true);
+  assert.equal(showsRoutePrice(card, "Binder Jetting", 7.16), false);
+  assert.equal(showsRoutePrice(card, "Wire EDM", 7.1636), false);
+  assert.equal(showsRoutePrice("Binder Jetting · $7.1636 per order", "Binder Jetting", 7.1636), false);
 });

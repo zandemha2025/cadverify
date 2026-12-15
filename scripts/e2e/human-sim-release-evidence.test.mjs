@@ -357,3 +357,11 @@ test("Verify binds both displayed bounds and the validation source to the chosen
     assert.equal(label(row, 1), null);
   }
 });
+
+
+test("the display oracle rejects a range collapsed to cents", () => {
+  const pick = { process: "fdm", material: "PLA" };
+  const confidence = { low_usd: .0024, high_usd: .0049, method: "assumption-band", validated: false, n_samples: 0 };
+  const row = { ...pick, quantity: 100000, confidence };
+  assert.equal(servedRangeLabel([row], pick, 100000, "FDM"), "FDM · qty 100000 · $0.0024–$0.0049 · Assumed range");
+});

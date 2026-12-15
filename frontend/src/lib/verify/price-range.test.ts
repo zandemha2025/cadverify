@@ -23,3 +23,14 @@ test("a comparison with no material must have exactly one matching finished pric
   assert.equal(matchingPrice([{ ...pp, route_complete: false }], "cnc", 10, 10), null);
   assert.equal(matchingPrice([pp], "cnc", 100, 10), null);
 });
+
+
+test("two distinct bounds on a fractional price stay visible", () => {
+  const c = { low_usd: .0024, high_usd: .0056, point_usd: .004, method: "assumption-band", validated: false };
+  const result = priceRange(c);
+  assert.equal(result?.text, "$0.0024–$0.0056 · Assumed range");
+  assert.ok(result?.fraction != null && Math.abs(result.fraction - .5) <= Number.EPSILON);
+  assert.equal(priceRange({ ...c, point_usd: c.low_usd })?.fraction, 0);
+  assert.equal(priceRange({ ...c, point_usd: c.high_usd })?.fraction, 1);
+  assert.equal(priceRange({ ...c, high_usd: .0049 })?.text, "$0.0024–$0.0049 · Assumed range");
+});

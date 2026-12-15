@@ -1,7 +1,7 @@
 import type { CostEstimate } from "@/lib/api";
 import { hasFinishedPrice } from "../../components/v4/part/operation-coverage.ts";
 import { rangeBasis, usableInterval, type CostInterval } from "../cost-range.ts";
-import { USD } from "./tokens.ts";
+import { unitDollars } from "../../components/v4/measurements.ts";
 
 /** A measured interval may have a corrected point different from the unit price. */
 export function priceRange(c: CostInterval | null | undefined) {
@@ -9,7 +9,7 @@ export function priceRange(c: CostInterval | null | undefined) {
   const { point_usd: point, low_usd: low, high_usd: high } = c;
   const fraction = point == null || !Number.isFinite(point) || point < low || point > high
     ? null : high === low ? 0.5 : (point - low) / (high - low);
-  return { text: `${USD(low, 2)}–${USD(high, 2)} · ${rangeBasis(c)}`, fraction };
+  return { text: `${unitDollars(low)}–${unitDollars(high)} · ${rangeBasis(c)}`, fraction };
 }
 
 export function rangeText(e: CostEstimate | null) {
