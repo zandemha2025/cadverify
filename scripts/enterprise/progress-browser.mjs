@@ -201,6 +201,7 @@ async function upload(part) {
     await screenshot("frame-breakdown");
     const lot = details.weldment.breakdown.totals["100"];
     assert.equal(lot.unit_cost_usd, 27.75);
+    assert.equal(lot.confidence.point_usd, 27.75);
     assert.equal(lot.batch_cost_usd, 2774.64);
     assert.equal(lot.confidence.validated, false);
     await page.locator(".gh").filter({ hasText: "Frames" }).getByRole("button", { name: "100", exact: true }).click();
