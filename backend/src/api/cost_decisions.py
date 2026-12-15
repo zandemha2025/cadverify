@@ -241,7 +241,9 @@ async def _signoff_fields(session: AsyncSession, d) -> dict:
 
     gov = svc.governance_fields(d)
     names = await so.names_for(session, [gov.get("approved_by_user_id")])
-    return {"signoff": so.signoff_view(gov, names)}
+    changed = not await svc.supplier_terms_match(session, d)
+    gov["supplier_basis_changed"] = changed
+    return {"supplier_basis_changed": changed, "signoff": so.signoff_view(gov, names)}
 
 
 async def _require_signoff_role(session: AsyncSession, d, user: AuthedUser) -> None:
@@ -280,7 +282,7 @@ async def set_cost_decision_disposition(
         process=body.process,
         material=body.material,
     )
-    return {"id": d.ulid, **svc.governance_fields(d)}
+    return {"id": d.ulid, **svc.governance_fields(d), **(await _signoff_fields(session, d))}
 
 
 @router.post("/{decision_id}/approve")
@@ -324,7 +326,7 @@ async def reopen_cost_decision_approval(
     return {
         "id": d.ulid,
         **svc.governance_fields(d),
-        "signoff": None,
+        **(await _signoff_fields(session, d)),
     }
 
 

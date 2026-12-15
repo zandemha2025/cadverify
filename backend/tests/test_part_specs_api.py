@@ -285,3 +285,49 @@ async def test_pilot_report_decisions_carry_the_signoff_and_say_when_it_is_out_o
         assert "Ada Admin" in html and "Out of date: the part&#39;s specs changed" in html
     finally:
         await _cleanup(org, users)
+
+
+@pytest.mark.asyncio
+async def test_supplier_review_follows_the_recorded_price_and_source():
+    from httpx import ASGITransport, AsyncClient
+
+    tag = uuid.uuid4().hex[:10]
+    org, users = await _seed(tag)
+    admin, member = users["admin"][0], users["member"][0]
+    mesh = f"terms-{tag}"
+    try:
+        uid = await _decision(org, member, mesh, tag)
+        base = f"/api/v1/cost-decisions/{uid}"
+        context = f"/api/v1/part-context/{mesh}"
+        choice = {"disposition": "supplier", "quantity": 100, "note": "Keep"}
+        app = _build_app()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+            _act_as(app, member)
+            assert (await c.put(context, json={"buy_price": {"usd_each": 0.004}})).status_code == 200
+            assert (await c.put(base + "/disposition", json=choice)).status_code == 200
+            _act_as(app, admin)
+            signed = (await c.post(base + "/approve", json={})).json()
+            assert signed["signoff"]["by"] == "Ada Admin" and not signed["signoff"]["stale"]
+
+            _act_as(app, member)
+            assert (await c.put(context, json={"buy_price": {"usd_each": 0.05}})).status_code == 200
+            retry = await c.put(base + "/disposition", json={"disposition": "supplier", "note": "Keep"})
+            assert retry.json()["disposition_basis"]["usd_each"] == 0.004
+            assert retry.json()["approved_at"] == signed["approved_at"]
+            detail = (await c.get(base)).json()
+            assert detail["signoff"]["stale_reason"] == "supplier_basis_changed" and not detail["is_stale"]
+            assert detail["supplier_basis_changed"] and detail["signoff"]["by"] == "Ada Admin"
+
+            _act_as(app, admin)
+            rejected = await c.post(base + "/approve", json={})
+            assert rejected.status_code == 409 and rejected.json()["detail"]["code"] == "supplier_basis_changed"
+            _act_as(app, member)
+            revised = (await c.put(base + "/disposition", json=choice)).json()
+            assert revised["disposition_basis"]["usd_each"] == 0.05
+            assert not revised["supplier_basis_changed"] and revised["approval_status"] == "unreviewed"
+            assert revised["signoff"] is None
+            _act_as(app, admin)
+            accepted = await c.post(base + "/approve", json={})
+            assert accepted.status_code == 200 and not accepted.json()["signoff"]["stale"]
+    finally:
+        await _cleanup(org, users)

@@ -104,3 +104,20 @@ async def test_approval_rechecks_the_locked_record_after_a_context_update(saved)
         await cd.approve_owned(db, "check", 9)
     assert exc.value.status_code == 409 and exc.value.detail["code"] == "decision_stale"
     db.commit.assert_not_awaited()
+
+
+async def test_record_detail_marks_a_previous_signature_without_expiring_the_engine_price(saved, monkeypatch):
+    from src.api.cost_decisions import _signoff_fields
+    from src.services import signoff_service as so
+
+    decision, ctx, db = saved
+    monkeypatch.setattr(so, "names_for", AsyncMock(return_value={8: "Reviewer"}))
+    fields = await _signoff_fields(db, decision)
+    assert fields["signoff"]["stale"] is True
+    assert fields["supplier_basis_changed"] is True
+    assert fields["signoff"]["stale_reason"] == "supplier_basis_changed"
+    assert fields["signoff"]["by"] == "Reviewer"
+    assert not cd.governance_fields(decision)["is_stale"]
+    ctx.buy_price = {"usd_each": 0.004, "source": "you"}
+    fields = await _signoff_fields(db, decision)
+    assert not fields["supplier_basis_changed"] and not fields["signoff"]["stale"]

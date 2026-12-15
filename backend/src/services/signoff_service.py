@@ -106,13 +106,15 @@ def signoff_view(gov: dict, names: dict) -> Optional[dict]:
     if (gov or {}).get("approval_status") != "approved":
         return None
     uid = gov.get("approved_by_user_id")
+    changed = gov.get("supplier_basis_changed")
+    reason = gov.get("stale_reason") if gov.get("is_stale") else "supplier_basis_changed" if changed else None
     return {
         "by_user_id": uid,
         "by": names.get(uid) if uid is not None else None,
         "at": gov.get("approved_at"),
         "note": gov.get("approval_note"),
-        "stale": bool(gov.get("is_stale")),
-        "stale_reason": gov.get("stale_reason") if gov.get("is_stale") else None,
+        "stale": bool(gov.get("is_stale") or changed),
+        "stale_reason": reason,
         "stale_at": gov.get("stale_at") if gov.get("is_stale") else None,
     }
 
@@ -135,9 +137,8 @@ def supplier_basis_matches(basis: object, quantity: int, current_price: Optional
 
 def signoff_for_rows(gov: dict, names: dict, lines: list[dict]) -> Optional[dict]:
     """The signature must cover every displayed line for this record."""
-    signed = signoff_view(gov, names)
-    if signed and not signed["stale"] and gov.get("user_disposition") == "supplier":
+    if gov.get("user_disposition") == "supplier":
         basis = gov.get("disposition_basis")
-        if not lines or not all(supplier_basis_matches(basis, r.get("quantity", 0), r.get("current_price")) for r in lines):
-            signed.update(stale=True, stale_reason="supplier_basis_changed", stale_at=None)
-    return signed
+        covered = lines and all(supplier_basis_matches(basis, r.get("quantity", 0), r.get("current_price")) for r in lines)
+        gov = {**gov, "supplier_basis_changed": not covered}
+    return signoff_view(gov, names)
