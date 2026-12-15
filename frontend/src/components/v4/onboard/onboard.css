@@ -168,11 +168,11 @@
 .ob .nb-aha .sfoot{display:flex;gap:8px;align-items:center;padding:12px 22px 16px;border-top:1px solid var(--rule)}
 .ob .nb-aha .sfoot span{margin-left:auto;color:var(--ink3);font-size:12.5px;text-align:right}
 .ob .nb-fine{margin:8px 12px 0;color:var(--ink3);font-size:12.5px}
-/* Keep the price to the right of the machine height and 20px clear of the answer sheet. */
-.ob .nb-tk{overflow-wrap:anywhere;position:absolute;left:calc(33% + 178px);right:492px;top:414px;width:auto;max-width:340px;z-index:3;padding:14px 16px;border-radius:18px;background:var(--solid);border:1px solid var(--rule);box-shadow:0 10px 30px rgba(20,24,31,.09);display:flex;flex-direction:column;gap:3px;transition:opacity 220ms var(--ease),transform 300ms var(--sheet)}
+/* Reserve 492px for the answer sheet and its margins, plus 178px beyond the drawing’s 33% axis. */
+.ob .nb-tk{overflow-wrap:anywhere;position:absolute;left:auto;right:492px;top:414px;width:min(340px,calc(67% - 670px));min-width:min-content;z-index:3;padding:14px 16px;border-radius:18px;background:var(--solid);border:1px solid var(--rule);box-shadow:0 10px 30px rgba(20,24,31,.09);display:flex;flex-direction:column;gap:3px;transition:opacity 220ms var(--ease),transform 300ms var(--sheet)}
 @starting-style{.ob .nb-tk{opacity:0;transform:translateY(8px)}}
 .ob .nb-tk .k{color:var(--ink3);font-size:13px}
-.ob .nb-tk .big{font-family:var(--v4-disp);font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
+.ob .nb-tk .big{overflow-wrap:normal;font-family:var(--v4-disp);font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
 .ob .nb-tk .s{color:var(--ink2);font-size:13.5px}
 .ob .nb-tk.now{border-color:rgba(20,108,67,.35)}
 .ob .nb-tk.now .big{color:var(--ok)}
@@ -184,7 +184,10 @@
 }
 @media (min-width:1181px) and (max-width:1404px){
 .ob .nb-tk{padding:12px}
-.ob .nb-tk .big{font-size:22px}
+.ob .nb-tk .big{font-size:20px}
+}
+@media (min-width:1181px) and (max-width:1279px){
+.ob .nb-tk .big{font-size:16px}
 }
 
 /* ---------- phones (N7) ---------- */
