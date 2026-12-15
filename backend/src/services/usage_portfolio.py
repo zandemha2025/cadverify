@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.rbac import OrgAuthContext
 from src.db.usages import PartUsage
-from src.services.measurements import annual_spend
+from src.services.measurements import annual_spend, matching_lot
 from src.services.usage_access import permitted, usage_data, usage_rows
 
 
@@ -64,6 +64,8 @@ def summarize(items: list[dict], year: int) -> dict:
                     total["usd"] += cost
                 total["priced_units"] += quantity
                 usd = format(cost, ".2f")
+        unit = (price or {}).get("usd_each")
+        lot = matching_lot(unit, price) if unit is not None and usd is not None else None
         rows.append({
             "usage_id": item["id"], "version": item["version"], "requirements_hash": item["requirements_hash"],
             "mesh_hash": item["mesh_hash"], "design_id": item["design_id"], "part_number": item["design"]["part_number"],
@@ -72,7 +74,8 @@ def summarize(items: list[dict], year: int) -> dict:
             "year": req.get("demand_year"), "basis": basis, "units": exact_units(quantity) if quantity else None,
             "reason": reason, "usd": usd,
             "parent": req.get("parent_assembly"), "units_per_parent": req.get("units_per_parent"),
-            "roots": req.get("bom_roots_per_year"), "usd_each": (price or {}).get("usd_each"),
+            "roots": req.get("bom_roots_per_year"), "usd_each": unit,
+            **({"price_lot": lot} if lot else {}),
         })
     return {"year": year, "rows": rows, "held": sum(bool(row["reason"]) for row in rows),
             "totals": {key: {"units": exact_units(total["units"]), "priced_units": exact_units(total["priced_units"]),

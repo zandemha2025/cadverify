@@ -303,6 +303,7 @@ async def test_two_independent_lots_survive_the_portfolio_download(plant):
     assert response.status_code == 200
     data = response.json()
     assert [row["usd"] for row in data["rows"]] == ["1.01", "1.01"]
+    assert all(row["price_lot"] == {"price_usd": 1.005, "per": 7} for row in data["rows"])
     assert data["totals"]["build"] == {"units": 14, "priced_units": 14, "usd": "2.02"}
 
 

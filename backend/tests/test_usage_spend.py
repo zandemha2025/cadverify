@@ -98,3 +98,12 @@ def test_source_review_must_cover_the_cents_that_were_shown(old, new, kept):
     approved = SimpleNamespace(usage_id="east", reason="Checked cents", proof={"identity": row["identity"]})
     linked = _row("plate-file", old_rows, [item], approved, {})
     assert linked["reviewed"] and linked["usage_id"] == "east"
+
+def test_a_download_keeps_the_original_lot_only_when_it_matches_the_unit():
+    lot = {"price_usd": 1.005, "per": 7}
+    current = normalize_buy_price(lot, source="you")
+    older = {**current, "usd_each": 0.143571}
+    rows = summarize([use("a", current, 7), use("b", older, 7), use("c", None, 7)], 2031)["rows"]
+    assert rows[0]["price_lot"] == lot and rows[0]["usd"] == "1.01"
+    assert rows[1].get("price_lot") is None and rows[1]["usd"] == "1.00"
+    assert rows[2].get("price_lot") is None and rows[2]["usd"] is None
