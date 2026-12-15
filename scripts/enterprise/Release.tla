@@ -11,6 +11,7 @@ Init == /\ ready \in BOOLEAN
 
 Reviewed == ready /\ current /\ terms
 Allowed == (~EnforceReview \/ (ready /\ current)) /\ (~CheckTerms \/ terms)
+\* Only saved reviews affect current. A refused write from an old tab leaves vars unchanged.
 ReviewChanges == /\ current' = ~current
                  /\ UNCHANGED <<ready, terms, link, pending, unsafe>>
 TermsChange == /\ terms' = ~terms

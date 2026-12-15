@@ -11,11 +11,12 @@ Use Java 11 or newer, curl and shasum. The proof script pins TLC 1.7.4 by SHA-25
 
 ## Scope and sync
 
-The source map below covers `6da5447219d272819ba6b8c85fbfbd66dd10c81e`. Before marking the check complete, compare that revision to the checkout and run the model and the hosted HTTP checks. Review any change in these files, their callers and the public file handlers using /maintain-formal-verification-skill.
+The source map below covers `d464fc80c2f188fb4817dfa008a6fb9a263ef00b`. Before marking the check complete, compare that revision to the checkout and run the model and the hosted HTTP checks. Review any change in these files, their callers and the public file handlers using /maintain-formal-verification-skill.
 
 ```sh
-git diff 6da5447219d272819ba6b8c85fbfbd66dd10c81e -- backend/src/api/rfq_packages.py \
+git diff d464fc80c2f188fb4817dfa008a6fb9a263ef00b -- backend/src/api/{cost_decisions,rfq_packages}.py \
   backend/src/services/{supplier_links,rfq_package_service,cost_decision_service,signoff_service,part_context_service}.py \
+  backend/tests/test_supplier_decision_basis.py scripts/e2e/cost-governance-draft-validation.mjs \
   scripts/enterprise/{Release.tla,Release.cfg,release-view.mjs,prove.sh,check_release_guard.py,verify.sh}
 ```
 
@@ -26,6 +27,8 @@ git diff 6da5447219d272819ba6b8c85fbfbd66dd10c81e -- backend/src/api/rfq_package
 * `StartArchive` models the initial authorization in `api/rfq_packages.py` for the buyer ZIP and `supplier_links.py` for the public ZIP and CAD. `FinishArchive` and `WithholdArchive` represent the second check after the server prepares the file and before it returns bytes.
 
 The model tracks one package. Aggregate review and matching terms can change independently while files are prepared. It omits SQL, identity, file contents, concurrent link replacement or revocation, individual record requests, other exports and transfers already in progress. It cannot establish that recipients delete previously delivered files.
+
+A request from an open workspace tab needs the two review timestamps from the displayed record. Both can be null on a new decision. The API returns 409 with `decision_review_required` when the tab sends no review. A stale pair fails under the record lock with `decision_changed`. A rejected write leaves the release state unchanged. The model starts from the saved decision. It does not check browser requests. Use `test_supplier_decision_basis.py` and the hosted order journey for this boundary. Clients outside a bound browser session can still omit the review.
 
 ## File checks outside the model
 
