@@ -187,6 +187,36 @@ def _session_returning(row):
 
 
 # ── share links ───────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("for_rfq", [False, True])
+def test_supplier_range_uses_declared_uncertainty_after_a_shop_adjustment(for_rfq):
+    from src.services.calibration_service import overlay
+
+    row = {
+        "process": "sls", "quantity": 12, "unit_cost_usd": 10, "est_error_band_pct": 35,
+        "confidence": {
+            "method": "measured-residual", "validated": True, "level": 0.8, "n_samples": 4,
+            "low_usd": 9.9, "point_usd": 10.04, "high_usd": 10.1,
+        },
+    }
+    raw = {"estimates": [row]}
+    adjusted = overlay(raw, {"sls": {"cost": 1.5, "cost_parts": 8}}, calibration_id="C", applied_at=None)
+    internal, = adjusted["estimates"]
+    assert internal["unit_cost_usd"] == 15
+    assert internal["calibration"]["before"]["point_usd"] == 10.04
+    original, = outbound.cost_record(raw, for_rfq=for_rfq)["estimates"]
+    shared, = outbound.cost_record(adjusted, for_rfq=for_rfq)["estimates"]
+    assert shared["unit_cost_usd"] == original["unit_cost_usd"] == 10
+    band = shared["confidence"]
+    assert band == original["confidence"]
+    assert (band["low_usd"], band["point_usd"], band["high_usd"]) == (6.5, 10, 13.5)
+    assert band["method"] == "assumption-band" and not band["validated"] and not band["n_samples"]
+    assert "calibration" not in shared and internal["calibration"]["before"]["low_usd"] == 9.9
+    # Older records without a declared percentage have no range that the supplier can use.
+    del internal["est_error_band_pct"]
+    missing, = outbound.cost_record(adjusted, for_rfq=for_rfq)["estimates"]
+    assert missing["unit_cost_usd"] == 10 and "confidence" not in missing
+
+
 def test_public_price_recovers_the_stored_amount_without_recalculating_the_lot():
     original = {"unit_cost_usd": 28.8837, "variable_cost_usd": 28.0036,
                 "machine_cost_usd": 17.513, "machine_line_usd": 17.5132}
