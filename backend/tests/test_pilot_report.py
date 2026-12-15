@@ -243,3 +243,21 @@ def test_signatures_are_bound_to_the_exact_mesh_and_record_and_every_line():
             assert choice["signoff"]["stale_reason"] == "supplier_basis_changed"
         choice, = read(changed, stale="calibration_changed")
         assert choice["signoff"]["stale_reason"] == "calibration_changed"
+
+
+def test_report_counts_every_signature_before_limiting_the_visible_rows():
+    for total, stale, unsigned in [(0, 0, 0), (49, 1, 1), (50, 1, 0), (51, 1, 1), (500, 58, 8)]:
+        choices = [
+            {"file_name": str(i), "signoff": None if i >= total - unsigned else {"stale": i < stale}}
+            for i in reversed(range(total))
+        ]
+        section = pr.decision_section(choices)
+        assert section["signoffs"] == {"recorded": total, "signed_off": total - unsigned, "out_of_date": stale}
+        displayed = section["decisions"]
+        assert len(displayed) == min(total, 50)
+        if total <= 50:
+            assert displayed == choices
+        else:
+            assert displayed[:stale] == choices[-stale:][:50]
+            assert displayed[stale:] == choices[:max(0, 50 - stale)]
+        assert len({d["file_name"] for d in displayed}) == len(displayed)

@@ -286,7 +286,26 @@ async def _decisions(session: AsyncSession, org_id: str, parts: list[dict]) -> l
             "signoff": signoff,
         })
     out.sort(key=lambda d: d.get("at") or "", reverse=True)
-    return out[:MAX_DECISIONS]
+    return out
+
+
+def decision_section(choices: list[dict]) -> dict:
+    """Count all decisions before prioritizing outdated sign-offs in the table."""
+    def outdated(row: dict) -> bool:
+        return bool((row.get("signoff") or {}).get("stale"))
+
+    # Keep newest first within each group. A short report stays chronological.
+    shown = choices
+    if len(choices) > MAX_DECISIONS:
+        shown = sorted(choices, key=outdated, reverse=True)[:MAX_DECISIONS]
+    return {
+        "decisions": shown,
+        "signoffs": {
+            "signed_off": sum(1 for row in choices if row.get("signoff")),
+            "out_of_date": sum(1 for row in choices if outdated(row)),
+            "recorded": len(choices),
+        },
+    }
 
 
 def not_priced_text(groups: Optional[list], show: int = 3) -> Optional[str]:
@@ -571,12 +590,7 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
         "missing": (breakdown.get("new_machine") or {}).get("missing", []),
         "outside": (breakdown.get("outside") or {}).get("machines", []),
         "wins": wins(scoped, {(key, rec["id"]): rec["result_json"] or {} for key, rec in records.items()}),
-        "decisions": (decisions := await _decisions(session, org_id, rows)),
-        "signoffs": {
-            "signed_off": sum(1 for d in decisions if d.get("signoff")),
-            "out_of_date": sum(1 for d in decisions if (d.get("signoff") or {}).get("stale")),
-            "recorded": len(decisions),
-        },
+        **decision_section(await _decisions(session, org_id, rows)),
         "accuracy": summary,
         # The figures only with enough actuals to say something (op-20); fewer are counted, not judged.
         "accuracy_shown": bool(summary.get("enough")),

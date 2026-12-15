@@ -147,6 +147,32 @@ async def test_all_parts_excludes_an_older_signature_but_the_selected_run_retain
     assert selected["signoffs"] == {"signed_off": 1, "out_of_date": 1, "recorded": 1}
 
 
+async def test_an_older_supplier_signature_survives_the_fifty_row_report_limit(records):
+    from datetime import timedelta
+
+    client, w = records
+    stamp = now() - timedelta(days=2)
+    async with get_session_factory()() as db, db.begin():
+        for i in range(50):
+            when = stamp + timedelta(minutes=i)
+            db.add(CostDecision(
+                user_id=w["user"], org_id=w["org"], filename=f"prior-{i}.step", file_type="step",
+                mesh_hash=hashlib.sha256(f"prior-{i}".encode()).hexdigest(), params_hash=f"prior-{i}",
+                engine_version="fixture", result_json=_result(8.0, 80.0), quantities=[1, 100],
+                user_disposition="outside" if i else "supplier", disposition_updated_at=when,
+                disposition_basis=None if i else {"supplier": True, "quantity": 100, "usd_each": 0.004, "price_source": "you"},
+                approval_status="approved", approved_at=when, created_at=when,
+            ))
+
+    report = await get(client, "/report")
+    assert report["signoffs"] == {"signed_off": 51, "out_of_date": 1, "recorded": 51}
+    assert len(report["decisions"]) == 50
+    oldest, newest = report["decisions"][:2]
+    assert oldest["file_name"] == "prior-0.step"
+    assert oldest["signoff"]["stale_reason"] == "supplier_basis_changed"
+    assert newest["file_name"] == "plate-with-boss.step"
+
+
 async def test_unknown_origin_cannot_join_a_shop_comparison(records):
     client, _ = records
     result = await get(client, "/accuracy")
