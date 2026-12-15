@@ -1810,6 +1810,7 @@ async def build_board(session: AsyncSession, batch: Batch) -> dict:
             literal_column(_BOARD_DECISION_SQL, type_=JSONB),
             CostDecision.user_disposition, CostDecision.approval_status, CostDecision.approved_by_user_id,
             CostDecision.approved_at, CostDecision.approval_note, CostDecision.stale_at, CostDecision.stale_reason,
+            CostDecision.disposition_basis,
         )
         .select_from(BatchItem)
         .outerjoin(Analysis, and_(BatchItem.analysis_id == Analysis.id, Analysis.org_id == BatchItem.org_id))
@@ -1850,7 +1851,7 @@ async def build_board(session: AsyncSession, batch: Batch) -> dict:
     split_files = []
     for (item_ulid, filename, status, error_message, duration_ms,
          analysis_ulid, analysis_hash, decision_ulid, decision_hash, decision_slice,
-         disposition, approval, signer, signed_at, signoff_note, stale_at, stale_reason) in items:
+         disposition, approval, signer, signed_at, signoff_note, stale_at, stale_reason, basis) in items:
         entry = split.get(filename)
         if entry and status == "completed":
             # A file of several bodies: a row per body shape, never one block.
@@ -1873,7 +1874,7 @@ async def build_board(session: AsyncSession, batch: Batch) -> dict:
             meta=per_file.get(filename),
             machines=machines,
             default_quantity=default_qty,
-            governance={**gov, "user_disposition": disposition, "signers": signers},
+            governance={**gov, "user_disposition": disposition, "disposition_basis": basis, "signers": signers},
             buy_price=buy_prices.get(decision_hash) if decision_hash else None,
             run_status=batch.status,
         ))
@@ -1994,11 +1995,11 @@ async def _split_records(session: AsyncSession, org_id: str, split: dict) -> tup
     analyses: dict = {}
     if ulids:
         for (ulid, mesh_hash, slice_, disposition, approval, signer, signed_at, note, stale_at,
-             stale_reason) in (await session.execute(
+             stale_reason, basis) in (await session.execute(
                 select(CostDecision.ulid, CostDecision.mesh_hash, literal_column(_BOARD_DECISION_SQL, type_=JSONB),
                        CostDecision.user_disposition, CostDecision.approval_status, CostDecision.approved_by_user_id,
                        CostDecision.approved_at, CostDecision.approval_note, CostDecision.stale_at,
-                       CostDecision.stale_reason)
+                       CostDecision.stale_reason, CostDecision.disposition_basis)
                 .where(CostDecision.ulid.in_(ulids), CostDecision.org_id == org_id))).all():
             now = datetime.now(timezone.utc)
             if stale_at is not None and stale_at.tzinfo is None:
@@ -2009,7 +2010,7 @@ async def _split_records(session: AsyncSession, org_id: str, split: dict) -> tup
                                "approved_at": signed_at.isoformat() if signed_at else None, "approval_note": note,
                                "is_stale": stale_at is not None and stale_at <= now, "stale_reason": stale_reason,
                                "stale_at": stale_at.isoformat() if stale_at else None,
-                               "user_disposition": disposition},
+                               "user_disposition": disposition, "disposition_basis": basis},
             }
     if ids:
         for aid, ulid, mesh_hash in (await session.execute(

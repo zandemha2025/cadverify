@@ -20,6 +20,7 @@ from src.db.models import (
     CostDecision,
     GroundTruthRecordRow,
     OrgCalibration,
+    PartContext,
 )
 from src.services.calibration_service import apply_org_calibration
 from src.services.cost_decision_service import CALIBRATION_HOLD
@@ -94,6 +95,32 @@ async def test_run_stays_bound_to_original_decision_and_outcome(records):
         assert costs["single"]["cost"]["actual"] == 225
         if path == "/report":
             assert [r["code"] for r in report["decisions"]] == ["inhouse"]
+
+
+async def test_board_and_split_file_read_the_signed_supplier_price(records):
+    from src.services import catalog_run_service as catalog
+
+    _, w = records
+    async with get_session_factory()() as db, db.begin():
+        run = (await db.scalars(select(Batch).filter_by(ulid=w["run"]))).one()
+        original = (await db.scalars(select(CostDecision).filter_by(ulid=w["original"]))).one()
+        original.user_disposition = "supplier"
+        original.disposition_basis = {"supplier": True, "quantity": 250, "usd_each": 0.004, "price_source": "you"}
+        original.approved_by_user_id = w["user"]
+        context = PartContext(org_id=w["org"], mesh_hash=w["mesh"])
+        db.add(context)
+        for amount, stale in [(0.004, False), (0.0049, True), (0.004, False)]:
+            context.buy_price = {"usd_each": amount, "source": "you"}
+            await db.flush()
+            board = await catalog.build_board(db, run)
+            row, = board["rows"]
+            assert row["outcome"] == "supplier"
+            assert row["signoff"]["by_user_id"] == w["user"]
+            assert row["signoff"]["stale"] is stale
+            assert board["answer"]["saving_usd"] is None
+        split = {"housing.step": {"designs": [{"decision_ulid": original.ulid}]}}
+        saved, _ = await catalog._split_records(db, w["org"], split)
+        assert saved[original.ulid]["governance"]["disposition_basis"] == original.disposition_basis
 
 
 async def test_unknown_origin_cannot_join_a_shop_comparison(records):
