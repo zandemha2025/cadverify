@@ -9,7 +9,7 @@
  * gates render the honest unknown/feature state — NEVER a fabricated verdict. The
  * walk stops honestly at a failed gate (geometry invalid → no downstream compute).
  */
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { analysisFailureCopy } from "@/lib/verify/failure-copy";
 import {
@@ -32,7 +32,9 @@ import {
 } from "@/lib/verify/service-conditions";
 import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
 import { fetchCostDecision, setCostDecisionDisposition } from "@/lib/api";
-import type { CostReport, CostComparison } from "@/lib/api";
+import { SupplierReview } from "@/components/cost/SupplierReview";
+import type { SupplierTerms } from "@/lib/decision-review";
+import type { CostDecisionDetail, CostReport, CostComparison } from "@/lib/api";
 import { decisionNote, toolingCrossover } from "@/components/v4/part/operation-coverage";
 import { pairAt } from "@/components/v4/part/choice";
 import {
@@ -970,7 +972,7 @@ function Walk({
             )}
 
             {/* decide + hallmark */}
-            {cost && selection && <DecideHallmark result={result} selection={selection} decision={decision} setDecision={setDecision} nav={nav} />}
+            {cost && selection && <DecideHallmark key={cost.saved?.id ?? result.meshHash ?? "session"} result={result} selection={selection} decision={decision} setDecision={setDecision} nav={nav} />}
           </>
         )}
 
@@ -2039,9 +2041,16 @@ function DecideHallmark({
   const saved = result.cost?.saved;
   const est = selection.estimate;
   const inhouseError = inhouseDispositionError(result.cost, est);
-  const [recordedBasis, setRecordedBasis] = useState<CostDispositionBasis | null>(null);
-  const selectedIsRecorded = selection.exact && recordedBasis?.quantity === est?.quantity
-    && recordedBasis?.process === est?.process && recordedBasis?.material === est?.material;
+  const [record, setRecord] = useState<CostDecisionDetail | null>(null);
+  const [localRoute, setLocalRoute] = useState<CostDispositionBasis | null>(null);
+  const [localSupplierQty, setLocalSupplierQty] = useState<number | null>(null);
+  const [reviewQuantity, setReviewQuantity] = useState<number | null>(null);
+  const recordedBasis = saved?.id ? record?.disposition_basis : localRoute;
+  const changed = !!record?.supplier_basis_changed;
+  const supplierQty = saved?.id ? (recordedBasis?.supplier ? recordedBasis.quantity : null) : localSupplierQty;
+  const selectedIsRecorded = selection.exact && (decision === "supplier"
+    ? !changed && supplierQty === selection.quantity
+    : recordedBasis?.quantity === est?.quantity && recordedBasis?.process === est?.process && recordedBasis?.material === est?.material);
   const decidedLabel = costDispositionLabel(decision);
   const [loadingSaved, setLoadingSaved] = useState(Boolean(saved?.id));
   const [saving, setSaving] = useState<
@@ -2049,43 +2058,41 @@ function DecideHallmark({
   >(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
-  const [persistedAt, setPersistedAt] = useState<string | null>(null);
-  const [dispositionNote, setDispositionNote] = useState("");
-  const [persistedDispositionNote, setPersistedDispositionNote] = useState("");
+  const [localNote, setLocalNote] = useState("");
+  const [draft, setDraft] = useState<string | null>(null);
+  const persistedDispositionNote = saved?.id ? record?.disposition_note ?? "" : localNote;
+  const dispositionNote = draft ?? persistedDispositionNote;
+  const active = useRef(false);
   // Real, verbatim id of the persisted cost-decision artifact (never the design's
   // fixture "V-0117"). A short handle for the line; the full record opens in Records.
   const shortId = saved?.id ? `#${saved.id.slice(0, 8)}` : null;
-  const recordedDate = new Date(persistedAt ?? Date.now()).toLocaleDateString(
+  const recordedDate = record?.disposition_updated_at && new Date(record.disposition_updated_at).toLocaleDateString(
     "en-US",
     { month: "short", day: "numeric", year: "numeric" }
   );
 
   useEffect(() => {
-    if (!saved?.id) {
-      setLoadingSaved(false);
-      setSaveError(null);
-      setPersistedAt(null);
-      setDispositionNote("");
-      setPersistedDispositionNote("");
-      setRecordedBasis(null);
-      return;
-    }
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
+  useEffect(() => {
+    if (!saved?.id) return;
     let alive = true;
     setLoadingSaved(true);
     setSaveError(null);
     fetchCostDecision(saved.id)
       .then((record) => {
         if (!alive) return;
+        if (record.id !== saved.id || (result.meshHash && record.mesh_hash !== result.meshHash)) {
+          throw new Error("This saved outcome does not match the checked part.");
+        }
         const persisted = record.user_disposition;
         if (persisted != null && !isCostDisposition(persisted)) {
           throw new Error("The saved record contains an unsupported outcome");
         }
         setDecision(persisted ?? null);
-        setPersistedAt(record.disposition_updated_at ?? null);
-        setDispositionNote(record.disposition_note ?? "");
-        setPersistedDispositionNote(record.disposition_note ?? "");
-        setRecordedBasis(record.disposition_basis ?? null);
+        setRecord(record);
       })
       .catch((error) => {
         if (!alive) return;
@@ -2099,14 +2106,15 @@ function DecideHallmark({
     return () => {
       alive = false;
     };
-  }, [loadVersion, saved?.id, setDecision]);
+  }, [loadVersion, saved?.id, result.meshHash, setDecision]);
 
   const choose = async (
     key: CostDisposition,
     label: string,
-    action: "select" | "note" | "withdraw" = "select"
+    action: "select" | "note" | "withdraw" = "select",
+    terms?: SupplierTerms,
   ) => {
-    if (loadingSaved || saving) return;
+    if (loadingSaved || saving || saveError) return;
     if (action === "select" && (!selection.exact || (key === "inhouse" && inhouseError))) {
       toast(!selection.exact ? "Select a computed quantity before recording an outcome" : inhouseError!);
       return;
@@ -2115,17 +2123,22 @@ function DecideHallmark({
     const withdrawing = action === "withdraw";
     const next = withdrawing ? null : key;
 
+    if (saved?.id && action === "select" && key === "supplier" && !terms) {
+      setReviewQuantity(selection.quantity);
+      return;
+    }
+    setReviewQuantity(null);
+
     // Honest fallback for an explicitly non-persisted engine run.
     if (!saved?.id) {
       setDecision(next);
-      if (withdrawing) setRecordedBasis(null);
-      else if (!noteOnly && est) setRecordedBasis({ process: est.process, material: est.material, quantity: est.quantity });
-      if (withdrawing) {
-        setDispositionNote("");
-        setPersistedDispositionNote("");
-      } else {
-        setPersistedDispositionNote(dispositionNote.trim());
+      if (!noteOnly) {
+        setLocalSupplierQty(next === "supplier" ? selection.quantity : null);
+        setLocalRoute(next && next !== "supplier" && est
+          ? { process: est.process, material: est.material, quantity: est.quantity } : null);
       }
+      setLocalNote(withdrawing ? "" : dispositionNote.trim());
+      setDraft(null);
       if (withdrawing) toast(`Decision withdrawn — ${label}`);
       else if (noteOnly) toast("Outcome note updated for this verification");
       else toast(`${label} — noted on this verification`);
@@ -2133,20 +2146,20 @@ function DecideHallmark({
       return;
     }
 
+    if (!record || record.id !== saved.id) return;
     setSaving(withdrawing ? "withdraw" : noteOnly ? "note" : key);
     setSaveError(null);
     try {
-      const updated = await setCostDecisionDisposition(
-        saved.id,
-        next,
-        next ? dispositionNote : undefined,
-        !noteOnly && !withdrawing ? selection.quantity : undefined,
-      );
+      const updated = await setCostDecisionDisposition(saved.id, record, {
+        disposition: next,
+        note: next ? dispositionNote : undefined,
+        quantity: !noteOnly && !withdrawing ? selection.quantity : undefined,
+        expected_supplier: terms,
+      });
+      if (!active.current) return;
       setDecision(updated.user_disposition);
-      setPersistedAt(updated.disposition_updated_at ?? new Date().toISOString());
-      setDispositionNote(updated.disposition_note ?? "");
-      setPersistedDispositionNote(updated.disposition_note ?? "");
-      setRecordedBasis(updated.disposition_basis ?? null);
+      setRecord({ ...record, ...updated });
+      setDraft(null);
       if (withdrawing) {
         toast(`Decision withdrawn — saved to cost-decision ${shortId}`);
       } else if (noteOnly) {
@@ -2156,6 +2169,7 @@ function DecideHallmark({
         if (key === "acquire") nav("acquisition");
       }
     } catch (error) {
+      if (!active.current) return;
       const message =
         error instanceof Error ? error.message : "Could not save this decision";
       setSaveError(message);
@@ -2226,6 +2240,17 @@ function DecideHallmark({
         )}
       </div>
 
+      {saved?.id && record && selection.exact && reviewQuantity === selection.quantity && (
+        <SupplierReview
+          recordId={saved.id}
+          meshHash={record.mesh_hash}
+          quantity={selection.quantity}
+          approved={record.approval_status === "approved"}
+          busy={!!saving}
+          onCancel={() => setReviewQuantity(null)}
+          onConfirm={(terms) => void choose("supplier", "Keep buying from our supplier", "select", terms)}
+        />
+      )}
       {!selection.exact && <p style={{ color: C.cond, fontSize: 12 }}>Select a computed quantity to record an outcome. An interpolated price cannot be saved as an exact decision basis.</p>}
       {inhouseError && (
         <p data-testid="verify-disposition-route-block" style={{ margin: "12px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.fail, lineHeight: 1.6 }}>
@@ -2240,7 +2265,7 @@ function DecideHallmark({
       ) : saveError ? (
         <div data-testid="verify-disposition-error" style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <p style={{ margin: 0, fontFamily: MONO, fontSize: 10.5, color: C.fail, lineHeight: 1.6 }}>
-            Decision controls paused — {saveError}. Nothing was changed.
+            Decision controls paused. {saveError}
           </p>
           <GhostButton onClick={() => setLoadVersion((version) => version + 1)}>
             Retry
@@ -2255,9 +2280,12 @@ function DecideHallmark({
               : "Saving the outcome…"}
         </p>
       ) : decidedLabel ? (
-        <p data-testid="verify-disposition-status" style={{ margin: "12px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.pass, lineHeight: 1.6, animation: "vtraceIn 300ms cubic-bezier(0.2,0,0,1) both" }}>
-          ✓ {decidedLabel} — recorded {recordedDate}
-          {" · "}{costDispositionBasisLabel(recordedBasis)}
+        <p data-testid="verify-disposition-status" style={{ margin: "12px 0 0", fontFamily: MONO, fontSize: 10.5, color: changed ? C.cond : C.pass, lineHeight: 1.6, animation: "vtraceIn 300ms cubic-bezier(0.2,0,0,1) both" }}>
+          {changed ? "Out of date · Review the current supplier terms" : "✓"} {decidedLabel}
+          {recordedDate ? ` · recorded ${recordedDate}` : ""}
+          {" · "}{decision === "supplier" && !saved?.id && localSupplierQty != null
+            ? `From your supplier · qty ${NUM(localSupplierQty)} · no price recorded`
+            : costDispositionBasisLabel(recordedBasis)}
           {saved ? (
             <>
               {" "}· saved and auditable on cost-decision <span style={{ color: C.ink }}>{shortId}</span>
@@ -2274,7 +2302,7 @@ function DecideHallmark({
       )}
 
       {est && <p data-testid="verify-disposition-basis" style={{ fontFamily: MONO, fontSize: 10.5, color: C.ink55 }}>
-        Choice applies to {costDispositionBasisLabel(est)}{selection.exact ? "." : " — nearest computed point; select it before recording."}
+        Manufacturing recommendation · {costDispositionBasisLabel(est)}{selection.exact ? "." : " — nearest computed point; select it before recording."}
       </p>}
 
       <div
@@ -2293,7 +2321,7 @@ function DecideHallmark({
           value={dispositionNote}
           maxLength={COST_DISPOSITION_NOTE_MAX_LENGTH}
           disabled={loadingSaved || Boolean(saving) || Boolean(saveError)}
-          onChange={(event) => setDispositionNote(event.target.value)}
+          onChange={(event) => setDraft(event.target.value)}
           placeholder="Why this action was chosen, constraints, owner, or next review point"
           aria-describedby="verify-disposition-note-help verify-disposition-note-count"
           style={{ width: "100%", minHeight: 78, marginTop: 7, resize: "vertical", border: `1px solid ${C.hair}`, borderRadius: 10, padding: "10px 12px", background: "#ffffff", color: C.ink, fontFamily: "inherit", fontSize: 12.5, lineHeight: 1.5 }}
@@ -2316,6 +2344,7 @@ function DecideHallmark({
               loadingSaved ||
               Boolean(saving) ||
               Boolean(saveError) ||
+              reviewQuantity === selection.quantity ||
               dispositionNote.trim() === persistedDispositionNote
             }
             onClick={() =>

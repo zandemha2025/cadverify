@@ -41,9 +41,9 @@ test("failed compute and writes run once; reads and keyed submissions retain bou
     for (const action of [
       () => api.validateFile(file),
       () => api.createRfqPackage({ decisionIds: ["saved"] }),
-      () => api.approveCostDecision("saved"),
-      () => api.reopenCostDecisionApproval("saved"),
-      () => api.setCostDecisionDisposition("saved", null),
+      () => api.approveCostDecision("saved", {}),
+      () => api.reopenCostDecisionApproval("saved", {}),
+      () => api.setCostDecisionDisposition("saved", {}, { disposition: null }),
     ]) {
       calls.length = 0;
       await assert.rejects(action(), /Analysis exceeded 60s timeout/);
@@ -108,4 +108,23 @@ test("an unconfirmed workspace receives no photographs", async (t) => {
   const file = new File(["private"], "private.png");
   await assert.rejects(api.submitReconstruction([file]), { message: UNCONFIRMED_WORKSPACE });
   assert.deepEqual(calls, ["/api/proxy/orgs"]);
+});
+
+test("classic decision actions use the reviewed versions and never retry stale terms", async (t) => {
+  const version = { approved_at: null, disposition_updated_at: "2026-01-01T11:00:08.987654+00:00" };
+  const shown = { usd_each: 0.004, source: "parts_list" } as const;
+  const writes: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit = {}) => {
+    writes.push([init.method, JSON.parse(String(init.body))]);
+    return Response.json({ detail: { code: "decision_changed", message: "Refresh the record and review the latest version." } }, { status: 409 });
+  });
+  const supplier = { disposition: "supplier", quantity: 50, expected_supplier: shown } as const;
+  await assert.rejects(api.setCostDecisionDisposition("saved", version, supplier), /Refresh the record/);
+  await assert.rejects(api.approveCostDecision("saved", version, "Check"), /Refresh the record/);
+  await assert.rejects(api.reopenCostDecisionApproval("saved", version), /Refresh the record/);
+  assert.deepEqual(writes, [
+    ["PUT", { ...supplier, note: null, expected_review: version }],
+    ["POST", { note: "Check", expected_review: version }],
+    ["DELETE", { expected_review: version }],
+  ]);
 });
