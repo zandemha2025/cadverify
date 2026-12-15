@@ -119,6 +119,15 @@ export interface PortfolioDelta {
   programs: ProgramRollup[];
 }
 
+/** Keep the cents in annual estimates at every scale. */
+export function annualDollars(n: number): string {
+  if (!Number.isFinite(n)) return "—";
+  return n.toLocaleString("en-US", {
+    style: "currency", currency: "USD", minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
