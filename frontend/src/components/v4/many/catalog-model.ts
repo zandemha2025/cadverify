@@ -489,9 +489,9 @@ export function answerText(board: Board | null): { head: string; sub: string; mi
   const year = board.has_list ? " a year" : "";
   let head: string;
   if (a.saving_usd != null && a.saving_parts) {
-    const these = a.make === a.saving_parts ? `these ${n(a.make, "part")}` : `${n(a.make, "part")}`;
+    const parts = a.make === 1 ? "this part" : a.make === a.saving_parts ? `these ${n(a.make, "part")}` : n(a.make, "part");
     const digits = Math.abs(a.saving_usd) < 1000 && !Number.isInteger(a.saving_usd) ? 2 : 0;
-    head = `Make ${these} in-house: save ${money(a.saving_usd, digits)}${year} against what you pay today${a.make_without_price ? ` (on the ${a.saving_parts} with a current price)` : ""}`;
+    head = `Make ${parts} in-house: save ${money(a.saving_usd, digits)}${year} against what you pay today${a.make_without_price ? ` (on the ${a.saving_parts} with a current price)` : ""}`;
   } else if (a.make) head = `Make ${n(a.make, "part")} in-house, buy ${a.buy}`;
   else if (a.buy) head = `Buy all ${n(a.buy, "part")} that could be decided`;
   else if (a.checking) head = `Checking ${n(a.checking, "part")}: the answer fills in as each one finishes`;

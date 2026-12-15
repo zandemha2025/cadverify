@@ -24,7 +24,6 @@ import asyncio
 import logging
 import math
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Optional, cast
 
@@ -34,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.price_scope import display_decision
 from src.services import accuracy_service as acc
-from src.services.measurements import unit_dollars
+from src.services.measurements import headline_saving, unit_dollars
 
 logger = logging.getLogger("cadverify.pilot_report")
 
@@ -294,13 +293,6 @@ async def _decisions(session: AsyncSession, org_id: str, keys: set[str], names: 
     return out[:MAX_DECISIONS]
 
 
-def _headline_saving(v: float) -> str:
-    if abs(v) < 1000 and not float(v).is_integer():
-        return unit_dollars(v)
-    dollars = Decimal(str(abs(v))).to_integral_value(rounding=ROUND_HALF_UP)
-    return f"{'−' if v < 0 else ''}${dollars:,.0f}"
-
-
 def not_priced_text(groups: Optional[list], show: int = 3) -> Optional[str]:
     """frontend many/catalog-model.ts ``notPricedText``: the materials ScaleCAD doesn't price yet,
     once each with their parts (op-03)."""
@@ -337,8 +329,8 @@ def answer_words(a: Optional[dict], has_list: bool) -> Optional[dict]:
     make, buy, saving, saved = a.get("make", 0), a.get("buy", 0), a.get("saving_usd"), a.get("saving_parts", 0)
     without = a.get("make_without_price", 0)
     if saving is not None and saved:
-        these = f"these {n(make, 'part')}" if make == saved else n(make, "part")
-        head = (f"Make {these} in-house: save {_headline_saving(saving)}{year} against what you pay today"
+        parts = "this part" if make == 1 else f"these {n(make, 'part')}" if make == saved else n(make, "part")
+        head = (f"Make {parts} in-house: save {headline_saving(saving)}{year} against what you pay today"
                 + (f" (on the {saved} with a current price)" if without else ""))
     elif make:
         head = f"Make {n(make, 'part')} in-house, buy {buy}"

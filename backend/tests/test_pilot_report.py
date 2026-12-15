@@ -13,6 +13,8 @@ ANSWER = {"parts": 296, "make": 20, "buy": 6, "decided_buy": 0, "new_machine": 0
 def test_the_headline_is_the_run_pages_own_words():
     """frontend many/catalog-model.ts answerText: same counts, same money, same words."""
     w = pr.answer_words(ANSWER, True)
+    single = pr.answer_words({**ANSWER, "make": 1, "saving_parts": 1, "make_without_price": 0}, True)
+    assert single["head"].startswith("Make this part in-house: save ")
     for saving, shown in [(0.05, "$0.05"), (12.52, "$12.52"), (1234.50, "$1,235")]:
         assert f"save {shown} " in pr.answer_words({**ANSWER, "saving_usd": saving}, True)["head"]
     assert w["head"] == ("Make 20 parts in-house: save $398,445 a year against what you pay today "

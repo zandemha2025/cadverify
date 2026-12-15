@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.costing.price_scope import eligible, priced_result
 from src.db.models import Analysis, Batch, BatchItem, CostDecision
 from src.services.direct_upload_service import DirectUploadPreparationValidationError
-from src.services.measurements import unit_dollars
+from src.services.measurements import headline_saving, unit_dollars
 from src.services.parts_list_specs import SPEC_COLUMN_NAMES, plain_cell, spec_columns
 
 MATERIAL_CLASSES = ("polymer", "aluminum", "steel", "stainless", "titanium")
@@ -1846,6 +1846,18 @@ BUY_OUTCOMES = ("outside", "supplier")
 def is_decided_buy(row: dict) -> bool:
     """A part someone recorded as bought ("Make outside", "Keep buying from our supplier")."""
     return row.get("outcome") in BUY_OUTCOMES
+
+
+def run_finished_words(a: dict) -> str:
+    """Summarize the completed run for its notification, using the report's headline amount."""
+    bits = [f"{a.get('make', 0)} make in-house", f"{a.get('buy', 0)} buy"]
+    for key, words in (("new_machine", "need a new machine"), ("cant_make", "can't be made as drawn"),
+                       ("not_checked", "not checked")):
+        if a.get(key):
+            bits.append(f"{a[key]} {words}")
+    if a.get("saving_usd") is not None:
+        bits.append(f"saves {headline_saving(a['saving_usd'])} against what you pay today")
+    return " · ".join(bits)
 
 
 def make_or_buy_answer(rows: list[dict]) -> dict:

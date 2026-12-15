@@ -1262,13 +1262,6 @@ async def _notify_run_finished(batch_ulid: str) -> None:
                 return
             board = await catalog_run_service.build_board(session, batch)
             a = board.get("answer") or {}
-            bits = [f"{a.get('make', 0)} make in-house", f"{a.get('buy', 0)} buy"]
-            for key, words in (("new_machine", "need a new machine"), ("cant_make", "can't be made as drawn"),
-                               ("not_checked", "not checked")):
-                if a.get(key):
-                    bits.append(f"{a[key]} {words}")
-            if a.get("saving_usd") is not None:
-                bits.append(f"saves ${a['saving_usd']:,.0f} against what you pay today")
             name = board.get("name") or "Catalog run"
             # A run that stopped and was checked again has finished after all.
             await notification_service.resolve_by_source(
@@ -1278,7 +1271,7 @@ async def _notify_run_finished(batch_ulid: str) -> None:
             await notification_service.emit_notification(
                 session, org_id=batch.org_id, actor_user_id=batch.user_id, kind="catalog.run_finished",
                 severity="info" if a.get("not_checked") else "pass",
-                title=f"Catalog run finished - {name}", body=" · ".join(bits), dest="verify",
+                title=f"Catalog run finished - {name}", body=catalog_run_service.run_finished_words(a), dest="verify",
                 source_type="catalog_run", source_id=batch.ulid,
                 metadata={"batch_id": batch.ulid, "name": board.get("name"), "parts": a.get("parts"),
                           "answer": {k: a.get(k) for k in ("make", "buy", "new_machine", "cant_make",

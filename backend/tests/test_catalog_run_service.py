@@ -534,6 +534,16 @@ def test_order_saving_rounds_once_and_matches_the_export(unit, price, qty, each,
     assert float(line["saving_usd_each"]) == each and float(line["saving_usd_total"]) == total
 
 
+def test_run_notification_agrees_with_the_saving_in_the_report():
+    from src.services.pilot_report_service import answer_words
+
+    for total, shown in [(0.05, "$0.05"), (102.45, "$102.45"), (1234.50, "$1,235")]:
+        answer = {"make": 1, "buy": 0, "saving_usd": total, "saving_parts": 1}
+        assert f"saves {shown} " in cr.run_finished_words(answer)
+        assert f"save {shown} " in answer_words(answer, False)["head"]
+    assert cr.run_finished_words({"buy": 1, "not_checked": 3}) == "0 make in-house · 1 buy · 3 not checked"
+
+
 def test_listed_prices_keep_their_basis_and_cannot_disappear_on_save():
     rows = cr.parse_parts_list("file,quantity,current price,per\na.step,50,0.025,1\nb.step,50,2.5,100\n")
     assert [(r["current_price_usd"], r["current_price"]) for r in rows] == [

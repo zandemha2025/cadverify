@@ -286,6 +286,8 @@ test("the run's answer leads with the saving against what you pay today, or says
   const answer = { parts: 54, make: 12, buy: 20, new_machine: 3, cant_make: 10, not_checked: 9, not_sorted: 0, checking: 0, undecided: 19, with_price: 12, saving_usd: 41200.4, saving_parts: 12, make_without_price: 0, make_cost_usd: 1000 };
   const board = { rows: [], has_list: true, answer } as never;
   const t = answerText(board)!;
+  const single = answerText({ has_list: true, answer: { ...answer, make: 1, saving_parts: 1 } } as never)!;
+  assert.match(single.head, /^Make this part in-house: save /);
   for (const [amount, shown] of [[0.05, "$0.05"], [12.52, "$12.52"], [1234.50, "$1,235"]]) {
     const line = answerText({ rows: [], has_list: true, answer: { ...answer, saving_usd: amount } } as never)!;
     assert.ok(line.head.includes(`save ${shown} `));

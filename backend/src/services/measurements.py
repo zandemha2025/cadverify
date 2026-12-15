@@ -18,3 +18,10 @@ def amount_text(x: float, *, detailed: bool = False) -> str:
 
 def unit_dollars(x: float) -> str:
     return "$" + amount_text(x, detailed=True)
+
+
+def headline_saving(v: float) -> str:
+    if abs(v) < 1000 and not float(v).is_integer():
+        return unit_dollars(v)
+    dollars = Decimal(str(abs(v))).to_integral_value(rounding=ROUND_HALF_UP)
+    return f"{'−' if v < 0 else ''}${dollars:,.0f}"
