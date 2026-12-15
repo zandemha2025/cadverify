@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import type { Comparison, FactorEntry, Stats, Summary } from "./api.ts";
-import { MIN_PARTS, MIN_PER_METHOD, absPct, factorWord, actualLine, changeWord, contextLine, effectWord, hoursWord, partLines, pctWord, rangeWord, summaryLine, whyNot } from "./words.ts";
+import { MIN_PARTS, MIN_PER_METHOD, absPct, factorWord, actualLine, changeWord, contextLine, effectWord, hoursWord, metricWords, moneyWord, partLines, pctWord, rangeWord, summaryLine, whyNot } from "./words.ts";
 
 const backend = (p: string) => readFileSync(new URL(`../../../../../backend/${p}`, import.meta.url), "utf8");
 
@@ -17,6 +17,39 @@ test("the part page line reads like the brief", () => {
   assert.equal(actualLine("cost", { actual: 36, estimate: 40, low: 20, high: 60, error_pct: 11.1, inside: true }), "Your actual: $36.00 each, ScaleCAD $40.00 (+11%)");
   assert.equal(rangeWord("hours", { actual: 8, estimate: 4.4, low: 2.2, high: 6.6, error_pct: -45, inside: false }), "Outside ScaleCAD’s range, 2.2 h–6.6 h");
   assert.equal(rangeWord("hours", { actual: 8, estimate: 4.4, low: null, high: null, error_pct: -45, inside: null }), null);
+});
+
+test("invoice previews keep fractional cents and label rounded rates", () => {
+  assert.equal(moneyWord(0.00004), "$0.00004");
+  assert.equal(moneyWord(0.1256755), "$0.1256755");
+  assert.equal(moneyWord(1299.9945), "$1,299.9945");
+  assert.equal(moneyWord(0.000000000001), "$0.000000000001");
+  assert.equal(moneyWord(1 / 3), "about $0.333333");
+  assert.equal(moneyWord(1e-13), "about $1e-13");
+  assert.equal(moneyWord(-0.0025), "−$0.0025");
+  assert.equal(moneyWord(0), "$0.00");
+  for (const value of [undefined, null, NaN, Infinity]) assert.equal(moneyWord(value), "—");
+});
+
+test("a part keeps the invoice and range even if the comparison operands are rounded", () => {
+  const cost = { actual: 0.00004, estimate: 0.00006, low: 0.00003, high: 0.00009, error_pct: 50, inside: true };
+  assert.equal(actualLine("cost", cost), "Your actual: $0.00004 each, ScaleCAD $0.00006 (+50%)");
+  assert.equal(rangeWord("cost", cost), "Inside ScaleCAD’s range, $0.00003–$0.00009");
+  const shown = { actual: "$0.125676", estimate: "$0.25", error: "+98.9%", formula: "$0.25 ÷ $0.125676 − 1 = +98.9%" };
+  const row = { ...cost, actual: 0.1256755, estimate: 0.25, low: 0.1, high: 0.3, error_pct: 98.93, shown };
+  assert.equal(actualLine("cost", row), "Your actual: $0.1256755 each, ScaleCAD $0.25 (+98.9%)");
+  assert.equal(metricWords("cost", row).formula, `Using rounded amounts · ${shown.formula}`);
+});
+
+test("comparison formulas keep their printed operands and time units", () => {
+  const base = { actual: 1 / 3, estimate: 0.5, low: null, high: null, error_pct: 50, inside: null };
+  const usd = { actual: "$0.333333", estimate: "$0.50", error: "+50.0%", formula: "$0.50 ÷ $0.333333 − 1 = +50.0%" };
+  assert.deepEqual(metricWords("cost", { ...base, shown: usd }), {
+    ...usd, actual: "about $0.333333", formula: `Using rounded amounts · ${usd.formula}`,
+  });
+  assert.deepEqual(metricWords("cost", { ...base, actual: 0.333333, shown: usd }), usd);
+  const time = { actual: "20.00 min", estimate: "30.00 min", error: "+50.0%", formula: "30.00 min ÷ 20.00 min − 1 = +50.0%" };
+  assert.deepEqual(metricWords("hours", { ...base, shown: time }), time);
 });
 
 test("numbers", () => {

@@ -1,8 +1,9 @@
 /**
  * The words for "checked against your real numbers": one line per actual, the
  * summary with its honest thresholds, and what a calibration would change.
- * Pure (type imports only), so it runs under `node --test`.
+ * Pure, so it runs under `node --test`.
  */
+import { quotedDollars } from "../measurements.ts";
 import { processLabel, processName } from "../process-names.ts";
 import type { Comparison, FactorEntry, HourLine, Metric, Proposal, Stats, Summary } from "./api.ts";
 
@@ -28,10 +29,7 @@ export function hoursWord(h: number | null | undefined): string {
 }
 
 export function moneyWord(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return "—";
-  const abs = Math.abs(v);
-  const s = abs >= 1000 ? Math.round(abs).toLocaleString("en-US") : abs.toFixed(2);
-  return `${v < 0 ? MINUS : ""}$${s}`;
+  return v == null ? "—" : quotedDollars(v).replace(/^-/, MINUS);
 }
 
 /** +7.3 → "+7%", -12.4 → "−12%", 0.2 → "0%". */
@@ -52,12 +50,22 @@ export function metricValue(kind: "hours" | "cost", v: number | null | undefined
   return kind === "hours" ? hoursWord(v) : moneyWord(v);
 }
 
+/** Keep the invoice intact even when the comparison uses rounded operands. */
+export function metricWords(kind: "hours" | "cost", m: Metric) {
+  const shown = m.shown;
+  const actual = kind === "hours" && shown ? shown.actual : metricValue(kind, m.actual);
+  const estimate = kind === "hours" && shown ? shown.estimate : metricValue(kind, m.estimate);
+  const error = shown?.error ?? pctWord(m.error_pct);
+  const formula = shown?.formula && (actual !== shown.actual || estimate !== shown.estimate)
+    ? `Using rounded amounts · ${shown.formula}` : shown?.formula;
+  return { actual, estimate, error, formula };
+}
+
 /** "Your actual: 4.1 h, ScaleCAD 4.4 h (+7%)". */
 export function actualLine(kind: "hours" | "cost", m: Metric): string {
   const each = kind === "cost" ? " each" : "";
-  // The printed numbers and a % a calculator gets from them, when the server gives them (ce-12).
-  if (m.shown?.error) return `Your actual: ${m.shown.actual}${each}, ScaleCAD ${m.shown.estimate} (${m.shown.error})`;
-  return `Your actual: ${metricValue(kind, m.actual)}${each}, ScaleCAD ${metricValue(kind, m.estimate)} (${pctWord(m.error_pct)})`;
+  const { actual, estimate, error } = metricWords(kind, m);
+  return `Your actual: ${actual}${each}, ScaleCAD ${estimate} (${error})`;
 }
 
 /** Inside / outside the range ScaleCAD stated, with that range. */

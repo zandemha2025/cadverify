@@ -12,7 +12,7 @@ import { R } from "../routes";
 import { Fig, Loading, Panel, cx } from "../ui";
 import { getAccuracy, type Accuracy, type Comparison, type Metric, type Stats } from "./api";
 import { reportHref } from "./routes";
-import { absPct, boughtLine, contextLine, hourLineWord, leanWord, methodWord, metricValue, partsWord, pctWord, rangeWord, ratesWord, statsLine, summaryLine } from "./words";
+import { absPct, boughtLine, contextLine, hourLineWord, leanWord, methodWord, metricWords, partsWord, pctWord, rangeWord, ratesWord, statsLine, summaryLine } from "./words";
 import "./validation.css";
 
 export function useAccuracy(scope: { part?: string | null; run?: string | null }, tick = 0) {
@@ -38,13 +38,12 @@ export function useAccuracy(scope: { part?: string | null; run?: string | null }
 function MetricCell({ kind, m }: { kind: "hours" | "cost"; m: Metric | null }) {
   if (!m) return <span className="muted">—</span>;
   const range = rangeWord(kind, m);
-  // The printed numbers and the arithmetic on exactly them, so a calculator agrees (ce-12).
-  const sh = m.shown;
+  const { actual, estimate, error, formula } = metricWords(kind, m);
   return (
     <>
-      <b className="num">{sh?.actual ?? metricValue(kind, m.actual)}</b> <span className="num">vs {sh?.estimate ?? metricValue(kind, m.estimate)}</span>{" "}
-      <span className="val-err">{sh?.error ?? pctWord(m.error_pct)}</span>
-      {sh?.formula ? <small className="num">{sh.formula}</small> : null}
+      <b className="num">{actual}</b> <span className="num">vs {estimate}</span>{" "}
+      <span className="val-err">{error}</span>
+      {formula ? <small className="num">{formula}</small> : null}
       {kind === "cost" && m.basis === "model" && m.basis_note ? <small>{m.basis_note}</small> : null}
       <small>{range ?? "No stated range"}</small>
     </>
