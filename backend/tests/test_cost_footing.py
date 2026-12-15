@@ -123,3 +123,19 @@ def test_a_gap_rounding_cannot_make_is_never_called_rounding():
     shown = footed_items(items, 41.69)
     assert "rounding" not in shown and shown["not_in_lines"] == pytest.approx(5.01)
     assert foot(items, 36.69)["is_rounding"]
+
+
+def test_fractional_unit_keeps_each_line_and_exposes_a_real_gap():
+    items = {"machine": 0.0029, "material": 0.0011, "labor": 0.0109, "tooling": 0}
+    assert footed_items(items, 0.0149) == {"machine": 0.0029, "material": 0.0011, "labor": 0.0109}
+    assert footed_items(items, 0.0148)["not_in_lines"] == -0.0001
+    assert footed_items({"labor": 0.02}, 0.01)["not_in_lines"] == -0.01
+    wrong = footed_items(items, 0.0145)
+    assert wrong["not_in_lines"] == -0.0004
+    assert "rounding" not in wrong
+    assert keys_in([{"line_items": items, "unit_cost_usd": 0.0145}]) == [
+        "machine", "material", "labor", "not_in_lines",
+    ]
+    assert footed_items({"x": 0.00125, "y": 0.00125}, 0.0025) == {
+        "x": 0.0013, "y": 0.0013, "rounding": -0.0001,
+    }
