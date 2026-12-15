@@ -29,8 +29,10 @@ import {
   recordFacts,
   routeOptions,
   routeValue,
+  supplierTerms,
   whatLine,
 } from "./facts";
+import { approvalWarning } from "./standing";
 import { OUTCOMES, staleText, conditionsTag, conditionsText, money, num, outcomeLabel, parts, stampUtc, way, wayLower, type OutcomeKey } from "./words";
 
 const NOTE_MAX = 1000;
@@ -112,6 +114,8 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const dec = (detail.user_disposition ?? null) as OutcomeKey | null;
   const savedNote = detail.disposition_note ?? "";
   const approved = detail.approval_status === "approved";
+  const prior = approvalWarning(detail);
+  const reviewSupplier = !!detail.supplier_basis_changed;
 
   const [q, setQ] = React.useState<number | null>(() => defaultQty(detail));
   const savedOutside = dec === "outside" && basis?.quantity === q ? basis : null;
@@ -125,6 +129,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const route = options.find((o) => o.value === routeVal) ?? null;
   const hasMine = q != null && inHouseAt(r, q).length > 0;
   const locks = outcomeLocks(r, route, q, hasMine);
+  if (reviewSupplier) locks.supplier = "Review the current supplier price on the part before recording this decision again.";
 
   const [note, setNote] = React.useState(savedNote);
   const [apNote, setApNote] = React.useState("");
@@ -145,9 +150,8 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
     return () => window.removeEventListener("keydown", onKey);
   }, [confirm]);
 
-  // "Keep buying from our supplier" names no route of ScaleCAD's: only its quantity.
   const selected = (k: OutcomeKey) =>
-    k === "supplier" ? dec === k && !!basis && basis.quantity === q : dec === k && !!route && route.value === basisValue;
+    k === "supplier" ? dec === k && !reviewSupplier && !!basis?.supplier && basis.quantity === q : dec === k && !!route && route.value === basisValue;
   const basisWords = (sep: string) => (!basis ? "" : basis.supplier ? `${sep}at ${num(basis.quantity)}` : `${sep}${way(basis.process)}${sep}at ${num(basis.quantity)}`);
 
   const run = async (name: string, fn: () => Promise<unknown>, ok: string) => {
@@ -267,6 +271,24 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             {dec ? `${outcomeLabel(dec)}${basis ? (basis.supplier ? ` · at ${num(basis.quantity)}` : ` · ${wayLower(basis.process)} at ${num(basis.quantity)}`) : ""}` : "None recorded"}
           </span>
         </div>
+        {dec === "supplier" ? (
+          <div className={reviewSupplier ? "stale" : "sign"} role="note">
+            <b>{reviewSupplier ? "Supplier decision out of date" : "Saved supplier terms"}</b>
+            <span>{supplierTerms(basis)}</span>
+            {reviewSupplier ? (
+              <>
+                <span>{staleText("supplier_basis_changed")}. Review the current terms before signing off.</span>
+                {detail.mesh_hash ? (
+                  <span>
+                    <Link className="btn sm" href={partViewHref(detail.mesh_hash, detail.id, "decide", q ?? basis?.quantity ?? null, null)}>
+                      Review supplier price
+                    </Link>
+                  </span>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        ) : null}
         {canEdit ? (
           <>
             <label className="row2">
@@ -405,13 +427,13 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           </div>
         ) : null}
         <div className="sign">
-          <Chip tone={approved ? "ok" : "unk"}>{approved ? "Approved" : "Not reviewed"}</Chip>
+          <Chip tone={prior ? "warn" : approved ? "ok" : "unk"}>{approved ? (prior ? "Prior approval" : "Approved") : "Not reviewed"}</Chip>
           <span>
             {approved
               ? `${who(detail.approved_by_user_id)} · ${stampUtc(detail.approved_at)}${detail.approval_note ? ` · “${detail.approval_note}”` : ""}`
               : "Analysts and admins approve."}
           </span>
-          {canEdit ? (
+          {canEdit && (approved || !prior) ? (
             approved ? (
               confirm === "reopen" ? null : (
                 <button className="btn sm" type="button" onClick={() => setConfirm("reopen")} disabled={!!busy}>
@@ -433,13 +455,13 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             )
           ) : null}
         </div>
-        {canEdit && !approved ? (
+        {canEdit && !prior && !approved ? (
           <label className="tx" style={{ paddingTop: 2 }}>
             Approval note
             <textarea maxLength={NOTE_MAX} placeholder="Optional" value={apNote} onChange={(e) => setApNote(e.target.value)} />
           </label>
         ) : null}
-        {canEdit && !approved && dirty ? <p className="why">Save or clear the outcome note first.</p> : null}
+        {canEdit && !prior && !approved && dirty ? <p className="why">Save or clear the outcome note first.</p> : null}
         {confirm === "reopen" ? (
           <Confirm
             label="Reopen approval"
