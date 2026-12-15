@@ -1099,7 +1099,7 @@ export function decideOptions(methods: Method[], cost: CostReport | null, q: num
         : "No machines declared yet";
     opts.push({ id: "inhouse", kind: "inhouse", label: "Make in-house", sub, cost: null, off: true, route: null });
   }
-  const outside = workable.filter((m) => m !== inHouse).slice(0, 2);
+  const outside = workable.filter((m) => !m.inHouse).slice(0, 2);
   outside.forEach((m, i) => {
     const e = m.prices.get(q)!;
     opts.push({ id: `outside-${i}`, kind: "outside", label: "Make outside", sub: `${m.name} · ${m.short} ${e.material} · ${days(e.lead_time?.low_days, e.lead_time?.high_days)}`, cost: e.unit_cost_usd, off: false, route: route(e) });

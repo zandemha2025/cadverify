@@ -1,6 +1,6 @@
 import type { CostReport } from "@/lib/api";
 import type { Choice } from "./choice.ts";
-import { estimateFor, jobShopComparison } from "./cost-selection.ts";
+import { estimateFor, jobShopComparison, machinePrice } from "./cost-selection.ts";
 import { isWorkable, methodOffer, type Method } from "./model.ts";
 import { readyToMake } from "./operation-coverage.ts";
 
@@ -10,10 +10,10 @@ export function choiceMethod(method: Method, choice: Choice | null, cost: CostRe
   const inHouse = choice.kind === "inhouse" ? method.inHouse : null;
   const available = isWorkable(method) && method.prices.has(q) && (choice.kind === "outside" || inHouse);
   const prices = new Map(method.prices);
-  const twin = choice.kind === "outside" ? jobShopComparison(cost, q) : null;
-  if (twin?.matches(choice)) {
+  if (choice.kind === "outside" && machinePrice(cost, q, choice)) {
+    const twin = jobShopComparison(cost, q);
     prices.delete(q);
-    const jobShop = available && twin.price ? { ...twin.price, quantity: q } : undefined;
+    const jobShop = available && twin?.matches(choice) && twin.price ? { ...twin.price, quantity: q } : undefined;
     return { ...method, material: choice.material, inHouse, prices, jobShop };
   }
   const estimate = available ? estimateFor(cost, choice, q) : null;

@@ -155,6 +155,11 @@ test("a recorded job shop choice keeps its own figures when the recommendation i
   assert.equal(shop.est, null);
   assert.match(shop.label, /job shop.*\$41\.00/i);
   assert.equal(routeOptions(r, 10, { ...route, material: "another grade" })[0].est, mill);
+  r.decision!.options["10"].outside = null;
+  const [unavailable] = routeOptions(r, 10, route);
+  assert.equal(unavailable.est, null);
+  assert.equal(unavailable.jobShop?.price, null);
+  assert.match(unavailable.label, /No finished price/);
 });
 
 test("cheapest is the engine's recommendation; your way is your machine's cheapest surviving material", () => {

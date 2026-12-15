@@ -205,3 +205,41 @@ test("Make will not silently replace a disputed or missing shop quote with an ow
     assert.equal(choiceTarget(shop, 10000), null);
   }
 });
+
+test("An owned-only price cannot become the earlier outside choice when the shop stops quoting", () => {
+  const { methods, cost, pick, mill, compare } = buyOrMake();
+  const pair = cost.decision!.options!["10000"];
+  pair.pick = "in_house";
+  pair.basis = "in_house_only";
+  pair.outside = null;
+  cost.decision!.recommendation["10000"] = {
+    ...pair.in_house, dfm_ready: true, dfm_verdict: "pass", in_house: true,
+  };
+  const choice = { ...pick.route, kind: pick.kind, quantity: 100, at: null };
+  const make = choiceMethod(methods[0], choice, cost, 10000);
+  assert.equal(choiceTarget(make, 10000), null);
+  assert.equal(priceAt(make, 10000), null);
+  assert.equal(compare().job, null);
+  assert.equal(compare().own?.cost, mill.unit_cost_usd);
+  const selection = costSelection(methods, cost, 10000, null, choice);
+  assert.equal(selection.estimate, mill);
+  assert.equal(selection.recorded, null);
+  assert.equal(selection.reason, "in-house estimate");
+});
+
+test("The second owned machine is never listed as a copy of a job shop", () => {
+  const first = row("cnc_3axis", "6061", 100, 8);
+  const second = row("cnc_5axis", "6061", 100, 12);
+  const cost = { estimates: [first, second], quantities: [100], verification: {
+    verdict: "makeable_in_house",
+    per_route: Object.fromEntries([first, second].map(e =>
+      [e.process, { verdict: "makeable_in_house", best_machine: e.process }])),
+  } } as CostReport;
+  const methods = buildMethods({ cost, validation: null, machines: [] });
+  const outside = { kind: "outside" as const, route: second };
+  const inside = { kind: "inhouse" as const, route: second };
+  const options = pricedDecisions(methods, cost, 100, 2, [outside, inside]);
+  assert.equal(matchDecision(options, outside), null);
+  assert.equal(matchDecision(options, inside)?.cost, second.unit_cost_usd);
+  assert.ok(options.some(o => o.kind === "outside" && o.off));
+});

@@ -9,7 +9,7 @@
  * and the screen says so. Pure, so it runs under `node --test` (facts.test.ts).
  */
 import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostRecommendation, CostReport } from "@/lib/api";
-import { jobShopComparison, type CostRoute } from "../part/cost-selection.ts";
+import { jobShopComparison, machinePrice, type CostRoute } from "../part/cost-selection.ts";
 import { hasFinishedPrice, isOutsideTwin, makeForComparison, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
 import { currentlyApproved, priceHeld, priorStatus } from "./standing.ts";
 import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
@@ -298,10 +298,10 @@ export function routeOptions(r: CostReport | null | undefined, q: number | null,
   }
   const ch = cheapestAt(r, q);
   const comparison = savedOutside ? jobShopComparison(r, q) : null;
-  const saved = savedOutside && comparison?.matches(savedOutside) ? savedOutside : null;
+  const saved = savedOutside && machinePrice(r, q, savedOutside) ? savedOutside : null;
   const shop = saved ?? (ch?.jobShop ? ch : null);
   if (shop) {
-    const price = saved ? comparison?.price ?? null : recAt(r, q);
+    const price = saved ? (comparison?.matches(saved) ? comparison.price : null) : recAt(r, q);
     out.unshift({
       value: `job-shop:${routeValue(shop.process, shop.material)}`,
       label: `Job shop · ${way(shop.process)} · ${price ? money(price.unit_cost_usd) : "No finished price"}`,

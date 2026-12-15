@@ -1,4 +1,5 @@
 import type { CostEstimate, CostReport } from "@/lib/api";
+import { readVerification } from "../../../lib/verify/verification.ts";
 import { enginePick, pairAt } from "./choice.ts";
 import { isPriced, isWorkable, methodName, qtyWord, type Method } from "./model.ts";
 import { finishedRows, gradeKey, needsRedesign, readyToMake, rowKey, supportsPick } from "./operation-coverage.ts";
@@ -11,6 +12,19 @@ export function estimateFor(cost: CostReport | null, route: CostRoute | null, q:
   if (!route) return null;
   const e = finishedRows(cost).get(rowKey(route, q));
   return readyToMake(e) ? e : null;
+}
+
+/** Only the cheapest outside offer is retained. Its absence never turns a machine price into a shop price. */
+export function machinePrice(cost: CostReport | null, q: number, route: CostRoute | null | undefined): boolean {
+  if (!cost || !route) return false;
+  const pair = cost.decision?.options?.[String(q)];
+  const pick = cost.decision?.recommendation?.[String(q)];
+  const matches = (side: CostRoute | null | undefined) => side?.process === route.process && side.material === route.material;
+  if (matches(pair?.in_house) || (pair?.outside?.same_process && matches(pair.outside))
+      || ((pick?.in_house || pick?.same_process_outside) && matches(pick))) return true;
+  const fit = readVerification(cost)?.per_route?.[route.process];
+  return (fit?.verdict === "makeable_in_house" || fit?.verdict === "makeable_with_secondary_op")
+    && !!cost.estimates?.some(e => e.quantity === q && matches(e));
 }
 
 // A job shop can use the very same process, grade and lot as your machine.
@@ -56,12 +70,12 @@ export function costSelection(
   const find = (route: CostRoute | null) => route ? series.get(gradeKey(route)) ?? null : null;
   const twin = jobShopComparison(cost, q);
   const savedOutside = choice?.kind === "outside" && twin?.matches(choice);
-  const recorded = savedOutside ? null : find(choice);
+  const recorded = choice?.kind === "outside" && machinePrice(cost, q, choice) ? null : find(choice);
   const recommendation = find(enginePick(cost, q));
   const requested = picked ?? choice;
   const selected = requested ? find(requested) : recommendation?.prices.has(q) && isWorkable(recommendation) ? recommendation : cheapest ?? ranked[0] ?? null;
   const estimate = selected?.prices.get(q) ?? null;
-  const inHouse = !!twin?.matches(estimate);
+  const inHouse = machinePrice(cost, q, estimate);
   const reason = inHouse ? "in-house estimate" : picked ? "picked here" : choice ? "your choice"
     : selected && selected === recommendation && isWorkable(selected) ? "ScaleCAD’s pick" : selected === cheapest ? "cheapest" : "";
   const missing = requested && !estimate
