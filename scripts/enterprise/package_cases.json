@@ -984,15 +984,32 @@
   "N01": {
     "title": "Footwear size, side and revision",
     "source": "docs/enterprise/nike.md#L72",
-    "shows": "Revising one insert reopens its 52 linked uses and leaves the other 48 unchanged.",
+    "shows": "Each ordered pair needs the selected fixture. Reassigning both sides restores arrival. An insert change reopens 52 of 100 uses.",
     "browser": [
       {
         "journey": "footwear",
         "label": "A revised insert reopens 52 of 100 uses and leaves the other 48 alone"
+      },
+      {
+        "journey": "footwear",
+        "label": "A medium pair in another market cannot replace the ordered fixture use"
+      },
+      {
+        "journey": "footwear",
+        "label": "Review opens the exact fixture ID for the ordered use"
+      },
+      {
+        "journey": "footwear",
+        "label": "Correcting both sides restores arrival without moving another market"
       }
     ],
     "tests": [
-      "backend/tests/test_planning_industry.py::test_fixture_change_affects_only_linked_uses_and_transfer_scope"
+      "backend/tests/test_planning_industry.py::test_fixture_change_affects_only_linked_uses_and_transfer_scope",
+      "backend/tests/test_planning_footwear.py::test_a_different_market_cannot_cover_the_ordered_use_on_another_fixture",
+      "backend/tests/test_planning_footwear.py::test_the_demanded_left_use_cannot_borrow_a_right_side_from_another_fixture",
+      "backend/tests/test_planning_footwear.py::test_an_order_without_demand_lines_still_needs_every_size_on_the_selected_tool",
+      "backend/tests/test_planning_footwear.py::test_another_fixture_uses_its_own_revision_approval",
+      "frontend/src/components/v4/decisions/simulation.test.ts::a planner can reach and correct the fixture for one pair without moving the family"
     ],
     "gap": "Validate size, side and insert revision mappings against a real tooling family."
   },
@@ -1035,7 +1052,7 @@
   "N04": {
     "title": "Shift schedule",
     "source": "docs/enterprise/nike.md#L92",
-    "shows": "Finishing with 180 pairs does not erase a first-week shortfall of 120 pairs.",
+    "shows": "A one-minute shift gap removes the affected arrival. A final total of 180 pairs cannot cover an earlier shortfall of 120 pairs.",
     "browser": [
       {
         "journey": "footwear",
@@ -1048,12 +1065,21 @@
       {
         "journey": "planning-guide",
         "label": "Reopening preserves the quantities and unknown costs without adding any part matches"
+      },
+      {
+        "journey": "footwear",
+        "label": "A shift one minute short removes only the affected arrival"
+      },
+      {
+        "journey": "footwear",
+        "label": "Restoring the last free shift minute restores refurbishment"
       }
     ],
     "tests": [
       "backend/tests/test_planning_weekly_demand.py::test_later_production_cannot_erase_the_first_missed_week",
       "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples",
-      "scripts/enterprise/test_lab.py::ScenarioTests.test_timing_without_prices_or_budget"
+      "scripts/enterprise/test_lab.py::ScenarioTests.test_timing_without_prices_or_budget",
+      "backend/tests/test_planning_tool_calendar.py::test_one_missing_shift_minute_withholds_only_the_affected_arrival"
     ],
     "gap": "Compare the weekly plan with staffed shifts, observed yields and actual delivery dates."
   },
@@ -1133,13 +1159,20 @@
       {
         "journey": "planning-transfer",
         "label": "Reset on a phone restores the superseded hold without changing either saved version"
+      },
+      {
+        "journey": "planning-transfer",
+        "label": "A mixed family keeps both ordered pairs on the transferred fixture"
       }
     ],
     "tests": [
       "backend/tests/test_planning_transfer_record.py::test_confirmation_flag_does_not_replace_an_empty_receipt_list_or_a_matching_receipt",
       "backend/tests/test_planning_transfer_record.py::test_recorded_transfer_during_site_suspension_withholds_all_arrivals",
       "frontend/src/components/v4/decisions/plan-report.test.ts::a stale result keeps its record and withholds the saved arrival and worksheet recommendation",
-      "frontend/src/components/v4/decisions/plan-report.test.ts::the library withholds the same outdated recommendation as the opened result"
+      "frontend/src/components/v4/decisions/plan-report.test.ts::the library withholds the same outdated recommendation as the opened result",
+      "backend/tests/test_planning_footwear_pg.py::test_prior_tooling_claims_are_readable_but_cannot_anchor_new_returns",
+      "backend/tests/test_planning_footwear.py::test_other_pairs_can_remain_on_another_fixture_during_the_transfer",
+      "backend/tests/test_planning_footwear.py::test_mismatched_uses_keep_the_invoice_but_cannot_measure_the_forecast"
     ],
     "gap": "Obtain signed custody evidence and a receiving site's first-article inspection."
   },

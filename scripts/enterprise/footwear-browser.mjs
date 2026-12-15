@@ -486,6 +486,80 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, d
     await txt(p, "Previous result").waitFor({ state: "hidden" });
     return value.report.sector;
   };
+  const fixtureName = "検査 · تجربة · " + "工具".repeat(32);
+  const onOtherTool = await editTooling((tooling) => {
+    for (const use of tooling.uses) {
+      if (use.market === "NA" && use.size === "M") use.fixture = fixtureName;
+      if (use.market === "EU" && use.size === "S") {
+        use.fixture = "F-03";
+        use.fixture_revision = "C";
+        use.approved_fixtures = ["C"];
+      }
+    }
+  });
+  const warning = p.getByRole("region", { name: "Fixture coverage" });
+  const reviewFixture = button(p, "Review fixture for MLNA");
+  await reviewFixture.waitFor();
+  const calendarText = async (text) => {
+    const heading = option.getByText("Refurbish calendar", { exact: true });
+    if (!(await heading.evaluate((el) => el.parentElement.open))) await heading.click();
+    await option.getByText(text, { exact: true }).waitFor();
+  };
+  await calendarText("No confirmed arrival");
+  rec(
+    "A medium pair in another market cannot replace the ordered fixture use",
+    onOtherTool.fixture_gap.uses.join() === "MLNA" && !onOtherTool.fixture_gap.sizes.length &&
+      onOtherTool.demand_by_size.M === 120 && !onOtherTool.pairs_possible && !onOtherTool.bid_comparable &&
+      onOtherTool.transfer_status === "hold" && (await warning.innerText()).includes(fixtureName) &&
+      onOtherTool.options.every((row) => !row.calendar.assignments.length && row.calendar.arrival_min === null),
+  );
+  for (const width of [1280, 390, 320]) {
+    await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    await frame(warning, "fixture-order-" + width);
+    rec("The ordered fixture and review action fit " + width + "px",
+        await warning.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1));
+  }
+  await reviewFixture.press("Enter");
+  const leftFixture = by(p, "MLNA · fixture ID");
+  await leftFixture.and(p.locator("input:focus")).waitFor();
+  rec("Review opens the exact fixture ID for the ordered use",
+      (await leftFixture.inputValue()) === fixtureName && (await by(p, "MLEU · fixture ID").inputValue()) === "F-02");
+  await frame(leftFixture, "fixture-assignment-320");
+  await leftFixture.fill("F-02");
+  await by(p, "MRNA · fixture ID").fill("F-02");
+  const rerunOrder = async () => {
+    const value = await clickFor(p, "Run scenario", "/planning/preview");
+    await txt(p, "Previous result").waitFor({ state: "hidden" });
+    return value;
+  };
+  const pairedOrder = await rerunOrder();
+  await warning.waitFor({ state: "hidden" });
+  await noClip(p, 1280);
+  await calendarText("Modeled arrival · Day 1 · 09:42");
+  rec(
+    "Correcting both sides restores arrival without moving another market",
+    pairedOrder.report.sector.plan === "review" && pairedOrder.report.sector.options[0].calendar.arrival_min === 582 &&
+      pairedOrder.inputs.tooling.uses.filter((use) => use.fixture === "F-03").map((use) => use.id).sort().join() === "SLEU,SREU",
+  );
+  await frame(option, "fixture-corrected");
+  await by(p, "Shift minutes").fill("641");
+  const shortShift = (await rerunOrder()).report.sector;
+  await calendarText("No confirmed arrival");
+  await option.getByText("The shift needs 1 more minute for this option.", { exact: true }).waitFor();
+  rec(
+    "A shift one minute short removes only the affected arrival",
+    shortShift.options[0].short_min === 1 && !shortShift.options[0].calendar.assignments.length &&
+      shortShift.options[0].calendar.arrival_min === null && shortShift.options[1].calendar.arrival_min === 462,
+  );
+  await noClip(p, 320);
+  await frame(option, "one-minute-short");
+  await noClip(p, 1280);
+  await by(p, "Shift minutes").fill("642");
+  const wholeShift = (await rerunOrder()).report.sector;
+  await calendarText("Modeled arrival · Day 1 · 09:42");
+  rec("Restoring the last free shift minute restores refurbishment",
+      wholeShift.plan === "review" && wholeShift.options[0].calendar.arrival_min === 582);
+  await load();
   const noLot = await editTooling((tooling) => {
     delete tooling.calendar.material_ready;
   });

@@ -51,15 +51,22 @@ await checkWorkspace(async (workspace) => {
   await button(p, "Edit all inputs").click();
   const editor = p.locator("textarea.plan-json");
   const inputs = JSON.parse(await editor.inputValue());
-  for (const [i, row] of inputs.tooling.uses.entries()) {
+  for (const row of inputs.tooling.uses) {
     row.mesh = tube;
-    if (i < 4) row.fixture = "F-03";
+    if (row.market === "EU") row.fixture = "F-03";
   }
   await editor.fill(JSON.stringify(inputs));
   const bound = await clickFor(p, "Run scenario", "/planning/preview");
   rec(
     "Reference matches but remains synthetic",
     bound.report.sector.reference_matches && bound.synthetic && bound.report.status === "hold",
+  );
+  rec(
+    "A mixed family keeps both ordered pairs on the transferred fixture",
+    bound.report.sector.pairs_possible && bound.report.sector.transfer_status === "review" &&
+      bound.report.sector.options[0].calendar.arrival_min === 582 &&
+      bound.inputs.tooling.uses.filter((row) => row.fixture === "F-02").map((row) => row.id).sort().join() ===
+        "MLNA,MRNA,SLNA,SRNA",
   );
   const saved = await clickFor(p, "Save scenario", "/planning/scenarios", 201);
   await txt(p, "Saved version 1").waitFor();
@@ -128,7 +135,8 @@ await checkWorkspace(async (workspace) => {
   const change = await clickFor(p, "Run scenario", "/planning/preview");
   rec(
     "Only four dependent uses reopen",
-    change.report.sector.affected_uses.length === 4 && change.report.sector.transfer_status === "hold",
+    change.report.sector.affected_uses.join() === "MLNA,MRNA,SLNA,SRNA" &&
+      change.report.sector.transfer_status === "hold",
   );
   await section(p, "Physical fixture").click();
   await view(p, "changed-insert");

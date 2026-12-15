@@ -312,7 +312,8 @@
       "A superseded result keeps its history without a current recommendation",
       "Version two saves the previewed inputs and result",
       "A suspended receipt blocks every arrival in a historical rerun",
-      "Reset on a phone restores the superseded hold without changing either saved version"
+      "Reset on a phone restores the superseded hold without changing either saved version",
+      "A mixed family keeps both ordered pairs on the transferred fixture"
     ],
     "artifact": "changed-insert.png"
   },
@@ -597,9 +598,15 @@
       "Omitting material readiness withholds every arrival",
       "Revoked tooling sites lose the shift assignments and arrival",
       "A received flag cannot replace the owner authorization and receipt",
+      "A receipt without a receiving inspection cannot schedule production",
       "Deleting covered uses cannot turn the bid into a generic price",
       "Restoring the route and all eight uses recovers the 270 dollar bid",
-      "A receiving suspension after the planned transfer blocks every arrival"
+      "A receiving suspension after the planned transfer blocks every arrival",
+      "A medium pair in another market cannot replace the ordered fixture use",
+      "Review opens the exact fixture ID for the ordered use",
+      "Correcting both sides restores arrival without moving another market",
+      "A shift one minute short removes only the affected arrival",
+      "Restoring the last free shift minute restores refurbishment"
     ],
     "artifact": "uncovered.png"
   },

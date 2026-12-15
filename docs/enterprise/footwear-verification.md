@@ -10,6 +10,14 @@ A planner can rehearse a fixture transfer before obtaining any supplier data. Us
 4. Add an MRSL row under a separate reference for `EU`. Keep the same list edition, site, lot, formulation, operation, colorant and applicable use IDs. Set the review day and expiry to day 10. Both lists now cover all eight uses on day 10. Save version three. The earlier version can be inspected and replayed. Its packet is out of date.
 5. In **Site permissions**, enter `5:6` under suspensions for site Y. The transfer on day five is blocked even if another facility of the same entity is active. Use **Detach site permissions** to keep values as editable assumptions. Move the planned run to day 16. Both reports need review again.
 
+### Correct a fixture and check shift time
+
+1. Reopen **Check paired demand and weekly capacity**. Under **Fixture assignments**, change MLNA and MRNA to F-03. Keep MLEU and MREU on F-02. Run the scenario. The order still needs 120 medium pairs for North America. A pair from the European market cannot cover that demand. **Refurbish calendar** should have no arrival.
+2. In the results, select **Review fixture** for MLNA. The cursor should move to **MLNA · fixture ID**. In this exercise both sides belong on F-02. Restore MLNA and MRNA, then run again. The modeled arrival is 09:42 on day one.
+3. Reduce **Shift minutes** from 642 to 641. Earlier commitments take 90 minutes. Refurbishment requires 552 minutes but only 551 remain. Its arrival disappears. The replacement option still shows a modeled arrival of 07:42. It has separate cost and approval checks. Restore 642 minutes and check 09:42 again.
+
+The [saved estimate checks](../../backend/tests/test_planning_footwear_pg.py) keep the earlier record readable when a fixture or shift no longer supports its arrival. An estimate for the wrong fixture cannot supply a new comparison with returned records.
+
 For weekly demand, use one row per demand ID, use ID, site, week and unit. Left and right pieces need an explicit conversion of two pieces per pair and matching size systems. A change in order quantity also needs fresh weekly capacity. Under **Prepare a frozen estimate**, select a route and save before comparing an invoice return. A blank final price preserves the accepted pair count while leaving the invoice total and difference unknown.
 
 ## What the local checks establish
