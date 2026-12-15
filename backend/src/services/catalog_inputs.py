@@ -51,7 +51,7 @@ from src.costing.price_scope import display_decision, eligible, omissions, scope
 
 _COST_KEYS = ("decision", "quantities", "rate_card", "estimates", "what_if", "priced_at", "verification")
 _ESTIMATE_KEYS = (
-    "process", "material", "quantity", "dfm_ready", "dfm_blockers",
+    "process", "material", "quantity", "dfm_ready", "dfm_verdict", "dfm_blockers",
     "confidence", "drivers", "unit_cost_usd", "environment_excluded",
 )
 _ANALYSIS_KEYS = ("best_process", "universal_issues", "process_scores")

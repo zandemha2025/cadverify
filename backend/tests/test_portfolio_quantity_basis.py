@@ -146,3 +146,90 @@ def test_missing_or_invalid_unit_price_never_becomes_an_annual_saving(bad):
         annual = svc.annualization_at_quantity(result, 7)
         assert annual["annualized_savings_usd"] is None
         assert annual["annualized_cost_usd"] == (7.04 if now == 1.005 else None)
+
+
+def _job_shop():
+    report = _two_routes(26.17, 0.004, 100_000)
+    report["estimates"][0]["confidence"] = {"validated": True}
+    decision = report["decision"]
+    decision.update(make_now_process="cnc_3axis", make_now_material="6061")
+    machine = decision["recommendation"]["100000"]
+    offer = {**machine, "unit_cost_usd": 19.7301}
+    decision["recommendation"]["100000"] = {**offer, "same_process_outside": True, "in_house": False}
+    decision["options"] = {
+        "100000": {"pick": "outside", "outside": {**offer, "same_process": True}, "in_house": machine},
+    }
+    return report
+
+
+def test_selected_shop_keeps_its_own_rate_and_never_the_buyers_confidence():
+    report = _job_shop()
+    for data in (report, slim_cost(report)):
+        annual = svc.annualization_at_quantity(data, 100_000)
+        basis = annual["annualized_unit_cost"]
+        assert (basis["usd"], basis["validated"]) == (19.7301, False)
+        assert annual["annualized_cost_usd"] == 1_973_010
+        assert svc.make_now_estimate(data)["unit_cost_usd"] == basis["usd"]
+
+
+@pytest.mark.parametrize("conflict", [
+    {"unit_cost_usd": 19.73}, {"material": "7075"}, {"process": "cnc_5axis"},
+    {"dfm_ready": False}, {"same_process": False}, {"quantity": 1},
+])
+def test_conflicting_outside_option_cannot_price_the_parts_list_or_annual_cost(conflict):
+    report = _job_shop()
+    report["decision"]["options"]["100000"]["outside"].update(conflict)
+    original = deepcopy(report)
+    for data in (report, slim_cost(report)):
+        assert svc.recommendation_basis_at_quantity(data, 100_000) is None
+        assert svc.make_now_estimate(data) is None
+        assert svc.derive_savings(data) is None
+        assert svc.route_at_quantity(data, 100_000) is None
+    assert report == original
+
+
+def test_the_grade_at_this_quantity_owns_the_confidence_rating():
+    report = _two_routes(1.005, 0.9949, 7)
+    now = report["estimates"][0]
+    report["estimates"].insert(0, {**now, "material": "7075", "confidence": {"validated": True}})
+    for data in (report, slim_cost(report)):
+        assert svc.recommendation_basis_at_quantity(data, 7)["validated"] is False
+    now["confidence"] = {"validated": True}
+    for data in (report, slim_cost(report)):
+        assert svc.recommendation_basis_at_quantity(data, 7)["validated"] is True
+
+
+@pytest.mark.parametrize("changed", [
+    {"unit_cost_usd": 1.0049}, {"material": "7075"}, {"dfm_ready": False}, {"dfm_verdict": "fail"},
+])
+def test_estimate_that_disagrees_with_the_pick_cannot_set_annual_cost(changed):
+    report = _two_routes(1.005, 0.9949, 7)
+    report["estimates"][0].update(changed, confidence={"validated": True})
+    for data in (report, slim_cost(report)):
+        assert svc.recommendation_basis_at_quantity(data, 7) is None
+        assert svc.derive_savings(data) is None
+
+
+def test_ambiguous_rows_do_not_supply_a_confidence_claim():
+    report = _two_routes(1.005, 0.9949, 7)
+    report["estimates"].append({**report["estimates"][0], "confidence": {"validated": True}})
+    for data in (report, slim_cost(report)):
+        assert svc.recommendation_basis_at_quantity(data, 7) is None
+
+
+def test_older_saved_recommendation_without_an_estimate_is_unvalidated():
+    report = _two_routes(1.005, 0.9949, 7)
+    del report["estimates"]
+    for data in (report, slim_cost(report)):
+        basis = svc.recommendation_basis_at_quantity(data, 7)
+        assert basis["usd"] == 1.005 and basis["validated"] is False
+
+
+@pytest.mark.parametrize("changed", [{"quantity": 1}, {"in_house": True}, {"dfm_verdict": "fail"}])
+def test_conflicting_shop_recommendation_is_held_across_catalog_views(changed):
+    report = _job_shop()
+    report["decision"]["recommendation"]["100000"].update(changed)
+    for data in (report, slim_cost(report)):
+        assert svc.make_now_estimate(data) is None
+        assert svc.route_at_quantity(data, 100_000) is None
+        assert svc.annualization_at_quantity(data, 100_000)["annualized_cost_usd"] is None

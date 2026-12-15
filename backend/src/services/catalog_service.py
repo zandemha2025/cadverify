@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import base64
 import logging
-import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional, Sequence
@@ -247,7 +246,7 @@ def make_now_estimate(cost_result_json: dict, *, at_opening_qty: bool = False,
     # wins, the recommendation carries its price but no internal cost lines.
     if rec.get("same_process_outside") is True:
         amount = rec.get("unit_cost_usd")
-        if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not 0 <= amount < math.inf:
+        if not _matches_shop_price(decision, q, rec):
             return None
         return {"process": process, "material": material, "quantity": q, "unit_cost_usd": amount,
                 "dfm_ready": rec.get("dfm_ready", True), "same_process_outside": True}
@@ -683,7 +682,8 @@ def derive_savings(cost_result_json: dict) -> Optional[dict]:
     keys on round-trip, so the recommendation lookup is string-key tolerant. No
     cheaper redesign at any qty → None (never a fabricated saving).
     """
-    decision = display_decision(cost_result_json) or {}
+    priced = priced_result(cost_result_json)
+    decision = priced.get("decision") or {}
     rec = decision.get("recommendation") or {}
     alt = decision.get("if_redesigned") or {}
     if not isinstance(rec, dict) or not isinstance(alt, dict):
@@ -691,23 +691,21 @@ def derive_savings(cost_result_json: dict) -> Optional[dict]:
 
     best: Optional[dict] = None
     for q_key, alt_at_q in alt.items():
-        if not alt_at_q:
+        if not isinstance(alt_at_q, dict):
             continue
         rec_at_q = _lookup_by_qty(rec, q_key)
-        if not rec_at_q:
+        if not isinstance(rec_at_q, dict):
             continue
-        make_now_usd = rec_at_q.get("unit_cost_usd")
+        basis = _rate_at_quantity(priced, q_key, rec_at_q)
         redesigned_usd = alt_at_q.get("unit_cost_usd")
-        if not positive_price(make_now_usd) or not positive_price(redesigned_usd):
+        if not basis or not positive_price(redesigned_usd):
             continue
+        make_now_usd = basis["usd"]
         save_unit_usd = price_difference(make_now_usd, redesigned_usd)
         if save_unit_usd <= 0:
             continue  # redesign not cheaper — no saving to claim
         save_pct = round(save_unit_usd / make_now_usd, 4)
-        try:
-            qty = int(q_key)
-        except (TypeError, ValueError):
-            qty = q_key
+        qty = basis["qty"]
         candidate = {
             # basis: the exact engine field this delta was read from, so the
             # number is always traceable to persisted engine output.
@@ -766,6 +764,67 @@ _NO_VOLUME_REASON = (
 )
 
 
+def _ready_price(row: dict, quantity) -> bool:
+    return (positive_price(row.get("unit_cost_usd"))
+            and str(row.get("quantity", quantity)) == str(quantity)
+            and row.get("dfm_ready") is not False and row.get("dfm_verdict") != "fail")
+
+
+def _matches_shop_price(decision: dict, quantity, pick: dict) -> bool:
+    """A shop running the buyer's process has its own price in options, outside the estimate grid."""
+    if pick.get("in_house") is True or not _ready_price(pick, quantity):
+        return False
+    options = _lookup_by_qty(decision.get("options") or {}, quantity)
+    if options is None:
+        # Older or filtered records can retain only the independent recommendation.
+        return True
+    shop = options.get("outside") if isinstance(options, dict) else None
+    return (
+        isinstance(shop, dict)
+        and options.get("pick") == "outside"
+        and shop.get("same_process") is True
+        and _ready_price(shop, quantity)
+        and shop.get("process") == pick.get("process")
+        and shop.get("material") == pick.get("material")
+        and shop["unit_cost_usd"] == pick.get("unit_cost_usd")
+    )
+
+
+def _rate_at_quantity(priced: dict, quantity, pick: dict) -> Optional[dict]:
+    """A missing historical estimate supplies no confidence. Conflicting estimates supply no price."""
+    if not str(quantity).isdecimal() or int(quantity) <= 0 or not _ready_price(pick, quantity):
+        return None
+    process, material = pick.get("process"), pick.get("material")
+    if pick.get("same_process_outside") is True:
+        if not _matches_shop_price(priced["decision"], quantity, pick):
+            return None
+        estimate: dict = {}
+    else:
+        rows = [e for e in priced.get("estimates") or [] if isinstance(e, dict)
+                and e.get("process") == process and str(e.get("quantity")) == str(quantity)]
+        if material and rows:
+            rows = [e for e in rows if e.get("material") == material] or [e for e in rows if not e.get("material")]
+            if not rows:
+                return None
+        if len(rows) > 1:
+            return None
+        estimate = rows[0] if rows else {}
+        if estimate and (
+            not _ready_price(estimate, quantity) or estimate["unit_cost_usd"] != pick["unit_cost_usd"]
+        ):
+            return None
+    confidence = estimate.get("confidence") or {}
+    return {
+        "usd": pick["unit_cost_usd"],
+        "qty": int(quantity),
+        "currency": "USD",
+        "process": process.strip() if isinstance(process, str) else process,
+        "material": material or estimate.get("material"),
+        "validated": isinstance(confidence, dict) and confidence.get("validated") is True,
+        "basis": "decision.recommendation",
+    }
+
+
 def recommendation_basis_at_quantity(
     cost_result_json: dict, quantity: Optional[int]
 ) -> Optional[dict]:
@@ -784,33 +843,10 @@ def recommendation_basis_at_quantity(
     at_qty = _lookup_by_qty(decision.get("recommendation") or {}, quantity)
     if not isinstance(at_qty, dict):
         return None
-    usd = at_qty.get("unit_cost_usd")
-    raw_process = at_qty.get("process")
-    process = raw_process.strip() if isinstance(raw_process, str) else ""
-    if not positive_price(usd) or not process or at_qty.get("dfm_ready") is False:
+    process = at_qty.get("process")
+    if not isinstance(process, str) or not process.strip():
         return None
-
-    estimate = next(
-        (
-            e
-            for e in priced.get("estimates") or []
-            if isinstance(e, dict) and e.get("process") == process
-            and str(e.get("quantity")) == str(quantity)
-        ),
-        None,
-    )
-    if estimate and estimate.get("dfm_ready") is False:
-        return None
-    confidence = (estimate or {}).get("confidence") or {}
-    return {
-        "usd": usd,
-        "qty": int(quantity),
-        "currency": "USD",
-        "process": process,
-        "material": at_qty.get("material") or (estimate or {}).get("material"),
-        "validated": bool(confidence.get("validated", False)),
-        "basis": "decision.recommendation",
-    }
+    return _rate_at_quantity(priced, quantity, at_qty)
 
 
 def savings_at_quantity(
@@ -1803,7 +1839,7 @@ def route_at_quantity(result_json: dict, annual_volume: Optional[int],
         return None
     q = annual_volume if annual_volume in qs else next((x for x in qs if x > 1), qs[0])
     r = _lookup_by_qty(rec, q)
-    if not r:
+    if not r or (r.get("same_process_outside") is True and not _matches_shop_price(decision, q, r)):
         return None
     opt = _lookup_by_qty(decision.get("options") or {}, q) or {}
     inside = opt.get("in_house") or {}
