@@ -199,7 +199,7 @@ export function Aha({ rc }: { rc: ShopComparison }) {
           <p className="sub">{model.sub}</p>
           {qs.length > 1 ? (
             <div style={{ marginTop: 12 }}>
-              <span className="seg" role="group" aria-label="Quantity">
+              <span className="seg nb-quantities" role="group" aria-label="Quantity">
                 {qs.map((n) => (
                   <button key={n} type="button" className={cx("num", n === q && "on")} aria-pressed={n === q} onClick={() => p.setQ(n)}>
                     {qtyWord(n)}

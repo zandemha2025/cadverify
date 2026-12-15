@@ -133,9 +133,12 @@
 .ob .world:has(>.nb-aha.nb-before) .shopdraw{opacity:0;transition:opacity 260ms ease}
 /* The re-check shows its own progress in this sheet; the panel's reopen button would only repeat it. */
 .ob .world:has(>.nb-aha) .reopen{display:none}
-.ob .nb-aha{z-index:5}
+.ob .nb-aha{z-index:5;overflow-wrap:anywhere}
+.ob .nb-aha .nb-quantities{max-width:100%;flex-wrap:wrap;border-radius:18px}
+.ob .nb-aha .nb-quantities button{height:auto;min-height:44px;min-width:0;text-align:center}
+.ob .nb-aha .mr{overflow-wrap:anywhere}
+.ob .nb-aha .mr .c{max-width:min(36vw,10rem)}
 .ob .nb-aha .row1{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
-.ob .nb-aha .lead em{white-space:nowrap}
 .ob .nb-aha .pst{list-style:none;margin:0;padding:4px 22px}
 .ob .nb-aha .pst li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;padding:10px 0;border-top:1px solid var(--rule)}
 .ob .nb-aha .pst li:first-child{border-top:0}
@@ -164,7 +167,7 @@
 .ob .nb-aha .sfoot{display:flex;gap:8px;align-items:center;padding:12px 22px 16px;border-top:1px solid var(--rule)}
 .ob .nb-aha .sfoot span{margin-left:auto;color:var(--ink3);font-size:12.5px;text-align:right}
 .ob .nb-fine{margin:8px 12px 0;color:var(--ink3);font-size:12.5px}
-.ob .nb-tk{position:absolute;left:572px;top:404px;width:340px;z-index:3;padding:14px 16px;border-radius:18px;background:var(--solid);border:1px solid var(--rule);box-shadow:0 10px 30px rgba(20,24,31,.09);display:flex;flex-direction:column;gap:3px;transition:opacity 220ms var(--ease),transform 300ms var(--sheet)}
+.ob .nb-tk{overflow-wrap:anywhere;position:absolute;left:572px;top:404px;width:340px;z-index:3;padding:14px 16px;border-radius:18px;background:var(--solid);border:1px solid var(--rule);box-shadow:0 10px 30px rgba(20,24,31,.09);display:flex;flex-direction:column;gap:3px;transition:opacity 220ms var(--ease),transform 300ms var(--sheet)}
 @starting-style{.ob .nb-tk{opacity:0;transform:translateY(8px)}}
 .ob .nb-tk .k{color:var(--ink3);font-size:13px}
 .ob .nb-tk .big{font-family:var(--v4-disp);font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
@@ -212,9 +215,18 @@
 .ob .nb-ss .ft .btn.ghost{order:2}
 .ob .nb-cmp .cr{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) 12px minmax(0,1fr);gap:6px}
 .ob .nb-empty2{display:none}
+.ob .pv:has(>.nb-aha)>.dial{position:relative;inset:auto;margin:12px;flex:none}
+.ob .pv>.nb-aha{margin-bottom:calc(12px + env(safe-area-inset-bottom,0px));scroll-margin-top:78px}
 .ob .nb-aha .sfoot{flex-wrap:wrap}
 .ob .nb-aha .nx{grid-template-columns:minmax(0,1fr)}
 .ob .nb-aha .nx .btn{grid-column:1;grid-row:auto;justify-self:start}
+}
+@media (max-width:500px){
+.ob .nb-aha .nb-quantities{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.ob .nb-aha .nb-quantities button{padding-inline:4px}
+.ob .nb-cmp .cr{grid-template-columns:minmax(0,1fr) 12px minmax(0,1fr)}
+.ob .nb-cmp .cr .k{grid-column:1/-1;font-weight:600}
+.ob .nb-cmp .cr.hd>span:first-child{display:none}
 }
 @media (prefers-reduced-motion:reduce){.ob .nb-aha .pst .now .m::after{animation:none}}
 
