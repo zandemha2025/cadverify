@@ -911,6 +911,7 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   await checkHandoff({ page, base, metal, proof, frame });
   await checkTypedPrice({ page, base, metal, proof, frame, fits, visit });
   await checkBuyerReplies({ page, base, proof, frame, fits });
+  return metal;
 }
 
 async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit }) {
