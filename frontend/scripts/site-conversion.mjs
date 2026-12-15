@@ -11,6 +11,8 @@ import { checkWorkerAnswer, checkWorkerReturn } from "./first-worker.mjs";
 import { checkDirectReturn } from "./direct-return.mjs";
 import { checkFinishedPrice } from "./first-cost.mjs";
 import { checkMachineChange } from "./machine-compare.mjs";
+import { checkCatalogPricing } from "./catalog-pricing.mjs";
+import { checkRecordedOrder } from "../../scripts/e2e/cost-governance-draft-validation.mjs";
 import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
 
 const base = "http://localhost:3000";
@@ -804,7 +806,7 @@ async function openCosts(result, mobile) {
     const quantity = Number((await group.innerText()).match(/[\d,]+/)[0].replaceAll(",", ""));
     const values = result.estimates.filter(row => row.quantity === quantity)
       .map(row => row.unit_cost_usd).filter(Number.isFinite).map(value => value.toLocaleString("en-US",
-        { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+        { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 6 }));
     const ranking = sheet.locator(".rank .mr .c.num");
     await ranking.first().waitFor();
     const displayed = (await ranking.allInnerTexts()).map(v => v.trim());
@@ -1499,12 +1501,14 @@ try {
       await checkWorkerReturn({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Collar.stl", 43) });
       await checkDirectReturn({ page, base, proof, frame, fits, select, unobstructed, savedPrice, file: makePart("Collar B.stl", 47) });
       await checkMachineChange({ page, base, metal, proof, frame, fits });
+      await checkRecordedOrder({ page, base, metal, proof, frame, fits });
+      await checkCatalogPricing({ page, base, metal, proof, frame, fits });
       assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost, validate, cost]);
       assert.deepEqual(errors, []);
       proof.passed = true;
     } catch (error) {
-      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker|direct-return|machine-compare)\.mjs:\d+:\d+/g) };
-      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/compare$)/.test(new URL(page.url()).pathname)) {
+      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker|direct-return|machine-compare|cost-governance-draft-validation|catalog-pricing)\.mjs:\d+:\d+/g) };
+      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/compare$|\/many\/|\/records)/.test(new URL(page.url()).pathname)) {
         await frame("finished-failure").catch(() => {});
       }
       console.error(proof.current, proof.failed);

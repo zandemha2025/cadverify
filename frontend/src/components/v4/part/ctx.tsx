@@ -38,6 +38,7 @@ export interface PartData {
   costError: string | null;
   machines: OwnedMachine[];
   context: PartContext | null;
+  contextError?: string | null;
   /** The conditions the shown prices were computed under. */
   runEnvironment: ServiceEnvironment | null;
   decisionId: string | null;

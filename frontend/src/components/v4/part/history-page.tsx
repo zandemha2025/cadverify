@@ -22,6 +22,7 @@ import { readVerification } from "@/lib/verify/verification";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { estimateInterval } from "@/lib/cost-range";
 import { CAD_ACCEPT } from "../pending-file";
+import { outOfDate } from "../records/facts";
 import { hasFinishedPrice, isOutsideTwin, recommendedEstimate, supportsPick, toolingCrossover } from "./operation-coverage";
 import { R } from "../routes";
 import { completedCheck, readPartPrice } from "./checked-record";
@@ -544,6 +545,11 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
     return () => { current = false; };
   }, [open, details, partKey]);
   const outcomes = rows.filter((r) => r.user_disposition).length;
+  const hasApproval = rows.some((r) => {
+    const detail = details[r.id];
+    const record = detail && detail !== "error" ? detail : r;
+    return record.approval_status === "approved" && !outOfDate(record);
+  });
   return (
     <aside className="sheet" aria-label="Decision history">
       <div className="top">
@@ -558,7 +564,7 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
           <div className="fig">
             <span>Outcomes recorded</span>
             <b className="num">{outcomes}</b>
-            <small>{rows.filter((r) => r.approval_status === "approved").length ? "some approved" : "none approved"}</small>
+            <small>{hasApproval ? "some approved" : "no current approvals"}</small>
           </div>
         </div>
       </div>
@@ -583,6 +589,7 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
               {rows.map((r) => {
                 const d = details[r.id];
                 const det = d && d !== "error" ? d : null;
+                const stale = outOfDate(det ?? r);
                 const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
                 const q = openingQty(qs, yearly);
                 const pick = det?.result.decision?.recommendation?.[String(q)];
@@ -598,10 +605,10 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
                       <span>
                         <b>{when(r.created_at)}</b>
                         <small>
-                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, method ?? (det ? "no route priced" : null), qs.length ? `At ${qtyWord(q)}` : null, r.is_stale ? "stale" : null].filter(Boolean).join(" · ")}
+                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, method ?? (det ? "no route priced" : null), qs.length ? `At ${qtyWord(q)}` : null, stale ? "out of date" : null].filter(Boolean).join(" · ")}
                         </small>
                       </span>
-                      <span className={`chip ${r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>
+                      <span className={`chip ${stale ? "c-warn" : r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>
                         <i />
                         {r.user_disposition ? DISPOSITION[r.user_disposition] ?? r.user_disposition : r.make_now_process ? "No outcome" : "Not priced"}
                       </span>
@@ -616,7 +623,7 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
                         ) : (
                           <>
                             <span className="num" style={{ color: "var(--ink2)" }}>
-                              {rec ? `${method}, ${rec.material} · ${money(rec.unit_cost_usd)} a part at ${qtyWord(q)}` : "No route priced"} · {r.approval_status === "approved" ? "approved" : "unreviewed"}
+                              {rec ? `${method}, ${rec.material} · ${money(rec.unit_cost_usd)} a part at ${qtyWord(q)}` : "No route priced"} · {stale ? "out of date" : det.approval_status === "approved" ? "approved" : "unreviewed"}
                             </span>
                             <span className="num" style={{ color: "var(--ink3)" }}>
                               {rec && isOutsideTwin(rec)

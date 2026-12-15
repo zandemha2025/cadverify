@@ -7,7 +7,10 @@
  * and the evidence. Viewers see it read-only (board P8).
  */
 import * as React from "react";
+import { inputMismatch } from "@/lib/cost-lines";
 import Link from "next/link";
+import { SupplierReview } from "@/components/cost/SupplierReview";
+import { recordedSupplierPrice } from "@/lib/cost-disposition";
 import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
 import { R } from "../routes";
@@ -21,6 +24,7 @@ import {
   defaultQty,
   inHouseAt,
   outcomeLocks,
+  outOfDate,
   rangeOf,
   recordFacts,
   routeOptions,
@@ -74,14 +78,16 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const dec = (detail.user_disposition ?? null) as OutcomeKey | null;
   const savedNote = detail.disposition_note ?? "";
   const approved = detail.approval_status === "approved";
+  const stale = outOfDate(detail);
+  const supplierChanged = dec === "supplier" && !!detail.supplier_basis_changed;
 
   const [q, setQ] = React.useState<number | null>(() => defaultQty(detail));
-  const savedOutside = dec === "outside" && basis?.quantity === q ? basis : null;
-  const options = React.useMemo(() => routeOptions(r, q, savedOutside), [r, q, savedOutside]);
+  const recorded = basis && !basis.supplier && basis.quantity === q ? basis : null;
+  const options = React.useMemo(() => routeOptions(r, q, recorded, dec), [r, q, recorded, dec]);
   const shop = options.find((o) => o.jobShop);
   const offer = shop?.jobShop?.price;
-  const recordedShop = shop && savedOutside && shop.process === savedOutside.process && shop.material === savedOutside.material ? shop.value : null;
-  const basisValue = recordedShop ?? (basis && basis.quantity === q ? routeValue(basis.process, basis.material) : null);
+  const recordedShop = shop && dec === "outside" && recorded && shop.process === recorded.process && shop.material === recorded.material ? shop.value : null;
+  const basisValue = recordedShop ?? (recorded ? routeValue(recorded.process, recorded.material) : null);
   const [routePick, setRoutePick] = React.useState<string | null>(null);
   const routeVal = options.find((o) => o.value === routePick)?.value ?? (basisValue && options.some((o) => o.value === basisValue) ? basisValue : options[0]?.value ?? null);
   const route = options.find((o) => o.value === routeVal) ?? null;
@@ -90,7 +96,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
 
   const [note, setNote] = React.useState(savedNote);
   const [apNote, setApNote] = React.useState("");
-  const [confirm, setConfirm] = React.useState<"withdraw" | "reopen" | null>(null);
+  const [confirm, setConfirm] = React.useState<"withdraw" | "reopen" | "supplier" | null>(null);
   const [why, setWhy] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
@@ -107,10 +113,13 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
     return () => window.removeEventListener("keydown", onKey);
   }, [confirm]);
 
-  // "Keep buying from our supplier" names no route of ScaleCAD's: only its quantity.
   const selected = (k: OutcomeKey) =>
-    k === "supplier" ? dec === k && !!basis && basis.quantity === q : dec === k && !!route && route.value === basisValue;
-  const basisWords = (sep: string) => (!basis ? "" : basis.supplier ? `${sep}at ${num(basis.quantity)}` : `${sep}${way(basis.process)}${sep}at ${num(basis.quantity)}`);
+    k === "supplier" ? dec === k && !supplierChanged && !!basis?.supplier && basis.quantity === q : dec === k && !!route && route.value === basisValue;
+  const differentOutcome = !!dec && !selected(dec);
+  const canRestore = basis && qs.includes(basis.quantity) && (q !== basis.quantity || options.some(o => o.value === basisValue));
+  const noteLocked = differentOutcome || !!busy || confirm === "supplier";
+  const approveLocked = noteLocked || dirty || stale;
+  const basisWords = (sep: string) => (!basis ? "" : basis.supplier ? `${sep}at ${num(basis.quantity)}` : `${sep}${way(basis.process)}${sep}${basis.material}${sep}at ${num(basis.quantity)}`);
 
   const run = async (name: string, fn: () => Promise<unknown>, ok: string) => {
     if (busy) return;
@@ -121,7 +130,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
       toast(ok);
       return true;
     } catch (e) {
-      setErr(errorText(e, "Nothing changed. Retry."));
+      setErr(errorText(e, "Refresh the record to check what was saved."));
       return false;
     } finally {
       setBusy(null);
@@ -130,6 +139,8 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const reopened = (t: string) => (approved ? `${t}; approval reopened` : t);
 
   const pick = (k: OutcomeKey) => {
+    if (busy) return;
+    setConfirm(null);
     const lock = locks[k];
     if (lock) {
       setWhy(lock);
@@ -138,20 +149,21 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
     setWhy(null);
     if (k === "supplier") {
       if (selected(k) || q == null) return;
-      void run(k, () => setOutcome(detail.id, { disposition: k, note, quantity: q }), reopened("Outcome saved"));
+      setConfirm("supplier");
       return;
     }
     if (selected(k) || !route || q == null) return;
-    void run(k, () => setOutcome(detail.id, { disposition: k, note, quantity: q, process: route.process, material: route.material }), reopened("Outcome saved"));
+    void run(k, () => setOutcome(detail.id, { disposition: k, note, quantity: q, process: route.process, material: route.material }, detail), reopened("Outcome saved"));
   };
 
   const saveNote = () => {
-    if (!dec || !dirty) return;
-    void run("note", () => setOutcome(detail.id, { disposition: dec, note }), reopened("Note saved"));
+    if (!dec || !dirty || noteLocked) return;
+    void run("note", () => setOutcome(detail.id, { disposition: dec, note }, detail), reopened("Note saved"));
   };
 
   const est = route?.est ?? null;
   const lines = costLines(est);
+  const mismatch = inputMismatch(est);
   // The Rounding line isn't an input: "N of M yours" counts the lines that are.
   const inputs = lines.filter((l) => l.key !== "rounding");
   const yours = inputs.filter((l) => l.src === "yours").length;
@@ -210,7 +222,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
 
         {err ? (
           <p className="err2" role="alert">
-            {/^nothing changed/i.test(err) ? err : `Not saved. ${err}`}
+            {err}
           </p>
         ) : null}
 
@@ -221,6 +233,13 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             {dec ? `${outcomeLabel(dec)}${basis ? (basis.supplier ? ` · at ${num(basis.quantity)}` : ` · ${wayLower(basis.process)} at ${num(basis.quantity)}`) : ""}` : "None recorded"}
           </span>
         </div>
+        {dec === "supplier" && basis?.supplier && (
+          <div className="stale" role="note">
+            <b>Saved supplier terms</b>
+            <span dir="ltr">{recordedSupplierPrice(basis)} · {parts(basis.quantity)}</span>
+            {supplierChanged && <span>The supplier price or source changed. Choose the supplier again to review the current terms before signing off.</span>}
+          </div>
+        )}
         {canEdit ? (
           <>
             <label className="row2">
@@ -229,11 +248,12 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                 aria-label="Outcome quantity"
                 value={q ?? ""}
                 onChange={(e) => {
+                  setConfirm(null);
                   setQ(Number(e.target.value));
                   setRoutePick(null);
                   setWhy(null);
                 }}
-                disabled={!qs.length}
+                disabled={!qs.length || !!busy}
               >
                 {qs.length ? qs.map((v) => <option key={v} value={v}>{parts(v)}</option>) : <option value="">No priced quantity</option>}
               </select>
@@ -243,7 +263,9 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               <select
                 aria-label="Route the outcome is about"
                 value={routeVal ?? "none"}
+                disabled={!!busy}
                 onChange={(e) => {
+                  setConfirm(null);
                   setRoutePick(e.target.value);
                   setWhy(null);
                 }}
@@ -273,6 +295,41 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                 );
               })}
             </div>
+            {confirm === "supplier" && q != null && (
+              <SupplierReview
+                recordId={detail.id}
+                meshHash={detail.mesh_hash}
+                quantity={q}
+                approved={approved}
+                busy={!!busy}
+                onCancel={() => setConfirm(null)}
+                onConfirm={(terms) => {
+                  void run("supplier", () => setOutcome(detail.id, {
+                    disposition: "supplier", note, quantity: q, expected_supplier: terms,
+                  }, detail), "Supplier decision recorded").then((ok) => ok && setConfirm(null));
+                }}
+              />
+            )}
+            {differentOutcome && !supplierChanged && (
+              <div className="stale" role="status">
+                {canRestore && basis ? (
+                  <>
+                    <span>Choose an outcome to save this order, or return to the saved order before approving.{dirty && " Returning discards your unsaved outcome note."}</span>
+                    <span>
+                      <button type="button" className="btn sm" disabled={!!busy} onClick={() => {
+                        setConfirm(null);
+                        setQ(basis.quantity);
+                        setRoutePick(null);
+                        setWhy(null);
+                        setNote(savedNote);
+                      }}>Show saved outcome</button>
+                    </span>
+                  </>
+                ) : (
+                  <span>The saved route or quantity is unavailable. Record a new outcome before approving.</span>
+                )}
+              </div>
+            )}
             {outcomeWhy ? (
               <p className="why" role="status">
                 {outcomeWhy}
@@ -285,6 +342,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                 maxLength={NOTE_MAX}
                 placeholder="Reason, owner, next review"
                 value={note}
+                disabled={!!busy}
                 onChange={(e) => setNote(e.target.value)}
                 aria-describedby={`note-${detail.id}-cnt`}
               />
@@ -296,7 +354,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               </span>
             </div>
             <div className="bar2">
-              <button type="button" className={cx("btn sm", dec && dirty && "ink")} disabled={!dec || !dirty || !!busy} onClick={saveNote}>
+              <button type="button" className={cx("btn sm", dec && dirty && !noteLocked && "ink")} disabled={!dec || !dirty || noteLocked} onClick={saveNote}>
                 {busy === "note" ? "Saving…" : "Save note"}
               </button>
               {dec && confirm !== "withdraw" ? (
@@ -312,7 +370,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                 action="Withdraw"
                 onCancel={() => setConfirm(null)}
                 onConfirm={async () => {
-                  const ok = await run("withdraw", () => setOutcome(detail.id, { disposition: null }), reopened("Outcome withdrawn"));
+                  const ok = await run("withdraw", () => setOutcome(detail.id, { disposition: null }, detail), reopened("Outcome withdrawn"));
                   if (ok) setConfirm(null);
                 }}
               />
@@ -354,11 +412,11 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           </div>
         ) : null}
         <div className="sign">
-          <Chip tone={approved ? "ok" : "unk"}>{approved ? "Approved" : "Not reviewed"}</Chip>
+          <Chip tone={stale ? "warn" : approved ? "ok" : "unk"}>{stale ? approved ? "Prior approval" : "Out of date" : approved ? "Approved" : "Not reviewed"}</Chip>
           <span>
             {approved
               ? `${who(detail.approved_by_user_id)} · ${stampUtc(detail.approved_at)}${detail.approval_note ? ` · “${detail.approval_note}”` : ""}`
-              : "Analysts and admins approve."}
+              : stale ? "Review the changes before approval." : "Analysts and admins approve."}
           </span>
           {canEdit ? (
             approved ? (
@@ -369,12 +427,12 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               )
             ) : (
               <button
-                className={cx("btn sm", !dirty && "ink")}
+                className={cx("btn sm", !approveLocked && "ink")}
                 type="button"
-                aria-disabled={dirty || !!busy}
+                disabled={approveLocked}
                 onClick={() => {
-                  if (dirty || busy) return;
-                  void run("approve", () => approve(detail.id, apNote), "Approved").then((ok) => ok && setApNote(""));
+                  if (approveLocked) return;
+                  void run("approve", () => approve(detail.id, apNote, detail), "Approved").then((ok) => ok && setApNote(""));
                 }}
               >
                 {busy === "approve" ? "Approving…" : "Approve"}
@@ -382,13 +440,13 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             )
           ) : null}
         </div>
-        {canEdit && !approved ? (
+        {canEdit && !approved && !stale ? (
           <label className="tx" style={{ paddingTop: 2 }}>
             Approval note
             <textarea maxLength={NOTE_MAX} placeholder="Optional" value={apNote} onChange={(e) => setApNote(e.target.value)} />
           </label>
         ) : null}
-        {canEdit && !approved && dirty ? <p className="why">Save or clear the outcome note first.</p> : null}
+        {canEdit && !approved && dirty && !differentOutcome ? <p className="why">Save the note or restore its saved text before approving.</p> : null}
         {confirm === "reopen" ? (
           <Confirm
             label="Reopen approval"
@@ -396,7 +454,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             action="Reopen"
             onCancel={() => setConfirm(null)}
             onConfirm={async () => {
-              const ok = await run("reopen", () => reopen(detail.id), "Approval reopened");
+              const ok = await run("reopen", () => reopen(detail.id, detail), "Approval reopened");
               if (ok) setConfirm(null);
             }}
           />
@@ -457,6 +515,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           <span>Cost inputs{route && q != null ? ` · ${route.jobShop ? "Job shop · " : route.mine ? "In-house · " : ""}${way(route.process)} at ${num(q)}` : ""}</span>
           <span>{inputs.length ? `${yours} of ${inputs.length} yours` : ""}</span>
         </div>
+        {mismatch && <p className="ro-note" role="status" dir="ltr">{mismatch}</p>}
         {est && lines.length ? (
           <div className="lines">
             {lines.map((l) => (
@@ -470,7 +529,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               </div>
             ))}
             <div className="dl tot">
-              <span>Each, at {num(q ?? 0)}</span>
+              <span>{mismatch ? "Saved estimate" : "Each"}, at {num(q ?? 0)}</span>
               <b className="num">{money(est.unit_cost_usd)}</b>
               <span />
             </div>

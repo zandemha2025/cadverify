@@ -28,6 +28,7 @@ import { parseCalibration } from "../../../lib/cost-views.ts";
 import { jobShopComparison } from "../part/cost-selection.ts";
 import { finishedRows, gradeKey, hasFinishedPrice, readyToMake, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
 import { openingQty } from "../part/model.ts";
+import { outOfDate } from "../records/facts.ts";
 import { ROUNDING_KEY, footLines, foldedTooling, roundingWords } from "../../../lib/cost-lines.ts";
 import {
   assumptionName,
@@ -752,26 +753,27 @@ export function breakdownChoice(options: MethodChoice[], process: string | null,
   return eligible.find(o => o.ready) ?? eligible[0] ?? null;
 }
 
-/** The lines as printed, each rounded to the cent, then the Rounding line that makes them add up
- *  to the unit cost when they don't on their own (ce-01, lib/cost-lines.ts). */
+/** Reconcile the printed lines at the saved unit price precision. */
 export function lineRows(e: CostEstimate): { key: string; label: string; v: number; rounding?: boolean }[] {
   const f = footLines(e.line_items, e.unit_cost_usd);
   const folded = foldedTooling(e);
   const rows: { key: string; label: string; v: number; rounding?: boolean }[] = f.lines.map((l) => ({
     key: l.key,
     label: folded && l.key === "amortized_fixed" ? "Setup and tooling, spread" : lineName(l.key),
-    v: l.cents / 100,
+    v: l.usd,
   }));
-  if (f.roundingCents && f.isRounding) rows.push({ key: ROUNDING_KEY, label: "Rounding", v: f.roundingCents / 100, rounding: true });
+  if (f.adjustment && f.isRounding) rows.push({ key: ROUNDING_KEY, label: "Rounding", v: f.adjustment, rounding: true });
   return rows;
 }
 
-/** The printed lines' sum, and whether it is the printed unit cost to the cent. A gap rounding
- *  can't make is never covered by a Rounding line: the sum then shows it doesn't add up. */
+/** A difference that the unrounded source values cannot explain stays visible. */
 export function sumCheck(e: CostEstimate): { sum: number; coherent: boolean; note: string | null } {
   const f = footLines(e.line_items, e.unit_cost_usd);
-  const shown = f.lines.reduce((s, l) => s + l.cents, 0) + (f.isRounding ? f.roundingCents : 0);
-  return { sum: shown / 100, coherent: f.lines.length > 0 && shown === f.unitCents, note: f.roundingCents ? roundingWords(f) : null };
+  return {
+    sum: f.isRounding ? f.unit : f.printedSum,
+    coherent: f.lines.length > 0 && f.isRounding,
+    note: f.adjustment || !f.isRounding ? roundingWords(f) : null,
+  };
 }
 
 export function governance(drivers: readonly CostDriver[]) {
@@ -941,6 +943,7 @@ export function historyRows(list: readonly CostDecisionSummary[], currentId: str
     const cur = d.id === currentId;
     const cross = d.crossover_qty && Number.isFinite(d.crossover_qty) ? ` · tooling pays off near ${qtyText(d.crossover_qty)}` : " · no tooling crossover";
     const approved = d.approval_status === "approved";
+    const stale = outOfDate(d);
     const wi = whatIfOf(d as CostDecisionSummary & { what_if?: unknown });
     return {
       id: d.id,
@@ -948,8 +951,8 @@ export function historyRows(list: readonly CostDecisionSummary[], currentId: str
       // A what-if is listed as one, never as the part's make-now answer (ce-17).
       title: wi ?? (d.make_now_process ? `Make now: ${methodName(d.make_now_process)}` : "No make-now pick"),
       sub: `${qtyListText(d.quantities ?? [])}${cross}${cur ? " · this decision" : ""}`,
-      chip: d.is_stale ? "c-warn" : approved ? "c-ok" : "c-unk",
-      tag: d.is_stale ? "Out of date" : approved ? "Approved" : "Unreviewed",
+      chip: stale ? "c-warn" : approved ? "c-ok" : "c-unk",
+      tag: stale ? "Out of date" : approved ? "Approved" : "Unreviewed",
       share: d.is_public ? "Shared" : "Private",
       cur,
     };

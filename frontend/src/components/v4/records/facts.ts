@@ -10,7 +10,7 @@
  */
 import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostRecommendation, CostReport } from "@/lib/api";
 import { jobShopComparison, type CostRoute } from "../part/cost-selection.ts";
-import { hasFinishedPrice, isOutsideTwin, makeForComparison, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
+import { finishedRows, rowKey, hasFinishedPrice, isOutsideTwin, makeForComparison, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
 import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { estimateInterval } from "../../../lib/cost-range.ts";
@@ -216,8 +216,20 @@ export function answerLine(r: CostReport | null | undefined, q: number | null): 
 
 export type RecordStatus = { label: string; tone: Tone };
 
-export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale">): RecordStatus {
-  if (r.is_stale) return { label: "Out of date", tone: "warn" };
+type ReviewStatus = Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale" | "supplier_basis_changed" | "rates">;
+
+export interface ReviewFreshness {
+  is_stale?: boolean;
+  supplier_basis_changed?: boolean;
+  rates?: { out_of_date: boolean } | null;
+}
+
+export function outOfDate(record: ReviewFreshness): boolean {
+  return !!(record.is_stale || record.rates?.out_of_date || record.supplier_basis_changed);
+}
+
+export function statusOf(r: ReviewStatus): RecordStatus {
+  if (outOfDate(r)) return { label: "Out of date", tone: "warn" };
   if (r.approval_status === "approved") return { label: "Approved", tone: "ok" };
   if (r.user_disposition) return { label: "Decided", tone: "ok" };
   return { label: "Not reviewed", tone: "unk" };
@@ -225,10 +237,10 @@ export function statusOf(r: Picked<CostDecisionSummary, "approval_status" | "use
 
 export type RecordFilter = "all" | "review" | "decided" | "stale";
 
-export function keepRecord(r: Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale">, f: RecordFilter): boolean {
-  if (f === "review") return r.approval_status !== "approved";
+export function keepRecord(r: ReviewStatus, f: RecordFilter): boolean {
+  if (f === "review") return r.approval_status !== "approved" || outOfDate(r);
   if (f === "decided") return !!r.user_disposition;
-  if (f === "stale") return r.is_stale === true;
+  if (f === "stale") return outOfDate(r);
   return true;
 }
 
@@ -238,7 +250,7 @@ export function summaryLines(r: CostDecisionSummary): { what: string; answer: st
   const qText = qs.length ? (qs.length === 1 ? `priced at ${num(qs[0])}` : `priced at ${num(qs[0])} to ${num(qs[qs.length - 1])}`) : "no priced quantity";
   const basis = r.disposition_basis;
   const what = r.user_disposition_label
-    ? `${r.user_disposition_label}${basis ? ` · ${wayLower(basis.process)} at ${num(basis.quantity)}` : ""}`
+    ? `${r.user_disposition_label}${basis ? ` · ${basis.supplier ? "" : wayLower(basis.process) + " "}at ${num(basis.quantity)}` : ""}`
     : r.make_now_process
       ? `ScaleCAD’s pick: ${wayLower(r.make_now_process)}`
       : "No process priced";
@@ -278,13 +290,13 @@ export function routeValue(process: string, material: string): string {
 }
 
 /** An outside comparison needs its own selection even when the method and grade match. */
-export function routeOptions(r: CostReport | null | undefined, q: number | null, savedOutside?: CostRoute | null): RouteOption[] {
+export function routeOptions(r: CostReport | null | undefined, q: number | null, recorded?: CostRoute | null, outcome: OutcomeKey | null = "outside"): RouteOption[] {
   if (!r || q == null) return [];
   const out: RouteOption[] = [];
   for (const m of inHouseAt(r, q)) {
     out.push({
       value: routeValue(m.process, m.material),
-      label: `Your ${m.machine ?? "machine"}: ${way(m.process)} · ${money(m.usd)}`,
+      label: `Your ${m.machine ?? "machine"}: ${way(m.process)} · ${m.material} · ${money(m.usd)}`,
       process: m.process,
       material: m.material,
       mine: true,
@@ -292,6 +304,7 @@ export function routeOptions(r: CostReport | null | undefined, q: number | null,
     });
   }
   const ch = cheapestAt(r, q);
+  const savedOutside = outcome === "outside" ? recorded : null;
   const comparison = savedOutside ? jobShopComparison(r, q) : null;
   const saved = savedOutside && comparison?.matches(savedOutside) ? savedOutside : null;
   const shop = saved ?? (ch?.jobShop ? ch : null);
@@ -299,12 +312,24 @@ export function routeOptions(r: CostReport | null | undefined, q: number | null,
     const price = saved ? comparison?.price ?? null : recAt(r, q);
     out.unshift({
       value: `job-shop:${routeValue(shop.process, shop.material)}`,
-      label: `Job shop · ${way(shop.process)} · ${price ? money(price.unit_cost_usd) : "No finished price"}`,
+      label: `Job shop · ${way(shop.process)} · ${shop.material} · ${price ? money(price.unit_cost_usd) : "No finished price"}`,
       process: shop.process, material: shop.material, mine: false, jobShop: { price }, est: null,
     });
   }
   if (ch?.est && !out.some((o) => !o.jobShop && o.process === ch.process && o.material === ch.material)) {
-    out.push({ value: routeValue(ch.process, ch.material), label: `Cheapest: ${way(ch.process)} · ${money(ch.usd)}`, process: ch.process, material: ch.material, mine: false, est: ch.est });
+    out.push({ value: routeValue(ch.process, ch.material), label: `Cheapest: ${way(ch.process)} · ${ch.material} · ${money(ch.usd)}`, process: ch.process, material: ch.material, mine: false, est: ch.est });
+  }
+  if (recorded && !saved && !out.some(o => !o.jobShop && o.process === recorded.process && o.material === recorded.material)) {
+    const est = finishedRows(r).get(rowKey(recorded, q));
+    if (est) {
+      const { process, material } = est;
+      const mine = out.some(o => o.mine && o.process === process);
+      out.push({
+        value: routeValue(process, material),
+        label: `Saved · ${way(process)} · ${material} · ${money(est.unit_cost_usd)}`,
+        process, material, mine, est,
+      });
+    }
   }
   return out;
 }
@@ -417,10 +442,10 @@ export function costLines(e: CostEstimate | null | undefined): CostLine[] {
   const byName = new Map((e.drivers ?? []).map((d) => [d.name, d]));
   const out: CostLine[] = f.lines.map((l) => {
     const d = byName.get(lineDriver(l.key));
-    if (d && l.key === "amortized_fixed" && foldedTooling(e)) return { ...asLine(d, l.cents / 100), label: "Setup and tooling" };
-    return d ? asLine(d, l.cents / 100) : { key: l.key, label: driverLabel(l.key), usd: l.cents / 100, src: "typ", srcLabel: "Typical", source: "" };
+    if (d && l.key === "amortized_fixed" && foldedTooling(e)) return { ...asLine(d, l.usd), label: "Setup and tooling" };
+    return d ? asLine(d, l.usd) : { key: l.key, label: driverLabel(l.key), usd: l.usd, src: "typ", srcLabel: "Typical", source: "" };
   });
-  if (f.roundingCents && f.isRounding) out.push({ key: ROUNDING_KEY, label: "Rounding", usd: f.roundingCents / 100, src: "typ", srcLabel: "Arithmetic", source: roundingWords(f) });
+  if (f.adjustment && f.isRounding) out.push({ key: ROUNDING_KEY, label: "Rounding", usd: f.adjustment, src: "typ", srcLabel: "Arithmetic", source: roundingWords(f) });
   return out;
 }
 

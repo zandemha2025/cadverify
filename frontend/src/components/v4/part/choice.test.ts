@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseBody, earlierChoiceFrom, enginePick, followed, isChosen, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice.ts";
+import { chooseBody, decisionBody, earlierChoiceFrom, enginePick, followed, isChosen, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice.ts";
 import type { CostDecisionGovernance } from "@/lib/api";
 import type { DecideOption } from "./model.ts";
 
@@ -58,6 +58,12 @@ test("a job shop running your process can win without becoming your machine esti
   assert.equal(pairAt(cost(11), 100)?.outside?.unit_cost_usd, 11);
   assert.equal(enginePick(cost(10), 100), null);
   assert.equal(pairAt(cost(10), 100), null);
+});
+
+test("a small model tie names the one-cent limit and keeps both unit prices", () => {
+  const why = pickWhy({ in_house: { ...inside100, unit_cost_usd: 0.015 }, outside: { ...outside100, unit_cost_usd: 0.025 },
+    pick: "in_house", basis: "tie" } as never, 100);
+  assert.match(why, /\$0\.015 each, within one cent .* outside at \$0\.025/);
 });
 
 test("the reason restates the engine's numbers", () => {
@@ -118,11 +124,22 @@ test("recorded state requires the exact outcome, process, material and quantity"
 });
 
 test("a supplier outcome must match its saved quantity and current entered price", () => {
-  const option: DecideOption = { id: "supplier", kind: "supplier", label: "Keep buying", sub: "", cost: 20, off: false, route: null };
-  const gov = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100, usd_each: 20 } } as CostDecisionGovernance;
+  const option: DecideOption = { id: "supplier", kind: "supplier", label: "Keep buying", sub: "", cost: 20, priceSource: "you", off: false, route: null };
+  const gov = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100, usd_each: 20, price_source: "you" } } as CostDecisionGovernance;
   assert.equal(isRecordedOption(gov, option, 100), true);
   assert.equal(isRecordedOption(gov, option, 1000), false);
   assert.equal(isRecordedOption(gov, { ...option, cost: 25 }, 100), false);
+  assert.equal(isRecordedOption(gov, { ...option, priceSource: "parts_list" }, 100), false);
+  assert.equal(isRecordedOption(gov, { ...option, off: true }, 100), false);
+  assert.deepEqual(decisionBody(gov, option, 100, "Reason"), { disposition: "supplier", note: "Reason" });
+  assert.deepEqual(decisionBody(gov, option, 200, "Reason"), {
+    disposition: "supplier", note: "Reason", quantity: 200, expected_supplier: { usd_each: 20, source: "you" },
+  });
+  assert.deepEqual(decisionBody(gov, { ...option, cost: null, priceSource: null }, 100, "").expected_supplier,
+    { usd_each: null, source: null });
+  assert.throws(() => decisionBody(gov, { ...option, off: true }, 100, ""));
+  assert.throws(() => decisionBody(gov, { ...option, priceSource: null }, 100, ""));
+  assert.equal(isRecordedOption({ ...gov, supplier_basis_changed: true }, option, 100), false);
   assert.equal(isRecordedOption({ ...gov, disposition_basis: null }, option, 100), false);
 });
 

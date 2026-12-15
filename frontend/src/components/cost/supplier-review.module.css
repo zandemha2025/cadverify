@@ -1,0 +1,46 @@
+.panel {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  margin-block: 10px;
+  border: 1px solid var(--rule2, var(--cv-border));
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions button {
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--rule2, var(--cv-border));
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+  cursor: pointer;
+}
+
+.actions .save {
+  background: var(--ink, var(--cv-primary));
+  color: var(--solid, var(--cv-primary-foreground));
+}
+
+.actions button:disabled {
+  opacity: .6;
+  cursor: default;
+}
+
+.actions button:focus-visible,
+.panel:focus-visible {
+  outline: 2px solid var(--file, var(--cv-primary));
+  outline-offset: 2px;
+}

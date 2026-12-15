@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { captureBuildIdentity, makeReleaseEvidence } from "./human-sim-release-evidence.mjs";
-import { assertApprovalDraftGuard } from "./cost-governance-draft-validation.mjs";
+import { assertApprovalDraftGuard, assertApprovalQuantity } from "./cost-governance-draft-validation.mjs";
 import { assertHistoryLinks, openHistoryRecordWithKeyboard } from "./history-link-validation.mjs";
 
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
@@ -1009,6 +1009,34 @@ asyncio.run(main())
       await page.getByText("Decision governance").waitFor({ timeout: 10_000 });
       const outcomeNote = page.getByRole("textbox", { name: "Outcome note (optional)", exact: true });
       await outcomeNote.fill("P7 original sourcing rationale");
+      const before = await this.fetchGovernanceDecision(id);
+      const [read] = await Promise.all([
+        page.waitForResponse((r) =>
+          r.request().method() === "GET" &&
+          new URL(r.url()).pathname === "/api/proxy/part-context/" + before.mesh_hash,
+        ),
+        page.getByTestId("record-disposition-supplier").click(),
+      ]);
+      assert(read.ok(), "the supplier review must read the part before recording");
+      const offer = read.status() === 204 ? null : (await read.json()).buy_price;
+      const review = page.getByRole("group", { name: "Review supplier terms" });
+      const action = offer ? "Record supplier choice" : "Record without price";
+      await review.getByRole("button", { name: action, exact: true }).waitFor();
+      const terms = await review.innerText();
+      const quantity = Math.min(...this.evidence.governanceFixture.quantities);
+      assert(terms.includes(" · " + quantity + " parts"), "the review changed the order quantity");
+      if (!offer) assert(terms.includes("No price entered"), "missing price was presented as known");
+      await review.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await this.shot("classic supplier review", false, page);
+      await review.getByRole("button", { name: "Cancel", exact: true }).click();
+      await review.waitFor({ state: "hidden" });
+      const canceled = await this.fetchGovernanceDecision(id);
+      assert(
+        canceled.disposition_updated_at === before.disposition_updated_at &&
+          canceled.user_disposition === before.user_disposition &&
+          (await outcomeNote.inputValue()) === "P7 original sourcing rationale",
+        "canceling supplier review must preserve the saved outcome and unsaved note",
+      );
       await page.getByRole("button", { name: "Make outside", exact: true }).click();
       await outcomeNote.fill("P7 revised sourcing rationale");
       await assertApprovalDraftGuard(page, true);
@@ -1017,6 +1045,12 @@ asyncio.run(main())
       await assertApprovalDraftGuard(page, false);
       const savedOutcome = await this.fetchGovernanceDecision(id);
       assert(savedOutcome.disposition_note === "P7 revised sourcing rationale", "approval must refer to the saved outcome note");
+      const alternate = Math.max(...this.evidence.governanceFixture.quantities);
+      assert(savedOutcome.disposition_basis?.quantity === quantity, "saved outcome quantity changed");
+      await assertApprovalQuantity(page, quantity, alternate, () => this.shot("classic quantity guard", false, page));
+      const restored = await this.fetchGovernanceDecision(id);
+      assert(restored.disposition_updated_at === savedOutcome.disposition_updated_at &&
+        restored.approval_status === "unreviewed", "changing the view must leave the saved decision untouched");
       await page.getByPlaceholder("Optional approval note").fill(governanceApprovalNote);
       await page.getByRole("button", { name: /^Approve$/i }).click();
       await page
@@ -1131,7 +1165,11 @@ asyncio.run(main())
         settleMs: 1500,
       });
       const text = await this.scanVisibleText("cost-decision-stale-detail", page);
-      assert(/Stale/i.test(text), "stale status badge was not visible");
+      const title = page.getByRole("heading", { name: "Decision governance", exact: true });
+      const badge = title.locator("..").getByText("Out of date", { exact: true });
+      assert(await badge.isVisible(), "the decision did not show its Out of date badge");
+      const approve = page.getByRole("button", { name: "Approve", exact: true });
+      assert(await approve.count() === 0, "the outdated record still offers approval");
       assert(/Re-cost before relying on this record/i.test(text), "stale re-cost warning copy was not visible");
 
       this.evidence.governanceStale = {

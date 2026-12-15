@@ -115,6 +115,4 @@ export function packagePartLine(p: SupplierPackagePart): string {
     .join(" · ");
 }
 
-export function usd(n: number): string {
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
+export { unitDollars as usd } from "../measurements.ts";

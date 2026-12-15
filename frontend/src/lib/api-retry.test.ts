@@ -25,9 +25,9 @@ test("failed compute and writes run once; reads and keyed submissions retain bou
     for (const action of [
       () => api.validateFile(file),
       () => api.createRfqPackage({ decisionIds: ["saved"] }),
-      () => api.approveCostDecision("saved"),
-      () => api.reopenCostDecisionApproval("saved"),
-      () => api.setCostDecisionDisposition("saved", null),
+      () => api.approveCostDecision("saved", {}),
+      () => api.reopenCostDecisionApproval("saved", {}),
+      () => api.setCostDecisionDisposition("saved", {}, { disposition: null }),
     ]) {
       calls.length = 0;
       await assert.rejects(action(), /Analysis exceeded 60s timeout/);
@@ -79,6 +79,25 @@ test("one uploaded part shares its allowance ID across DFM, cost and preview", a
     const recheck = new File([file], file.name);
     assert.notEqual(partCheckHeaders(recheck)["x-part-check-id"], id);
   } finally { fetchMock.mock.restore(); }
+});
+
+test("review writes send the displayed revision and supplier terms without rounding", async (t) => {
+  const writes: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    writes.push([init.method, JSON.parse(String(init.body ?? "null"))]);
+    return Response.json({});
+  });
+  const version = { disposition_updated_at: "2026-11-01T11:20:12.300324Z", approved_at: null };
+  const offer = { usd_each: 0.01451, source: "parts_list" as const };
+  const supplier = { disposition: "supplier" as const, quantity: 50, expected_supplier: offer };
+  await api.setCostDecisionDisposition("saved", version, supplier);
+  await api.approveCostDecision("saved", version, "  Checked  ");
+  await api.reopenCostDecisionApproval("saved", version);
+  assert.deepEqual(writes, [
+    ["PUT", { ...supplier, note: null, expected_review: version }],
+    ["POST", { note: "Checked", expected_review: version }],
+    ["DELETE", { expected_review: version }],
+  ]);
 });
 
 test("an unconfirmed workspace receives no photographs", async (t) => {

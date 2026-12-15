@@ -90,7 +90,7 @@ test("queue order and content come from real signals", () => {
   assert.equal(design.short, "Walls down to 0.5 mm, under the 1.5 mm min wall for metal deposition (DED) (24 mesh triangles)");
   assert.equal(design.act.label, "See why, on the part");
   const review = q.find((i) => i.key === "review")!;
-  assert.equal(review.title, "1 records not reviewed");
+  assert.equal(review.title, "1 record needs review");
   assert.equal(review.short, "1 approved");
   assert.equal(q.find((i) => i.key === "rates")!.short, "Default rate card (v0) · 8 of 72 cost inputs yours");
 });
@@ -98,6 +98,17 @@ test("queue order and content come from real signals", () => {
 test("governed rates and approved records produce no nudges", () => {
   const q = buildQueue({ ...EMPTY, records: [rec({ approval_status: "approved" })], actuals: 2, rates: { using_governed: true, source: "x", provenance: "user" } });
   assert.deepEqual(q, []);
+});
+
+test("a previous approval needs review when the supplier terms or rates change", () => {
+  for (const change of [{ supplier_basis_changed: true }, { rates: { out_of_date: true } }, { is_stale: true }]) {
+    const old = rec({ approval_status: "approved", user_disposition_label: "Keep buying from our supplier", ...change });
+    const [recent] = recentRows([old]);
+    assert.match(recent.sub, /out of date$/);
+    const queue = buildQueue({ ...EMPTY, records: [old] }).find(item => item.key === "review");
+    assert.equal(queue?.short, "0 approved");
+    assert.equal(queue?.parts[0].href, recent.href);
+  }
 });
 
 test("facts list only loaded counts, with links", () => {

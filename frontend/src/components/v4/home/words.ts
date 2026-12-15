@@ -73,10 +73,7 @@ export function sizeText(bbox: readonly number[] | null | undefined): string {
   return `${bbox.slice(0, 3).map(f).join(" × ")} mm`;
 }
 
-export function money(n: number | null | undefined): string {
-  if (n == null || !Number.isFinite(n)) return "—";
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
+export { unitDollars as money } from "../measurements.ts";
 
 /** The wall check's sentence ("88060 mesh triangles (97.0%) below 0.8mm min wall for 3-axis milling. Thinnest: 0.364mm.";
  * "faces" in records before op-15), as backend analysis/serialization.wall_words reads it. */

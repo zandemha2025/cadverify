@@ -11,6 +11,7 @@ import * as React from "react";
 import type { CostDecisionDetail } from "@/lib/api";
 import { API_BASE } from "@/lib/api-base";
 import { ConfirmButton } from "../ui";
+import { approve, reopen } from "../records/api";
 import { staleText } from "../records/words";
 import "./specs.css";
 
@@ -60,21 +61,6 @@ function when(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-async function call(id: string, method: "POST" | "DELETE", note?: string): Promise<Partial<CostDecisionDetail>> {
-  const res = await workspaceFetchRequired(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/approve`, {
-    method,
-    headers: method === "POST" ? { "content-type": "application/json" } : undefined,
-    body: method === "POST" ? JSON.stringify({ note: note?.trim() || null }) : undefined,
-    cache: "no-store",
-  });
-  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!res.ok) {
-    const d = body?.detail as { message?: string } | string | undefined;
-    throw new Error(typeof d === "string" ? d : d?.message ?? `The sign-off wasn't saved (${res.status}).`);
-  }
-  return (body ?? {}) as Partial<CostDecisionDetail>;
-}
-
 export function SignOff({ id, gov, onChange }: { id: string | null; gov: CostDecisionDetail | null; onChange: (patch: Partial<CostDecisionDetail>) => void }) {
   const r = useSignoffRule();
   const [note, setNote] = React.useState("");
@@ -83,16 +69,17 @@ export function SignOff({ id, gov, onChange }: { id: string | null; gov: CostDec
   if (!id || !gov?.user_disposition) return null;
   const so = gov.signoff ?? null;
   const signed = gov.approval_status === "approved";
-  const stale = !!gov.is_stale;
+  const stale = !!(gov.is_stale || gov.rates?.out_of_date || gov.supplier_basis_changed);
   const can = !!r?.can_sign_off;
   // The quantity the outcome was recorded at: what the sign-off is for (op-08).
   const at = gov.disposition_basis?.quantity ? ` · at ${gov.disposition_basis.quantity.toLocaleString("en-US")} ${gov.disposition_basis.quantity === 1 ? "part" : "parts"}` : "";
 
   const run = async (method: "POST" | "DELETE") => {
+    if (busy || (method === "POST" && (stale || !can))) return;
     setBusy(true);
     setErr(null);
     try {
-      const res = await call(id, method, note);
+      const res = await (method === "POST" ? approve(id, note, gov) : reopen(id, gov));
       onChange(res);
       if (method === "POST") setNote("");
     } catch (e) {

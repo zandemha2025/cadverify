@@ -156,7 +156,8 @@ test("before/now on staging: an unedited Haas VF-2, rate blank, priced as a mach
   const each = m.rows.find((r) => r.k === "3-axis milling, each")!;
   assert.deepEqual([each.b, each.a], ["$21.64", "$20.97"]);
   const mt = m.rows.find((r) => r.k === "Machine time")!;
-  assert.deepEqual([mt.b, mt.bs, mt.a, mt.as], ["$1.81", "typical $75/h", "$1.18", "typical $75/h, owned"]);
+  assert.deepEqual([mt.b, mt.bs, mt.a, mt.as], ["$1.8142", "typical $75/h", "$1.1792", "typical $75/h, owned"]);
+  // The machine line fell by $0.635. The total unit price fell by $0.67.
   assert.match(m.foot, /^Each part costs \$0\.67 less\. The in-house rate of \$48\.75\/h excludes 35% of the typical \$75\/h/);
   assert.equal(m.machines[0].verdict, "Can make");
   assert.equal(m.ticket?.big, "$20.97 each");
@@ -177,7 +178,7 @@ test("before and now with your rate show the change in the unit price", () => {
   const each = m.rows.find((r) => r.k === "3-axis milling, each")!;
   assert.equal(each.a, "$31.38");
   const mt = m.rows.find((r) => r.k === "Machine time")!;
-  assert.equal(mt.a, "$1.34");
+  assert.equal(mt.a, "$1.3365");
   assert.match(mt.as, /your \$85\/h, owned/);
   assert.match(m.foot, /^Each part costs \$0\.50 less\. The in-house rate of \$55\.25\/h excludes 35% of your \$85\/h/);
   const before = ahaModel({ before: BEFORE, now: NOW_RATED, machines: MACHINES_RATED, validation: null, q: 10, showBefore: true });
@@ -185,12 +186,20 @@ test("before and now with your rate show the change in the unit price", () => {
   assert.match(before.sub, /3-axis milling at a typical shop: \$31\.88 each at 10/);
 });
 
-test("a higher unit price reports the increase separately from machine time", () => {
-  const now = structuredClone(STAGING_NOW);
-  const estimate = now.estimates.find(e => e.quantity === 100 && e.process === "cnc_3axis")!;
-  estimate.unit_cost_usd = 22.64;
-  const m = ahaModel({ before: STAGING_BEFORE, now, machines: STAGING_MACHINES, validation: null, q: 100, showBefore: false });
-  assert.match(m.foot, /^Each part costs \$1\.00 more\./);
+test("two prices below a cent still show the direction of the change", () => {
+  function priced(amount: number) {
+    const report = structuredClone(STAGING_NOW);
+    const mill = report.estimates.find(e => e.process === "cnc_3axis" && e.quantity === 100)!;
+    mill.unit_cost_usd = amount;
+    return report;
+  }
+  for (const [amount, direction] of [[0.0041, "more"], [0.0039, "less"]] as const) {
+    const m = ahaModel({ before: priced(0.004), now: priced(amount), machines: STAGING_MACHINES,
+      validation: null, q: 100, showBefore: false });
+    assert.equal(m.rows[1].b, "$0.004");
+    assert.equal(m.rows[1].a, "$" + amount);
+    assert.ok(m.foot.startsWith("Each part costs $0.0001 " + direction + "."), m.foot);
+  }
 });
 
 test("a machine added later: before is the earlier answer on your machines, not \"outside\"", () => {

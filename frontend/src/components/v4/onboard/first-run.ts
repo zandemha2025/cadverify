@@ -535,7 +535,7 @@ export function ahaModel(input: {
   let foot: string;
   if (input.showBefore) foot = beforeOn ? "The answer before this change, same file and engine. Lead times are a queue model, not a schedule." : "Typical machines and rates, fully loaded. Lead times are a queue model, not a schedule.";
   else if (best && nowE && beforeE) {
-    const delta = Math.round((beforeE.unit_cost_usd - nowE.unit_cost_usd) * 100) / 100;
+    const delta = nowE.unit_cost_usd - beforeE.unit_cost_usd;
     const own = ownedBasis(nowE);
     const yours = own?.yours || driverProv(nowE, "machine_cost") === "USER";
     const band = nowE.est_error_band_pct ? ` ±${trimNum(nowE.est_error_band_pct, 0)}%, not yet checked against your jobs.` : "";
@@ -545,7 +545,7 @@ export function ahaModel(input: {
     if (delta === 0 && beforeBest === best.name) foot = `Same machine and price as before.${alsoText} ${rest}${band}`;
     else if (delta === 0) foot = `Where it’s made changed, not the price.${alsoText} ${rest}${band}`;
     else {
-      const change = `Each part costs ${money(Math.abs(delta))} ${delta > 0 ? "less" : "more"}.`;
+      const change = `Each part costs ${money(Math.abs(delta))} ${delta > 0 ? "more" : "less"}.`;
       const basis = own
         ? ` The in-house rate of ${rateWord(ownedRate(own.rate, own.cap))} excludes ${Math.round(own.cap * 100)}% of ${yours ? "your" : "the typical"} ${rateWord(own.rate)} for the cost of buying the machine.${yours ? "" : " Add your rate for a closer estimate."}`
         : "";

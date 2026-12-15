@@ -19,7 +19,7 @@ import { apiProblemDetail, apiRecoveryMessage } from "@/lib/api-recovery";
 import { CAD_LIMIT } from "@/lib/upload-limit";
 import { CAD_ACCEPT } from "../pending-file";
 import { R } from "../routes";
-import { dimsText, plural } from "./model";
+import { dimsText, money, plural } from "./model";
 import { openEdges } from "./cant-read";
 import { SheetTop, type FigItem } from "./sheet-bits";
 import type { CheckSession } from "./store";
@@ -213,7 +213,7 @@ export function RepairView({ session, onPick, onBack }: { session: CheckSession;
     ? [
         { k: "Volume change", v: pct != null ? signedPct(pct) : "unknown", s: kind === "repaired" ? "closing gaps only" : "compare with your design", tone: kind === "repaired" ? "ok" : "warn" },
         ...(canMake != null && rv ? [{ k: "Processes", v: `${canMake} of ${rv.process_scores.length}`, s: "was 0: not a solid", tone: "ok" as FigItem["tone"] }] : []),
-        cheapest ? { k: `Cheapest at ${cheapest.qty.toLocaleString("en-US")}`, v: `$${cheapest.unit_cost_usd!.toFixed(2)}`, s: "the repaired copy · not a quote" } : { k: "Verdict", v: fixed.r.repair_verification?.repaired_verdict ?? "—", s: `was ${fixed.r.repair_verification?.original_verdict ?? "—"}` },
+        cheapest ? { k: `Cheapest at ${cheapest.qty.toLocaleString("en-US")}`, v: money(cheapest.unit_cost_usd), s: "the repaired copy · not a quote" } : { k: "Verdict", v: fixed.r.repair_verification?.repaired_verdict ?? "—", s: `was ${fixed.r.repair_verification?.original_verdict ?? "—"}` },
       ]
     : [
         { k: "Open edges", v: (d?.openings?.open_edges ?? edges)?.toLocaleString("en-US") ?? "—", s: "not a closed solid", tone: "bad" },

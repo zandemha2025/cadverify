@@ -57,7 +57,16 @@ export const TIE_PCT = 2;
 const TIE_MIN_USD = 0.01;
 
 export function isTie(makeEach: number, priceEach: number): boolean {
-  return Math.abs(makeEach - priceEach) <= Math.max(TIE_MIN_USD, (Math.abs(priceEach) * TIE_PCT) / 100);
+  if (!Number.isFinite(makeEach) || !Number.isFinite(priceEach)) return false;
+  const margin = Math.max(TIE_MIN_USD, (Math.abs(priceEach) * TIE_PCT) / 100);
+  // Account only for subtraction noise at the boundary. At the $10M input
+  // limit this is still below the smallest supported price increment.
+  const noise = Number.EPSILON * Math.max(Math.abs(makeEach), Math.abs(priceEach));
+  return Math.abs(makeEach - priceEach) <= margin + noise;
+}
+
+export function tieMargin(priceEach: number): string {
+  return Math.abs(priceEach) * TIE_PCT / 100 < TIE_MIN_USD ? "one cent" : `${TIE_PCT}%`;
 }
 
 /**
@@ -75,7 +84,7 @@ export function makeOrBuy(make: { usd: number; low?: number | null } | null, pri
 /** Why ScaleCAD's pick is to keep buying: what you pay is lower, or the two are a tie. */
 export function keepBuyingWhy(make: { usd: number; low?: number | null; high?: number | null; machine: string }, priceEach: number): string {
   if (isTie(make.usd, priceEach)) {
-    const margin = priceEach * TIE_PCT / 100 < TIE_MIN_USD ? "one cent" : `${TIE_PCT}%`;
+    const margin = tieMargin(priceEach);
     return `Either: no saving. Making it on your ${make.machine} costs ${supplierDollars(make.usd)} each, within ${margin} of what you pay today (${supplierDollars(priceEach)}), so it stays bought.`;
   }
   const range = make.low != null && make.high != null ? `, ${supplierDollars(make.low)}–${supplierDollars(make.high)}` : "";

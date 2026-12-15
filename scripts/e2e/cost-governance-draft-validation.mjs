@@ -14,3 +14,125 @@ export async function assertApprovalDraftGuard(page, dirty) {
     );
   }
 }
+
+const button = (scope, name) => scope.getByRole("button", { name, exact: typeof name === "string" });
+const outcomeNote = scope => scope.getByRole("textbox", { name: /^Outcome note(?: \(optional\))?$/ });
+
+export async function assertApprovalQuantity(panel, saved, other, capture) {
+  assert.notEqual(saved, other);
+  const qty = panel.getByLabel("Outcome quantity", { exact: true });
+  const note = outcomeNote(panel);
+  const approve = button(panel, "Approve");
+  const restore = button(panel, "Show saved outcome");
+  const rationale = await note.inputValue();
+  assert.equal(await qty.inputValue(), String(saved));
+  assert(await approve.isEnabled(), "the saved quantity should be approvable");
+  await qty.selectOption(String(other));
+  await restore.waitFor();
+  assert.equal(await qty.inputValue(), String(other));
+  assert(await approve.isDisabled(), "changing quantity must prevent approval of the saved order");
+  await note.fill("تجربة 部品 ".repeat(100));
+  assert(await button(panel, /^Save (?:outcome )?note$/).isDisabled(), "the draft must not change another order's rationale");
+  await restore.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await capture();
+  await restore.click();
+  await restore.waitFor({ state: "hidden" });
+  assert.equal(await qty.inputValue(), String(saved));
+  assert.equal(await note.inputValue(), rationale);
+  assert(await approve.isEnabled(), "restoring the saved order must allow approval again");
+}
+
+/** Use the new, unreviewed recheck in the disposable machine comparison workspace. */
+export async function checkRecordedOrder({ page, base, metal, frame, fits, proof }) {
+  const { disposable } = await import("../../frontend/scripts/workspace-privacy.mjs");
+  assert(base === "http://localhost:3000" && disposable(process.env));
+  const current = new URL(page.url());
+  const id = current.searchParams.get("record");
+  assert(current.origin === base && current.pathname === "/app/part/" + metal.hash && id && id !== metal.id);
+  const api = base + "/api/proxy/cost-decisions/" + encodeURIComponent(id);
+  const read = async () => {
+    const response = await page.context().request.get(api, { maxRedirects: 0 });
+    assert.equal(response.status(), 200);
+    const record = await response.json();
+    assert.equal(record.mesh_hash, metal.hash);
+    assert.equal(record.id, id);
+    return record;
+  };
+  proof.current = "Review supplier terms before recording a new order";
+  const original = await read();
+  assert(!original.user_disposition && !original.is_stale && original.approval_status === "unreviewed");
+  const quantities = original.result.quantities;
+  assert(quantities.includes(100));
+  const other = quantities.find(q => q > 100) ?? quantities.find(q => q !== 100);
+  assert(other != null);
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto(base + "/app/parts/records/" + encodeURIComponent(id), { waitUntil: "domcontentloaded" });
+  const panel = page.getByRole("complementary", { name: "The selected record" });
+  await panel.getByLabel("Outcome quantity", { exact: true }).selectOption("100");
+  const supplier = panel.getByRole("radio", { name: "Keep buying from our supplier", exact: true });
+  const review = panel.getByRole("group", { name: "Review supplier terms" });
+  const confirm = button(review, "Record supplier choice");
+  await supplier.click();
+  await confirm.waitFor();
+  assert.match(await review.innerText(), /100 parts\s+\$12\.40 per 2 \(\$6\.20 each\) · you entered it/);
+  assert(await button(panel, "Approve").isDisabled());
+  await confirm.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await fits();
+  await frame("approval-terms-320");
+  await button(review, "Cancel").click();
+  assert.equal((await read()).disposition_updated_at, original.disposition_updated_at);
+
+  const rationale = "Reviewed for this order · الفحص · 確認";
+  await outcomeNote(panel).fill(rationale);
+  await supplier.click();
+  const [saved] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "PUT" && r.url() === api + "/disposition"),
+    confirm.click(),
+  ]);
+  assert.equal(saved.status(), 200);
+  assert.deepEqual(saved.request().postDataJSON(), {
+    disposition: "supplier", quantity: 100, note: rationale,
+    expected_supplier: { usd_each: 6.2, source: "you" },
+    expected_review: { disposition_updated_at: null, approved_at: null },
+  });
+  await review.waitFor({ state: "hidden" });
+  await panel.getByText("$6.20 each · entered manually · 100 parts", { exact: true }).waitFor();
+  const recorded = await read();
+  assert.equal(recorded.disposition_note, rationale);
+  assert(recorded.disposition_updated_at);
+  const terms = { supplier: true, quantity: 100, usd_each: 6.2, price_source: "you" };
+  assert.deepEqual(recorded.disposition_basis, terms);
+  proof.checks.push({ name: proof.current, canceledWithoutSaving: true, terms });
+
+  for (const width of [320, 1280]) {
+    proof.current = "Restore the recorded quantity and note before approval at " + width;
+    await page.setViewportSize({ width, height: 900 });
+    await assertApprovalQuantity(panel, 100, other, async () => {
+      await fits();
+      await frame("approval-guard-" + width);
+    });
+    const restored = await read();
+    assert.equal(restored.disposition_updated_at, recorded.disposition_updated_at);
+    assert.equal(restored.approval_status, "unreviewed");
+    assert.equal(restored.disposition_note, rationale);
+    await button(panel, "Approve").evaluate(el => el.scrollIntoView({ block: "center" }));
+    await fits();
+    await frame("approval-restored-" + width);
+    proof.checks.push({ name: proof.current, saved: 100, other, restored: true });
+  }
+  proof.current = "Approve the restored supplier order and read it back";
+  const [approval] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "POST" && r.url() === api + "/approve"),
+    button(panel, "Approve").click(),
+  ]);
+  assert.equal(approval.status(), 200);
+  assert.deepEqual(approval.request().postDataJSON().expected_review,
+    { disposition_updated_at: recorded.disposition_updated_at, approved_at: null });
+  await button(panel, "Reopen").waitFor();
+  const signed = await read();
+  assert.equal(signed.approval_status, "approved");
+  assert.deepEqual(signed.disposition_basis, terms);
+  assert.equal(signed.disposition_note, rationale);
+  await frame("approval-signed-1280");
+  proof.checks.push({ name: proof.current, approved: true, terms });
+}

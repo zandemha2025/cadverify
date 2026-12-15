@@ -42,7 +42,7 @@ test("rechecking a kept file finishes on the returned record without an upload",
   assert.doesNotMatch(done, /aria-label="Re-checking"/);
   assert.match(done, /aria-label="The answer"/);
   assert.match(done, /Haas VF-2/);
-  for (const price of ["$21.64", "$20.97", "$1.81", "$1.18"]) assert.ok(done.includes(price));
+  for (const price of ["$21.64", "$20.97", "$1.8142", "$1.1792"]) assert.ok(done.includes(price));
 });
 
 test("a failed or mismatched machine check ends with a retry and no stale comparison", () => {

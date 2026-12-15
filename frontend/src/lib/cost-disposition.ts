@@ -1,4 +1,5 @@
 import type { CostEstimate, CostReport } from "./api";
+import { supplierDollars } from "../components/v4/part/buy-price.ts";
 import { procLabel } from "./status.ts";
 import { readVerification, verificationForRoute } from "./verify/verification.ts";
 
@@ -25,11 +26,16 @@ export function isBuyOutcome(disposition: string | null | undefined): boolean {
   return disposition === "outside" || disposition === "supplier";
 }
 
+export function recordedSupplierPrice(basis: CostDispositionBasis): string {
+  if (basis.usd_each == null) return "no price entered";
+  const source = basis.price_source === "parts_list" ? "parts list" : basis.price_source === "you" ? "entered manually" : "source not recorded";
+  return `${supplierDollars(basis.usd_each)} each · ${source}`;
+}
+
 export function costDispositionBasisLabel(basis: CostDispositionBasis | null | undefined): string {
   if (basis?.supplier) {
     const qty = basis.quantity ? ` · qty ${basis.quantity.toLocaleString("en-US")}` : "";
-    const price = basis.usd_each != null ? ` · $${basis.usd_each.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} each` : " · no price entered";
-    return `From your supplier${price}${qty}`;
+    return `From your supplier · ${recordedSupplierPrice(basis)}${qty}`;
   }
   return basis ? `${procLabel(basis.process)} · ${basis.material} · qty ${basis.quantity.toLocaleString("en-US")}`
     : "Process and quantity were not recorded.";

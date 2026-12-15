@@ -344,6 +344,19 @@ test("compare tables: change across quantity, one column per rate set", () => {
   assert.equal(rates[0].cells[1].unit, null);
 });
 
+test("history preserves older records and warns when the approved terms changed", () => {
+  const old = { id: "prior", filename: "clip.step", file_type: "step", label: null, make_now_process: "fdm",
+    crossover_qty: null, quantities: [100], created_at: "2026-10-18T05:00:22Z", is_public: false, share_url: null, approval_status: "approved" };
+  const rows = historyRows([
+    { ...old, id: "new", supplier_basis_changed: true },
+    { ...old, rates: { priced: 1, current: 2, out_of_date: true, text: "Rates changed" } },
+    { ...old, id: "current" },
+  ], "new");
+  assert.deepEqual(rows.map(r => [r.id, r.tag, r.chip]), [
+    ["new", "Out of date", "c-warn"], ["prior", "Out of date", "c-warn"], ["current", "Approved", "c-ok"],
+  ]);
+});
+
 test("history rows and the copied summary use the engine's own numbers", () => {
   const rows = historyRows([
     { id: "a", filename: "x", file_type: "iges", label: null, make_now_process: "wire_edm", crossover_qty: null, quantities: [1, 10, 10000], created_at: "2026-10-18T05:00:22Z", is_public: false, share_url: null, approval_status: "unreviewed" },
@@ -434,7 +447,7 @@ test("sum check: her pocket block's lines foot to the cent with a Rounding line 
   const sc = sumCheck(e);
   assert.ok(sc.coherent);
   assert.equal(sc.sum.toFixed(2), "36.69");
-  assert.equal(sc.note, "Each line is rounded to the cent; unrounded they add to $36.6878, which is $36.69.");
+  assert.equal(sc.note, "We round each line to the nearest cent. Left unrounded they add to $36.6878, which is $36.69.");
   // 5-axis at 100: the lines read $50.16 against $50.15, so Rounding is −$0.01.
   const five = { ...e, unit_cost_usd: 50.15, line_items: { nre: 1.05, labor: 17.5, machine: 26.9374, material: 0.9574, inspection: 2.0125, consumables: 1.3469, amortized_fixed: 0.35 } };
   assert.equal(lineRows(five).at(-1)!.v, -0.01);

@@ -15,6 +15,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cancelBatch, getBatchProgress, type BatchProgress } from "@/lib/api/batch";
 import { R } from "../routes";
+import { unitDollars } from "../measurements";
 import { Content, Empty, Fig, Figs, Loading, PageHead, Panel, Sheet, cx } from "../ui";
 import { markWorkSeen, registerWork, runKey } from "../work/work-bar";
 import { ConfirmDialog, ManyWorld, Thumb, errorText, saveBlob, useManyTabs, useToast, whenLabel } from "./common";
@@ -51,7 +52,9 @@ import {
   massText,
   materialLine,
   materialWord,
-  money,
+  catalogTotal,
+  listPriceWarning,
+  positivePrice,
   partLine,
   rowWords,
   rowNotPricedLine,
@@ -571,6 +574,10 @@ function PartRow({ r, machines, onRecheck, rechecking, readOnly }: { r: BoardRow
   // The engine's words (reason, body, spec line, withheld price, note) in the person's unit.
   const words = rowWords(r, unit, rowSpecLine(r));
   const href = r.part_key ? R.part(r.part_key) : null;
+  const warning = listPriceWarning(r);
+  const priceReview = warning && r.part_key && r.cost_decision_id && Number.isSafeInteger(r.quantity) && r.quantity > 0
+    ? `${R.part(r.part_key, r.cost_decision_id, { lens: "decide" })}&qty=${r.quantity}` : null;
+  const cheaper = !r.price_withheld && r.cheaper_outside && positivePrice(r.cheaper_outside.unit_cost_usd) ? r.cheaper_outside : null;
   const sub = (s: string) => {
     const i = s.indexOf(" · ");
     return i > 0 ? [s.slice(0, i), s.slice(i + 3)] : [s, ""];
@@ -625,6 +632,11 @@ function PartRow({ r, machines, onRecheck, rechecking, readOnly }: { r: BoardRow
           {rowMustHold(r) ? <small className="cr-spec">{rowMustHold(r)}</small> : null}
           {sign ? <small className={cx("cr-sign", sign.tone)}>{sign.text}</small> : null}
           {compare ? <small className="cr-cmp num">{compare}</small> : null}
+          {warning ? (
+            <small className="cr-warn">
+              {warning} {priceReview ? <Link prefetch={false} href={priceReview}>Review saved price</Link> : null}
+            </small>
+          ) : null}
           {words.note && !notPriced ? <small className="cr-warn">{words.note}</small> : null}
           {r.bucket === "not_checked" && onRecheck ? (
             <span className="cr-again-row">
@@ -648,12 +660,12 @@ function PartRow({ r, machines, onRecheck, rechecking, readOnly }: { r: BoardRow
         <b>{o1}</b>
         {o2 ? <small>{o2}</small> : null}
       </td>
-      <td className={cx("r", p1 === "—" && !r.cheaper_outside && "nil")} data-k="Price">
+      <td className={cx("r", p1 === "—" && !cheaper && "nil")} data-k="Price">
         <b className="num">{p1}</b>
         {p2 ? <small className="num">{p2}</small> : null}
-        {!compare && r.cheaper_outside ? (
-          <small title={`Cheaper outside by ${procName(r.cheaper_outside.process).toLowerCase()}`}>
-            Outside {money(r.cheaper_outside.unit_cost_usd)} · {procName(r.cheaper_outside.process).toLowerCase()}
+        {!compare && cheaper ? (
+          <small title={`Cheaper outside by ${procName(cheaper.process).toLowerCase()}`}>
+            Outside {unitDollars(cheaper.unit_cost_usd)} · {procName(cheaper.process).toLowerCase()}
           </small>
         ) : null}
       </td>
@@ -723,7 +735,7 @@ function RunSheet({
                 <Resources t={t.in_house} b={ihB} />
                 <div className="kv">
                   <span>At your machines’ running rates</span>
-                  <b className="num">{money(t.in_house?.cost_usd, 0)}</b>
+                  <b className="num">{catalogTotal(t.in_house?.cost_usd)}</b>
                 </div>
               </>
             ) : (
@@ -757,7 +769,7 @@ function RunSheet({
             {bucketCount(board, "outside") ? <Resources t={t.outside} b={outB} /> : null}
             <div className="kv">
               <span>At the buy prices</span>
-              <b className="num">{money(t.outside?.cost_usd, 0)}</b>
+              <b className="num">{catalogTotal(t.outside?.cost_usd)}</b>
             </div>
             <div className="gh" style={{ marginTop: 6 }}>
               <span>Export and share</span>
@@ -784,7 +796,7 @@ function RunSheet({
                 <Resources t={t[bucket]} b={selB} />
                 <div className="kv">
                   <span>{bucket === "in_house" ? "At your machines’ running rates" : "At the buy prices"}</span>
-                  <b className="num">{money(t[bucket]?.cost_usd, 0)}</b>
+                  <b className="num">{catalogTotal(t[bucket]?.cost_usd)}</b>
                 </div>
               </>
             ) : (

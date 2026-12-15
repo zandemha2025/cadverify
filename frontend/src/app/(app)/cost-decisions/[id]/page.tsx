@@ -31,6 +31,8 @@ import {
   inhouseDispositionError,
   type CostDisposition,
 } from "@/lib/cost-disposition";
+import { SupplierReview } from "@/components/cost/SupplierReview";
+import type { SupplierTerms } from "@/lib/decision-review";
 import { SavedCostDecisionView } from "@/components/cost/SavedCostDecisionView";
 import PdfDownloadButton from "@/components/PdfDownloadButton";
 import ShareButton from "@/components/ShareButton";
@@ -77,12 +79,20 @@ function GovernancePanel({
   >(null);
   const approved = decision.approval_status === "approved";
   const quantities = decision.result.quantities;
-  const [outcomeQty, setOutcomeQty] = useState(decision.disposition_basis?.quantity ?? Math.min(...(quantities.length ? quantities : [1])));
+  const savedQty = decision.disposition_basis?.quantity;
+  const canRestore = savedQty != null && quantities.includes(savedQty);
+  const [outcomeQty, setOutcomeQty] = useState(canRestore ? savedQty : Math.min(...(quantities.length ? quantities : [1])));
+  const [reviewSupplier, setReviewSupplier] = useState(false);
+  const differentOrder = !!decision.user_disposition && (!canRestore || savedQty !== outcomeQty);
+  const supplierChanged = decision.user_disposition === "supplier" && !!decision.supplier_basis_changed;
+  const outOfDate = !!(decision.is_stale || decision.rates?.out_of_date);
+  const noteLocked = differentOrder || supplierChanged || reviewSupplier || Boolean(savingDisposition || saving);
   const outcomeEstimate = makeNowEstimate(decision.result, outcomeQty);
   const inhouseError = inhouseDispositionError(decision.result, outcomeEstimate);
   const persistedDispositionNote = decision.disposition_note ?? "";
   const dispositionNoteDirty =
-    dispositionNote.trim() !== persistedDispositionNote;
+    dispositionNote.trim() !== persistedDispositionNote.trim();
+  const approveLocked = noteLocked || dispositionNoteDirty || outOfDate;
 
   useEffect(() => {
     setDispositionNote(decision.disposition_note ?? "");
@@ -90,33 +100,40 @@ function GovernancePanel({
 
   async function saveDisposition(
     next: CostDisposition | null,
-    action: "choice" | "note" | "withdraw" = "choice"
+    action: "choice" | "note" | "withdraw" = "choice",
+    terms?: SupplierTerms,
   ) {
-    if (!canMutate) return;
-    const wasApproved = approved;
+    if (!canMutate || saving || savingDisposition || (action === "note" && noteLocked)) return;
+    if (action === "choice" && next === "supplier" && !terms) {
+      setDispositionError(null);
+      setReviewSupplier(true);
+      return;
+    }
     setSavingDisposition(
       action === "note" ? "note" : next ?? "withdraw"
     );
     setDispositionError(null);
     try {
-      const patch = await setCostDecisionDisposition(
-        decision.id,
-        next,
-        next ? dispositionNote : undefined,
-        action === "choice" && next ? outcomeQty : undefined,
-      );
+      const patch = await setCostDecisionDisposition(decision.id, decision, {
+        disposition: next,
+        note: dispositionNote,
+        quantity: action === "choice" && next ? outcomeQty : undefined,
+        expected_supplier: terms,
+      });
+      setReviewSupplier(false);
       onUpdate(patch);
       setDispositionNote(patch.disposition_note ?? "");
+      const reopened = approved && patch.approval_status === "unreviewed";
       toast.success(
         action === "note"
-          ? wasApproved
+          ? reopened
             ? "Outcome note saved; prior approval reopened"
             : "Outcome note saved"
           : next
-          ? wasApproved
+          ? reopened
             ? "Outcome saved; prior approval reopened"
             : "Outcome saved"
-          : wasApproved
+          : reopened
             ? "Outcome withdrawn; prior approval reopened"
             : "Outcome withdrawn"
       );
@@ -130,15 +147,18 @@ function GovernancePanel({
   }
 
   async function approve() {
-    if (!canMutate || dispositionNoteDirty) return;
+    if (!canMutate || approveLocked) return;
+    setDispositionError(null);
     setSaving("approve");
     try {
-      const patch = await approveCostDecision(decision.id, note);
+      const patch = await approveCostDecision(decision.id, decision, note);
       onUpdate(patch);
       setNote("");
       toast.success("Decision approved");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Approval failed");
+      const message = e instanceof Error ? e.message : "Approval failed";
+      setDispositionError(message);
+      toast.error(message);
     } finally {
       setSaving(null);
     }
@@ -146,20 +166,23 @@ function GovernancePanel({
 
   async function reopen() {
     if (!canMutate) return;
+    setDispositionError(null);
     setSaving("reopen");
     try {
-      const patch = await reopenCostDecisionApproval(decision.id);
+      const patch = await reopenCostDecisionApproval(decision.id, decision);
       onUpdate(patch);
       toast.success("Approval reopened");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Reopen failed");
+      const message = e instanceof Error ? e.message : "Reopen failed";
+      setDispositionError(message);
+      toast.error(message);
     } finally {
       setSaving(null);
     }
   }
 
   return (
-    <Card tone={decision.is_stale ? "warn" : approved ? "pass" : "neutral"}>
+    <Card tone={outOfDate || supplierChanged ? "warn" : approved ? "pass" : "neutral"}>
       <CardContent compact className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-2">
@@ -167,8 +190,8 @@ function GovernancePanel({
               <h2 className="text-sm font-semibold text-foreground">
                 Decision governance
               </h2>
-              {decision.is_stale ? (
-                <StatusBadge tone="warn" label="Stale" size="sm" />
+              {outOfDate || supplierChanged ? (
+                <StatusBadge tone="warn" label="Out of date" size="sm" />
               ) : approved ? (
                 <StatusBadge tone="pass" label="Approved" size="sm" />
               ) : (
@@ -177,7 +200,7 @@ function GovernancePanel({
             </div>
             {approved ? (
               <p className="text-sm text-muted-foreground">
-                Signed off by user {decision.approved_by_user_id ?? "—"} on{" "}
+                {outOfDate || supplierChanged ? "Previously signed off" : "Signed off"} by user {decision.approved_by_user_id ?? "—"} on{" "}
                 {formatDate(decision.approved_at)}.
               </p>
             ) : (
@@ -194,16 +217,16 @@ function GovernancePanel({
                 variant="secondary"
                 size="sm"
                 loading={saving === "reopen"}
-                disabled={Boolean(savingDisposition)}
+                disabled={Boolean(savingDisposition) || reviewSupplier}
                 onClick={reopen}
               >
                 {saving !== "reopen" && <RotateCcw />} Reopen
               </Button>
-            ) : (
+            ) : outOfDate ? null : (
               <Button
                 size="sm"
                 loading={saving === "approve"}
-                disabled={Boolean(savingDisposition) || dispositionNoteDirty}
+                disabled={approveLocked}
                 onClick={approve}
               >
                 {saving !== "approve" && <ShieldCheck />} Approve
@@ -228,6 +251,9 @@ function GovernancePanel({
             {decision.user_disposition && <p className="mt-1 text-xs text-muted-foreground" data-testid="record-disposition-basis">
               {costDispositionBasisLabel(decision.disposition_basis)}
             </p>}
+            {supplierChanged && (
+              <p className="mt-1 text-sm text-warn">The supplier price or source changed. Review the current terms and record your choice again before approving.</p>
+            )}
             {decision.disposition_updated_at && (
               <p className="mt-1 text-xs text-muted-foreground">
                 Updated {formatDate(decision.disposition_updated_at)} by user {" "}
@@ -239,11 +265,28 @@ function GovernancePanel({
             <div className="space-y-2">
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
                 Outcome quantity
-                <select value={outcomeQty} onChange={(e) => setOutcomeQty(Number(e.target.value))} disabled={Boolean(savingDisposition || saving)}>
+                <select aria-label="Outcome quantity" value={outcomeQty} onChange={(e) => {
+                  setReviewSupplier(false);
+                  setOutcomeQty(Number(e.target.value));
+                }} disabled={Boolean(savingDisposition || saving) || !quantities.length}>
                   {quantities.map((q) => <option key={q} value={q}>{q.toLocaleString("en-US")}</option>)}
                 </select>
               </label>
-              <p className="text-xs text-muted-foreground">Choice applies to {outcomeEstimate ? costDispositionBasisLabel(outcomeEstimate) : "no computed recommendation"}.</p>
+              {differentOrder && (
+                <div role="status" className="space-y-1 text-xs text-warn">
+                  {canRestore ? (
+                    <>
+                      <p>Choose an outcome to save this order, or return to the saved order before approving.{dispositionNoteDirty && " Returning discards your unsaved outcome note."}</p>
+                      <Button type="button" size="sm" variant="secondary" disabled={Boolean(savingDisposition || saving)} onClick={() => {
+                        setReviewSupplier(false);
+                        setOutcomeQty(savedQty);
+                        setDispositionNote(persistedDispositionNote);
+                      }}>Show saved outcome</Button>
+                    </>
+                  ) : <p>The saved quantity is unavailable. Record a new outcome before approving.</p>}
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">New manufacturing choices apply to {outcomeEstimate ? costDispositionBasisLabel(outcomeEstimate) : "no computed recommendation"}.</p>
               {inhouseError && (
                 <p className="text-xs text-destructive" data-testid="record-disposition-route-block">
                   {inhouseError}
@@ -251,8 +294,8 @@ function GovernancePanel({
               )}
               <div className="flex flex-wrap gap-2">
               {COST_DISPOSITIONS.map((option) => {
-                const selected = decision.user_disposition === option.key && decision.disposition_basis?.quantity === outcomeQty;
-                const blockedOption = !outcomeEstimate || (!!inhouseError && option.key === "inhouse");
+                const selected = decision.user_disposition === option.key && !differentOrder && !supplierChanged;
+                const blockedOption = option.key === "supplier" ? !quantities.includes(outcomeQty) : !outcomeEstimate || (!!inhouseError && option.key === "inhouse");
                 return (
                   <Button
                     key={option.key}
@@ -261,7 +304,7 @@ function GovernancePanel({
                     variant={selected ? "primary" : "secondary"}
                     aria-pressed={selected}
                     data-testid={`record-disposition-${option.key}`}
-                    disabled={Boolean(savingDisposition || saving) || blockedOption}
+                    disabled={Boolean(savingDisposition || saving) || reviewSupplier || blockedOption}
                     title={blockedOption ? inhouseError ?? "Select a computed quantity" : undefined}
                     loading={savingDisposition === option.key}
                     onClick={() => void saveDisposition(option.key)}
@@ -276,7 +319,7 @@ function GovernancePanel({
                   size="sm"
                   variant="ghost"
                   data-testid="record-disposition-withdraw"
-                  disabled={Boolean(savingDisposition || saving)}
+                  disabled={Boolean(savingDisposition || saving) || reviewSupplier}
                   loading={savingDisposition === "withdraw"}
                   onClick={() => void saveDisposition(null, "withdraw")}
                 >
@@ -284,6 +327,17 @@ function GovernancePanel({
                 </Button>
               )}
               </div>
+              {reviewSupplier && (
+                <SupplierReview
+                  recordId={decision.id}
+                  meshHash={decision.mesh_hash}
+                  quantity={outcomeQty}
+                  approved={approved}
+                  busy={Boolean(savingDisposition || saving)}
+                  onCancel={() => setReviewSupplier(false)}
+                  onConfirm={(terms) => void saveDisposition("supplier", "choice", terms)}
+                />
+              )}
             </div>
           )}
           {canMutate ? (
@@ -334,7 +388,7 @@ function GovernancePanel({
                   disabled={
                     !decision.user_disposition ||
                     !dispositionNoteDirty ||
-                    Boolean(savingDisposition || saving)
+                    noteLocked
                   }
                   loading={savingDisposition === "note"}
                   onClick={() =>
@@ -365,8 +419,7 @@ function GovernancePanel({
                     data-testid="record-disposition-error"
                     className="text-sm text-destructive"
                   >
-                    Nothing changed — {dispositionError}. Retry the same action when
-                    the service is available.
+                    {dispositionError}
                   </p>
                 )}
               </div>
@@ -388,13 +441,13 @@ function GovernancePanel({
           )}
         </div>
 
-        {decision.is_stale && (
+        {outOfDate && (
           <div className="flex gap-2 rounded-[var(--radius-sm)] border border-warn-border bg-warn-bg p-3 text-sm text-warn">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
             <div>
               <p className="font-medium">Re-cost before relying on this record.</p>
               <p className="mt-1 text-xs">
-                {decision.stale_reason ?? "Governed assumptions changed"} ·{" "}
+                {decision.rates?.out_of_date ? decision.rates.text : decision.stale_reason ?? "Governed assumptions changed"} ·{" "}
                 {formatDate(decision.stale_at)}
               </p>
             </div>
@@ -415,7 +468,7 @@ function GovernancePanel({
           </div>
         )}
 
-        {!approved && canMutate && (
+        {!approved && canMutate && !outOfDate && (
           <Textarea
             value={note}
             onChange={(e) => setNote(e.target.value)}

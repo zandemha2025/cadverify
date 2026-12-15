@@ -12,7 +12,7 @@ const data = {
   rows: [
     ["Where it’s made", "Outside", "Haas VF-2"],
     ["3-axis milling, each", "$21.64", "$20.97"],
-    ["Machine time", "$1.81", "$1.18"],
+    ["Machine time", "$1.8142", "$1.1792"],
     ["Labor", "$17.50", "$17.50"],
   ],
   machine: "$20.97", note: "Each part costs $0.67 less. The in-house rate is $48.75/h.",
@@ -24,7 +24,7 @@ test("the comparison names the new machine and keeps the change in price separat
   for (const corrupt of [
     o => { o.rows[0][1] = "Haas VF-2"; },
     o => { o.rows[1][1] = "$20.97"; },
-    o => { o.rows[2][2] = "$1.17"; },
+    o => { o.rows[2][2] = "$1.18"; },
     o => { o.rows[3][2] = "$17"; },
     o => { o.rows.pop(); },
     o => { o.machine = "$21.64"; },
@@ -32,7 +32,7 @@ test("the comparison names the new machine and keeps the change in price separat
     o => { o.tickets[1] = ""; },
     o => { o.tickets[0] = "$21.60 each"; },
     o => { o.tickets[1] = "$20.97"; },
-    o => { o.note = "Each part costs $0.64 less."; },
+    o => { o.note = "Each part costs $0.635 less."; },
     o => { o.now[0].quantity = 10; },
     o => { o.now[0].owned_in_house = false; },
     o => { o.now[0].material = "Steel"; },

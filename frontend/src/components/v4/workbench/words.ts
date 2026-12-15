@@ -5,6 +5,7 @@
  * An unknown id falls back to a readable version of the id, never to an
  * invented name.
  */
+import { unitDollars as money } from "../measurements.ts";
 import { PROCESS_NAME, processLabel } from "../process-names.ts";
 
 export const METHOD: Record<string, string> = Object.fromEntries(Object.keys(PROCESS_NAME).map((c) => [c, processLabel(c)]));
@@ -196,10 +197,7 @@ export const COMPLEXITY_OPTIONS: [string, string][] = [
   ["very_complex", "Very complex"],
 ];
 
-export function money(n: number | null | undefined): string {
-  if (n == null || !Number.isFinite(n)) return "—";
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
+export { money };
 
 /** "+$0.01" / "−$0.01": a correction that adds to or takes from a sum (the Rounding line). */
 export function signedMoney(n: number): string {

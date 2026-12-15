@@ -92,6 +92,8 @@ export interface RecordRow {
   created_at: string;
   approval_status?: string | null;
   is_stale?: boolean;
+  supplier_basis_changed?: boolean;
+  rates?: { out_of_date: boolean } | null;
   user_disposition?: string | null;
   user_disposition_label?: string | null;
 }

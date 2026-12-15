@@ -12,12 +12,14 @@
  * approval and outcome are patched from each write's response).
  */
 import * as React from "react";
+import { afterSupplierPrice, dispositionRequest, reviewStamp, type DispositionInput, type SupplierTerms } from "@/lib/decision-review";
 import { API_BASE } from "@/lib/api-base";
 import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetchRequired } from "@/lib/workspace-binding";
 import type {
   CostDecisionDetail,
   CostDecisionGovernance,
   CostDecisionSummary,
+  CostDispositionResult,
   RepairResult,
   RfqPackageDetail,
   RfqPackageSummary,
@@ -240,28 +242,40 @@ function applyGovernance(id: string, patch: Partial<CostDecisionGovernance> & Li
   patchRecordRow(id, patch as Partial<CostDecisionSummary>);
 }
 
+export function rememberSupplierPrice(mesh: string, price: SupplierTerms | null): void {
+  recordList.set((s) => s.rows ? { ...s, rows: s.rows.map((r) => afterSupplierPrice(r, mesh, price)) } : s);
+  details.set((loaded) => {
+    const next = { ...loaded };
+    for (const [id, row] of Object.entries(loaded)) {
+      if (!row.detail) continue;
+      const detail = afterSupplierPrice(row.detail, mesh, price);
+      if (detail !== row.detail) next[id] = { ...row, detail };
+    }
+    return next;
+  });
+}
+
 export async function setOutcome(
   id: string,
-  input: { disposition: string | null; note?: string; quantity?: number; process?: string; material?: string },
-): Promise<void> {
-  const payload: Record<string, unknown> = { disposition: input.disposition, note: input.disposition ? input.note?.trim() || null : null };
-  if (input.disposition && input.quantity != null) payload.quantity = input.quantity;
-  if (input.disposition && input.process) {
-    payload.process = input.process;
-    if (input.material) payload.material = input.material;
-  }
-  const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/disposition`, body("PUT", payload));
+  input: DispositionInput,
+  reviewed: CostDecisionGovernance | null,
+): Promise<CostDispositionResult> {
+  const payload = dispositionRequest(reviewed, input);
+  const res = await json<CostDispositionResult>(`/cost-decisions/${encodeURIComponent(id)}/disposition`, body("PUT", payload));
   applyGovernance(id, pickGovernance(res));
+  return res;
 }
 
-export async function approve(id: string, note: string): Promise<void> {
-  const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, body("POST", { note: note.trim() || null }));
+export async function approve(id: string, note: string, reviewed: CostDecisionGovernance): Promise<CostDecisionGovernance> {
+  const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, body("POST", { note: note.trim() || null, expected_review: reviewStamp(reviewed) }));
   applyGovernance(id, pickGovernance(res));
+  return res;
 }
 
-export async function reopen(id: string): Promise<void> {
-  const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, { method: "DELETE" });
+export async function reopen(id: string, reviewed: CostDecisionGovernance): Promise<CostDecisionGovernance> {
+  const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, body("DELETE", { expected_review: reviewStamp(reviewed) }));
   applyGovernance(id, pickGovernance(res));
+  return res;
 }
 
 const GOV_KEYS: (keyof CostDecisionGovernance)[] = [
@@ -276,6 +290,8 @@ const GOV_KEYS: (keyof CostDecisionGovernance)[] = [
   "user_disposition_label",
   "disposition_note",
   "disposition_basis",
+  "supplier_basis_changed",
+  "signoff",
   "disposition_updated_at",
   "disposition_updated_by_user_id",
 ];
@@ -645,7 +661,7 @@ export interface PackagePreviewItem {
   material: string | null;
   quantity: number | null;
   process?: string | null;
-  quantity_source: "package" | "outside_route" | "yearly_volume" | "run" | "record" | null;
+  quantity_source: "package" | "supplier_order" | "outside_route" | "yearly_volume" | "run" | "record" | null;
   yearly_volume: number | null;
   specs: string[];
   /** Our price and the engine's pick at that quantity, for the buyer (null when that quantity wasn't priced). */

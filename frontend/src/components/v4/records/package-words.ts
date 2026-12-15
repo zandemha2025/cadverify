@@ -11,6 +11,7 @@ import { money, num, wayLower } from "./words.ts";
 
 /** Where a prefilled quantity came from, in words. */
 export const QTY_FROM: Record<string, string> = {
+  supplier_order: "the signed supplier order",
   outside_route: "the route you marked to buy outside",
   yearly_volume: "the part's yearly volume",
   run: "the run it was checked in",

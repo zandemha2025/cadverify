@@ -188,10 +188,27 @@ test("default quantity: recorded outcome, else 10, else the first", () => {
   assert.equal(defaultQty({ result: report({ quantities: [50, 5000] }), disposition_basis: null }), 50);
 });
 
+test("a recorded grade survives a cheaper alternative for the same process", () => {
+  const r = report();
+  const saved = { process: "cnc_3axis", material: "17-4PH" };
+  const options = routeOptions(r, 10, saved, "inhouse");
+  assert.equal(options.find(o => o.material === saved.material)?.est?.unit_cost_usd, 33);
+  assert.equal(options.find(o => o.material === saved.material)?.mine, true);
+  assert.equal(routeOptions(r, 1, saved, "inhouse").some(o => o.material === saved.material), false);
+});
+
+test("a previous supplier approval appears in both review filters when its price changed", () => {
+  const r = { user_disposition: "supplier" as const, approval_status: "approved", supplier_basis_changed: true };
+  assert.deepEqual(statusOf(r), { label: "Out of date", tone: "warn" });
+  assert(keepRecord(r, "review"));
+  assert(keepRecord(r, "stale"));
+  assert(!keepRecord({ ...r, supplier_basis_changed: false }, "review"));
+});
+
 test("route options put your machine first and add the cheapest when it differs", () => {
   const opts = routeOptions(report(), 10);
   assert.deepEqual(opts.map((o) => [o.process, o.mine]), [["cnc_3axis", true], ["binder_jetting", false]]);
-  assert.equal(opts[0].label, "Your Haas VF-2: 3-axis milling · $31.54");
+  assert.equal(opts[0].label, "Your Haas VF-2: 3-axis milling · API 13Cr · $31.54");
   assert.equal(routeOptions(report(), 100).length, 0);
 });
 

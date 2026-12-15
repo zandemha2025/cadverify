@@ -9,7 +9,8 @@ import {
 } from "@/lib/api";
 import type { CostDecisionSummary, CostComparison } from "@/lib/api";
 import { procLabel } from "@/lib/status";
-import { formatUnitCostDelta, cheaperSide } from "@/lib/cost-decision";
+import { unitDollars } from "@/components/v4/measurements";
+import { compareRoute, formatUnitCostDelta, cheaperSide } from "@/lib/cost-decision";
 import { CostHonestyNote } from "@/components/cost/CostHonestyNote";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
@@ -31,11 +32,6 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/table";
-
-const USD = (n: number | null | undefined) =>
-  n == null
-    ? "—"
-    : `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function SummaryCard({
   label,
@@ -194,7 +190,7 @@ export default function CompareCostDecisionsPage() {
                   <SelectTrigger id="compare-decision-a">
                     <SelectValue placeholder="Select a decision" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="max-w-[calc(100vw-24px)] [overflow-wrap:anywhere]">
                     {options.map((o) => (
                       <SelectItem key={o.id} value={o.id} disabled={o.id === idB}>
                         {optionLabel(o)}
@@ -213,7 +209,7 @@ export default function CompareCostDecisionsPage() {
                   <SelectTrigger id="compare-decision-b">
                     <SelectValue placeholder="Select a decision" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="max-w-[calc(100vw-24px)] [overflow-wrap:anywhere]">
                     {options.map((o) => (
                       <SelectItem key={o.id} value={o.id} disabled={o.id === idA}>
                         {optionLabel(o)}
@@ -251,48 +247,47 @@ export default function CompareCostDecisionsPage() {
           </div>
 
           <section className="space-y-2">
+            {comparison.a.material_class && comparison.b.material_class && comparison.a.material_class !== comparison.b.material_class && (
+              <p className="text-sm text-muted-foreground">These records use different materials. Check whether both meet your requirements before comparing costs.</p>
+            )}
             <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Recommended unit cost by quantity
             </h2>
             <Card className="overflow-hidden">
-              <Table>
-                <TableHeader>
+              <Table className="block sm:table">
+                <TableHeader className="sr-only sm:not-sr-only sm:table-header-group">
                   <TableRow>
                     <TableHead numeric>Qty</TableHead>
                     <TableHead numeric>A · $ / unit</TableHead>
                     <TableHead numeric>B · $ / unit</TableHead>
-                    <TableHead numeric>Δ (B vs A)</TableHead>
+                    <TableHead numeric>Change (B vs A)</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody className="block sm:table-row-group">
                   {comparison.unit_cost_by_qty.map((row) => {
                     const cheaper = cheaperSide(row);
                     const delta = formatUnitCostDelta(row.delta_usd, row.delta_pct);
                     return (
-                      <TableRow key={row.quantity}>
+                      <TableRow key={row.quantity} className="grid gap-2 py-3 sm:table-row">
                         <TableCell numeric className="font-medium">
+                          <span className="float-left text-muted-foreground sm:hidden" aria-hidden>Qty</span>
                           {row.quantity.toLocaleString()}
                         </TableCell>
-                        <TableCell
-                          numeric
-                          className={
-                            cheaper === "a"
-                              ? "font-semibold text-pass"
-                              : "text-foreground"
-                          }
-                        >
-                          {USD(row.a?.unit_cost_usd)}
-                        </TableCell>
-                        <TableCell
-                          numeric
-                          className={
-                            cheaper === "b"
-                              ? "font-semibold text-pass"
-                              : "text-foreground"
-                          }
-                        >
-                          {USD(row.b?.unit_cost_usd)}
-                        </TableCell>
+                        {(["a", "b"] as const).map((side) => {
+                          const pick = row[side];
+                          const route = compareRoute(pick);
+                          return (
+                            <TableCell key={side} numeric className="min-w-0 sm:py-2">
+                              <span className="float-left text-muted-foreground sm:hidden" aria-hidden>
+                                Decision {side.toUpperCase()}
+                              </span>
+                              <span className={cheaper === side ? "font-semibold text-pass" : ""}>
+                                {unitDollars(pick?.unit_cost_usd)}
+                              </span>
+                              {route && <span className="block clear-both text-xs text-muted-foreground [overflow-wrap:anywhere]">{route}</span>}
+                            </TableCell>
+                          );
+                        })}
                         <TableCell
                           numeric
                           className={
@@ -303,6 +298,7 @@ export default function CompareCostDecisionsPage() {
                                 : "text-muted-foreground"
                           }
                         >
+                          <span className="float-left text-muted-foreground sm:hidden" aria-hidden>B vs A</span>
                           {delta.text}
                         </TableCell>
                       </TableRow>
