@@ -30,6 +30,12 @@ PRACTICE_RESULT = {
 }
 
 
+async def workspace(db, owner):
+    return (await db.execute(text(
+        "SELECT users.id,current_org_id FROM users JOIN organizations ON current_org_id=organizations.id "
+        "WHERE email_lower=:email AND organizations.name='Workshop · owner'"), {"email": owner})).one()
+
+
 async def prepare():
     owner = sys.stdin.read().strip()
     web = os.environ["APP_URL"]
@@ -53,11 +59,27 @@ async def prepare():
         from src.services.usage_access import now
         from tests.test_rfq_supplier_copy_pg import RESULT
 
+        if sys.argv[1:] == ["--invoice"]:
+            try:
+                async with get_session_factory()() as db, db.begin():
+                    uid, org = await workspace(db, owner)
+                    micro_hash = hashlib.sha256(os.urandom(16)).hexdigest()
+                    micro = CostDecision(
+                        user_id=uid, org_id=org, mesh_hash=micro_hash, params_hash="practice-fractional",
+                        engine_version="fixture", filename="Micro.step", file_type="step",
+                        quantities=[50], make_now_process="cnc_3axis", result_json=PRACTICE_RESULT,
+                    )
+                    db.add(micro)
+                    await db.flush()
+                    return {"micro": micro_hash, "micro_id": micro.ulid}
+            finally:
+                await dispose_engine()
+        if sys.argv[1:]:
+            raise SystemExit("Unknown commercial fixture.")
+
         token, prefix, secret = mint_token()
         async with get_session_factory()() as db, db.begin():
-            uid, org = (await db.execute(text(
-                "SELECT users.id,current_org_id FROM users JOIN organizations ON current_org_id=organizations.id "
-                "WHERE email_lower=:email AND organizations.name='Workshop · owner'"), {"email": owner})).one()
+            uid, org = await workspace(db, owner)
             db.add(ApiKey(user_id=uid, org_id=org, name="Local Fusion check", prefix=prefix, secret_hash=secret,
                           hmac_index=hmac_index(token), scope="read_write", expires_at=now() + timedelta(minutes=10)))
             # Before source fingerprints, an applied adjustment could outlive its jobs.
@@ -72,25 +94,18 @@ async def prepare():
                                     applied_at=adjustment.applied_at.isoformat()),
                 approval_status="approved", approved_at=now(), quantities=[250], make_now_process="cnc_3axis",
             )
-            micro_hash = hashlib.sha256(os.urandom(16)).hexdigest()
-            micro = CostDecision(
-                user_id=uid, org_id=org, mesh_hash=micro_hash, params_hash="practice-fractional",
-                engine_version="fixture", filename="Micro.step", file_type="step",
-                quantities=[50], make_now_process="cnc_3axis", result_json=PRACTICE_RESULT,
-            )
             batch = Batch(user_id=uid, org_id=org, status="completed", job_type="catalog", input_mode="zip",
                           manifest_json={"catalog": {"quantity": 250, "items": {}}})
-            db.add_all([demo, batch, micro])
+            db.add_all([demo, batch])
             await db.flush()
             db.add(BatchItem(batch_id=batch.id, org_id=org, filename=demo.filename,
                              status="completed", cost_decision_id=demo.id))
-            old, run_id, micro_id = demo.ulid, batch.ulid, micro.ulid
+            old, run_id = demo.ulid, batch.ulid
         try:
             app = FastAPI()
             app.include_router(router, prefix="/api/v1")
             receipt = await packaged(app, Path(tmp), org, token, web)
-            return {"micro": micro_hash, "micro_id": micro_id, "historical": old,
-                    "held_run": run_id, "report_org": org, **receipt}
+            return {"historical": old, "held_run": run_id, "report_org": org, **receipt}
         finally:
             async with get_session_factory()() as db, db.begin():
                 key = (await db.scalars(select(ApiKey).filter_by(org_id=org, prefix=prefix))).one()

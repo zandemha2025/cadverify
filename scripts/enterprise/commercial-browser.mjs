@@ -85,8 +85,8 @@ await checkWorkspace(async (workspace) => {
   rec("An underpowered rebuild is refused from the visible button", (await declined).status() === 422);
   await p.getByText("Recalibration refused. Found 1 of 8", { exact: false }).first().waitFor();
   await view(p, "legacy-calibration", true);
-  const fx = JSON.parse(
-    execFileSync(process.env.PYTHON || "python3", ["../scripts/enterprise/commercial_fixture.py"], {
+  const seed = (...args) => JSON.parse(
+    execFileSync(process.env.PYTHON || "python3", ["../scripts/enterprise/commercial_fixture.py", ...args], {
       cwd: fileURLToPath(new URL("../../backend", import.meta.url)),
       env: { ...process.env, PYTHONPATH: ".:" + (process.env.PYTHONPATH || "") },
       input: workspace.acc.email,
@@ -94,6 +94,7 @@ await checkWorkspace(async (workspace) => {
       timeout: 120000,
     }),
   );
+  const fx = seed();
   rec(
     "Packaged unsigned local client replayed the synthetic revision without demand",
     fx.archive.length === 64 && fx.url === workspace.base + "/app/parts/records/" + fx.id,
@@ -441,6 +442,12 @@ await checkWorkspace(async (workspace) => {
     );
   }
   rec("An older record never invents measurements or prints NaN", unavailable);
+
+  // Reversing a shop adjustment retires current approvals for every older record.
+  Object.assign(fx, seed("--invoice"));
+  const freshInvoice = await req(p, "cost-decisions/" + fx.micro_id);
+  rec("The practice invoice is checked after the adjustment reversal",
+    freshInvoice.status === 200 && freshInvoice.data.mesh_hash === fx.micro && freshInvoice.data.is_stale === false);
 
   // Real signed prepare/commit. The response is lost after the first commit reaches PostgreSQL.
   await p.goto("/app/shop/actuals");
