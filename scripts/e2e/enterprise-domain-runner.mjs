@@ -1,7 +1,7 @@
 import { firstVerifyCheck, withStepPreview } from "./verify-ready.mjs";
 import { grantLocalPaidAccess } from "./local-admin-api-key.mjs";
 import { postCalibrationCost } from "./calibration-cost.mjs";
-import { verifyProgramEconomics, verifySavedPrices } from "./program-economics.mjs";
+import { showsRoutePrice, usdDisplay, verifyProgramEconomics, verifySavedPrices } from "./program-economics.mjs";
 import { createRequire } from "node:module";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -197,15 +197,6 @@ function assertion(name, expected, actual, pass) {
 
 function exactJson(actual, expected) {
   return JSON.stringify(actual) === JSON.stringify(expected);
-}
-
-function usdDisplay(value) {
-  if (!isFiniteNumber(value)) return "missing cost";
-  const digits = value < 100 ? 2 : value < 1000 ? 1 : 0;
-  return `$${value.toLocaleString("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  })}`;
 }
 
 function processDisplay(value) {
@@ -955,10 +946,6 @@ class EnterpriseDomainQA {
           rows.map((row) => (row.parentElement?.innerText || row.textContent || "").replace(/\s+/g, " ").trim())
         );
       const screenshot = await this.shot("cad-step-upload-result", true);
-      const initialPick = cost.decision?.recommendation?.["10000"];
-      assert(initialPick && text.replace(/\s+/g, " ").includes(
-        `${usdDisplay(initialPick.unit_cost_usd)}/unit on ${processDisplay(initialPick.process)} at qty 10,000`
-      ), "Verify headline did not follow the selected 10,000-unit recommendation");
       this.evidence.excludedVerification = {
         url: this.page.url(),
         screenshot: excludedScreenshot,
@@ -980,6 +967,10 @@ class EnterpriseDomainQA {
         quantity_readout: quantityReadout.replace(/\s+/g, " ").trim(),
         resource_cards: resourceCards,
       };
+      const initialPick = cost.decision?.recommendation?.["10000"];
+      assert(initialPick && text.replace(/\s+/g, " ").includes(
+        `${usdDisplay(initialPick.unit_cost_usd)}/unit on ${processDisplay(initialPick.process)} at qty 10,000`
+      ), "Verify headline did not follow the selected 10,000-unit recommendation");
       return { screenshot };
     });
   }
@@ -1546,10 +1537,6 @@ class EnterpriseDomainQA {
           rows.map((row) => (row.parentElement?.innerText || row.textContent || "").replace(/\s+/g, " ").trim())
         );
       const screenshot = await this.shot("VER-06-verify-stage-declared-context-seated", true);
-      const annualPick = cost.decision?.recommendation?.[String(annualVolume)];
-      assert(annualPick && exactText.replace(/\s+/g, " ").includes(
-        `${usdDisplay(annualPick.unit_cost_usd)}/unit on ${processDisplay(annualPick.process)} at qty 12,000`
-      ), "Verify endpoint/headline did not follow the computed annual quantity");
       this.evidence.productStageContext = {
         program: programName,
         parent_assembly: parentAssembly,
@@ -1567,6 +1554,10 @@ class EnterpriseDomainQA {
         quantity_readout: quantityReadout.replace(/\s+/g, " ").trim(),
         resource_cards: resourceCards,
       };
+      const annualPick = cost.decision?.recommendation?.[String(annualVolume)];
+      assert(annualPick && exactText.replace(/\s+/g, " ").includes(
+        `${usdDisplay(annualPick.unit_cost_usd)}/unit on ${processDisplay(annualPick.process)} at qty 12,000`
+      ), "Verify endpoint/headline did not follow the computed annual quantity");
       return { screenshot };
     });
   }
@@ -2076,7 +2067,7 @@ class EnterpriseDomainQA {
     const recommendationCard = (stage, recommendation) => {
       const process = processDisplay(recommendation?.process);
       const cost = usdDisplay(recommendation?.unit_cost_usd);
-      return stage.resource_cards?.find((card) => card.includes(process) && card.includes(cost)) ||
+      return stage.resource_cards?.find((card) => showsRoutePrice(card, process, recommendation?.unit_cost_usd)) ||
         `missing resource card for ${process} at ${cost}`;
     };
     const initialCard = recommendationCard(initial, initialRecommendation);

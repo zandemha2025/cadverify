@@ -19,3 +19,12 @@ export function verifySavedPrices(rows) {
   assert.deepEqual(cells("5,000"), ["—", "$3.9452 FDM / FFF · PEEK", "—"]);
   assert.deepEqual(cells("12,000"), ["$7.1636 Binder Jetting · SS316L", "—", "—"]);
 }
+
+export function usdDisplay(value) {
+  if (!Number.isFinite(value)) return "missing cost";
+  return value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+}
+
+export function showsRoutePrice(card, process, unitPrice) {
+  return card.includes(process) && card.replace(/\s+\/unit/g, "/unit").includes(`${usdDisplay(unitPrice)}/unit`);
+}

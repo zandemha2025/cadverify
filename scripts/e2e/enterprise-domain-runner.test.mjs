@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { postCalibrationCost } from "./calibration-cost.mjs";
-import { verifyProgramEconomics, verifySavedPrices } from "./program-economics.mjs";
+import { showsRoutePrice, usdDisplay, verifyProgramEconomics, verifySavedPrices } from "./program-economics.mjs";
 
 const source = await readFile(
   new URL("./enterprise-domain-runner.mjs", import.meta.url),
@@ -230,4 +230,14 @@ test("saved price proof rejects a rounded figure, borrowed grade, missing row an
   }
   assert.throws(() => verifySavedPrices(full.slice(0, 2)), assert.AssertionError);
   assert.throws(() => verifySavedPrices([...full, full[0]]), assert.AssertionError);
+});
+
+test("the estimate card must carry the exact selected price per part", () => {
+  const card = "Binder Jetting — MAKE NOW $7.1636 /unit at this qty";
+  assert.equal(usdDisplay(110), "$110.00");
+  assert.equal(usdDisplay(.000025), "$0.000025");
+  assert.equal(showsRoutePrice(card, "Binder Jetting", 7.1636), true);
+  assert.equal(showsRoutePrice(card, "Binder Jetting", 7.16), false);
+  assert.equal(showsRoutePrice(card, "Wire EDM", 7.1636), false);
+  assert.equal(showsRoutePrice("Binder Jetting · $7.1636 per order", "Binder Jetting", 7.1636), false);
 });
