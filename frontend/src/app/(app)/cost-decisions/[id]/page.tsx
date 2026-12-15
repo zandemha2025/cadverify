@@ -273,12 +273,17 @@ function GovernancePanel({
           </div>
           {canMutate && (
             <div className="space-y-2">
-              <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                Outcome quantity
-                <select value={outcomeQty} onChange={(e) => { setReviewingSupplier(false); setOutcomeQty(Number(e.target.value)); }} disabled={Boolean(savingDisposition || saving)}>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <label htmlFor="outcome-quantity">Outcome quantity</label>
+                <select
+                  id="outcome-quantity"
+                  value={outcomeQty}
+                  onChange={(e) => { setReviewingSupplier(false); setOutcomeQty(Number(e.target.value)); }}
+                  disabled={Boolean(savingDisposition || saving)}
+                >
                   {quantities.map((q) => <option key={q} value={q}>{q.toLocaleString("en-US")}</option>)}
                 </select>
-              </label>
+              </div>
               <p className="text-xs text-muted-foreground">Manufacturing recommendation at this quantity · {outcomeEstimate ? costDispositionBasisLabel(outcomeEstimate) : "no computed recommendation"}.</p>
               {inhouseError && (
                 <p className="text-xs text-destructive" data-testid="record-disposition-route-block">
