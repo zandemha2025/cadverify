@@ -16,7 +16,6 @@ import {
   fixesOf,
   makeRows,
   methodName,
-  methodOffer,
   methodSub,
   methodWhy,
   money,
@@ -33,7 +32,7 @@ import { notListedKind, plainNumbers, problemForIssue } from "../fix/problems";
 import { pairAt, pickWhy, recordedChoice, enginePick } from "./choice";
 import { featureCells } from "../workbench/derive";
 import { useChoice } from "./choose";
-import { choiceMethod } from "./choice-method";
+import { choiceFigure, choiceMethod } from "./choice-method";
 import { outsideName, problemsFigure, rowNote } from "./pick-words";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
@@ -272,10 +271,9 @@ export function makeTop(p: ReturnType<typeof usePart>, problems: { severity: str
   const chosen = method ? choiceMethod(method, choice, p.data.cost, p.q) : null;
   const pair = pairAt(p.data.cost, p.q);
   const pick = enginePick(p.data.cost, p.q);
-  const offer = chosen && methodOffer(chosen, p.q);
-  if (!p.costOff && chosen && offer) {
-    figs.push({ k: `Your choice at ${qtyWord(p.q)}`, v: money(offer.unit_cost_usd), s: `${chosen.name} · ${offer.material}${chosen.inHouse ? ` · your ${chosen.inHouse}` : " · outside"} · ${days(offer.lead_low_days, offer.lead_high_days)}` });
-    if (c && c.code !== chosen.code) figs.push({ k: `Cheapest at ${qtyWord(p.q)}`, v: money(priceAt(c, p.q)), s: `${c.name} · ${c.short}` });
+  if (!p.costOff && choice) {
+    figs.push(choiceFigure(chosen, choice, p.q));
+    if (c && c.code !== choice.process) figs.push({ k: `Cheapest at ${qtyWord(p.q)}`, v: money(priceAt(c, p.q)), s: `${c.name} · ${c.short}` });
     else figs.push(fixesFig);
     return { title: "Ways to make it", meta, figs };
   }
@@ -488,7 +486,7 @@ function ChooseRow({ m, ch }: { m: Method; ch: ReturnType<typeof useChoice> }) {
   const p = usePart();
   const mine = ch.choice?.process === m.code;
   if (!mine && !ch.canChoose(m)) return null;
-  const where = m.inHouse ? `on your ${m.inHouse}` : "outside";
+  const where = m.inHouse ? `on your ${m.inHouse}` : mine && ch.choice?.kind === "inhouse" ? "in-house" : "outside";
   return (
     <span style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
       {mine ? (

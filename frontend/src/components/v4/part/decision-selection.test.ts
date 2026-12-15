@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CostEstimate, CostReport } from "@/lib/api";
 import { chooseBody } from "./choice.ts";
-import { choiceMethod, choiceTarget } from "./choice-method.ts";
+import { choiceMethod, choiceTarget, choiceFigure } from "./choice-method.ts";
 import { costSelection } from "./cost-selection.ts";
 import { decisionEstimate, matchDecision, pricedDecisions } from "./decision-selection.ts";
 import { buildMethods, priceAt, priceMeta, type DecideOption } from "./model.ts";
@@ -242,4 +242,20 @@ test("The second owned machine is never listed as a copy of a job shop", () => {
   assert.equal(matchDecision(options, outside), null);
   assert.equal(matchDecision(options, inside)?.cost, second.unit_cost_usd);
   assert.ok(options.some(o => o.kind === "outside" && o.off));
+});
+
+test("Make names the user's choice and says when it is unavailable at this order size", () => {
+  const { cost, pick, methods } = buyOrMake(19.7301);
+  const choice = { ...pick.route, kind: pick.kind, at: null, quantity: 100 };
+  const figure = (q: number) => choiceFigure(choiceMethod(methods[0], choice, cost, q), choice, q);
+  assert.equal(figure(10000).k, "Your choice at 10,000");
+  assert.equal(figure(10000).v, "$19.7301");
+  assert.match(figure(10000).s, /Aluminum · outside · 7–10 days/);
+  assert.equal(figure(200).v, "Not priced");
+  assert.match(figure(200).s, /outside/);
+  const owned = { ...choice, kind: "inhouse" as const };
+  const missing = choiceFigure(null, owned, 200);
+  assert.equal(missing.v, "Not priced");
+  assert.match(missing.s, /in-house/);
+  assert.doesNotMatch(missing.s, /outside/);
 });

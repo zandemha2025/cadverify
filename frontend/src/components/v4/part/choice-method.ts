@@ -1,7 +1,7 @@
 import type { CostReport } from "@/lib/api";
 import type { Choice } from "./choice.ts";
 import { estimateFor, jobShopComparison, machinePrice } from "./cost-selection.ts";
-import { isWorkable, methodOffer, type Method } from "./model.ts";
+import { days, isWorkable, methodName, methodOffer, money, qtyWord, type Method } from "./model.ts";
 import { readyToMake } from "./operation-coverage.ts";
 
 /** A process row normally shows its cheapest grade. A recorded choice names one grade and where to make it. */
@@ -27,4 +27,15 @@ export function choiceTarget(method: Method, q: number) {
   if (!isWorkable(method) || method.members.length !== 1) return null;
   if (method.jobShop?.quantity !== q && !readyToMake(method.prices.get(q))) return null;
   return methodOffer(method, q);
+}
+
+export function choiceFigure(method: Method | null, choice: Choice, q: number) {
+  const offer = method && methodOffer(method, q);
+  const where = choice.kind === "outside" ? "outside" : method?.inHouse ? `your ${method.inHouse}` : "in-house";
+  const origin = `${method?.name ?? methodName(choice.process)} · ${choice.material} · ${where}`;
+  return {
+    k: `Your choice at ${qtyWord(q)}`,
+    v: offer ? money(offer.unit_cost_usd) : "Not priced",
+    s: offer ? `${origin} · ${days(offer.lead_low_days, offer.lead_high_days)}` : origin,
+  };
 }
