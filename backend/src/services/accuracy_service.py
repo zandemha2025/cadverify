@@ -57,7 +57,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.groundtruth import MIN_RESIDUALS
-from src.costing.price_scope import eligible, eligible_pick, scoped_estimates
+from src.costing.price_scope import eligible, eligible_pick, is_outside_twin, scoped_estimates
+from src.money import amount_text
 from src.services.groundtruth_service import MIN_REAL_RECORDS
 
 MIN_PARTS = MIN_REAL_RECORDS          # 8 parts give a fair picture
@@ -88,11 +89,14 @@ def _driver(est: dict, name: str) -> Optional[dict]:
 
 def raw_view(est: dict) -> dict:
     """The engine's own numbers for one estimate, before any calibration overlay."""
-    before = (est.get("calibration") or {}).get("before") or {}
+    calibration = est.get("calibration")
+    raw = calibration.get("before") if isinstance(calibration, dict) else None
+    before = raw if isinstance(raw, dict) else {}
+    adjusted = calibration is not None
     cycle = _driver(est, "cycle_time")
     machine = _driver(est, "machine_cost")
     conf = est.get("confidence") or {}
-    hours = _num(before.get("cycle_time_hr")) if "cycle_time_hr" in before else _num((cycle or {}).get("value"))
+    hours = _num(before.get("cycle_time_hr")) if adjusted else _num((cycle or {}).get("value"))
     band = _num((cycle or {}).get("error_band_pct"))
     if band is None:
         band = _num(est.get("est_error_band_pct"))
@@ -100,37 +104,40 @@ def raw_view(est: dict) -> dict:
         "quantity": est.get("quantity"),
         "hours": hours,
         "hours_band_pct": band,
-        "machine_cost": _num(before.get("machine_cost_usd")) if "machine_cost_usd" in before else _num((machine or {}).get("value")),
-        "cost": _num(before.get("unit_cost_usd")) if "unit_cost_usd" in before else _num(est.get("unit_cost_usd")),
-        "cost_low": _num(before.get("low_usd")) if "low_usd" in before else _num(conf.get("low_usd")),
-        "cost_high": _num(before.get("high_usd")) if "high_usd" in before else _num(conf.get("high_usd")),
-        "calibrated": bool(est.get("calibration")),
+        "machine_cost": _num(before.get("machine_cost_usd")) if adjusted else _num((machine or {}).get("value")),
+        "cost": _num(before.get("unit_cost_usd")) if adjusted else _num(est.get("unit_cost_usd")),
+        "cost_low": _num(before.get("low_usd")) if adjusted else _num(conf.get("low_usd")),
+        "cost_high": _num(before.get("high_usd")) if adjusted else _num(conf.get("high_usd")),
+        "calibrated": adjusted,
         "material": est.get("material"),
     }
 
 
 def _money(x: float) -> str:
-    return f"${x:,.2f}"
+    return "$" + amount_text(x, detailed=abs(x) < 1)
 
 
 def _pct(x: float) -> str:
-    return f"{'−' if x < 0 else '+'}{abs(x):.1f}%"
+    magnitude = f"{abs(x):.2g}" if 0 < abs(x) < 0.05 else f"{abs(x):.1f}"
+    return f"{'−' if x < 0 else '+'}{magnitude}%"
 
 
 def shown(est: float, actual: float, unit: str) -> dict:
-    """What a row prints and its arithmetic on exactly those printed numbers (ce-12):
-    cost in cents, hours in minutes to 2 decimals (hours from 2 h up, in hours to
-    2 decimals). The % is computed from the printed numbers, so a calculator
-    gives the same."""
+    """Compute the row's percentage from the two numbers a reader can see (ce-12)."""
     if unit == "usd":
-        e, a = round(est, 2), round(actual, 2)
-        fe, fa = _money(e), _money(a)
+        # Preserve fractional cents on the invoice. Use cents for an ordinary model
+        # estimate only if that leaves the visible percentage unchanged.
+        detailed = (min(est, actual) < 1 or actual != round(actual, 2)
+                    or _pct((round(est, 2) / actual - 1) * 100) != _pct((est / actual - 1) * 100))
+        scale, prefix, suffix = 1, "$", ""
+    elif min(est, actual) * 60 < 1:
+        scale, prefix, suffix, detailed = 3600, "", " s", True
     else:
-        big = max(est, actual) >= 2.0
-        k = 1.0 if big else 60.0
-        e, a = round(est * k, 2), round(actual * k, 2)
-        u = "h" if big else "min"
-        fe, fa = f"{e:,.2f} {u}", f"{a:,.2f} {u}"
+        scale, suffix = (1, " h") if max(est, actual) >= 2 else (60, " min")
+        prefix, detailed = "", False
+    left, right = (amount_text(v * scale, detailed=detailed) for v in (est, actual))
+    fe, fa = prefix + left + suffix, prefix + right + suffix
+    e, a = (float(v.replace(",", "")) for v in (left, right))
     err = (e / a - 1.0) * 100.0 if a > 0 else None
     return {
         "estimate": fe,
@@ -227,6 +234,8 @@ def estimate_at(result_json: dict, process: Optional[str], quantity: int) -> Opt
     priced = [int(v["quantity"]) for v in views]
     if exact and exact["cost"] and exact["cost"] > 0:
         cost, c_lo, c_hi, basis = exact["cost"], exact["cost_low"], exact["cost_high"], "exact"
+    elif exact and exact["calibrated"]:
+        note = "The estimate from before calibration is missing. Check the part again."
     else:
         model = near_est.get("qty_model")
         if (isinstance(model, dict)
@@ -252,13 +261,17 @@ def _metric(actual: Optional[float], est: Optional[float], low: Optional[float],
             unit: str = "usd") -> Optional[dict]:
     if actual is None or est is None or actual <= 0 or est <= 0:
         return None
+    # Error and calibration use opposite ratios. Neither can carry infinity into JSON.
+    if not math.isfinite(100 * max(est / actual, actual / est)):
+        return None
     err = est / actual - 1.0
     inside = None if low is None or high is None else bool(low <= actual <= high)
     return {
-        "actual": round(actual, 6),
-        "estimate": round(est, 6),
-        "low": round(low, 6) if low is not None else None,
-        "high": round(high, 6) if high is not None else None,
+        # These are also the operands for the held-out adjustment in proposal().
+        "actual": actual,
+        "estimate": est,
+        "low": low,
+        "high": high,
         "error_pct": round(err * 100.0, 2),
         "inside": inside,
         "shown": shown(est, actual, unit),
@@ -369,6 +382,40 @@ def _proc_words(process: Optional[str]) -> str:
     return process_label(process).lower() if process else "this method"
 
 
+def _original_offer(result: dict, side: dict, q: int) -> Optional[dict]:
+    """Use the recorded offer or its own pre-adjustment estimate, never the shop's other price."""
+    process = side.get("process")
+    cost = _num(side.get("unit_cost_usd"))
+    if not process or cost is None or cost <= 0 or side.get("dfm_ready") is False:
+        return None
+    summary = result.get("calibration")
+    header = summary if isinstance(summary, dict) else {}
+    rows = [e for e in scoped_estimates(result) if e.get("process") == process and e.get("quantity") == q]
+    adjusted = process in (header.get("processes") or []) or any(e.get("calibration") is not None for e in rows)
+    twin = is_outside_twin(side)
+    offer = {"cost": cost, "low": _num(side.get("low_usd")), "high": _num(side.get("high_usd")),
+             "process": process, "job_shop": twin, "quantity": q}
+    if not adjusted:
+        return offer
+    if twin:
+        # Older overlays multiplied both sides and never saved the original job shop offer.
+        return offer if header.get("outside_twins_unchanged") is True else None
+    matches = [e for e in rows if e.get("unit_cost_usd") == cost and eligible(e)
+               and not is_outside_twin(e) and _driver(e, "owned_in_house") is None
+               and e.get("dfm_ready") is not False
+               and (not side.get("material") or e.get("material") == side["material"])]
+    if len(matches) != 1:
+        return None
+    row, = matches
+    ref = row.get("calibration")
+    if not isinstance(ref, dict) or (header.get("id") and ref.get("id") != header["id"]):
+        return None
+    raw = raw_view(row)
+    if raw["cost"] is None or raw["cost"] <= 0:
+        return None
+    return {**offer, "cost": raw["cost"], "low": raw["cost_low"], "high": raw["cost_high"], "calibrated": True}
+
+
 def buy_price_at(result_json: dict, quantity: int) -> Optional[dict]:
     """ScaleCAD's buy price for the part at exactly ``quantity``: the record's outside side there
     (``decision.options``: the cheapest outside route, your own process at a job shop included);
@@ -383,11 +430,7 @@ def buy_price_at(result_json: dict, quantity: int) -> Optional[dict]:
         side = opt.get("outside") if isinstance(opt, dict) else None
         if not isinstance(side, dict) or not eligible_pick(result_json, side, q):
             return None
-        cost = _num(side.get("unit_cost_usd"))
-        if cost is None or cost <= 0:
-            return None
-        return {"cost": cost, "low": _num(side.get("low_usd")), "high": _num(side.get("high_usd")),
-                "process": side.get("process"), "job_shop": bool(side.get("same_process")), "quantity": q}
+        return _original_offer(result_json, side, q)
     best = None
     for e in scoped_estimates(result_json or {}):
         if e.get("quantity") != q or e.get("dfm_ready") is False or not eligible(e):
@@ -395,9 +438,11 @@ def buy_price_at(result_json: dict, quantity: int) -> Optional[dict]:
         if _driver(e, "owned_in_house") is not None:
             continue
         v = raw_view(e)
+        if v["calibrated"] and (v["cost"] is None or v["cost"] <= 0):
+            return None
         if v["cost"] is not None and v["cost"] > 0 and (best is None or v["cost"] < best["cost"]):
             best = {"cost": v["cost"], "low": v["cost_low"], "high": v["cost_high"], "process": e.get("process"),
-                    "job_shop": False, "quantity": q}
+                    "job_shop": False, "quantity": q, "calibrated": v["calibrated"]}
     return best
 
 
@@ -412,12 +457,16 @@ def _compare_bought(actual: dict, record: dict, rates: Optional[dict], base: dic
     notes = []
     if _num(actual.get("actual_machine_hours")):
         notes.append("Hours not compared: a supplier's invoice says nothing about your machine time")
-    buy = buy_price_at(record.get("result_json") or {}, q)
+    result = record.get("result_json") or {}
+    buy = buy_price_at(result, q)
     stale_rates = bool(rates and rates.get("out_of_date"))
     if buy is None:
         base["compared_with"] = None
-        notes.append(f"Not compared: ScaleCAD's outside price for this part wasn't priced at {q:,}; "
-                     f"price {q:,} on the part to compare it")
+        if result.get("calibration") or any(e.get("calibration") for e in scoped_estimates(result)):
+            notes.append(f"No comparison. Check this part again for an outside price from before calibration at {q:,}.")
+        else:
+            notes.append(f"ScaleCAD's outside price for this part wasn't priced at {q:,}. "
+                         f"Price {q:,} on the part to compare it.")
     elif not actual.get("process") or actual["process"] != buy.get("process"):
         notes.append("No comparison. The supplier's process does not match the outside price at this quantity.")
     elif stale_rates and rates is not None:  # stale implies rates
@@ -426,6 +475,7 @@ def _compare_bought(actual: dict, record: dict, rates: Optional[dict], base: dic
         notes.append(f"Cost not compared: {rates['text']} Re-check the part to compare at v{rates['current']}")
     else:
         base["compared_with"] = _buy_words(buy)
+        base["calibrated_record"] = bool(buy.get("calibrated"))
         cost = _metric(_num(actual.get("actual_unit_cost_usd")), buy["cost"], buy["low"], buy["high"])
         if cost is not None:
             cost["basis"] = "buy"

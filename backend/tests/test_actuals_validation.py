@@ -253,6 +253,51 @@ def _actual(key, process="cnc_3axis", q=100, hours=None, cost=None, test=False):
             "actual_machine_hours": hours, "actual_unit_cost_usd": cost, "stand_in": test}
 
 
+@pytest.mark.parametrize("estimate,actual,formula", [
+    (0.014, 0.006, "$0.014 ÷ $0.006 − 1 = +133.3%"),
+    (0.004, 0.002, "$0.004 ÷ $0.002 − 1 = +100.0%"),
+    (0.00004, 0.00008, "$0.00004 ÷ $0.00008 − 1 = −50.0%"),
+    (0.0000015, 0.000001, "$0.0000015 ÷ $0.000001 − 1 = +50.0%"),
+    (0.0000145, 0.0000065, "$0.0000145 ÷ $0.0000065 − 1 = +123.1%"),
+    (0.1256755, 0.1256, "$0.125676 ÷ $0.1256 − 1 = +0.1%"),
+    (1.4e-12, 1.2e-12, "$1.4e-12 ÷ $1.2e-12 − 1 = +16.7%"),
+    (0.00000004, 0.00000006, "$0.00000004 ÷ $0.00000006 − 1 = −33.3%"),
+    (0.2355, 0.2225, "$0.2355 ÷ $0.2225 − 1 = +5.8%"),
+    (10.006, 10.004, "$10.006 ÷ $10.004 − 1 = +0.02%"),
+])
+def test_fractional_cent_comparison_survives_display_and_adjustment(estimate, actual, formula):
+    rec = _record(_est("cnc_3axis", 100, estimate, 0.25))
+    row = acc.compare(_actual("k", cost=actual), rec)
+    cost = row["cost"]
+    assert cost["actual"] == actual and cost["estimate"] == estimate
+    assert cost["low"] == estimate * 0.5 and cost["high"] == estimate * 1.5
+    assert cost["error_pct"] == round((estimate / actual - 1) * 100, 2)
+    assert cost["shown"]["formula"] == formula
+    entry = acc.proposal([row])["processes"][0]["cost"]
+    assert entry["factor"] == round(actual / estimate, 4) and entry["offer"] is False
+
+
+def test_unrepresentable_price_ratio_stays_out_of_the_adjustment():
+    row = acc.compare(_actual("k", cost=1e-310, hours=0.25), _record(_est("cnc_3axis", 100, 1, 0.25)))
+    assert row["hours"] is not None and row["cost"] is None
+    assert acc.proposal([row])["processes"][0]["cost"]["n"] == 0
+
+
+@pytest.mark.parametrize("estimate_s,actual_s,formula", [
+    (1, 2, "1.00 s ÷ 2.00 s − 1 = −50.0%"),
+    (0.25, 0.1, "0.25 s ÷ 0.10 s − 1 = +150.0%"),
+    (0.001, 0.002, "0.001 s ÷ 0.002 s − 1 = −50.0%"),
+])
+def test_short_cycles_never_round_to_zero_before_calibration(estimate_s, actual_s, formula):
+    rec = _record(_est("cnc_3axis", 100, 1.5, estimate_s / 3600))
+    row = acc.compare(_actual("k", hours=actual_s / 3600), rec)
+    entry = acc.proposal([row])["processes"][0]["hours"]
+    assert entry["factor"] == round(actual_s / estimate_s, 4) and entry["offer"] is False
+    assert row["hours"]["actual"] == actual_s / 3600
+    assert row["hours"]["estimate"] == estimate_s / 3600
+    assert row["hours"]["shown"]["formula"] == formula
+
+
 def test_error_is_estimate_over_actual_with_range_coverage():
     rec = _record(_est("cnc_3axis", 100, 50.0, 4.4))
     c = acc.compare(_actual("k", hours=4.1, cost=40.0), rec)
@@ -487,3 +532,11 @@ def test_moving_the_price_after_measurement_cannot_keep_the_measured_claim():
     assert changed["confidence"]["low_usd"] == 9.75 and changed["confidence"]["high_usd"] == 20.25
     moved = result["decision"]["options"]["12"]["outside"]
     assert (moved["low_usd"], moved["high_usd"]) == (9.75, 20.25)
+
+
+def test_a_missing_before_value_cannot_calibrate_the_same_output_twice():
+    for marker in ({"id": "C"}, {"before": {}}, {"before": {"low_usd": 9}}, True):
+        rec = _record(_est("cnc_3axis", 100, 44.0, 3.9, calibration=marker))
+        row = acc.compare(_actual("k", hours=4.1, cost=40.0), rec)
+        assert row["hours"] is row["cost"] is None
+        assert "before calibration" in row["note"]
