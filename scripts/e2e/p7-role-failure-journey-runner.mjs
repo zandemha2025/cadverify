@@ -1009,6 +1009,34 @@ asyncio.run(main())
       await page.getByText("Decision governance").waitFor({ timeout: 10_000 });
       const outcomeNote = page.getByRole("textbox", { name: "Outcome note (optional)", exact: true });
       await outcomeNote.fill("P7 original sourcing rationale");
+      const before = await this.fetchGovernanceDecision(id);
+      const [read] = await Promise.all([
+        page.waitForResponse((r) =>
+          r.request().method() === "GET" &&
+          new URL(r.url()).pathname === "/api/proxy/part-context/" + before.mesh_hash,
+        ),
+        page.getByTestId("record-disposition-supplier").click(),
+      ]);
+      assert(read.ok(), "the supplier review must read the part before recording");
+      const offer = read.status() === 204 ? null : (await read.json()).buy_price;
+      const review = page.getByRole("group", { name: "Review supplier terms" });
+      const action = offer ? "Record supplier choice" : "Record without price";
+      await review.getByRole("button", { name: action, exact: true }).waitFor();
+      const terms = await review.innerText();
+      const quantity = Math.min(...this.evidence.governanceFixture.quantities);
+      assert(terms.includes(" · " + quantity + " parts"), "the review changed the order quantity");
+      if (!offer) assert(terms.includes("No price entered"), "missing price was presented as known");
+      await review.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await this.shot("classic supplier review", false, page);
+      await review.getByRole("button", { name: "Cancel", exact: true }).click();
+      await review.waitFor({ state: "hidden" });
+      const canceled = await this.fetchGovernanceDecision(id);
+      assert(
+        canceled.disposition_updated_at === before.disposition_updated_at &&
+          canceled.user_disposition === before.user_disposition &&
+          (await outcomeNote.inputValue()) === "P7 original sourcing rationale",
+        "canceling supplier review must preserve the saved outcome and unsaved note",
+      );
       await page.getByRole("button", { name: "Make outside", exact: true }).click();
       await outcomeNote.fill("P7 revised sourcing rationale");
       await assertApprovalDraftGuard(page, true);
