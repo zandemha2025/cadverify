@@ -24,7 +24,7 @@ export interface BuyPrice {
 export { supplierDollars };
 
 /** A legacy record may have rounded its unit before saving it. Use that unit for replay. */
-function purchaseBasis(b: BuyPrice) {
+export function purchaseBasis(b: BuyPrice) {
   const { per = 1, price_usd: price } = b;
   if (price != null && per > 1 && Number.isSafeInteger(per)
       && Math.abs(price / per - b.usd_each) <= Number.EPSILON * b.usd_each) {

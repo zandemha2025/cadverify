@@ -26,7 +26,7 @@ import { hoursText, massText, routeResources, runLine } from "./resources";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
 import { ReadOnlyLine, useReadOnly } from "../read-only";
-import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price";
+import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, purchaseBasis, readTypedPrice, saveBuyPrice } from "./buy-price";
 
 const LABEL: Record<string, string> = { inhouse: "Make in-house", outside: "Make outside", acquire: "Acquire capability", redesign: "Redesign", supplier: "Keep buying from our supplier" };
 
@@ -559,11 +559,23 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
   const hintId = React.useId();
   const key = p.data.key;
   const compare = buyCompareText(stored, make, yearlyOf(p.data.context), p.q);
+  const basis = stored ? purchaseBasis(stored) : null;
+  const edit = () => {
+    setPrice(basis ? String(basis.price) : "");
+    setPer(basis ? String(basis.per) : "");
+    setErr(null);
+    setEditing(true);
+  };
   const save = async (clear: boolean) => {
     if (!key || busy) return;
     const value = clear ? null : readTypedPrice(price, per);
     if (typeof value === "string") {
       setErr(value);
+      return;
+    }
+    // Opening a parts-list price and saving it unchanged must not relabel its source.
+    if (value && basis && value.price_usd === basis.price && value.per === basis.per) {
+      setEditing(false);
       return;
     }
     if (!clear && value == null) {
@@ -592,7 +604,7 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
           <small>{buyPriceText(stored) ?? "No price yet. With one, make or buy and the saving use it instead of an outside model price."}</small>
         </span>
         {key && !editing && !viewer ? (
-          <button className="btn sm" type="button" onClick={() => setEditing(true)}>
+          <button className="btn sm" type="button" onClick={edit}>
             {stored ? "Change" : "Add a price"}
           </button>
         ) : null}

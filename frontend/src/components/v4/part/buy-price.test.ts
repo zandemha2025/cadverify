@@ -1,7 +1,7 @@
 import { browserWorkspace } from "../../../lib/workspace-binding.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buyCompareText, buyPriceText, isTie, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price.ts";
+import { buyCompareText, buyPriceText, purchaseBasis, isTie, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price.ts";
 
 test("annual savings need the price at the annual volume and round once per order", () => {
   const price = { usd_each: 150, source: "you" as const };
@@ -150,4 +150,12 @@ test("saving a supplier price requires the account and workspace shown on this t
   assert.equal(headers.get("X-ScaleCAD-Workspace-ID"), "workshop");
   assert.equal(headers.get("content-type"), "application/json");
   assert.deepEqual(JSON.parse(String(init?.body)), { buy_price: price });
+});
+
+test("editing a saved price starts from its declared lot and never a rounded label", () => {
+  const lot = { price_usd: 1.005, per: 7, usd_each: 1.005 / 7, source: "parts_list" as const };
+  const { price, per } = purchaseBasis(lot);
+  assert.deepEqual(readTypedPrice(String(price), String(per)), { price_usd: 1.005, per: 7 });
+  assert.deepEqual(purchaseBasis({ ...lot, usd_each: 0.143571 }), { price: 0.143571, per: 1 });
+  assert.deepEqual(purchaseBasis({ usd_each: 0.004, source: "you" }), { price: 0.004, per: 1 });
 });
