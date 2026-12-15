@@ -275,12 +275,13 @@ function parseCsv(text, label) {
   return { headers, records };
 }
 
-function pdfText(bytes, name) {
+function pdfText(bytes, name, inOrder = false) {
   const file = path.join(outputRoot, name);
   mkdirSync(outputRoot, { recursive: true });
   writeFileSync(file, bytes);
   try {
-    return execFileSync("pdftotext", [file, "-"], { encoding: "utf8" }).replace(/\s+/g, " ");
+    const args = inOrder ? ["-raw", file, "-"] : [file, "-"];
+    return execFileSync("pdftotext", args, { encoding: "utf8" }).replace(/\s+/g, " ");
   } catch (error) {
     throw new Error(`pdftotext is required for semantic PDF validation: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -308,6 +309,23 @@ function isProxyResponse(response, method, pathname) {
 export function guidePrice(value) {
   assert(Number.isFinite(value), "expected a finite unit price");
   return "$" + value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}
+
+// Read PDF cells in document order. A long redesign note can wrap the process,
+// material and unit across separate lines in the same recommendation.
+export function checkGuidePicks(text, saved) {
+  const start = text.indexOf("Recommended pick by quantity");
+  const end = text.indexOf("Per-Process Estimates", start);
+  assert(start >= 0 && end > start, "missing recommendation table in should-cost PDF");
+  const table = text.slice(start, end).replace(/\s+/g, " ").replace(/\/ unit\b/g, "/unit");
+  for (const [quantity, [process, price]] of Object.entries(pinnedCube.recommendation)) {
+    const cells = table.split(` ${quantity} ${processWords[process]} `);
+    assert(cells.length === 2, `expected one ${process} pick for ${quantity} in the PDF`);
+    const material = saved[quantity].material + " ";
+    assert(cells[1].startsWith(material), `wrong material for ${quantity} in the PDF`);
+    const unit = cells[1].slice(material.length).split(" ")[0];
+    assert(unit === `${guidePrice(price)}/unit`, `wrong unit price for ${quantity} in the PDF`);
+  }
 }
 
 export function checkGuideLines(rows, estimate) {
@@ -1035,7 +1053,7 @@ async function main() {
       const pdfBytes = await saveDownload(/Download PDF/i, `training-guide-should-cost-${runId}.pdf`);
       assert(pdfBytes.length > 1_000, `should-cost PDF was only ${pdfBytes.length} bytes`);
       assert(strFromU8(pdfBytes.slice(0, 5)).startsWith("%PDF-"), "should-cost report is not a PDF");
-      const normalizedPdf = pdfText(pdfBytes, `training-guide-should-cost-text-${runId}.pdf`);
+      const normalizedPdf = pdfText(pdfBytes, `training-guide-should-cost-text-${runId}.pdf`, true);
       for (const expected of [
         "Should-Cost & Make-vs-Buy Report",
         durableCostDetail.filename,
@@ -1049,12 +1067,7 @@ async function main() {
       ]) {
         assert(normalizedPdf.includes(expected), `should-cost PDF text omitted ${JSON.stringify(expected)}`);
       }
-      for (const [quantity, [process, unitCost]] of Object.entries(pinnedCube.recommendation)) {
-        assert(normalizedPdf.includes(String(quantity)), `should-cost PDF omitted quantity ${quantity}`);
-        assert(normalizedPdf.includes(processWords[process]), `should-cost PDF omitted process ${processWords[process]}`);
-        const price = `${guidePrice(unitCost)}/unit`;
-        assert(normalizedPdf.includes(price), `should-cost PDF omitted ${price}`);
-      }
+      checkGuidePicks(normalizedPdf, durableCostDetail.result.decision.recommendation);
 
       const exported = JSON.parse(strFromU8(await saveDownload(/^JSON$/, `training-guide-cost-${runId}.json`)));
       assertDurableCostEqual(liveCostReport, exported);

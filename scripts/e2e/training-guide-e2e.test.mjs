@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   checkGuideLines,
+  checkGuidePicks,
   guidePrice,
   reconcileSuccessfulUploadAborts,
   recoverableUploadAbortKey,
@@ -91,4 +92,32 @@ test("the guide checks each printed line and price to the precision of the saved
     assert.throws(() => checkGuideLines([{ ...rows[0], ...wrong }, ...rows.slice(1)], estimate));
   }
   assert.throws(() => checkGuideLines([], estimate));
+});
+
+test("the PDF keeps the first unit price with its own quantity, process and material", () => {
+  const table = `Recommended pick by quantity
+    Quantity  Process                      Material      Unit cost    Cheaper if redesigned
+          1   Filament printing (FDM/FFF)  PLA           $30.00/unit  —
+        100   Nylon powder printing (MJF)  Nylon (PA12)  $3.8007/unit —
+       1000   Nylon powder printing (MJF)  Nylon (PA12)  $3.1284/unit —
+       2000   Nylon powder printing (MJF)  Nylon (PA12)  $2.9184/unit —
+       5000   Nylon powder printing (MJF)  Nylon (PA12)  $2.6583/unit —
+      10000   Nylon powder printing (MJF)  Nylon (PA12)  $2.4791/unit Molding $2.24/unit
+    Per-Process Estimates (should-cost, USD)
+        100   Nylon powder printing (MJF)  Nylon (PA12)  $3.8007/unit`;
+  const saved = Object.fromEntries([1, 100, 1000, 2000, 5000, 10000].map(quantity => [
+    quantity, { material: quantity === 1 ? "PLA" : "Nylon (PA12)" },
+  ]));
+  checkGuidePicks(table, saved);
+  checkGuidePicks(table.replaceAll("powder printing", "powder\nprinting")
+    .replaceAll("Nylon (PA12)", "Nylon\n(PA12)").replaceAll("/unit", "/\nunit"), saved);
+  for (const changed of [
+    table.replace("3.8007", "swap").replace("3.1284", "3.8007").replace("swap", "3.1284"),
+    table.replace("100   Nylon", "1000   Nylon"),
+    table.replace("3.8007", "3.80"),
+    table.replace("Nylon (PA12)", "Polypropylene"),
+    table.replace("Nylon powder printing (MJF)", "Filament printing (FDM/FFF)"),
+    table.replace("$2.4791/unit Molding $2.24/unit", "$2.24/unit Molding $2.4791/unit"),
+    table.replace("Recommended pick by quantity", "Other prices"),
+  ]) assert.throws(() => checkGuidePicks(changed, saved));
 });
