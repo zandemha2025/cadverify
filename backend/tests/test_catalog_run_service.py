@@ -516,6 +516,32 @@ def test_a_current_price_decides_and_gives_the_saving_the_typed_one_wins():
     assert typed["bucket"] == "outside" and typed["could_make"]["times"] == 5.0
 
 
+@pytest.mark.parametrize("unit,price,qty,each,total", [
+    (0.004, 0.025, 100000, 0.021, 2100.0),
+    (1.001, 1.115, 500, 0.114, 57.0),
+    (0.004, 0.019, 3, 0.015, 0.05),
+    (2.500001, 12.765432, 10001, 10.265431, 102664.58),
+])
+def test_order_saving_rounds_once_and_matches_the_export(unit, price, qty, each, total):
+    decision = _in_house_decision(_opt(unit, unit * 0.8, price), qty=qty)
+    row = _row(decision, meta={"row": 2, "quantity": qty, "current_price_usd": price})
+    assert row["bucket"] == "in_house"
+    assert row["saving"] == {"each": each, "total": total, "vs": "parts_list"}
+    assert cr.make_or_buy_answer([row])["saving_usd"] == total
+    line, = csv.DictReader(cr.board_csv_rows({"rows": [row]}))
+    assert float(line["make_usd_each"]) == unit
+    assert float(line["buy_usd_each"]) == float(line["current_price_usd_each"]) == price
+    assert float(line["saving_usd_each"]) == each and float(line["saving_usd_total"]) == total
+
+
+def test_listed_prices_keep_their_basis_and_cannot_disappear_on_save():
+    rows = cr.parse_parts_list("file,quantity,current price,per\na.step,50,0.025,1\nb.step,50,2.5,100\n")
+    assert [(r["current_price_usd"], r["current_price"]) for r in rows] == [
+        (0.025, "$0.025 each"), (0.025, "$2.50 per 100")]
+    with pytest.raises(ValueError, match="0.000001"):
+        cr.parse_parts_list("file,quantity,current price,per\na.step,50,0.00001,100\n")
+
+
 @pytest.mark.parametrize("make,paid", [(0.015, 0.025), (0.035, 0.025), (0.49, 0.50), (0.98, 1), (1.02, 1)])
 def test_exact_price_ties_add_no_saving_at_either_boundary(make, paid):
     from src.costing.decision import prefer_in_house

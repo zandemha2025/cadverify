@@ -51,7 +51,6 @@ from __future__ import annotations
 import math
 import statistics
 from dataclasses import dataclass, field
-from decimal import Decimal, ROUND_HALF_UP, localcontext
 from typing import Iterable, Optional
 
 from sqlalchemy import select
@@ -60,6 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.costing.groundtruth import MIN_RESIDUALS
 from src.costing.price_scope import eligible, eligible_pick, scoped_estimates
 from src.services.groundtruth_service import MIN_REAL_RECORDS
+from src.services.measurements import amount_text
 
 MIN_PARTS = MIN_REAL_RECORDS          # 8 parts give a fair picture
 MIN_PER_METHOD = MIN_RESIDUALS        # 3 actuals per method before a per-method claim
@@ -110,22 +110,8 @@ def raw_view(est: dict) -> dict:
     }
 
 
-def _amount(x: float, *, detailed: bool = False) -> str:
-    """Match the import preview's six decimals, extending to six significant digits for small values."""
-    if not detailed:
-        return f"{x:,.2f}"
-    if 0 < abs(x) < 1e-9:
-        return f"{x:.6g}".replace("e-0", "e-")
-    value = Decimal(str(x))
-    places = max(6, 5 - value.adjusted())
-    with localcontext() as ctx:
-        ctx.rounding = ROUND_HALF_UP
-        whole, fraction = f"{value:,.{places}f}".split(".")
-    return whole + "." + fraction[:2] + fraction[2:].rstrip("0")
-
-
 def _money(x: float) -> str:
-    return "$" + _amount(x, detailed=abs(x) < 1)
+    return "$" + amount_text(x, detailed=abs(x) < 1)
 
 
 def _pct(x: float) -> str:
@@ -146,7 +132,7 @@ def shown(est: float, actual: float, unit: str) -> dict:
     else:
         scale, suffix = (1, " h") if max(est, actual) >= 2 else (60, " min")
         prefix, detailed = "", False
-    left, right = (_amount(v * scale, detailed=detailed) for v in (est, actual))
+    left, right = (amount_text(v * scale, detailed=detailed) for v in (est, actual))
     fe, fa = prefix + left + suffix, prefix + right + suffix
     e, a = (float(v.replace(",", "")) for v in (left, right))
     err = (e / a - 1.0) * 100.0 if a > 0 else None

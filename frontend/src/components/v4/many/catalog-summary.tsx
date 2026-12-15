@@ -11,6 +11,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
+import { unitDollars } from "../measurements";
 import { R } from "../routes";
 import { Empty, Loading } from "../ui";
 import { errorText } from "./common";
@@ -104,7 +105,7 @@ export function CatalogSummary({ batchId }: { batchId: string }) {
   const newMachine = by("new_machine");
   const undecided = rows.filter((r) => ["cant_make", "not_checked", "not_sorted", "checking"].includes(r.bucket));
   const machines = board.machines.map((m) => (m.count && m.count > 1 ? `${m.count} × ${m.name}` : m.name)).join(", ");
-  const saving = (r: BoardRow) => (r.saving ? money(r.saving.total, 0) : "—");
+  const saving = (r: BoardRow) => (r.saving ? money(r.saving.total) : "—");
   return (
     <main className="cp" aria-label="Catalog run summary">
       <div className="cp-bar cp-noprint">
@@ -168,9 +169,9 @@ export function CatalogSummary({ batchId }: { batchId: string }) {
                       {r.route?.machine ?? procName(r.route?.process)}
                       <small>{r.material.name ?? ""}</small>
                     </td>
-                    <td className="r num">{money(r.make?.unit_cost_usd ?? r.unit_cost_usd)}</td>
+                    <td className="r num">{unitDollars(r.make?.unit_cost_usd ?? r.unit_cost_usd)}</td>
                     <td className="r num">
-                      {r.buy ? money(r.buy.unit_cost_usd) : "—"}
+                      {r.buy ? unitDollars(r.buy.unit_cost_usd) : "—"}
                       {r.buy ? <small>{priceSource(r)}</small> : null}
                       {r.buy && r.make && r.buy.unit_cost_usd < r.make.unit_cost_usd ? <small>a tie: inside the make estimate’s range</small> : null}
                     </td>
@@ -206,7 +207,7 @@ export function CatalogSummary({ batchId }: { batchId: string }) {
                     <Who r={r} />
                     <td className="r num">{qty(r.quantity)}</td>
                     <td className="r num">
-                      {money(r.buy?.unit_cost_usd ?? r.unit_cost_usd)}
+                      {unitDollars(r.buy?.unit_cost_usd ?? r.unit_cost_usd)}
                       <small>{priceSource(r) || (r.route?.process ? `${procName(r.route.process).toLowerCase()}, model` : "")}</small>
                     </td>
                     <td>{r.reason ? inText(r.reason, unit) : "—"}</td>

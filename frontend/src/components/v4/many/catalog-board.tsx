@@ -14,6 +14,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cancelBatch, getBatchProgress, type BatchProgress } from "@/lib/api/batch";
+import { unitDollars } from "../measurements";
 import { R } from "../routes";
 import { Content, Empty, Fig, Figs, Loading, PageHead, Panel, Sheet, cx } from "../ui";
 import { markWorkSeen, registerWork, runKey } from "../work/work-bar";
@@ -653,7 +654,7 @@ function PartRow({ r, machines, onRecheck, rechecking, readOnly }: { r: BoardRow
         {p2 ? <small className="num">{p2}</small> : null}
         {!compare && r.cheaper_outside ? (
           <small title={`Cheaper outside by ${procName(r.cheaper_outside.process).toLowerCase()}`}>
-            Outside {money(r.cheaper_outside.unit_cost_usd)} · {procName(r.cheaper_outside.process).toLowerCase()}
+            Outside {unitDollars(r.cheaper_outside.unit_cost_usd)} · {procName(r.cheaper_outside.process).toLowerCase()}
           </small>
         ) : null}
       </td>

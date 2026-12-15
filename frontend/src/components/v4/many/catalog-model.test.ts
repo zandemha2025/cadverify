@@ -271,10 +271,25 @@ test("make against buy on a row: both prices, where the buy price comes from, an
   assert.equal(rowName(row({ name: "bracket-assembly.step, body 1 of 3" })), "bracket-assembly.step, body 1 of 3");
 });
 
+test("a catalog comparison keeps the fractional prices that explain the line saving", () => {
+  const part = row({
+    quantity: 100000, unit_cost_usd: 0.004, total_cost_usd: 400,
+    make: { process: "cnc_3axis", machine: "Mill", unit_cost_usd: 0.004, low_usd: 0.003, high_usd: 0.007 },
+    buy: { unit_cost_usd: 0.025, source: "you", text: "$0.025 each", process: null, same_process: false },
+    saving: { each: 0.021, total: 2100, vs: "you" },
+  });
+  assert.equal(compareLine(part), "Make $0.004 on your Mill · Buy $0.025, your price · saves $0.021 each");
+  assert.equal(partLine(part).price, "$0.004 each · $400 for 100,000");
+});
+
 test("the run's answer leads with the saving against what you pay today, or says what's missing", () => {
   const answer = { parts: 54, make: 12, buy: 20, new_machine: 3, cant_make: 10, not_checked: 9, not_sorted: 0, checking: 0, undecided: 19, with_price: 12, saving_usd: 41200.4, saving_parts: 12, make_without_price: 0, make_cost_usd: 1000 };
   const board = { rows: [], has_list: true, answer } as never;
   const t = answerText(board)!;
+  for (const [amount, shown] of [[0.05, "$0.05"], [12.52, "$12.52"], [1234.50, "$1,235"]]) {
+    const line = answerText({ rows: [], has_list: true, answer: { ...answer, saving_usd: amount } } as never)!;
+    assert.ok(line.head.includes(`save ${shown} `));
+  }
   assert.equal(t.head, "Make these 12 parts in-house: save $41,200 a year against what you pay today");
   // A part that can't be made as drawn is answered, never "can't be decided yet" (op-28).
   assert.equal(t.sub, "Buy 20 · 3 need a new machine · 10 can’t be made as drawn · 9 not checked · parts on your list, at their listed quantities");

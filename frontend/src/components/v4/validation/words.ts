@@ -4,7 +4,7 @@
  * Pure (type imports only), so it runs under `node --test`.
  */
 import { MIN_REAL_RECORDS as MIN_PARTS, MIN_HELD_OUT as MIN_PER_METHOD } from "../calibration-limits.ts";
-import { measuredNumber } from "../measurements.ts";
+import { measuredNumber, unitDollars as moneyWord } from "../measurements.ts";
 import { processLabel, processName } from "../process-names.ts";
 import type { Comparison, FactorEntry, HourLine, Metric, Proposal, Stats, Summary } from "./api.ts";
 
@@ -25,10 +25,7 @@ export function hoursWord(h: number | null | undefined): string {
   return `${Math.round(h).toLocaleString("en-US")} h`;
 }
 
-export function moneyWord(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return "—";
-  return `${v < 0 ? MINUS : ""}$${measuredNumber(Math.abs(v), 2)}`;
-}
+export { moneyWord };
 
 /** +7.3 → "+7%", -12.4 → "−12%", 0.2 → "0%". */
 export function pctWord(p: number | null | undefined): string {

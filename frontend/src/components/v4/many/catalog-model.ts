@@ -9,6 +9,7 @@
 import { machineKind, processName } from "../process-names.ts";
 import { inText, type LengthUnit } from "../units/units.ts";
 import { runningRateWhy } from "../shop/running-rate.ts";
+import { unitDollars } from "../measurements.ts";
 import { TIE_PCT } from "../part/buy-price.ts";
 
 /* ------------------------------------------------------------------ */
@@ -354,8 +355,13 @@ export function partLine(r: BoardRow, machines: BoardMachine[] = []): PartLine {
   }
   else if (r.bucket === "outside" && r.route?.process) ownership = `Not owned · ${aMachine(r.route.process)} would be an acquisition`;
   let price = "—";
-  if (finite(r.unit_cost_usd)) price = `${money(r.unit_cost_usd)} each${finite(r.total_cost_usd) && q > 1 ? ` · ${money(r.total_cost_usd, 0)} for ${q.toLocaleString("en-US")}` : ""}`;
-  else if (r.price_withheld) price = `Withheld: ${r.price_withheld}`;
+  if (finite(r.unit_cost_usd)) {
+    price = `${unitDollars(r.unit_cost_usd)} each`;
+    if (finite(r.total_cost_usd) && q > 1) {
+      const total = money(r.total_cost_usd, Number.isInteger(r.total_cost_usd) ? 0 : 2);
+      price += ` · ${total} for ${q.toLocaleString("en-US")}`;
+    }
+  } else if (r.price_withheld) price = `Withheld: ${r.price_withheld}`;
   return { time, material, ownership, price };
 }
 
@@ -418,12 +424,12 @@ export function compareLine(r: BoardRow): string | null {
   const buy = r.buy;
   if (!make && !buy) return null;
   const bits: string[] = [];
-  if (make) bits.push(`Make ${money(make.unit_cost_usd)} on your ${make.machine ?? procName(make.process)}`);
+  if (make) bits.push(`Make ${unitDollars(make.unit_cost_usd)} on your ${make.machine ?? procName(make.process)}`);
   if (buy) {
     const from = buy.source === "model" ? (buy.process ? `${procName(buy.process).toLowerCase()} outside${buy.same_process ? " (a shop running your process)" : ""}` : "outside") : priceFrom(buy.source);
-    bits.push(`Buy ${money(buy.unit_cost_usd)}${from ? `, ${from}` : ""}`);
+    bits.push(`Buy ${unitDollars(buy.unit_cost_usd)}${from ? `, ${from}` : ""}`);
   }
-  if (r.saving) bits.push(r.saving.each >= 0 ? `saves ${money(r.saving.each)} each` : `costs ${money(-r.saving.each)} more each, inside the estimate's range`);
+  if (r.saving) bits.push(r.saving.each >= 0 ? `saves ${unitDollars(r.saving.each)} each` : `costs ${unitDollars(-r.saving.each)} more each, inside the estimate's range`);
   return bits.join(" · ");
 }
 
@@ -484,7 +490,8 @@ export function answerText(board: Board | null): { head: string; sub: string; mi
   let head: string;
   if (a.saving_usd != null && a.saving_parts) {
     const these = a.make === a.saving_parts ? `these ${n(a.make, "part")}` : `${n(a.make, "part")}`;
-    head = `Make ${these} in-house: save ${money(a.saving_usd, 0)}${year} against what you pay today${a.make_without_price ? ` (on the ${a.saving_parts} with a current price)` : ""}`;
+    const digits = Math.abs(a.saving_usd) < 1000 && !Number.isInteger(a.saving_usd) ? 2 : 0;
+    head = `Make ${these} in-house: save ${money(a.saving_usd, digits)}${year} against what you pay today${a.make_without_price ? ` (on the ${a.saving_parts} with a current price)` : ""}`;
   } else if (a.make) head = `Make ${n(a.make, "part")} in-house, buy ${a.buy}`;
   else if (a.buy) head = `Buy all ${n(a.buy, "part")} that could be decided`;
   else if (a.checking) head = `Checking ${n(a.checking, "part")}: the answer fills in as each one finishes`;

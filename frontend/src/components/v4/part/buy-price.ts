@@ -10,7 +10,7 @@
  */
 import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "../../../lib/api-base.ts";
-import { measuredNumber } from "../measurements.ts";
+import { unitDollars as supplierDollars } from "../measurements.ts";
 
 export interface BuyPrice {
   usd_each: number;
@@ -21,10 +21,7 @@ export interface BuyPrice {
   updated_at?: string | null;
 }
 
-/** A logged unit price can carry more digits than a price entered on the part. */
-export function supplierDollars(n: number): string {
-  return `$${measuredNumber(n, 2)}`;
-}
+export { supplierDollars };
 
 /** "$1,250.00 per 100 · from your parts list" / "$12.40 each · you entered it". */
 export function buyPriceText(b: BuyPrice | null | undefined): string | null {

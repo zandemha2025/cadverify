@@ -5,3 +5,9 @@ export function measuredNumber(value: number, minimumFractionDigits: 0 | 2 = 0):
   const maximumFractionDigits = size > 0 ? Math.max(6, 5 - Math.floor(Math.log10(size))) : 6;
   return value.toLocaleString("en-US", { minimumFractionDigits, maximumFractionDigits });
 }
+
+/** Keep fractional cents wherever a buyer compares a price per part. */
+export function unitDollars(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return `${v < 0 ? "−" : ""}$${measuredNumber(Math.abs(v), 2)}`;
+}

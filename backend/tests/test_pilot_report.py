@@ -13,6 +13,8 @@ ANSWER = {"parts": 296, "make": 20, "buy": 6, "decided_buy": 0, "new_machine": 0
 def test_the_headline_is_the_run_pages_own_words():
     """frontend many/catalog-model.ts answerText: same counts, same money, same words."""
     w = pr.answer_words(ANSWER, True)
+    for saving, shown in [(0.05, "$0.05"), (12.52, "$12.52"), (1234.50, "$1,235")]:
+        assert f"save {shown} " in pr.answer_words({**ANSWER, "saving_usd": saving}, True)["head"]
     assert w["head"] == ("Make 20 parts in-house: save $398,445 a year against what you pay today "
                          "(on the 17 with a current price)")
     # op-28: a part that can't be made as drawn is answered, not "can't be decided yet".
@@ -71,6 +73,19 @@ def test_biggest_wins_are_against_what_you_pay_where_a_price_is_given():
     assert pr.machine_hours(rows)[0]["parts"] == 3
 
 
+def test_fractional_prices_reconcile_for_current_and_modeled_savings():
+    paid = _row("Paid", make=0.004, price=0.025, qty=100000)
+    model = _row("Model", make=0.004, qty=100000)
+    reports = {("Model", "saved-Model"): {"decision": {"options": {"100000": {
+        "in_house": {"process": "cnc_3axis", "unit_cost_usd": 0.004},
+        "outside": {"process": "cnc_5axis", "unit_cost_usd": 0.025},
+    }}}}}
+    wins = pr.wins([paid, model], reports)
+    assert [(w["vs"], w["in_house_each"], w["outside_each"], w["saving_total"]) for w in wins] == [
+        ("parts_list", 0.004, 0.025, 2100), ("model", 0.004, 0.025, 2100)]
+    assert not pr.wins([{**paid, "saving": {"total": 2000}}], reports)
+
+
 def test_model_savings_require_two_eligible_routes_at_the_same_quantity():
     rows = [_row("Housing", make=3, qty=qty) for qty in (100, 500, 1000)]
     make = {"process": "cnc_3axis", "unit_cost_usd": 3}
@@ -96,7 +111,8 @@ def test_the_template_leads_with_the_answer_and_never_splits_a_row():
         "basis": ["Rates: ScaleCAD's typical rates (v0), labor $35/h; publish your own in Rates."],
         "overloaded": ["Lathe: 4,200 h needed of 3,840 h a year (109%)"],
         "parts": 29, "files": 29, "buckets": [], "other": {},
-        "in_house": {"parts": 0, "machines": [], "materials": []}, "missing": [], "outside": [], "wins": [],
+        "in_house": {"parts": 0, "machines": [], "materials": []}, "missing": [], "outside": [],
+        "wins": pr.wins([_row("Paid", make=0.004, price=0.025, qty=100000)], {}),
         "decisions": [{"file_name": "RFS-21040.step", "part_number": "RFS-21040", "decision": "Make in-house",
                        "process": "cnc_3axis", "quantity": 120, "note": "x" * 400, "by": "Dana Ruiz",
                        "at": "2026-10-22", "signoff": {"by": "Dana Ruiz", "at": "2026-10-22", "note": None,
@@ -112,6 +128,7 @@ def test_the_template_leads_with_the_answer_and_never_splits_a_row():
     assert "Overloaded if every make part comes in-house: Lathe" in html
     assert "tr { page-break-inside: avoid; break-inside: avoid; }" in html
     assert "<td>Dana Ruiz</td>" in html and "at 120" in html
+    assert "$0.004" in html and "$0.025" in html and "$2,100.00" in html
     # One actual is counted, not judged.
     assert "Descriptive comparisons require 8 parts." in html
     assert "a fair picture" not in html

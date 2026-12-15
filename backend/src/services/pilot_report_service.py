@@ -24,6 +24,7 @@ import asyncio
 import logging
 import math
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Optional, cast
 
@@ -33,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.price_scope import display_decision
 from src.services import accuracy_service as acc
+from src.services.measurements import unit_dollars
 
 logger = logging.getLogger("cadverify.pilot_report")
 
@@ -103,8 +105,8 @@ def wins(rows: list[dict], records: Reports) -> list[dict]:
                 "file_name": r.get("filename"), "part_number": r.get("part_number"), "part_key": r.get("part_key"),
                 "quantity": qty, "process": make.get("process"),
                 "machine": (r.get("route") or {}).get("machine") or make.get("machine"),
-                "in_house_each": round(inside, 2),
-                "outside_each": round(outside, 2), "outside_process": None,
+                "in_house_each": inside,
+                "outside_each": outside, "outside_process": None,
                 "vs": saving.get("vs") or price.get("source"),
                 "saving_total": expected, "hours_total": r.get("hours_total"),
             })
@@ -120,6 +122,9 @@ def wins(rows: list[dict], records: Reports) -> list[dict]:
         a, b = _num(ins.get("unit_cost_usd")), _num(outs.get("unit_cost_usd"))
         if a is None or b is None or a < 0 or b <= a or not math.isfinite((b - a) * qty):
             continue
+        _, total = purchase_saving(a, b, qty)
+        if total <= 0:
+            continue
         out.append({
             "file_name": r.get("filename"),
             "part_number": r.get("part_number"),
@@ -127,11 +132,11 @@ def wins(rows: list[dict], records: Reports) -> list[dict]:
             "quantity": qty,
             "process": ins.get("process"),
             "machine": (r.get("route") or {}).get("machine") or ins.get("machine"),
-            "in_house_each": round(a, 2),
-            "outside_each": round(b, 2),
+            "in_house_each": a,
+            "outside_each": b,
             "outside_process": outs.get("process"),
             "vs": "model",
-            "saving_total": round((b - a) * qty, 2),
+            "saving_total": total,
             "hours_total": r.get("hours_total"),
         })
     out.sort(key=lambda w: -w["saving_total"])
@@ -289,8 +294,11 @@ async def _decisions(session: AsyncSession, org_id: str, keys: set[str], names: 
     return out[:MAX_DECISIONS]
 
 
-def _usd0(v: float) -> str:
-    return f"{'−' if v < 0 else ''}${abs(v):,.0f}"
+def _headline_saving(v: float) -> str:
+    if abs(v) < 1000 and not float(v).is_integer():
+        return unit_dollars(v)
+    dollars = Decimal(str(abs(v))).to_integral_value(rounding=ROUND_HALF_UP)
+    return f"{'−' if v < 0 else ''}${dollars:,.0f}"
 
 
 def not_priced_text(groups: Optional[list], show: int = 3) -> Optional[str]:
@@ -330,7 +338,7 @@ def answer_words(a: Optional[dict], has_list: bool) -> Optional[dict]:
     without = a.get("make_without_price", 0)
     if saving is not None and saved:
         these = f"these {n(make, 'part')}" if make == saved else n(make, "part")
-        head = (f"Make {these} in-house: save {_usd0(saving)}{year} against what you pay today"
+        head = (f"Make {these} in-house: save {_headline_saving(saving)}{year} against what you pay today"
                 + (f" (on the {saved} with a current price)" if without else ""))
     elif make:
         head = f"Make {n(make, 'part')} in-house, buy {buy}"
@@ -654,7 +662,8 @@ def _stale(v) -> str:
     return stale_words(v)
 
 
-_env.filters.update({"money": _money, "hours": _hours, "kg": _kg, "pct": _pct, "proc": _proc, "factor": _factor,
+_env.filters.update({"money": _money, "unit_dollars": unit_dollars, "hours": _hours, "kg": _kg,
+                     "pct": _pct, "proc": _proc, "factor": _factor,
                      "stale": _stale})
 
 

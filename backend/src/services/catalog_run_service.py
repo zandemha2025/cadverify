@@ -33,6 +33,7 @@ import io
 import os
 import re
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 from typing import Any, Iterable, Optional, overload
 
 from sqlalchemy import and_, literal_column, select
@@ -42,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.costing.price_scope import eligible, priced_result
 from src.db.models import Analysis, Batch, BatchItem, CostDecision
 from src.services.direct_upload_service import DirectUploadPreparationValidationError
+from src.services.measurements import unit_dollars
 from src.services.parts_list_specs import SPEC_COLUMN_NAMES, plain_cell, spec_columns
 
 MATERIAL_CLASSES = ("polymer", "aluminum", "steel", "stainless", "titanium")
@@ -263,7 +265,10 @@ def _parse_price(raw: str, per_raw: str, row_num: int) -> tuple[Optional[float],
         raise CellError(row_num, "current price", raw.strip(),
                         f"must be more than $0 and at most ${MAX_PRICE_USD:,}", PRICE_ACCEPTED)
     per = _parse_per(per_text or "", row_num)
-    shown = f"${v:,.2f}" + (f" per {per:,}" if per > 1 else " each")
+    if v / per < 0.000001:
+        raise CellError(row_num, "current price", raw.strip(),
+                        "must be at least $0.000001 per part", PRICE_ACCEPTED)
+    shown = unit_dollars(v) + (f" per {per:,}" if per > 1 else " each")
     return round(v / per, 6), shown
 
 
@@ -903,7 +908,7 @@ def derive_part_row(
         unit_cost = _num(est.get("unit_cost_usd"))
         if est.get("dfm_ready", True) and unit_cost is not None:
             row["unit_cost_usd"] = unit_cost
-            row["total_cost_usd"] = round(unit_cost * qty, 2)
+            row["total_cost_usd"] = _line_total(unit_cost, qty)
         else:
             blockers = est.get("dfm_blockers") or []
             row["price_withheld"] = _first_sentence(blockers[0]) if blockers else "Not makeable as drawn on this route"
@@ -960,7 +965,7 @@ def current_price(meta: Optional[dict], stored: Optional[dict]) -> Optional[dict
                 "text": _price_text(stored)}
     if _num(meta.get("current_price_usd")):
         return {"usd_each": float(meta["current_price_usd"]), "source": "parts_list",
-                "text": meta.get("current_price") or f"${float(meta['current_price_usd']):,.2f} each"}
+                "text": meta.get("current_price") or f"{unit_dollars(float(meta['current_price_usd']))} each"}
     if isinstance(stored, dict) and _num(stored.get("usd_each")):
         return {"usd_each": float(stored["usd_each"]), "source": "parts_list", "text": _price_text(stored)}
     return None
@@ -969,7 +974,7 @@ def current_price(meta: Optional[dict], stored: Optional[dict]) -> Optional[dict
 def _price_text(stored: dict) -> str:
     per = int(stored.get("per") or 1)
     price = _num(stored.get("price_usd")) or float(stored["usd_each"]) * per
-    return f"${price:,.2f}" + (f" per {per:,}" if per > 1 else " each")
+    return unit_dollars(price) + (f" per {per:,}" if per > 1 else " each")
 
 
 def make_or_buy_pick(make: dict, price_usd: float) -> tuple[str, str]:
@@ -986,10 +991,17 @@ def make_or_buy_pick(make: dict, price_usd: float) -> tuple[str, str]:
         {"unit_cost_usd": price_usd, "lead_high_days": None})
 
 
+def _line_total(unit: float | Decimal, qty: int) -> float:
+    """Multiply before rounding to cents. A half cent rounds away from zero."""
+    with localcontext() as ctx:
+        ctx.rounding = ROUND_HALF_UP
+        return float(f"{Decimal(str(unit)) * qty:.2f}")
+
+
 def purchase_saving(make_usd: float, buy_usd: float, qty: int) -> tuple[float, float]:
-    """The run and its pilot report use the same rounded saving per part."""
-    each = round(buy_usd - make_usd, 2)
-    return each, round(each * qty, 2)
+    """The run and its pilot report share the unrounded unit difference."""
+    each = Decimal(str(buy_usd)) - Decimal(str(make_usd))
+    return float(each), _line_total(each, qty)
 
 
 def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: Optional[dict], qty: int,
@@ -1045,7 +1057,7 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
             row["saving"] = {"each": each, "total": total, "vs": price["source"]}
         if tie:
             row["reason"] = (f"{row['reason']} · Either: no saving: within {tie_margin(buy['unit_cost_usd'])} of the outside price "
-                             f"(${buy['unit_cost_usd']:,.2f})")
+                             f"({unit_dollars(buy['unit_cost_usd'])})")
         return
     # Buying wins (or, on a tie with what you pay today, the part stays bought): it moves to
     # "Buy outside" and says what making it would cost.
@@ -1056,11 +1068,11 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
     row["route"] = {"process": buy.get("process"), "machine": None, "owned": False}
     who = make["machine"] or process_words(make["process"])
     ratio = f" ({row['could_make']['times']:g}× the buy price)" if times else ""
-    row["reason"] = (f"Either: no saving: making it on your {who} costs ${make['unit_cost_usd']:,.2f}, within "
+    row["reason"] = (f"Either: no saving: making it on your {who} costs {unit_dollars(make['unit_cost_usd'])}, within "
                      f"{tie_margin(buy['unit_cost_usd'])} of what you pay" if tie
-                     else f"Could make in-house at ${make['unit_cost_usd']:,.2f} on your {who}{ratio}")
+                     else f"Could make in-house at {unit_dollars(make['unit_cost_usd'])} on your {who}{ratio}")
     row["unit_cost_usd"] = buy["unit_cost_usd"]
-    row["total_cost_usd"] = round(buy["unit_cost_usd"] * qty, 2)
+    row["total_cost_usd"] = _line_total(buy["unit_cost_usd"], qty)
     row["marginal"] = False
     row["machine_rate_usd"] = None
     if buy.get("process") and buy["process"] != make["process"]:
@@ -1968,6 +1980,9 @@ def board_csv_rows(board: dict) -> Iterable[str]:
             return f"{v:.6g}" if abs(v) < 1e6 else f"{v:.2f}"
         return csv_field(str(v))
 
+    def cash(v: Any) -> str:
+        return format(Decimal(str(v)).normalize(), "f") if isinstance(v, float) else f(v)
+
     yield CSV_HEADER
     for r in board["rows"]:
         route = r.get("route") or {}
@@ -1981,15 +1996,15 @@ def board_csv_rows(board: dict) -> Iterable[str]:
             f(route.get("machine")), f(route.get("owned")) if route else "",
             f(mat.get("name")), f(mat.get("declared")), f(r.get("quantity")),
             f(r.get("hours_each")), f(r.get("hours_total")), f(mat.get("mass_kg_each")), f(r.get("mass_kg_total")),
-            f(r.get("unit_cost_usd")), f(r.get("total_cost_usd")), f(note), f(r.get("status")),
+            cash(r.get("unit_cost_usd")), cash(r.get("total_cost_usd")), f(note), f(r.get("status")),
             f(plain_error(r.get("error"))),
             f(mat.get("used_kg_each")), f(r.get("used_kg_total")),
             f(r.get("name") or r.get("filename")), f(r.get("description")), f(r.get("listed")) if "listed" in r else "",
-            f((r.get("current_price") or {}).get("usd_each")),
+            cash((r.get("current_price") or {}).get("usd_each")),
             f(_PRICE_FROM.get((r.get("current_price") or {}).get("source"))),
-            f((r.get("make") or {}).get("unit_cost_usd")), f((r.get("make") or {}).get("machine")),
-            f((r.get("buy") or {}).get("unit_cost_usd")), f(_buy_from(r.get("buy"))),
-            f((r.get("saving") or {}).get("each")), f((r.get("saving") or {}).get("total")),
+            cash((r.get("make") or {}).get("unit_cost_usd")), f((r.get("make") or {}).get("machine")),
+            cash((r.get("buy") or {}).get("unit_cost_usd")), f(_buy_from(r.get("buy"))),
+            cash((r.get("saving") or {}).get("each")), cash((r.get("saving") or {}).get("total")),
             f("; ".join((r.get("specs") or {}).get("summary") or []) or None),
             f("; ".join((r.get("specs") or {}).get("supplier_must_hold") or []) or None),
             f(OUTCOME_WORDS.get(r.get("outcome"), r.get("outcome"))),

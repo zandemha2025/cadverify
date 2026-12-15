@@ -163,9 +163,9 @@
         <td>{{ w.file_name }}{% if w.part_number %} <span class="muted">{{ w.part_number }}</span>{% endif %}</td>
         <td>{{ w.machine or (w.process | proc) }}</td>
         <td class="num">{{ '{:,}'.format(w.quantity) }}</td>
-        <td class="num">{{ w.in_house_each | money }}</td>
-        <td class="num">{{ w.outside_each | money }} <span class="muted">{% if w.vs == 'model' %}ScaleCAD estimate, {{ w.outside_process | proc }}{% else %}what you pay{% endif %}</span></td>
-        <td class="num">{{ w.saving_total | money }}</td>
+        <td class="num">{{ w.in_house_each | unit_dollars }}</td>
+        <td class="num">{{ w.outside_each | unit_dollars }} <span class="muted">{% if w.vs == 'model' %}ScaleCAD estimate, {{ w.outside_process | proc }}{% else %}what you pay{% endif %}</span></td>
+        <td class="num">{{ w.saving_total | unit_dollars }}</td>
       </tr>
     {% endfor %}
     </tbody>
