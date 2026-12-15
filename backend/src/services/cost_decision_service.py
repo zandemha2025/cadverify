@@ -20,7 +20,6 @@ import json
 import logging
 import os
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any, Optional
 
 from fastapi import HTTPException
@@ -31,7 +30,7 @@ from ulid import ULID
 
 from src.auth.org_context import caller_org_subquery
 from src.auth.require_api_key import AuthedUser
-from src.costing.footing import footed_items
+from src.costing.footing import printed_items
 from src.costing.price_scope import (
     display_decision, eligible, excluded_from_price, omissions, priced_result, scoped_estimates,
 )
@@ -1128,9 +1127,8 @@ def build_estimates_csv(
                 continue
             e = {k: e[k] for k in ("process", "material", "quantity", "dfm_ready") if k in e}
         ci = e.get("confidence") or {}
-        # ce-01: to the cent, with the rounding line that makes them add up to
-        # unit_cost_usd (src.costing.footing, the screen's and the PDF's rule).
-        li_str = "; ".join(f"{k}={v:.2f}" for k, v in footed_items(
+        # Use the same precision and adjustment as the detailed download.
+        li_str = "; ".join(f"{k}={v:f}" for k, v in printed_items(
             e.get("line_items") or {}, e.get("unit_cost_usd")).items())
         writer.writerow(
             [
@@ -1224,7 +1222,7 @@ def build_cost_inputs_csv(
     learning factor), where its rate comes from, and the record: id, part, when it was
     checked and exported, the rate card it was priced at and whether it's out of date.
     Line names are the screen's (``footing.LINE_NAMES``)."""
-    from src.costing.footing import footed_items, line_driver, line_name
+    from src.costing.footing import line_driver, line_name
 
     rj = getattr(decision, "result_json", None) or {}
     governance = governance or {}
@@ -1269,14 +1267,14 @@ def build_cost_inputs_csv(
                 # Honesty: False for every assumption-based band.
                 ci.get("validated", False), e.get("dfm_ready", ""),
                 *(gov(k) for k in _GOVERNANCE_COLUMNS)]
-        for key, usd in footed_items(e.get("line_items") or {}, e.get("unit_cost_usd")).items():
+        for key, usd in printed_items(e.get("line_items") or {}, e.get("unit_cost_usd")).items():
             d = drivers.get(line_driver(key)) or {}
             inp = _line_inputs(key, e, labor_rate)
             writer.writerow([spreadsheet_safe_cell(v) for v in [
                 *record, *head,
                 # A number, not text: a negative Rounding line written as "-0.01" text
                 # would be escaped to "'-0.01" and the column would no longer add up.
-                line_name(key), Decimal(f"{usd:.2f}"),
+                line_name(key), usd,
                 inp.get("hours", ""), inp.get("hours_for", ""), inp.get("rate_usd_per_h", ""),
                 inp.get("kg", ""), inp.get("usd_per_kg", ""), inp.get("scrap", ""), inp.get("learning_factor", ""),
                 _SOURCE_WORDS.get(str(d.get("provenance") or ""), "") if d else "",
