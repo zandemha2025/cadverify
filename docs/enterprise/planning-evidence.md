@@ -2,6 +2,15 @@
 
 The signed-in planning API records simulations. A reader with access can inspect the same revision later. The API marks each calculation as synthetic, including calculations with your own inputs. No route qualifies a supplier or process, releases a part, changes a stock level, sends an order or books a saving.
 
+## Open the offline exercise
+
+In the **Signed enterprise decisions** job summary, download **Try a decision**. Unzip the file and open `Try-a-decision.html` in a browser with JavaScript enabled. You can disconnect before opening it. The exercise uses five fixed calculations and takes no uploads. A bookmark remembers only the selected scenario.
+
+* **Spare parts** starts with six label holders, two reserved. Move the receipt from day 12 to day 9. Five units cover demand on day 10. No spare remains. Neither plant has the required approval.
+* In **Footwear tooling**, choose **450 min**. Replacement takes 432 minutes. Refurbishing takes 552. Both stay on hold because the costs and target price are missing. **Reset exercise** restores the starting choice for the current question.
+
+The hosted job calculates both exercises with the planning engine, opens the exported file offline and compares its bytes with a fresh export. Its download is separate from the 71-package report. For a saved version with editable inputs, use the signed workspace described below.
+
 ## Check one item with your own numbers
 
 On **Decisions → Planning**, any signed-in organization member can use **Check quantities**. Start with one site and item or one footwear size. The form leaves the counts blank. Enter zero only when it is known.

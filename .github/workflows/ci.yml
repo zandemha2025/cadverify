@@ -579,6 +579,36 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: Replay two planning decisions offline
+        if: matrix.suite == 'signed'
+        run: |
+          set -euo pipefail
+          trial="$RUNNER_TEMP/decision-trial"
+          mkdir -m 700 "$trial"
+          export_case=(backend/.venv/bin/python -ISB scripts/enterprise/trial.py
+            "$trial/Try-a-decision.html" --revision "$GITHUB_SHA"
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT")
+          "${export_case[@]}"
+          node scripts/enterprise/trial-browser.mjs "$trial"
+          "${export_case[@]}" --verify
+
+      - name: Save the offline exercise
+        id: decision_trial
+        if: matrix.suite == 'signed'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: try-a-decision-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/decision-trial/Try-a-decision.html
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Link the planning exercise
+        if: matrix.suite == 'signed'
+        env:
+          EXERCISE_URL: ${{ steps.decision_trial.outputs.artifact-url }}
+        run: |
+          printf '### Try a decision\n\n[Download the exercise](%s), unzip it and open **Try-a-decision.html** in a browser. Move a delivery to day 9 or try a 450-minute shift. Both scenarios are fictional and stay on hold.\n' "$EXERCISE_URL" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Check the migration guard with disposable databases
         if: matrix.suite == 'rollback'
         env:
@@ -633,6 +663,8 @@ jobs:
             ${{ runner.temp }}/supplier-proof/fusion/results.json
             ${{ runner.temp }}/supplier-proof/fusion/*.png
             ${{ runner.temp }}/price-study/results.json
+            ${{ runner.temp }}/decision-trial/checks.json
+            ${{ runner.temp }}/decision-trial/frames/*.png
             ${{ runner.temp }}/customer-review/results.json
             ${{ runner.temp }}/decision-proof/status.json
             ${{ runner.temp }}/decision-proof/*/results.json
