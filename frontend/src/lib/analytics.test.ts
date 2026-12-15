@@ -110,6 +110,30 @@ test("a consent withdrawal during reset stays in effect", t => {
   assert.deepEqual(calls, []);
 });
 
+test("a fast signup sends the two consented steps before navigation and leaves ordinary events batched", t => {
+  browser(t);
+  let identity = "visit";
+  const sent: string[] = [];
+  const pending: string[] = [];
+  sdk.get_distinct_id = () => identity;
+  sdk.identify = id => { identity = id; };
+  sdk.capture = (event, _properties, options) => {
+    (options?.send_instantly ? sent : pending).push(event + " " + identity);
+  };
+  saveChoices(allow);
+  const stop = bindAccountAnalytics(undefined, "site");
+  track("$pageview");
+  track("site_create_account_clicked");
+  identifyAccount(92);
+  track("signup_completed", { auth_provider: "password" });
+  saveChoices(NONE);
+  track("site_create_account_clicked");
+  track("signup_completed");
+  stop?.();
+  assert.deepEqual(sent, ["site_create_account_clicked visit", "signup_completed scalecad-user-92"]);
+  assert.deepEqual(pending, ["$pageview visit"]);
+});
+
 test("signup links the current anonymous visit and a late signed-out listener cannot undo it", t => {
   const { calls } = browser(t);
   saveChoices(allow);

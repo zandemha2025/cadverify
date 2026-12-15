@@ -47,7 +47,13 @@ function prepareIdentity() {
 
 export function track(event: string, properties: Record<string, string | number | boolean> = {}) {
   optionalAnalytics(() => {
-    if (analyticsAllowed() && posthog.__loaded && matchesAnalyticsAccount(posthog.get_distinct_id())) posthog.capture(event, properties);
+    if (!analyticsAllowed() || !posthog.__loaded || !matchesAnalyticsAccount(posthog.get_distinct_id())) return;
+    // A fast signup can replace this document before the next batch goes out.
+    if (event === "site_create_account_clicked" || event === "signup_completed") {
+      posthog.capture(event, properties, { send_instantly: true });
+    } else {
+      posthog.capture(event, properties);
+    }
   });
 }
 

@@ -193,7 +193,7 @@ test("one create-account click survives the public visitor tool's required docum
     const page = visit({ ...privacy.NONE, analytics: true, visitors });
     const measured = page.click();
     assert.deepEqual(page.jumps, visitors ? ["https://scalecad.ai/signup"] : []);
-    assert.deepEqual(measured, [["site_create_account_clicked", {}]], `visitors=${visitors}`);
+    assert.deepEqual(measured, [["site_create_account_clicked", {}, { send_instantly: true }]], `visitors=${visitors}`);
     page.session.user = 3;
     assert.deepEqual(page.click(), []);
     page.session.user = null;
