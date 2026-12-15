@@ -83,6 +83,9 @@ class ReceiptTests(unittest.TestCase):
         self.cases.write_text(json.dumps(self.registry))
         contracts = self.base / "contracts.json"
         contracts.write_text(json.dumps({"progress": {"minimum": 1, "required": [LINK["label"]]}}))
+        self.variants = self.base / "variants.json"
+        self.variants.write_text(json.dumps({BACK: ["[first]", "[second]"]}))
+        self.enterContext(patch.object(proof, "VARIANTS", self.variants))
         self.enterContext(patch.object(proof, "CASES", self.cases))
         self.enterContext(patch.object(proof, "CONTRACTS", contracts))
         self.enterContext(patch.dict(os.environ, GITHUB_RUN_ID="893", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA=REV))
@@ -225,6 +228,44 @@ class ReceiptTests(unittest.TestCase):
         path.unlink()
         with self.assertRaises(ValueError):
             proof.verify(self.folder, REV, TREE)
+
+    def test_every_registered_parameter_must_pass_exactly_once(self):
+        log = self.base / "backend"
+        one = PYTEST.replace("2 items", "1 item").replace("2 passed", "1 passed")
+        one = "\n".join(row for row in one.splitlines() if "test_total[first]" not in row)
+        for partial in (one, one.replace("[second]", ""), PYTEST.replace("[second]", "[other]")):
+            with self.subTest(log=partial), self.assertRaises(ValueError):
+                log.write_text(partial)
+                self.collect("backend")
+        log.write_text(PYTEST.replace("[first]", "[swap]").replace("[second]", "[first]").replace("[swap]", "[second]"))
+        self.collect("backend")
+        self.variants.write_text("{}")
+        with self.assertRaises(ValueError):
+            self.collect("backend")
+
+    def test_join_rechecks_parameter_count_and_the_identity_of_the_matrix(self):
+        self.generate()
+        path = self.folder / "backend.json"
+        original = path.read_text()
+        data = json.loads(original)
+        for entries in data["packages"].values():
+            for row in entries:
+                row["count"] = 1
+        del data["sha256"]
+        path.write_text(json.dumps({**data, "sha256": proof.digest(data)}))
+        with self.assertRaises(ValueError):
+            proof.verify(self.folder, REV, TREE)
+        path.write_text(original)
+        self.variants.write_text(json.dumps({BACK: ["[first]", "[other]"]}))
+        with self.assertRaises(ValueError):
+            proof.verify(self.folder, REV, TREE)
+
+    def test_invalid_variant_specification_cannot_become_a_single_case(self):
+        for registry in ({BACK: []}, {BACK: ["[one]", "[one]"]}, {BACK: ["one"]},
+                         {BACK + "_gone": ["[first]"]}, {BACK: "[one]"}, {BACK: [True]}):
+            with self.subTest(spec=registry), self.assertRaises(ValueError):
+                self.variants.write_text(json.dumps(registry))
+                self.collect("backend")
 
     def test_logs_need_exact_passes_and_a_complete_summary(self):
         for stage, raw, changes in [

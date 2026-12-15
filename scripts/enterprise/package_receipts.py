@@ -15,6 +15,7 @@ from queue_receipt import verify_summary as verify_queue
 from reference_receipt import verify_summary as verify_reference
 
 CASES = Path(__file__).with_name("package_cases.json")
+VARIANTS = Path(__file__).with_name("package_variants.json")
 CONTRACTS = Path(__file__).with_name("browser_contracts.json")
 STAGES = ("backend", "frontend", "lab", "browser")
 IDS = tuple(f"{prefix}{i:02}" for prefix, n in
@@ -82,8 +83,16 @@ def manifest(revision):
         require(stage and all(len(refs) == len(set(refs)) for refs in stage.values()), "Missing or duplicate links")
     titles = {ref for refs in links["frontend"].values() for ref in refs}
     require(len({selector("frontend", ref) for ref in titles}) == len(titles), "Ambiguous TAP title in registry")
-    return dict(version=1, revision=revision, run_id=run, attempt=attempt, cases_sha256=sha256(raw).hexdigest(),
-                authority=False), links
+    backend_tests = {ref for refs in links["backend"].values() for ref in refs}
+    variants = decode(read(VARIANTS))
+    require(isinstance(variants, dict) and variants.keys() <= backend_tests, "Unexpected parameterized test")
+    for labels in variants.values():
+        require(isinstance(labels, list) and labels and
+                all(isinstance(v, str) and v.isprintable() and v.startswith("[") and v.endswith("]") for v in labels)
+                and labels == sorted(set(labels)), "Invalid pytest parameter IDs")
+    expected = {ref: variants.get(ref, [None]) for ref in backend_tests}
+    return dict(version=2, revision=revision, run_id=run, attempt=attempt, cases_sha256=sha256(raw).hexdigest(),
+                variants_sha256=digest(variants), authority=False), links, expected
 
 
 def one(pattern, text):
@@ -92,7 +101,7 @@ def one(pattern, text):
     return rows[0]
 
 
-def backend(text):
+def backend(text, expected):
     size = int(one(r"^(?:collecting \.\.\. )?collected (\d+) items?$", text))
     passed = int(one(r"^=+ (\d+) passed(?:, \d+ warnings?)? in [\d.]+s(?: \([\d:]+\))? =+$", text))
     nodes = [line for line in text.splitlines() if line.startswith("tests/") and "::" in line]
@@ -105,6 +114,10 @@ def backend(text):
         require((name, None) not in seen and (variant or not counts[name]), "Ambiguous pytest variants")
         seen.add((name, variant))
         counts[name] += 1
+    for ref, labels in expected.items():
+        name = selector("backend", ref)
+        require(counts[name] == len(labels) and all((name, label) in seen for label in labels),
+                "Missing or changed pytest parameters")
     return counts
 
 
@@ -180,13 +193,14 @@ def selector(stage, ref):
     return name
 
 
-def receipt(stage, metadata, links, counts):
+def receipt(stage, metadata, links, counts, variants):
     packages = {}
     for key, refs in links.items():
         rows = packages[key] = []
         for ref in refs:
             count = counts[selector(stage, ref)]
-            require(type(count) is int and count > 0 and (stage == "backend" or count == 1),
+            expected = len(variants[ref]) if stage == "backend" else 1
+            require(type(count) is int and count == expected,
                     f"Missing or ambiguous {stage} evidence for {key}")
             row = {"journey": ref[0], "label": ref[1]} if stage == "browser" else {"test": ref}
             rows.append({**row, "count": count})
@@ -195,12 +209,14 @@ def receipt(stage, metadata, links, counts):
 
 
 def collect(stage, path, revision):
-    metadata, links = manifest(revision)
+    metadata, links, variants = manifest(revision)
     if stage == "browser":
         counts = browser(path, revision)
+    elif stage == "backend":
+        counts = backend(read(path).decode("utf-8"), variants)
     else:
-        counts = {"backend": backend, "frontend": frontend, "lab": lab}[stage](read(path).decode("utf-8"))
-    return receipt(stage, metadata, links[stage], counts)
+        counts = {"frontend": frontend, "lab": lab}[stage](read(path).decode("utf-8"))
+    return receipt(stage, metadata, links[stage], counts, variants)
 
 
 def receipt_files(folder, metadata):
@@ -227,7 +243,7 @@ def receipt_files(folder, metadata):
 
 def verify(folder, revision, tree):
     """Reconstruct each receipt from reviewed links rather than trusting the collector's package claims."""
-    metadata, links = manifest(revision)
+    metadata, links, variants = manifest(revision)
     files = receipt_files(folder, metadata)
     packages = {key: {"tests": [], "browser": []} for key in IDS}
     for stage in STAGES:
@@ -240,7 +256,7 @@ def verify(folder, revision, tree):
             for row in rows:
                 ref = (row["journey"], row["label"]) if stage == "browser" else row["test"]
                 counts[selector(stage, ref)] = row["count"]
-        expected = receipt(stage, metadata, links[stage], counts)
+        expected = receipt(stage, metadata, links[stage], counts, variants)
         require(digest(data) == digest(expected), f"Inconsistent {stage} receipt")
         for key, rows in expected["packages"].items():
             packages[key]["browser" if stage == "browser" else "tests"].extend(rows)
