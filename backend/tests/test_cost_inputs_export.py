@@ -19,6 +19,7 @@ from __future__ import annotations
 import csv
 import io
 from datetime import datetime, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -121,6 +122,24 @@ def test_a_negative_rounding_line_is_a_number_so_the_column_still_adds_up():
     assert (rows["Labor"]["line_usd"], rows["Machine"]["line_usd"]) == ("0.01", "0.01")
     assert round(sum(float(r["line_usd"]) for r in rows.values()), 2) == 0.01
     assert "'-" not in text
+
+
+@pytest.mark.parametrize("unit,lines,amounts", [
+    (0.0149, {"labor": 0.0109, "machine": 0.004}, {"labor": "0.0109", "machine": "0.0040"}),
+    (0.0025, {"labor": 0.00125, "machine": 0.00125},
+     {"labor": "0.0013", "machine": "0.0013", "rounding": "-0.0001"}),
+])
+def test_both_csv_exports_keep_fractional_unit_cost_and_line_precision(unit, lines, amounts):
+    est = {"process": "fdm", "material": "PLA", "quantity": 100000, "unit_cost_usd": unit,
+           "line_items": lines, "drivers": []}
+    record = SimpleNamespace(ulid="01M5J0000000000000000ROUND1", filename="clip.stl", created_at=CHECKED,
+                             result_json={"estimates": [est]})
+    summary, = _rows(svc.build_estimates_csv(record.result_json))
+    detail = _rows(svc.build_cost_inputs_csv(record, governance={}, rates={}, exported_at=EXPORTED))
+    assert dict(part.split("=") for part in summary["line_items"].split("; ")) == amounts
+    assert {r["line"].lower(): r["line_usd"] for r in detail} == amounts
+    assert all(r["unit_cost_usd"] == str(unit) for r in [summary, *detail])
+    assert sum(Decimal(r["line_usd"]) for r in detail) == Decimal(summary["unit_cost_usd"])
 
 
 def test_pdf_of_an_out_of_date_record_says_so_and_names_its_rates(record):

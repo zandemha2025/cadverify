@@ -32,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.price_scope import display_decision
+from src.money import headline_saving, unit_dollars
 from src.services import accuracy_service as acc
 
 logger = logging.getLogger("cadverify.pilot_report")
@@ -92,15 +93,16 @@ def wins(rows: list[dict], records: Reports) -> list[dict]:
             total = _num(saving.get("total"))
             if inside is None or outside is None or inside < 0 or outside <= inside:
                 continue
-            _, expected = purchase_saving(inside, outside, qty)
+            _, expected = purchase_saving(inside, outside, qty, price.get("lot"))
             if total is None or expected <= 0 or round(total, 2) != expected:
                 continue
             out.append({
                 "file_name": r.get("filename"), "part_number": r.get("part_number"), "part_key": r.get("part_key"),
+                "cost_decision_id": r.get("cost_decision_id"),
                 "quantity": qty, "process": make.get("process"),
                 "machine": (r.get("route") or {}).get("machine") or make.get("machine"),
-                "in_house_each": round(inside, 2),
-                "outside_each": round(outside, 2), "outside_process": None,
+                "in_house_each": inside,
+                "outside_each": outside, "outside_process": None,
                 "vs": saving.get("vs") or price.get("source"),
                 "saving_total": expected, "hours_total": r.get("hours_total"),
             })
@@ -116,18 +118,22 @@ def wins(rows: list[dict], records: Reports) -> list[dict]:
         a, b = _num(ins.get("unit_cost_usd")), _num(outs.get("unit_cost_usd"))
         if a is None or b is None or a < 0 or b <= a or not math.isfinite((b - a) * qty):
             continue
+        _, total = purchase_saving(a, b, qty)
+        if total <= 0:
+            continue
         out.append({
             "file_name": r.get("filename"),
             "part_number": r.get("part_number"),
             "part_key": r.get("part_key"),
+            "cost_decision_id": r.get("cost_decision_id"),
             "quantity": qty,
             "process": ins.get("process"),
             "machine": (r.get("route") or {}).get("machine") or ins.get("machine"),
-            "in_house_each": round(a, 2),
-            "outside_each": round(b, 2),
+            "in_house_each": a,
+            "outside_each": b,
             "outside_process": outs.get("process"),
             "vs": "model",
-            "saving_total": round((b - a) * qty, 2),
+            "saving_total": total,
             "hours_total": r.get("hours_total"),
         })
     out.sort(key=lambda w: -w["saving_total"])
@@ -153,7 +159,7 @@ def machine_hours(rows: list[dict]) -> list[dict]:
 async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[dict], Reports]:
     """Every part's row from its newest record, at its yearly quantity when the record priced it (else
     the quantity its page opens at), with what you pay today and the outcome recorded on it."""
-    from src.db.models import CostDecision, PartContext
+    from src.db.models import PartContext
     from src.services.catalog_run_service import _org_machines, derive_part_row
     from src.services.machine_load_service import load_quantity
 
@@ -162,12 +168,6 @@ async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[
     facts = {k: (v, p) for k, v, p in (await session.execute(
         select(PartContext.mesh_hash, PartContext.annual_volume, PartContext.buy_price)
         .where(PartContext.org_id == org_id))).all()}
-    outcomes = {k: v for k, v in (await session.execute(
-        select(CostDecision.mesh_hash, CostDecision.user_disposition)
-        .where(CostDecision.org_id == org_id, CostDecision.user_disposition.isnot(None))
-        .distinct(CostDecision.mesh_hash)
-        .order_by(CostDecision.mesh_hash, CostDecision.disposition_updated_at.desc().nulls_last(),
-                  CostDecision.created_at.desc()))).all()}
     rows = []
     for key, rec in records.items():
         yearly, price = facts.get(key, (None, None))
@@ -185,7 +185,7 @@ async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[
             default_quantity=qty,
             buy_price=price if isinstance(price, dict) else None,
         )
-        row["outcome"] = outcomes.get(key)
+        row["outcome"] = rec.get("user_disposition")
         rows.append(row)
     rows.sort(key=lambda r: (r.get("filename") or "").lower())
     return rows, {(key, rec["id"]): rec["result_json"] or {} for key, rec in records.items()}
@@ -206,23 +206,27 @@ async def _run_records(session: AsyncSession, org_id: str, rows: list[dict]) -> 
     return out
 
 
-async def _decisions(session: AsyncSession, org_id: str, keys: set[str], names: dict[str, dict]) -> list[dict]:
+async def _decisions(session: AsyncSession, org_id: str, parts: list[dict]) -> list[dict]:
     from src.db.models import CostDecision
-    from src.services.cost_decision_service import DISPOSITION_LABELS
+    from src.services.cost_decision_service import (
+        DISPOSITION_LABELS,
+        current_price_clause,
+    )
 
-    if not keys:
+    lines: dict[tuple[str, str], list[dict]] = {}
+    for part in parts:
+        if part.get("part_key") and part.get("cost_decision_id"):
+            lines.setdefault((part["part_key"], part["cost_decision_id"]), []).append(part)
+    if not lines:
         return []
     rows = (await session.execute(
         select(CostDecision.mesh_hash, CostDecision.filename, CostDecision.user_disposition,
                CostDecision.disposition_note, CostDecision.disposition_updated_at,
                CostDecision.disposition_updated_by_user_id, CostDecision.disposition_basis,
                CostDecision.approval_status, CostDecision.approved_by_user_id, CostDecision.approved_at,
-               CostDecision.approval_note, CostDecision.stale_at, CostDecision.stale_reason)
-        .where(CostDecision.org_id == org_id, CostDecision.mesh_hash.in_(sorted(keys)),
-               CostDecision.user_disposition.isnot(None))
-        .distinct(CostDecision.mesh_hash)
-        .order_by(CostDecision.mesh_hash, CostDecision.disposition_updated_at.desc().nulls_last(),
-                  CostDecision.created_at.desc())
+               CostDecision.approval_note, CostDecision.stale_at, CostDecision.stale_reason, CostDecision.ulid)
+        .where(CostDecision.org_id == org_id, CostDecision.ulid.in_([uid for _, uid in lines]),
+               CostDecision.user_disposition.isnot(None), current_price_clause())
     )).all()
     from src.services import signoff_service as so
 
@@ -232,17 +236,22 @@ async def _decisions(session: AsyncSession, org_id: str, keys: set[str], names: 
     now = datetime.now(timezone.utc)
     out = []
     for (key, filename, disp, note, at, by, basis,
-         approval, signer, signed_at, signoff_note, stale_at, stale_reason) in rows:
-        meta = names.get(key) or {}
+         approval, signer, signed_at, signoff_note, stale_at, stale_reason, uid) in rows:
+        matching = lines.get((key, uid))
+        if not matching:
+            continue
+        meta = matching[0]
         if stale_at is not None and stale_at.tzinfo is None:
             stale_at = stale_at.replace(tzinfo=timezone.utc)
-        signoff = so.signoff_view({
+        signoff = so.signoff_for_rows({
+            "user_disposition": disp, "disposition_basis": basis,
             "approval_status": approval, "approved_by_user_id": signer,
             "approved_at": signed_at.isoformat() if signed_at else None, "approval_note": signoff_note,
             "is_stale": stale_at is not None and stale_at <= now, "stale_reason": stale_reason,
-            "stale_at": stale_at.isoformat() if stale_at else None}, signers)
+            "stale_at": stale_at.isoformat() if stale_at else None}, signers, matching)
         out.append({
             "part_key": key,
+            "cost_decision_id": uid,
             "file_name": meta.get("filename") or filename,
             "part_number": meta.get("part_number"),
             "decision": DISPOSITION_LABELS.get(disp, disp),
@@ -254,12 +263,27 @@ async def _decisions(session: AsyncSession, org_id: str, keys: set[str], names: 
             "at": at.isoformat() if at else None,
             "signoff": signoff,
         })
-    out.sort(key=lambda d: d.get("at") or "", reverse=True)
-    return out[:MAX_DECISIONS]
+    out.sort(key=lambda d: (d.get("at") or "", d["cost_decision_id"]), reverse=True)
+    return out
 
 
-def _usd0(v: float) -> str:
-    return f"{'−' if v < 0 else ''}${abs(v):,.0f}"
+def decision_section(choices: list[dict]) -> dict:
+    """Count all decisions before prioritizing outdated sign-offs in the table."""
+    def outdated(row: dict) -> bool:
+        return bool((row.get("signoff") or {}).get("stale"))
+
+    # Keep newest first within each group. A short report stays chronological.
+    shown = choices
+    if len(choices) > MAX_DECISIONS:
+        shown = sorted(choices, key=outdated, reverse=True)[:MAX_DECISIONS]
+    return {
+        "decisions": shown,
+        "signoffs": {
+            "signed_off": sum(1 for row in choices if row.get("signoff")),
+            "out_of_date": sum(1 for row in choices if outdated(row)),
+            "recorded": len(choices),
+        },
+    }
 
 
 def not_priced_text(groups: Optional[list], show: int = 3) -> Optional[str]:
@@ -284,7 +308,7 @@ def not_priced_text(groups: Optional[list], show: int = 3) -> Optional[str]:
     return f"Not priced yet: {'; '.join(said)}. {tail} priced as anything else."
 
 
-def answer_words(a: Optional[dict], has_list: bool) -> Optional[dict]:
+def answer_words(a: Optional[dict], has_list: bool, *, all_parts: Optional[list[dict]] = None) -> Optional[dict]:
     """The run's answer as the run page says it (frontend many/catalog-model.ts ``answerText``):
     ``{head, sub, missing}``, e.g. "Make 20 parts in-house: save $398,445 a year against what
     you pay today (on the 17 with a current price)". Same counts, same money, same words."""
@@ -294,12 +318,16 @@ def answer_words(a: Optional[dict], has_list: bool) -> Optional[dict]:
     def n(k: int, one: str, many: Optional[str] = None) -> str:
         return f"{k:,} {one if k == 1 else (many or one + 's')}"
 
-    year = " a year" if has_list else ""
+    # All-parts rows use the list quantity only when this record priced the declared annual volume.
+    annual = has_list if all_parts is None else bool(all_parts) and all(
+        r.get("quantity_source") == "list" for r in all_parts
+    )
+    year = " a year" if annual else ""
     make, buy, saving, saved = a.get("make", 0), a.get("buy", 0), a.get("saving_usd"), a.get("saving_parts", 0)
     without = a.get("make_without_price", 0)
     if saving is not None and saved:
-        these = f"these {n(make, 'part')}" if make == saved else n(make, "part")
-        head = (f"Make {these} in-house: save {_usd0(saving)}{year} against what you pay today"
+        parts = "this part" if make == 1 else f"these {n(make, 'part')}" if make == saved else n(make, "part")
+        head = (f"Make {parts} in-house: save {headline_saving(saving)}{year} against what you pay today"
                 + (f" (on the {saved} with a current price)" if without else ""))
     elif make:
         head = f"Make {n(make, 'part')} in-house, buy {buy}"
@@ -315,7 +343,7 @@ def answer_words(a: Optional[dict], has_list: bool) -> Optional[dict]:
     if a.get("ties"):
         from src.costing.decision import TIE_PCT
 
-        rest.append(f"{a['ties']} either way: no saving, within {TIE_PCT:g}% of what you pay")
+        rest.append(f"{n(a['ties'], 'tie')} with no saving (within {TIE_PCT:g}% or one cent of your price)")
     if a.get("new_machine"):
         rest.append(f"{a['new_machine']} need a new machine")
     # A part that can't be made as drawn is answered (op-28); the rest that aren't
@@ -331,7 +359,10 @@ def answer_words(a: Optional[dict], has_list: bool) -> Optional[dict]:
             f"{unsorted} not sorted" if unsorted else None,
             f"{a['checking']} to go" if a.get("checking") else None) if w]
         rest.append(why[0] if len(why) == 1 else f"{undecided} can’t be decided yet ({', '.join(why)})")
-    if has_list:
+    if all_parts:
+        rest.append("at the annual quantities for all parts" if annual else
+                    "at the checked quantities, which may cover different periods")
+    elif has_list:
         rest.append("parts on your list, at their listed quantities")
     if saving is None:
         missing = ("No saving yet: it needs what you pay today. Add a Current price column to the parts list, "
@@ -499,8 +530,6 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
     # material by grade, and for "needs a new machine" the capability missing.
     buckets = [{"key": k, "label": BUCKET_WORDS[k], **totals.get(k, {}), **breakdown.get(k, {})} for k in BUCKET_ORDER]
     other = {k: totals[k]["parts"] for k in ("not_sorted", "not_checked", "checking") if totals.get(k, {}).get("parts")}
-    names = {r["part_key"]: {"filename": r.get("filename"), "part_number": r.get("part_number")} for r in rows if r.get("part_key")}
-
     comp = await acc.comparisons(session, org_id, acc.Scope(keys=keys))
     summary = acc.summarize(comp)
     active = await cal.active_calibration(session, org_id)
@@ -516,7 +545,7 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
         "scope": scope,
         # Page one: the run's answer as its page says it, what it covers, and what the prices assume.
         "answer": answer,
-        "headline": answer_words(answer, has_list),
+        "headline": answer_words(answer, has_list, all_parts=None if run_id else scoped),
         "coverage": coverage(scoped, unlisted=unlisted_files),
         "basis": basis_lines(machines, rates_version=rates_version, answer=answer, parts=len(scoped)),
         "overloaded": overloaded_words(hours_by_machine),
@@ -542,12 +571,7 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
         "missing": (breakdown.get("new_machine") or {}).get("missing", []),
         "outside": (breakdown.get("outside") or {}).get("machines", []),
         "wins": wins(scoped, records),
-        "decisions": (decisions := await _decisions(session, org_id, keys, names)),
-        "signoffs": {
-            "signed_off": sum(1 for d in decisions if d.get("signoff")),
-            "out_of_date": sum(1 for d in decisions if (d.get("signoff") or {}).get("stale")),
-            "recorded": len(decisions),
-        },
+        **decision_section(await _decisions(session, org_id, rows)),
         "accuracy": summary,
         # The figures only with enough actuals to say something (op-20); fewer are counted, not judged.
         "accuracy_shown": bool(summary.get("enough")),
@@ -618,7 +642,8 @@ def _stale(v) -> str:
     return stale_words(v)
 
 
-_env.filters.update({"money": _money, "hours": _hours, "kg": _kg, "pct": _pct, "proc": _proc, "factor": _factor,
+_env.filters.update({"money": _money, "unit_dollars": unit_dollars, "hours": _hours, "kg": _kg,
+                     "pct": _pct, "proc": _proc, "factor": _factor,
                      "stale": _stale})
 
 

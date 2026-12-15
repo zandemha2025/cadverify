@@ -33,6 +33,7 @@ import io
 import os
 import re
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Iterable, Optional, overload
 
 from sqlalchemy import and_, literal_column, select
@@ -41,7 +42,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.price_scope import eligible, priced_result
 from src.db.models import Analysis, Batch, BatchItem, CostDecision
+from src.money import headline_saving, line_dollars, positive_price, unit_dollars
 from src.services.direct_upload_service import DirectUploadPreparationValidationError
+from src.services.measurements import (
+    MAX_PRICE_USD, cell_number, currency_columns, declares_usd, matching_lot, price_per_part,
+)
 from src.services.parts_list_specs import SPEC_COLUMN_NAMES, plain_cell, spec_columns
 
 MATERIAL_CLASSES = ("polymer", "aluminum", "steel", "stainless", "titanium")
@@ -144,12 +149,15 @@ _MATERIAL_HEADERS = ("material", "material_class", "material class", "matl", "ma
 _PART_HEADERS = ("part number", "part_number", "part no", "part no.", "part #", "pn", "p/n", "item number", "item", "part", "number")
 _DESC_HEADERS = ("description", "desc", "name", "title")
 # What the organization pays today to buy the part, and per how many.
-_PRICE_HEADERS = ("current price", "current_price", "current unit price", "current price (usd)", "current price usd",
-                  "buy price", "buy_price", "unit price", "unit_price", "unit price (usd)", "price", "price (usd)",
-                  "price each", "price_each", "current cost", "unit cost", "cost each", "purchase price")
+_PRICE_UNITS = {
+    **dict.fromkeys(("current unit price", "unit price", "unit_price", "unit price (usd)", "price each",
+                     "price_each", "unit cost", "cost each", "current_price_usd_each"), 1),
+    **dict.fromkeys(("price per 100", "current price per 100", "price_per_100", "current_price_per_100"), 100),
+}
+_PRICE_HEADERS = ("current price", "current_price", "current price (usd)", "current price usd", "buy price",
+                  "buy_price", "price", "price (usd)", "current cost", "purchase price", "current_price_lot", *_PRICE_UNITS)
 _PER_HEADERS = ("per", "price per", "price_per", "per qty", "price unit", "pricing unit", "price uom")
-MAX_PRICE_USD = 10_000_000
-_EACH_WORDS = {"", "each", "ea", "ea.", "pc", "pcs", "piece", "pieces", "unit", "units", "part", "1"}
+_EACH_WORDS = {"each", "ea", "ea.", "pc", "pcs", "piece", "pieces", "unit", "units", "part"}
 # What purchasing writes in a price or quantity cell it doesn't know yet: read as blank.
 _NOT_KNOWN_WORDS = {"-", "--", "—", "–", "n/a", "na", "n.a.", "tbd", "tba", "tbc", "?", "none", "unknown",
                     "quote", "rfq", "on request", "poa", "call"}
@@ -227,44 +235,57 @@ def _parse_per(raw: str, row_num: int) -> int:
     if len(written) > MAX_SHORT_CELL_CHARS:
         raise CellError(row_num, "per", written[:MAX_SHORT_CELL_CHARS] + "…",
                         f"is longer than {MAX_SHORT_CELL_CHARS} characters", PER_ACCEPTED)
-    t = re.sub(r"^(per|/)\s*", "", written.lower()).replace(",", "")
-    if t in _EACH_WORDS:
+    t = re.sub(r"^(per|/)\s*", "", written.lower())
+    if not written or t in _EACH_WORDS:
         return 1
     if t in ("c", "hundred"):
         return 100
     if t in ("thousand", "k"):
         return 1000
+    if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+", t):
+        t = t.replace(",", "")
     if t.isdecimal() and 1 <= int(t) <= MAX_QUANTITY:
         return int(t)
     raise CellError(row_num, "per", raw.strip(), "must be each or a number of parts, like 100", PER_ACCEPTED)
 
 
-def _parse_price(raw: str, per_raw: str, row_num: int) -> tuple[Optional[float], Optional[str]]:
-    """``(usd each, as written)`` for a current price cell ("$12.40", "1,250 / 100"), or ``(None, None)``.
+def _parse_price(
+    raw: str, per_raw: str, row_num: int, *, header_per: Optional[int] = None,
+) -> Optional[dict]:
+    """Keep the stated lot as well as its unit price so a recurring quotient never changes a total.
 
     A cell that says the price isn't known ("n/a", "TBD", "quote") is blank.
     """
     s = plain_cell(raw)
     if not s or _not_known(s):
-        return None, None
+        return None
     if len(s) > MAX_SHORT_CELL_CHARS:
         raise CellError(row_num, "current price", s[:MAX_SHORT_CELL_CHARS] + "…",
                         f"is longer than {MAX_SHORT_CELL_CHARS} characters", PRICE_ACCEPTED)
-    per_text = per_raw
+    per = _parse_per(per_raw, row_num) if per_raw.strip() else None
     split = _split_per(s)
     if split:
-        s, per_text = split
-    t = re.sub(r"(?i)usd|us\$|\$", "", s).replace(",", "").replace(" ", "")
+        s, tail = split
+        inline = _parse_per(tail, row_num)
+        if per is not None and inline != per:
+            raise CellError(row_num, "per", per_raw, "and the part count in the price disagree", PER_ACCEPTED)
+        per = inline
+    if header_per is not None and per is not None and header_per != per:
+        raise CellError(row_num, "per", per_raw or raw, "and the price column label disagree",
+                        f"the price for {header_per} part" + ("s" if header_per > 1 else ""))
+    per = per or header_per or 1
     try:
-        v = float(t)
+        v = float(cell_number(s, dollars=True))
     except ValueError:
         raise CellError(row_num, "current price", raw.strip(), "isn't a number in US dollars", PRICE_ACCEPTED)
     if not (0 < v <= MAX_PRICE_USD):
         raise CellError(row_num, "current price", raw.strip(),
                         f"must be more than $0 and at most ${MAX_PRICE_USD:,}", PRICE_ACCEPTED)
-    per = _parse_per(per_text or "", row_num)
-    shown = f"${v:,.2f}" + (f" per {per:,}" if per > 1 else " each")
-    return round(v / per, 6), shown
+    try:
+        each = price_per_part(v, per)
+    except ValueError as exc:
+        raise CellError(row_num, "current price", raw.strip(), f"is too low. {exc}", PRICE_ACCEPTED) from None
+    return {"usd_each": each, "price_usd": v, "per": per}
 
 
 def _header_index(headers: list[str], names: Iterable[str]) -> Optional[int]:
@@ -276,14 +297,16 @@ def _header_index(headers: list[str], names: Iterable[str]) -> Optional[int]:
 
 
 def _parse_qty(raw: str, row_num: int) -> Optional[int]:
-    s = (raw or "").strip().replace(",", "").replace("_", "")
+    s = (raw or "").strip()
     if not s or _not_known(s):
         return None
+    if re.fullmatch(r"[1-9]\d{0,2}(?:_\d{3})+", s):
+        s = s.replace("_", "")
     try:
-        v = float(s)
+        v = cell_number(s)
     except ValueError:
         raise CellError(row_num, "quantity", raw.strip(), "isn't a number", QUANTITY_ACCEPTED)
-    if not (1 <= v <= MAX_QUANTITY) or v != int(v):  # "inf" and "nan" fail the range first
+    if not (1 <= v <= MAX_QUANTITY) or v != v.to_integral_value():
         raise CellError(row_num, "quantity", raw.strip(), f"must be a whole number from 1 to {MAX_QUANTITY:,}",
                         QUANTITY_ACCEPTED)
     return int(v)
@@ -335,23 +358,66 @@ def parse_parts_list(text: str) -> list[dict]:
         raise _whole_list_problem("The parts list is empty")
     except csv.Error:
         raise _whole_list_problem(f"The parts list's header row has a cell longer than {MAX_CELL_CHARS:,} characters")
+    while headers and not headers[-1].strip():
+        headers.pop()
     fi = _header_index(headers, _FILE_HEADERS)
     pi = _header_index(headers, _PART_HEADERS)
     if fi is None and pi is None:
         raise _whole_list_problem(
             "The parts list needs a column named filename (or file), or a part number column that matches file names")
-    qi = _header_index(headers, _QTY_HEADERS)
     mi = _header_index(headers, _MATERIAL_HEADERS)
     di = _header_index(headers, _DESC_HEADERS)
-    ci = _header_index(headers, _PRICE_HEADERS)
-    ei = _header_index(headers, _PER_HEADERS)
+    labels = [" ".join(h.lower().split()) for h in headers]
+    quantities = [i for i, name in enumerate(labels) if name in _QTY_HEADERS]
+    prices = [i for i, name in enumerate(labels) if name in _PRICE_HEADERS]
+    counts = [i for i, name in enumerate(labels) if name in _PER_HEADERS]
+    currencies = currency_columns(headers) if prices else []
 
     def cell(row: list[str], i: Optional[int]) -> str:
         return row[i].strip() if i is not None and i < len(row) and row[i] is not None else ""
 
+    def read_price(row: list[str], line: int) -> Optional[dict]:
+        priced = [i for i in prices if (raw := cell(row, i)) and not _not_known(raw)]
+        if not priced:
+            return None
+        per = ""
+        for i in counts:
+            written = cell(row, i)
+            if not written:
+                continue
+            if per and _parse_per(per, line) != _parse_per(written, line):
+                raise CellError(line, "per", written, "and the other price unit disagree", PER_ACCEPTED)
+            per = written
+        price = None
+        for i in priced:
+            value = _parse_price(cell(row, i), per, line, header_per=_PRICE_UNITS.get(labels[i]))
+            if value is None:
+                continue
+            if price is not None and value["usd_each"] != price["usd_each"]:
+                raise CellError(line, "current price", cell(row, i), "and the other price disagree",
+                                "one current price per part in US dollars")
+            if price is None or value["per"] > price["per"]:
+                price = value
+        return price
+
+    def read_quantity(row: list[str], line: int) -> Optional[int]:
+        quantity = None
+        for i in quantities:
+            written = cell(row, i)
+            if labels[i] == "units" and len(quantities) > 1 and written.lower() in _EACH_WORDS:
+                continue
+            value = _parse_qty(written, line)
+            if value is None:
+                continue
+            if quantity is not None and quantity != value:
+                raise CellError(line, "quantity", written, "and the other quantity disagree", QUANTITY_ACCEPTED)
+            quantity = value
+        return quantity
+
     read_columns = [(column, i) for column, i in (
-        ("file", fi), ("part number", pi), ("quantity", qi), ("material", mi), ("description", di),
-        ("current price", ci), ("per", ei),
+        ("file", fi), ("part number", pi), ("material", mi), ("description", di),
+        *(("quantity", i) for i in quantities), *(("current price", i) for i in prices), *(("per", i) for i in counts),
+        *((headers[i], i) for i in currencies),
         *((SPEC_COLUMN_NAMES[key], i) for key, i in spec_columns(headers).items())) if i is not None]
     rows: list[dict] = []
     problems: list[dict] = []
@@ -373,6 +439,12 @@ def parse_parts_list(text: str) -> list[dict]:
             continue
         if len(rows) >= MAX_PARTS_LIST_ROWS:
             raise _whole_list_problem(f"The parts list has more than {MAX_PARTS_LIST_ROWS:,} rows")
+        if any(c.strip() for c in row[len(headers):]):
+            why = "more values than the header has columns"
+            accepted = "name each column and quote amounts with commas"
+            problems.append({"row": row_num, "column": None, "value": None, "why": why,
+                             "accepted": accepted, "message": f"Row {row_num} has {why}. Name each column and quote amounts with commas."})
+            continue
         too_long = [CellError(row_num, column, value[:40] + "…", f"is longer than {MAX_CELL_CHARS:,} characters",
                               f"at most {MAX_CELL_CHARS:,} characters").problem()
                     for column, i in read_columns if len(value := cell(row, i)) > MAX_CELL_CHARS]
@@ -388,13 +460,19 @@ def parse_parts_list(text: str) -> list[dict]:
             continue
         material = cell(row, mi) or None
         read = read_material(material)
-        price = price_text = quantity = None
+        price = quantity = None
         try:
-            price, price_text = _parse_price(cell(row, ci), cell(row, ei), row_num)
+            price = read_price(row, row_num)
+            if price is not None:
+                for i in currencies:
+                    if not declares_usd(cell(row, i)):
+                        problems.append(CellError(row_num, headers[i], cell(row, i),
+                                                  "doesn't confirm a US dollar price",
+                                                  "USD for prices in US dollars, or leave the price blank").problem())
         except CellError as exc:
             problems.append(exc.problem())
         try:
-            quantity = _parse_qty(cell(row, qi), row_num)
+            quantity = read_quantity(row, row_num)
         except CellError as exc:
             problems.append(exc.problem())
         rows.append({
@@ -407,8 +485,10 @@ def parse_parts_list(text: str) -> list[dict]:
             "material_class": read["class"],
             "material_grade": read["grade"],
             "material_note": read["note"],
-            "current_price_usd": price,
-            "current_price": price_text,
+            "current_price_usd": price["usd_each"] if price else None,
+            "current_price": _price_text(price) if price else None,
+            **({"current_price_lot": {"price_usd": price["price_usd"], "per": price["per"]}}
+               if price and price["per"] > 1 else {}),
         })
     if problems:
         raise PartsListError(problems)
@@ -736,11 +816,15 @@ def derive_part_row(
         "signoff": None,
         "record_out_of_date": False,
     }
+    if (row["listed"] and isinstance(buy_price, dict) and buy_price.get("source") == "parts_list"
+            and positive_price(buy_price.get("usd_each"))
+            and (price is None or price["usd_each"] != buy_price["usd_each"])):
+        row["saved_list_price_differs"] = True
     if decision is not None and governance:
-        from src.services.signoff_service import signoff_view
+        from src.services.signoff_service import signoff_for_rows
 
         row["outcome"] = governance.get("user_disposition")
-        row["signoff"] = signoff_view(governance, governance.get("signers") or {})
+        row["signoff"] = signoff_for_rows(governance, governance.get("signers") or {}, [row])
         row["record_out_of_date"] = bool(governance.get("is_stale"))
 
     if status in ("pending", "queued", "processing"):
@@ -903,7 +987,7 @@ def derive_part_row(
         unit_cost = _num(est.get("unit_cost_usd"))
         if est.get("dfm_ready", True) and unit_cost is not None:
             row["unit_cost_usd"] = unit_cost
-            row["total_cost_usd"] = round(unit_cost * qty, 2)
+            row["total_cost_usd"] = float(line_dollars(unit_cost, qty))
         else:
             blockers = est.get("dfm_blockers") or []
             row["price_withheld"] = _first_sentence(blockers[0]) if blockers else "Not makeable as drawn on this route"
@@ -940,36 +1024,47 @@ def _bucket_rule() -> str:
 
     return ("Make in-house when one of your machines makes it for less than buying it: what you pay today "
             "where you gave a price, else the cheapest outside price. A buy price that is lower is never made "
-            f"in-house. Within {TIE_PCT:g}% of each other it's a tie, either way with no saving: a part you "
-            "already buy stays bought, and it adds nothing to the saving.")
+            f"in-house. Within {TIE_PCT:g}% of each other or one cent, whichever is larger, the two prices tie. "
+            "A part you already buy stays bought and adds nothing to the saving.")
 
 
 BUCKET_RULE = _bucket_rule()
 
 
 def current_price(meta: Optional[dict], stored: Optional[dict]) -> Optional[dict]:
-    """What you pay today for one part: ``{usd_each, source, text}`` or None.
+    """What you pay today, including the original lot when the price covers several parts.
 
-    A price typed on the part's Decision view (``source: "you"``) wins over the
-    parts list's; a price an earlier run's list stored is used only when this
-    run's list gives none.
+    A manual price on the part takes precedence. A matched list row with
+    an unknown price must stay unpriced. A saved list price is available
+    only to views without a matched row, such as the all-parts report.
     """
     meta = meta or {}
-    if isinstance(stored, dict) and stored.get("source") == "you" and _num(stored.get("usd_each")):
-        return {"usd_each": float(stored["usd_each"]), "source": "you",
-                "text": _price_text(stored)}
-    if _num(meta.get("current_price_usd")):
-        return {"usd_each": float(meta["current_price_usd"]), "source": "parts_list",
-                "text": meta.get("current_price") or f"${float(meta['current_price_usd']):,.2f} each"}
-    if isinstance(stored, dict) and _num(stored.get("usd_each")):
-        return {"usd_each": float(stored["usd_each"]), "source": "parts_list", "text": _price_text(stored)}
-    return None
+    saved = stored if isinstance(stored, dict) else {}
+    previous = _num(saved.get("usd_each"))
+    listed = _num(meta.get("current_price_usd"))
+    manual = saved.get("source") == "you"
+    matched = meta.get("row") is not None or "current_price_usd" in meta
+    if not manual and positive_price(listed):
+        unit = listed
+        lot = matching_lot(unit, meta.get("current_price_lot"))
+        out = {"usd_each": unit, "source": "parts_list",
+               "text": meta.get("current_price") or f"{unit_dollars(unit)} each"}
+    elif positive_price(previous) and (manual or (not matched and saved.get("source") == "parts_list")):
+        unit = previous
+        lot = matching_lot(unit, saved)
+        out = {"usd_each": unit, "source": saved["source"],
+               "text": _price_text(saved) if lot else f"{unit_dollars(unit)} each"}
+    else:
+        return None
+    if lot:
+        out["lot"] = lot
+    return out
 
 
 def _price_text(stored: dict) -> str:
     per = int(stored.get("per") or 1)
     price = _num(stored.get("price_usd")) or float(stored["usd_each"]) * per
-    return f"${price:,.2f}" + (f" per {per:,}" if per > 1 else " each")
+    return unit_dollars(price) + (f" per {per:,}" if per > 1 else " each")
 
 
 def make_or_buy_pick(make: dict, price_usd: float) -> tuple[str, str]:
@@ -986,10 +1081,12 @@ def make_or_buy_pick(make: dict, price_usd: float) -> tuple[str, str]:
         {"unit_cost_usd": price_usd, "lead_high_days": None})
 
 
-def purchase_saving(make_usd: float, buy_usd: float, qty: int) -> tuple[float, float]:
-    """The run and its pilot report use the same rounded saving per part."""
-    each = round(buy_usd - make_usd, 2)
-    return each, round(each * qty, 2)
+def purchase_saving(make_usd: float, buy_usd: float, qty: int, lot: Optional[dict] = None) -> tuple[float, float]:
+    """The run and its pilot report share the unrounded unit difference."""
+    basis = matching_lot(buy_usd, lot)
+    amount, per = (basis["price_usd"], basis["per"]) if basis else (buy_usd, 1)
+    difference = Decimal(str(amount)) - Decimal(str(make_usd)) * per
+    return float(difference / per), float(line_dollars(difference, qty, per))
 
 
 def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: Optional[dict], qty: int,
@@ -1034,18 +1131,18 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
     else:
         pick, basis = (opt or {}).get("pick") or "in_house", (opt or {}).get("basis")
     row["make_or_buy_basis"] = basis
-    from src.costing.decision import TIE_PCT
+    from src.costing.decision import tie_margin
 
     tie = basis == "tie"
     if tie:
         row["tie"] = True
     if pick == "in_house" and not (tie and price is not None):
         if price is not None:
-            each, total = purchase_saving(make["unit_cost_usd"], price["usd_each"], qty)
+            each, total = purchase_saving(make["unit_cost_usd"], price["usd_each"], qty, price.get("lot"))
             row["saving"] = {"each": each, "total": total, "vs": price["source"]}
         if tie:
-            row["reason"] = (f"{row['reason']} · Either: no saving: within {TIE_PCT:g}% of the outside price "
-                             f"(${buy['unit_cost_usd']:,.2f})")
+            row["reason"] = (f"{row['reason']} · Either: no saving: within {tie_margin(buy['unit_cost_usd'])} of the outside price "
+                             f"({unit_dollars(buy['unit_cost_usd'])})")
         return
     # Buying wins (or, on a tie with what you pay today, the part stays bought): it moves to
     # "Buy outside" and says what making it would cost.
@@ -1056,11 +1153,13 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
     row["route"] = {"process": buy.get("process"), "machine": None, "owned": False}
     who = make["machine"] or process_words(make["process"])
     ratio = f" ({row['could_make']['times']:g}× the buy price)" if times else ""
-    row["reason"] = (f"Either: no saving: making it on your {who} costs ${make['unit_cost_usd']:,.2f}, within "
-                     f"{TIE_PCT:g}% of what you pay" if tie
-                     else f"Could make in-house at ${make['unit_cost_usd']:,.2f} on your {who}{ratio}")
+    row["reason"] = (f"Either: no saving: making it on your {who} costs {unit_dollars(make['unit_cost_usd'])}, within "
+                     f"{tie_margin(buy['unit_cost_usd'])} of what you pay" if tie
+                     else f"Could make in-house at {unit_dollars(make['unit_cost_usd'])} on your {who}{ratio}")
     row["unit_cost_usd"] = buy["unit_cost_usd"]
-    row["total_cost_usd"] = round(buy["unit_cost_usd"] * qty, 2)
+    lot = (price or {}).get("lot")
+    row["total_cost_usd"] = float(line_dollars(lot["price_usd"], qty, lot["per"]) if lot
+                                  else line_dollars(buy["unit_cost_usd"], qty))
     row["marginal"] = False
     row["machine_rate_usd"] = None
     if buy.get("process") and buy["process"] != make["process"]:
@@ -1190,10 +1289,13 @@ def body_rows(
     parent_meta = parent_meta or {}
     base = int(parent_meta.get("quantity") or default_quantity)
     kind = entry.get("kind")
+    # The list names the whole file. Each body needs a price for its own geometry.
+    body_meta = {k: v for k, v in parent_meta.items()
+                 if k not in ("row", "current_price_usd", "current_price", "current_price_lot")}
     out: list[dict] = []
     for d in entry.get("designs") or []:
         copies = max(1, int(d.get("copies") or 1))
-        meta = {**parent_meta, "quantity": base * copies}
+        meta = {**body_meta, "quantity": base * copies}
         status = d.get("status")
         error = None
         row_status = "completed"
@@ -1204,6 +1306,8 @@ def body_rows(
         elif status == "not_checked":
             row_status = "skipped"
         decision = decisions.get(d.get("decision_ulid")) if d.get("decision_ulid") else None
+        key = (decision or {}).get("mesh_hash")
+        child_price = (buy_prices or {}).get(key) if key and key != entry.get("parent_mesh_hash") else None
         row = derive_part_row(
             item={"ulid": f"{item.get('ulid')}:{d.get('design')}", "filename": d.get("filename"),
                   "status": row_status, "error_message": error, "duration_ms": None},
@@ -1213,8 +1317,9 @@ def body_rows(
             machines=machines,
             default_quantity=default_quantity,
             governance=governance_of(decision) if (governance_of and decision) else None,
-            buy_price=(buy_prices or {}).get((decision or {}).get("mesh_hash")),
+            buy_price=child_price,
         )
+        row["listed"] = parent_meta.get("row") is not None
         row["quantity_source"] = "list" if parent_meta.get("quantity") else "run"
         if status == "not_checked" and d.get("reason"):
             row["reason"] = d["reason"]
@@ -1403,20 +1508,6 @@ def machine_entry(name, process, count=1, rate=None, capital_frac=None) -> dict:
     return out
 
 
-async def _buy_prices(session: AsyncSession, org_id: str, part_keys: Iterable[str]) -> dict[str, dict]:
-    """``{mesh_hash: buy_price}`` stored on the parts' declared contexts."""
-    from src.db.models import PartContext
-
-    keys = sorted({k for k in part_keys if k})
-    if not keys:
-        return {}
-    rows = (await session.execute(
-        select(PartContext.mesh_hash, PartContext.buy_price)
-        .where(PartContext.org_id == org_id, PartContext.mesh_hash.in_(keys), PartContext.buy_price.isnot(None))
-    )).all()
-    return {h: p for h, p in rows if isinstance(p, dict)}
-
-
 def run_meta(batch: Batch) -> dict:
     return dict((batch.manifest_json or {}).get("catalog") or {})
 
@@ -1508,8 +1599,8 @@ def apply_catalog_meta(
             per_file[it["filename"]] = {
                 k: row.get(k) for k in ("part_number", "description", "quantity", "material", "material_class",
                                         "material_grade", "material_note", "row", "part_specs", "spec_notes",
-                                        "current_price_usd", "current_price")
-                if k not in ("part_specs", "spec_notes", "current_price_usd", "current_price", "material_grade")
+                                        "current_price_usd", "current_price", "current_price_lot")
+                if k not in ("part_specs", "spec_notes", "current_price_usd", "current_price", "current_price_lot", "material_grade")
                 or row.get(k)
             }
     manifest_json = dict(batch.manifest_json or {})
@@ -1713,6 +1804,7 @@ async def build_board(session: AsyncSession, batch: Batch) -> dict:
             literal_column(_BOARD_DECISION_SQL, type_=JSONB),
             CostDecision.user_disposition, CostDecision.approval_status, CostDecision.approved_by_user_id,
             CostDecision.approved_at, CostDecision.approval_note, CostDecision.stale_at, CostDecision.stale_reason,
+            CostDecision.disposition_basis,
         )
         .select_from(BatchItem)
         .outerjoin(Analysis, and_(BatchItem.analysis_id == Analysis.id, Analysis.org_id == BatchItem.org_id))
@@ -1727,6 +1819,7 @@ async def build_board(session: AsyncSession, batch: Batch) -> dict:
     per_file = meta.get("items") or {}
     default_qty = int(meta.get("quantity") or DEFAULT_RUN_QUANTITY)
     from src.services import signoff_service
+    from src.services.part_context_service import buy_prices_for
 
     # Files the run checked body by body: completed, no decision of their own.
     from src.services.catalog_bodies import read_file_bodies
@@ -1737,7 +1830,7 @@ async def build_board(session: AsyncSession, batch: Batch) -> dict:
     split_decisions, split_analyses = await _split_records(session, batch.org_id, split)
     signers = await signoff_service.names_for(
         session, [it[12] for it in items] + [d["governance"]["approved_by_user_id"] for d in split_decisions.values()])
-    buy_prices = await _buy_prices(session, batch.org_id, [it[8] for it in items if it[8]] + [
+    buy_prices = await buy_prices_for(session, batch.org_id, [it[8] for it in items if it[8]] + [
         v["decision"]["mesh_hash"] for v in split_decisions.values()])
     now = datetime.now(timezone.utc)
 
@@ -1753,7 +1846,7 @@ async def build_board(session: AsyncSession, batch: Batch) -> dict:
     split_files = []
     for (item_ulid, filename, status, error_message, duration_ms,
          analysis_ulid, analysis_hash, decision_ulid, decision_hash, decision_slice,
-         disposition, approval, signer, signed_at, signoff_note, stale_at, stale_reason) in items:
+         disposition, approval, signer, signed_at, signoff_note, stale_at, stale_reason, basis) in items:
         entry = split.get(filename)
         if entry and status == "completed":
             # A file of several bodies: a row per body shape, never one block.
@@ -1776,7 +1869,7 @@ async def build_board(session: AsyncSession, batch: Batch) -> dict:
             meta=per_file.get(filename),
             machines=machines,
             default_quantity=default_qty,
-            governance={**gov, "user_disposition": disposition, "signers": signers},
+            governance={**gov, "user_disposition": disposition, "disposition_basis": basis, "signers": signers},
             buy_price=buy_prices.get(decision_hash) if decision_hash else None,
             run_status=batch.status,
         ))
@@ -1828,6 +1921,18 @@ BUY_OUTCOMES = ("outside", "supplier")
 def is_decided_buy(row: dict) -> bool:
     """A part someone recorded as bought ("Make outside", "Keep buying from our supplier")."""
     return row.get("outcome") in BUY_OUTCOMES
+
+
+def run_finished_words(a: dict) -> str:
+    """Summarize the completed run for its notification, using the report's headline amount."""
+    bits = [f"{a.get('make', 0)} make in-house", f"{a.get('buy', 0)} buy"]
+    for key, words in (("new_machine", "need a new machine"), ("cant_make", "can't be made as drawn"),
+                       ("not_checked", "not checked")):
+        if a.get(key):
+            bits.append(f"{a[key]} {words}")
+    if a.get("saving_usd") is not None:
+        bits.append(f"saves {headline_saving(a['saving_usd'])} against what you pay today")
+    return " · ".join(bits)
 
 
 def make_or_buy_answer(rows: list[dict]) -> dict:
@@ -1885,11 +1990,11 @@ async def _split_records(session: AsyncSession, org_id: str, split: dict) -> tup
     analyses: dict = {}
     if ulids:
         for (ulid, mesh_hash, slice_, disposition, approval, signer, signed_at, note, stale_at,
-             stale_reason) in (await session.execute(
+             stale_reason, basis) in (await session.execute(
                 select(CostDecision.ulid, CostDecision.mesh_hash, literal_column(_BOARD_DECISION_SQL, type_=JSONB),
                        CostDecision.user_disposition, CostDecision.approval_status, CostDecision.approved_by_user_id,
                        CostDecision.approved_at, CostDecision.approval_note, CostDecision.stale_at,
-                       CostDecision.stale_reason)
+                       CostDecision.stale_reason, CostDecision.disposition_basis)
                 .where(CostDecision.ulid.in_(ulids), CostDecision.org_id == org_id))).all():
             now = datetime.now(timezone.utc)
             if stale_at is not None and stale_at.tzinfo is None:
@@ -1900,7 +2005,7 @@ async def _split_records(session: AsyncSession, org_id: str, split: dict) -> tup
                                "approved_at": signed_at.isoformat() if signed_at else None, "approval_note": note,
                                "is_stale": stale_at is not None and stale_at <= now, "stale_reason": stale_reason,
                                "stale_at": stale_at.isoformat() if stale_at else None,
-                               "user_disposition": disposition},
+                               "user_disposition": disposition, "disposition_basis": basis},
             }
     if ids:
         for aid, ulid, mesh_hash in (await session.execute(
@@ -1930,7 +2035,7 @@ CSV_HEADER = (
     "machine_hours_each,machine_hours_total,part_mass_kg_each,material_kg_total,"
     "unit_cost_usd,total_cost_usd,price_note,status,error,material_used_kg_each,material_used_kg_total,"
     "name,description,on_parts_list,current_price_usd_each,current_price_from,make_usd_each,make_on,"
-    "buy_usd_each,buy_from,saving_usd_each,saving_usd_total,"
+    "buy_usd_each,buy_from,saving_usd_each,saving_usd_total,current_price_lot,"
     "specs,supplier_must_hold,outcome,signed_off_by,signed_off_at,signoff_out_of_date\n"
 )
 
@@ -1946,8 +2051,9 @@ def _buy_from(buy: Optional[dict]) -> Optional[str]:
         return _PRICE_FROM.get(buy.get("source"))
     proc = buy.get("process")
     if not proc:
-        return "model price"
-    return f"{process_words(proc)} outside" + (" (a shop running your process)" if buy.get("same_process") else "")
+        return "outside estimate"
+    same = ", same process" if buy.get("same_process") else ""
+    return f"outside estimate ({process_words(proc)}{same})"
 
 
 def board_csv_rows(board: dict) -> Iterable[str]:
@@ -1962,11 +2068,15 @@ def board_csv_rows(board: dict) -> Iterable[str]:
             return f"{v:.6g}" if abs(v) < 1e6 else f"{v:.2f}"
         return csv_field(str(v))
 
+    def cash(v: Any) -> str:
+        return format(Decimal(str(v)).normalize(), "f") if isinstance(v, float) else f(v)
+
     yield CSV_HEADER
     for r in board["rows"]:
         route = r.get("route") or {}
         mat = r.get("material") or {}
         note = r.get("price_withheld") or ""
+        lot = (r.get("current_price") or {}).get("lot")
         if r.get("marginal") and r.get("unit_cost_usd") is not None:
             note = "your machine at marginal rate"
         yield ",".join([
@@ -1975,15 +2085,16 @@ def board_csv_rows(board: dict) -> Iterable[str]:
             f(route.get("machine")), f(route.get("owned")) if route else "",
             f(mat.get("name")), f(mat.get("declared")), f(r.get("quantity")),
             f(r.get("hours_each")), f(r.get("hours_total")), f(mat.get("mass_kg_each")), f(r.get("mass_kg_total")),
-            f(r.get("unit_cost_usd")), f(r.get("total_cost_usd")), f(note), f(r.get("status")),
+            cash(r.get("unit_cost_usd")), cash(r.get("total_cost_usd")), f(note), f(r.get("status")),
             f(plain_error(r.get("error"))),
             f(mat.get("used_kg_each")), f(r.get("used_kg_total")),
             f(r.get("name") or r.get("filename")), f(r.get("description")), f(r.get("listed")) if "listed" in r else "",
-            f((r.get("current_price") or {}).get("usd_each")),
+            cash((r.get("current_price") or {}).get("usd_each")),
             f(_PRICE_FROM.get((r.get("current_price") or {}).get("source"))),
-            f((r.get("make") or {}).get("unit_cost_usd")), f((r.get("make") or {}).get("machine")),
-            f((r.get("buy") or {}).get("unit_cost_usd")), f(_buy_from(r.get("buy"))),
-            f((r.get("saving") or {}).get("each")), f((r.get("saving") or {}).get("total")),
+            cash((r.get("make") or {}).get("unit_cost_usd")), f((r.get("make") or {}).get("machine")),
+            cash((r.get("buy") or {}).get("unit_cost_usd")), f(_buy_from(r.get("buy"))),
+            cash((r.get("saving") or {}).get("each")), cash((r.get("saving") or {}).get("total")),
+            f(f"{cash(lot['price_usd'])} per {lot['per']}") if lot else "",
             f("; ".join((r.get("specs") or {}).get("summary") or []) or None),
             f("; ".join((r.get("specs") or {}).get("supplier_must_hold") or []) or None),
             f(OUTCOME_WORDS.get(r.get("outcome"), r.get("outcome"))),

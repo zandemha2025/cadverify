@@ -20,12 +20,16 @@ here flips a cost band to ``validated``.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+import math
+from decimal import Decimal
+from typing import Any, Iterable, Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.models import PartContext
+from src.money import line_dollars
+from src.services.measurements import MAX_PRICE_USD, price_per_part
 
 logger = logging.getLogger("cadverify.part_context_service")
 
@@ -134,7 +138,6 @@ def validate_context(fields: dict) -> None:
 
 
 BUY_PRICE_SOURCES = ("you", "parts_list")
-MAX_BUY_PRICE_USD = 10_000_000
 
 
 def normalize_buy_price(value, *, source: str, run_id: Optional[str] = None) -> Optional[dict]:
@@ -163,21 +166,21 @@ def normalize_buy_price(value, *, source: str, run_id: Optional[str] = None) -> 
     each = value.get("usd_each")
     for name, v in (("price_usd", price), ("usd_each", each)):
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
-                              or not (0 < v <= MAX_BUY_PRICE_USD)):
-            raise ValueError(f"buy_price.{name} must be more than $0 and at most ${MAX_BUY_PRICE_USD:,}")
+                              or not (0 < v <= MAX_PRICE_USD)):
+            raise ValueError(f"buy_price.{name} must be more than $0 and at most ${MAX_PRICE_USD:,}")
     if price is None:
         if each is None:
             raise ValueError("buy_price needs usd_each or price_usd")
-        price = float(each) * per
+        price = float(Decimal(str(each)) * per)
     # Catalog unit prices and their lot totals must survive validation again on upsert.
-    if price > MAX_BUY_PRICE_USD:
-        raise ValueError(f"buy_price.price_usd must be at most ${MAX_BUY_PRICE_USD:,}")
-    if price / per < 0.000001:
-        raise ValueError("The smallest price we can save is $0.000001 per part.")
-    usd_each = round(price / per, 6)
+    if price > MAX_PRICE_USD:
+        raise ValueError(f"buy_price.price_usd must be at most ${MAX_PRICE_USD:,}")
+    usd_each = price_per_part(price, per)
+    if each is not None and abs(each - usd_each) > math.ulp(usd_each):
+        raise ValueError("The unit price and the lot price disagree. Check the price and the number of parts.")
     if source not in BUY_PRICE_SOURCES:
         raise ValueError(f"buy_price source must be one of {BUY_PRICE_SOURCES}")
-    return {"usd_each": usd_each, "price_usd": round(float(price), 6), "per": per, "source": source,
+    return {"usd_each": usd_each, "price_usd": float(price), "per": per, "source": source,
             "run_id": run_id, "updated_at": datetime.now(timezone.utc).isoformat()}
 
 
@@ -193,7 +196,7 @@ def annualized_cost(
     """
     if annual_volume is None or unit_cost is None:
         return None
-    return float(unit_cost) * annual_volume
+    return float(line_dollars(unit_cost, annual_volume))
 
 
 # ---------------------------------------------------------------------------
@@ -201,18 +204,35 @@ def annualized_cost(
 # ---------------------------------------------------------------------------
 
 
+async def lock_part_context(session: AsyncSession, org_id: str, mesh_hash: str) -> None:
+    """Serialize edits even before the first context row exists."""
+    key = "\x1f".join(("mesh", org_id, mesh_hash.lower()))
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))").bindparams(k=key))
+
+
 async def get_context(
-    session: AsyncSession, org_id: str, mesh_hash: str
+    session: AsyncSession, org_id: str, mesh_hash: str, *, for_edit: bool = False
 ) -> Optional[PartContext]:
     """The single declared context for a part in an org, or ``None``."""
-    return (
-        await session.execute(
-            select(PartContext).where(
-                PartContext.org_id == org_id,
-                PartContext.mesh_hash == mesh_hash,
-            )
-        )
-    ).scalars().first()
+    query = select(PartContext).where(PartContext.org_id == org_id, PartContext.mesh_hash == mesh_hash)
+    if for_edit:
+        await lock_part_context(session, org_id, mesh_hash)
+        # A long-running catalog worker can hold a version from before the lock.
+        query = query.execution_options(populate_existing=True)
+    return (await session.execute(query)).scalars().first()
+
+
+async def buy_prices_for(session: AsyncSession, org_id: str, part_keys: Iterable[str]) -> dict[str, dict]:
+    """``{mesh_hash: buy_price}`` stored on the parts' declared contexts."""
+    keys = sorted({k for k in part_keys if k})
+    if not keys:
+        return {}
+    rows = (await session.execute(
+        select(PartContext.mesh_hash, PartContext.buy_price)
+        .where(PartContext.org_id == org_id, PartContext.mesh_hash.in_(keys), PartContext.buy_price.isnot(None))
+    )).all()
+    # Unreadable prices must fail review. Only a missing price can match an unpriced order.
+    return {h: p if isinstance(p, dict) else {} for h, p in rows if p is not None}
 
 
 async def list_contexts(session: AsyncSession, org_id: str) -> list:
@@ -256,7 +276,7 @@ async def upsert_context(
         from src.costing.part_specs import normalize_part_specs
 
         fields = {**fields, "part_specs": normalize_part_specs(fields.get("part_specs"))}
-    row = await get_context(session, org_id, mesh_hash)
+    row = await get_context(session, org_id, mesh_hash, for_edit=True)
     if row is None:
         row = PartContext(
             org_id=org_id,

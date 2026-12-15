@@ -624,7 +624,7 @@ async def latest_records(session: AsyncSession, org_id: str, keys: Optional[Iter
 
     stmt = (
         select(CostDecision.mesh_hash, CostDecision.ulid, CostDecision.filename, CostDecision.label,
-               CostDecision.created_at, CostDecision.result_json)
+               CostDecision.created_at, CostDecision.result_json, CostDecision.user_disposition)
         .where(CostDecision.org_id == org_id, current_price_clause())
         .distinct(CostDecision.mesh_hash)
         .order_by(CostDecision.mesh_hash, CostDecision.created_at.desc(), CostDecision.id.desc())
@@ -635,10 +635,10 @@ async def latest_records(session: AsyncSession, org_id: str, keys: Optional[Iter
             return {}
         stmt = stmt.where(CostDecision.mesh_hash.in_(keys))
     out = {}
-    for mesh_hash, ulid, filename, label, created_at, result in (await session.execute(stmt)).all():
+    for mesh_hash, ulid, filename, label, created_at, result, outcome in (await session.execute(stmt)).all():
         out[mesh_hash] = {"id": ulid, "filename": filename, "label": label,
                           "created_at": created_at.isoformat() if created_at else None,
-                          "result_json": result or {}}
+                          "result_json": result or {}, "user_disposition": outcome}
     return out
 
 

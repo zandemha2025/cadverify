@@ -107,6 +107,7 @@ async def test_the_listed_material_is_priced_and_in_house_means_cheaper(world):
     assert cheap["could_make"]["machine"] == "Haas VF-2" and cheap["could_make"]["times"] > 1
     assert cheap["reason"].startswith("Could make in-house at $") and "× the buy price" in cheap["reason"]
     assert cheap["unit_cost_usd"] == 0.5
+    assert cheap["current_price"]["lot"] == {"price_usd": 50, "per": 100}
 
     # oo-14: the Make or buy tab names the machine of yours, at the part's listed quantity.
     from src.api.catalog import router as catalog_router
@@ -134,9 +135,13 @@ async def test_the_listed_material_is_priced_and_in_house_means_cheaper(world):
         ctx = (await s.execute(text(
             "SELECT buy_price, annual_volume FROM part_contexts WHERE org_id = :o AND mesh_hash = :h"),
             {"o": world["org"], "h": dear["part_key"]})).one()
+        lot = (await s.execute(text(
+            "SELECT buy_price FROM part_contexts WHERE org_id = :o AND mesh_hash = :h"),
+            {"o": world["org"], "h": cheap["part_key"]})).scalar_one()
         stale = (await s.execute(text("SELECT stale_at FROM cost_decisions WHERE ulid = :u"),
                                  {"u": dear["cost_decision_id"]})).scalar_one()
     assert ctx[0]["source"] == "parts_list" and ctx[0]["usd_each"] == 5000.0 and ctx[1] == 200
+    assert (lot["price_usd"], lot["per"], lot["usd_each"]) == (50, 100, 0.5)
     assert stale is None
     # buyer-18: a part the list doesn't name takes the run's Quantity as its yearly volume.
     async with eng.get_session_factory()() as s:

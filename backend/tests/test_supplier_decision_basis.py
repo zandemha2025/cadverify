@@ -1,0 +1,353 @@
+"""A signature belongs to the supplier terms actually recorded."""
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from fastapi import HTTPException
+
+from src.db.models import CostDecision
+from src.services import audit_service, cost_decision_service as cd, part_context_service as pcs
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+def saved(monkeypatch):
+    decision = CostDecision(
+        ulid="check", org_id="shop", mesh_hash="f" * 64, user_disposition="supplier", disposition_note="Keep",
+        approval_status="approved", approved_by_user_id=8, approved_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+        disposition_basis={"supplier": True, "quantity": 100, "usd_each": 0.004, "price_source": "you"},
+    )
+    context = SimpleNamespace(buy_price={"usd_each": 0.05, "source": "you"}, annual_volume=200)
+    monkeypatch.setattr(cd, "get_owned", AsyncMock(return_value=decision))
+    monkeypatch.setattr(pcs, "get_context", AsyncMock(return_value=context))
+    monkeypatch.setattr(audit_service, "emit_event", AsyncMock())
+    return decision, context, AsyncMock()
+
+
+@pytest.mark.parametrize("was,now", [(0.004, 0.05), (0.004, None), (None, 0.05), (None, None)])
+async def test_retry_and_note_edit_preserve_the_earlier_supplier_terms(saved, was, now):
+    decision, ctx, db = saved
+    ctx.buy_price = {"usd_each": now, "source": "you"} if now else None
+    decision.disposition_basis.update(usd_each=was, price_source="you" if was else None)
+    original = decision.disposition_basis.copy()
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", note="Keep")
+    assert decision.disposition_basis == original and decision.approval_status == "approved"
+    db.commit.assert_not_awaited()
+    audit_service.emit_event.assert_not_awaited()
+
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", note="Updated note")
+    assert decision.disposition_basis == original and decision.approval_status == "unreviewed"
+    assert decision.approved_at is None and decision.approved_by_user_id is None
+    assert decision.disposition_note == "Updated note"
+    db.commit.assert_awaited_once()
+    audit_service.emit_event.assert_awaited_once()
+    event = audit_service.emit_event.await_args.kwargs["detail"]
+    assert event["previous_basis"] == event["disposition_basis"] == original and event["approval_reopened"]
+
+
+async def test_explicit_supplier_recording_takes_the_new_price_and_reopens_review(saved):
+    decision, _, db = saved
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=100, note="Keep")
+    assert decision.approval_status == "unreviewed"
+    assert decision.disposition_basis == {"supplier": True, "quantity": 100, "usd_each": 0.05, "price_source": "you"}
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=100, note="Keep")
+    db.commit.assert_awaited_once()
+    audit_service.emit_event.assert_awaited_once()
+
+
+async def test_first_supplier_recording_can_use_declared_volume(saved):
+    decision, _, db = saved
+    decision.user_disposition = None
+    decision.disposition_basis = None
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier")
+    assert decision.disposition_basis == {"supplier": True, "quantity": 200, "usd_each": 0.05, "price_source": "you"}
+
+
+@pytest.mark.parametrize("amount,source", [(0.05, "you"), (0.004, "parts_list"), (None, None)])
+async def test_approval_does_not_move_a_signature_to_new_supplier_terms(saved, amount, source):
+    decision, ctx, db = saved
+    ctx.buy_price = {"usd_each": amount, "source": source} if amount else None
+    original = (decision.approved_at, decision.approved_by_user_id, decision.approval_note)
+    with pytest.raises(HTTPException) as exc:
+        await cd.approve_owned(db, "check", 9, note="Change review")
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "supplier_basis_changed"
+    assert (decision.approved_at, decision.approved_by_user_id, decision.approval_note) == original
+    db.commit.assert_not_awaited()
+
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=100)
+    assert decision.approval_status == "unreviewed"
+    assert decision.disposition_basis["usd_each"] == amount
+    await cd.approve_owned(db, "check", 9, note="Reviewed these terms")
+    assert decision.approval_status == "approved" and decision.approved_by_user_id == 9
+    assert decision.approval_note == "Reviewed these terms"
+
+
+@pytest.mark.parametrize("basis", [None, {}, {"supplier": True}, {"supplier": True, "quantity": 100}])
+async def test_missing_terms_cannot_be_signed_as_an_explicit_unpriced_choice(saved, basis):
+    decision, ctx, db = saved
+    ctx.buy_price = None
+    decision.disposition_basis = basis
+    with pytest.raises(HTTPException) as exc:
+        await cd.approve_owned(db, "check", 9)
+    assert exc.value.status_code == 409
+    db.commit.assert_not_awaited()
+
+
+async def test_approval_rechecks_the_locked_record_after_a_context_update(saved):
+    decision, ctx, db = saved
+    ctx.buy_price = {"usd_each": 0.004, "source": "you"}
+    decision.stale_at = datetime(2026, 10, 2, tzinfo=timezone.utc)
+    decision.stale_reason = "part_specs_changed"
+    with pytest.raises(HTTPException) as exc:
+        await cd.approve_owned(db, "check", 9)
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "decision_stale"
+    db.commit.assert_not_awaited()
+
+
+async def test_record_detail_marks_a_previous_signature_without_expiring_the_engine_price(saved, monkeypatch):
+    from src.api.cost_decisions import _signoff_fields
+    from src.services import signoff_service as so
+
+    decision, ctx, db = saved
+    monkeypatch.setattr(so, "names_for", AsyncMock(return_value={8: "Reviewer"}))
+    fields = await _signoff_fields(db, decision)
+    assert fields["signoff"]["stale"] is True
+    assert fields["supplier_basis_changed"] is True
+    assert fields["signoff"]["stale_reason"] == "supplier_basis_changed"
+    assert fields["signoff"]["by"] == "Reviewer"
+    assert not cd.governance_fields(decision)["is_stale"]
+    ctx.buy_price = {"usd_each": 0.004, "source": "you"}
+    fields = await _signoff_fields(db, decision)
+    assert not fields["supplier_basis_changed"] and not fields["signoff"]["stale"]
+
+
+async def test_supplier_history_checks_each_price_on_a_page_with_one_context_read(saved):
+    decision, _, db = saved
+    other = CostDecision(
+        ulid="other", org_id=decision.org_id, mesh_hash=decision.mesh_hash, user_disposition="supplier",
+        disposition_basis={**decision.disposition_basis, "usd_each": 0.05},
+    )
+    unsigned = CostDecision(ulid="setup", org_id="shop", user_disposition="inhouse")
+    assert await cd.changed_supplier_records(db, [unsigned]) == set()
+    db.execute.assert_not_awaited()
+    data = Mock()
+    data.all.return_value = [(decision.mesh_hash, {"usd_each": 0.05, "source": "you"})]
+    db.execute.return_value = data
+    changed = await cd.changed_supplier_records(db, [decision, other, unsigned])
+    assert changed == {"check"}
+    for record in [decision, other, unsigned]:
+        record.created_at = decision.approved_at
+        listed = cd._list_item(record, supplier_changed=record.ulid in changed)
+        assert ("supplier_basis_changed" in listed) == (record is decision)
+    db.execute.assert_awaited_once()
+
+
+@pytest.mark.parametrize("price,changed", [
+    ({"usd_each": 0.004, "source": "you"}, False),
+    ({"usd_each": 0.0049, "source": "you"}, True),
+    ({"usd_each": 0.004, "source": "parts_list"}, True),
+    (None, True),
+])
+async def test_private_exports_keep_signed_terms_but_flag_a_supplier_change(saved, monkeypatch, price, changed):
+    import csv
+    import io
+    import json
+    from inspect import unwrap
+
+    from src.api.cost_decisions import export_cost_csv, export_cost_json
+    from src.services import rate_card_basis
+
+    decision, ctx, db = saved
+    ctx.buy_price = price
+    decision.filename = "plate.step"
+    decision.result_json = {"estimates": [{
+        "quantity": 100, "process": "cnc_3axis", "material": "AL", "unit_cost_usd": 1.5,
+        "line_items": {"machine": 1.5}, "drivers": [],
+    }]}
+    fields = dict(decision_id=decision.ulid, request=None, user=SimpleNamespace(user_id=8), session=db)
+    for stale in (False, True):
+        rates = {"out_of_date": stale, "text": "Rates changed."}
+        monkeypatch.setattr(rate_card_basis, "basis_for", AsyncMock(return_value={decision.ulid: rates}))
+        reply = await unwrap(export_cost_json)(**fields, response=None)
+        gov = json.loads(reply.body)["governance"]
+        assert gov.get("supplier_basis_changed", False) is changed
+        assert gov["disposition_basis"] == decision.disposition_basis
+        assert gov["approval_status"] == "approved" and gov["is_stale"] is False
+        reply = await unwrap(export_cost_csv)(**fields)
+        row, = csv.DictReader(io.StringIO(reply.body.decode("utf-8-sig")))
+        assert row["out_of_date"] == str(changed or stale)
+        assert ("supplier price" in row["out_of_date_reason"].lower()) is changed
+        assert ("Rates changed." in row["out_of_date_reason"]) is stale
+        assert json.loads(row["disposition_basis"]) == decision.disposition_basis
+        assert row["approval_status"] == "approved" and row["unit_cost_usd"] == "1.5"
+    db.commit.assert_not_awaited()
+
+
+async def test_private_pdf_cache_follows_supplier_review_and_recovers_the_original_after_restore(saved, monkeypatch):
+    from src.services import cost_pdf_service as pdf, length_units, rate_card_basis, signoff_service
+
+    decision, ctx, db = saved
+    decision.filename = "plate.step"
+    decision.file_type = "step"
+    decision.created_at = decision.approved_at
+    decision.result_json = {}
+    found = Mock()
+    found.scalar_one_or_none.return_value = decision
+    db.execute.return_value = found
+    monkeypatch.setattr(rate_card_basis, "basis_for", AsyncMock(return_value={}))
+    monkeypatch.setattr(length_units, "length_unit_for", AsyncMock(return_value="mm"))
+    monkeypatch.setattr(signoff_service, "names_for", AsyncMock(return_value={8: "Reviewer"}))
+    cache = {}
+    store = SimpleNamespace(exists=cache.__contains__, get=cache.__getitem__,
+                            put=lambda key, value, **kwargs: cache.__setitem__(key, value))
+    monkeypatch.setattr(pdf, "_pdf_store", lambda: store)
+    render = AsyncMock(side_effect=lambda _, html: html.encode())
+    monkeypatch.setattr(pdf, "generate_cost_pdf", render)
+
+    async def read(price):
+        ctx.buy_price = price
+        raw, _ = await pdf.get_or_generate_cost_pdf(decision.ulid, 8, db)
+        return raw.decode()
+
+    price = {"usd_each": 0.004, "source": "you"}
+    original = await read(price)
+    changed = await read({"usd_each": 0.05, "source": "you"})
+    assert changed != original and "Prior approval" in changed and "Out of date." in changed
+    assert "Out of date." not in original and "Prior approval" not in original
+    assert "Review the supplier price" in changed and "$0.05" not in changed
+    assert all("100 parts" in page and "$0.004 each" in page and "entered manually" in page
+               for page in (original, changed))
+    assert await read(None) == changed
+    assert await read(price) == original
+    assert len(cache) == render.await_count == 2
+
+
+@pytest.mark.parametrize("current", [
+    None, {"usd_each": 0.0049, "source": "you"}, {"usd_each": 0.004, "source": "parts_list"},
+])
+async def test_recording_requires_the_supplier_terms_the_buyer_reviewed(saved, current):
+    decision, ctx, db = saved
+    before = cd.governance_fields(decision)
+    ctx.buy_price = current
+    with pytest.raises(HTTPException) as exc:
+        await cd.set_disposition_owned(db, "check", 7, disposition="supplier", note="Revised", quantity=100,
+                                       expected_supplier={"usd_each": 0.004, "source": "you"})
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "supplier_price_changed"
+    db.commit.assert_not_awaited()
+    audit_service.emit_event.assert_not_awaited()
+    assert cd.governance_fields(decision) == before
+
+    reviewed = current or {"usd_each": None, "source": None}
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", note="Revised", quantity=100,
+                                   expected_supplier=reviewed)
+    assert decision.approval_status == "unreviewed"
+    assert decision.disposition_basis["usd_each"] == reviewed["usd_each"]
+    assert decision.disposition_basis["price_source"] == reviewed["source"]
+    db.commit.assert_awaited_once()
+
+
+async def test_an_unpriced_choice_does_not_pick_up_a_price_entered_in_another_tab(saved):
+    decision, _, db = saved
+    decision.user_disposition = None
+    decision.disposition_basis = None
+    with pytest.raises(HTTPException) as exc:
+        await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=100,
+                                       expected_supplier={"usd_each": None, "source": None})
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "supplier_price_changed"
+    assert decision.user_disposition is None and decision.disposition_basis is None
+    db.commit.assert_not_awaited()
+
+
+def _review(decision):
+    fields = cd.governance_fields(decision)
+    return {key: fields[key] for key in ("disposition_updated_at", "approved_at")}
+
+
+@pytest.mark.parametrize("change", ["price", "source", "quantity", "note", "withdraw"])
+async def test_a_signer_must_review_a_replacement_decision_even_at_the_same_price(saved, change):
+    decision, ctx, db = saved
+    decision.approval_status = "unreviewed"
+    decision.approved_by_user_id = decision.approved_at = None
+    decision.disposition_updated_at = datetime(2026, 1, 1, microsecond=101, tzinfo=timezone.utc)
+    reviewed = _review(decision)
+    if change != "price":
+        ctx.buy_price = {"usd_each": 0.004, "source": "parts_list" if change == "source" else "you"}
+    await cd.set_disposition_owned(db, "check", 7, disposition=None if change == "withdraw" else "supplier",
+                                   quantity=500 if change == "quantity" else 100,
+                                   note="Updated" if change == "note" else "Keep")
+    actual = cd.governance_fields(decision)
+    assert actual["disposition_updated_at"] != reviewed["disposition_updated_at"]
+    db.commit.reset_mock()
+    with pytest.raises(HTTPException) as exc:
+        await cd.approve_owned(db, "check", 9, expected_review=reviewed)
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "decision_changed"
+    db.commit.assert_not_awaited()
+    assert cd.governance_fields(decision) == actual
+    if change != "withdraw":
+        await cd.approve_owned(db, "check", 9, expected_review=_review(decision))
+        assert decision.approved_by_user_id == 9
+
+
+@pytest.mark.parametrize("action", ["sign", "reopen", "withdraw", "replace", "note"])
+async def test_a_new_signature_survives_an_action_from_an_older_tab(saved, action):
+    decision, ctx, db = saved
+    ctx.buy_price = {"usd_each": 0.004, "source": "you"}
+    reviewed = _review(decision)
+    decision.approved_at = decision.approved_at.replace(microsecond=1)
+    decision.approved_by_user_id = 10
+    current = cd.governance_fields(decision)
+    with pytest.raises(HTTPException) as exc:
+        if action == "sign":
+            await cd.approve_owned(db, "check", 9, expected_review=reviewed)
+        elif action == "reopen":
+            await cd.reopen_owned(db, "check", 9, expected_review=reviewed)
+        else:
+            await cd.set_disposition_owned(db, "check", 9, disposition=None if action == "withdraw" else "supplier",
+                                           note="Updated", quantity=500 if action == "replace" else None,
+                                           expected_review=reviewed)
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "decision_changed"
+    db.commit.assert_not_awaited()
+    audit_service.emit_event.assert_not_awaited()
+    assert cd.governance_fields(decision) == current
+
+
+async def test_replaying_an_identical_choice_after_a_lost_reply_writes_only_once(saved):
+    decision, _, db = saved
+    reviewed = _review(decision)
+    for _ in range(2):
+        await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=50, note="Keep",
+                                       expected_review=reviewed, expected_supplier={"usd_each": 0.05, "source": "you"})
+    db.commit.assert_awaited_once()
+    audit_service.emit_event.assert_awaited_once()
+
+
+@pytest.mark.parametrize("action", ["retry_reopen", "edit_note"])
+async def test_review_does_not_revoke_a_separate_quote_request(saved, action):
+    decision, _, db = saved
+    decision.share_short_id = "open"
+    decision.is_public = True
+    decision.share_created_by = 14
+    if action == "retry_reopen":
+        decision.approval_status = "unreviewed"
+        decision.approved_at = None
+        decision.approved_by_user_id = None
+        await cd.reopen_owned(db, "check", 7)
+    else:
+        await cd.set_disposition_owned(db, "check", 7, disposition="supplier", note="New internal note")
+    assert decision.approval_status == "unreviewed"
+    assert decision.is_public and decision.share_short_id == "open"
+    assert decision.share_revoked_at is None
+
+
+async def test_unknown_price_is_not_an_explicit_unpriced_choice(saved):
+    decision, _, db = saved
+    decision.disposition_basis.update(usd_each=None, price_source=None)
+    rows = Mock()
+    db.execute.return_value = rows
+    for value in ["corrupt", [], False, 0]:
+        rows.all.return_value = [(decision.mesh_hash, value)]
+        assert await cd.changed_supplier_records(db, [decision]) == {"check"}
+    rows.all.return_value = [(decision.mesh_hash, None)]
+    assert await cd.changed_supplier_records(db, [decision]) == set()
