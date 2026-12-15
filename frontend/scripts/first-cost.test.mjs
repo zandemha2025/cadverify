@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertSearchTarget, assertTransfer, checkUnitColumn, expectedPrices, expectedUnit } from "./first-cost.mjs";
+import { assertSavedShop, assertSearchTarget, assertTransfer, checkUnitColumn, expectedPrices, expectedUnit } from "./first-cost.mjs";
 
 const blank = { quantity: 10000, process: "investment_casting", unit_cost_usd: 1.75,
   finish_machining_excluded: { per_part_usd: 0.4, once_usd: 21 } };
@@ -76,4 +76,22 @@ test("a saved fractional price agrees with every exported line to the fourth pla
   assert.equal(expectedUnit(0.004), "$0.004");
   assert.equal(expectedUnit(1.021), "$1.021");
   assert.equal(expectedUnit(10), "$10.00");
+});
+
+test("the Make proof catches machine pricing, delivery and cost evidence leaking into the outside choice", () => {
+  const shop = { material: "6061", unit: 19.7301, own: 46.71 };
+  const view = { amount: "$19.7301", row: "$19.7301", subtitle: "3-axis milling · 6061 · outside · 7–10 days",
+    detail: "Job shop · 7–10 days at 100. Your choice, outside" };
+  assertSavedShop(view, shop);
+  for (const bad of [
+    { amount: "$46.71" }, { amount: "$19.73" }, { row: "$46.71" }, { row: "Not priced" },
+    { subtitle: "3-axis milling · PA12 · outside · 7–10 days" }, { subtitle: "6061 · in-house · 7–10 days" },
+    { subtitle: "6061 · outside · 2–3 days" }, { detail: "2–3 days" },
+    { detail: view.detail + " Could be $38.52–$55.42" }, { detail: view.detail + " Fixture mill" },
+  ]) assert.throws(() => assertSavedShop({ ...view, ...bad }, shop));
+  const gone = { amount: "Not priced", row: "Not priced", subtitle: "3-axis milling · 6061 · outside",
+    detail: "Your choice, outside" };
+  assertSavedShop(gone, { ...shop, unit: null });
+  for (const bad of [{ amount: view.amount }, { row: "$46.71" }, { detail: view.detail }, { subtitle: view.subtitle }])
+    assert.throws(() => assertSavedShop({ ...gone, ...bad }, { ...shop, unit: null }));
 });

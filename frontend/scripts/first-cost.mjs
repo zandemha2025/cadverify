@@ -407,6 +407,22 @@ async function checkAsymmetricRange({ page, base, metal, target, selected, frame
   }
 }
 
+export function assertSavedShop({ amount, row, subtitle, detail }, { unit, material, own }) {
+  const expected = unit == null ? "Not priced" : money(unit);
+  assert.equal(amount, expected);
+  assert.equal(row, expected);
+  assert(subtitle.includes(material + " · outside"));
+  assert.match(detail, /your choice, outside/i);
+  const evidence = subtitle + " " + detail;
+  assert(!evidence.includes(money(own)));
+  assert.doesNotMatch(evidence, /Could be|Fixture mill|machine time|2–3 days/i);
+  if (unit == null) assert.doesNotMatch(evidence, /\d+ days|job shop/i);
+  else {
+    assert(subtitle.endsWith("7–10 days"));
+    assert(detail.includes("Job shop · 7–10 days at 100"));
+  }
+}
+
 // The saved part has no declared machine. Exercise a job shop using the same
 // operation on a read-only response, with no supplier or disposition write.
 async function checkJobShop({ page, base, metal, frame, fits, visit }) {
@@ -417,6 +433,8 @@ async function checkJobShop({ page, base, metal, frame, fits, visit }) {
   const [row] = rows;
   const { process, material, unit_cost_usd: own } = row;
   const unit = 19.73;
+  const savedRate = 19.7301;
+  let state = "decide";
   const watch = request => {
     if (request.method() !== "GET" && request.url().startsWith(endpoint)) writes++;
   };
@@ -432,13 +450,22 @@ async function checkJobShop({ page, base, metal, frame, fits, visit }) {
     assert.deepEqual(decision, metal.stored.decision);
     const basis = "outside_cheaper";
     const delivery = { lead_low_days: 7, lead_high_days: 10 };
-    const shop = { process, material, unit_cost_usd: unit, ...delivery };
+    const shop = { process, material, unit_cost_usd: state === "decide" ? unit : savedRate, ...delivery };
     const machine = { process, material, unit_cost_usd: own, machine: "Fixture mill",
       low_usd: row.confidence.low_usd, high_usd: row.confidence.high_usd, lead_low_days: 2, lead_high_days: 3 };
     decision.recommendation["100"] = { ...shop, dfm_ready: true, dfm_verdict: "pass",
       same_process_outside: true, in_house: false, basis };
     decision.options = { ...decision.options, 100: { in_house: machine, outside: {
       ...shop, same_process: true, low_usd: 14.21, high_usd: 23.84 }, pick: "outside", basis } };
+    if (state !== "decide") {
+      data.user_disposition = "outside";
+      data.disposition_basis = { process, material, quantity: 100 };
+      if (state === "withdrawn") {
+        decision.recommendation["100"] = { ...machine, dfm_ready: true, dfm_verdict: "pass",
+          in_house: true, basis: "in_house_only" };
+        decision.options["100"] = { in_house: machine, outside: null, pick: "in_house", basis: "in_house_only" };
+      }
+    }
     reads++;
     await route.fulfill({ response, json: data });
   };
@@ -471,8 +498,37 @@ async function checkJobShop({ page, base, metal, frame, fits, visit }) {
       assert((await top.innerText()).includes(money(unit)));
     }
     assert(reads > 0);
+    const saved = [];
+    for (const condition of ["saved", "withdrawn"]) {
+      state = condition;
+      const previous = reads;
+      await visit(path.replace("lens=decide", "lens=make"));
+      const choice = top.locator(".fig").filter({ hasText: /your choice at 100/i });
+      const method = sheet.getByRole("button", { name: /^3-axis milling.*your choice/i });
+      await choice.waitFor();
+      assert(reads > previous);
+      if (await method.getAttribute("aria-pressed") !== "true") await method.click();
+      const details = sheet.locator(".det").filter({ hasText: /your choice, outside/i });
+      await details.waitFor();
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: width === 320 ? 770 : 900 });
+        await choice.scrollIntoViewIfNeeded();
+        await frame("finished-job-" + condition + "-" + width);
+        await method.scrollIntoViewIfNeeded();
+        await frame("finished-job-" + condition + "-row-" + width);
+        const shown = {
+          amount: await choice.locator("b.num").innerText(),
+          subtitle: await choice.locator("small").innerText(),
+          row: await method.locator(".c.num").innerText(),
+          detail: await details.innerText(),
+        };
+        assertSavedShop(shown, { unit: condition === "saved" ? savedRate : null, material, own });
+        await fits();
+        saved.push({ condition, width, ...shown });
+      }
+    }
     assert.equal(writes, 0);
-    return { fixture: true, own, unit, days: [7, 10], widths, writes };
+    return { fixture: true, own, unit, days: [7, 10], widths, writes, saved };
   } finally {
     page.off("request", watch);
     await page.unroute(endpoint, fixture);
