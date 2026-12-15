@@ -300,11 +300,6 @@ async def approve_cost_decision(
     """
     d = await svc.get_owned(session, decision_id, user.user_id)
     await _require_signoff_role(session, d, user)
-    if svc.governance_fields(d).get("is_stale"):
-        raise HTTPException(status_code=409, detail={
-            "code": "decision_stale",
-            "message": "This record is out of date: what it was computed from changed. "
-                       "Check the part again, then sign off the new record."})
     d = await svc.approve_owned(session, decision_id, user.user_id, note=body.note)
     return {
         "id": d.ulid,

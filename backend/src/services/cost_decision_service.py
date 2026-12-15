@@ -692,6 +692,30 @@ def _clean_note(note: Optional[str]) -> Optional[str]:
     return note[:1000]
 
 
+async def _lock_review_inputs(session: AsyncSession, ulid: str, user_id: int) -> CostDecision:
+    """Take the same mesh lock as a context edit before locking the decision."""
+    from src.services.usage_access import lock_key
+
+    saved = await get_owned(session, ulid, user_id)
+    if saved.mesh_hash:
+        await lock_key(session, "mesh", saved.org_id, saved.mesh_hash.lower())
+    return await get_owned(session, ulid, user_id, lock=True)
+
+
+async def supplier_terms_match(session: AsyncSession, d: CostDecision) -> bool:
+    """The recorded quantity may differ from yearly demand. Compare the part's current price."""
+    from src.services import part_context_service as pcs
+    from src.services.signoff_service import supplier_basis_matches
+
+    if d.user_disposition != "supplier":
+        return True
+    if not d.mesh_hash or not isinstance(d.disposition_basis, dict):
+        return False
+    ctx = await pcs.get_context(session, d.org_id, d.mesh_hash)
+    basis = d.disposition_basis
+    return supplier_basis_matches(basis, basis.get("quantity", 0), ctx.buy_price if ctx is not None else None)
+
+
 async def approve_owned(
     session: AsyncSession,
     ulid: str,
@@ -700,8 +724,16 @@ async def approve_owned(
     note: Optional[str] = None,
 ) -> CostDecision:
     """Approve/sign off a saved decision in the caller's org."""
-    d = await get_owned(session, ulid, user_id, lock=True)
+    d = await _lock_review_inputs(session, ulid, user_id)
     require_usable_price(d)
+    if _is_stale(d):
+        raise HTTPException(status_code=409, detail={
+            "code": "decision_stale",
+            "message": "This record is out of date. Check the part again, then sign off the new record."})
+    if not await supplier_terms_match(session, d):
+        raise HTTPException(status_code=409, detail={
+            "code": "supplier_basis_changed",
+            "message": "Check the supplier price and quantity on the part and record the decision again before signing off."})
     d.approval_status = APPROVAL_APPROVED
     d.approved_by_user_id = user_id
     d.approved_at = datetime.now(timezone.utc)
@@ -864,7 +896,10 @@ async def set_disposition_owned(
             detail="Disposition note must be 1000 characters or fewer",
         )
 
-    d = await get_owned(session, ulid, user_id, lock=True)
+    if disposition == "supplier":
+        d = await _lock_review_inputs(session, ulid, user_id)
+    else:
+        d = await get_owned(session, ulid, user_id, lock=True)
     if disposition is not None:
         require_usable_price(d)
     clean_note = _clean_note(note) if disposition is not None else None

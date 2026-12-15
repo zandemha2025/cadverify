@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 
 from src.db.models import CostDecision
 from src.services import audit_service, cost_decision_service as cd, part_context_service as pcs
@@ -62,3 +63,44 @@ async def test_first_supplier_recording_can_use_declared_volume(saved):
     decision.disposition_basis = None
     await cd.set_disposition_owned(db, "check", 7, disposition="supplier")
     assert decision.disposition_basis == {"supplier": True, "quantity": 200, "usd_each": 0.05, "price_source": "you"}
+
+
+@pytest.mark.parametrize("amount,source", [(0.05, "you"), (0.004, "parts_list"), (None, None)])
+async def test_approval_does_not_move_a_signature_to_new_supplier_terms(saved, amount, source):
+    decision, ctx, db = saved
+    ctx.buy_price = {"usd_each": amount, "source": source} if amount else None
+    original = (decision.approved_at, decision.approved_by_user_id, decision.approval_note)
+    with pytest.raises(HTTPException) as exc:
+        await cd.approve_owned(db, "check", 9, note="Change review")
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "supplier_basis_changed"
+    assert (decision.approved_at, decision.approved_by_user_id, decision.approval_note) == original
+    db.commit.assert_not_awaited()
+
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=100)
+    assert decision.approval_status == "unreviewed"
+    assert decision.disposition_basis["usd_each"] == amount
+    await cd.approve_owned(db, "check", 9, note="Reviewed these terms")
+    assert decision.approval_status == "approved" and decision.approved_by_user_id == 9
+    assert decision.approval_note == "Reviewed these terms"
+
+
+@pytest.mark.parametrize("basis", [None, {}, {"supplier": True}, {"supplier": True, "quantity": 100}])
+async def test_missing_terms_cannot_be_signed_as_an_explicit_unpriced_choice(saved, basis):
+    decision, ctx, db = saved
+    ctx.buy_price = None
+    decision.disposition_basis = basis
+    with pytest.raises(HTTPException) as exc:
+        await cd.approve_owned(db, "check", 9)
+    assert exc.value.status_code == 409
+    db.commit.assert_not_awaited()
+
+
+async def test_approval_rechecks_the_locked_record_after_a_context_update(saved):
+    decision, ctx, db = saved
+    ctx.buy_price = {"usd_each": 0.004, "source": "you"}
+    decision.stale_at = datetime(2026, 10, 2, tzinfo=timezone.utc)
+    decision.stale_reason = "part_specs_changed"
+    with pytest.raises(HTTPException) as exc:
+        await cd.approve_owned(db, "check", 9)
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "decision_stale"
+    db.commit.assert_not_awaited()
