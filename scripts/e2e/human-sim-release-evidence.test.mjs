@@ -128,8 +128,8 @@ function completeReports() {
           },
           "ENT-04": {
             quantity: 12000,
-            unitCostUsd: 7.16,
-            annualExposureUsd: 85920,
+            unitCostUsd: 7.1636,
+            annualExposureUsd: 85963.20,
             basis: "decision.recommendation",
             withheldBeforeExactQuantity: true,
           },
@@ -213,6 +213,21 @@ test("calibration evidence rejects cross-process leakage, missing bands and insu
     const reports = completeReports();
     mutate(reports.enterprise.data.releaseEvidence.criticalPaths["ENT-02"]);
     assert.ok(validateCriticalEvidence(reports).problems.some((item) => item.requirementId === "ENT-02"));
+  }
+});
+
+test("the annual order reconciles the declared quantity and full unit rate to the cent", () => {
+  // SS316L powder, a $400 build, sintering, and a $17.50 setup for each full plate of 240.
+  const rate = 3.924 + (400 + 17.5) / 240 + 1.5;
+  const tenThousandths = Math.round(rate * 10000);
+  assert.equal(tenThousandths, 71636);
+  assert.equal(tenThousandths * 12000 / 10000, 85963.20);
+  for (const [unitCostUsd, annualExposureUsd] of [
+    [7.16, 85920], [7.1635, 85963.20], [7.1636, 85963.19], [7.2657, 87188.40], [110, 1320000],
+  ]) {
+    const reports = completeReports();
+    Object.assign(reports.enterprise.data.releaseEvidence.criticalPaths["ENT-04"], { unitCostUsd, annualExposureUsd });
+    assert.ok(validateCriticalEvidence(reports).problems.some(p => p.requirementId === "ENT-04"));
   }
 });
 

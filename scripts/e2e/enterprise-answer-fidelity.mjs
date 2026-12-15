@@ -23,11 +23,11 @@ const expected = {
   cubeSha256: "76923244d66efcbf1eb1639a26a6b4b6bd20fd73eaf44ad1b95268dddf61103a",
   cubeBytes: 19030,
   annualVolume: 12000,
-  annualizedUnitCostUsd: 7.16,
-  annualizedCostUsd: 85920,
+  annualizedUnitCostUsd: 7.1636,
+  annualizedCostUsd: 85963.20,
   singlePartHeadlineUsd: 110.00,
   // The portfolio row opens at the part page's quantity (5d2420eb): 100 before a yearly quantity is priced.
-  portfolioHeadline: { usd: 7.27, qty: 100 },
+  portfolioHeadline: { usd: 7.2657, qty: 100 },
   procurementThresholdsUsd: {
     engineerSelfServe: 25000,
     sourcingManager: 250000,
@@ -356,14 +356,14 @@ async function main() {
       const annualized = number(portfolio.annualized_cost_usd, "portfolio.annualized_cost_usd");
       const expectedAnnualized = unitCost * annualVolume;
       assert(annualVolume === expected.annualVolume, `annual volume drifted: ${annualVolume}`);
-      assert(approxEqual(unitCost, expected.annualizedUnitCostUsd), `exact-volume unit cost drifted: ${unitCost}`);
-      assert(approxEqual(annualized, expected.annualizedCostUsd), `annualized cost oracle drifted: ${annualized}`);
+      assert(unitCost === expected.annualizedUnitCostUsd, `exact-volume unit cost drifted: ${unitCost}`);
+      assert(annualized === expected.annualizedCostUsd, `annualized cost oracle drifted: ${annualized}`);
       assert(
         approxEqual(number(portfolio.single_part_unit_cost_usd, "portfolio.single_part_unit_cost_usd"), expected.singlePartHeadlineUsd),
         `single-part headline drifted: ${portfolio.single_part_unit_cost_usd}`,
       );
       assert(
-        approxEqual(number(portfolio.headline_unit_cost_usd, "portfolio.headline_unit_cost_usd"), expected.portfolioHeadline.usd) &&
+        number(portfolio.headline_unit_cost_usd, "portfolio.headline_unit_cost_usd") === expected.portfolioHeadline.usd &&
           portfolio.headline_qty === expected.portfolioHeadline.qty,
         `portfolio headline drifted: ${portfolio.headline_unit_cost_usd} @ ${portfolio.headline_qty}`,
       );
@@ -373,9 +373,9 @@ async function main() {
       );
       assert(basisQuantity === annualVolume, `annualized basis quantity drifted: ${basisQuantity}`);
       assert(portfolio.annualized_unit_cost_basis === "decision.recommendation", "annualized basis was not the engine recommendation");
-      assert(approxEqual(annualized, expectedAnnualized), `annualized cost mismatch: ${annualized} vs ${expectedAnnualized}`);
+      assert(annualized === expectedAnnualized, `annualized cost mismatch: ${annualized} vs ${expectedAnnualized}`);
       assert(
-        approxEqual(number(portfolio.expected_annualized_cost_usd, "portfolio.expected_annualized_cost_usd"), expectedAnnualized),
+        number(portfolio.expected_annualized_cost_usd, "portfolio.expected_annualized_cost_usd") === expectedAnnualized,
         "recorded expected annualized cost does not match unit * volume"
       );
       assert(portfolio.withheld_before_volume === true, "portfolio did not prove annualized exposure was withheld before volume");
