@@ -439,7 +439,7 @@ def _uncalibrate(est: dict) -> Optional[dict]:
         return None
     out = copy.deepcopy(est)
     out.pop("calibration", None)
-    out["unit_cost_usd"] = round(unit, 2)
+    out["unit_cost_usd"] = unit
     drivers = [d for d in out.get("drivers") or [] if isinstance(d, dict)]
     machine = next((d for d in drivers if d.get("name") == "machine_cost"), None)
     cycle = next((d for d in drivers if d.get("name") == "cycle_time"), None)
@@ -447,7 +447,7 @@ def _uncalibrate(est: dict) -> Optional[dict]:
     if machine is not None and m_before is not None:
         m_after = _num(machine.get("value"))
         if m_after is not None and _num(out.get("variable_cost_usd")) is not None:
-            out["variable_cost_usd"] = round(out["variable_cost_usd"] - (m_after - m_before), 2)
+            out["variable_cost_usd"] = round(out["variable_cost_usd"] - (m_after - m_before), 4)
         machine["value"] = m_before
         items = out.get("line_items")
         if isinstance(items, dict) and "machine" in items:
