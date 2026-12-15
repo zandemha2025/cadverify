@@ -1,6 +1,9 @@
-"""Dollar amounts shared by the job comparison, parts list and buyer report."""
+"""Dollar amounts shared by job comparisons, parts lists and annual demand."""
 import re
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
+
+
+MAX_PRICE_USD = 10_000_000
 
 
 def currency_columns(headers: list[str]) -> list[int]:
@@ -19,6 +22,36 @@ def price_per_part(lot_usd: float, per: int) -> float:
     if unit < Decimal("0.000001"):
         raise ValueError("The smallest price we can save is $0.000001 per part.")
     return float(unit)
+
+
+def matching_lot(unit: float, data: dict | None) -> dict | None:
+    """A rounded legacy unit price remains authoritative if the lot no longer matches."""
+    if not isinstance(data, dict):
+        return None
+    per, amount = data.get("per"), data.get("price_usd")
+    if type(per) is not int or per <= 1 or type(amount) not in (int, float) or not 0 < amount <= MAX_PRICE_USD:
+        return None
+    if float(Decimal(str(amount)) / per) != unit:
+        return None
+    return {"price_usd": float(amount), "per": per}
+
+
+def line_dollars(amount: float | Decimal, quantity: int, per: int = 1) -> Decimal:
+    """Multiply the declared lot before dividing. Round just once for each order or annual use."""
+    with localcontext() as ctx:
+        # A full assembly can contain (2**31 - 1) ** 2 units before multiplying by the price.
+        ctx.prec = 60
+        value = Decimal(str(amount)) * quantity / per
+        return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def annual_spend(price: dict | None, quantity: int | None) -> Decimal | None:
+    if not price or price.get("usd_each") is None or quantity is None:
+        return None
+    lot = matching_lot(price["usd_each"], price)
+    if lot:
+        return line_dollars(lot["price_usd"], quantity, lot["per"])
+    return line_dollars(price["usd_each"], quantity)
 
 
 def cell_number(raw: str, *, dollars: bool = False) -> Decimal:

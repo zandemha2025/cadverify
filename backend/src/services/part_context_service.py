@@ -28,7 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.models import PartContext
-from src.services.measurements import price_per_part
+from src.services.measurements import MAX_PRICE_USD, price_per_part
 
 logger = logging.getLogger("cadverify.part_context_service")
 
@@ -137,7 +137,6 @@ def validate_context(fields: dict) -> None:
 
 
 BUY_PRICE_SOURCES = ("you", "parts_list")
-MAX_BUY_PRICE_USD = 10_000_000
 
 
 def normalize_buy_price(value, *, source: str, run_id: Optional[str] = None) -> Optional[dict]:
@@ -166,15 +165,15 @@ def normalize_buy_price(value, *, source: str, run_id: Optional[str] = None) -> 
     each = value.get("usd_each")
     for name, v in (("price_usd", price), ("usd_each", each)):
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
-                              or not (0 < v <= MAX_BUY_PRICE_USD)):
-            raise ValueError(f"buy_price.{name} must be more than $0 and at most ${MAX_BUY_PRICE_USD:,}")
+                              or not (0 < v <= MAX_PRICE_USD)):
+            raise ValueError(f"buy_price.{name} must be more than $0 and at most ${MAX_PRICE_USD:,}")
     if price is None:
         if each is None:
             raise ValueError("buy_price needs usd_each or price_usd")
         price = float(Decimal(str(each)) * per)
     # Catalog unit prices and their lot totals must survive validation again on upsert.
-    if price > MAX_BUY_PRICE_USD:
-        raise ValueError(f"buy_price.price_usd must be at most ${MAX_BUY_PRICE_USD:,}")
+    if price > MAX_PRICE_USD:
+        raise ValueError(f"buy_price.price_usd must be at most ${MAX_PRICE_USD:,}")
     usd_each = price_per_part(price, per)
     if each is not None and abs(each - usd_each) > math.ulp(usd_each):
         raise ValueError("The unit price and the lot price disagree. Check the price and the number of parts.")

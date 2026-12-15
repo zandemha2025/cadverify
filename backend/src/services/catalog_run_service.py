@@ -33,7 +33,7 @@ import io
 import os
 import re
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP, localcontext
+from decimal import Decimal
 from typing import Any, Iterable, Optional, overload
 
 from sqlalchemy import and_, literal_column, select
@@ -43,7 +43,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.costing.price_scope import eligible, priced_result
 from src.db.models import Analysis, Batch, BatchItem, CostDecision
 from src.services.direct_upload_service import DirectUploadPreparationValidationError
-from src.services.measurements import cell_number, currency_columns, declares_usd, headline_saving, price_per_part, unit_dollars
+from src.services.measurements import (
+    MAX_PRICE_USD, cell_number, currency_columns, declares_usd, headline_saving, line_dollars,
+    matching_lot, price_per_part, unit_dollars,
+)
 from src.services.parts_list_specs import SPEC_COLUMN_NAMES, plain_cell, spec_columns
 
 MATERIAL_CLASSES = ("polymer", "aluminum", "steel", "stainless", "titanium")
@@ -154,7 +157,6 @@ _PRICE_UNITS = {
 _PRICE_HEADERS = ("current price", "current_price", "current price (usd)", "current price usd", "buy price",
                   "buy_price", "price", "price (usd)", "current cost", "purchase price", "current_price_lot", *_PRICE_UNITS)
 _PER_HEADERS = ("per", "price per", "price_per", "per qty", "price unit", "pricing unit", "price uom")
-MAX_PRICE_USD = 10_000_000
 _EACH_WORDS = {"each", "ea", "ea.", "pc", "pcs", "piece", "pieces", "unit", "units", "part"}
 # What purchasing writes in a price or quantity cell it doesn't know yet: read as blank.
 _NOT_KNOWN_WORDS = {"-", "--", "—", "–", "n/a", "na", "n.a.", "tbd", "tba", "tbc", "?", "none", "unknown",
@@ -981,7 +983,7 @@ def derive_part_row(
         unit_cost = _num(est.get("unit_cost_usd"))
         if est.get("dfm_ready", True) and unit_cost is not None:
             row["unit_cost_usd"] = unit_cost
-            row["total_cost_usd"] = _line_total(unit_cost, qty)
+            row["total_cost_usd"] = float(line_dollars(unit_cost, qty))
         else:
             blockers = est.get("dfm_blockers") or []
             row["price_withheld"] = _first_sentence(blockers[0]) if blockers else "Not makeable as drawn on this route"
@@ -1025,18 +1027,6 @@ def _bucket_rule() -> str:
 BUCKET_RULE = _bucket_rule()
 
 
-def _matching_lot(unit: float, data: Optional[dict]) -> Optional[dict]:
-    """Historical unit prices rounded before saving. Never substitute a different price on replay."""
-    if not isinstance(data, dict):
-        return None
-    per, amount = data.get("per"), _num(data.get("price_usd"))
-    if not isinstance(per, int) or per <= 1 or not amount or not 0 < amount <= MAX_PRICE_USD:
-        return None
-    if float(Decimal(str(amount)) / per) != unit:
-        return None
-    return {"price_usd": amount, "per": per}
-
-
 def current_price(meta: Optional[dict], stored: Optional[dict]) -> Optional[dict]:
     """What you pay today, including the original lot when the price covers several parts.
 
@@ -1048,12 +1038,12 @@ def current_price(meta: Optional[dict], stored: Optional[dict]) -> Optional[dict
     saved = stored if isinstance(stored, dict) and _num(stored.get("usd_each")) else {}
     if saved.get("source") != "you" and _num(meta.get("current_price_usd")):
         unit = float(meta["current_price_usd"])
-        lot = _matching_lot(unit, meta.get("current_price_lot"))
+        lot = matching_lot(unit, meta.get("current_price_lot"))
         out = {"usd_each": unit, "source": "parts_list",
                "text": meta.get("current_price") or f"{unit_dollars(unit)} each"}
     elif saved:
         unit = float(saved["usd_each"])
-        lot = _matching_lot(unit, saved)
+        lot = matching_lot(unit, saved)
         out = {"usd_each": unit, "source": "you" if saved.get("source") == "you" else "parts_list",
                "text": _price_text(saved) if lot else f"{unit_dollars(unit)} each"}
     else:
@@ -1083,19 +1073,12 @@ def make_or_buy_pick(make: dict, price_usd: float) -> tuple[str, str]:
         {"unit_cost_usd": price_usd, "lead_high_days": None})
 
 
-def _line_total(amount: float | Decimal, qty: int, per: int = 1) -> float:
-    """Multiply before rounding to cents. A half cent rounds away from zero."""
-    with localcontext() as ctx:
-        ctx.rounding = ROUND_HALF_UP
-        return float(f"{Decimal(str(amount)) * qty / per:.2f}")
-
-
 def purchase_saving(make_usd: float, buy_usd: float, qty: int, lot: Optional[dict] = None) -> tuple[float, float]:
     """The run and its pilot report share the unrounded unit difference."""
-    basis = _matching_lot(buy_usd, lot)
+    basis = matching_lot(buy_usd, lot)
     amount, per = (basis["price_usd"], basis["per"]) if basis else (buy_usd, 1)
     difference = Decimal(str(amount)) - Decimal(str(make_usd)) * per
-    return float(difference / per), _line_total(difference, qty, per)
+    return float(difference / per), float(line_dollars(difference, qty, per))
 
 
 def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: Optional[dict], qty: int,
@@ -1167,8 +1150,8 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
                      else f"Could make in-house at {unit_dollars(make['unit_cost_usd'])} on your {who}{ratio}")
     row["unit_cost_usd"] = buy["unit_cost_usd"]
     lot = (price or {}).get("lot")
-    row["total_cost_usd"] = (_line_total(lot["price_usd"], qty, lot["per"]) if lot
-                             else _line_total(buy["unit_cost_usd"], qty))
+    row["total_cost_usd"] = float(line_dollars(lot["price_usd"], qty, lot["per"]) if lot
+                                  else line_dollars(buy["unit_cost_usd"], qty))
     row["marginal"] = False
     row["machine_rate_usd"] = None
     if buy.get("process") and buy["process"] != make["process"]:
