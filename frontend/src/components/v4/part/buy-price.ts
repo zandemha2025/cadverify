@@ -8,6 +8,7 @@
  *
  * Pure except ``saveBuyPrice`` (one PUT through the authed proxy).
  */
+import { unitDollars } from "../measurements.ts";
 import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "../../../lib/api-base.ts";
 
@@ -20,17 +21,12 @@ export interface BuyPrice {
   updated_at?: string | null;
 }
 
-/** Display the six decimals that part context can store, including imported prices. */
-export function supplierDollars(n: number): string {
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
-}
-
 /** "$1,250.00 per 100 · from your parts list" / "$12.40 each · you entered it". */
 export function buyPriceText(b: BuyPrice | null | undefined): string | null {
   if (!b || !Number.isFinite(b.usd_each)) return null;
   const per = b.per && b.per > 1 ? b.per : 1;
   const price = per === 1 ? b.usd_each : (b.price_usd ?? b.usd_each * per);
-  return `${supplierDollars(price)}${per > 1 ? ` per ${per.toLocaleString("en-US")} (${supplierDollars(b.usd_each)} each)` : " each"} · ${b.source === "you" ? "you entered it" : "from your parts list"}`;
+  return `${unitDollars(price)}${per > 1 ? ` per ${per.toLocaleString("en-US")} (${unitDollars(b.usd_each)} each)` : " each"} · ${b.source === "you" ? "you entered it" : "from your parts list"}`;
 }
 
 /**
@@ -41,13 +37,13 @@ export function buyCompareText(b: BuyPrice | null | undefined, make: { usd: numb
   if (!b || !make || !Number.isFinite(b.usd_each) || !Number.isFinite(make.usd) || b.usd_each <= 0) return null;
   if (isTie(make.usd, b.usd_each)) return null;
   const diff = b.usd_each - make.usd;
-  const lead = `Making it on your ${make.machine} at ${supplierDollars(make.usd)} each`;
+  const lead = `Making it on your ${make.machine} at ${unitDollars(make.usd)} each`;
   if (diff >= 0) {
-    const year = yearly && yearly > 0 ? `, ${supplierDollars(diff * yearly)} a year at ${yearly.toLocaleString("en-US")} a year` : "";
-    return `${lead} saves ${supplierDollars(diff)} each against what you pay${year}.`;
+    const year = yearly && yearly > 0 ? `, ${unitDollars(diff * yearly)} a year at ${yearly.toLocaleString("en-US")} a year` : "";
+    return `${lead} saves ${unitDollars(diff)} each against what you pay${year}.`;
   }
   const times = make.usd / b.usd_each;
-  return `${lead} costs ${times >= 1.95 ? `${times.toFixed(1)}×` : `${supplierDollars(-diff)} more than`} what you pay${times >= 1.95 ? "" : " each"}: buying it is cheaper.`;
+  return `${lead} costs ${times >= 1.95 ? `${times.toFixed(1)}×` : `${unitDollars(-diff)} more than`} what you pay${times >= 1.95 ? "" : " each"}: buying it is cheaper.`;
 }
 
 export type MakeOrBuy = "make" | "buy";
@@ -85,10 +81,10 @@ export function makeOrBuy(make: { usd: number; low?: number | null } | null, pri
 export function keepBuyingWhy(make: { usd: number; low?: number | null; high?: number | null; machine: string }, priceEach: number): string {
   if (isTie(make.usd, priceEach)) {
     const margin = tieMargin(priceEach);
-    return `Either: no saving. Making it on your ${make.machine} costs ${supplierDollars(make.usd)} each, within ${margin} of what you pay today (${supplierDollars(priceEach)}), so it stays bought.`;
+    return `Either: no saving. Making it on your ${make.machine} costs ${unitDollars(make.usd)} each, within ${margin} of what you pay today (${unitDollars(priceEach)}), so it stays bought.`;
   }
-  const range = make.low != null && make.high != null ? `, ${supplierDollars(make.low)}–${supplierDollars(make.high)}` : "";
-  return `What you pay today, ${supplierDollars(priceEach)} each, is below making it on your ${make.machine} (${supplierDollars(make.usd)} each${range}).`;
+  const range = make.low != null && make.high != null ? `, ${unitDollars(make.low)}–${unitDollars(make.high)}` : "";
+  return `What you pay today, ${unitDollars(priceEach)} each, is below making it on your ${make.machine} (${unitDollars(make.usd)} each${range}).`;
 }
 
 /** Read a typed price: "$1,250", "12.40", with a "per" count. Null for nothing typed; an error string when it can't be read. */

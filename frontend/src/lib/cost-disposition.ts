@@ -1,5 +1,5 @@
 import type { CostEstimate, CostReport } from "./api";
-import { supplierDollars } from "../components/v4/part/buy-price.ts";
+import { unitDollars } from "../components/v4/measurements.ts";
 import { procLabel } from "./status.ts";
 import { readVerification, verificationForRoute } from "./verify/verification.ts";
 
@@ -26,10 +26,10 @@ export function isBuyOutcome(disposition: string | null | undefined): boolean {
   return disposition === "outside" || disposition === "supplier";
 }
 
-export function recordedSupplierPrice(basis: CostDispositionBasis): string {
+export function recordedSupplierPrice(basis: Pick<CostDispositionBasis, "usd_each" | "price_source">): string {
   if (basis.usd_each == null) return "no price entered";
   const source = basis.price_source === "parts_list" ? "parts list" : basis.price_source === "you" ? "entered manually" : "source not recorded";
-  return `${supplierDollars(basis.usd_each)} each · ${source}`;
+  return `${unitDollars(basis.usd_each)} each · ${source}`;
 }
 
 export function costDispositionBasisLabel(basis: CostDispositionBasis | null | undefined): string {

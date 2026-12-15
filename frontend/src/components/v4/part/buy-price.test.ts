@@ -9,6 +9,15 @@ test("what you pay today reads with where it came from (oo-21)", () => {
   assert.equal(buyPriceText(null), null);
 });
 
+test("the price per part from a small lot keeps the digits used for approval", () => {
+  const lot = { price_usd: 0.0003, per: 200 };
+  assert.deepEqual(readTypedPrice("0.0003", "200"), lot);
+  for (const source of ["you", "parts_list"] as const) {
+    assert.equal(buyPriceText({ ...lot, usd_each: 0.0000015, source }),
+      "$0.0003 per 200 ($0.0000015 each) · " + (source === "you" ? "you entered it" : "from your parts list"));
+  }
+});
+
 test("a positive supplier price stays visible even at the per-part precision limit", () => {
   assert.equal(buyPriceText({ usd_each: 0.000001, price_usd: 0, per: 1, source: "parts_list" }),
     "$0.000001 each · from your parts list");

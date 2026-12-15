@@ -8,6 +8,7 @@ import {
   isCostDisposition,
   inhouseDispositionError,
   costDispositionBasisLabel,
+  recordedSupplierPrice,
   isBuyOutcome,
 } from "./cost-disposition.ts";
 import type { CostReport, CostEstimate } from "./api";
@@ -32,6 +33,8 @@ test("keep buying from our supplier is a buy outcome with no route of ScaleCAD's
   assert.equal(costDispositionBasisLabel(basis), "From your supplier · $89.82 each · parts list · qty 800");
   assert.equal(costDispositionBasisLabel({ supplier: true, quantity: 20_000, usd_each: 0.014513, price_source: "you" } as never),
     "From your supplier · $0.014513 each · entered manually · qty 20,000");
+  assert.equal(recordedSupplierPrice({ usd_each: 0.0000015, price_source: "parts_list" }),
+    "$0.0000015 each · parts list");
   assert.equal(costDispositionBasisLabel({ supplier: true, quantity: null, usd_each: null } as never), "From your supplier · no price entered");
 });
 
