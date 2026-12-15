@@ -42,6 +42,12 @@ In the classic browser job, `scripts/e2e/training-guide-e2e.mjs` holds the signu
 
 In `site-conversion.mjs`, delay the invitation lookup. The invited person can submit only after the address appears and locks. On ordinary signup, overwrite both fields without sending an input event. Check the request and the visible fields after a simulated service failure, then retry with the same details. In `site-redesign-states.mjs`, repeat the silent replacement for email signup. Check the recipient on both attempts and the server’s confirmed address on success. Keep field values out of the receipts.
 
+Continue the classic journey with the pinned STEP cube. At 1,000 parts the saved nylon estimate and recommendation must both say $3.1284 each. Match each PDF recommendation to its own quantity, process, material and price. Add the CSV lines for each estimate and compare the sum with the stored unit cost. In the supplier copy check for accidental disclosure of both the exact and rounded prices. Run `node --test scripts/e2e/training-guide-e2e.test.mjs` to check that swapped prices, missing lines and early rounding fail.
+
+### Compare a supplier invoice
+
+Use the generated invoice in `backend/tests/test_actuals_bought.py`. The original outside estimate is $0.014 and the invoice is $0.006 per part. Verify that the comparison says +133.3%. Applying a shop adjustment must leave a separate job shop offer alone. If a historical adjustment lost the original outside price, the invoice must show no comparison. In `test_outbound_copies.py` verify the supplier copy preserves the engine amount and omits shop adjustments. For a welded frame, compare the displayed amount with the center of its range in `test_weldment_costing.py`. Check the ten-frame order independently of the rounded unit price.
+
 ## Check who can start an upload
 
 In the enterprise build, keep the signed-in account and active organization separate. Test both sides of each boundary.

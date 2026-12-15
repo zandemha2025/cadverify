@@ -187,6 +187,30 @@ def _session_returning(row):
 
 
 # ── share links ───────────────────────────────────────────────────────────────
+def test_public_price_recovers_the_stored_amount_without_recalculating_the_lot():
+    original = {"unit_cost_usd": 28.8837, "variable_cost_usd": 28.0036,
+                "machine_cost_usd": 17.513, "machine_line_usd": 17.5132}
+    estimate = {
+        "unit_cost_usd": 42.33, "variable_cost_usd": 39.02,
+        "calibration": {"before": original},
+        "line_items": {"machine": 28.5296},
+        "drivers": [{"name": "machine_cost", "value": 28.5295}],
+    }
+    restored = outbound._uncalibrate(estimate)
+    assert restored["unit_cost_usd"] == 28.8837
+    assert restored["variable_cost_usd"] == 28.0036
+    assert restored["line_items"]["machine"] == 17.5132
+    assert restored["drivers"][0]["value"] == 17.513
+    assert "calibration" not in restored and estimate["unit_cost_usd"] == 42.33
+
+    # An older record stores only the original driver and unit price.
+    del original["variable_cost_usd"], original["machine_line_usd"]
+    prior = outbound._uncalibrate(estimate)
+    assert prior["unit_cost_usd"] == 28.8837
+    assert prior["line_items"]["machine"] == 17.513
+    assert prior["variable_cost_usd"] == 28.0035
+
+
 def test_public_cost_link_carries_nothing_of_the_shop(shop_result, monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_DISABLED", "1")
     d = _decision(shop_result)
