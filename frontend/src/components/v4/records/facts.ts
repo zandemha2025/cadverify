@@ -11,7 +11,7 @@
 import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostRecommendation, CostReport } from "@/lib/api";
 import { recordedSupplierPrice } from "../../../lib/cost-disposition.ts";
 import { jobShopComparison, machinePrice, type CostRoute } from "../part/cost-selection.ts";
-import { hasFinishedPrice, isOutsideTwin, makeForComparison, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
+import { finishedRows, hasFinishedPrice, isOutsideTwin, makeForComparison, recommendedEstimate, rowKey, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
 import { approvalWarning, currentlyApproved, priceHeld, type Standing } from "./standing.ts";
 import { OUTCOMES, VERDICT, materialClass, money, num, parts, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
@@ -302,13 +302,13 @@ export function routeValue(process: string, material: string): string {
 }
 
 /** An outside comparison needs its own selection even when the method and grade match. */
-export function routeOptions(r: CostReport | null | undefined, q: number | null, savedOutside?: CostRoute | null): RouteOption[] {
+export function routeOptions(r: CostReport | null | undefined, q: number | null, recorded?: CostRoute | null, outcome?: OutcomeKey | null): RouteOption[] {
   if (!r || q == null) return [];
   const out: RouteOption[] = [];
   for (const m of inHouseAt(r, q)) {
     out.push({
       value: routeValue(m.process, m.material),
-      label: `Your ${m.machine ?? "machine"}: ${way(m.process)} · ${money(m.usd)}`,
+      label: `Your ${m.machine ?? "machine"}: ${way(m.process)} · ${m.material} · ${money(m.usd)}`,
       process: m.process,
       material: m.material,
       mine: true,
@@ -316,6 +316,7 @@ export function routeOptions(r: CostReport | null | undefined, q: number | null,
     });
   }
   const ch = cheapestAt(r, q);
+  const savedOutside = outcome === "outside" ? recorded : null;
   const comparison = savedOutside ? jobShopComparison(r, q) : null;
   const saved = savedOutside && machinePrice(r, q, savedOutside) ? savedOutside : null;
   const shop = saved ?? (ch?.jobShop ? ch : null);
@@ -323,12 +324,23 @@ export function routeOptions(r: CostReport | null | undefined, q: number | null,
     const price = saved ? (comparison?.matches(saved) ? comparison.price : null) : recAt(r, q);
     out.unshift({
       value: `job-shop:${routeValue(shop.process, shop.material)}`,
-      label: `Job shop · ${way(shop.process)} · ${price ? money(price.unit_cost_usd) : "No finished price"}`,
+      label: `Job shop · ${way(shop.process)} · ${shop.material} · ${price ? money(price.unit_cost_usd) : "No finished price"}`,
       process: shop.process, material: shop.material, mine: false, jobShop: { price }, est: null,
     });
   }
   if (ch?.est && !machinePrice(r, q, ch) && !out.some((o) => !o.jobShop && o.process === ch.process && o.material === ch.material)) {
-    out.push({ value: routeValue(ch.process, ch.material), label: `Cheapest: ${way(ch.process)} · ${money(ch.usd)}`, process: ch.process, material: ch.material, mine: false, est: ch.est });
+    out.push({ value: routeValue(ch.process, ch.material), label: `Cheapest: ${way(ch.process)} · ${ch.material} · ${money(ch.usd)}`, process: ch.process, material: ch.material, mine: false, est: ch.est });
+  }
+  if (recorded && !saved && !out.some(o => !o.jobShop && o.process === recorded.process && o.material === recorded.material)) {
+    const est = finishedRows(r).get(rowKey(recorded, q));
+    if (est) {
+      const { process, material } = est;
+      out.push({
+        value: routeValue(process, material),
+        label: `Saved · ${way(process)} · ${material} · ${money(est.unit_cost_usd)}`,
+        process, material, mine: machinePrice(r, q, recorded), est,
+      });
+    }
   }
   return out;
 }

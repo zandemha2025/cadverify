@@ -178,19 +178,19 @@ test("a recorded job shop choice keeps its own figures when the recommendation i
   r.decision!.recommendation["10"] = { ...inside, in_house: true, dfm_ready: true, dfm_verdict: "pass" };
   r.decision!.options = { "10": { pick: "in_house", basis: "in_house_cheapest", in_house: inside, outside } };
   assert.equal(routeOptions(r, 10)[0].est, mill);
-  const [shop] = routeOptions(r, 10, route);
+  const [shop] = routeOptions(r, 10, route, "outside");
   assert.equal(shop.est, null);
   assert.match(shop.label, /job shop.*\$41\.00/i);
-  assert.equal(routeOptions(r, 10, { ...route, material: "another grade" })[0].est, mill);
+  assert.equal(routeOptions(r, 10, { ...route, material: "another grade" }, "outside")[0].est, mill);
   r.decision!.options["10"].outside = null;
-  const [unavailable] = routeOptions(r, 10, route);
+  const [unavailable] = routeOptions(r, 10, route, "outside");
   assert.equal(unavailable.est, null);
   assert.equal(unavailable.jobShop?.price, null);
   assert.match(unavailable.label, /No finished price/);
 
   // A historic recommendation may outlive its machine-fit evidence.
   const partial = { ...r, verification: undefined };
-  const choices = routeOptions(partial, 10, route);
+  const choices = routeOptions(partial, 10, route, "outside");
   assert.equal(choices.length, 1);
   assert.equal(choices[0].jobShop?.price, null);
   assert.ok(outcomeLocks(partial, choices[0], 10, false).outside);
@@ -261,10 +261,33 @@ test("default quantity: recorded outcome, else 10, else the first", () => {
   assert.equal(defaultQty({ result: report({ quantities: [50, 5000] }), disposition_basis: null }), 50);
 });
 
+test("a saved grade keeps its exact finished price even when another grade wins", () => {
+  const r = report();
+  const older = r.estimates.find(e => e.material === "17-4PH")!;
+  const saved = { process: older.process, material: older.material };
+  const option = () => routeOptions(r, 10, saved, "inhouse").find(o => o.material === older.material);
+  assert.equal(option()?.est, older);
+  assert.equal(option()?.mine, true);
+  assert.match(option()!.label, /17-4PH.*\$33\.00/);
+  assert.equal(routeOptions(r, 1, saved, "inhouse").some(o => o.material === older.material), false);
+  assert.equal(routeOptions(r, 10, { process: "binder_jetting", material: "SS316L" }, "outside")
+    .filter(o => o.material === "SS316L").length, 1);
+  const another = { ...older, unit_cost_usd: 48 };
+  r.estimates.push(another);
+  assert.equal(option(), undefined);
+  r.estimates.pop();
+  older.route_complete = false;
+  assert.equal(option(), undefined);
+  older.route_complete = true;
+  r.verification = undefined;
+  assert.equal(option()?.mine, false);
+  assert.equal(option()?.est, older);
+});
+
 test("route options put your machine first and add the cheapest when it differs", () => {
   const opts = routeOptions(report(), 10);
   assert.deepEqual(opts.map((o) => [o.process, o.mine]), [["cnc_3axis", true], ["binder_jetting", false]]);
-  assert.equal(opts[0].label, "Your Haas VF-2: 3-axis milling · $31.54");
+  assert.equal(opts[0].label, "Your Haas VF-2: 3-axis milling · API 13Cr · $31.54");
   assert.equal(routeOptions(report(), 100).length, 0);
 });
 

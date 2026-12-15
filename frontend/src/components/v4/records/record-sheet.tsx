@@ -119,12 +119,12 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const reviewSupplier = !!detail.supplier_basis_changed;
 
   const [q, setQ] = React.useState<number | null>(() => defaultQty(detail));
-  const savedOutside = dec === "outside" && basis?.quantity === q ? basis : null;
-  const options = React.useMemo(() => routeOptions(r, q, savedOutside), [r, q, savedOutside]);
+  const recorded = basis && !basis.supplier && basis.quantity === q ? basis : null;
+  const options = React.useMemo(() => routeOptions(r, q, recorded, dec), [r, q, recorded, dec]);
   const shop = options.find((o) => o.jobShop);
   const offer = shop?.jobShop?.price;
-  const recordedShop = shop && savedOutside && shop.process === savedOutside.process && shop.material === savedOutside.material ? shop.value : null;
-  const basisValue = recordedShop ?? (basis && basis.quantity === q ? routeValue(basis.process, basis.material) : null);
+  const recordedShop = shop && dec === "outside" && recorded && shop.process === recorded.process && shop.material === recorded.material ? shop.value : null;
+  const basisValue = recordedShop ?? (recorded ? routeValue(recorded.process, recorded.material) : null);
   const [routePick, setRoutePick] = React.useState<string | null>(null);
   const routeVal = options.find((o) => o.value === routePick)?.value ?? (basisValue && options.some((o) => o.value === basisValue) ? basisValue : options[0]?.value ?? null);
   const route = options.find((o) => o.value === routeVal) ?? null;
@@ -152,7 +152,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
 
   const selected = (k: OutcomeKey) =>
     k === "supplier" ? dec === k && !reviewSupplier && !!basis?.supplier && basis.quantity === q : dec === k && !!route && route.value === basisValue;
-  const basisWords = (sep: string) => (!basis ? "" : basis.supplier ? `${sep}at ${num(basis.quantity)}` : `${sep}${way(basis.process)}${sep}at ${num(basis.quantity)}`);
+  const basisWords = (sep: string) => (!basis ? "" : basis.supplier ? `${sep}at ${num(basis.quantity)}` : `${sep}${way(basis.process)}${sep}${basis.material}${sep}at ${num(basis.quantity)}`);
 
   const run = async (name: string, fn: () => Promise<unknown>, ok: string) => {
     if (busy) return;
@@ -269,7 +269,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
         <div className="gh">
           <span>Outcome</span>
           <span>
-            {dec ? `${outcomeLabel(dec)}${basis ? (basis.supplier ? ` · at ${num(basis.quantity)}` : ` · ${wayLower(basis.process)} at ${num(basis.quantity)}`) : ""}` : "None recorded"}
+            {dec ? `${outcomeLabel(dec)}${basis ? (basis.supplier ? ` · at ${num(basis.quantity)}` : ` · ${wayLower(basis.process)} · ${basis.material} at ${num(basis.quantity)}`) : ""}` : "None recorded"}
           </span>
         </div>
         {dec === "supplier" ? (
