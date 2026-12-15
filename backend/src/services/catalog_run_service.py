@@ -146,13 +146,16 @@ _MATERIAL_HEADERS = ("material", "material_class", "material class", "matl", "ma
 _PART_HEADERS = ("part number", "part_number", "part no", "part no.", "part #", "pn", "p/n", "item number", "item", "part", "number")
 _DESC_HEADERS = ("description", "desc", "name", "title")
 # What the organization pays today to buy the part, and per how many.
-_PRICE_HEADERS = ("current price", "current_price", "current unit price", "current price (usd)", "current price usd",
-                  "buy price", "buy_price", "unit price", "unit_price", "unit price (usd)", "price", "price (usd)",
-                  "price each", "price_each", "current cost", "unit cost", "cost each", "purchase price",
-                  "current_price_usd_each")
+_PRICE_UNITS = {
+    **dict.fromkeys(("current unit price", "unit price", "unit_price", "unit price (usd)", "price each",
+                     "price_each", "unit cost", "cost each", "current_price_usd_each"), 1),
+    **dict.fromkeys(("price per 100", "current price per 100", "price_per_100", "current_price_per_100"), 100),
+}
+_PRICE_HEADERS = ("current price", "current_price", "current price (usd)", "current price usd", "buy price",
+                  "buy_price", "price", "price (usd)", "current cost", "purchase price", *_PRICE_UNITS)
 _PER_HEADERS = ("per", "price per", "price_per", "per qty", "price unit", "pricing unit", "price uom")
 MAX_PRICE_USD = 10_000_000
-_EACH_WORDS = {"each", "ea", "ea.", "pc", "pcs", "piece", "pieces", "unit", "units", "part", "1"}
+_EACH_WORDS = {"each", "ea", "ea.", "pc", "pcs", "piece", "pieces", "unit", "units", "part"}
 # What purchasing writes in a price or quantity cell it doesn't know yet: read as blank.
 _NOT_KNOWN_WORDS = {"-", "--", "—", "–", "n/a", "na", "n.a.", "tbd", "tba", "tbc", "?", "none", "unknown",
                     "quote", "rfq", "on request", "poa", "call"}
@@ -244,7 +247,9 @@ def _parse_per(raw: str, row_num: int) -> int:
     raise CellError(row_num, "per", raw.strip(), "must be each or a number of parts, like 100", PER_ACCEPTED)
 
 
-def _parse_price(raw: str, per_raw: str, row_num: int) -> tuple[Optional[float], Optional[str]]:
+def _parse_price(
+    raw: str, per_raw: str, row_num: int, *, header_per: Optional[int] = None,
+) -> tuple[Optional[float], Optional[str]]:
     """``(usd each, as written)`` for a current price cell ("$12.40", "1,250 / 100"), or ``(None, None)``.
 
     A cell that says the price isn't known ("n/a", "TBD", "quote") is blank.
@@ -255,10 +260,18 @@ def _parse_price(raw: str, per_raw: str, row_num: int) -> tuple[Optional[float],
     if len(s) > MAX_SHORT_CELL_CHARS:
         raise CellError(row_num, "current price", s[:MAX_SHORT_CELL_CHARS] + "…",
                         f"is longer than {MAX_SHORT_CELL_CHARS} characters", PRICE_ACCEPTED)
-    per_text = per_raw
+    per = _parse_per(per_raw, row_num) if per_raw.strip() else None
     split = _split_per(s)
     if split:
-        s, per_text = split
+        s, tail = split
+        inline = _parse_per(tail, row_num)
+        if per is not None and inline != per:
+            raise CellError(row_num, "per", per_raw, "and the part count in the price disagree", PER_ACCEPTED)
+        per = inline
+    if header_per is not None and per is not None and header_per != per:
+        raise CellError(row_num, "per", per_raw or raw, "and the price column label disagree",
+                        f"the price for {header_per} part" + ("s" if header_per > 1 else ""))
+    per = per or header_per or 1
     try:
         v = float(cell_number(s, dollars=True))
     except ValueError:
@@ -266,7 +279,6 @@ def _parse_price(raw: str, per_raw: str, row_num: int) -> tuple[Optional[float],
     if not (0 < v <= MAX_PRICE_USD):
         raise CellError(row_num, "current price", raw.strip(),
                         f"must be more than $0 and at most ${MAX_PRICE_USD:,}", PRICE_ACCEPTED)
-    per = _parse_per(per_text or "", row_num)
     if v / per < 0.000001:
         raise CellError(row_num, "current price", raw.strip(),
                         "must be at least $0.000001 per part", PRICE_ACCEPTED)
@@ -351,19 +363,55 @@ def parse_parts_list(text: str) -> list[dict]:
     if fi is None and pi is None:
         raise _whole_list_problem(
             "The parts list needs a column named filename (or file), or a part number column that matches file names")
-    qi = _header_index(headers, _QTY_HEADERS)
     mi = _header_index(headers, _MATERIAL_HEADERS)
     di = _header_index(headers, _DESC_HEADERS)
-    ci = _header_index(headers, _PRICE_HEADERS)
-    ei = _header_index(headers, _PER_HEADERS)
-    currencies = currency_columns(headers) if ci is not None else []
+    labels = [" ".join(h.lower().split()) for h in headers]
+    quantities = [i for i, name in enumerate(labels) if name in _QTY_HEADERS]
+    prices = [i for i, name in enumerate(labels) if name in _PRICE_HEADERS]
+    counts = [i for i, name in enumerate(labels) if name in _PER_HEADERS]
+    currencies = currency_columns(headers) if prices else []
 
     def cell(row: list[str], i: Optional[int]) -> str:
         return row[i].strip() if i is not None and i < len(row) and row[i] is not None else ""
 
+    def read_price(row: list[str], line: int) -> tuple[Optional[float], Optional[str]]:
+        priced = [i for i in prices if (raw := cell(row, i)) and not _not_known(raw)]
+        if not priced:
+            return None, None
+        per = ""
+        for i in counts:
+            written = cell(row, i)
+            if not written:
+                continue
+            if per and _parse_per(per, line) != _parse_per(written, line):
+                raise CellError(line, "per", written, "and the other price unit disagree", PER_ACCEPTED)
+            per = written
+        price = text = None
+        for i in priced:
+            value, shown = _parse_price(cell(row, i), per, line, header_per=_PRICE_UNITS.get(labels[i]))
+            if price is not None and value != price:
+                raise CellError(line, "current price", cell(row, i), "and the other price disagree",
+                                "one current price per part in US dollars")
+            price, text = value, shown
+        return price, text
+
+    def read_quantity(row: list[str], line: int) -> Optional[int]:
+        quantity = None
+        for i in quantities:
+            written = cell(row, i)
+            if labels[i] == "units" and len(quantities) > 1 and written.lower() in _EACH_WORDS:
+                continue
+            value = _parse_qty(written, line)
+            if value is None:
+                continue
+            if quantity is not None and quantity != value:
+                raise CellError(line, "quantity", written, "and the other quantity disagree", QUANTITY_ACCEPTED)
+            quantity = value
+        return quantity
+
     read_columns = [(column, i) for column, i in (
-        ("file", fi), ("part number", pi), ("quantity", qi), ("material", mi), ("description", di),
-        ("current price", ci), ("per", ei),
+        ("file", fi), ("part number", pi), ("material", mi), ("description", di),
+        *(("quantity", i) for i in quantities), *(("current price", i) for i in prices), *(("per", i) for i in counts),
         *((headers[i], i) for i in currencies),
         *((SPEC_COLUMN_NAMES[key], i) for key, i in spec_columns(headers).items())) if i is not None]
     rows: list[dict] = []
@@ -409,7 +457,7 @@ def parse_parts_list(text: str) -> list[dict]:
         read = read_material(material)
         price = price_text = quantity = None
         try:
-            price, price_text = _parse_price(cell(row, ci), cell(row, ei), row_num)
+            price, price_text = read_price(row, row_num)
             if price is not None:
                 for i in currencies:
                     if not declares_usd(cell(row, i)):
@@ -419,7 +467,7 @@ def parse_parts_list(text: str) -> list[dict]:
         except CellError as exc:
             problems.append(exc.problem())
         try:
-            quantity = _parse_qty(cell(row, qi), row_num)
+            quantity = read_quantity(row, row_num)
         except CellError as exc:
             problems.append(exc.problem())
         rows.append({

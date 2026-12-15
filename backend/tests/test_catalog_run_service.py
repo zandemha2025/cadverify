@@ -500,6 +500,41 @@ def test_unquoted_price_groups_are_not_dropped_off_a_short_header():
     assert row["current_price_usd"] == 1250
 
 
+@pytest.mark.parametrize("headers,cells,column", [
+    ("qty;price;per", "100;1250 / 100;1000", "per"),
+    ("qty;price;per", "100;1250 per C;each", "per"),
+    ("qty;price;per;price unit", "100;1250;100;10", "per"),
+    ("qty;price;current price", "100;8;20", "current price"),
+    ("qty;price;price", "100;8;20", "current price"),
+    ("qty;price each;per", "100;1250;100", "per"),
+    ("qty;unit price;per", "100;1250;C", "per"),
+    ("qty;current_price_usd_each", "100;1250 / 100", "per"),
+    ("qty;price per 100;per", "100;1250;each", "per"),
+    ("qty;quantity;price", "1;100;12", "quantity"),
+])
+def test_conflicting_price_and_quantity_declarations_never_pick_a_winner(headers, cells, column):
+    with pytest.raises(cr.PartsListError) as err:
+        cr.read_parts_list(f"file;{headers}\na.step;{cells}\n")
+    error, = err.value.problems
+    assert (error["row"], error["column"]) == (2, column)
+    assert "disagree" in error["why"]
+
+
+@pytest.mark.parametrize("headers,cells", [
+    ("qty;price;per", "100;1250 / 100;C"),
+    ("qty;price;per;price unit", "100;1250;100;per C"),
+    ("qty;price;current price", "100;12.50;$12.50"),
+    ("qty;price;price", "100;;12.50"),
+    ("qty;quantity;price", "100;100.0;12.50"),
+    ("qty;units;price", "100;EA;12.50"),
+    ("qty;price per 100", "100;1250"),
+    ("qty;current price per 100;per", "100;1250;100"),
+])
+def test_repeated_declarations_are_fine_when_they_agree(headers, cells):
+    row, = cr.read_parts_list(f"file;{headers}\na.step;{cells}\n")
+    assert (row["quantity"], row["current_price_usd"]) == (100, 12.5)
+
+
 def test_a_current_price_column_is_read_per_part_in_dollars():
     rows = cr.parse_parts_list('file,qty,current price,per\na.step,10,"$1,250.00",100\nb.step,5,12.4 / 10,\nc.step,1,$3,\nd.step,1,,\n')
     assert [(r["current_price_usd"], r["current_price"]) for r in rows] == [
