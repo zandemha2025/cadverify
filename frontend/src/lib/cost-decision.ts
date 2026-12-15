@@ -23,6 +23,7 @@ import type {
   CostRedesigned,
   CostCompareUnitRow,
 } from "@/lib/api";
+import { measuredNumber, unitDollars } from "../components/v4/measurements.ts";
 import { procLabel } from "./status.ts";
 import { supportsPick, toolingCrossover } from "../components/v4/part/operation-coverage.ts";
 
@@ -120,11 +121,13 @@ export interface FormattedDelta {
   direction: DeltaDirection;
 }
 
-const USD = (n: number) =>
-  `$${Math.abs(n).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+export function formatPercentChange(pct: number): string {
+  if (!Number.isFinite(pct)) return "—";
+  if (pct === 0) return "0%";
+  const size = Math.abs(pct);
+  const number = size < .1 ? measuredNumber(size) : size.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  return `${pct > 0 ? "+" : "-"}${number}%`;
+}
 
 /**
  * Format a compare delta (B relative to A). Positive delta = B is pricier.
@@ -134,14 +137,15 @@ export function formatUnitCostDelta(
   deltaUsd: number | null | undefined,
   deltaPct: number | null | undefined
 ): FormattedDelta {
-  if (deltaUsd == null) return { text: "—", direction: "na" };
-  if (deltaUsd === 0) return { text: "no change", direction: "flat" };
+  if (deltaUsd == null || !Number.isFinite(deltaUsd)) return { text: "—", direction: "na" };
+  const change = deltaPct != null && Number.isFinite(deltaPct) ? deltaPct : 0;
+  // Older results can have a real percentage next to a unit delta rounded to zero cents.
+  if (deltaUsd === 0 && !change) return { text: "no change", direction: "flat" };
   const sign = deltaUsd > 0 ? "+" : "-";
-  const pct = deltaPct != null ? ` (${deltaPct > 0 ? "+" : "-"}${Math.abs(deltaPct)}%)` : "";
+  const pct = change ? ` (${formatPercentChange(change)})` : "";
   return {
-    text: `${sign}${USD(deltaUsd)}${pct}`,
-    // B pricier than A => A is the cheaper side; direction reflects B vs A.
-    direction: deltaUsd > 0 ? "pricier" : "cheaper",
+    text: deltaUsd ? `${sign}${unitDollars(Math.abs(deltaUsd))}${pct}` : formatPercentChange(change),
+    direction: (deltaUsd || change) > 0 ? "pricier" : "cheaper",
   };
 }
 
@@ -149,7 +153,7 @@ export function formatUnitCostDelta(
 export function cheaperSide(row: CostCompareUnitRow): "a" | "b" | "equal" | "na" {
   const ua = row.a?.unit_cost_usd;
   const ub = row.b?.unit_cost_usd;
-  if (ua == null || ub == null) return "na";
-  if (Math.abs(ua - ub) < 0.005) return "equal";
+  if (ua == null || ub == null || !Number.isFinite(ua) || !Number.isFinite(ub) || ua <= 0 || ub <= 0) return "na";
+  if (ua === ub) return "equal";
   return ua < ub ? "a" : "b";
 }

@@ -160,6 +160,15 @@ test("formatUnitCostDelta omits the pct clause when delta_pct is null", () => {
   assert.equal(r.direction, "pricier");
 });
 
+test("the cheaper estimate and the signed delta agree below one cent", () => {
+  assert.deepEqual(formatUnitCostDelta(-.001, -25), { text: "-$0.001 (-25%)", direction: "cheaper" });
+  assert.deepEqual(formatUnitCostDelta(.0001, .0001), { text: "+$0.0001 (+0.0001%)", direction: "pricier" });
+  assert.equal(formatUnitCostDelta(-.0001, -.0000999999999).text, "-$0.0001 (-0.0001%)");
+  assert.equal(formatUnitCostDelta(.01, 0).text, "+$0.01");
+  assert.equal(formatUnitCostDelta(-0, -25).text, "-25%");
+  assert.equal(formatUnitCostDelta(NaN, 12).direction, "na");
+});
+
 /* ---- (d) cheaperSide -------------------------------------------- */
 
 test("cheaperSide picks the lower unit cost / equal / n-a", () => {
@@ -170,6 +179,10 @@ test("cheaperSide picks the lower unit cost / equal / n-a", () => {
     delta_usd: ua != null && ub != null ? ub - ua : null,
     delta_pct: null,
   });
+  assert.equal(cheaperSide(row(.004, .003)), "b");
+  assert.equal(cheaperSide(row(100, 100.0001)), "a");
+  assert.equal(cheaperSide(row(0, .01)), "na");
+  assert.equal(cheaperSide(row(NaN, 10)), "na");
   assert.equal(cheaperSide(row(10, 12)), "a");
   assert.equal(cheaperSide(row(12, 10)), "b");
   assert.equal(cheaperSide(row(10, 10)), "equal");

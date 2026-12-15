@@ -9,6 +9,7 @@ import {
 } from "@/lib/api";
 import type { CostDecisionSummary, CostComparison } from "@/lib/api";
 import { procLabel } from "@/lib/status";
+import { unitDollars } from "@/components/v4/measurements";
 import { formatUnitCostDelta, cheaperSide } from "@/lib/cost-decision";
 import { CostHonestyNote } from "@/components/cost/CostHonestyNote";
 import { PageHeader } from "@/components/ui/page-header";
@@ -31,11 +32,6 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/table";
-
-const USD = (n: number | null | undefined) =>
-  n == null
-    ? "—"
-    : `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function SummaryCard({
   label,
@@ -281,7 +277,7 @@ export default function CompareCostDecisionsPage() {
                               : "text-foreground"
                           }
                         >
-                          {USD(row.a?.unit_cost_usd)}
+                          {unitDollars(row.a?.unit_cost_usd)}
                         </TableCell>
                         <TableCell
                           numeric
@@ -291,7 +287,7 @@ export default function CompareCostDecisionsPage() {
                               : "text-foreground"
                           }
                         >
-                          {USD(row.b?.unit_cost_usd)}
+                          {unitDollars(row.b?.unit_cost_usd)}
                         </TableCell>
                         <TableCell
                           numeric

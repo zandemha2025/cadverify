@@ -17,6 +17,8 @@ import {
   partitionDfmByRoute,
   routeScopedDfmVerdict,
 } from "@/lib/dfm-scope";
+import { formatPercentChange } from "@/lib/cost-decision";
+import { unitDollars } from "@/components/v4/measurements";
 import { C, MONO, USD, NUM, procLabel, statusColor, normProv } from "@/lib/verify/tokens";
 import type { VerifyResult } from "@/lib/verify/run";
 import type { ServiceEnvironment } from "@/lib/verify/part-context";
@@ -2738,12 +2740,11 @@ function SavedCompareArtifact({ data, otherId, onClose, nav }: { data: CostCompa
             label={`qty ${NUM(r.quantity)}`}
             value={
               <>
-                {USD(r.a?.unit_cost_usd)} vs {USD(r.b?.unit_cost_usd)}
+                {unitDollars(r.a?.unit_cost_usd)} vs {unitDollars(r.b?.unit_cost_usd)}
                 {r.delta_pct != null && (
                   <span style={{ color: r.delta_pct < 0 ? C.pass : C.shop }}>
                     {" "}
-                    {r.delta_pct >= 0 ? "+" : ""}
-                    {r.delta_pct}%
+                    {formatPercentChange(r.delta_pct)}
                   </span>
                 )}
               </>
