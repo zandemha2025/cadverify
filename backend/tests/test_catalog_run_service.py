@@ -415,6 +415,69 @@ def test_a_row_carries_the_specs_the_run_priced_with():
     assert _row(d, meta={})["specs"] is not None and _row(_decision("makeable_outsource_only", estimates=[]))["specs"] is None
 
 
+@pytest.mark.parametrize("quantity, unit, source, stale", [
+    (100_000, 0.004, "parts_list", False),
+    (100_000, 0.0049, "parts_list", True),
+    (100_000, 0.05, "parts_list", True),
+    (100_000, 0.004, "you", True),
+    (200_000, 0.004, "parts_list", True),
+    (100_000, None, None, True),
+])
+def test_a_supplier_signoff_applies_only_to_the_price_source_and_quantity_signed(quantity, unit, source, stale):
+    d = _decision("makeable_in_house", estimates=[
+        _est("cnc_3axis", q, 0.0149, owned=True) for q in (100_000, 200_000)
+    ], resource={"machine": "Haas VF-2", "process": "cnc_3axis"})
+    gov = {"user_disposition": "supplier", "approval_status": "approved", "approved_by_user_id": 7,
+           "signers": {7: "Ada"}, "approved_at": "2026-10-22T10:00:00+00:00",
+           "disposition_basis": {"supplier": True, "quantity": 100_000, "usd_each": 0.004, "price_source": "parts_list"}}
+    row = cr.derive_part_row(item=ITEM, analysis=None, decision=d, meta=None, machines=MACHINES,
+                             default_quantity=quantity, governance=gov, buy_price={"source": source, "usd_each": unit})
+    assert row["outcome"] == "supplier" and row["signoff"]["by"] == "Ada"
+    assert row["signoff"]["stale"] is stale
+    assert row["signoff"]["stale_reason"] == ("supplier_basis_changed" if stale else None)
+    assert not row["record_out_of_date"] and "is_stale" not in gov
+    csv_row = next(csv.DictReader(cr.board_csv_rows({"rows": [row]})))
+    assert csv_row["signed_off_by"] == "Ada" and csv_row["signed_off_at"] == gov["approved_at"]
+    assert csv_row["signoff_out_of_date"] == ("yes" if stale else "no")
+    answer = cr.make_or_buy_answer([row])
+    assert answer["decided_buy"] == 1 and answer["saving_usd"] is None
+
+
+def test_signoff_checks_the_total_quantity_of_repeated_bodies_without_losing_earlier_reasons():
+    d = _decision("makeable_in_house", estimates=[_est("cnc_3axis", 20, 0.0149, owned=True)])
+    gov = {"user_disposition": "supplier", "approval_status": "approved",
+           "disposition_basis": {"supplier": True, "quantity": 10, "usd_each": 0.004, "price_source": "parts_list"}}
+    entry = {"kind": "assembly", "body_count": 2, "designs": [
+        {"design": 0, "bodies": [1, 2], "copies": 2, "filename": "part.stl", "decision_ulid": d["ulid"]}]}
+
+    def signed(**fields):
+        (row,) = cr.body_rows(item=ITEM, entry=entry, parent_meta={"current_price_usd": 0.004}, analyses={},
+                              decisions={d["ulid"]: d}, machines=MACHINES, default_quantity=10,
+                              governance_of=lambda _: {**gov, **fields})
+        assert row["quantity"] == 20
+        return row["signoff"]
+
+    assert signed()["stale"]
+    assert not signed(disposition_basis={**gov["disposition_basis"], "quantity": 20})["stale"]
+    assert signed(approval_status="pending") is None
+    assert signed(is_stale=True, stale_reason="machine_inventory_changed")["stale_reason"] == "machine_inventory_changed"
+
+
+def test_an_explicitly_unpriced_supplier_choice_is_distinct_from_missing_evidence():
+    from src.services.signoff_service import stale_words, supplier_basis_matches
+
+    basis = {"supplier": True, "quantity": 1, "usd_each": None, "price_source": None}
+    assert supplier_basis_matches(basis, 1, None)
+    current = {"usd_each": 1, "source": "you"}
+    assert not supplier_basis_matches(basis, 1, current)
+    for invalid in (None, {}, {"supplier": True, "quantity": 1}, {**basis, "quantity": True}, {**basis, "supplier": 1}):
+        assert not supplier_basis_matches(invalid, 1, None)
+    for invalid_price in (None, False, True, "1", 0, -1, float("inf")):
+        assert not supplier_basis_matches({**basis, "usd_each": invalid_price, "price_source": "you"},
+                                          1, {**current, "usd_each": invalid_price})
+    assert "supplier price, source or quantity" in stale_words("supplier_basis_changed")
+
+
 def test_csv_adds_specs_outcome_and_signoff_columns():
     row = {"filename": "a.stl", "bucket": "outside", "quantity": 10, "material": {},
            "specs": {"summary": ["Finish: Anodize, Type II", "Inspection: Standard inspection"],

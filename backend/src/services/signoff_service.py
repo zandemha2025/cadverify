@@ -11,6 +11,7 @@ Pure rules first (unit-tested without a DB), thin adapters below.
 """
 from __future__ import annotations
 
+from math import isfinite
 from typing import Iterable, Optional
 
 from sqlalchemy import select
@@ -78,6 +79,7 @@ async def names_for(session: AsyncSession, user_ids: Iterable[Optional[int]]) ->
 
 
 _STALE_WORDS = {
+    "supplier_basis_changed": "the supplier price, source or quantity does not match the signed decision",
     "machine_inventory_changed": "your machines changed",
     "rate_library_published": "new rates were published",
     "material_library_published": "new material prices were published",
@@ -113,3 +115,28 @@ def signoff_view(gov: dict, names: dict) -> Optional[dict]:
         "stale_reason": gov.get("stale_reason") if gov.get("is_stale") else None,
         "stale_at": gov.get("stale_at") if gov.get("is_stale") else None,
     }
+
+
+def supplier_basis_matches(basis: object, quantity: int, current_price: Optional[dict]) -> bool:
+    """An unpriced choice can still match, but a missing basis cannot prove a match."""
+    if not isinstance(basis, dict) or basis.get("supplier") is not True:
+        return False
+    if type(basis.get("quantity")) is not int or basis["quantity"] != quantity or quantity <= 0:
+        return False
+    amount, source = basis.get("usd_each"), basis.get("price_source")
+    if current_price is None:
+        return amount is None and source is None and "usd_each" in basis and "price_source" in basis
+    for value in (amount, current_price.get("usd_each")):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value <= 0:
+            return False
+    return (amount == current_price["usd_each"] and source in ("you", "parts_list")
+            and source == current_price.get("source"))
+
+
+def row_signoff(gov: dict, names: dict, *, quantity: int, current_price: Optional[dict]) -> Optional[dict]:
+    """Compare the approval with this line without changing the saved estimate or its history."""
+    signed = signoff_view(gov, names)
+    if signed and not signed["stale"] and gov.get("user_disposition") == "supplier":
+        if not supplier_basis_matches(gov.get("disposition_basis"), quantity, current_price):
+            signed.update(stale=True, stale_reason="supplier_basis_changed", stale_at=None)
+    return signed

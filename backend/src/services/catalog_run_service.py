@@ -817,10 +817,10 @@ def derive_part_row(
         "record_out_of_date": False,
     }
     if decision is not None and governance:
-        from src.services.signoff_service import signoff_view
+        from src.services.signoff_service import row_signoff
 
         row["outcome"] = governance.get("user_disposition")
-        row["signoff"] = signoff_view(governance, governance.get("signers") or {})
+        row["signoff"] = row_signoff(governance, governance.get("signers") or {}, quantity=qty, current_price=price)
         row["record_out_of_date"] = bool(governance.get("is_stale"))
 
     if status in ("pending", "queued", "processing"):
