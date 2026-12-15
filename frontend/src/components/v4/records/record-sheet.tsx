@@ -8,6 +8,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
+import { inputMismatch } from "@/lib/cost-lines";
 import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
 import { R } from "../routes";
@@ -188,6 +189,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
 
   const est = route?.est ?? null;
   const lines = costLines(est);
+  const mismatch = inputMismatch(est);
   // The Rounding line isn't an input: "N of M yours" counts the lines that are.
   const inputs = lines.filter((l) => l.key !== "rounding");
   const yours = inputs.filter((l) => l.src === "yours").length;
@@ -505,6 +507,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           <span>Cost inputs{route && q != null ? ` · ${route.jobShop ? "Job shop · " : route.mine ? "In-house · " : ""}${way(route.process)} at ${num(q)}` : ""}</span>
           <span>{inputs.length ? `${yours} of ${inputs.length} yours` : ""}</span>
         </div>
+        {mismatch && <p className="ro-note" role="status" dir="ltr">{mismatch}</p>}
         {est && lines.length ? (
           <div className="lines">
             {lines.map((l) => (
@@ -518,7 +521,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               </div>
             ))}
             <div className="dl tot">
-              <span>Each, at {num(q ?? 0)}</span>
+              <span>{mismatch ? "Saved estimate" : "Each"}, at {num(q ?? 0)}</span>
               <b className="num">{money(est.unit_cost_usd)}</b>
               <span />
             </div>

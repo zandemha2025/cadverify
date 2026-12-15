@@ -72,3 +72,10 @@ export function roundingWords(f: Footing): string {
   if (f.places === 4) return `Each line shows four decimal places. The original amounts add up to ${unit} per part.`;
   return `We round each line to the nearest cent. Left unrounded they add to ${usd(f.exactSum, 4)}, which is ${unit}.`;
 }
+
+/** An older record without line items can still show drivers. Only compare a supplied set of inputs. */
+export function inputMismatch(e: { line_items?: Record<string, number> | null; unit_cost_usd: number } | null | undefined) {
+  if (!e?.line_items || !Object.keys(e.line_items).length) return null;
+  const f = footLines(e.line_items, e.unit_cost_usd);
+  return f.isRounding ? null : roundingWords(f);
+}

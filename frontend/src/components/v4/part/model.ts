@@ -15,7 +15,7 @@ import type { FitFailure, PerRouteFit } from "@/lib/verify/verification";
 import { estimateInterval } from "../../../lib/cost-range.ts";
 import { gapText, readVerification } from "../../../lib/verify/verification.ts";
 import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
-import { ROUNDING_KEY, cents, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
+import { ROUNDING_KEY, cents, foldedTooling, footLines, inputMismatch, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { unitDollars as money } from "../measurements.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
 import { priceSegments } from "./price-path.ts";
@@ -747,7 +747,7 @@ export function sourceSummary(e: CostEstimate): string {
 /** The note under cost lines when the biggest line is a typical value. */
 export function biggestTypicalNote(e: CostEstimate | null | undefined, where: string): { title: string; text: string } | null {
   const lines = costLines(e);
-  if (!e || !lines.length) return null;
+  if (!e || !lines.length || inputMismatch(e)) return null;
   const top = lines[0];
   if (top.src.kind !== "typ" || e.unit_cost_usd <= 0) return null;
   const share = top.value / e.unit_cost_usd;

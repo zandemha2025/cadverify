@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CostEstimate } from "../../lib/api";
+import { inputMismatch } from "../../lib/cost-lines.ts";
 import { money as homePrice } from "./home/words.ts";
 import { usd as sharedPrice } from "./home/supplier-view.ts";
 import { money as recordPrice } from "./records/words.ts";
 import { money as breakdownPrice, signedMoney } from "./workbench/words.ts";
-import { costLines as partLines, money as partPrice } from "./part/model.ts";
+import { biggestTypicalNote, costLines as partLines, money as partPrice } from "./part/model.ts";
 import { costLines as savedLines } from "./records/facts.ts";
 import { lineRows, sumCheck } from "./workbench/derive.ts";
 
@@ -53,4 +54,23 @@ test("a unit price survives the part, account, record, breakdown and shared copy
   assert.equal(signedMoney(-0.0001), "−$0.0001");
   assert.equal(recordPrice(1105.5, 0), "$1,106");
   assert.equal(partPrice(null), "—");
+});
+
+test("a partial set of costs cannot support a claim about the share of a price", () => {
+  const e = estimate(0.0149, { labor: 0.004 });
+  assert.equal(biggestTypicalNote(e, "in-house"), null);
+  assert.ok(biggestTypicalNote(estimate(0.0149, { labor: 0.0149 }), "in-house"));
+});
+
+test("a mismatched input total gets the same explanation as the breakdown", () => {
+  for (const e of [estimate(0.0149, { labor: 0.004 }), estimate(10, { labor: 0 }), estimate(1, { tooling: 4 })]) {
+    const warning = inputMismatch(e);
+    assert.ok(warning);
+    assert.match(warning, /Check the difference/);
+    assert.equal(warning, sumCheck(e).note);
+  }
+  assert.equal(inputMismatch(estimate(0.0025, { labor: 0.00125, machine: 0.00125 })), null);
+  assert.equal(inputMismatch(estimate(0.01, { labor: 0.0099 })), null);
+  assert.equal(inputMismatch(estimate(5, {})), null);
+  assert.equal(inputMismatch(null), null);
 });
