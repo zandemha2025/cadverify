@@ -28,7 +28,7 @@ await checkWorkspace(async ({ p, team, open, rec, view, button, noClip, req }) =
     return readFileSync(await download.path());
   };
   await go();
-  rec("Authenticated controls page loads");
+  rec("Authenticated controls page loads", new URL(p.url()).pathname === url && await title(p).isVisible());
   await snap("entry");
   await nav("Save policy");
   rec("Legal ownership requires consent", (await state()).version === 0);

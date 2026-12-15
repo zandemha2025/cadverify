@@ -83,7 +83,7 @@ await checkWorkspace(
       "A legacy stock download preserves a leading zero",
       (await p.getByLabel(/^Paste or edit rows/).inputValue()).includes("00007"),
     );
-    rec("The legacy download is still labeled after upload");
+    rec("The legacy download is still labeled after upload", await p.getByText("Fictional sample").first().isVisible());
     await act("Clear worksheet");
     const header = "\ufeffفبراير 2026\r\n SKU ;Warehouse;Qty on Hand;Reserved;My demand;UOM;Comment\r\n";
     const first = " 00007;A;1.250;260;1000;PCS;ignored-value\r\n";
@@ -198,12 +198,17 @@ await checkWorkspace(
     );
     await p.getByRole("checkbox", { name: /All rows count/ }).check();
     await p.getByRole("checkbox", { name: /no further reservations/ }).check();
-    await save();
+    const minimal = await save();
     await wait("5 pieces short.");
     await wait("Stock shortages on 1 of 1 line.");
     await txt(p, "1 matching line").waitFor();
-    rec("One-line files retain a singular count and the actual shortage");
-    rec("Three-column file plus explicit assumptions produces a traceable gap");
+    rec("One-line files retain a singular count and the actual shortage",
+      await txt(p, "1 matching line").isVisible() && await p.getByText("5 pieces short.").first().isVisible());
+    const { evidence } = (await req(p, "imports/worksheets/" + minimal)).data;
+    const [line] = evidence.rows;
+    rec("Three-column file plus explicit assumptions produces a traceable gap",
+      evidence.rows.length === 1 && evidence.policy.unit_confirmed && evidence.policy.reservations_excluded &&
+        line.values.item === "0007" && line.values.site === "本社" && line.result.gap === 5);
     await act("Import history");
     await act("Check a spreadsheet");
     await p.getByRole("combobox", { name: "Calculation" }).selectOption("pairs");

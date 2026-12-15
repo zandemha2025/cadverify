@@ -153,8 +153,9 @@ await checkWorkspace(async (workspace) => {
     const unaffected = await req(record, "usages/" + approved.id);
     rec("The member can still read the other use of the same geometry",
       unaffected.status === 200 && unaffected.data.id === approved.id && unaffected.data.mesh_hash === tube);
-    assert.deepEqual(await req(record, list), { status: 200, data: { scenarios: [] } });
-    rec("The author no longer sees the linked scenario in the library");
+    const library = await req(record, list);
+    assert.deepEqual(library, { status: 200, data: { scenarios: [] } });
+    rec("The author no longer sees the linked scenario in the library", library.data.scenarios.length === 0);
     const change = { title: draftRow.title, preview_sha256: ready.input_sha256 };
     const retry = original.postDataJSON();
     assert(retry.command_id && retry.usage_id === use.data.id);

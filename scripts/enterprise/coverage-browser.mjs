@@ -120,6 +120,7 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
       row.annualized_unit_cost?.qty === 25 && row.annualized_unit_cost?.usd === 51.4365 && row.annualized_cost_usd === 1285.91);
     const tab = await p.context().newPage();
     try {
+      const checked = new Set();
       for (const width of [1440, 320]) {
         await tab.setViewportSize({ width, height: width === 320 ? 780 : 960 });
         const response = await tab.goto("/app/parts/programs");
@@ -141,8 +142,9 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
           throw Error("Programs overflowed at " + width);
         }
         await view(tab, "programs-v4-" + width);
+        checked.add(width);
       }
-      rec("Programs keeps the price and yearly total at 320 and 1440");
+      rec("Programs keeps the price and yearly total at 320 and 1440", checked.has(320) && checked.has(1440));
     } catch (error) {
       await view(tab, "programs-failure").catch(() => {});
       throw error;

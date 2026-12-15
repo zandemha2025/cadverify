@@ -161,7 +161,7 @@ await checkWorkspace(
       await by(sheet, "Data as of").fill("2026-02-28");
       await clickFor(sheet, "Save worksheet check", "/imports/worksheets", 201);
       await txt(sheet, "Source lines").waitFor();
-      rec("The checked worksheet shows its source lines in the disposable workshop");
+      rec("The checked worksheet shows its source lines in the disposable workshop", await txt(sheet, "Source lines").isVisible());
       await by(sheet, "Find a source value").fill("00007");
       await txt(sheet, "1 matching line").waitFor();
       await txt(sheet, "10 pieces short.").waitFor();

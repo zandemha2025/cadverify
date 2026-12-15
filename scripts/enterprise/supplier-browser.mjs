@@ -206,9 +206,11 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as z:
     if (final) await check(page, /closes the request/).check();
     if (final) await loseReply(page, "Confirm " + action, "Retry same message", "actions");
     else await clickFor(page, "Send " + action, "/" + id + "/actions");
-    await note(page, final ? "Request closed" : " recorded.").waitFor();
+    const result = note(page, final ? "Request closed" : " recorded.");
+    await result.waitFor();
     if (!final) await txt(page, body).first().waitFor();
-    rec("Recorded " + (buyer ? "buyer " : "supplier ") + action);
+    rec("Recorded " + (buyer ? "buyer " : "supplier ") + action,
+      final ? await result.isVisible() : await txt(page, body).first().isVisible());
   };
   await message(supplier, a1.id, "question", "Can we deliver in two lots? هل تقبلون دفعتين؟");
   await p.goto(desk + "?sent=" + a1.id);

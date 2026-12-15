@@ -76,7 +76,7 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
   p.on("request", trackSamples);
   await go(p);
   await txt(p, "No imports yet").waitFor();
-  rec("Admin starts with an empty scoped history");
+  rec("Admin starts with an empty scoped history", await txt(p, "No imports yet").isVisible());
   rec(
     "Empty history directs administrators to their own files",
     (await p.getByText(/review a CSV or JSON export/).isVisible()) &&
@@ -109,7 +109,8 @@ await checkWorkspace(async ({ p, rec, team, open, button, by, txt, view, req, cl
   await field(p, /Currency totals/).fill("USD=92.51\nUSD=92.50");
   await button(p, "Preview import").click();
   await has(p, "contains a repeated name");
-  rec("Repeated currency controls cannot silently override an earlier total");
+  rec("Repeated currency controls cannot silently override an earlier total",
+    await p.getByText("contains a repeated name").first().isVisible());
   await field(p, /Currency totals/).fill("USD=92.51");
   await view(p, "controls", true);
   const failed = await preview();

@@ -181,7 +181,7 @@ await checkWorkspace(
       (await picker.inputValue()) === target,
     );
     await p.waitForFunction(() => document.activeElement?.tagName === "H3");
-    rec("Focus follows the neighbor change");
+    rec("Focus follows the neighbor change", (await p.locator("h3:focus").count()) === 1);
     await picker.selectOption(plate.id);
     await picker.focus();
     await picker.press("n");

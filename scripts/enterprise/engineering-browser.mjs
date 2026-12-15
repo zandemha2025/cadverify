@@ -32,9 +32,9 @@ print(json.dumps([base64.b64encode(m.export(file_type="stl")).decode() for m in 
   const create = async (path, body) => {
     let res = await req(p, path, "POST", body);
     if (res.status === 429 && res.data?.code === "org_at_capacity") {
-      rec("Three source uploads held the admission slots. Retry the same command.");
       await new Promise((resolve) => setTimeout(resolve, 5000));
       res = await req(p, path, "POST", body);
+      rec("Retrying the same command after the capacity limit creates the record", res.status === 201 && res.data?.id);
     }
     rec(path.split("/").at(-1) + " created", res.status === 201);
     return res.data;
