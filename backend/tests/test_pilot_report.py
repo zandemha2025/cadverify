@@ -68,6 +68,7 @@ def test_biggest_wins_are_against_what_you_pay_where_a_price_is_given():
         "in_house": {"process": "cnc_3axis", "unit_cost_usd": 16.89},
         "outside": {"process": "cnc_3axis", "unit_cost_usd": 19.0}}}}}}
     w = pr.wins(rows, records)
+    assert [item["cost_decision_id"] for item in w] == ["saved-RFS-21061", "saved-RFS-21039", "saved-RFS-21012"]
     assert [(x["part_number"], x["vs"], x["outside_each"], x["saving_total"]) for x in w] == [
         ("RFS-21061", "parts_list", 136.07, 71260.0), ("RFS-21039", "parts_list", 33.05, 3440.0),
         ("RFS-21012", "model", 19.0, 1055.0)]
@@ -162,6 +163,7 @@ def test_each_pilot_row_uses_its_own_saved_price_for_the_same_geometry():
     for order in (data, list(reversed(data))):
         records = {(key, name): result for key, name, result in order}
         results = pr.wins(rows, records)
+        assert [w["cost_decision_id"] for w in results] == ["steel", "aluminum"]
         assert [(w["file_name"], w["saving_total"]) for w in results] == [
             ("steel.step", 600), ("aluminum.step", 400)]
 
@@ -242,6 +244,7 @@ def test_signatures_are_bound_to_the_exact_mesh_and_record_and_every_line():
     assert read(line, uid="old") == []
     assert read(line, key="different") == []
     choice, = read(line)
+    assert choice["cost_decision_id"] == "new"
     assert choice["file_name"] == "plate.step" and not choice["signoff"]["stale"]
     for change in [{"quantity": 200}, {"current_price": None},
                    {"current_price": {"usd_each": 0.004, "source": "parts_list"}},

@@ -350,9 +350,10 @@ export type Report = {
   missing?: BreakdownMissing[];
   /** Made outside: the processes no machine of yours does, with their machine time. */
   outside?: BreakdownMachine[];
-  wins: { file_name: string | null; part_number: string | null; part_key: string | null; quantity: number; process: string | null; machine: string | null; in_house_each: number; outside_each: number; outside_process: string | null; vs?: "you" | "parts_list" | "model"; saving_total: number; hours_total: number | null }[];
+  wins: { cost_decision_id?: string | null; file_name: string | null; part_number: string | null; part_key: string | null; quantity: number; process: string | null; machine: string | null; in_house_each: number; outside_each: number; outside_process: string | null; vs?: "you" | "parts_list" | "model"; saving_total: number; hours_total: number | null }[];
   decisions: {
     part_key: string;
+    cost_decision_id?: string | null;
     file_name: string | null;
     part_number: string | null;
     decision: string;

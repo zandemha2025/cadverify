@@ -142,6 +142,7 @@ async def test_all_parts_excludes_an_older_signature_but_the_selected_run_retain
 
     selected = await get(client, "/report?run=" + w["run"])
     choice, = selected["decisions"]
+    assert choice["cost_decision_id"] == w["original"] and choice["quantity"] == 250
     assert choice["code"] == "supplier" and choice["file_name"] == "plate-with-boss.step"
     assert choice["signoff"]["stale_reason"] == "supplier_basis_changed"
     assert selected["signoffs"] == {"signed_off": 1, "out_of_date": 1, "recorded": 1}

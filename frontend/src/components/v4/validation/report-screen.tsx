@@ -11,6 +11,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
+import { partViewHref } from "../part/url-state";
 import { R } from "../routes";
 import { Empty, Loading } from "../ui";
 import { WorkspaceDownload } from "../make/workspace-download";
@@ -19,6 +20,13 @@ import { reportHref } from "./routes";
 import { absPct, boughtLine, dateWord, factorWord, hoursWord, methodWord, moneyWord, pctWord, statsLine, summaryLine } from "./words";
 import "./validation.css";
 import { outOfDateText } from "../part/signoff";
+
+/** A report without a record ID cannot safely point at a later revision of the part. */
+function ReportPart({ row }: { row: Report["wins"][number] | Report["decisions"][number] }) {
+  const name = row.file_name || "Part";
+  if (!row.part_key || !row.cost_decision_id) return name;
+  return <Link href={partViewHref(row.part_key, row.cost_decision_id, "decide", row.quantity ?? null, null)}>{name}</Link>;
+}
 
 function kg(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
@@ -392,9 +400,9 @@ export function ReportScreen({ run }: { run: string | null }) {
               </thead>
               <tbody>
                 {rep.wins.map((w) => (
-                  <tr key={`${w.part_key}-${w.quantity}`}>
+                  <tr key={`${w.cost_decision_id ?? w.part_key}-${w.quantity}-${w.part_number ?? ""}`}>
                     <td>
-                      {w.part_key ? <Link href={R.part(w.part_key)}>{w.file_name}</Link> : w.file_name}
+                      <ReportPart row={w} />
                       {w.part_number ? <small>{w.part_number}</small> : null}
                     </td>
                     <td>{w.machine ?? methodWord(w.process)}</td>
@@ -442,9 +450,9 @@ export function ReportScreen({ run }: { run: string | null }) {
             </thead>
             <tbody>
               {rep.decisions.map((d) => (
-                <tr key={d.part_key}>
+                <tr key={d.cost_decision_id ?? d.part_key}>
                   <td>
-                    <Link href={R.part(d.part_key)}>{d.file_name}</Link>
+                    <ReportPart row={d} />
                     {d.part_number ? <small>{d.part_number}</small> : null}
                   </td>
                   <td>

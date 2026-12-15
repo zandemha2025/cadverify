@@ -102,6 +102,7 @@ def wins(rows: list[dict], records: Reports) -> list[dict]:
                 continue
             out.append({
                 "file_name": r.get("filename"), "part_number": r.get("part_number"), "part_key": r.get("part_key"),
+                "cost_decision_id": r.get("cost_decision_id"),
                 "quantity": qty, "process": make.get("process"),
                 "machine": (r.get("route") or {}).get("machine") or make.get("machine"),
                 "in_house_each": inside,
@@ -128,6 +129,7 @@ def wins(rows: list[dict], records: Reports) -> list[dict]:
             "file_name": r.get("filename"),
             "part_number": r.get("part_number"),
             "part_key": r.get("part_key"),
+            "cost_decision_id": r.get("cost_decision_id"),
             "quantity": qty,
             "process": ins.get("process"),
             "machine": (r.get("route") or {}).get("machine") or ins.get("machine"),
@@ -274,6 +276,7 @@ async def _decisions(session: AsyncSession, org_id: str, parts: list[dict]) -> l
             "stale_at": stale_at.isoformat() if stale_at else None}, signers, matching)
         out.append({
             "part_key": key,
+            "cost_decision_id": uid,
             "file_name": meta.get("filename") or filename,
             "part_number": meta.get("part_number"),
             "decision": DISPOSITION_LABELS.get(disp, disp),
@@ -285,7 +288,7 @@ async def _decisions(session: AsyncSession, org_id: str, parts: list[dict]) -> l
             "at": at.isoformat() if at else None,
             "signoff": signoff,
         })
-    out.sort(key=lambda d: d.get("at") or "", reverse=True)
+    out.sort(key=lambda d: (d.get("at") or "", d["cost_decision_id"]), reverse=True)
     return out
 
 
