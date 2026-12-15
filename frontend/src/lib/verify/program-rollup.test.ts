@@ -21,6 +21,7 @@ import {
   parseAnnualVolume,
   resolvedAnnualVolume,
   annualDemandFeedback,
+  annualDollars,
   declaredPrograms,
   rowsInProgram,
   type Portfolio,
@@ -138,4 +139,20 @@ test("patched view equals refetch when unassign empties a program", () => {
   assert.deepEqual(declaredPrograms(patched), declaredPrograms(refetched)); // both []
   assert.equal(rowsInProgram(patched, "Solo").length, 0);
   assert.equal(patched.rows.length, 1); // the row survives, just unassigned
+});
+
+test("annual cost and the program total retain cents", () => {
+  assert.equal(annualDollars(85963.2), "$85,963.20");
+  assert.equal(annualDollars(0.01), "$0.01");
+  assert.equal(annualDollars(0), "$0");
+  assert.equal(annualDollars(1000000.03), "$1,000,000.03");
+  assert.equal(annualDollars(NaN), "—");
+  const context = { program: "Pilot", parent_assembly: null, units_per_parent: null, annual_volume: 7, provenance: "user" };
+  const program = declaredPrograms({
+    rows: [row({ context, annualized_cost_usd: 7.04 }), row({ context, part_key: "mB", annualized_cost_usd: 0.01 }),
+      row({ context, part_key: "mC", annualized_cost_usd: null })],
+    summary: { ...summary([]), parts: 3, costed: 3 },
+  })[0];
+  assert.equal(program.exposed_parts, 2);
+  assert.equal(annualDollars(program.annualized_cost_usd!), "$7.05");
 });

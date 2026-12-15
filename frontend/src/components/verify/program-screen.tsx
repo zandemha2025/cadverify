@@ -19,7 +19,8 @@
  * service_environment: shared, mixed, or missing — never invented.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { C, MONO, USD, NUM, procLabel } from "@/lib/verify/tokens";
+import { unitDollars } from "../v4/measurements";
+import { C, MONO, NUM, procLabel } from "@/lib/verify/tokens";
 import {
   getPortfolio,
   assignContext,
@@ -41,15 +42,9 @@ import {
   Spinner,
 } from "./primitives";
 import { useToast } from "./toast";
-import { parseAnnualVolume, resolvedAnnualVolume, annualDemandFeedback } from "@/lib/verify/program-rollup";
+import { annualDollars, parseAnnualVolume, resolvedAnnualVolume, annualDemandFeedback } from "@/lib/verify/program-rollup";
 
 const VOLUME_ERROR = "Enter a whole number from 1 to 2,147,483,647, or leave blank to clear the volume.";
-
-/** Exposure formatting matching the design: $X.XXM at scale, else $X,XXX. */
-function fmtExposure(n: number): string {
-  if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
-  return `$${Math.round(n).toLocaleString("en-US")}`;
-}
 
 function stableWorldKey(env: Record<string, unknown> | null | undefined): string | null {
   if (!env || typeof env !== "object") return null;
@@ -262,7 +257,7 @@ function ProgramCard({ g, onOpen }: { g: ProgramRollup; onOpen: () => void }) {
       <div>
         {g.annualized_cost_usd != null ? (
           <p style={{ margin: 0, fontSize: 22, fontWeight: 300, letterSpacing: "-0.01em", fontVariantNumeric: "tabular-nums" }}>
-            {fmtExposure(g.annualized_cost_usd)} <span style={{ fontSize: 12, color: C.ink45 }}>/yr exposure</span>
+            {annualDollars(g.annualized_cost_usd)} <span style={{ fontSize: 12, color: C.ink45 }}>/yr exposure</span>
           </p>
         ) : (
           <p style={{ margin: 0, fontFamily: MONO, fontSize: 11.5, color: C.cond }}>
@@ -432,7 +427,7 @@ function ProgramDetail({
           {exposureSum != null ? (
             <>
               <p style={{ margin: "12px 0 0", fontSize: 30, fontWeight: 300, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" }}>
-                {fmtExposure(exposureSum)} <span style={{ fontSize: 13, color: C.ink45 }}>/yr</span>
+                {annualDollars(exposureSum)} <span style={{ fontSize: 13, color: C.ink45 }}>/yr</span>
               </p>
               <p style={{ margin: "8px 0 0", fontFamily: MONO, fontSize: 11, lineHeight: 1.7, color: C.ink50 }}>
                 = Σ (engine recommendation at each annual demand quantity × that quantity) over {NUM(withExposure.length)}{" "}
@@ -529,13 +524,13 @@ function AssignedRow({
   const basis = row.annualized_unit_cost;
   const process = basis?.process ?? row.make_now_process;
   const priceLabel = basis
-    ? USD(basis.usd)
+    ? unitDollars(basis.usd)
     : demand != null
       ? "no exact cost"
       : unit?.withheld
         ? "cost withheld"
         : unit?.usd != null
-          ? USD(unit.usd)
+          ? unitDollars(unit.usd)
           : "—";
   const listId = `annual-volume-${row.part_key.slice(0, 12)}`;
 
@@ -572,7 +567,7 @@ function AssignedRow({
           <ProvDot p="USER" size={7} />
         </span>
         <span style={{ minWidth: 108, textAlign: "right", fontFamily: MONO, fontSize: 12, fontVariantNumeric: "tabular-nums", color: row.annualized_cost_usd != null ? C.ink : C.cond }}>
-          {row.annualized_cost_usd != null ? `${fmtExposure(row.annualized_cost_usd)}/yr` : "withheld"}
+          {row.annualized_cost_usd != null ? `${annualDollars(row.annualized_cost_usd)}/yr` : "withheld"}
         </span>
         <button type="button" onClick={onUnassign} disabled={busy} title="remove from this program" style={{ background: "none", border: "none", padding: 0, cursor: busy ? "default" : "pointer", fontFamily: MONO, fontSize: 10.5, color: C.ink40 }}>
           remove
@@ -613,7 +608,7 @@ function CandidateRow({
   const inOther = row.context?.program;
   const demand = resolvedAnnualVolume(row);
   const fromBom = row.annual_volume_basis === "bom_rollup";
-  const priceLabel = unit?.withheld ? "cost withheld" : unit?.usd != null ? USD(unit.usd) : "—";
+  const priceLabel = unit?.withheld ? "cost withheld" : unit?.usd != null ? unitDollars(unit.usd) : "—";
   const listId = `candidate-volume-${row.part_key.slice(0, 12)}`;
 
   return (

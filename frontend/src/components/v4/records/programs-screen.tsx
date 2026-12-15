@@ -17,7 +17,7 @@ import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
 import { assignContext } from "@/lib/verify/program-api";
-import { declaredPrograms, parseAnnualVolume, resolvedAnnualVolume, rowsInProgram, type PortfolioRow } from "@/lib/verify/program-rollup";
+import { annualDollars, declaredPrograms, parseAnnualVolume, resolvedAnnualVolume, rowsInProgram, type PortfolioRow } from "@/lib/verify/program-rollup";
 import { R, TABS } from "../routes";
 import { Content, PageHead, cx } from "../ui";
 import { errorText, patchPortfolio, usePortfolio } from "./api";
@@ -26,9 +26,8 @@ import { money, num, plural, way } from "./words";
 
 const VOLUME_ERROR = "Whole number, 1 to 2,147,483,647.";
 
-/** "$4,560 a year" (whole dollars, as the board prints yearly figures). */
 function perYear(v: number): string {
-  return `${money(v, 0)} a year`;
+  return `${annualDollars(v)} a year`;
 }
 
 export function ProgramsScreen() {
@@ -261,7 +260,7 @@ export function ProgramsScreen() {
               <div className="fig">
                 <span>Yearly cost</span>
                 <b className={cx("num", open && roll?.annualized_cost_usd == null && "warn", open && roll?.annualized_cost_usd == null && "t")}>
-                  {!open ? "—" : roll?.annualized_cost_usd != null ? money(roll.annualized_cost_usd, 0) : "Withheld"}
+                  {!open ? "—" : roll?.annualized_cost_usd != null ? annualDollars(roll.annualized_cost_usd) : "Withheld"}
                 </b>
                 <small>
                   {!open
