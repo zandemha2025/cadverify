@@ -865,3 +865,39 @@ def test_a_run_counts_its_files_one_way_with_files_not_on_the_list_apart():
     # Without a parts list every file is the run's.
     plain = cr.run_counts({}, [("a.stl", "completed"), ("b.stl", "failed")])
     assert (plain["total"], plain["checked"], plain["not_checked"], plain["unlisted"]) == (2, 1, 1, 0)
+
+@pytest.mark.parametrize("cell", ["", "unknown", "N/A", "-", None])
+def test_list_without_a_price_never_borrows_a_price_from_a_different_list(cell):
+    from types import SimpleNamespace
+
+    raw = "file,qty\nbracket.step,10\n" if cell is None else f"file,qty,current_price,per\nbracket.step,10,{cell},100\n"
+    parts = cr.read_parts_list(raw)
+    batch = SimpleNamespace(manifest_json={})
+    cr.apply_catalog_meta(batch, [ITEM.copy()], free=False, material_class=None, quantity=10,
+                          parts_list=parts, list_name="new.csv")
+    meta = batch.manifest_json["catalog"]["items"]["bracket.step"]
+    assert meta["row"] == 2
+    decision = _in_house_decision(_opt(20, 16, 30))
+    for value in (4, 40):
+        prior = {"source": "parts_list", "usd_each": value, "run_id": "other"}
+        row = cr.derive_part_row(item=ITEM, analysis=None, decision=decision, meta=meta, machines=MACHINES,
+                                 default_quantity=10, buy_price=prior)
+        assert row["current_price"] is None and row["saving"] is None
+        assert row["bucket"] == "in_house"
+        answer = cr.make_or_buy_answer([row])
+        assert answer["with_price"] == 0 and answer["saving_usd"] is None
+        line, = csv.DictReader(cr.board_csv_rows({"rows": [row]}))
+        assert not any(line[k] for k in ("current_price_usd_each", "current_price_from", "saving_usd_total"))
+        assert cr.current_price(parts[0], prior) is None
+        assert cr.current_price(meta, {**prior, "source": "you"})["usd_each"] == value
+        assert cr.current_price(None, prior)["usd_each"] == value
+        assert cr.current_price({**meta, "current_price_usd": 36}, prior)["usd_each"] == 36
+        assert cr.current_price(meta, {"source": "parts_list", "usd_each": value}) is None
+
+
+def test_buy_price_needs_a_real_source_and_positive_amount():
+    for amount in (-1, 0, float("inf"), float("nan"), False, "12"):
+        assert cr.current_price({"current_price_usd": amount}, None) is None
+        assert cr.current_price(None, {"source": "you", "usd_each": amount}) is None
+    for source in (None, "model", "import"):
+        assert cr.current_price(None, {"source": source, "usd_each": 40}) is None

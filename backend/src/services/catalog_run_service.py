@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import math
 import os
 import re
 from datetime import datetime, timezone
@@ -553,8 +554,6 @@ def quantity_ladder(quantity: Optional[int]) -> list[int]:
     ladder: list[int] = list(QTY_LADDER)
     if quantity is None or quantity <= 0 or quantity in ladder:
         return ladder
-    import math
-
     interior = ladder[1:-1]
     nearest = min(interior, key=lambda q: abs(math.log(q) - math.log(quantity)))
     return sorted([q for q in ladder if q != nearest] + [quantity])
@@ -1030,21 +1029,27 @@ BUCKET_RULE = _bucket_rule()
 def current_price(meta: Optional[dict], stored: Optional[dict]) -> Optional[dict]:
     """What you pay today, including the original lot when the price covers several parts.
 
-    A price typed on the part's Decision view (``source: "you"``) wins over the
-    parts list's; a price an earlier run's list stored is used only when this
-    run's list gives none.
+    A manual price on the part takes precedence. A matched list row with
+    an unknown price must stay unpriced. A saved list price is available
+    only to views without a matched row, such as the all-parts report.
     """
     meta = meta or {}
-    saved = stored if isinstance(stored, dict) and _num(stored.get("usd_each")) else {}
-    if saved.get("source") != "you" and _num(meta.get("current_price_usd")):
-        unit = float(meta["current_price_usd"])
+    saved = stored if isinstance(stored, dict) else {}
+    previous = _num(saved.get("usd_each"))
+    listed = _num(meta.get("current_price_usd"))
+    manual = saved.get("source") == "you"
+    matched = meta.get("row") is not None or "current_price_usd" in meta
+    if not manual and listed is not None and math.isfinite(listed) and listed > 0:
+        unit = listed
         lot = matching_lot(unit, meta.get("current_price_lot"))
         out = {"usd_each": unit, "source": "parts_list",
                "text": meta.get("current_price") or f"{unit_dollars(unit)} each"}
-    elif saved:
-        unit = float(saved["usd_each"])
+    elif previous is not None and math.isfinite(previous) and previous > 0 and (
+        manual or (not matched and saved.get("source") == "parts_list")
+    ):
+        unit = previous
         lot = matching_lot(unit, saved)
-        out = {"usd_each": unit, "source": "you" if saved.get("source") == "you" else "parts_list",
+        out = {"usd_each": unit, "source": saved["source"],
                "text": _price_text(saved) if lot else f"{unit_dollars(unit)} each"}
     else:
         return None
