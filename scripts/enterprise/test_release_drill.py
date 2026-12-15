@@ -480,6 +480,67 @@ class ReleaseReviewTests(unittest.TestCase):
             )
             self.assertIn("result_or_duplicate", release_checks(data, SHA))
 
+    def test_reusing_one_csv_for_different_uploads_fails_even_if_the_proxies_agree(self):
+        data = example()
+        for record in (*data.values(), *data["proxy"].values()):
+            if isinstance(record, dict) and "csv_sha256" in record:
+                record["csv_sha256"] = "c" * 64
+        self.assertIn("result_or_duplicate", release_checks(data, SHA))
+
+
+class ResultTests(unittest.TestCase):
+    header = b"filename,status,verdict,best_process,issue_count,duration_ms,analysis_url,error\n"
+    row = b'box.stl,completed,pass,"Mill, 3 axes",0,28,/api/v1/analyses/first,\n'
+
+    def read(self, content, *, saved="first", mesh="a" * 64, **changes):
+        item = dict(filename="box.stl", status="completed", analysis_id=42, error_message=None,
+                    verdict="pass", best_process="Mill, 3 axes", issue_count=0, duration_ms=28,
+                    analysis_url="/api/v1/analyses/first")
+        item.update(changes)
+
+        def reply(request):
+            if request.url.path.endswith("/items"):
+                return httpx.Response(200, json={"items": [item], "has_more": False})
+            if request.url.path.endswith("/results/csv"):
+                return httpx.Response(200, content=content)
+            return httpx.Response(200, json={"status": "completed"})
+
+        def sql(query):
+            if "count(*)" in query:
+                return "1"
+            self.assertIn("id=42", query)
+            self.assertIn(drill.ORG, query)
+            self.assertIn("a" * 64, query)
+            return saved if mesh == "a" * 64 else ""
+
+        with httpx.Client(base_url="http://test.invalid", transport=httpx.MockTransport(reply)) as client:
+            return drill.read_result(client, drill.Submission("/api/v1/batch/one", "a" * 64), sql)
+
+    def test_one_completed_export_matches_the_item_and_original_file(self):
+        body = self.header + self.row
+        self.assertEqual(self.read(body), {"analysis_id": 42, "persisted_rows": 1,
+                                         "csv_sha256": digest(body), "mesh_sha256": "a" * 64})
+
+    def test_a_filename_alone_does_not_identify_the_result(self):
+        body = self.header + self.row
+        for content in (
+            b"box.stl", self.row, body.replace(b"verdict", b"label"),
+            body + self.row.replace(b"box.stl", b"other.stl"), body.replace(b"completed", b"failed"),
+            body.replace(b"/first", b"/other"), body.replace(b"pass", b"fail"),
+            body.replace(b",0,28", b",1,28"), body.replace(b",28,", b",,"),
+            body.replace(b",\n", b",skipped\n"), body.replace(b",\n", b',"open\n'),
+        ):
+            with self.subTest(content=content), self.assertRaises(RuntimeError):
+                self.read(content)
+
+    def test_a_consistent_row_and_item_cannot_substitute_for_the_original_analysis(self):
+        body = self.header + self.row
+        for changes in (dict(saved="another"), dict(mesh="e" * 64), dict(error_message="partial")):
+            with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                self.read(body, **changes)
+        with self.assertRaises(RuntimeError):
+            self.read(body.replace(b"/api/v1/analyses/first", b""), analysis_url="")
+
 
 class ObservationsTests(unittest.TestCase):
     def test_recovery_reuses_the_archive_without_reusing_the_primary_store(self):

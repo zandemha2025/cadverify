@@ -107,7 +107,8 @@ def _result_matches(receipt):
     # The two clusters can allocate the same next ID to two different uploads.
     ids = [r["analysis_id"] for r in results]
     return (len(set(ids[:-1])) == 5 and ids[-1] not in ids[:-2]
-            and len({r["mesh_sha256"] for r in results}) == 6)
+            and len({r["mesh_sha256"] for r in results}) == len(results)
+            and len({r["csv_sha256"] for r in results}) == len(results))
 
 
 def release_checks(receipt, sha):

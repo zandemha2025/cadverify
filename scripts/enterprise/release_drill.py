@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
 import json
 import os
 import secrets
@@ -18,8 +19,9 @@ from contextlib import contextmanager
 from copy import copy
 from functools import partial
 from datetime import UTC, datetime, timedelta
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
+from typing import NamedTuple
 from zipfile import ZipFile
 
 import httpx
@@ -313,7 +315,12 @@ class Release:
             yield observe
 
 
-def upload(client, side):
+class Submission(NamedTuple):
+    path: str
+    mesh_sha256: str
+
+
+def upload(client, side) -> Submission:
     import trimesh
 
     content = BytesIO()
@@ -324,29 +331,45 @@ def upload(client, side):
         archive.writestr("box.stl", mesh)
     response = client.post(BATCH, files={"file": ("box.zip", content.getvalue(), "application/zip")})
     check(response.status_code == 202, f"Upload returned {response.status_code}")
-    return BATCH + "/" + response.json()["batch_id"]
+    return Submission(BATCH + "/" + response.json()["batch_id"], digest(mesh))
 
 
-def read_result(client, path, sql):
+def check_export(result: bytes, item: dict, analysis_url: str):
+    fields = ("filename", "status", "verdict", "best_process", "issue_count", "duration_ms", "analysis_url")
+    check(item.get("filename") == "box.stl" and item.get("status") == "completed"
+          and not item.get("error_message") and item.get("analysis_url") == analysis_url,
+          "Batch item does not match the saved analysis")
+    expected = ["" if item[field] is None else str(item[field]) for field in fields]
+    try:
+        rows = list(csv.reader(StringIO(result.decode("utf-8"), newline=""), strict=True))
+    except (UnicodeError, csv.Error) as exc:
+        raise RuntimeError("Invalid result CSV") from exc
+    check(rows == [[*fields, "error"], [*expected, ""]], "Expected exactly one matching completed CSV row")
+
+
+def read_result(client, submission: Submission, sql):
+    path = submission.path
+
     def completed():
-        items = client.get(path + "/items").raise_for_status().json()["items"]
-        check(len(items) == 1, "Unexpected number of submitted items")
-        item = items[0]
+        page = client.get(path + "/items").raise_for_status().json()
+        check(len(page["items"]) == 1 and page["has_more"] is False, "Expected one submitted item")
+        item = page["items"][0]
         check(item["status"] not in ("failed", "skipped"), "Analysis failed")
         return item if item["status"] == "completed" else None
 
     item = wait(completed, "No completed analysis")
     wait(lambda: client.get(path).raise_for_status().json()["status"] == "completed", "Batch did not finish")
     result = client.get(path + "/results/csv").raise_for_status().content
-    check(result.count(b"box.stl") == 1, "CSV missing or duplicate")
     analysis = item["analysis_id"]
-    check(type(analysis) is int, "Missing persisted analysis")
-    count = sql(f"SELECT count(*) FROM analyses WHERE org_id='{ORG}' AND mesh_hash="
-                f"(SELECT mesh_hash FROM analyses WHERE id={analysis})")
-    check(count == "1", "Missing or duplicate persisted analysis")
-    mesh = sql(f"SELECT mesh_hash FROM analyses WHERE id={analysis} AND org_id='{ORG}'")
-    check(re.fullmatch("[a-f0-9]{64}", mesh), "Expected one mesh digest in this organization")
-    return {"analysis_id": analysis, "persisted_rows": int(count), "csv_sha256": digest(result), "mesh_sha256": mesh}
+    check(type(analysis) is int and analysis > 0, "Missing persisted analysis")
+    record = {"analysis_id": analysis, "mesh_sha256": submission.mesh_sha256, "csv_sha256": digest(result)}
+    count = analysis_count(sql, record)
+    check(count == 1, "Missing or duplicate persisted analysis")
+    ulid = sql(f"SELECT ulid FROM analyses WHERE id={analysis} AND org_id='{ORG}' "
+               f"AND mesh_hash='{submission.mesh_sha256}'")
+    check(ulid, "The saved analysis did not use the submitted bytes")
+    check_export(result, item, f"/api/v1/analyses/{ulid}")
+    return {**record, "persisted_rows": count}
 
 
 def proxy_result(web, api, path, result):
@@ -506,9 +529,9 @@ def transitions(root, env, queue, report, before, after, fallback):
         with before.worker() as prior_worker:
             observe("prior", old, previous_web, prior_worker, before, previous)
             shares("prior", old)
-            prior_path = upload(old, 14)
-            report["prior_result"] = read_result(old, prior_path, sql)
-            report["proxy"]["prior"] = proxy_result(previous_proxy, old, prior_path, report["prior_result"])
+            prior_upload = upload(old, 14)
+            report["prior_result"] = read_result(old, prior_upload, sql)
+            report["proxy"]["prior"] = proxy_result(previous_proxy, old, prior_upload.path, report["prior_result"])
             after.upgrade(INTERMEDIATE_SCHEMA)
             intermediate = schema()
             check(intermediate == INTERMEDIATE_SCHEMA and not worker_allowed(intermediate),
@@ -518,7 +541,7 @@ def transitions(root, env, queue, report, before, after, fallback):
             expanded = after.upgrade()
             check(expanded == WORKER_SCHEMA and schema() == expanded, "Incorrect expanded database schema")
             observe("prior_expanded", old, previous_web, prior_worker, before, expanded, admit=False)
-            report["expanded_read"] = read_result(old, prior_path, sql)
+            report["expanded_read"] = read_result(old, prior_upload, sql)
             check(report["expanded_read"] == report["prior_result"], "Migration changed an earlier result")
             report["expanded_write"] = read_result(old, upload(old, 18), sql)
             wait_until_empty(queue, "the first candidate worker")
@@ -536,17 +559,17 @@ def transitions(root, env, queue, report, before, after, fallback):
         check(stopped["depth"] == 0 and queue.zcard("arq:queue") == 0, "Outage inherited work from an earlier phase")
         minute = datetime.now(UTC).replace(second=0, microsecond=0)
         start = time.monotonic()
-        path = upload(current, 16)
+        candidate_upload = upload(current, 16)
         blocked = observe("backlog", current, candidate_web, None, after, expanded, admit=False)
         check(blocked["depth"] >= 1, "Stopped worker did not leave a queued job")
         with candidate_worker() as next_worker:
             with before.web(current) as (stale_web, _):
                 observe("stale_web", current, stale_web, next_worker, after, expanded, admit=False)
             observe("aligned", current, candidate_web, next_worker, after, expanded)
-            result = read_result(current, path, sql)
+            result = read_result(current, candidate_upload, sql)
             elapsed = int((time.monotonic() - start) * 1000)
             report["candidate_result"] = result
-            report["proxy"]["candidate"] = proxy_result(candidate_proxy, current, path, result)
+            report["proxy"]["candidate"] = proxy_result(candidate_proxy, current, candidate_upload.path, result)
             shares("aligned", current)
             release_shares.hold_issuer(sql)
             shares("held", current)
@@ -570,11 +593,11 @@ def transitions(root, env, queue, report, before, after, fallback):
                                       observed_at=datetime.now(UTC).isoformat())
     check(report["rollback_startup"]["schema_after"] == expanded, "Prior migrator changed the schema")
     with before.api() as old, before.web(old) as (rollback_web, rollback_proxy), before.worker() as prior_worker:
-        report["rollback_result"] = read_result(old, path, sql)
+        report["rollback_result"] = read_result(old, candidate_upload, sql)
         check(report["rollback_result"] == result, "Rollback changed the recorded result")
-        report["proxy"]["rollback"] = proxy_result(rollback_proxy, old, path, result)
-        later_path = upload(old, 17)
-        report["rollback_write"] = read_result(old, later_path, sql)
+        report["proxy"]["rollback"] = proxy_result(rollback_proxy, old, candidate_upload.path, result)
+        later_upload = upload(old, 17)
+        report["rollback_write"] = read_result(old, later_upload, sql)
         observe("rollback", old, rollback_web, prior_worker, before, expanded, admit=False)
         shares("rollback", old)
         wait_until_empty(queue, "leaving the isolated legacy control")
@@ -589,9 +612,9 @@ def transitions(root, env, queue, report, before, after, fallback):
     check(fallback.upgrade() == expanded == schema(), "Compatible migrator changed the primary schema")
     with fallback.api() as service, fallback.worker() as worker, fallback.web(service) as (web, proxy):
         shares("fallback", service)
-        report["fallback_result"] = read_result(service, path, sql)
-        report["fallback_later"] = read_result(service, later_path, sql)
-        report["proxy"]["fallback"] = proxy_result(proxy, service, path, result)
+        report["fallback_result"] = read_result(service, candidate_upload, sql)
+        report["fallback_later"] = read_result(service, later_upload, sql)
+        report["proxy"]["fallback"] = proxy_result(proxy, service, candidate_upload.path, result)
         wait_until_empty(queue, "the compatible fallback check")
         observe("fallback", service, web, worker, fallback, expanded)
         wait_until_empty(queue, "stopping the compatible fallback")
@@ -602,7 +625,7 @@ def transitions(root, env, queue, report, before, after, fallback):
         restored_sql = sql_for(fresh, settings)
         with private_queue(fresh, settings) as restored_queue:
             restore_service(fallback.rebound(settings), restored_queue, restored_sql, sql, report,
-                            paths, prior_path, path)
+                            paths, prior_upload, candidate_upload)
     check(release_shares.verified(report["legacy_shares"]), "Legacy share access or data changed unexpectedly")
 
 
@@ -612,7 +635,7 @@ def analysis_count(sql, result):
     return int(sql(f"SELECT count(*) FROM analyses WHERE org_id='{ORG}' AND mesh_hash='{mesh}'"))
 
 
-def restore_service(service, queue, sql, primary, report, paths, prior_path, path):
+def restore_service(service, queue, sql, primary, report, paths, prior_upload, candidate_upload):
     check(service.upgrade() == WORKER_SCHEMA == sql("SELECT version_num FROM alembic_version"),
           "Recovery migrator disagrees with the restored schema")
     # Reschedule the known usage now. The fresh worker must process it exactly once on the fresh queue.
@@ -626,9 +649,9 @@ def restore_service(service, queue, sql, primary, report, paths, prior_path, pat
         report["restored_sweeps"] = verify_sweeps(queue, sql, service.env["REDIS_URL"])
         with httpx.Client(base_url=api.base_url, trust_env=False, timeout=15) as visitor:
             report["legacy_shares"]["restored"] = release_shares.probe(visitor, paths, sql)
-        report["restored_prior"] = read_result(api, prior_path, sql)
-        report["restored_result"] = read_result(api, path, sql)
-        report["proxy"]["restored"] = proxy_result(proxy, api, path, report["candidate_result"])
+        report["restored_prior"] = read_result(api, prior_upload, sql)
+        report["restored_result"] = read_result(api, candidate_upload, sql)
+        report["proxy"]["restored"] = proxy_result(proxy, api, candidate_upload.path, report["candidate_result"])
         fresh = report["restored_write"] = read_result(api, upload(api, 19), sql)
         counts.update(fresh_on_primary=analysis_count(primary, fresh), fresh_on_restore=analysis_count(sql, fresh))
         report["isolation"] = counts

@@ -24,6 +24,12 @@ Keep the prior worker running until PostgreSQL reports `0076_release_monitor` in
 | In-place fallback | Start the recovery build on 0076. Check the candidate CSV and a later write on the primary. Require a 404 for the held link and a 200 for the sibling. |
 | Independent restore | Start the same recovery build on the second cluster and fresh queue. Check both earlier results, both links, the scheduled review and a new upload. |
 
+## Match each saved result
+
+All six uploads use the filename `box.stl`. Each contains different bytes. [The drill](../../scripts/enterprise/release_drill.py) hashes the submitted STL before reading a result. Require exactly one saved analysis of that file in the test organization. Match the item’s analysis ID and URL against that row. Check the CSV header and all eight fields of the single completed item, including the empty error field. The signed-in web proxy must return the same bytes for each export it reads.
+
+[The offline checks](../../scripts/enterprise/test_release_drill.py) reject a filename alone, a substituted row, a mismatched file and a repeated CSV across different inputs. Reads of the same upload must keep the same digest after fallback and restore. PostgreSQL may reuse an integer ID in the second cluster.
+
 ## Check the backup boundary
 
 Stop the intake and all writers before the [checkpoint](../../scripts/enterprise/release_checkpoint.py). Read the private queue before and after the database query. Both readings and the six durable work counts must be zero. Verify four original file hashes against the analysis records. The checkpoint includes a database marker, a dump and copies of the source and object stores. Compare paths and hashes again before and after restore.

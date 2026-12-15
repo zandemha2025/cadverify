@@ -429,6 +429,10 @@
       "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_restore_rejects_changed_marker_and_schema",
       "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_missing_source_for_one_of_two_records_stops_the_drill",
       "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_distinguish_in_place_fallback_and_fresh_restore",
+      "scripts/enterprise/test_release_drill.py::ResultTests.test_one_completed_export_matches_the_item_and_original_file",
+      "scripts/enterprise/test_release_drill.py::ResultTests.test_a_filename_alone_does_not_identify_the_result",
+      "scripts/enterprise/test_release_drill.py::ResultTests.test_a_consistent_row_and_item_cannot_substitute_for_the_original_analysis",
+      "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_reusing_one_csv_for_different_uploads_fails_even_if_the_proxies_agree",
       "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_distinct_executable_sources_same_dependencies_and_migrations",
       "scripts/enterprise/test_recovery_receipt.py::CaptureTests.test_rehashed_release_needs_a_complete_and_independent_restore",
       "scripts/enterprise/test_release_migrations.py::Guards.test_assert_empty_under_exclusive_lock_before_first_drop"
