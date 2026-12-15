@@ -46,8 +46,9 @@ ResidualProvider = Callable[[Optional[str]], Tuple[Optional[Sequence[float]], bo
 
 
 def band_price(value: float) -> float:
-    """Keep the engine's four places and at least two significant digits on very small bounds."""
-    return round(value, max(4, 1 - Decimal(str(value)).adjusted()))
+    """Keep fractional shop adjustments and at least two significant digits on small bounds."""
+    places = 6 if abs(value) < .001 else 4
+    return round(value, max(places, 1 - Decimal(str(value)).adjusted()))
 
 
 @dataclass
