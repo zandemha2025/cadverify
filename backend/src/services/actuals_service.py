@@ -30,6 +30,7 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Iterable, Optional
 from xml.etree import ElementTree as ET
 
@@ -933,8 +934,11 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
                         if c <= 0:
                             raise ValueError
                         if ckey == "cost_total":
-                            c = c / qty if qty else None
-                        cost = round(c, 4) if c is not None else None
+                            c = float(Decimal(str(c)) / qty) if qty else None
+                            if c == 0:
+                                errors.append("Cost per part is too small to import.")
+                                c = None
+                        cost = c
                 except ValueError:
                     errors.append(f"Cost '{raw_c}' isn't an amount above 0")
         if hours is None and cost is None and not any(e.startswith(("Machine hours", "Cost")) for e in errors):

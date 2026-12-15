@@ -125,6 +125,30 @@ def test_totals_minutes_and_currency():
     assert rows[0].values["hours_each"] == 1.5 and rows[0].values["process"] == "cnc_turning"
 
 
+@pytest.mark.parametrize("column,value,quantity,expected", [
+    ("Unit cost", "0.00004", 100000, 0.00004),
+    ("Unit cost", "0.000125", 100000, 0.000125),
+    ("Total cost", "4.00", 100000, 0.00004),
+    ("Total cost", "1.00", 3, 1 / 3),
+    ("Total cost", "0.30", 3, 0.1),
+    ("Total cost", "1.00", 2_147_483_647, 1 / 2_147_483_647),
+])
+def test_invoice_preview_payload_and_comparison_keep_the_unit_price(column, value, quantity, expected):
+    _, _, (row,) = _rows(f"file,qty,{column},process,kind\nhousing.step,{quantity},{value},cnc mill,invoice\n")
+    assert row.status == "matched"
+    assert row.public(_parts())["values"]["cost_each"] == expected
+    payload = svc.to_payload(row)
+    assert payload["actual_unit_cost_usd"] == expected
+    result = acc.compare(payload, _record(_est("cnc_3axis", quantity, expected, 0.25)))
+    assert result["kind"] == "bought" and result["cost"]["error_pct"] == 0
+
+
+@pytest.mark.parametrize("quantity,total", [(10, "5e-324"), (1, "1e309"), (1, "0"), (2_147_483_648, "1")])
+def test_invoice_import_rejects_unstorable_unit_prices_and_invalid_quantities(quantity, total):
+    _, _, (row,) = _rows(f"file,qty,total cost,process,kind\nhousing.step,{quantity},{total},fdm,invoice\n")
+    assert row.status == "error" and row.values["cost_each"] is None
+
+
 def test_unknown_process_and_rows_without_one_are_asked():
     text = "file,qty,hours,process\nhousing.step,1,2,glorp\nhousing.step,2,2,\n"
     t, m, rows = _rows(text)
