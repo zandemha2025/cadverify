@@ -1,5 +1,16 @@
-"""Formats shared by the job comparison, parts list and buyer report."""
+"""Dollar amounts shared by the job comparison, parts list and buyer report."""
+import re
 from decimal import Decimal, ROUND_HALF_UP, localcontext
+
+
+def currency_columns(headers: list[str]) -> list[int]:
+    """A currency declaration applies even when the buyer picks a different price column."""
+    return [i for i, header in enumerate(headers)
+            if re.search(r"(?<![a-z0-9])(?:currency|ccy)(?![a-z0-9])", header.lower())]
+
+
+def declares_usd(value: str) -> bool:
+    return value.strip().upper() in ("USD", "US DOLLAR", "US DOLLARS")
 
 
 def amount_text(x: float, *, detailed: bool = False) -> str:

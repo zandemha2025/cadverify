@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.costing.price_scope import eligible, priced_result
 from src.db.models import Analysis, Batch, BatchItem, CostDecision
 from src.services.direct_upload_service import DirectUploadPreparationValidationError
-from src.services.measurements import headline_saving, unit_dollars
+from src.services.measurements import currency_columns, declares_usd, headline_saving, unit_dollars
 from src.services.parts_list_specs import SPEC_COLUMN_NAMES, plain_cell, spec_columns
 
 MATERIAL_CLASSES = ("polymer", "aluminum", "steel", "stainless", "titanium")
@@ -148,7 +148,8 @@ _DESC_HEADERS = ("description", "desc", "name", "title")
 # What the organization pays today to buy the part, and per how many.
 _PRICE_HEADERS = ("current price", "current_price", "current unit price", "current price (usd)", "current price usd",
                   "buy price", "buy_price", "unit price", "unit_price", "unit price (usd)", "price", "price (usd)",
-                  "price each", "price_each", "current cost", "unit cost", "cost each", "purchase price")
+                  "price each", "price_each", "current cost", "unit cost", "cost each", "purchase price",
+                  "current_price_usd_each")
 _PER_HEADERS = ("per", "price per", "price_per", "per qty", "price unit", "pricing unit", "price uom")
 MAX_PRICE_USD = 10_000_000
 _EACH_WORDS = {"", "each", "ea", "ea.", "pc", "pcs", "piece", "pieces", "unit", "units", "part", "1"}
@@ -350,6 +351,7 @@ def parse_parts_list(text: str) -> list[dict]:
     di = _header_index(headers, _DESC_HEADERS)
     ci = _header_index(headers, _PRICE_HEADERS)
     ei = _header_index(headers, _PER_HEADERS)
+    currencies = currency_columns(headers) if ci is not None else []
 
     def cell(row: list[str], i: Optional[int]) -> str:
         return row[i].strip() if i is not None and i < len(row) and row[i] is not None else ""
@@ -357,6 +359,7 @@ def parse_parts_list(text: str) -> list[dict]:
     read_columns = [(column, i) for column, i in (
         ("file", fi), ("part number", pi), ("quantity", qi), ("material", mi), ("description", di),
         ("current price", ci), ("per", ei),
+        *((headers[i], i) for i in currencies),
         *((SPEC_COLUMN_NAMES[key], i) for key, i in spec_columns(headers).items())) if i is not None]
     rows: list[dict] = []
     problems: list[dict] = []
@@ -396,6 +399,12 @@ def parse_parts_list(text: str) -> list[dict]:
         price = price_text = quantity = None
         try:
             price, price_text = _parse_price(cell(row, ci), cell(row, ei), row_num)
+            if price is not None:
+                for i in currencies:
+                    if not declares_usd(cell(row, i)):
+                        problems.append(CellError(row_num, headers[i], cell(row, i),
+                                                  "doesn't confirm a US dollar price",
+                                                  "USD for prices in US dollars, or leave the price blank").problem())
         except CellError as exc:
             problems.append(exc.problem())
         try:

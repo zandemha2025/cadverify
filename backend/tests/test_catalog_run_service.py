@@ -544,6 +544,35 @@ def test_run_notification_agrees_with_the_saving_in_the_report():
     assert cr.run_finished_words({"buy": 1, "not_checked": 3}) == "0 make in-house · 1 buy · 3 not checked"
 
 
+@pytest.mark.parametrize("header,declared", [
+    ("currency", "CAD"), ("Invoice_CCY", "SAR"), ("Price Currency", "EUR"), ("ccy", ""),
+    ("vendor currency", "AED"), ("ccy", "USD or CAD"),
+])
+def test_every_currency_column_must_confirm_usd_for_a_price(header, declared):
+    raw = f"CAD;qty;price;Currency code;{header}\na.step;100;12;USD;{declared}\n"
+    with pytest.raises(cr.PartsListError) as err:
+        cr.read_parts_list(raw)
+    error, = err.value.problems
+    assert (error["row"], error["column"], error["value"]) == (2, header, declared)
+    assert "US dollars" in error["accepted"]
+    unpriced, = cr.read_parts_list(raw.replace(";12;", ";RFQ;"))
+    assert unpriced["current_price_usd"] is None
+    priced, = cr.read_parts_list(raw.splitlines()[0] + "\na.step;100;$12;usd;US Dollars\n")
+    assert priced["file"] == "a.step" and priced["current_price_usd"] == 12
+
+
+@pytest.mark.parametrize("price,expected", [(15, 500), (0.025, 2.1), (None, None)])
+def test_reimport_uses_only_the_current_price_on_the_board(price, expected):
+    unit = 0.004 if price == 0.025 else 10
+    decision = _in_house_decision(_opt(unit, unit * 0.8, 21), qty=100)
+    row = _row(decision, meta={"row": 2, "quantity": 100, "current_price_usd": price})
+    restored, = cr.read_parts_list("".join(cr.board_csv_rows({"rows": [row]})))
+    assert restored["current_price_usd"] == price
+    assert restored["quantity"] == 100
+    replayed = _row(decision, meta=restored)
+    assert cr.make_or_buy_answer([replayed])["saving_usd"] == expected
+
+
 def test_listed_prices_keep_their_basis_and_cannot_disappear_on_save():
     rows = cr.parse_parts_list("file,quantity,current price,per\na.step,50,0.025,1\nb.step,50,2.5,100\n")
     assert [(r["current_price_usd"], r["current_price"]) for r in rows] == [

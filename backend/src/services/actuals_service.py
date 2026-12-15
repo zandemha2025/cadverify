@@ -40,6 +40,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.analysis.models import ProcessType
+from src.services.measurements import currency_columns, declares_usd
 from src.services.xml_guard import declares_dtd
 
 MAX_ROWS = 5000
@@ -87,7 +88,6 @@ _TIME_UNITS = {
 _TIME_LABELS = frozenset(
     "actual machine cycle run runtime time job total whole quantity for the each per part piece pc unit ea".split()
 )
-_CURRENCY_HEADER = re.compile(r"\b(?:currency|ccy)\b")
 
 # Header words per field, most specific first. Compared after lower-casing and
 # collapsing everything that isn't a letter or digit to one space.
@@ -158,7 +158,7 @@ def guess_mapping(headers: list[str]) -> dict[str, int]:
     person importing picks it). The existing template's column names map too.
     """
     norm = [_norm_header(h) for h in headers]
-    taken = {i for i, h in enumerate(norm) if _CURRENCY_HEADER.search(h)}
+    taken = set(currency_columns(norm))
     out: dict[str, int] = {}
     for i, h in enumerate(norm):
         if i not in taken and re.search(r"\b(?:cost|price|amount|line total)\b", h):
@@ -577,7 +577,7 @@ def _unit_cost(row: list[str], headers: list[str], qty: Optional[int],
         if not raw:
             continue
         if (column in currencies or _OTHER_CURRENCY.search(raw) or _OTHER_CURRENCY.search(headers[column])
-                or any(row[i].strip().upper() not in ("USD", "US DOLLAR", "US DOLLARS") for i in currencies)):
+                or any(not declares_usd(row[i]) for i in currencies)):
             raise ValueError("Confirm the cost in US dollars before importing. Check the currency and conversion first.")
         if declared and declared != key:
             raise ValueError("Use US dollars per part, per 100 parts or for the whole quantity. Check the column label.")
@@ -1040,7 +1040,7 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
         kinds.add(m.columns["kind"])
     test_flags = [i for i, key in enumerate(headers) if key in ("stand in", "synthetic", "training", "test only")]
     practice = m.test or _norm_header(MARKER) in headers
-    currencies = [i for i, key in enumerate(headers) if _CURRENCY_HEADER.search(key)]
+    currencies = currency_columns(headers)
     costs = [(key, i, _cost_basis(table.headers[i])) for key, i in m.columns.items() if key in _COST_FIELDS]
     times = [(key, i, *_time_header(table.headers[i])) for key, i in m.columns.items() if key in _TIME_FIELDS]
     out: list[RowResult] = []
