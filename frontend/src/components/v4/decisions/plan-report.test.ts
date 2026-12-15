@@ -49,13 +49,14 @@ function render(saved: typeof record, library = false) {
       }),
       useOperation: () => ({}), useRequests: () => ({}),
     },
+    "./plan-portfolio": { Replenishment: blank },
     "./plan-quantity-check": { QuantityCheck: blank },
     "./use-usage-refresh": { useUsageRefresh: blank },
     "../routes": routes, "./domain": domain, "./simulation": simulation, "./plan-target": target,
     "./plan-fields": { PlanFields: blank }, "./plan-pilot": { Pilot: blank },
     "./plan-files": files, "./plan-material": { MaterialReview: blank },
   };
-  for (const name of ["components", "facts", "plan-finance", "plan-worksheets", "plan-report", "planning"]) {
+  for (const name of ["components", "facts", "plan-finance", "plan-worksheets", "plan-industrial", "plan-report", "planning"]) {
     const fileName = "./" + name + ".tsx";
     const { outputText } = ts.transpileModule(readFileSync(new URL(fileName, import.meta.url), "utf8"), {
       fileName, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -148,4 +149,26 @@ test("the shift card accounts for earlier work and shows setup only on the first
   assert.equal(split.match(/including 135 min setup/g)?.length, 1);
   assert.match(split, /Batch 3 of 3 · tool · 68 min/);
   assert.doesNotMatch(split, /68 min including/);
+});
+
+test("supply routes keep the order, amount and site separate in a right-to-left layout", () => {
+  const example = structuredClone(record);
+  example.sector = "spares";
+  example.stale = example.recheck_footwear = false;
+  const terms = { currency: "USD", quantity: 10, horizon_day: 30 };
+  Object.assign(example.inputs, { spares: {
+    calendar: { site: "ورشة 2", setup_min: 5 }, commodity: "Group 1", review_day: 10,
+    alternatives: [terms, terms], cost: { currency: "USD" },
+  } });
+  Object.assign(example.report.sector, { alternatives: [
+    { route: "stock", plant: null, total_cents: 10025 },
+    { route: "local", plant: null, total_cents: null, reason: "site ineligible" },
+  ] });
+  const html = render(example);
+  assert.match(html, /Physical site · <bdi>ورشة 2<\/bdi>/);
+  assert.match(html, /<section aria-label="Supply routes" dir="ltr">/);
+  assert.match(html, /<b>Stock<\/b> · \$100\.25/);
+  assert.match(html, /10 pieces · Through day 30 · USD/);
+  assert.match(html, /<b>Local<\/b> · <bdi>Unknown site<\/bdi>/);
+  assert.doesNotMatch(html, /<\/b> · Stock ·/);
 });

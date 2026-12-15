@@ -127,29 +127,29 @@ function Stock({ plan }: { plan: Simulation }) {
       </ol>
       <Replenishment plan={plan} />
       <h3>Which facilities qualify in this simulation?</h3>
-      <p>
-        Commodity {displayValue(readPath(plan.inputs, ["spares", "commodity"]))} · Review day{" "}
+      <p dir="ltr">
+        Commodity <bdi>{displayValue(readPath(plan.inputs, ["spares", "commodity"]))}</bdi> · Review day{" "}
         {displayValue(readPath(plan.inputs, ["spares", "review_day"]))}
       </p>
       <ul className="desk-list">
         {Object.entries(r.plant_holds ?? {}).map(([site, reason]) => (
           <li key={site} className="desk-spread">
-            <b>Site {site}</b>
+            <b dir="ltr">Site <bdi>{site}</bdi></b>
             <span>{titleCase(reason)}</span>
             <Badge status="hold" />
           </li>
         ))}
         {r.eligible_plants?.map((site) => (
           <li className="desk-spread" key={site}>
-            <b>Site {site}</b>
+            <b dir="ltr">Site <bdi>{site}</bdi></b>
             <span>In scope for the trial</span>
           </li>
         ))}
       </ul>
       {calendar && (
-        <section aria-label="Delivery calendar">
+        <section aria-label="Delivery calendar" dir="ltr">
           <h3>Delivery calendar</h3>
-          <p>Physical site · {displayValue(calendar.site)}</p>
+          <p>Physical site · <bdi>{displayValue(calendar.site)}</bdi></p>
           {typeof setup === "number" && setup > 0 && (
             <p dir="ltr">Setup takes {setup} {setup === 1 ? "minute" : "minutes"} per job on each station it uses.</p>
           )}
@@ -178,13 +178,17 @@ function Stock({ plan }: { plan: Simulation }) {
         </section>
       )}
       {rowsAt(r, ["alternatives"]).length > 0 && (
-        <>
+        <section aria-label="Supply routes" dir="ltr">
           <h3>Comparable supply routes</h3>
           <p>Each amount covers one lot. Excluded routes have no total.</p>
           <ul className="desk-list">
             {rowsAt(r, ["alternatives"]).map((row, i) => (
               <li key={i}>
-                <b>{titleCase(String(row.route))}</b> · {displayValue(row.plant ?? "Stock")} ·{" "}
+                <b>{titleCase(String(row.route))}</b>
+                {(row.route !== "stock" || row.plant != null) && (
+                  <> · <bdi>{row.plant ? displayValue(row.plant) : "Unknown site"}</bdi></>
+                )}
+                {" · "}
                 {moneyOutput(row.total_cents, String(readPath(plan.inputs, ["spares", "cost", "currency"])))}
                 <p>{row.reason ? "Excluded · " + row.reason : "Comparable in this simulation"}</p>
                 <SupplyTerms plan={plan} row={row} index={i} />
@@ -215,7 +219,7 @@ function Stock({ plan }: { plan: Simulation }) {
               supplier_lead_days: readPath(r, ["supplier_lead_days"]),
             }}
           />
-        </>
+        </section>
       )}
       {r.capacity && (
         <>
