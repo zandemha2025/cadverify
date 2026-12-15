@@ -8,6 +8,7 @@
  * produces no item and no zero; the screen says which sources didn't load.
  */
 import { R } from "../routes.ts";
+import { outOfDate, recordChoice } from "../records/facts.ts";
 import type { Bucket, ChangeRow, MachineRow, MakeSummary, PartRow, Posture, RateSource, RecordRow } from "./model.ts";
 import { needsDesignChange, tidyReason } from "./parts-derive.ts";
 import { plural, shortWhen, wayName } from "./words.ts";
@@ -250,7 +251,7 @@ export function buildQueue(input: HomeInput): QueueItem[] {
   }
 
   if (input.records && recordCount) {
-    const unreviewed = input.records.filter((r) => (r.approval_status ?? "unreviewed") !== "approved");
+    const unreviewed = input.records.filter((r) => r.approval_status !== "approved" || outOfDate(r));
     const approved = recordCount - unreviewed.length;
     if (unreviewed.length) {
       const byPart = new Map<string, { name: string; n: number; href: string }>();
@@ -271,12 +272,12 @@ export function buildQueue(input: HomeInput): QueueItem[] {
         icon: "✓",
         tone: "ok",
         n: `${unreviewed.length}${more}`,
-        title: `${unreviewed.length}${more} records not reviewed`,
+        title: unreviewed.length === 1 && !more ? "1 record needs review" : `${unreviewed.length}${more} records need review`,
         short: `${approved} approved`,
         name: "Records",
         meta: "Approval reopens when an outcome changes",
         figs: [
-          { k: "Not reviewed", v: `${unreviewed.length}${more}`, s: "records" },
+          { k: "Needs review", v: `${unreviewed.length}${more}`, s: "records" },
           { k: "Approved", v: String(approved), s: "records" },
         ],
         partsLabel: "By part",
@@ -359,15 +360,10 @@ export function recentRows(records: RecordRow[] | null, now: Date = new Date(), 
     return true;
   });
   return latest.slice(0, n).map((r) => {
-    const way = r.make_now_process ? wayName(r.make_now_process) : "No price";
-    const state = r.user_disposition_label
-      ? `decided: ${r.user_disposition_label.toLowerCase()}`
-      : r.approval_status === "approved"
-        ? "approved"
-        : r.is_stale
-          ? "out of date"
-          : "not reviewed";
-    return { id: r.id, file: r.label || r.filename, sub: `${way} · ${state}`, time: shortWhen(r.created_at, now), href: r.mesh_hash ? R.part(r.mesh_hash, r.id) : R.record(r.id) };
+    const state = outOfDate(r) ? "out of date"
+      : r.approval_status === "approved" ? "approved"
+      : r.user_disposition_label ? "decided" : "not reviewed";
+    return { id: r.id, file: r.label || r.filename, sub: `${recordChoice(r)} · ${state}`, time: shortWhen(r.created_at, now), href: r.mesh_hash ? R.part(r.mesh_hash, r.id) : R.record(r.id) };
   });
 }
 

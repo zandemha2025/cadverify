@@ -14,17 +14,15 @@ import type { FitFailure, PerRouteFit } from "@/lib/verify/verification";
 import { estimateInterval } from "../../../lib/cost-range.ts";
 import { gapText, readVerification } from "../../../lib/verify/verification.ts";
 import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
-import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
+import { ROUNDING_KEY, cents, foldedTooling, footLines, inputMismatch, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
+import { unitDollars as money } from "../measurements.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
 import { priceSegments } from "./price-path.ts";
 import { finishedRows, hasFinishedPrice, needsRedesign, readyToMake, toolingCrossover, unfinished } from "./operation-coverage.ts";
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
 
-export function money(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return "—";
-  return "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
+export { money };
 
 export function qtyWord(q: number): string {
   return q.toLocaleString("en-US");
@@ -682,14 +680,15 @@ export function costLines(e: CostEstimate | null | undefined): CostLine[] {
       if (d && folded && l.key === "amortized_fixed") {
         // Priced before tooling was its own line: this one holds the setup and the tool's share.
         const tool = byName.get("tooling_cost");
-        return { ...driverLine(d, e.quantity, l.cents / 100), name: `Setup and tooling, shared over ${qtyWord(e.quantity)}`, how: `${d.source}; ${tool?.source ?? ""} ÷ ${qtyWord(e.quantity)}` };
+        return { ...driverLine(d, e.quantity, l.usd), name: `Setup and tooling, shared over ${qtyWord(e.quantity)}`, how: `${d.source}; ${tool?.source ?? ""} ÷ ${qtyWord(e.quantity)}` };
       }
-      if (d) return driverLine(d, e.quantity, l.cents / 100);
-      return { key: l.key, name: l.key.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()), value: l.cents / 100, src: { kind: "typ" as const, label: "Typical" }, how: "", band: "no stated band" };
+      if (d) return driverLine(d, e.quantity, l.usd);
+      return { key: l.key, name: l.key.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()), value: l.usd, src: { kind: "typ" as const, label: "Typical" }, how: "", band: "no stated band" };
     })
     .sort((a, b) => b.value - a.value);
-  if (f.roundingCents && f.isRounding) {
-    lines.push({ key: ROUNDING_KEY, name: "Rounding", value: f.roundingCents / 100, src: { kind: "typ", label: "Arithmetic" }, how: roundingWords(f), band: "the lines rounded to the cent" });
+  if (f.adjustment && f.isRounding) {
+    const band = f.places === 6 ? "six decimal places" : f.places === 4 ? "four decimal places" : "the lines rounded to the cent";
+    lines.push({ key: ROUNDING_KEY, name: "Rounding", value: f.adjustment, src: { kind: "typ", label: "Arithmetic" }, how: roundingWords(f), band });
   }
   return lines;
 }
@@ -717,7 +716,7 @@ export function sourceSummary(e: CostEstimate): string {
 /** The note under cost lines when the biggest line is a typical value. */
 export function biggestTypicalNote(e: CostEstimate | null | undefined, where: string): { title: string; text: string } | null {
   const lines = costLines(e);
-  if (!e || !lines.length) return null;
+  if (!e || !lines.length || inputMismatch(e)) return null;
   const top = lines[0];
   if (top.src.kind !== "typ" || e.unit_cost_usd <= 0) return null;
   const share = top.value / e.unit_cost_usd;
@@ -885,8 +884,10 @@ export function otherQtyNote(methods: Method[], qs: number[], raw: string): { on
   const c = (bestP.est as { calibration?: { cost_factor?: number | null } | null }).calibration?.cost_factor;
   const once = onceAndEach(model, n).once * (typeof c === "number" && c > 0 ? c : 1);
   const each = bestP.value - once / n;
-  const split = once > 0 ? `: ${money(once)} once for the order ÷ ${qtyWord(n)} + ${money(each)} a part` : "";
-  return { on: true, text: `${money(bestP.value)} each by ${best.name.toLowerCase()} at ${qtyWord(n)}, from the model's own lines${split}.`, value: bestP.value };
+  // This quantity has not been priced yet. Keep the projection in cents unless the charge is below a dollar.
+  const projected = (amount: number) => money(Math.abs(amount) < 1 ? amount : cents(amount) / 100);
+  const split = once > 0 ? `: ${projected(once)} once for the order ÷ ${qtyWord(n)} + ${projected(each)} a part` : "";
+  return { on: true, text: `${projected(bestP.value)} each by ${best.name.toLowerCase()} at ${qtyWord(n)}, from the model's own lines${split}.`, value: bestP.value };
 }
 
 /* ── machines (Shop lens) ──────────────────────────────────────────────── */
@@ -1041,6 +1042,7 @@ export interface DecideOption {
   sub: string;
   cost: number | null;
   off: boolean;
+  priceSource?: "you" | "parts_list" | null;
   jobShop?: Pick<CostOptionSide, "lead_low_days" | "lead_high_days">;
   /** The exact estimate the outcome records (process, material, quantity). */
   route: { process: string; material: string; quantity: number } | null;

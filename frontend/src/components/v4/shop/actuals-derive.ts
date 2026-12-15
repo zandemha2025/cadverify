@@ -4,7 +4,7 @@
  * one part. Floors mirror the backend: groundtruth_service.MIN_REAL_RECORDS and
  * costing/groundtruth.MIN_RESIDUALS (a test reads both from the Python source).
  */
-import { supplierDollars } from "../part/buy-price.ts";
+import { unitDollars } from "../measurements.ts";
 import { rangeBasis, symmetricPercent, usableInterval } from "../../../lib/cost-range.ts";
 import type { EstimateRow, GroundTruthIn } from "./shop-api";
 
@@ -73,7 +73,7 @@ export function loggedUnitCost({
 }: Pick<GtRecord, "actual_unit_cost_usd" | "currency">): string {
   if (cost == null || !Number.isFinite(cost)) return "—";
   if (currency && currency !== "USD") return currency + " " + cost.toLocaleString("en-US", { maximumFractionDigits: 6 });
-  return supplierDollars(cost);
+  return unitDollars(cost);
 }
 
 export function countRecords(records: GtRecord[] | null): { real: number; standIn: number } {

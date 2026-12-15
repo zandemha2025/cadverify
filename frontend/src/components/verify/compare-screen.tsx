@@ -16,7 +16,9 @@ import {
   type CostComparison,
   type CostEstimate,
 } from "@/lib/api";
-import { C, MONO, USD, NUM, procLabel, normProv } from "@/lib/verify/tokens";
+import { formatPercentChange, formatUnitCostDelta, priceChangePct } from "@/lib/cost-decision";
+import { unitDollars } from "@/components/v4/measurements";
+import { C, MONO, NUM, procLabel, normProv } from "@/lib/verify/tokens";
 import { fractionToQty, qtyToFraction, nearestQty, makeNowEstimate } from "@/lib/verify/derive";
 import { crossoverSummary } from "@/lib/cost-decision";
 import { hasFinishedPrice, makeForComparison, toolingCrossover } from "@/components/v4/part/operation-coverage";
@@ -329,7 +331,7 @@ function CalibrationPanel({
     .map((p) => {
       const a = qs ? cmp.unit_costs_by_process.a[p]?.[qs] ?? null : null;
       const b = qs ? cmp.unit_costs_by_process.b[p]?.[qs] ?? null : null;
-      const delta = a != null && b != null && a !== 0 ? Math.round((100 * (b - a)) / a) : null;
+      const delta = priceChangePct(a, b);
       const bandA = q == null ? null : matchingPrice(detA.result.estimates, p, q, a);
       const bandB = q == null ? null : matchingPrice(detB.result.estimates, p, q, b);
       return { p, a, b, delta, bandA, bandB };
@@ -337,7 +339,8 @@ function CalibrationPanel({
     .filter((r) => r.a != null || r.b != null);
 
   // the engine's own recommended-route delta at this qty (never client-computed).
-  const recRow = cmp.unit_cost_by_qty.find((r) => r.quantity === q) ?? null;
+  const recRow = cmp.unit_cost_by_qty.find((r) => r.quantity === q);
+  const change = formatUnitCostDelta(recRow?.delta_usd, recRow?.delta_pct);
 
   const divergent = useMemo(() => topDivergentDriver(detA, detB, q ?? undefined), [detA, detB, q]);
 
@@ -383,7 +386,7 @@ function CalibrationPanel({
                 <Figure cost={r.a} band={r.bandA} />
                 <Figure cost={r.b} band={r.bandB} />
                 <span style={{ textAlign: "right", color: r.delta == null ? C.ink35 : r.delta < 0 ? C.pass : C.shop }}>
-                  {r.delta == null ? "—" : `${r.delta > 0 ? "+" : ""}${r.delta}%`}
+                  {r.delta == null ? "—" : formatPercentChange(r.delta)}
                 </span>
               </div>
             ))
@@ -392,10 +395,12 @@ function CalibrationPanel({
         </div>
       </div>
 
-      {recRow && recRow.delta_pct != null && (
+      {recRow && change.direction !== "na" && (
         <p style={{ margin: "12px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.ink55 }}>
-          recommended route Δ at qty {NUM(recRow.quantity)}: <span style={{ color: recRow.delta_pct < 0 ? C.pass : C.shop }}>{recRow.delta_pct > 0 ? "+" : ""}{recRow.delta_pct}%</span>
-          {recRow.delta_usd != null ? ` (${recRow.delta_usd >= 0 ? "+" : "−"}${USD(Math.abs(recRow.delta_usd))}/unit)` : ""} · engine-computed
+          Recommended price per part at {NUM(recRow.quantity)} units · B compared with A{" "}
+          <span style={{ color: change.direction === "cheaper" ? C.pass : change.direction === "pricier" ? C.shop : C.ink55 }}>
+            {change.text}
+          </span>
         </p>
       )}
 
@@ -417,7 +422,7 @@ function Figure({ cost, band }: { cost: number | null; band: CostEstimate | null
   if (cost == null) return <span style={{ textAlign: "right", color: C.ink35 }}>—</span>;
   return (
     <span style={{ textAlign: "right", color: C.ink70, display: "inline-flex", flexDirection: "column", alignItems: "flex-end", lineHeight: 1.35 }}>
-      <span>{USD(cost)}</span>
+      <span>{unitDollars(cost)}</span>
       <span style={{ fontSize: 9.5, color: band?.confidence?.validated ? C.pass : C.cond }}>{rangeText(band)}</span>
       {band?.dfm_ready === false && <span style={{ fontSize: 9.5, color: C.cond }}>requires redesign</span>}
     </span>
@@ -562,8 +567,8 @@ function RoutePanel({
 
       <p style={{ margin: "10px 0 0", fontFamily: MONO, fontSize: 11, color: noteColor }}>qty {NUM(snapQty)} — {note}</p>
       <div style={{ margin: "6px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.ink55, display: "flex", flexWrap: "wrap", gap: "2px 10px" }}>
-        <span><span style={{ color: C.pass }}>make</span> {makeAt != null ? USD(makeAt) + "/unit" : "—"} <span style={{ color: makeBand?.confidence?.validated ? C.pass : C.cond }}>{rangeText(makeBand)}</span></span>
-        <span><span style={{ color: C.cond }}>acquire</span> {toolAt != null ? USD(toolAt) + "/unit" : "—"} <span style={{ color: toolBand?.confidence?.validated ? C.pass : C.cond }}>{rangeText(toolBand)}</span></span>
+        <span><span style={{ color: C.pass }}>make</span> {makeAt != null ? unitDollars(makeAt) + "/unit" : "—"} <span style={{ color: makeBand?.confidence?.validated ? C.pass : C.cond }}>{rangeText(makeBand)}</span></span>
+        <span><span style={{ color: C.cond }}>acquire</span> {toolAt != null ? unitDollars(toolAt) + "/unit" : "—"} <span style={{ color: toolBand?.confidence?.validated ? C.pass : C.cond }}>{rangeText(toolBand)}</span></span>
       </div>
       <p style={{ margin: "8px 0 0", fontFamily: MONO, fontSize: 9.5, color: C.ink35 }}>
         the scrub snaps to computed quantities — costs between engine points are not interpolated

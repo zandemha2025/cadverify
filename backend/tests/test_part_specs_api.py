@@ -27,9 +27,11 @@ pytestmark = pytest.mark.skipif(not _PG, reason="requires local Postgres (set DA
 
 
 def _build_app():
-    from fastapi import FastAPI
+    from fastapi import FastAPI, HTTPException
+    from starlette.exceptions import HTTPException as StarletteHTTPException
 
     from src.api.cost_decisions import router as cost_router
+    from src.api.errors import structured_http_error_handler
     from src.api.org_routes import router as org_router
     from src.api.part_context import router as part_context_router
     from src.api.preferences import router as prefs_router
@@ -37,6 +39,8 @@ def _build_app():
 
     app = FastAPI()
     app.state.limiter = limiter
+    app.add_exception_handler(HTTPException, structured_http_error_handler)
+    app.add_exception_handler(StarletteHTTPException, structured_http_error_handler)
     app.include_router(part_context_router, prefix="/api/v1/part-context")
     app.include_router(cost_router, prefix="/api/v1/cost-decisions")
     app.include_router(org_router, prefix="/api/v1/orgs")
@@ -171,7 +175,7 @@ async def test_specs_signoff_and_staleness_end_to_end():
 
             # an out-of-date record can't be signed off again
             r = await c.post(f"/api/v1/cost-decisions/{d1}/approve", json={})
-            assert r.status_code == 409 and r.json()["detail"]["code"] == "decision_stale"
+            assert r.status_code == 409 and r.json()["code"] == "decision_stale"
 
             # --- conditions change marks a fresh record with its own reason -----
             d2 = await _decision(org, member, mesh, tag)
@@ -199,7 +203,7 @@ async def test_specs_signoff_and_staleness_end_to_end():
             r = await c.get("/api/v1/orgs/signoff")
             assert r.json()["can_sign_off"] is False
             r = await c.post(f"/api/v1/cost-decisions/{d3}/approve", json={})
-            assert r.status_code == 403 and r.json()["detail"]["code"] == "signoff_role_required"
+            assert r.status_code == 403 and r.json()["code"] == "signoff_role_required"
             _act_as(app, viewer)
             r = await c.post(f"/api/v1/cost-decisions/{d3}/approve", json={})
             assert r.status_code == 403
@@ -270,7 +274,8 @@ async def test_pilot_report_decisions_carry_the_signoff_and_say_when_it_is_out_o
                 "approval_note = 'Run on cell 4', stale_at = now(), stale_reason = 'part_specs_changed' "
                 "WHERE ulid = :d"), {"u": admin, "d": d})
             await s.commit()
-            rows = await pr._decisions(s, org, {mesh}, {mesh: {"filename": "b.step"}})
+            line = {"part_key": mesh, "cost_decision_id": d, "filename": "b.step"}
+            rows = await pr._decisions(s, org, [line])
         assert len(rows) == 1
         so = rows[0]["signoff"]
         assert so["by"] == "Ada Admin" and so["note"] == "Run on cell 4"
@@ -282,5 +287,146 @@ async def test_pilot_report_decisions_carry_the_signoff_and_say_when_it_is_out_o
                                "calibration": None, "caveats": [],
                                "signoffs": {"signed_off": 1, "out_of_date": 1, "recorded": 1}})
         assert "Ada Admin" in html and "Out of date: the part&#39;s specs changed" in html
+    finally:
+        await _cleanup(org, users)
+
+
+@pytest.mark.asyncio
+async def test_supplier_review_follows_the_recorded_price_and_source():
+    from httpx import ASGITransport, AsyncClient
+
+    tag = uuid.uuid4().hex[:10]
+    org, users = await _seed(tag)
+    admin, member = users["admin"][0], users["member"][0]
+    mesh = f"terms-{tag}"
+    try:
+        uid = await _decision(org, member, mesh, tag)
+        base = f"/api/v1/cost-decisions/{uid}"
+        context = f"/api/v1/part-context/{mesh}"
+        choice = {"disposition": "supplier", "quantity": 100, "note": "Keep"}
+        app = _build_app()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+            _act_as(app, member)
+            assert (await c.put(context, json={"buy_price": {"usd_each": 0.004}})).status_code == 200
+            assert (await c.put(base + "/disposition", json=choice)).status_code == 200
+            _act_as(app, admin)
+            signed = (await c.post(base + "/approve", json={})).json()
+            assert signed["signoff"]["by"] == "Ada Admin" and not signed["signoff"]["stale"]
+
+            _act_as(app, member)
+            assert (await c.put(context, json={"buy_price": {"usd_each": 0.05}})).status_code == 200
+            stamp = {k: signed[k] for k in ("disposition_updated_at", "approved_at")}
+            old_price = {"usd_each": 0.004, "source": "you"}
+            moved = await c.put(base + "/disposition", json={**choice, "expected_supplier": old_price,
+                                                            "expected_review": stamp})
+            assert moved.status_code == 409 and moved.json()["code"] == "supplier_price_changed"
+            assert (await c.get(base)).json()["approved_at"] == signed["approved_at"]
+            retry = await c.put(base + "/disposition", json={"disposition": "supplier", "note": "Keep"})
+            assert retry.json()["disposition_basis"]["usd_each"] == 0.004
+            assert retry.json()["approved_at"] == signed["approved_at"]
+            detail = (await c.get(base)).json()
+            assert detail["signoff"]["stale_reason"] == "supplier_basis_changed" and not detail["is_stale"]
+            assert detail["supplier_basis_changed"] and detail["signoff"]["by"] == "Ada Admin"
+            for suffix, field in [("", "cost_decisions"), ("/latest-per-part", "parts")]:
+                listing = await c.get("/api/v1/cost-decisions" + suffix)
+                entry, = [item for item in listing.json()[field] if item["id"] == uid]
+                assert entry["supplier_basis_changed"] and not entry["is_stale"]
+
+            _act_as(app, admin)
+            rejected = await c.post(base + "/approve", json={})
+            assert rejected.status_code == 409 and rejected.json()["code"] == "supplier_basis_changed"
+            _act_as(app, member)
+            revised = (await c.put(base + "/disposition", json={
+                **choice, "expected_supplier": {"usd_each": 0.05, "source": "you"}, "expected_review": stamp,
+            })).json()
+            assert revised["disposition_basis"]["usd_each"] == 0.05
+            assert not revised["supplier_basis_changed"] and revised["approval_status"] == "unreviewed"
+            assert revised["signoff"] is None
+            _act_as(app, admin)
+            wrong = await c.post(base + "/approve", json={"expected_review": stamp})
+            assert wrong.status_code == 409 and wrong.json()["code"] == "decision_changed"
+            current = {k: revised[k] for k in stamp}
+            accepted = await c.post(base + "/approve", json={"expected_review": current})
+            assert accepted.status_code == 200 and not accepted.json()["signoff"]["stale"]
+            stale = await c.request("DELETE", base + "/approve", json={"expected_review": current})
+            assert stale.status_code == 409 and stale.json()["code"] == "decision_changed"
+            assert (await c.get(base)).json()["approved_at"] == accepted.json()["approved_at"]
+            updated = {k: accepted.json()[k] for k in stamp}
+            reopened = await c.request("DELETE", base + "/approve", json={"expected_review": updated})
+            assert reopened.status_code == 200 and reopened.json()["signoff"] is None
+    finally:
+        await _cleanup(org, users)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edit_first", [False, True])
+async def test_an_edit_and_approval_cannot_both_win_on_the_same_review(monkeypatch, edit_first):
+    import asyncio
+
+    from httpx import ASGITransport, AsyncClient
+
+    from src.services import part_context_service as pcs
+
+    tag = uuid.uuid4().hex[:10]
+    org, users = await _seed(tag)
+    mesh = uuid.uuid4().hex * 2
+    try:
+        uid = await _decision(org, users["member"][0], mesh, tag)
+        base = f"/api/v1/cost-decisions/{uid}"
+        editor, reviewer = _build_app(), _build_app()
+        _act_as(editor, users["member"][0])
+        _act_as(reviewer, users["admin"][0])
+        async with (
+            AsyncClient(transport=ASGITransport(app=editor), base_url="http://t") as member,
+            AsyncClient(transport=ASGITransport(app=reviewer), base_url="http://t") as admin,
+        ):
+            action = base + "/disposition"
+            # The team knows the quantity, but has no supplier price yet.
+            choice = {"disposition": "supplier", "quantity": 50, "note": "Provisional",
+                      "expected_supplier": {"usd_each": None, "source": None}}
+            initial = await member.put(action, json=choice)
+            assert initial.status_code == 200, initial.text
+            seen = {k: initial.json()[k] for k in ("disposition_updated_at", "approved_at")}
+            assert seen["disposition_updated_at"] and seen["approved_at"] is None
+
+            async def edit():
+                return await member.put(action, json={**choice, "note": "Request terms", "expected_review": seen})
+
+            async def approve():
+                return await admin.post(base + "/approve", json={"note": "Reviewed", "expected_review": seen})
+
+            # Both requests must read the same version before the winner commits.
+            paused, resume = asyncio.Event(), asyncio.Event()
+            lock = pcs.lock_part_context
+
+            async def pause_before_lock(session, *key):
+                if key == (org, mesh) and not paused.is_set():
+                    paused.set()
+                    await resume.wait()
+                await lock(session, *key)
+
+            monkeypatch.setattr(pcs, "lock_part_context", pause_before_lock)
+            async with asyncio.timeout(20), asyncio.TaskGroup() as group:
+                delayed = group.create_task(approve() if edit_first else edit())
+                await paused.wait()
+                winner = await (edit() if edit_first else approve())
+                resume.set()
+
+            assert winner.status_code == 200, winner.text
+            refused = delayed.result()
+            assert refused.status_code == 409 and refused.json()["code"] == "decision_changed"
+            saved = (await member.get(base)).json()
+            assert saved["disposition_basis"] == {
+                "supplier": True, "quantity": 50, "usd_each": None, "price_source": None,
+            }
+            assert saved["disposition_updated_at"] == winner.json()["disposition_updated_at"]
+            assert saved["approved_at"] == winner.json()["approved_at"]
+            if edit_first:
+                assert saved["disposition_note"] == "Request terms" and saved["signoff"] is None
+                assert saved["disposition_updated_at"] != seen["disposition_updated_at"]
+            else:
+                assert saved["disposition_note"] == "Provisional"
+                assert saved["signoff"]["by"] == "Ada Admin" and not saved["signoff"]["stale"]
+                assert saved["signoff"]["note"] == "Reviewed" and saved["approved_at"]
     finally:
         await _cleanup(org, users)

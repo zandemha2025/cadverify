@@ -1,4 +1,4 @@
-"""Require the HTTP test to catch a missing draft guard in a throwaway copy."""
+"""Disable one release check at a time in a fresh copy and require the expected HTTP failure."""
 
 import os
 import re
@@ -7,7 +7,28 @@ import subprocess
 import sys
 from pathlib import Path
 
-TEST = "tests/test_rfq_release_pg.py::test_draft_and_live_review_gate_every_supplier_download"
+DRAFT = "tests/test_rfq_release_pg.py::test_draft_and_live_review_gate_every_supplier_download"
+TERMS = "tests/test_rfq_release_pg.py::test_only_the_signed_supplier_order_can_leave_the_workspace"
+FILES = "tests/test_rfq_packages_api.py::test_create_list_detail_and_download_rfq_package[held_during_build]"
+
+
+def rejected(control: Path, source: Path, guard: str, bypass: str, test: str, assertion: str) -> None:
+    original = source.read_text()
+    if original.count(guard) != 1:
+        raise SystemExit(f"Locate the release check in {source.name} before running {test}")
+    source.write_text(original.replace(guard, bypass))
+    try:
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider", "--color=no", test],
+            cwd=control, capture_output=True, text=True, timeout=120,
+        )
+    finally:
+        source.write_text(original)
+    if result.returncode != 1 or not all(fragment in result.stdout for fragment in (
+        "200 == 409", "1 failed", "FAILED " + test, assertion,
+    )):
+        raise SystemExit(f"{test} missed the incorrect release (pytest exit {result.returncode})")
+    print(f"{test} rejected 200 instead of 409 with the check removed.")
 
 
 def check(scratch: Path) -> None:
@@ -28,16 +49,15 @@ def check(scratch: Path) -> None:
     guard = "    await rfq.require_release(session, pkg)\n"
     if text.count(guard) != 1 or guard not in text.split("async def create_package_link(", 1)[1].split("\nasync def ", 1)[0]:
         raise SystemExit("Locate the draft link guard before running this control")
-    source.write_text(text.replace(guard, ""))
-    result = subprocess.run(
-        [sys.executable, "-B", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider", "--color=no", TEST],
-        cwd=control, capture_output=True, text=True, timeout=120,
-    )
-    if result.returncode != 1 or not all(fragment in result.stdout for fragment in (
-        "200 == 409", "1 failed", "FAILED " + TEST, 'draft + "/share"',
-    )):
-        raise SystemExit(f"The control did not reproduce an unapproved link (pytest exit {result.returncode})")
-    print("Draft link guard removed in a copy. The HTTP test rejected 200 instead of 409.")
+    rejected(control, source, guard, "", DRAFT, 'draft + "/share"')
+    rejected(control, control / "src/services/rfq_package_service.py",
+             'return outcome != "supplier" or supplier_basis_matches(basis, quantity, price)',
+             "return True", TERMS, 'wrong + "/share"')
+    render = "    zip_bytes = await svc.build_zip(session, package)\n"
+    rejected(control, control / "src/api/rfq_packages.py",
+             render + "    package = await svc.get_package(session, package_id, user.user_id)\n"
+                      "    await svc.require_release(session, package)\n",
+             render, FILES, "download.status_code == 409")
 
 
 if __name__ == "__main__":

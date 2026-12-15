@@ -6,6 +6,7 @@
 .ob .val-figs .fig b{font-size:20px}
 .ob .val-sub{padding:2px 16px 12px;font-size:12px;line-height:1.45;color:var(--ink3);margin:0}
 .ob .val-t{width:100%;border-collapse:collapse;font-size:13px}
+.ob .val-row,.ob .val-part,.ob .val-t.stack td{overflow-wrap:anywhere}
 .ob .val-t th{font-size:12px;font-weight:600;color:var(--ink3);text-align:left;padding:6px 10px;border-bottom:1px solid rgba(20,24,31,.1)}
 .ob .val-t td{padding:9px 10px;border-top:1px solid rgba(20,24,31,.07);vertical-align:top}
 .ob .val-t tr:first-child td{border-top:0}
@@ -44,7 +45,10 @@
 .ob .val-steps{display:flex;gap:6px;font-size:12.5px;color:var(--ink3)}
 .ob .val-steps b{color:var(--ink);font-weight:600}
 .ob .val-map{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
+.ob .val-map .field{min-width:0}
 .ob .val-map .field select{width:100%}
+.ob .val-map .seg{max-width:100%;flex-wrap:wrap;border-radius:18px}
+.ob .val-map .seg[role="radiogroup"] button{flex:auto;text-align:center}
 .ob .val-map .opts{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 .ob .val-map .opts .seg button{height:26px;padding:0 10px;font-size:12px}
 .ob .val-grp{font-size:12px;font-weight:600;color:var(--ink3);margin:4px 0 -2px;grid-column:1/-1}
@@ -57,9 +61,9 @@
 .ob .val-pv select{width:100%}
 .ob .val-chips{display:flex;gap:6px;flex-wrap:wrap}
 .ob .val-rows{flex:none;display:flex;flex-direction:column;border:1px solid rgba(20,24,31,.08);border-radius:12px;overflow:hidden}
-.ob .val-row{display:grid;grid-template-columns:58px minmax(0,1.4fr) minmax(0,1.3fr) minmax(0,1.3fr);gap:6px 12px;padding:9px 12px;border-top:1px solid rgba(20,24,31,.07);font-size:13px;align-items:start}
+.ob .val-row{display:grid;grid-template-columns:minmax(58px,max-content) minmax(0,1.4fr) minmax(0,1.3fr) minmax(0,1.3fr);gap:6px 12px;padding:9px 12px;border-top:1px solid rgba(20,24,31,.07);font-size:13px;align-items:start}
 .ob .val-row:first-child{border-top:0}
-.ob .val-row .ln{color:var(--ink3);font-variant-numeric:tabular-nums;font-size:12px;padding-top:2px}
+.ob .val-row .val-line{white-space:nowrap;color:var(--ink3);font-variant-numeric:tabular-nums;font-size:12px;padding-top:2px}
 .ob .val-row small{display:block;color:var(--ink3);font-size:12px;line-height:1.4}
 .ob .val-row b{font-weight:600}
 .ob .val-row .why{color:var(--bad);font-size:12.5px}
@@ -102,10 +106,10 @@
 
 @media (max-width:900px){
   .ob .val-note{display:none}
-  .ob .val-map{grid-template-columns:1fr}
-  .ob .val-row{grid-template-columns:36px minmax(0,1fr)}
+  .ob .val-map{grid-template-columns:minmax(0,1fr)}
+  .ob .val-row{grid-template-columns:minmax(36px,max-content) minmax(0,1fr)}
   .ob .val-row > :nth-child(n+3){grid-column:2}
-  .ob .val-pv{grid-template-columns:1fr}
+  .ob .val-pv{grid-template-columns:minmax(0,1fr)}
   .ob .val-rep .rbk{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ob .val-paper{padding:16px}
   .ob .val-wide{overflow-x:auto;-webkit-overflow-scrolling:touch}

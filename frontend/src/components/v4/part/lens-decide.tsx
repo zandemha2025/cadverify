@@ -5,7 +5,14 @@ import * as React from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } from "@/lib/api";
-import { partFacts, shareRecord } from "../records/api";
+import { fetchPartContext } from "@/lib/verify/part-context-read";
+import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
+import { afterSupplierPrice } from "@/lib/decision-review";
+import { recordedSupplierPrice } from "@/lib/cost-disposition";
+import { quotedDollars, unitDollars } from "../measurements";
+import { partFacts, rememberSupplierPrice, setOutcome, shareRecord } from "../records/api";
+import { outOfDate } from "../records/facts";
+import { supplierOrder } from "../records/supplier-order";
 import { cadNotice, draftNext, isDraft, singlePartPackage } from "../records/package-cad";
 import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
@@ -14,31 +21,25 @@ import { usePart } from "./ctx";
 import { toolingCrossover } from "./operation-coverage";
 import { estimateFor } from "./cost-selection";
 import { decisionEstimate, matchDecision, pricedDecisions } from "./decision-selection";
-import { days, methodName, money, qtyWord, shortId, type DecideOption } from "./model";
-import { putDisposition, reloadDecision } from "./api";
+import { days, methodName, qtyWord, shortId, type DecideOption } from "./model";
+import { reloadDecision } from "./api";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
-import { enginePick, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice";
+import { decisionBody, enginePick, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice";
 import { SignOff } from "./signoff";
 import { mustHold, normalizeSpecs } from "./specs";
 import { hoursText, massText, routeResources, runLine } from "./resources";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
 import { ReadOnlyLine, useReadOnly } from "../read-only";
-import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice, supplierDollars } from "./buy-price";
+import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price";
 
 const LABEL: Record<string, string> = { inhouse: "Make in-house", outside: "Make outside", acquire: "Acquire capability", redesign: "Redesign", supplier: "Keep buying from our supplier" };
 
 /** An outcome on the list: the engine's routes, plus "Keep buying from our supplier", which names none of ScaleCAD's. */
 type Option = DecideOption;
 
-function optionPrice(option: Option) {
-  return option.kind === "supplier" && option.cost != null ? supplierDollars(option.cost) : money(option.cost);
-}
-
-/** The part's yearly quantity (its parts list, or set on the part). */
-function yearlyOf(ctx: { resolved_annual_volume?: number | null; annual_volume?: number | null } | null | undefined): number | null {
-  const y = ctx?.resolved_annual_volume ?? ctx?.annual_volume ?? null;
-  return y != null && y > 0 ? y : null;
+function optionDollars(option: Option): string {
+  return option.kind === "supplier" && option.cost != null ? quotedDollars(option.cost) : unitDollars(option.cost);
 }
 
 /** What an outcome's route takes at its quantity (machine time, material), from the engine's estimate for that process. */
@@ -59,7 +60,8 @@ function useRouteRes() {
 
 function useOptions() {
   const p = usePart();
-  const price = p.data.context?.buy_price ?? null;
+  const unavailable = !!p.data.contextError;
+  const price = unavailable ? null : p.data.context?.buy_price ?? null;
   return React.useMemo(() => {
     const saved = recordedChoice(p.data.decision);
     const pick = enginePick(p.data.cost, p.q);
@@ -74,13 +76,14 @@ function useOptions() {
       id: "supplier",
       kind: "supplier",
       label: "Keep buying from our supplier",
-      sub: price ? `What you pay today · ${buyPriceText(price)}` : "At what you pay today · no price entered yet",
+      sub: unavailable ? "Current price unavailable" : price ? `What you pay today · ${buyPriceText(price)}` : "At what you pay today · no price entered yet",
       cost: price?.usd_each ?? null,
-      off: false,
+      priceSource: price?.source ?? null,
+      off: unavailable,
       route: null,
     });
     return opts;
-  }, [p.methods, p.data.cost, p.q, p.data.machines.length, p.data.decision, p.decidePick, price]);
+  }, [p.methods, p.data.cost, p.q, p.data.machines.length, p.data.decision, p.decidePick, price, unavailable]);
 }
 
 /** The option the record's saved outcome points at, if it's on the list. */
@@ -91,7 +94,7 @@ function savedOption(opts: Option[], gov: CostDecisionGovernance | null | undefi
   if (!basis) return null;
   // Keep the same route selected at another quantity, but it is an unrecorded selection there.
   return opts.find((o) => o.kind === gov?.user_disposition && (o.kind === "supplier"
-    ? basis.supplier === true
+    ? !o.off && basis.supplier === true
     : !!basis.process && !!basis.material && o.route?.process === basis.process && o.route.material === basis.material)) ?? null;
 }
 
@@ -107,6 +110,7 @@ function pickOption(opts: Option[], pick: ReturnType<typeof enginePick>): Option
  * without one, the engine's pick between your machine and the cheapest outside route.
  */
 function pickAt(p: ReturnType<typeof usePart>, opts: Option[]): { option: Option | null; keepBuying: string | null } {
+  if (p.data.contextError) return { option: null, keepBuying: null };
   const price = p.data.context?.buy_price?.usd_each ?? null;
   const supplier = opts.find((o) => o.kind === "supplier") ?? null;
   const pair = p.costOff ? null : pairAt(p.data.cost, p.q);
@@ -137,6 +141,7 @@ export function DecideTicket() {
   const resOf = useRouteRes();
   const { unit } = useUnits();
   if (p.lens !== "decide" || p.interrupted) return null;
+  const stale = gov && outOfDate(gov);
   const env = p.data.runEnvironment;
   const lead = !isSaved && chosen && chosen.id === picked?.id && !p.decidePick ? "ScaleCAD’s pick · " : "";
   // On your machine the run's machine time leads and the running cost follows; outside, the price leads.
@@ -145,7 +150,7 @@ export function DecideTicket() {
   const facts = [p.q === 1 ? "1 part" : `${qtyWord(p.q)} parts`];
   if (hoursFirst && r && chosen) {
     if (r.kgRun != null) facts.push(`${massText(r.kgRun)} ${r.grade}`);
-    facts.push(`${money(chosen.cost)} each`);
+    facts.push(`${unitDollars(chosen.cost)} each`);
   } else if (r) {
     if (r.hoursRun != null) facts.push(`${hoursText(r.hoursRun)} machine time`);
     if (r.kgRun != null) facts.push(`${massText(r.kgRun)} ${r.grade}`);
@@ -153,14 +158,14 @@ export function DecideTicket() {
   return (
     <div className="ticket">
       <span style={{ color: "var(--ink3)", fontSize: 13 }}>{chosen ? `${lead}${chosen.label} · ${chosen.sub.split(" · ").slice(0, 2).join(" · ")}` : "Nothing chosen yet"}</span>
-      <span className="big num">{hoursFirst && r ? `${hoursText(r.hoursRun)} machine time` : chosen?.cost != null ? `${optionPrice(chosen)} each` : "—"}</span>
+      <span className="big num">{hoursFirst && r ? `${hoursText(r.hoursRun)} machine time` : chosen?.cost != null ? `${optionDollars(chosen)} each` : "—"}</span>
       <span style={{ color: "var(--ink2)", fontSize: 13.5 }}>
         {inText(facts.join(" · "), unit)}{env && (env.sour_service || env.corrosive || env.max_temp_c != null) ? " · for the declared service conditions" : ""}
       </span>
       {isSaved ? <span className="stamp">Recorded on the part&apos;s record</span> : <span style={{ color: "var(--ink3)", fontSize: 13 }}>{chosen ? "Selection not recorded" : "No recorded selection at this quantity"}</span>}
       {isSaved && gov?.approval_status === "approved" ? (
-        <span className="stamp" style={gov.is_stale ? { background: "#FBF3DC", color: "var(--ink)" } : undefined}>
-          {gov.is_stale ? "Signed off, now out of date" : `Signed off${gov.signoff?.by ? ` by ${gov.signoff.by}` : ""}`}
+        <span className="stamp" style={stale ? { background: "#FBF3DC", color: "var(--ink)" } : undefined}>
+          {stale ? "Signed off, now out of date" : `Signed off${gov.signoff?.by ? ` by ${gov.signoff.by}` : ""}`}
         </span>
       ) : null}
     </div>
@@ -176,6 +181,8 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const [busy, setBusy] = React.useState<string | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
   const [askW, setAskW] = React.useState(false);
+  const [editingPrice, setEditingPrice] = React.useState(false);
+  const priceDraft = editingPrice && chosen?.kind === "supplier";
   const readOnly = useReadOnly("record a part's decision");
   const groupRef = React.useRef<HTMLDivElement>(null);
   const id = p.data.decisionId;
@@ -183,7 +190,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const oqOff = !!p.oq && Number(p.oq) > 0 && !p.qs.includes(Number(p.oq));
   const offAt = oqOff || p.costOff || !p.data.cost;
   const loadErr = !!p.data.decisionError;
-  const saveOff = !chosen || chosen.off || offAt || loadErr || !id || (isSaved && !noteDirty) || !!busy;
+  const saveOff = !chosen || chosen.off || offAt || priceDraft || loadErr || !id || (isSaved && !noteDirty) || !!busy;
   const saveLabel = isSaved && noteDirty ? "Save note" : isSaved ? "Recorded" : "Record decision";
 
   const record = async () => {
@@ -192,7 +199,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     setErr(null);
     try {
       const wasSaved = isSaved;
-      const res = await putDisposition(id, { disposition: chosen.kind, note, quantity: p.q, process: chosen.route?.process, material: chosen.route?.material });
+      const res = await setOutcome(id, decisionBody(gov, chosen, p.q, note), gov);
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
       if (!wasSaved) p.setCostPick(null);
       onNoteSaved(note);
@@ -208,7 +215,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     setBusy("withdraw");
     setErr(null);
     try {
-      const res = await putDisposition(id, { disposition: null });
+      const res = await setOutcome(id, { disposition: null }, gov);
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
       onNoteSaved(note);
       setPick(null);
@@ -233,7 +240,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const [sharing, setSharing] = React.useState(false);
   const [cadFor, setCadFor] = React.useState<string | null>(null);
   const [receipt, setReceipt] = React.useState<{ record: string; id: string; text: string } | null>(null);
-  const download = gov?.approval_status === "approved" && gov.is_stale === false;
+  const download = isSaved && !noteDirty && !priceDraft && !offAt && gov?.approval_status === "approved" && gov.is_stale === false && !gov.rates?.out_of_date;
   const pkg = async () => {
     if (!id || busy || readOnly) return;
     setBusy("zip");
@@ -255,14 +262,15 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     }
   };
 
-  const pair = pairAt(p.data.cost, p.q);
+  const pair = offAt ? null : pairAt(p.data.cost, p.q);
   const usingSupplierPrice = (p.data.context?.buy_price?.usd_each ?? 0) > 0;
   const estimate = offAt ? null : decisionEstimate(p.data.cost, chosen, p.q);
+  const savedSupplier = !offAt && isSaved ? supplierOrder(gov) : null;
   const figs: FigItem[] = [];
   if (estimate && chosen) {
     figs.push({
       k: `Estimate per part at ${qtyWord(p.q)}`,
-      v: optionPrice(chosen),
+      v: unitDollars(chosen.cost),
       s: `${methodName(estimate.process)} · ${estimate.material}`,
     });
     const run = chosen.kind === "inhouse" ? resOf(chosen.route) : null;
@@ -273,13 +281,15 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
       figs.push({ k: "Estimated lead time", v: lead });
     }
   } else if (!offAt && chosen?.jobShop && chosen.route) {
-    figs.push({ k: "Job shop estimate each", v: optionPrice(chosen), s: `${methodName(chosen.route.process)} · ${chosen.route.material}` });
+    figs.push({ k: "Job shop estimate each", v: unitDollars(chosen.cost), s: `${methodName(chosen.route.process)} · ${chosen.route.material}` });
     const lead = days(chosen.jobShop.lead_low_days, chosen.jobShop.lead_high_days);
     if (lead !== "—") figs.push({ k: "Estimated lead time", v: lead });
+  } else if (savedSupplier) {
+    figs.push(savedSupplier);
   } else if (!offAt && chosen?.kind === "supplier" && chosen.cost != null) {
     figs.push({
       k: "Supplier price each",
-      v: optionPrice(chosen),
+      v: optionDollars(chosen),
       s: p.data.context?.buy_price?.source === "you" ? "You entered it" : "From your parts list",
     });
   }
@@ -311,13 +321,23 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
               ? { text: "check which parts fit the capability, then assess machine purchase costs and utilization separately.", link: "Check machine fit", href: R.triage }
               : { text: "fix what blocks it (see Process), then check the revised file." };
   const basis = gov?.disposition_basis;
-  // The part's yearly quantity from its parts list: the run's answer is at it (op-08).
-  const yearly = yearlyOf(p.data.context);
+  const demand = p.data.contextError ? null : resolvedAnnualVolume(p.data.context);
+  const yearly = demand != null && Number.isSafeInteger(demand) && demand > 0 ? demand : null;
   const yearlyPriced = yearly != null && p.qs.includes(yearly);
+  const comparison = buyCompareText(p.data.context?.buy_price, pair ? {
+    usd: pair.in_house.unit_cost_usd,
+    machine: pair.in_house.machine ?? methodName(pair.in_house.process),
+    quantity: p.q,
+  } : null, yearly);
   const specsMust = mustHold(normalizeSpecs(p.data.context?.part_specs ?? null));
-  const recText = gov?.user_disposition
-    ? `Recorded: ${LABEL[gov.user_disposition] ?? gov.user_disposition}${basis && !basis.supplier ? `, ${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : ""} · ${gov.disposition_updated_at ? new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : ""} · ${basis?.quantity ? `${qtyWord(basis.quantity)} parts · ` : "quantity not recorded · "}${basis?.supplier && basis.usd_each != null ? `${supplierDollars(basis.usd_each)} each · ` : ""}${shortId(id)}`
-    : "";
+  const recText = gov?.user_disposition ? [
+    `${isSaved ? "Recorded" : "Previously recorded"}: ${LABEL[gov.user_disposition] ?? gov.user_disposition}`,
+    basis && !basis.supplier ? `${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : null,
+    gov.disposition_updated_at && new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }),
+    basis?.quantity ? `${qtyWord(basis.quantity)} ${basis.quantity === 1 ? "part" : "parts"}` : "quantity not recorded",
+    basis?.supplier ? recordedSupplierPrice(basis) : null,
+    shortId(id),
+  ].filter(Boolean).join(" · ") : "";
   return (
     <>
       <SheetTop title="Decision" meta={`Owner ${owner} · ${isSaved ? "recorded on this part’s record" : "selection not recorded"}`} figs={figs} sure="decide" estimate={estimate} />
@@ -332,7 +352,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
             {yearly != null && yearly !== p.q ? (
               <p className="note" role="status" style={{ margin: "0 12px 6px" }}>
                 <span>
-                  This part is {qtyWord(yearly)} a year on its parts list; this shows {qtyWord(p.q)}.{" "}
+                  Annual demand is {qtyWord(yearly)} {yearly === 1 ? "part" : "parts"}. You’re viewing {qtyWord(p.q)}.{" "}
                   {yearlyPriced ? (
                     <button className="btn sm" type="button" onClick={() => { p.setQ(yearly); p.setOq(""); }}>
                       Show {qtyWord(yearly)}
@@ -349,12 +369,12 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 <b style={{ fontWeight: 600 }}>ScaleCAD’s pick:</b> keep buying. {keepBuying}
               </p>
-            ) : pair && !p.costOff && !usingSupplierPrice ? (
+            ) : pair && !p.data.contextError && !usingSupplierPrice ? (
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 <b style={{ fontWeight: 600 }}>ScaleCAD’s pick:</b> {pickWhy(pair, p.q)}
               </p>
             ) : null}
-            <BuyPriceBlock make={pair && !p.costOff ? { usd: pair.in_house.unit_cost_usd, machine: pair.in_house.machine ?? methodName(pair.in_house.process) } : null} />
+            <BuyPriceBlock editing={editingPrice} setEditing={setEditingPrice} compare={comparison} />
             {p.decidePick && !chosen && !offAt ? (
               <p role="status" style={{ margin: "0 12px 8px", fontSize: 14 }}>Your selection is unavailable at {qtyWord(p.q)}. Choose another outcome or change the quantity.</p>
             ) : null}
@@ -391,7 +411,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
                       {takes ? <small className="num">{`${takes} for ${qtyWord(o.route?.quantity ?? p.q)}`}</small> : null}
                     </span>
                     <span />
-                    <span className="c num">{p.costOff || o.cost == null ? "" : optionPrice(o)}</span>
+                    <span className="c num">{p.costOff || o.cost == null ? "" : optionDollars(o)}</span>
                   </button>
                 );
               })}
@@ -405,13 +425,26 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
             <div style={{ padding: "8px 12px 0", display: "flex", flexDirection: "column", gap: 8 }}>
               {gov?.user_disposition && !askW && !loadErr ? (
                 <div className="swap" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13 }}>
-                  <span style={{ color: "var(--ok)", fontWeight: 600 }}>✓ {recText}</span>
+                  <span style={{ color: isSaved ? "var(--ok)" : "var(--ink2)", fontWeight: 600, overflowWrap: "anywhere" }}>{isSaved && "✓ "}{recText}</span>
+                  {basis?.quantity && p.qs.includes(basis.quantity) && p.q !== basis.quantity ? (
+                    <button className="btn sm" type="button" disabled={!!busy} onClick={() => {
+                      p.setQ(basis.quantity);
+                      p.setOq("");
+                      setPick(null);
+                      onNoteChange(gov.disposition_note ?? "");
+                    }}>Show saved outcome</button>
+                  ) : null}
                   <button className="btn sm ghost" type="button" aria-label={`Withdraw ${LABEL[gov.user_disposition] ?? "decision"}`} onClick={() => setAskW(true)} style={{ height: 26, marginLeft: "auto" }}>
                     Withdraw
                   </button>
                 </div>
               ) : null}
-              {!askW && !loadErr && isSaved ? (
+              {!askW && !loadErr && gov?.supplier_basis_changed && (
+                <p className="gate" role="status">The supplier price or source changed. Review the current terms and record the decision again before signing off.</p>
+              )}
+              {!askW && !loadErr && isSaved && noteDirty && <p className="gate" role="status">Save your outcome note before signing off.</p>}
+              {priceDraft && <p className="gate" role="status">Save or cancel the supplier price edit before recording or signing off.</p>}
+              {!askW && !loadErr && isSaved && !noteDirty && !priceDraft && !offAt && !busy ? (
                 <SignOff id={id} gov={gov ?? null} onChange={(patch) => p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...patch } : null })} />
               ) : null}
               {askW ? (
@@ -486,7 +519,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
             <div className="note" style={{ marginTop: 2 }}>
               <span>
                 The ZIP includes the saved requirements. Your cost estimate stays private. You send the request yourself.
-                {!download && <span style={{ display: "block", marginTop: 4 }}>The record needs to be current and approved before you can download a ZIP.</span>}
+                {!download && <span style={{ display: "block", marginTop: 4 }}>Open the saved choice on a current, approved record to download the ZIP.</span>}
                 {specsMust.length ? <b style={{ display: "block", fontWeight: 600, marginTop: 4 }}>The supplier must hold {specsMust.join(", ")}.</b> : null}
                 <label style={{ display: "flex", gap: 6, marginTop: 6 }}>
                   <input type="checkbox" checked={!!id && cadFor === id} disabled={!id || !!busy || !!readOnly} onChange={e => setCadFor(e.target.checked ? id : null)} />
@@ -539,13 +572,16 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
 /**
  * What you pay today for this part: shown with where it came from, typed or
  * cleared here (a typed price wins over a parts list's), and set against making
- * it on your machine. It never changes the engine's figures, so the record stays current.
+ * it on your machine. A changed price can put a supplier decision out of date.
  */
-function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null }) {
+function BuyPriceBlock({ compare, editing, setEditing }: {
+  compare: string | null;
+  editing: boolean;
+  setEditing: (value: boolean) => void;
+}) {
   const p = usePart();
   const viewer = useReadOnly();
   const stored = p.data.context?.buy_price ?? null;
-  const [editing, setEditing] = React.useState(false);
   const [price, setPrice] = React.useState("");
   const [per, setPer] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -554,8 +590,37 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
   const perId = React.useId();
   const hintId = React.useId();
   const key = p.data.key;
-  const yearly = p.data.context?.resolved_annual_volume ?? p.data.context?.annual_volume ?? null;
-  const compare = buyCompareText(stored, make, yearly);
+  if (p.data.contextError) {
+    const retry = async () => {
+      if (!key || busy) return;
+      setBusy(true);
+      try {
+        const { context, error } = await fetchPartContext(key);
+        if (error) {
+          setErr("Still unavailable. Try again in a moment.");
+          return;
+        }
+        const price = context?.buy_price ?? null;
+        rememberSupplierPrice(key, price);
+        p.patchData({ context, contextError: null, decision: p.data.decision && afterSupplierPrice(p.data.decision, key, price) });
+        setErr(null);
+      } catch {
+        setErr("Still unavailable. Try again in a moment.");
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <div className="bp">
+        <div className="bp-head">
+          <span><b>Current price unavailable</b><small>Check the supplier price before recording a supplier choice.</small></span>
+          <button className="btn sm" type="button" disabled={busy} onClick={() => void retry()}>{busy ? "Checking…" : "Retry price"}</button>
+        </div>
+        {err && <span role="alert" className="bp-err">{err}</span>}
+      </div>
+    );
+  }
+
   const save = async (clear: boolean) => {
     if (!key || busy) return;
     const value = clear ? null : readTypedPrice(price, per);
@@ -572,9 +637,12 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
     try {
       const saved = await saveBuyPrice(key, value);
       const base = p.data.context ?? { mesh_hash: key, program: null, parent_assembly: null, units_per_parent: null, annual_volume: null, provenance: "user" as const };
-      p.patchData({ context: { ...base, buy_price: saved } });
+      rememberSupplierPrice(key, saved);
+      const decision = p.data.decision && afterSupplierPrice(p.data.decision, key, saved);
+      p.patchData({ context: { ...base, buy_price: saved }, decision });
       setEditing(false);
-      p.toast({ text: clear ? "Current price cleared. The record is unchanged." : "Current price saved on the part. The record is unchanged." });
+      const message = clear ? "Current price cleared." : "Current price saved on the part.";
+      p.toast({ text: decision?.supplier_basis_changed ? `${message} Review the supplier decision again.` : `${message} The record is unchanged.` });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "The price wasn’t saved.");
     } finally {

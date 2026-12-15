@@ -18,8 +18,16 @@ sed 's/EnforceReview = TRUE/EnforceReview = FALSE/' Release.cfg > Broken.cfg
 tlc() {
     java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -config "$1" Release.tla
 }
-if tlc Broken.cfg > broken.log 2>&1; then echo "Control unexpectedly passed"; exit 1; fi
-grep -F 'Invariant NoReleaseWithoutReview is violated' broken.log
+for control in Broken CheckTerms CheckArchive; do
+    if [[ "$control" == Broken ]]; then
+        log=broken.log
+    else
+        sed "s/$control = TRUE/$control = FALSE/" Release.cfg > "$control.cfg"
+        log="$control.log"
+    fi
+    if tlc "$control.cfg" > "$log" 2>&1; then echo "$control unexpectedly passed"; exit 1; fi
+    grep -F 'Invariant NoReleaseWithoutReview is violated' "$log"
+done
 tlc Release.cfg > fixed.log 2>&1 || { cat fixed.log; exit 1; }
 grep -F 'No error has been found' fixed.log
 grep 'distinct states' fixed.log | tail -1

@@ -18,10 +18,10 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 from datetime import datetime, timezone
-from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
@@ -31,11 +31,12 @@ from ulid import ULID
 
 from src.auth.org_context import caller_org_subquery
 from src.auth.require_api_key import AuthedUser
-from src.costing.footing import footed_items
+from src.costing.footing import printed_items
 from src.costing.price_scope import (
-    display_decision, eligible, excluded_from_price, omissions, priced_result, scoped_estimates,
+    display_decision, eligible, excluded_from_price, is_outside_twin, omissions, priced_result, scoped_estimates,
 )
 from src.db.models import CostDecision, UsageEvent
+from src.money import line_dollars, positive_price, price_difference
 from src.services import share_links
 from src.services.share_service import generate_short_id
 
@@ -474,7 +475,7 @@ def listing_prices(d: CostDecision, result) -> dict:
     return {"make_now_process": dec.get("make_now_process"), "crossover_qty": dec.get("crossover_qty")}
 
 
-def _list_item(d: CostDecision, result_json: Any = _LOADED) -> dict:
+def _list_item(d: CostDecision, result_json: Any = _LOADED, *, supplier_changed: bool = False) -> dict:
     """A record's list fields. ``result_json``: its slim inputs
     (``catalog_inputs.cost_inputs``) when the list left the column unloaded;
     by default the loaded column, if any."""
@@ -493,6 +494,7 @@ def _list_item(d: CostDecision, result_json: Any = _LOADED) -> dict:
         "created_at": d.created_at.isoformat(),
         **share_links.fields(d),
         **governance_fields(d),
+        **({"supplier_basis_changed": True} if supplier_changed else {}),
     }
 
 
@@ -582,13 +584,14 @@ async def latest_per_part(
 
     rates = await basis_for(session, rows[0].org_id, rows) if rows else {}
     details = await catalog_inputs.latest_details(session, shown) if shown else {}
+    changed = await changed_supplier_records(session, rows)
     return {
-        "parts": [{**_list_item(d), "rates": rates.get(d.ulid)} for d in rows],
+        "parts": [{**_list_item(d, supplier_changed=d.ulid in changed), "rates": rates.get(d.ulid)} for d in rows],
         "total_parts": int(total or 0),
         "has_more": int(total or 0) > len(rows),
         "details": [
             {
-                **_list_item(d),
+                **_list_item(d, supplier_changed=d.ulid in changed),
                 "rates": rates.get(d.ulid),
                 "headline_qty": headline_qty(d.quantities),
                 "result": (details[(d.id, d.ulid)] if (d.id, d.ulid) in details
@@ -648,7 +651,7 @@ def governance_fields(d: CostDecision) -> dict:
 
 
 async def get_owned(
-    session: AsyncSession, ulid: str, user_id: int
+    session: AsyncSession, ulid: str, user_id: int, *, lock: bool = False
 ) -> CostDecision:
     """Fetch a cost decision by ulid, scoped to the caller's org, or 404.
 
@@ -660,6 +663,8 @@ async def get_owned(
         CostDecision.ulid == ulid,
         CostDecision.org_id == caller_org_subquery(user_id),
     )
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     row = (await session.execute(stmt)).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Cost decision not found")
@@ -675,15 +680,86 @@ def _clean_note(note: Optional[str]) -> Optional[str]:
     return note[:1000]
 
 
+async def _lock_review_inputs(session: AsyncSession, ulid: str, user_id: int) -> CostDecision:
+    """Take the same mesh lock as a context edit before locking the decision."""
+    from src.services.part_context_service import lock_part_context
+
+    saved = await get_owned(session, ulid, user_id)
+    if saved.mesh_hash:
+        await lock_part_context(session, saved.org_id, saved.mesh_hash)
+    return await get_owned(session, ulid, user_id, lock=True)
+
+
+def _supplier_price_matches(d: CostDecision, price: dict | None) -> bool:
+    from src.services.signoff_service import supplier_basis_matches
+
+    basis = d.disposition_basis
+    if not d.mesh_hash or not isinstance(basis, dict):
+        return False
+    return supplier_basis_matches(basis, basis.get("quantity", 0), price)
+
+
+async def changed_supplier_records(session: AsyncSession, records: Sequence[CostDecision]) -> set[str]:
+    """Compare a page of this organization's decisions with one read of current prices."""
+    from src.services.part_context_service import buy_prices_for
+
+    suppliers = [d for d in records if d.user_disposition == "supplier"]
+    if not suppliers:
+        return set()
+    org = suppliers[0].org_id
+    prices = await buy_prices_for(session, org, (d.mesh_hash for d in suppliers if d.org_id == org))
+    return {d.ulid for d in suppliers if d.org_id != org or not _supplier_price_matches(d, prices.get(d.mesh_hash))}
+
+
+async def supplier_terms_match(session: AsyncSession, d: CostDecision) -> bool:
+    """The recorded quantity may differ from yearly demand. Compare the part's current price."""
+    from src.services import part_context_service as pcs
+
+    if d.user_disposition != "supplier":
+        return True
+    ctx = await pcs.get_context(session, d.org_id, d.mesh_hash) if d.mesh_hash else None
+    return _supplier_price_matches(d, ctx.buy_price if ctx is not None else None)
+
+
+async def private_governance(session: AsyncSession, d: CostDecision) -> dict:
+    """Include the current standing of a supplier decision without changing its history."""
+    fields = governance_fields(d)
+    if fields["user_disposition"] == "supplier":
+        fields["supplier_basis_changed"] = not await supplier_terms_match(session, d)
+    return fields
+
+
+def _require_same_review(d: CostDecision, expected: dict | None) -> None:
+    """Compare under the row lock. Older clients may omit the entire precondition."""
+    if expected is not None and expected != {
+        "disposition_updated_at": _iso(getattr(d, "disposition_updated_at", None)),
+        "approved_at": _iso(getattr(d, "approved_at", None)),
+    }:
+        raise HTTPException(status_code=409, detail={
+            "code": "decision_changed",
+            "message": "Someone changed the decision or its approval. Refresh the record and review the latest version.",
+        })
+
+
 async def approve_owned(
     session: AsyncSession,
     ulid: str,
     user_id: int,
     *,
     note: Optional[str] = None,
+    expected_review: dict | None = None,
 ) -> CostDecision:
     """Approve/sign off a saved decision in the caller's org."""
-    d = await get_owned(session, ulid, user_id)
+    d = await _lock_review_inputs(session, ulid, user_id)
+    _require_same_review(d, expected_review)
+    if _is_stale(d):
+        raise HTTPException(status_code=409, detail={
+            "code": "decision_stale",
+            "message": "This record is out of date. Check the part again, then sign off the new record."})
+    if not await supplier_terms_match(session, d):
+        raise HTTPException(status_code=409, detail={
+            "code": "supplier_basis_changed",
+            "message": "Check the supplier price and quantity on the part and record the decision again before signing off."})
     d.approval_status = APPROVAL_APPROVED
     d.approved_by_user_id = user_id
     d.approved_at = datetime.now(timezone.utc)
@@ -697,9 +773,12 @@ async def reopen_owned(
     session: AsyncSession,
     ulid: str,
     user_id: int,
+    *,
+    expected_review: dict | None = None,
 ) -> CostDecision:
     """Remove approval from a saved decision without deleting the artifact."""
-    d = await get_owned(session, ulid, user_id)
+    d = await get_owned(session, ulid, user_id, lock=True)
+    _require_same_review(d, expected_review)
     d.approval_status = APPROVAL_UNREVIEWED
     d.approved_by_user_id = None
     d.approved_at = None
@@ -787,28 +866,30 @@ def _chosen_route_error(disposition: str, estimate: dict) -> str | None:
     return None
 
 
-async def _supplier_basis(session: AsyncSession, d: CostDecision, quantity: int | None,
-                          prior: Any) -> dict:
-    """What "Keep buying from our supplier" records: the quantity and today's price.
-
-    ``{"supplier": True, "quantity", "usd_each", "price_source"}``. The price is
-    the part's current price (typed on its Decision view, or from a catalog
-    run's parts list), or None when none is known: the outcome stands without
-    one, it just has no figure. The quantity is the one decided at, else the
-    one recorded before, else the part's yearly quantity.
-    """
+async def _supplier_basis(session: AsyncSession, d: CostDecision, quantity: int | None) -> dict:
+    """Save the reviewed unit price and, when known, the supplier's original lot."""
     from src.services import part_context_service as pcs
+    from src.services.measurements import matching_lot
+    from src.services.signoff_service import supplier_basis_matches
 
     ctx = await pcs.get_context(session, d.org_id, d.mesh_hash) if d.mesh_hash else None
     price = getattr(ctx, "buy_price", None) if ctx is not None else None
     usd = price.get("usd_each") if isinstance(price, dict) else None
-    if quantity is None and isinstance(prior, dict):
-        quantity = prior.get("quantity")
     if quantity is None and ctx is not None:
         quantity = getattr(ctx, "annual_volume", None)
-    return {"supplier": True, "quantity": int(quantity) if quantity else None,
-            "usd_each": float(usd) if isinstance(usd, (int, float)) and usd > 0 else None,
-            "price_source": price.get("source") if isinstance(price, dict) and usd else None}
+    # An equivalent price quoted in a new lot must not rewrite an existing approval.
+    prior = d.disposition_basis
+    if d.user_disposition == "supplier" and isinstance(prior, dict) and supplier_basis_matches(prior, quantity, price):
+        return prior
+    basis = {"supplier": True, "quantity": int(quantity) if quantity else None,
+             "usd_each": float(usd) if isinstance(usd, (int, float)) and usd > 0 else None,
+             "price_source": price.get("source") if isinstance(price, dict) and usd else None}
+    lot = matching_lot(usd, price) if positive_price(usd) else None
+    if lot:
+        basis["lot"] = lot
+        if type(quantity) is int and quantity > 0:
+            basis["order_usd"] = str(line_dollars(lot["price_usd"], quantity, lot["per"]))
+    return basis
 
 
 async def set_disposition_owned(
@@ -821,6 +902,8 @@ async def set_disposition_owned(
     quantity: int | None = None,
     process: str | None = None,
     material: str | None = None,
+    expected_supplier: dict | None = None,
+    expected_review: dict | None = None,
 ) -> CostDecision:
     """Persist or withdraw the human outcome on an owned cost decision.
 
@@ -847,7 +930,12 @@ async def set_disposition_owned(
             detail="Disposition note must be 1000 characters or fewer",
         )
 
-    d = await get_owned(session, ulid, user_id)
+    if expected_supplier is not None and (disposition != "supplier" or quantity is None):
+        raise HTTPException(status_code=400, detail="Supplier terms require a supplier choice and a quantity.")
+    if disposition == "supplier":
+        d = await _lock_review_inputs(session, ulid, user_id)
+    else:
+        d = await get_owned(session, ulid, user_id, lock=True)
     clean_note = _clean_note(note) if disposition is not None else None
     previous = getattr(d, "user_disposition", None)
     previous_note = getattr(d, "disposition_note", None)
@@ -857,7 +945,18 @@ async def set_disposition_owned(
     if disposition == "supplier":
         if process is not None:
             raise HTTPException(status_code=400, detail="Keep buying from our supplier names no process of ScaleCAD's")
-        basis = await _supplier_basis(session, d, quantity, previous_basis if previous == "supplier" else None)
+        # A note or retry must not silently replace a signed price with today’s price.
+        if previous != "supplier" or quantity is not None:
+            basis = await _supplier_basis(session, d, quantity)
+        if expected_supplier is not None:
+            from src.services.signoff_service import supplier_basis_matches
+
+            shown = None if expected_supplier == {"usd_each": None, "source": None} else expected_supplier
+            if quantity is None or not supplier_basis_matches(basis, quantity, shown):
+                raise HTTPException(status_code=409, detail={
+                    "code": "supplier_price_changed",
+                    "message": "The supplier price or its source changed. Refresh the part and review the current price.",
+                })
     elif disposition is not None:
         if quantity is not None or process is not None or previous is None or previous_basis:
             prior = previous_basis if isinstance(previous_basis, dict) else {}
@@ -890,6 +989,7 @@ async def set_disposition_owned(
     if previous == disposition and previous_note == clean_note and previous_basis == basis:
         return d
 
+    _require_same_review(d, expected_review)
     approval_reopened = (
         getattr(d, "approval_status", APPROVAL_UNREVIEWED) == APPROVAL_APPROVED
     )
@@ -1105,9 +1205,8 @@ def build_estimates_csv(
                 continue
             e = {k: e[k] for k in ("process", "material", "quantity", "dfm_ready") if k in e}
         ci = e.get("confidence") or {}
-        # ce-01: to the cent, with the rounding line that makes them add up to
-        # unit_cost_usd (src.costing.footing, the screen's and the PDF's rule).
-        li_str = "; ".join(f"{k}={v:.2f}" for k, v in footed_items(
+        # Use the same precision and adjustment as the detailed download.
+        li_str = "; ".join(f"{k}={v:f}" for k, v in printed_items(
             e.get("line_items") or {}, e.get("unit_cost_usd")).items())
         writer.writerow(
             [
@@ -1188,6 +1287,9 @@ def _line_inputs(key: str, est: dict, labor_rate: Optional[float]) -> dict:
     return out
 
 
+SUPPLIER_REVIEW = "Review the supplier price, source and quantity before relying on the saved decision."
+
+
 def build_cost_inputs_csv(
     decision: Any,
     *,
@@ -1196,12 +1298,12 @@ def build_cost_inputs_csv(
     exported_at: Optional[datetime] = None,
 ) -> str:
     """"CSV of cost inputs" (ce-14): one row per cost line of every priced process and
-    quantity, with the line's dollars (to the cent, footed with a Rounding row like the
+    quantity, with the line's dollars (at the precision of the unit cost, as in the
     screen and the PDF), the inputs behind it (hours and for what, $/h, kg, $/kg,
     learning factor), where its rate comes from, and the record: id, part, when it was
     checked and exported, the rate card it was priced at and whether it's out of date.
     Line names are the screen's (``footing.LINE_NAMES``)."""
-    from src.costing.footing import footed_items, line_driver, line_name
+    from src.costing.footing import line_driver, line_name
 
     rj = getattr(decision, "result_json", None) or {}
     governance = governance or {}
@@ -1222,6 +1324,8 @@ def build_cost_inputs_csv(
         stale_reason.append(rates.get("text") or "")
     if governance.get("is_stale") and not (rates.get("out_of_date") and str(governance.get("stale_reason") or "").startswith("rate_library_published")):
         stale_reason.append(str(governance.get("stale_reason") or "changed since it was checked").replace("_", " "))
+    if governance.get("supplier_basis_changed"):
+        stale_reason.append(SUPPLIER_REVIEW)
     record = [
         getattr(decision, "ulid", ""),
         getattr(decision, "filename", ""),
@@ -1229,7 +1333,7 @@ def build_cost_inputs_csv(
         exported_at.isoformat(),
         rates.get("priced", ""),
         rates.get("current", ""),
-        bool(rates.get("out_of_date") or governance.get("is_stale")),
+        bool(stale_reason),
         "; ".join(x for x in stale_reason if x),
     ]
     buf = io.StringIO()
@@ -1246,14 +1350,14 @@ def build_cost_inputs_csv(
                 # Honesty: False for every assumption-based band.
                 ci.get("validated", False), e.get("dfm_ready", ""),
                 *(gov(k) for k in _GOVERNANCE_COLUMNS)]
-        for key, usd in footed_items(e.get("line_items") or {}, e.get("unit_cost_usd")).items():
+        for key, usd in printed_items(e.get("line_items") or {}, e.get("unit_cost_usd")).items():
             d = drivers.get(line_driver(key)) or {}
             inp = _line_inputs(key, e, labor_rate)
             writer.writerow([spreadsheet_safe_cell(v) for v in [
                 *record, *head,
                 # A number, not text: a negative Rounding line written as "-0.01" text
                 # would be escaped to "'-0.01" and the column would no longer add up.
-                line_name(key), Decimal(f"{usd:.2f}"),
+                line_name(key), usd,
                 inp.get("hours", ""), inp.get("hours_for", ""), inp.get("rate_usd_per_h", ""),
                 inp.get("kg", ""), inp.get("usd_per_kg", ""), inp.get("scrap", ""), inp.get("learning_factor", ""),
                 _SOURCE_WORDS.get(str(d.get("provenance") or ""), "") if d else "",
@@ -1420,21 +1524,28 @@ def _unit_costs_by_qty(result_json: dict) -> dict:
         proc = e.get("process")
         if proc is None:
             continue
-        out.setdefault(proc, {})[str(e.get("quantity"))] = e.get("unit_cost_usd")
+        price = e.get("unit_cost_usd")
+        out.setdefault(proc, {})[str(e.get("quantity"))] = price if positive_price(price) else None
     return out
 
 
 def _recommended_unit_by_qty(result_json: dict) -> dict:
-    """qty(str) -> recommended {process, unit_cost_usd} from the decision."""
+    """Each price belongs to the selected route for that lot, even when the first route differs."""
     decision = result_json.get("decision") or {}
     rec = decision.get("recommendation") or {}
     out = {}
     for q, r in rec.items():
         if r:
+            price = r.get("unit_cost_usd")
             out[str(q)] = {
                 "process": r.get("process"),
-                "unit_cost_usd": r.get("unit_cost_usd"),
+                "material": r.get("material"),
+                "unit_cost_usd": price if positive_price(price) else None,
             }
+            if is_outside_twin(r):
+                out[str(q)]["same_process_outside"] = True
+            elif r.get("in_house") is True:
+                out[str(q)]["in_house"] = True
     return out
 
 
@@ -1461,9 +1572,11 @@ def build_comparison(a: CostDecision, b: CostDecision) -> dict:
         delta = None
         pct = None
         if ua is not None and ub is not None:
-            delta = round(ub - ua, 2)
-            if ua:
-                pct = round(100.0 * (ub - ua) / ua, 1)
+            delta = price_difference(ub, ua)
+            change = delta / ua * 100
+            # Keep the sign when a real change would round to zero at one decimal.
+            if math.isfinite(change):
+                pct = round(change, 1) or change
         unit_cost_by_qty.append(
             {
                 "quantity": q,

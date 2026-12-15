@@ -24,6 +24,9 @@ test("outcome and sign-off, and when it went out of date", () => {
   assert.deepEqual(rowSignoffLine({ outcome: "outside" }), { text: "Make outside · not signed off", tone: "unk" });
   assert.deepEqual(rowSignoffLine({ outcome: "inhouse", record_out_of_date: true }), { text: "Make in-house · not signed off · record out of date", tone: "warn" });
   const so = { by: "Ada", at: "2026-10-22T10:00:00Z", note: null, stale: false, stale_reason: null };
+  const offer = rowSignoffLine({ outcome: "supplier", signoff: { ...so, stale: true, stale_reason: "supplier_basis_changed" } });
+  assert.equal(offer?.tone, "warn");
+  assert.match(offer!.text, /Ada.*doesn’t cover this run’s price or quantity/);
   assert.deepEqual(rowSignoffLine({ outcome: "inhouse", signoff: so }), { text: "Make in-house · signed off by Ada Oct 22", tone: "ok" });
   assert.deepEqual(rowSignoffLine({ outcome: "inhouse", signoff: { ...so, stale: true, stale_reason: "machine_inventory_changed" } }), { text: "Make in-house · signed off by Ada, now out of date", tone: "warn" });
 });

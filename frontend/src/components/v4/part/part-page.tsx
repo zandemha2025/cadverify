@@ -13,6 +13,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { fetchRevisions, fetchSourceKept, linkRevision, loadPartMesh, loadSavedPart, recheckStored, RecheckError, type SavedPart } from "./api";
+import type { RecheckOptions, ShopUpdate } from "./ctx";
 import { recheckSummary } from "./recheck-words";
 import { setStoredRecheck } from "./recheck-state";
 import { takeSavedAnswer, type AnswerArrival } from "./checked-record";
@@ -70,14 +71,20 @@ export function PartPage({ partKey }: { partKey: string }) {
   const [askedQty, setAskedQty] = React.useState<number | null>(null);
   const [quotaClosed, setQuotaClosed] = React.useState(false);
   const [reload, setReload] = React.useState(0);
-  const recheckSummaryPending = React.useRef<string | null>(null);
+  const recheckSummaryPending = React.useRef<{ record: string; text: string } | null>(null);
+  // Keep the comparison with the request that owns this page, across saved-record reloads.
+  const [comparison, setComparison] = React.useState<(ShopUpdate & { sessionId: number | null }) | null>(null);
   // A re-check of a saved part from the file its organization kept (no file here, no check used).
   // worker: the stage, when the kept file is large enough to be re-priced on ScaleCAD's worker.
   // done: what the re-check changed, said until closed (buyer-04: a 4-second note went unseen and the page
   // looked the same). error: the refusal in plain words, the server's own under Details.
   const [stored, setStored] = React.useState<
-    { s: "running"; what: string; worker?: string; moved?: boolean } | { s: "done"; text: string } | { s: "error"; msg: string; detail: string | null; limit: boolean } | null
+    { s: "running"; what: string; worker?: string; moved?: boolean } | { s: "done"; text: string; record: string } | { s: "error"; msg: string; detail: string | null; limit: boolean } | null
   >(null);
+  const closeComparison = React.useCallback(() => {
+    setComparison(null);
+    setStored(cur => cur?.s === "running" ? cur : null);
+  }, []);
   const sessionDone = session?.status === "done";
   // A finished check is on screen here: the work bar lets it go.
   React.useEffect(() => {
@@ -111,17 +118,18 @@ export function PartPage({ partKey }: { partKey: string }) {
         setLoaded({ record: recordId, part: p, retryAnswer });
         setState("ready");
         // A finished re-check's button reads "Re-checking…" until its record is on the page.
-        if (recheckSummaryPending.current != null) {
-          setStored(p.latestError
+        const pending = recheckSummaryPending.current;
+        if (pending && pending.record === recordId) {
+          setStored(p.latestError || p.latest?.id !== pending.record
             ? { s: "error", msg: "Couldn’t refresh this price.", detail: p.latestError, limit: false }
-            : { s: "done", text: recheckSummaryPending.current });
+            : { s: "done", ...pending });
           recheckSummaryPending.current = null;
           setStoredRecheck(null);
         }
       })
       .catch((e) => {
         if (!live) return;
-        if (recheckSummaryPending.current != null) {
+        if (recheckSummaryPending.current?.record === recordId) {
           setStored({ s: "error", msg: "Couldn’t refresh this price.", detail: e instanceof Error ? e.message : null, limit: false });
           recheckSummaryPending.current = null;
           setStoredRecheck(null);
@@ -234,19 +242,22 @@ export function PartPage({ partKey }: { partKey: string }) {
     }
   }, []);
   const recheck = React.useCallback(
-    (opts?: { materialClass?: string; orientation?: string | null; qty?: number }) => {
+    (opts?: RecheckOptions) => {
+      const shop = opts?.shop;
+      const source = shop?.file ?? file;
       const materialClass = opts?.materialClass ?? session?.materialClass ?? data?.cost?.material_class ?? "polymer";
       // A quantity typed in Other quantity is priced by the model from the kept file (no check used),
       // then shown: the page, the problem costs and the fix savings all move to it.
       const qty = opts?.qty != null ? withQuantity(data?.cost?.quantities ?? [], opts.qty) : null;
-      if (file && !(qty && kept === true)) {
+      if (source && !((qty || shop) && kept === true)) {
         setQuotaClosed(false);
         showRecord(null);
-        const id = startCheck(file, {
+        const id = startCheck(source, {
           materialClass,
           sample: session?.sample,
           orientation: opts?.orientation !== undefined ? opts.orientation : shownOrientation,
         });
+        setComparison(shop ? { ...shop, sessionId: id } : null);
         setRecheckId(id);
         return;
       }
@@ -259,6 +270,7 @@ export function PartPage({ partKey }: { partKey: string }) {
       // An unchanged estimate can return a record already on the page.
       const knownIds = new Set((saved?.decisions ?? []).map((d) => d.id));
       const pageQty = opts?.qty ?? askedQty ?? openingQty(quantitiesOf(before), saved?.context?.resolved_annual_volume ?? saved?.context?.annual_volume ?? null);
+      setComparison(shop ? { ...shop, sessionId: null } : null);
       setStored({ s: "running", what });
       // The button that started it says so where it was pressed (the toast sits by the 3D view).
       const startedAt = Date.now();
@@ -267,7 +279,7 @@ export function PartPage({ partKey }: { partKey: string }) {
         setStoredRecheck({ key: partKey, startedAt, worker: true });
         setStored((cur) => (cur?.s === "running" ? { ...cur, worker: stage, moved } : cur));
       };
-      void recheckStored(partKey, { materialClass, qty: qty ?? data?.cost?.quantities, owned: ownedProcessesFrom(saved?.machines ?? []), orientation: shownOrientation, onWorker })
+      void recheckStored(partKey, { materialClass, qty: qty ?? data?.cost?.quantities, owned: ownedProcessesFrom(shop?.machines ?? saved?.machines ?? []), orientation: shownOrientation, onWorker })
         .then((r) => {
           const answered = r.cost.saved?.id;
           if (!answered) {
@@ -278,7 +290,7 @@ export function PartPage({ partKey }: { partKey: string }) {
           invalidateSavedParts();
           // Even an unchanged price needs a successful refresh before showing success.
           setLoaded((prev) => prev?.part.latest?.id === answered ? { ...prev, record: answered } : null);
-          recheckSummaryPending.current = recheckSummary(before, r.cost, pageQty, answered, knownIds.has(answered));
+          recheckSummaryPending.current = { record: answered, text: recheckSummary(before, r.cost, pageQty, answered, knownIds.has(answered)) };
           if (qty) setAskedQty(opts!.qty!);
           // Show the record the re-check answered with, also when it matches an older one (not the newest).
           showRecord(answered);
@@ -387,10 +399,10 @@ export function PartPage({ partKey }: { partKey: string }) {
         />
       ) : null}
       {quotaMessage ? <OutOfChecks message={quotaMessage} onClose={() => setQuotaClosed(true)} /> : null}
-      <FirstRun />
+      <FirstRun rc={comparison ? { ...comparison, stored, close: closeComparison } : null} />
       <PartUrlSync />
       <OrientPanel recheck={(orientation) => recheck({ orientation })} canRecheck={!!file} />
-      {stored ? (
+      {stored && !comparison ? (
         <div className="toast ptoast" role={stored.s === "error" ? "alert" : "status"} aria-live="polite">
           <span>
             {stored.s === "running"

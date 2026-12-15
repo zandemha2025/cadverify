@@ -153,29 +153,35 @@
   <p class="muted">ScaleCAD has no machine prices: these are the capabilities missing and the machine time they'd carry, not purchase costs.</p>
   {% endif %}
 
-  <h2>Biggest wins</h2>
+  <h2>Estimated cost differences</h2>
   {% if r.wins %}
   <table class="avoid-break">
-    <thead><tr><th>Part</th><th>On</th><th class="num">Quantity</th><th class="num">In-house each</th><th class="num">Buy each</th><th class="num">Saving at quantity</th></tr></thead>
+    <thead><tr><th>Part</th><th>On</th><th class="num">Quantity</th><th class="num">In-house each</th><th class="num">Outside each</th><th class="num">Difference at quantity</th></tr></thead>
     <tbody>
     {% for w in r.wins %}
       <tr>
         <td>{{ w.file_name }}{% if w.part_number %} <span class="muted">{{ w.part_number }}</span>{% endif %}</td>
         <td>{{ w.machine or (w.process | proc) }}</td>
         <td class="num">{{ '{:,}'.format(w.quantity) }}</td>
-        <td class="num">{{ w.in_house_each | money }}</td>
-        <td class="num">{{ w.outside_each | money }} <span class="muted">{% if w.vs == 'model' %}ScaleCAD estimate, {{ w.outside_process | proc }}{% else %}what you pay{% endif %}</span></td>
-        <td class="num">{{ w.saving_total | money }}</td>
+        <td class="num">{{ w.in_house_each | unit_dollars }}</td>
+        <td class="num">{{ w.outside_each | unit_dollars }} <span class="muted">{% if w.vs == 'model' %}ScaleCAD estimate, {{ w.outside_process | proc }}{% elif w.vs == 'parts_list' %}Parts list{% elif w.vs == 'you' %}Entered manually{% else %}Source unavailable{% endif %}</span></td>
+        <td class="num">{{ w.saving_total | unit_dollars }}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
-  <p class="muted">Your machine at its running rate against what you pay today where you gave a price, else against ScaleCAD's estimate of the cheapest outside route at the same quantity.</p>
+  <p class="muted">We show up to five parts that cost less to make in-house. Only prices you provide count toward the savings total. ScaleCAD’s outside estimates are for comparison.</p>
   {% else %}
-  <p class="muted">No in-house part has both an in-house and an outside price to compare.</p>
+  <p class="muted">No lower in-house cost to show. A comparison needs both prices at the same quantity.</p>
   {% endif %}
 
   <h2>Decisions recorded</h2>
+  {% if r.signoffs and r.signoffs.recorded %}
+  <p>{{ r.signoffs.signed_off }} of {{ r.signoffs.recorded }} signed off.{% if r.signoffs.out_of_date %} {{ r.signoffs.out_of_date }} out of date.{% endif %}</p>
+  {% if r.signoffs.recorded > r.decisions|length %}
+  <p class="muted">Showing {{ r.decisions|length }} of {{ r.signoffs.recorded }} decisions, {% if r.signoffs.out_of_date %}with out-of-date sign-offs first{% else %}newest first{% endif %}.</p>
+  {% endif %}
+  {% endif %}
   {% if r.decisions %}
   <table>
     <thead><tr><th>Part</th><th>Decision</th><th>By</th><th>Date</th><th>Note</th><th>Signed off</th></tr></thead>

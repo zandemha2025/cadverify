@@ -23,6 +23,7 @@ export function liveData(s: CheckSession, saved: SavedPart | null): PartData {
     costError: r?.costError ?? null,
     machines: r?.machines ?? saved?.machines ?? [],
     context: r?.partContext ?? saved?.context ?? null,
+    contextError: r?.partContext ? null : saved?.contextError,
     runEnvironment: r ? r.serviceEnvironment ?? storedServiceEnvironment(r.partContext) : null,
     decisionId: cost?.saved?.id ?? null,
     decision: saved?.latest && cost?.saved?.id === saved.latest.id ? saved.latest : null,
@@ -47,6 +48,7 @@ export function savedData(key: string, p: SavedPart): PartData {
     costError: null,
     machines: p.machines,
     context: p.context,
+    contextError: p.contextError,
     // A saved record doesn't say which conditions it was costed under; the
     // stored ones are shown, and the Use lens says when they changed after it.
     runEnvironment: storedServiceEnvironment(p.context),

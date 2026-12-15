@@ -30,6 +30,7 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Iterable, Optional
 from xml.etree import ElementTree as ET
 
@@ -525,16 +526,18 @@ def kind_of(raw: str, default: str = "actual") -> tuple[str, bool]:
 
 
 def guess_source(headers: list[str]) -> tuple[Optional[str], Optional[str]]:
-    """Whether a file reads as supplier invoices or the shop's own job costs, from its headers:
-    ``("bought", "it has a Vendor column")``, ``("made", ...)`` or ``(None, None)``."""
+    """Explain the suggested source with the matching header from the file."""
+    def reason(header: str) -> str:
+        return f"the file has a column named “{header.strip()}”"
+
     for h in headers:
         n = _norm_header(h)
         if re.search(r"\b(vendor|supplier|po|po number|purchase order|receipt|receipt date|qty received|invoice)\b", n):
-            return "bought", f"it has a {h.strip()} column"
+            return "bought", reason(h)
     for h in headers:
         n = _norm_header(h)
         if re.search(r"\b(work order|job|machine hours|run time|cycle time|setup hours|operator)\b", n):
-            return "made", f"it has a {h.strip()} column"
+            return "made", reason(h)
     return None, None
 
 
@@ -933,8 +936,11 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
                         if c <= 0:
                             raise ValueError
                         if ckey == "cost_total":
-                            c = c / qty if qty else None
-                        cost = round(c, 4) if c is not None else None
+                            c = float(Decimal(str(c)) / qty) if qty else None
+                            if c == 0:
+                                errors.append("Cost per part is too small to import.")
+                                c = None
+                        cost = c
                 except ValueError:
                     errors.append(f"Cost '{raw_c}' isn't an amount above 0")
         if hours is None and cost is None and not any(e.startswith(("Machine hours", "Cost")) for e in errors):

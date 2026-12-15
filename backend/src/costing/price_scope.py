@@ -31,14 +31,14 @@ def eligible(row: dict) -> bool:
     return isinstance(row, dict) and not excluded_from_price(row)
 
 
-def _outside_twin(price: dict) -> bool:
+def is_outside_twin(price: dict) -> bool:
     # make_vs_buy keeps one owned-machine estimate. The job shop's price
     # for that same process exists only in options and the selected pick.
     return price.get("same_process") is True or price.get("same_process_outside") is True
 
 
 def _applies(row: dict, pick: dict, quantity) -> bool:
-    return (_outside_twin(row) == _outside_twin(pick)
+    return (is_outside_twin(row) == is_outside_twin(pick)
             and row.get("process") == pick.get("process")
             and str(row.get("quantity")) == str(quantity)
             and (not pick.get("material") or not row.get("material")

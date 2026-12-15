@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { riskLabel, selectionWarning } from "@/lib/approval-status";
 import {
   createRfqPackage,
   downloadRfqPackage,
@@ -24,12 +25,6 @@ import {
 
 function dateLabel(value: string | null): string {
   return value ? new Date(value).toLocaleString() : "--";
-}
-
-function riskLabel(d: CostDecisionSummary): string | null {
-  if (d.is_stale) return "stale";
-  if (d.approval_status !== "approved") return "unapproved";
-  return null;
 }
 
 export function RfqPackagesClient() {
@@ -49,7 +44,7 @@ export function RfqPackagesClient() {
     () => decisions.filter((d) => selected.includes(d.id)),
     [decisions, selected]
   );
-  const selectedRisk = selectedDecisions.some((d) => d.is_stale || d.approval_status !== "approved");
+  const warning = selectionWarning(selectedDecisions);
 
   const refresh = async () => {
     const [pkgPage, decisionPage] = await Promise.all([
@@ -164,10 +159,10 @@ export function RfqPackagesClient() {
             placeholder="Buyer note"
           />
 
-          {selectedRisk && (
+          {warning && (
             <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-              <span>This will be an internal draft. Recheck outdated records, approve all records and rebuild before sharing or downloading.</span>
+              <span>{warning}</span>
             </div>
           )}
 
@@ -211,7 +206,9 @@ export function RfqPackagesClient() {
                         )}
                       </td>
                       <td className="py-3 pr-4">{decision.make_now_process || "--"}</td>
-                      <td className="py-3 pr-4">{decision.approval_status || "unreviewed"}</td>
+                      <td className="py-3 pr-4">
+                        {risk && decision.approval_status === "approved" ? "Previously approved" : decision.approval_status || "unreviewed"}
+                      </td>
                       <td className="py-3 pr-4 text-muted-foreground">{dateLabel(decision.created_at)}</td>
                     </tr>
                   );

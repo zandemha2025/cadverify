@@ -17,7 +17,6 @@ import {
   type CatalogRowApi,
   type CostDecisionDetail,
   type CostDecisionSummary,
-  type CostDispositionResult,
   type CostReport,
   type ValidationResult,
 } from "@/lib/api";
@@ -29,7 +28,6 @@ import { KNOWN_ENGINE_PROCESSES } from "@/lib/verify/run";
 import { busySignal, type BusySignal } from "@/lib/verify/busy";
 import { assemblyAnalysis, assemblyGlb, paidGate, type AssemblyAnalysisOut, type AssemblyGlbOut, type AssemblyWaitOptions } from "./assembly-calls";
 import type { AssemblyModel } from "@/lib/verify/assembly";
-import type { Disposition } from "./model";
 import { loadStoredPreview, type MeshResult } from "./mesh-cache";
 import { plainError } from "./plain-errors";
 import { beginLocalWork } from "./store-activity";
@@ -45,6 +43,7 @@ export interface SavedPart {
   validation: ValidationResult | null;
   analysisId: string | null;
   context: PartContext | null;
+  contextError?: string | null;
   machines: OwnedMachine[];
 }
 
@@ -55,10 +54,10 @@ export interface SavedPart {
  * not the newest by date (buyer-04): the page shows what the re-check answered.
  */
 export async function loadSavedPart(key: string, recordId: string | null = null): Promise<SavedPart> {
-  const [page, catalog, context, machines] = await Promise.all([
+  const [page, catalog, { context, error: contextError }, machines] = await Promise.all([
     fetchCostDecisions({ meshHash: key, limit: 50 }),
     fetchCatalog({ partKey: key, pageSize: 1 }).then((p) => p.rows.find((r) => r.part_key === key) ?? null).catch(() => null),
-    fetchPartContext(key).then((r) => r.context).catch(() => null),
+    fetchPartContext(key).catch(() => ({ context: null, error: "Part details unavailable." })),
     listMachines().then((p) => p.machines).catch(() => [] as OwnedMachine[]),
   ]);
   const decisions = page.cost_decisions ?? [];
@@ -68,31 +67,11 @@ export async function loadSavedPart(key: string, recordId: string | null = null)
   const analysis = (): Promise<ValidationResult | null> =>
     analysisId ? fetchAnalysis(analysisId).then((a) => a.result_json).catch(() => null) : Promise.resolve(null);
   const [{ latest, latestError }, validation] = await Promise.all([record, analysis()]);
-  return { decisions, hasMore: !!page.has_more, latest, latestError, catalog, validation, analysisId, context, machines };
+  return { decisions, hasMore: !!page.has_more, latest, latestError, catalog, validation, analysisId, context, contextError, machines };
 }
 
 export async function reloadDecision(id: string): Promise<CostDecisionDetail> {
   return fetchCostDecision(id);
-}
-
-export async function putDisposition(
-  id: string,
-  body: { disposition: Disposition | null; note?: string | null; quantity?: number; process?: string; material?: string },
-): Promise<CostDispositionResult> {
-  const payload: Record<string, unknown> = { disposition: body.disposition, note: body.disposition ? body.note?.trim() || null : null };
-  if (body.disposition && body.quantity != null) payload.quantity = body.quantity;
-  if (body.disposition && body.process) {
-    payload.process = body.process;
-    if (body.material) payload.material = body.material;
-  }
-  const res = await workspaceFetch(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/disposition`, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(apiProblemDetail(data) ?? apiRecoveryMessage({ status: res.status, payload: data, resource: "decision" }));
-  return data as CostDispositionResult;
 }
 
 /* ── re-check from the kept source ──────────────────────────────────────── */

@@ -17,18 +17,9 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { EmptyState } from "@/components/ui/empty-state";
+import { governanceLabel } from "@/lib/approval-status";
 
 const MAX_LOADED_ITEMS = 500;
-
-function governanceLabel(
-  row: CostDecisionSummary
-): { label: string; tone: "pass" | "warn" | "neutral" } {
-  if (row.is_stale) return { label: "Stale", tone: "warn" };
-  if (row.approval_status === "approved") {
-    return { label: "Approved", tone: "pass" };
-  }
-  return { label: "Unreviewed", tone: "neutral" };
-}
 
 function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();

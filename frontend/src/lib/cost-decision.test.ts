@@ -21,6 +21,9 @@ import {
   redesignedForQty,
   recommendedQuantities,
   formatUnitCostDelta,
+  compareRoute,
+  priceChangePct,
+  formatPercentChange,
   cheaperSide,
   costPersistUiEnabled,
   crossoverSummary,
@@ -160,6 +163,38 @@ test("formatUnitCostDelta omits the pct clause when delta_pct is null", () => {
   assert.equal(r.direction, "pricier");
 });
 
+test("comparison labels name the route, grade and shop when known", () => {
+  const pick = { process: "binder_jetting", material: "SS316L", unit_cost_usd: 7.1636 };
+  assert.equal(compareRoute({ ...pick, same_process_outside: true }), "Binder Jetting · SS316L · Job shop");
+  assert.equal(compareRoute({ ...pick, in_house: true }), "Binder Jetting · SS316L · In house");
+  assert.equal(compareRoute({ ...pick, material: null }), "Binder Jetting");
+  assert.equal(compareRoute({ ...pick, unit_cost_usd: null }), "");
+  assert.equal(compareRoute(null), "");
+});
+
+test("route comparisons retain small changes until the percentage is displayed", () => {
+  for (const [a, b, expected] of [
+    [100, 100.0001, "+0.0001%"], [100, 99.9999, "-0.0001%"],
+    [.004, .003, "-25%"], [.003, .004, "+33.3%"], [7.1636, 7.1636, "0%"],
+  ] as const) {
+    const pct = priceChangePct(a, b);
+    assert.ok(pct != null);
+    assert.equal(formatPercentChange(pct), expected);
+  }
+  assert.equal(priceChangePct(null, 5), null);
+  assert.equal(priceChangePct(0, .003), null);
+  assert.equal(priceChangePct(10, Infinity), null);
+});
+
+test("the cheaper estimate and the signed delta agree below one cent", () => {
+  assert.deepEqual(formatUnitCostDelta(-.001, -25), { text: "-$0.001 (-25%)", direction: "cheaper" });
+  assert.deepEqual(formatUnitCostDelta(.0001, .0001), { text: "+$0.0001 (+0.0001%)", direction: "pricier" });
+  assert.equal(formatUnitCostDelta(-.0001, -.0000999999999).text, "-$0.0001 (-0.0001%)");
+  assert.equal(formatUnitCostDelta(.01, 0).text, "+$0.01");
+  assert.equal(formatUnitCostDelta(-0, -25).text, "-25%");
+  assert.equal(formatUnitCostDelta(NaN, 12).direction, "na");
+});
+
 /* ---- (d) cheaperSide -------------------------------------------- */
 
 test("cheaperSide picks the lower unit cost / equal / n-a", () => {
@@ -170,6 +205,10 @@ test("cheaperSide picks the lower unit cost / equal / n-a", () => {
     delta_usd: ua != null && ub != null ? ub - ua : null,
     delta_pct: null,
   });
+  assert.equal(cheaperSide(row(.004, .003)), "b");
+  assert.equal(cheaperSide(row(100, 100.0001)), "a");
+  assert.equal(cheaperSide(row(0, .01)), "na");
+  assert.equal(cheaperSide(row(NaN, 10)), "na");
   assert.equal(cheaperSide(row(10, 12)), "a");
   assert.equal(cheaperSide(row(12, 10)), "b");
   assert.equal(cheaperSide(row(10, 10)), "equal");

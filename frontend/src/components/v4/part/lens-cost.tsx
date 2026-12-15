@@ -6,6 +6,7 @@
  * can drag, every process at the quantity, where the money goes, tooling, and the way into the cost breakdown.
  */
 import * as React from "react";
+import { inputMismatch } from "@/lib/cost-lines";
 import { howText } from "../fix/problems";
 import Link from "next/link";
 import { R } from "../routes";
@@ -171,18 +172,19 @@ export function CostLines({ estimate, where }: { estimate: NonNullable<ReturnTyp
   const [open, setOpen] = React.useState<string | null>(null);
   // The line formulas in the person's units: in³, in², lb and $/lb when they work in inches (me-04).
   const { unit } = useUnits();
-  // Every line, so they add up to the price above them (ce-01).
+  const mismatch = inputMismatch(estimate);
   const lines = costLines(estimate);
   const note = biggestTypicalNote(estimate, where);
-  if (!lines.length) return null;
+  if (!lines.length && !mismatch) return null;
   return (
     <>
       <div className="gh">
         <span>
-          Where the {money(estimate.unit_cost_usd)} comes from, at {qtyWord(estimate.quantity)}
+          {mismatch ? "Check the cost inputs" : `Where the ${money(estimate.unit_cost_usd)} comes from`}, at {qtyWord(estimate.quantity)}
         </span>
         <span>{sourceSummary(estimate)}</span>
       </div>
+      {mismatch && <p className="note" role="status" dir="ltr">{mismatch}</p>}
       <div className="lines">
         {lines.map((l) => (
           <React.Fragment key={l.key}>

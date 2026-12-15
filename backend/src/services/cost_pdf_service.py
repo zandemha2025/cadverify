@@ -13,6 +13,7 @@ import hashlib
 import logging
 import os
 import re
+from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
@@ -23,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src import __version__ as _app_version
 from src.auth.org_context import caller_org_subquery
 from src.db.models import CostDecision
+from src.money import unit_dollars
 from src.services.pdf_service import _format_number, _process_name
 
 logger = logging.getLogger("cadverify.cost_pdf")
@@ -70,26 +72,42 @@ _jinja_env = Environment(
 )
 
 
-def _format_money(value) -> str:
-    """Format a number as USD, tolerating None/'N/A'. Cents round half-up on the
-    stored number, as the screen does (src.costing.footing): $0.175 reads $0.18 in
-    both, not $0.17 here and $0.18 there."""
+def _format_money(value, *, unit=False) -> str:
+    """Keep printed line precision. Other dollar amounts default to half-up cents."""
+    if isinstance(value, Decimal):
+        return f"${value:,f}"
     if value is None or value == "N/A":
         return "N/A"
     try:
         from src.costing.footing import cents
 
+        if unit:
+            return unit_dollars(float(value))
         return f"${cents(float(value)) / 100:,.2f}"
     except (ValueError, TypeError, ArithmeticError):
         return str(value)
 
 
+def _quoted_dollars(value) -> str:
+    """Keep saved cents exact even when a large order exceeds float precision."""
+    try:
+        amount = Decimal(str(value))
+    except ArithmeticError:
+        return "N/A"
+    if not amount.is_finite():
+        return "N/A"
+    whole, _, fraction = f"{amount:,f}".partition(".")
+    fraction = fraction.rstrip("0")
+    if len(fraction) > 12:
+        return "about " + unit_dollars(float(amount))
+    return f"${whole}.{fraction.ljust(2, '0')}"
+
+
 def _footed(estimate) -> dict:
-    """An estimate's lines to the cent with the Rounding line that makes them add up (ce-01)."""
-    from src.costing.footing import footed_items
+    from src.costing.footing import printed_items
 
     e = estimate or {}
-    return footed_items(e.get("line_items") or {}, e.get("unit_cost_usd"))
+    return printed_items(e.get("line_items") or {}, e.get("unit_cost_usd"))
 
 
 def _line_keys(estimates) -> list:
@@ -117,6 +135,7 @@ def _pdf_text(value) -> str:
 
 _jinja_env.filters["format_number"] = _format_number
 _jinja_env.filters["format_money"] = _format_money
+_jinja_env.filters["quoted_dollars"] = _quoted_dollars
 _jinja_env.filters["footed"] = _footed
 _jinja_env.filters["line_keys"] = _line_keys
 _jinja_env.filters["line_name"] = _line_name
@@ -147,6 +166,10 @@ def stale_lines(governance: dict, rates: dict | None) -> list[str]:
     rates_stale = bool(rates.get("out_of_date"))
     if rates_stale:
         out.append(f"{rates.get('text')} Re-cost before quoting.")
+    if governance.get("supplier_basis_changed"):
+        from src.services.cost_decision_service import SUPPLIER_REVIEW
+
+        out.append(SUPPLIER_REVIEW)
     if governance.get("is_stale"):
         code = str(governance.get("stale_reason") or "").partition(":")[0]
         if not (rates_stale and code == "rate_library_published"):
@@ -162,7 +185,7 @@ def stale_lines(governance: dict, rates: dict | None) -> list[str]:
 
 def build_cost_pdf_context(decision: CostDecision, outbound: dict | None = None,
                            length_unit: str = "mm", rates: dict | None = None,
-                           signed_by: str | None = None) -> dict:
+                           signed_by: str | None = None, *, governance: dict | None = None) -> dict:
     """Assemble the Jinja render context from a persisted CostDecision.
 
     ``outbound`` makes the supplier's copy (RFQ package): ``decision.result_json``
@@ -178,7 +201,7 @@ def build_cost_pdf_context(decision: CostDecision, outbound: dict | None = None,
 
     unit = length_unit if length_unit in ("mm", "in") else "mm"
     with_mm = outbound is not None and unit == "in"
-    gov = {} if outbound is not None else governance_fields(decision)
+    gov = {} if outbound is not None else (governance if governance is not None else governance_fields(decision))
     rates = None if outbound is not None else rates
     geo = (decision.result_json or {}).get("geometry") or {}
     return {
@@ -209,14 +232,14 @@ def build_cost_pdf_context(decision: CostDecision, outbound: dict | None = None,
 
 def render_cost_html(decision: CostDecision, outbound: dict | None = None,
                      length_unit: str = "mm", rates: dict | None = None,
-                     signed_by: str | None = None) -> str:
+                     signed_by: str | None = None, *, governance: dict | None = None) -> str:
     """Render the cost report template to HTML (no WeasyPrint dependency).
 
     Exposed so tests can assert on rendered content without the system PDF
     libraries, and reused by the sync PDF renderer below.
     """
     template = _jinja_env.get_template("cost_report.html")
-    return template.render(**build_cost_pdf_context(decision, outbound, length_unit, rates, signed_by))
+    return template.render(**build_cost_pdf_context(decision, outbound, length_unit, rates, signed_by, governance=governance))
 
 
 def _render_cost_pdf_sync(decision: CostDecision, html_str: str | None = None) -> bytes:
@@ -249,7 +272,7 @@ async def generate_cost_pdf(decision: CostDecision, html_str: str | None = None)
 
 async def cached_cost_pdf(decision: CostDecision, outbound: dict | None = None,
                           length_unit: str = "mm", rates: dict | None = None,
-                          signed_by: str | None = None) -> bytes:
+                          signed_by: str | None = None, *, governance: dict | None = None) -> bytes:
     """Return this decision's cost-report PDF, rendering ONCE and caching bytes.
 
     Content-addressed: the cache key embeds a fingerprint of the rendered HTML,
@@ -258,7 +281,7 @@ async def cached_cost_pdf(decision: CostDecision, outbound: dict | None = None,
     hot path for BOTH the single-PDF download and every RFQ-package item, so a
     package download streams stored bytes with no per-request WeasyPrint render.
     """
-    html_str = render_cost_html(decision, outbound, length_unit, rates, signed_by)
+    html_str = render_cost_html(decision, outbound, length_unit, rates, signed_by, governance=governance)
     key = _cache_key(decision.ulid, _fingerprint(html_str))
     store = _pdf_store()
     try:
@@ -318,6 +341,8 @@ async def get_or_generate_cost_pdf(
     if decision is None:
         raise HTTPException(status_code=404, detail="Cost decision not found")
 
+    from src.services.cost_decision_service import private_governance
+
     # Lengths in the person's unit (mm or in), the same as their screens.
     from src.services.length_units import length_unit_for
 
@@ -329,7 +354,10 @@ async def get_or_generate_cost_pdf(
     signer_id = decision.approved_by_user_id
     names = await names_for(session, [signer_id])
     signed_by = names.get(signer_id, "Deleted account") if signer_id is not None else None
-    pdf_bytes = await cached_cost_pdf(decision, length_unit=await length_unit_for(session, user_id), rates=rates, signed_by=signed_by)
+    pdf_bytes = await cached_cost_pdf(
+        decision, length_unit=await length_unit_for(session, user_id), rates=rates,
+        signed_by=signed_by, governance=await private_governance(session, decision),
+    )
     return pdf_bytes, decision.filename
 
 

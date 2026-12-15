@@ -11,6 +11,9 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
+from src.costing.footing import printed_items
+from src.money import unit_dollars
+
 
 def report_to_dict(report) -> dict:
     d = {
@@ -79,10 +82,6 @@ def _decision_dict(decision):
     return d
 
 
-def _fmt_money(x: float) -> str:
-    return f"${x:,.2f}"
-
-
 def render_text(report) -> str:
     L = []
     L.append(f"ScaleCAD Decision — {report.filename}")
@@ -124,7 +123,7 @@ def render_text(report) -> str:
         ests = sorted(ests, key=lambda e: e["quantity"])
         head = ests[0]
         qty_bits = "   ".join(
-            f"qty {e['quantity']}: {_fmt_money(e['unit_cost_usd'])}/unit" for e in ests)
+            f"qty {e['quantity']}: {unit_dollars(e['unit_cost_usd'])}/unit" for e in ests)
         flag = "" if head["dfm_ready"] else "  ⚠ NOT DFM-ready as-modeled (design-for-process required)"
         L.append(f"  {proc} / {head['material']}    {qty_bits}    "
                  f"±{head['est_error_band_pct']:g}%{flag}")
@@ -136,17 +135,17 @@ def render_text(report) -> str:
             L.append(f"      {d['name']:<16} {_fmt_value(d)}  "
                      f"[{d['provenance']} {d['source']}{band}]")
         # line-item sum check shown (dynamic — handles min_charge_floor when it bites)
-        li = head["line_items"]
-        parts = " + ".join(f"{k} {_fmt_money(v)}" for k, v in li.items())
-        L.append(f"      line items Σ = {_fmt_money(sum(li.values()))} (= {parts})")
+        li = printed_items(head["line_items"], head["unit_cost_usd"])
+        parts = " + ".join(f"{k} ${v:,f}" for k, v in li.items())
+        L.append(f"      line items Σ = {unit_dollars(head['unit_cost_usd'])} (= {parts})")
         ci = head.get("confidence")
         if ci:
             tag = "MEASURED" if ci.get("validated") else (ci.get("label") or ci.get("method"))
             L.append(f"      confidence {int(ci['level']*100)}%: "
-                     f"{_fmt_money(ci['low_usd'])}–{_fmt_money(ci['high_usd'])}/unit "
+                     f"{unit_dollars(ci['low_usd'])}–{unit_dollars(ci['high_usd'])}/unit "
                      f"(±{ci['half_width_pct']:g}%) [{tag}; {ci['basis']}]")
         if "min_charge_floor" in li:
-            L.append(f"      ↳ min charge floor applied (+{_fmt_money(li['min_charge_floor'])}/unit "
+            L.append(f"      ↳ min charge floor applied (+{unit_dollars(float(li['min_charge_floor']))}/unit "
                      f"— order below shop minimum)")
         lt = head["lead_time"]
         c = lt["components"]
@@ -175,13 +174,13 @@ def render_text(report) -> str:
             if r.get("lead_low_days") is not None:
                 lead = f", {r['lead_low_days']:g}–{r['lead_high_days']:g} d"
             L.append(f"  @ qty {q:<6} → {r['process']} / {r['material']} "
-                     f"({_fmt_money(r['unit_cost_usd'])}/unit{lead})  (make-as-is, recommended)")
+                     f"({unit_dollars(r['unit_cost_usd'])}/unit{lead})  (make-as-is, recommended)")
             alt = (dec.if_redesigned or {}).get(q)
             if alt:
                 cav = f" ({alt['caveat']})" if alt.get("caveat") else ""
                 tag = "← crossover" if dec.crossover_qty and alt["process"] == dec.tooling_process else ""
                 L.append(f"             cheaper if redesigned: {alt['process']} "
-                         f"{_fmt_money(alt['unit_cost_usd'])}/unit{cav} {tag}".rstrip())
+                         f"{unit_dollars(alt['unit_cost_usd'])}/unit{cav} {tag}".rstrip())
         L.append("")
 
     # ASSUMPTIONS
@@ -199,7 +198,7 @@ def render_text(report) -> str:
 
 def _fmt_value(d) -> str:
     if d["unit"] == "$":
-        return _fmt_money(d["value"])
+        return unit_dollars(d["value"])
     if d["unit"] in ("hr", "×", "kg"):
         return f"{d['value']:g} {d['unit']}"
     return f"{d['value']:g} {d['unit']}"

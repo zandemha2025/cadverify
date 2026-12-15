@@ -1249,13 +1249,6 @@ async def _notify_run_finished(batch_ulid: str) -> None:
                 return
             board = await catalog_run_service.build_board(session, batch)
             a = board.get("answer") or {}
-            bits = [f"{a.get('make', 0)} make in-house", f"{a.get('buy', 0)} buy"]
-            for key, words in (("new_machine", "need a new machine"), ("cant_make", "can't be made as drawn"),
-                               ("not_checked", "not checked")):
-                if a.get(key):
-                    bits.append(f"{a[key]} {words}")
-            if a.get("saving_usd") is not None:
-                bits.append(f"saves ${a['saving_usd']:,.0f} against what you pay today")
             name = board.get("name") or "Catalog run"
             # A run that stopped and was checked again has finished after all.
             await notification_service.resolve_by_source(
@@ -1265,7 +1258,7 @@ async def _notify_run_finished(batch_ulid: str) -> None:
             await notification_service.emit_notification(
                 session, org_id=batch.org_id, actor_user_id=batch.user_id, kind="catalog.run_finished",
                 severity="info" if a.get("not_checked") else "pass",
-                title=f"Catalog run finished - {name}", body=" · ".join(bits), dest="verify",
+                title=f"Catalog run finished - {name}", body=catalog_run_service.run_finished_words(a), dest="verify",
                 source_type="catalog_run", source_id=batch.ulid,
                 metadata={"batch_id": batch.ulid, "name": board.get("name"), "parts": a.get("parts"),
                           "answer": {k: a.get(k) for k in ("make", "buy", "new_machine", "cant_make",
@@ -1961,7 +1954,8 @@ async def _declare_list_specs(session, org_id: str, user_id: int, file_bytes: by
     mesh_hash = compute_mesh_hash(file_bytes)
     try:
         async with session.begin_nested():
-            before = copy.deepcopy(pcs.engine_inputs(await pcs.get_context(session, org_id, mesh_hash)))
+            current = await pcs.get_context(session, org_id, mesh_hash, for_edit=True)
+            before = copy.deepcopy(pcs.engine_inputs(current))
             row = await pcs.upsert_context(session, org_id, mesh_hash, {"part_specs": specs}, created_by=user_id)
             for reason in pcs.changed_input_reasons(before, pcs.engine_inputs(row))[:1]:
                 await cost_decision_service.mark_part_decisions_stale(session, org_id, mesh_hash, reason=reason)
@@ -2001,12 +1995,12 @@ async def _declare_list_facts(session, org_id: str, user_id: int, batch_ulid: st
     mesh_hash = compute_mesh_hash(file_bytes)
     try:
         async with session.begin_nested():
-            row = await pcs.get_context(session, org_id, mesh_hash)
+            row = await pcs.get_context(session, org_id, mesh_hash, for_edit=True)
             fields: dict = {}
             stored = getattr(row, "buy_price", None) if row is not None else None
             if price and not (isinstance(stored, dict) and stored.get("source") == "you"):
-                fields["buy_price"] = pcs.normalize_buy_price({"usd_each": float(price)}, source="parts_list",
-                                                              run_id=batch_ulid)
+                basis = {"usd_each": float(price), **(list_meta.get("current_price_lot") or {})}
+                fields["buy_price"] = pcs.normalize_buy_price(basis, source="parts_list", run_id=batch_ulid)
             if qty and (row is None or row.annual_volume is None):
                 fields["annual_volume"] = int(qty)
             if fields:

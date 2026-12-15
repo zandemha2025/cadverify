@@ -10,6 +10,10 @@ import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicF
 import { checkWorkerAnswer, checkWorkerReturn } from "./first-worker.mjs";
 import { checkDirectReturn } from "./direct-return.mjs";
 import { checkFinishedPrice } from "./first-cost.mjs";
+import { checkMachineChange } from "./machine-compare.mjs";
+import { checkCatalogPricing } from "./catalog-pricing.mjs";
+import { checkInvoicePreview } from "./invoice-preview.mjs";
+import { checkRecordedOrder } from "../../scripts/e2e/cost-governance-draft-validation.mjs";
 import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
 
 const base = "http://localhost:3000";
@@ -803,7 +807,7 @@ async function openCosts(result, mobile) {
     const quantity = Number((await group.innerText()).match(/[\d,]+/)[0].replaceAll(",", ""));
     const values = result.estimates.filter(row => row.quantity === quantity)
       .map(row => row.unit_cost_usd).filter(Number.isFinite).map(value => value.toLocaleString("en-US",
-        { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+        { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 6 }));
     const ranking = sheet.locator(".rank .mr .c.num");
     await ranking.first().waitFor();
     const displayed = (await ranking.allInnerTexts()).map(v => v.trim());
@@ -1318,7 +1322,8 @@ try {
   verified({ volumeMm3: one.volume, isPublic: false, matchedSha256: true });
 
   step("Open the mobile result and check displayed unit costs against the estimate");
-  verified(await openCosts(one, true));
+  const mobileResult = await openCosts(one, true);
+  verified(mobileResult);
   await page.setViewportSize({ width: 390, height: 844 });
 
   step("Return through Home without reloading and reopen the exact saved result");
@@ -1327,7 +1332,8 @@ try {
     expectStatus(page.waitForResponse(r => r.url() === records && r.request().method() === "GET")),
     page.getByRole("navigation", { name: "Main", exact: true }).getByRole("link", { name: "Home", exact: true }).click(),
   ]);
-  assert.equal((await fresh.json()).cost_decisions[0].id, one.id);
+  const firstRecord = (await fresh.json()).cost_decisions[0];
+  assert.equal(firstRecord.id, one.id);
   await page.waitForURL(base + "/app");
   const recent = page.getByRole("list", { name: "Recent records" });
   const item = recent.getByRole("link").filter({ hasText: first.name });
@@ -1337,13 +1343,25 @@ try {
   assert.equal(await page.getByText("Check your first part", { exact: true }).count(), 0);
   assert.equal(await item.getAttribute("href"), "/app/part/" + one.hash + "?record=" + one.id);
   await page.getByRole("heading", { name: "Pick up where you left off" }).waitFor();
-  await fits();
-  await frame("recent-first-390");
+  const recentQuantity = Math.min(...firstRecord.quantities);
+  assert(Number.isSafeInteger(recentQuantity) && recentQuantity > 0 && recentQuantity < mobileResult.quantity);
+  const label = "for " + recentQuantity.toLocaleString("en-US") + (recentQuantity === 1 ? " part" : " parts");
+  const recentSummary = item.locator("small");
+  assert((await recentSummary.innerText()).includes(label + " · not reviewed"));
+  await page.getByText("For " + mobileResult.quantity + " parts, the lowest estimate from a typical shop is", { exact: false }).waitFor();
+  for (const width of [320, 1280, 390]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+    await item.scrollIntoViewIfNeeded();
+    await fits();
+    assert(await recentSummary.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1
+      && el.scrollHeight <= el.clientHeight + 1), "The recent method, quantity and status must fit");
+    await frame("recent-first-" + width);
+  }
   await item.click();
   await page.waitForURL(url => url.pathname === "/app/part/" + one.hash && url.searchParams.get("record") === one.id);
   await page.getByRole("heading", { name: first.name, exact: true }).waitFor();
   assert(await page.evaluate(() => typeof window.firstHomeStarted === "number"));
-  verified({ reloads: 0, elapsedMs, correctRecord: true });
+  verified({ reloads: 0, elapsedMs, correctRecord: true, recentQuantity, resultQuantity: mobileResult.quantity });
 
   step("Returning user opens the workspace in one tap");
   await home(true);
@@ -1493,16 +1511,20 @@ try {
       return savedPrice(file, priced);
     };
     try {
-      await checkFinishedPrice({ page, base, proof, frame, fits, result, reprice });
+      const metal = await checkFinishedPrice({ page, base, proof, frame, fits, result, reprice });
       await checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Rotor.stl", 41) });
       await checkWorkerReturn({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Collar.stl", 43) });
       await checkDirectReturn({ page, base, proof, frame, fits, select, unobstructed, savedPrice, file: makePart("Collar B.stl", 47) });
+      await checkMachineChange({ page, base, metal, proof, frame, fits });
+      await checkRecordedOrder({ page, base, metal, proof, frame, fits });
+      await checkCatalogPricing({ page, base, metal, proof, frame, fits });
+      await checkInvoicePreview({ page, base, metal, proof, frame, select, center, unobstructed });
       assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost, validate, cost]);
       assert.deepEqual(errors, []);
       proof.passed = true;
     } catch (error) {
-      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker|direct-return)\.mjs:\d+:\d+/g) };
-      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/compare$)/.test(new URL(page.url()).pathname)) {
+      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker|direct-return|machine-compare|cost-governance-draft-validation|catalog-pricing|invoice-preview)\.mjs:\d+:\d+/g) };
+      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/compare$|\/many\/|\/records|\/shop\/actuals$)/.test(new URL(page.url()).pathname)) {
         await frame("finished-failure").catch(() => {});
       }
       console.error(proof.current, proof.failed);

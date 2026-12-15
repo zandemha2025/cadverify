@@ -3,11 +3,11 @@
  * read from the part's declared context (``buy_price``: typed here, or from a
  * catalog run's parts list), typed or cleared here, and set against making it
  * on a machine of yours. A price is the person's own figure, never a model's.
- * It moves the part between make and buy and sets the saving; it never changes
- * the engine's figures, so it never marks the record out of date.
+ * Changing it can invalidate a supplier approval without changing the engine's figures.
  *
  * Pure except ``saveBuyPrice`` (one PUT through the authed proxy).
  */
+import { quotedDollars, unitDollars } from "../measurements.ts";
 import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "../../../lib/api-base.ts";
 
@@ -20,34 +20,60 @@ export interface BuyPrice {
   updated_at?: string | null;
 }
 
-/** Display the six decimals that part context can store, including imported prices. */
-export function supplierDollars(n: number): string {
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
+/** Legacy records can have a rounded unit price that no longer matches the original lot. */
+function purchaseBasis({ price_usd, per, usd_each }: BuyPrice) {
+  if (per != null && Number.isSafeInteger(per) && per > 1 && price_usd != null && price_usd > 0
+    && price_usd <= 10_000_000 && Math.abs(price_usd / per - usd_each) <= Number.EPSILON * usd_each) {
+    return { amount: price_usd, per };
+  }
+  return { amount: usd_each, per: 1 };
 }
 
-/** "$1,250.00 per 100 · from your parts list" / "$12.40 each · you entered it". */
+/** "$1,250.00 per 100 ($12.50 each) · from your parts list" / "$12.40 each · you entered it". */
 export function buyPriceText(b: BuyPrice | null | undefined): string | null {
   if (!b || !Number.isFinite(b.usd_each)) return null;
-  const per = b.per && b.per > 1 ? b.per : 1;
-  const price = per === 1 ? b.usd_each : (b.price_usd ?? b.usd_each * per);
-  return `${supplierDollars(price)}${per > 1 ? ` per ${per.toLocaleString("en-US")} (${supplierDollars(b.usd_each)} each)` : " each"} · ${b.source === "you" ? "you entered it" : "from your parts list"}`;
+  const { amount, per } = purchaseBasis(b);
+  const unit = per > 1 ? `per ${per.toLocaleString("en-US")} (${quotedDollars(b.usd_each)} each)` : "each";
+  return `${quotedDollars(amount)} ${unit} · ${b.source === "you" ? "you entered it" : "from your parts list"}`;
 }
 
-/**
- * Making it against what you pay: "Making it on your Haas VF-2 at $38.71 each costs 7.5× what you pay" or
- * "saves $11.29 each, $1,354.80 a year at 120 a year". The pick already explains ties.
- */
-export function buyCompareText(b: BuyPrice | null | undefined, make: { usd: number; machine: string } | null, yearly: number | null): string | null {
-  if (!b || !make || !Number.isFinite(b.usd_each) || !Number.isFinite(make.usd) || b.usd_each <= 0) return null;
+/** Read the decimal sent by the API, including prices expressed in scientific notation. */
+function decimal(value: number) {
+  const [mantissa, exponent = "0"] = value.toString().split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  const places = fraction.length - Number(exponent);
+  return {
+    units: BigInt(whole + fraction + "0".repeat(Math.max(0, -places))),
+    scale: BigInt("1" + "0".repeat(Math.max(0, places))),
+  };
+}
+
+/** Mirror purchase_saving. Keep a matching lot intact and round only the final saving, half up. */
+function annualSaving(price: BuyPrice, makeEach: number, quantity: number): string {
+  const { amount, per } = purchaseBasis(price);
+  const buy = decimal(amount);
+  const make = decimal(makeEach);
+  const divisor = buy.scale * BigInt(per);
+  const denominator = divisor * make.scale;
+  const difference = buy.units * make.scale - make.units * divisor;
+  const hundred = BigInt(100);
+  const cents = (difference * BigInt(quantity) * hundred + denominator / BigInt(2)) / denominator;
+  return `$${(cents / hundred).toLocaleString("en-US")}.${String(cents % hundred).padStart(2, "0")}`;
+}
+
+/** The selected order's unit price only supports an annual total at that exact demand. */
+export function buyCompareText(b: BuyPrice | null | undefined, make: { usd: number; machine: string; quantity: number } | null, yearly: number | null): string | null {
+  if (!b || !make || !Number.isFinite(b.usd_each) || !Number.isFinite(make.usd) || b.usd_each <= 0 || make.usd < 0) return null;
   if (isTie(make.usd, b.usd_each)) return null;
   const diff = b.usd_each - make.usd;
-  const lead = `Making it on your ${make.machine} at ${supplierDollars(make.usd)} each`;
+  const lead = `Making it on your ${make.machine} at ${unitDollars(make.usd)} each`;
   if (diff >= 0) {
-    const year = yearly && yearly > 0 ? `, ${supplierDollars(diff * yearly)} a year at ${yearly.toLocaleString("en-US")} a year` : "";
-    return `${lead} saves ${supplierDollars(diff)} each against what you pay${year}.`;
+    const year = yearly === make.quantity && Number.isSafeInteger(yearly) && yearly > 0
+      ? `, ${annualSaving(b, make.usd, yearly)} a year for ${yearly.toLocaleString("en-US")} ${yearly === 1 ? "part" : "parts"}` : "";
+    return `${lead} saves ${unitDollars(diff)} each against what you pay${year}.`;
   }
   const times = make.usd / b.usd_each;
-  return `${lead} costs ${times >= 1.95 ? `${times.toFixed(1)}×` : `${supplierDollars(-diff)} more than`} what you pay${times >= 1.95 ? "" : " each"}: buying it is cheaper.`;
+  return `${lead} costs ${times >= 1.95 ? `${times.toFixed(1)}×` : `${unitDollars(-diff)} more than`} what you pay${times >= 1.95 ? "" : " each"}: buying it is cheaper.`;
 }
 
 export type MakeOrBuy = "make" | "buy";
@@ -57,7 +83,16 @@ export const TIE_PCT = 2;
 const TIE_MIN_USD = 0.01;
 
 export function isTie(makeEach: number, priceEach: number): boolean {
-  return Math.abs(makeEach - priceEach) <= Math.max(TIE_MIN_USD, (Math.abs(priceEach) * TIE_PCT) / 100);
+  if (!Number.isFinite(makeEach) || !Number.isFinite(priceEach)) return false;
+  const margin = Math.max(TIE_MIN_USD, (Math.abs(priceEach) * TIE_PCT) / 100);
+  // Account only for subtraction noise at the boundary. At the $10M input
+  // limit this is still below the smallest supported price increment.
+  const noise = Number.EPSILON * Math.max(Math.abs(makeEach), Math.abs(priceEach));
+  return Math.abs(makeEach - priceEach) <= margin + noise;
+}
+
+export function tieMargin(priceEach: number): string {
+  return Math.abs(priceEach) * TIE_PCT / 100 < TIE_MIN_USD ? "one cent" : `${TIE_PCT}%`;
 }
 
 /**
@@ -75,11 +110,11 @@ export function makeOrBuy(make: { usd: number; low?: number | null } | null, pri
 /** Why ScaleCAD's pick is to keep buying: what you pay is lower, or the two are a tie. */
 export function keepBuyingWhy(make: { usd: number; low?: number | null; high?: number | null; machine: string }, priceEach: number): string {
   if (isTie(make.usd, priceEach)) {
-    const margin = priceEach * TIE_PCT / 100 < TIE_MIN_USD ? "one cent" : `${TIE_PCT}%`;
-    return `Either: no saving. Making it on your ${make.machine} costs ${supplierDollars(make.usd)} each, within ${margin} of what you pay today (${supplierDollars(priceEach)}), so it stays bought.`;
+    const margin = tieMargin(priceEach);
+    return `Either: no saving. Making it on your ${make.machine} costs ${unitDollars(make.usd)} each, within ${margin} of what you pay today (${quotedDollars(priceEach)}), so it stays bought.`;
   }
-  const range = make.low != null && make.high != null ? `, ${supplierDollars(make.low)}–${supplierDollars(make.high)}` : "";
-  return `What you pay today, ${supplierDollars(priceEach)} each, is below making it on your ${make.machine} (${supplierDollars(make.usd)} each${range}).`;
+  const range = make.low != null && make.high != null ? `, ${unitDollars(make.low)}–${unitDollars(make.high)}` : "";
+  return `What you pay today, ${quotedDollars(priceEach)} each, is below making it on your ${make.machine} (${unitDollars(make.usd)} each${range}).`;
 }
 
 /** Read a typed price: "$1,250", "12.40", with a "per" count. Null for nothing typed; an error string when it can't be read. */

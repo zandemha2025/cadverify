@@ -62,11 +62,15 @@ def test_a_small_block_is_compared_with_a_job_shops_3_axis_mill():
 
 
 def test_owned_machine_clause_prints_cents():
-    note = _report(_bored_block())["decision"]["note"]
+    decision = _report(_bored_block())["decision"]
+    note = decision["note"]
     clause = note[note.index("Owned machines: "):]
     import re
     prices = re.findall(r"\$([0-9,]+(?:\.[0-9]+)?) each", clause)
-    assert prices and all(re.fullmatch(r"[0-9,]+\.[0-9]{2}", p) for p in prices), clause
+    assert prices and all(re.fullmatch(r"[0-9,]+\.[0-9]{2,4}", p) for p in prices), clause
+    expected = [s["unit_cost_usd"] for _, pair in sorted(decision["options"].items(), key=lambda kv: int(kv[0]))
+                for s in (pair["in_house"], pair["outside"]) if s]
+    assert [float(p.replace(",", "")) for p in prices] == expected
 
 
 def test_a_large_part_still_gets_wire_arc_and_deposition_prices():

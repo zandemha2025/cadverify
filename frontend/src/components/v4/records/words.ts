@@ -3,6 +3,7 @@
  * packages and Programs (boards P2–P6). Pure: no React, only relative .ts imports, so
  * the derivations that use it run under `node --test`.
  */
+import { unitDollars } from "../measurements.ts";
 import { PROCESS_NAME, processLabel } from "../process-names.ts";
 
 /** Plain names for the engine's process codes: the one spelling every screen uses (tells SLA from DLP). */
@@ -114,7 +115,8 @@ export function outcomeLabel(k: string | null | undefined): string | null {
 
 /* ── numbers ────────────────────────────────────────────────────────────── */
 
-export function money(v: number | null | undefined, digits = 2): string {
+export function money(v: number | null | undefined, digits?: number): string {
+  if (digits === undefined) return unitDollars(v);
   if (v == null || !Number.isFinite(v)) return "—";
   return "$" + v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }

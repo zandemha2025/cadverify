@@ -3,7 +3,13 @@ import { checkBuyerReplies, submitReply } from "./buyer-replies.mjs";
 import { execFileSync } from "node:child_process";
 
 const quantity = 10_000;
-const money = value => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+// Derive expected text from the saved amounts, independently of the product formatter.
+const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+export { money as expectedUnit };
+function money(value) {
+  assert(Number.isFinite(value));
+  return dollars.format(value);
+}
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 
 function slottedBlock() {
@@ -666,6 +672,7 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   await checkHandoff({ page, base, metal, proof, frame });
   await checkTypedPrice({ page, base, metal, proof, frame, fits, visit });
   await checkBuyerReplies({ page, base, proof, frame, fits });
+  return metal;
 }
 
 async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit }) {

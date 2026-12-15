@@ -1,8 +1,10 @@
 /**
  * The shapes the Home, Parts and Setup screens read from the API, kept
- * structural and import-free so the derivations unit-test under `node --test`.
+ * free of runtime imports so the derivations unit-test under `node --test`.
  * Each mirrors a real endpoint response (field names verbatim).
  */
+
+import type { RecordChoice } from "../records/facts";
 
 /** GET /catalog row (catalog_service.derive_row), the fields these screens read. */
 export interface PartRow {
@@ -83,17 +85,17 @@ export interface MakeRow extends PartRow {
 }
 
 /** GET /cost-decisions summary row, the fields these screens read. */
-export interface RecordRow {
+export interface RecordRow extends RecordChoice {
   id: string;
   mesh_hash?: string;
   filename: string;
   label: string | null;
-  make_now_process: string | null;
   created_at: string;
   approval_status?: string | null;
   is_stale?: boolean;
+  supplier_basis_changed?: boolean;
+  rates?: { out_of_date: boolean } | null;
   user_disposition?: string | null;
-  user_disposition_label?: string | null;
 }
 
 export interface MachineRow {

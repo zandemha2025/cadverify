@@ -169,7 +169,8 @@ async def declare_part_context(
     org_id = await _require_org(session, user.user_id)
     import copy
 
-    before = copy.deepcopy(svc.engine_inputs(await svc.get_context(session, org_id, mesh_hash)))
+    current = await svc.get_context(session, org_id, mesh_hash, for_edit=True)
+    before = copy.deepcopy(svc.engine_inputs(current))
     try:
         fields = body.model_dump(exclude_unset=True)
         if "buy_price" in fields:

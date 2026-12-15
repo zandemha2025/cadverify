@@ -57,16 +57,25 @@ def _build_app(session):
 
 
 @pytest.mark.asyncio
-async def test_create_list_detail_and_download_rfq_package(monkeypatch):
+@pytest.mark.parametrize("withdrawn", [False, True], ids=["ready", "held_during_build"])
+async def test_create_list_detail_and_download_rfq_package(monkeypatch, withdrawn):
     session = AsyncMock()
     session.commit = AsyncMock()
     package = _package()
     monkeypatch.setattr(rfq_packages.svc, "create_package", AsyncMock(return_value=package))
     monkeypatch.setattr(rfq_packages.svc, "list_packages", AsyncMock(return_value=[package]))
     monkeypatch.setattr(rfq_packages.svc, "get_package", AsyncMock(return_value=package))
-    gate = AsyncMock()
-    monkeypatch.setattr(rfq_packages.svc, "require_release", gate)
-    monkeypatch.setattr(rfq_packages.svc, "build_zip", AsyncMock(return_value=b"PKZIP"))
+    # Drive the real release check at both boundaries of the archive write.
+    # This route fixture is independent of the SQL-backed concurrent approval case.
+    ready = {package.ulid}
+
+    async def render(_session, current):
+        if withdrawn:
+            ready.remove(current.ulid)
+        return b"PKZIP"
+
+    monkeypatch.setattr(rfq_packages.svc, "releasable", AsyncMock(return_value=ready))
+    monkeypatch.setattr(rfq_packages.svc, "build_zip", AsyncMock(side_effect=render))
 
     app = _build_app(session)
     transport = ASGITransport(app=app)
@@ -83,21 +92,29 @@ async def test_create_list_detail_and_download_rfq_package(monkeypatch):
         body = created.json()["package"]
         assert body["id"] == "01RFQPACKAGE"
         assert body["live_supplier_send"] is False
+        assert body["release_ready"] is True
 
         listed = await client.get("/api/v1/rfq-packages")
         assert listed.status_code == 200
         assert listed.json()["packages"][0]["title"] == "Pump RFQ"
+        assert listed.json()["packages"][0]["release_ready"] is True
 
         detail = await client.get("/api/v1/rfq-packages/01RFQPACKAGE")
         assert detail.status_code == 200
+        assert detail.json()["package"]["release_ready"] is True
         assert detail.json()["package"]["items"][0]["decision"]["id"] == "01DECISION"
 
         download = await client.get("/api/v1/rfq-packages/01RFQPACKAGE/download.zip")
-        assert download.status_code == 200
-        assert download.headers["content-type"] == "application/zip"
-        assert "Pump_RFQ-01RFQPACKAGE.zip" in download.headers["content-disposition"]
-        assert download.content == b"PKZIP"
+        if withdrawn:
+            assert download.status_code == 409
+            assert "on hold" in download.json()["detail"]
+            assert b"PKZIP" not in download.content
+        else:
+            assert download.status_code == 200
+            assert download.headers["content-type"] == "application/zip"
+            assert "Pump_RFQ-01RFQPACKAGE.zip" in download.headers["content-disposition"]
+            assert download.content == b"PKZIP"
 
     rfq_packages.svc.create_package.assert_awaited_once()
-    gate.assert_awaited_once_with(session, package)
+    rfq_packages.svc.build_zip.assert_awaited_once_with(session, package)
     session.commit.assert_awaited_once()

@@ -58,11 +58,40 @@ router = APIRouter(tags=["cost-decisions"])
 public_cost_share_router = APIRouter(tags=["cost-decisions"])
 
 
-class ApprovalBody(BaseModel):
+class ReviewStamp(BaseModel, extra="forbid"):
+    """Echo these timestamps directly from the displayed decision, preserving microseconds."""
+    disposition_updated_at: str | None = Field(max_length=48)
+    approved_at: str | None = Field(max_length=48)
+
+
+class ReviewBody(BaseModel):
+    expected_review: ReviewStamp | None = None
+
+
+def _review_stamp(request: Request, user: AuthedUser, body: ReviewBody | None) -> dict | None:
+    """An open workspace tab can predate review stamps. Never sign what it didn't display."""
+    if body is not None and body.expected_review is not None:
+        return body.expected_review.model_dump()
+    if user.key_prefix == "session" and "x-scalecad-workspace-id" in request.headers:
+        # The previous Part screen reads only detail. Records and integrations also read message.
+        message = "Refresh this page and review the decision again. Nothing was saved."
+        raise HTTPException(status_code=409, detail={
+            "code": "decision_review_required", "message": message, "detail": message,
+        })
+    return None
+
+
+class ApprovalBody(ReviewBody):
     note: str | None = Field(default=None, max_length=1000)
 
 
-class DispositionBody(BaseModel):
+class SupplierTerms(BaseModel, extra="forbid"):
+    usd_each: float | None = Field(gt=0, strict=True, allow_inf_nan=False)
+    source: Literal["you", "parts_list"] | None
+
+
+class DispositionBody(ReviewBody):
+    expected_supplier: SupplierTerms | None = None
     disposition: Literal["inhouse", "outside", "acquire", "redesign", "supplier"] | None
     note: str | None = Field(default=None, max_length=1000)
     quantity: int | None = Field(default=None, gt=0, strict=True)
@@ -133,9 +162,11 @@ async def list_cost_decisions(
     inputs = await catalog_inputs.cost_inputs(session, [(d.id, d.ulid) for d in items])
     results = {d.ulid: inputs.get((d.id, d.ulid)) for d in items}
     rates = await basis_for(session, items[0].org_id, items, results=results) if items else {}
+    changed = await svc.changed_supplier_records(session, items)
     return {
         "cost_decisions": [
-            {**svc._list_item(d, result_json=results[d.ulid]), "rates": rates.get(d.ulid)}
+            {**svc._list_item(d, result_json=results[d.ulid], supplier_changed=d.ulid in changed),
+             "rates": rates.get(d.ulid)}
             for d in items
         ],
         "next_cursor": items[-1].ulid if has_more and items else None,
@@ -227,7 +258,6 @@ async def get_cost_decision(
         **svc.listing_prices(d, d.result_json),
         "quantities": d.quantities or [],
         **share_links.fields(d),
-        **svc.governance_fields(d),
         **(await _signoff_fields(session, d)),
         "result": saved_detail(d.result_json or {}),
     }
@@ -237,9 +267,11 @@ async def _signoff_fields(session: AsyncSession, d) -> dict:
     """The sign-off as people see it: who, when, the note, and whether it's out of date."""
     from src.services import signoff_service as so
 
-    gov = svc.governance_fields(d)
+    gov = await svc.private_governance(session, d)
     names = await so.names_for(session, [gov.get("approved_by_user_id")])
-    return {"signoff": so.signoff_view(gov, names)}
+    # Clients patch an existing record after a change of outcome.
+    gov.setdefault("supplier_basis_changed", False)
+    return {**gov, "signoff": so.signoff_view(gov, names)}
 
 
 async def _require_signoff_role(session: AsyncSession, d, user: AuthedUser) -> None:
@@ -277,8 +309,10 @@ async def set_cost_decision_disposition(
         quantity=body.quantity,
         process=body.process,
         material=body.material,
+        expected_review=_review_stamp(request, user, body),
+        expected_supplier=body.expected_supplier.model_dump() if body.expected_supplier is not None else None,
     )
-    return {"id": d.ulid, **svc.governance_fields(d)}
+    return {"id": d.ulid, **(await _signoff_fields(session, d))}
 
 
 @router.post("/{decision_id}/approve")
@@ -298,15 +332,11 @@ async def approve_cost_decision(
     """
     d = await svc.get_owned(session, decision_id, user.user_id)
     await _require_signoff_role(session, d, user)
-    if svc.governance_fields(d).get("is_stale"):
-        raise HTTPException(status_code=409, detail={
-            "code": "decision_stale",
-            "message": "This record is out of date: what it was computed from changed. "
-                       "Check the part again, then sign off the new record."})
-    d = await svc.approve_owned(session, decision_id, user.user_id, note=body.note)
+    d = await svc.approve_owned(
+        session, decision_id, user.user_id, note=body.note, expected_review=_review_stamp(request, user, body)
+    )
     return {
         "id": d.ulid,
-        **svc.governance_fields(d),
         **(await _signoff_fields(session, d)),
     }
 
@@ -317,17 +347,17 @@ async def reopen_cost_decision_approval(
     decision_id: str,
     request: Request,
     response: Response,
+    body: ReviewBody | None = None,
     user: AuthedUser = Depends(require_role(Role.analyst)),
     session: AsyncSession = Depends(get_db_session),
 ):
     """Reopen approval/signoff while keeping the saved decision immutable."""
     d = await svc.get_owned(session, decision_id, user.user_id)
     await _require_signoff_role(session, d, user)
-    d = await svc.reopen_owned(session, decision_id, user.user_id)
+    d = await svc.reopen_owned(session, decision_id, user.user_id, expected_review=_review_stamp(request, user, body))
     return {
         "id": d.ulid,
-        **svc.governance_fields(d),
-        "signoff": None,
+        **(await _signoff_fields(session, d)),
     }
 
 
@@ -382,7 +412,7 @@ async def export_cost_json(
 
     payload = {
         **(d.result_json or {}),
-        "governance": svc.governance_fields(d),
+        "governance": await svc.private_governance(session, d),
         # Which rate card priced it, which is in effect, out of date or not (ce-14).
         "rates": (await basis_for(session, d.org_id, [d])).get(d.ulid),
     }
@@ -408,12 +438,12 @@ async def export_cost_csv(
 ) -> Response:
     """The CSV of cost inputs (ce-14): one row per cost line, with the hours, rates, kg and
     $/kg behind it, the record id, when it was checked and exported, the rate card it was
-    priced at and whether it's out of date. Lines foot to the unit cost to the cent."""
+    priced at and whether it's out of date. Lines retain the precision of the unit cost."""
     d = await svc.get_owned(session, decision_id, user.user_id)
     from src.services.rate_card_basis import basis_for
 
     rates = (await basis_for(session, d.org_id, [d])).get(d.ulid)
-    csv_text = svc.build_cost_inputs_csv(d, governance=svc.governance_fields(d), rates=rates)
+    csv_text = svc.build_cost_inputs_csv(d, governance=await svc.private_governance(session, d), rates=rates)
     name = cost_pdf_service.safe_cost_filename(d.filename, d.ulid, "cost.csv")
     return Response(
         content=csv_text,

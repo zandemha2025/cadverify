@@ -176,7 +176,75 @@ def test_cost_pdf_keeps_table_row_together_at_page_boundary(tmp_path):
     assert all(p.count("ROWSTART") == p.count("ROWEND") == p.count("$3.80") for p in table_pages), "keep each table row on one page"
 
 
-def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path):
+def _fractional_estimate():
+    return {
+        "process": "fdm", "material": "PLA", "quantity": 100000, "dfm_ready": True,
+        "unit_cost_usd": 0.0149, "fixed_cost_usd": 400, "variable_cost_usd": 0.0109,
+        "confidence": {"low_usd": 0.0099, "high_usd": 0.0199, "level": 0.8,
+                       "half_width_pct": 33.6, "basis": "Synthetic rates", "validated": False},
+        "line_items": {"machine": 0.004, "labor": 0.0109}, "drivers": [],
+        "est_error_band_pct": 33.6, "dfm_blockers": [],
+        "lead_time": {"components": {}, "low_days": 4, "high_days": 8},
+    }
+
+
+def test_text_report_and_print_table_preserve_the_charged_fractions():
+    from src.costing.report import render_text
+
+    decision = _decision()
+    line = _fractional_estimate()
+    decision.result_json = {"estimates": [line]}
+    report = SimpleNamespace(filename="part.stl", geometry={"bbox_mm": [1, 1, 1], "watertight": True,
+                             "volume_cm3": 0.001, "face_count": 12}, status="OK", material_class="polymer",
+                             estimates=[line], decision=None, assumptions=[], notes=[], engine_feasibility=[])
+    html = render_cost_html(decision)
+    text = render_text(report)
+    for price in ("$0.0149", "$0.0109", "$0.0040", "$0.0099", "$0.0199"):
+        assert price in text and price in html
+    assert "rounded to cents" not in html
+
+
+def test_low_cost_pdf_keeps_its_prices_in_print(tmp_path):
+    pdftotext = shutil.which("pdftotext")
+    if not pdftotext:
+        pytest.skip("pdftotext is required for printed amount coverage")
+    decision = _decision()
+    decision.result_json = {"estimates": [_fractional_estimate()]}
+    output = tmp_path / "unit-price.pdf"
+    output.write_bytes(_render_cost_pdf_sync(decision))
+    text = subprocess.run([pdftotext, "-layout", str(output), "-"],
+                          check=True, capture_output=True, text=True).stdout
+    assert text.count("$0.0149") >= 2
+    for amount in ("$0.0040", "$0.0109", "$0.0099", "$0.0199"):
+        assert amount in text
+
+
+def test_print_keeps_the_price_with_its_unit_next_to_a_long_redesign_note(tmp_path):
+    pdftotext = shutil.which("pdftotext")
+    if not pdftotext:
+        pytest.skip("pdftotext is required to check printed prices")
+    decision = _decision()
+    pick = {"process": "mjf", "material": "PA12 (Nylon 12)", "quantity": 10000, "unit_cost_usd": 2.4791}
+    other = {"process": "injection_molding", "unit_cost_usd": 2.24,
+             "caveat": "Requires a redesign before the order can be made. Validate the tool and final quote with the supplier."}
+    decision.result_json = {
+        "quantities": [10000],
+        "estimates": [pick],
+        "decision": {"recommendation": {"10000": pick}, "if_redesigned": {"10000": other}},
+    }
+    html = render_cost_html(decision).replace(
+        '"Helvetica Neue", Arial, sans-serif', '"DejaVu Sans", sans-serif',
+    )
+    path = tmp_path / "recommendation.pdf"
+    path.write_bytes(_render_cost_pdf_sync(decision, html))
+    text = subprocess.run([pdftotext, "-layout", str(path), "-"], check=True, capture_output=True, text=True).stdout
+    table = text.split("Recommended pick by quantity")[1].split("Per-Process Estimates")[0]
+    assert "$2.4791/unit" in table and "$2.24/unit" in table
+    _assert_print_margins(pdftotext, path)
+
+
+@pytest.mark.parametrize("unit,material", [(6000, 0.02), (6000.004, 0.024)])
+def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path, unit, material):
     pdftotext = shutil.which("pdftotext")
     if not pdftotext:
         pytest.skip("pdftotext is required for PDF column-boundary regression coverage")
@@ -184,9 +252,9 @@ def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path):
     decision = _decision()
     decision.result_json = {"estimates": [{
         "process": "injection_molding", "material": "PP (Polypropylene)",
-        "quantity": 10000, "unit_cost_usd": 6000,
+        "quantity": 10000, "unit_cost_usd": unit,
         "line_items": {
-            "nre": 105, "labor": 17.50, "machine": 3.17, "material": 0.02,
+            "nre": 105, "labor": 17.50, "machine": 3.17, "material": material,
             "inspection": 28, "consumables": 0.16, "amortized_fixed": 5791.10,
             "min_charge_floor": 55.05,
         },
@@ -198,6 +266,10 @@ def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path):
         '"Helvetica Neue", Arial, sans-serif', '"DejaVu Sans", sans-serif',
     )
     pdf_path.write_bytes(_render_cost_pdf_sync(decision, html))
+    _assert_print_margins(pdftotext, pdf_path)
+
+
+def _assert_print_margins(pdftotext, pdf_path):
     bounds = subprocess.run(
         [pdftotext, "-bbox", str(pdf_path), "-"],
         check=True, capture_output=True, text=True,
@@ -212,3 +284,58 @@ def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path):
         for word in words:
             assert 35 <= float(word.attrib["xMin"]), word.text
             assert float(word.attrib["xMax"]) <= float(page.attrib["width"]) - 35, word.text
+
+
+def test_supplier_pdf_review_stays_private_and_keeps_an_independent_rate_warning():
+    from src.services.cost_decision_service import governance_fields
+
+    decision = _decision()
+    decision.user_disposition = "supplier"
+    decision.disposition_basis = {"supplier": True, "quantity": 1, "usd_each": 0.004, "price_source": "parts_list"}
+    gov = {**governance_fields(decision), "supplier_basis_changed": True}
+    rates = {"out_of_date": True, "text": "Rates changed."}
+    html = render_cost_html(decision, rates=rates, governance=gov)
+    assert "1 part " in html and "1 parts " not in html
+    assert "$0.004 each" in html and "parts list" in html and "None /" not in html
+    assert "Rates changed." in html and "Review the supplier price" in html
+    supplier = render_cost_html(decision, outbound={}, governance=gov, rates=rates)
+    assert supplier == render_cost_html(decision, outbound={})
+    assert "$0.004" not in supplier and "Review the supplier price" not in supplier
+    decision.disposition_basis.update(usd_each=None, price_source=None)
+    assert "No price entered" in render_cost_html(decision)
+
+
+def test_supplier_pdf_shows_only_saved_lot_terms_in_the_internal_copy():
+    decision = _decision()
+    decision.user_disposition = "supplier"
+    basis = {"supplier": True, "quantity": 10000000, "usd_each": 1.0000001, "price_source": "you"}
+    decision.disposition_basis = basis
+    old = render_cost_html(decision)
+    assert "$1.0000001 each" in old and "Order total" not in old
+    basis.update(lot={"price_usd": 1000.0001, "per": 1000}, order_usd="10000001.00")
+    internal = render_cost_html(decision)
+    assert "$1,000.0001 per 1,000" in internal and "$10,000,001.00" in internal
+    assert "$1.0000001 each" in internal and "entered manually" in internal
+    external = render_cost_html(decision, outbound={})
+    assert all(value not in external for value in ("$1.0000001", "$1,000.0001", "$10,000,001.00", "entered manually"))
+    basis.update(usd_each=1 / 3, lot={"price_usd": 1, "per": 3}, order_usd="3333333.33")
+    assert "about $0.333333 each" in render_cost_html(decision)
+
+
+def test_supplier_price_and_prior_approval_are_readable_in_print(tmp_path):
+    from src.services.cost_decision_service import governance_fields
+
+    pdftotext = shutil.which("pdftotext")
+    if not pdftotext:
+        pytest.skip("pdftotext is required to check the printed decision")
+    decision = _decision()
+    decision.user_disposition = "supplier"
+    decision.disposition_basis = {"supplier": True, "quantity": 50, "usd_each": 0.004, "price_source": "you"}
+    gov = {**governance_fields(decision), "supplier_basis_changed": True}
+    html = render_cost_html(decision, governance=gov)
+    output = tmp_path / "prior-approval.pdf"
+    output.write_bytes(_render_cost_pdf_sync(decision, html))
+    text = subprocess.run([pdftotext, str(output), "-"], check=True, capture_output=True, text=True).stdout
+    content = " ".join(text.split())
+    for phrase in ("Out of date.", "Review the supplier price", "Prior approval", "50 parts", "$0.004 each", "entered manually"):
+        assert phrase in content

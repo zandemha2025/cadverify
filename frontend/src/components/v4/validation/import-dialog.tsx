@@ -258,9 +258,9 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
                 </span>
                 <span className="fh">
                   {(m.source ?? "made") === "bought"
-                    ? "Invoices or PO receipts: compared with ScaleCAD’s outside price at the same quantity, never with the cost of making it on your machines, and never used to calibrate them."
-                    : "Your own jobs: compared with ScaleCAD’s estimate for the method and quantity; these can calibrate future estimates."}
-                  {m.source_guess ? ` Chosen because ${m.source_guess}; change it if that’s wrong.` : ""} A Kind column, when you pick one, decides row by row.
+                    ? "We compare invoices and receipts with the outside price for the same quantity. They don’t change your shop’s estimates."
+                    : "We compare shop costs with the estimate for the same method and quantity. These costs can improve future estimates."}
+                  {m.source_guess ? ` We suggested this because ${m.source_guess}.` : ""} A Kind column can override this choice for individual rows.
                 </span>
               </div>
               <p className="val-grp">Which part (one is enough; more narrow it down)</p>
@@ -431,7 +431,7 @@ function RowView({ r, parts, choice, onChoose }: { r: PreviewRow; parts: PartPic
   const sid = `row-${r.line}`;
   return (
     <div className="val-row" role="listitem">
-      <span className="ln">Row {r.line}</span>
+      <span className="val-line">Row {r.line}</span>
       <span>
         <b>{who}</b>
         <small>{[...nums, v.process ? methodWord(v.process) : null, v.machine, v.date].filter(Boolean).join(" · ")}</small>

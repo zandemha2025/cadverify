@@ -48,7 +48,7 @@ from src.costing.analogy_estimator import (
     analogy_estimate, ANALOGY_PROVENANCE,
     DEFAULT_K as _AN_DEFAULT_K, DEFAULT_MIN_REAL_NEIGHBORS as _AN_MIN_REAL,
 )
-from src.costing.confidence import ResidualProvider, _percentile, confidence_interval
+from src.costing.confidence import ResidualProvider, _percentile, band_price, confidence_interval
 from src.costing.estimate import EstimateOptions, estimate_decision
 from src.costing.rates import RATE_CARD_V0, _resolve_process_token, process_family, BAND_PCT
 
@@ -236,12 +236,12 @@ class EnsembleBand:
         d = {
             "process": self.process,
             "quantity": self.quantity,
-            "point_usd": round(self.point_usd, 2),
-            "mean_usd": round(self.mean_usd, 2),
-            "std_usd": round(self.std_usd, 4),
-            "p10_usd": round(self.p10_usd, 2),
-            "p50_usd": round(self.p50_usd, 2),
-            "p90_usd": round(self.p90_usd, 2),
+            "point_usd": self.point_usd,
+            "mean_usd": band_price(self.mean_usd),
+            "std_usd": band_price(self.std_usd),
+            "p10_usd": band_price(self.p10_usd),
+            "p50_usd": band_price(self.p50_usd),
+            "p90_usd": band_price(self.p90_usd),
             "disagreement_cov": round(self.disagreement_cov, 4),
             "n_members": self.n_members,
             "method": self.method,
@@ -254,7 +254,7 @@ class EnsembleBand:
         if self.has_real_member:
             d["has_real_member"] = True
             d["n_real_neighbors"] = self.n_real_neighbors
-            d["combined_usd"] = round(self.combined_usd, 2) if self.combined_usd is not None else None
+            d["combined_usd"] = band_price(self.combined_usd) if self.combined_usd is not None else None
             d["combined_variance_usd2"] = (
                 round(self.combined_variance_usd2, 6)
                 if self.combined_variance_usd2 is not None else None)

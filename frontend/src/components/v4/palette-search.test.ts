@@ -32,6 +32,10 @@ test("a record row names the short id the list shows and which one is the latest
   assert.equal(rows[0].sub, "Cost record #90ZH0C · Oct 22 · latest for this file · not reviewed");
   assert.equal(rows[1].sub, "Cost record #BE1VCV · Oct 22 · approved");
   assert.equal(findRecords(recs, "#be1vcv")[0].label, "plate-with-boss.step");
+  const older = { ...recs[1], supplier_basis_changed: true };
+  const hit = findRecords([recs[0], older], "#be1vcv")[0];
+  assert.equal(hit.sub, "Cost record #BE1VCV · Oct 22 · out of date");
+  assert.equal(hit.href, "/app/parts/records/" + older.id);
 });
 
 test("search offers to answer only where a page answers; a question elsewhere is told what search does (op-14)", () => {

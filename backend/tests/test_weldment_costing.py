@@ -118,6 +118,7 @@ class TestBreakdown:
         assert out["review"] == "unreviewed_by_practitioner"
         for q, tot in out["totals"].items():
             ci = tot["confidence"]
+            assert ci["point_usd"] == tot["unit_cost_usd"]
             assert ci["method"] == "assumption-band"
             assert ci["validated"] is False
             assert ci["half_width_pct"] == pytest.approx(60.0, abs=0.1)
@@ -126,7 +127,9 @@ class TestBreakdown:
         ten = out["totals"]["10"]
         assert ten["unit_cost_usd"] == pytest.approx(out["one_off_usd"] - 0.9 * 63.75, abs=0.01)
         assert ten["batch_cost_usd"] == pytest.approx(10 * ten["unit_cost_usd"], abs=0.05)
-        assert ten["confidence"]["point_usd"] == ten["unit_cost_usd"]
+        assert ten["unit_cost_usd"] == 69.97
+        assert ten["batch_cost_usd"] == 699.67
+        assert (ten["confidence"]["low_usd"], ten["confidence"]["high_usd"]) == (27.988, 111.952)
         assert out["totals"]["1"]["batch_cost_usd"] == out["totals"]["1"]["unit_cost_usd"]
 
     def test_order_minimum_and_learning_are_per_order(self):

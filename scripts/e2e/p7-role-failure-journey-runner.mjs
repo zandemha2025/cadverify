@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { captureBuildIdentity, makeReleaseEvidence } from "./human-sim-release-evidence.mjs";
-import { assertApprovalDraftGuard } from "./cost-governance-draft-validation.mjs";
+import { assertApprovalDraftGuard, assertApprovalQuantity } from "./cost-governance-draft-validation.mjs";
 import { assertHistoryLinks, openHistoryRecordWithKeyboard } from "./history-link-validation.mjs";
 
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
@@ -969,6 +969,65 @@ asyncio.run(main())
     return res.body;
   }
 
+  async checkClassicApprovalWarnings(page, approved) {
+    const lists = [20, 100].map(limit => targetUrl(`/api/proxy/cost-decisions?limit=${limit}`));
+    const matches = url => lists.includes(url.href);
+    const history = page.locator("tbody tr").filter({ has: page.locator(`a[href="/cost-decisions/${approved.id}"]`) });
+    const pick = page.getByRole("checkbox", { name: `Include ${approved.filename} in the RFQ package`, exact: true });
+    const row = page.locator("tbody tr").filter({ has: pick });
+    const supplier = {
+      user_disposition: "supplier", user_disposition_label: "Keep buying from our supplier", supplier_basis_changed: true,
+      disposition_basis: { supplier: true, quantity: approved.disposition_basis.quantity, usd_each: 6.2, price_source: "you" },
+    };
+    const rates = { rates: { priced: 0, current: 1, out_of_date: true, text: "Priced at rates v0. Your rates are v1." } };
+    for (const [name, patch, warning] of [
+      ["supplier", supplier, /^This will be an internal draft/],
+      ["rates", rates, /^Rates changed after pricing/],
+    ]) {
+      const seen = new Set();
+      const preview = async route => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch({ maxRedirects: 0 });
+        if (!response.ok()) return route.fulfill({ response });
+        const json = await response.json();
+        const decision = json.cost_decisions.find(d => d.id === approved.id);
+        if (decision?.approved_at === approved.approved_at && decision.approval_status === "approved" &&
+            !decision.is_stale && !decision.supplier_basis_changed && !decision.rates?.out_of_date) {
+          Object.assign(decision, patch);
+          seen.add(route.request().url());
+        }
+        return route.fulfill({ response, json });
+      };
+      await page.route(matches, preview);
+      try {
+        await this.goto("/cost-decisions", "classic-history-" + name, { page, settleMs: 0 });
+        await history.getByText("Stale", { exact: true }).waitFor();
+        await this.shot("classic history " + name, true, page);
+        await this.goto("/rfq-packages", "classic-rfq-" + name, { page, settleMs: 0 });
+        await row.getByText("stale", { exact: true }).waitFor();
+        await row.getByText("Previously approved", { exact: true }).waitFor();
+        await pick.check();
+        await page.getByText(warning).waitFor();
+        assert(await page.getByRole("button", { name: "Generate package (1)", exact: true }).isEnabled(), "Draft generation must stay available");
+        assert(seen.size === lists.length, "Both lists must use the approved fixture");
+        await this.shot("classic rfq " + name, true, page);
+      } catch (error) {
+        await this.shot("classic preview failure " + name, true, page).catch(() => {});
+        throw error;
+      } finally {
+        await page.unroute(matches, preview);
+        await page.reload({ waitUntil: "domcontentloaded" });
+      }
+      await row.getByText("approved", { exact: true }).waitFor();
+      assert(!await pick.isChecked(), "Reload must clear the selection");
+    }
+    const fresh = await this.fetchGovernanceDecision(approved.id);
+    assert(fresh.approved_at === approved.approved_at && fresh.disposition_updated_at === approved.disposition_updated_at,
+      "List previews changed the saved decision");
+    this.evidence.classicListPreviews = { displayOnly: true, supplierChanged: true, ratesChanged: true, approvalUnchanged: true };
+    await this.goto(`/cost-decisions/${approved.id}`, "classic-original-approval", { page, settleMs: 0 });
+  }
+
   async runCostDecisionGovernance() {
     if (!this.primary) {
       this.recordSkip("cost-decision governance journey", "no authenticated primary session was available");
@@ -1009,6 +1068,34 @@ asyncio.run(main())
       await page.getByText("Decision governance").waitFor({ timeout: 10_000 });
       const outcomeNote = page.getByRole("textbox", { name: "Outcome note (optional)", exact: true });
       await outcomeNote.fill("P7 original sourcing rationale");
+      const before = await this.fetchGovernanceDecision(id);
+      const [read] = await Promise.all([
+        page.waitForResponse((r) =>
+          r.request().method() === "GET" &&
+          new URL(r.url()).pathname === "/api/proxy/part-context/" + before.mesh_hash,
+        ),
+        page.getByTestId("record-disposition-supplier").click(),
+      ]);
+      assert(read.ok(), "the supplier review must read the part before recording");
+      const offer = read.status() === 204 ? null : (await read.json()).buy_price;
+      const review = page.getByRole("group", { name: "Review supplier terms" });
+      const action = offer ? "Record supplier choice" : "Record without price";
+      await review.getByRole("button", { name: action, exact: true }).waitFor();
+      const terms = await review.innerText();
+      const quantity = Math.min(...this.evidence.governanceFixture.quantities);
+      assert(terms.includes(" · " + quantity + " parts"), "the review changed the order quantity");
+      if (!offer) assert(terms.includes("No price entered"), "missing price was presented as known");
+      await review.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await this.shot("classic supplier review", false, page);
+      await review.getByRole("button", { name: "Cancel", exact: true }).click();
+      await review.waitFor({ state: "hidden" });
+      const canceled = await this.fetchGovernanceDecision(id);
+      assert(
+        canceled.disposition_updated_at === before.disposition_updated_at &&
+          canceled.user_disposition === before.user_disposition &&
+          (await outcomeNote.inputValue()) === "P7 original sourcing rationale",
+        "canceling supplier review must preserve the saved outcome and unsaved note",
+      );
       await page.getByRole("button", { name: "Make outside", exact: true }).click();
       await outcomeNote.fill("P7 revised sourcing rationale");
       await assertApprovalDraftGuard(page, true);
@@ -1017,6 +1104,12 @@ asyncio.run(main())
       await assertApprovalDraftGuard(page, false);
       const savedOutcome = await this.fetchGovernanceDecision(id);
       assert(savedOutcome.disposition_note === "P7 revised sourcing rationale", "approval must refer to the saved outcome note");
+      const alternate = Math.max(...this.evidence.governanceFixture.quantities);
+      assert(savedOutcome.disposition_basis?.quantity === quantity, "saved outcome quantity changed");
+      await assertApprovalQuantity(page, quantity, alternate, () => this.shot("classic quantity guard", false, page));
+      const restored = await this.fetchGovernanceDecision(id);
+      assert(restored.disposition_updated_at === savedOutcome.disposition_updated_at &&
+        restored.approval_status === "unreviewed", "changing the view must leave the saved decision untouched");
       await page.getByPlaceholder("Optional approval note").fill(governanceApprovalNote);
       await page.getByRole("button", { name: /^Approve$/i }).click();
       await page
@@ -1041,6 +1134,7 @@ asyncio.run(main())
       assert(approved.approved_at, "API approval timestamp missing");
       assert(approved.approval_note === governanceApprovalNote, "approval note did not round-trip");
 
+      await this.checkClassicApprovalWarnings(page, approved);
       await page.getByRole("button", { name: /^Reopen$/i }).click();
       await page.waitForFunction(
         () => /Unreviewed|Awaiting analyst signoff/i.test(document.body.innerText),
@@ -1131,7 +1225,11 @@ asyncio.run(main())
         settleMs: 1500,
       });
       const text = await this.scanVisibleText("cost-decision-stale-detail", page);
-      assert(/Stale/i.test(text), "stale status badge was not visible");
+      const title = page.getByRole("heading", { name: "Decision governance", exact: true });
+      const badge = title.locator("..").getByText("Out of date", { exact: true });
+      assert(await badge.isVisible(), "the decision did not show its Out of date badge");
+      const approve = page.getByRole("button", { name: "Approve", exact: true });
+      assert(await approve.count() === 0, "the outdated record still offers approval");
       assert(/Re-cost before relying on this record/i.test(text), "stale re-cost warning copy was not visible");
 
       this.evidence.governanceStale = {

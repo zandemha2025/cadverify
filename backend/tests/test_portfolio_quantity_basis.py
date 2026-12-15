@@ -1,11 +1,13 @@
 """Regression coverage for quantity-matched portfolio annualization."""
+from copy import deepcopy
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from datetime import datetime, timezone
 
 import pytest
 
 from src.services import catalog_service as svc
+from src.services.catalog_inputs import slim_cost
 
 
 def _cost_result():
@@ -97,3 +99,61 @@ async def test_portfolio_exposes_resolved_demand_even_without_a_price(monkeypatc
     else:
         assert row["annualized_cost_usd"] is None
         assert row["annualized_unit_cost"] is None
+
+
+def test_annual_cost_multiplies_the_persisted_rate_before_rounding():
+    result = _cost_result()
+    point = {"process": "cnc_3axis", "material": "6061", "unit_cost_usd": 7.1636, "dfm_ready": True}
+    result["decision"]["recommendation"]["12000"] = point
+    result["estimates"].append({**point, "quantity": 12_000})
+    annual = svc.annualization_at_quantity(result, 12_000)
+    assert annual["annualized_cost_usd"] == 85_963.20
+    assert annual["annualized_unit_cost"]["usd"] == 7.1636
+    assert annual["annualized_savings_usd"] is None
+
+
+def _two_routes(usd, alternative, qty):
+    now = {"process": "cnc_3axis", "material": "6061", "unit_cost_usd": usd, "dfm_ready": True}
+    change = {"process": "casting", "material": "A356", "unit_cost_usd": alternative,
+              "caveat": "Needs redesign"}
+    return {
+        "decision": {"recommendation": {str(qty): now}, "if_redesigned": {str(qty): change}},
+        "estimates": [{**now, "quantity": qty}, {**change, "quantity": qty, "dfm_ready": False}],
+    }
+
+
+@pytest.mark.parametrize("current, redesign, quantity, rate, cost, saving", [
+    (0.0149, 0.004, 100_000, 0.0109, 1490, 1090),
+    (0.004, 0.0039, 100_000, 0.0001, 400, 10),
+    (1.005, 0.9949, 1, 0.0101, 1.01, 0.02),
+    (1.005, 1.0049, 7, 0.0001, 7.04, 0.01),
+    (0.004, 0.0039, 1, 0.0001, 0, 0),
+])
+def test_annual_costs_use_stored_rates_and_compare_the_two_order_totals(current, redesign, quantity, rate, cost, saving):
+    raw = _two_routes(current, redesign, quantity)
+    original = deepcopy(raw)
+    for result in (raw, slim_cost(raw)):
+        summary = svc.derive_savings(result)
+        exact = svc.savings_at_quantity(result, quantity)
+        for row in (summary, exact):
+            assert row["make_now_unit_usd"] == current
+            assert row["redesigned_unit_usd"] == redesign
+            assert row["save_unit_usd"] == rate
+        assert summary["caveat"] == "Needs redesign"
+        annual = svc.annualization_at_quantity(result, quantity)
+        assert annual["annualized_unit_cost"]["usd"] == current
+        assert annual["annualized_cost_usd"] == cost
+        assert annual["annualized_savings_usd"] == saving
+        assert svc.annualization_at_quantity(result, quantity + 1)["annualized_cost_usd"] is None
+    assert raw == original
+
+
+@pytest.mark.parametrize("bad", [0, -0.001, False, True, float("inf"), float("nan"), "1.00", None])
+def test_missing_or_invalid_unit_price_never_becomes_an_annual_saving(bad):
+    for now, alt in [(bad, 0.004), (1.005, bad)]:
+        result = _two_routes(now, alt, 7)
+        assert svc.derive_savings(result) is None
+        assert svc.savings_at_quantity(result, 7) is None
+        annual = svc.annualization_at_quantity(result, 7)
+        assert annual["annualized_savings_usd"] is None
+        assert annual["annualized_cost_usd"] == (7.04 if now == 1.005 else None)

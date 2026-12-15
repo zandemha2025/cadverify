@@ -14,20 +14,29 @@ import * as React from "react";
 import Link from "next/link";
 import { R } from "../routes";
 import { cx } from "../ui";
-import { usePart } from "../part/ctx";
+import { usePart, type ShopUpdate } from "../part/ctx";
 import { setPanel } from "../part/store";
 import { qtyWord } from "../part/model";
 import { ahaModel, ranOnMachines } from "./first-run";
-import { closeRecheck, type Recheck } from "./state";
 import "./onboard.css";
 
-export function Aha({ rc }: { rc: Recheck }) {
+export interface ShopComparison extends ShopUpdate {
+  sessionId: number | null;
+  stored: { s: "running" } | { s: "error"; msg: string } | { s: "done"; record: string } | null;
+  close: () => void;
+}
+
+export function Aha({ rc }: { rc: ShopComparison }) {
   const p = usePart();
   const [before, setBefore] = React.useState(false);
   const [view, setView] = React.useState<"cmp" | "next">("cmp");
-  const s = p.session && p.session.startedAt >= rc.startedAt - 100 ? p.session : null;
-  const running = !s || s.status === "running";
-  const failed = !!s && s.status !== "running" && !(s.status === "done" && p.data.cost && ranOnMachines(p.data.cost));
+  const closeRecheck = rc.close;
+  const s = p.session?.id === rc.sessionId ? p.session : null;
+  const kept = rc.sessionId === null ? rc.stored : null;
+  const running = s?.status === "running" || kept?.s === "running";
+  const answered = s?.status === "done" || (kept?.s === "done" && kept.record === p.data.decisionId);
+  const machinesLoaded = rc.machines.every(m => p.data.machines.some(current => current.id === m.id));
+  const failed = !running && !(answered && machinesLoaded && p.data.cost && ranOnMachines(p.data.cost));
   const hid = React.useRef<number | null>(null);
   const lensSet = React.useRef(false);
   const wasShop = React.useRef(false);
@@ -63,7 +72,7 @@ export function Aha({ rc }: { rc: Recheck }) {
     // Only once the part has been on Shop: switching to it happens a render after asking.
     if (p.lens === "shop") wasShop.current = true;
     else if (wasShop.current) closeRecheck();
-  }, [p.lens]);
+  }, [p.lens, closeRecheck]);
 
   const qs = p.qs;
   const q = p.q;
@@ -71,7 +80,7 @@ export function Aha({ rc }: { rc: Recheck }) {
     () => (!running && !failed && p.data.cost ? ahaModel({ before: rc.before, now: p.data.cost, machines: p.data.machines, validation: p.data.validation, q, showBefore: before }) : null),
     [running, failed, p.data.cost, p.data.machines, p.data.validation, q, before, rc.before],
   );
-  const names = rc.machines.length ? rc.machines : p.data.machines.map((m) => m.name ?? m.process);
+  const names = rc.machines.map((m) => m.name ?? m.process);
   const namesText = names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
   if (running) {
@@ -81,7 +90,7 @@ export function Aha({ rc }: { rc: Recheck }) {
         <aside className="sheet nb-aha" aria-label="Re-checking">
           <div className="top">
             <h2 className="stitle">Re-checking</h2>
-            <p className="smeta">Against {namesText} · same file, no new check</p>
+            <p className="smeta">Against {namesText} · {kept ? "kept file, no new check" : "same file"}</p>
           </div>
           <ol className="pst" role="status" aria-live="polite">
             <li className={v ? "done" : "now"}>
@@ -121,20 +130,24 @@ export function Aha({ rc }: { rc: Recheck }) {
   }
 
   if (failed || !model) {
-    const msg = s?.failure && "message" in s.failure ? s.failure.message : s?.result?.costError ?? "The re-check didn’t finish.";
+    const msg = kept?.s === "error" ? kept.msg : s?.failure && "message" in s.failure ? s.failure.message
+      : s?.result?.costError ?? "We couldn’t confirm a result for the machines you saved.";
     return (
       <aside className="sheet nb-aha" aria-label="Re-check">
         <div className="top">
           <h2 className="stitle">The re-check didn’t finish</h2>
-          <p className="smeta">Your machines are saved. The answer below is from before.</p>
+          <p className="smeta">Your machines are saved. Check the part again to compare prices.</p>
         </div>
         <div className="scroll">
           <p className="nb-err" role="alert" style={{ margin: "8px 12px" }}>
             {msg}
           </p>
           <div style={{ display: "flex", gap: 8, padding: "6px 12px" }}>
-            {p.canRecheck ? (
-              <button className="btn ink sm" type="button" onClick={() => p.recheck({ materialClass: rc.before.material_class })}>
+            {p.canRecheck || rc.file ? (
+              <button className="btn ink sm" type="button" onClick={() => p.recheck({
+                materialClass: rc.before.material_class,
+                shop: { before: rc.before, machines: rc.machines, file: rc.file },
+              })}>
                 Re-check again
               </button>
             ) : null}
@@ -185,7 +198,7 @@ export function Aha({ rc }: { rc: Recheck }) {
           <p className="sub">{model.sub}</p>
           {qs.length > 1 ? (
             <div style={{ marginTop: 12 }}>
-              <span className="seg" role="group" aria-label="Quantity">
+              <span className="seg nb-quantities" role="group" aria-label="Quantity">
                 {qs.map((n) => (
                   <button key={n} type="button" className={cx("num", n === q && "on")} aria-pressed={n === q} onClick={() => p.setQ(n)}>
                     {qtyWord(n)}

@@ -7,6 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { disposable } from "./workspace-privacy.mjs";
+import { expectedUnit } from "./first-cost.mjs";
 import { checkWorkshop } from "./check-workshop.mjs";
 import { printingCosts, quantityViews } from "../src/lib/site/product-demo.ts";
 
@@ -190,8 +191,8 @@ async function record() {
     const prices = sheet.locator(".rank .mr .c.num");
     await prices.first().waitFor();
     const cheapest = (await prices.first().innerText()).trim();
-    const candidates = estimates.filter(e => e.quantity === amount).map(e =>
-      e.unit_cost_usd?.toLocaleString("en-US", { style: "currency", currency: "USD" }));
+    const candidates = estimates.filter(e => e.quantity === amount && Number.isFinite(e.unit_cost_usd))
+      .map(e => expectedUnit(e.unit_cost_usd));
     assert(candidates.includes(cheapest));
     const selected = (await page.locator(".cost-caption b").first().innerText()).trim();
     const conditional = /if redesigned/i.test(await sheet.locator(".rank .mr").first().innerText());

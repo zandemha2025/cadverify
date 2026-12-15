@@ -120,7 +120,7 @@ export function servedRangeLabel(estimates, pick, quantity, processLabel) {
   const measured = c.validated === true && c.method === "measured-residual" && Number.isInteger(c.n_samples) && c.n_samples >= 3;
   const assumed = c.validated === false && c.method === "assumption-band" && c.n_samples === 0;
   if (!measured && !assumed) return null;
-  const dollars = value => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+  const dollars = value => value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
   const basis = measured ? `Based on ${c.n_samples} real cost records` : "Assumed range";
   return `${processLabel} · qty ${quantity} · ${dollars(c.low_usd)}–${dollars(c.high_usd)} · ${basis}`;
 }
@@ -226,11 +226,11 @@ const definitions = [
     report: "enterprise",
     fields: [
       ["releaseEvidence.criticalPaths.ENT-04.quantity", (value) => value === 12000, "12,000 units"],
-      ["releaseEvidence.criticalPaths.ENT-04.unitCostUsd", (value) => sameNumber(value, 7.16, 0.001), "$7.16"],
-      ["releaseEvidence.criticalPaths.ENT-04.annualExposureUsd", (value) => sameNumber(value, 85920, 0.01), "$85,920"],
+      ["releaseEvidence.criticalPaths.ENT-04.unitCostUsd", (value) => sameNumber(value, 7.1636), "$7.1636"],
+      ["releaseEvidence.criticalPaths.ENT-04.annualExposureUsd", (value) => sameNumber(value, 85963.20), "$85,963.20"],
       ["releaseEvidence.criticalPaths.ENT-04.basis", (value) => value === "decision.recommendation", "decision.recommendation"],
       ["releaseEvidence.criticalPaths.ENT-04.withheldBeforeExactQuantity", (value) => value === true, "true"],
-      ["releaseEvidence.criticalPaths.ENT-04", (value) => sameNumber(value?.unitCostUsd * value?.quantity, value?.annualExposureUsd, 0.01), "unit cost × quantity equals annual exposure"],
+      ["releaseEvidence.criticalPaths.ENT-04", (value) => sameNumber(value?.unitCostUsd * value?.quantity, value?.annualExposureUsd), "unit cost × quantity equals annual exposure"],
     ],
   },
   {

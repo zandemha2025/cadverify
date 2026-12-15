@@ -45,7 +45,7 @@ export function RecordsScreen() {
   const allGroups = React.useMemo(() => groupByPart(rows ?? []), [rows]);
   const totalByPart = React.useMemo(() => new Map(allGroups.map((g) => [g.key, g.rows.length])), [allGroups]);
   const selId = routeId ?? rows?.[0]?.id ?? null;
-  const nApproved = (rows ?? []).filter((r) => r.approval_status === "approved").length;
+  const nApproved = n - counts.review;
   const nShared = (rows ?? []).filter((r) => r.is_public).length;
 
   const tabs = TABS.parts.map((t) => (t.href === R.records && rows ? { ...t, count: n } : t));

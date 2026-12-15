@@ -11,6 +11,7 @@ import {
 import { API_BASE, browserOrBackendUrl } from "./api-base";
 import { busySignal } from "./verify/busy.ts";
 import type { AnalysisListRow } from "./recent-parts";
+import { dispositionRequest, reviewStamp, type DispositionInput } from "./decision-review.ts";
 import type { CostDisposition, CostDispositionBasis } from "./cost-disposition";
 import type { PartType } from "./verify/bodies";
 import type { CostQtyModel } from "./qty-model";
@@ -1388,6 +1389,7 @@ export interface CostDecisionGovernance {
   user_disposition_label?: string | null;
   disposition_note?: string | null;
   disposition_basis?: CostDispositionBasis | null;
+  supplier_basis_changed?: boolean;
   disposition_updated_at?: string | null;
   disposition_updated_by_user_id?: number | null;
   /** The sign-off as people see it (who, when, note, and whether it went out of date). */
@@ -1480,10 +1482,18 @@ export interface CostCompareSummary {
   created_at: string;
 }
 
+export interface CostComparePrice {
+  process: string | null;
+  material?: string | null;
+  unit_cost_usd: number | null;
+  in_house?: boolean;
+  same_process_outside?: boolean;
+}
+
 export interface CostCompareUnitRow {
   quantity: number;
-  a: { process: string | null; unit_cost_usd: number | null } | null;
-  b: { process: string | null; unit_cost_usd: number | null } | null;
+  a: CostComparePrice | null;
+  b: CostComparePrice | null;
   delta_usd: number | null;
   delta_pct: number | null;
 }
@@ -1631,45 +1641,46 @@ export async function fetchCostDecision(id: string): Promise<CostDecisionDetail>
 /** Approve/sign off a saved cost decision without changing its artifact JSON. */
 export async function approveCostDecision(
   id: string,
-  note?: string
+  reviewed: CostDecisionGovernance,
+  note?: string,
 ): Promise<CostApprovalResult> {
   return apiClient.fetchJson<CostApprovalResult>(
     `${API_BASE}/cost-decisions/${id}/approve`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ note: note?.trim() || null }),
+      body: JSON.stringify({ note: note?.trim() || null, expected_review: reviewStamp(reviewed) }),
     }
   );
 }
 
 /** Reopen a saved cost decision's signoff while keeping the artifact immutable. */
 export async function reopenCostDecisionApproval(
-  id: string
+  id: string,
+  reviewed: CostDecisionGovernance,
 ): Promise<CostApprovalResult> {
   return apiClient.fetchJson<CostApprovalResult>(
     `${API_BASE}/cost-decisions/${id}/approve`,
-    { method: "DELETE" }
+    {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_review: reviewStamp(reviewed) }),
+    }
   );
 }
 
-/** Persist or withdraw the human four-way outcome on a saved decision. */
+/** Persist or withdraw the outcome on a saved decision. */
 export async function setCostDecisionDisposition(
   id: string,
-  disposition: CostDisposition | null,
-  note?: string,
-  quantity?: number,
+  reviewed: CostDecisionGovernance,
+  input: DispositionInput,
 ): Promise<CostDispositionResult> {
   return apiClient.fetchJson<CostDispositionResult>(
     `${API_BASE}/cost-decisions/${id}/disposition`,
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        disposition,
-        note: disposition ? note?.trim() || null : null,
-        ...(disposition && quantity != null ? { quantity } : {}),
-      }),
+      body: JSON.stringify(dispositionRequest(reviewed, input)),
     }
   );
 }

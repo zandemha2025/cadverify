@@ -415,6 +415,70 @@ def test_a_row_carries_the_specs_the_run_priced_with():
     assert _row(d, meta={})["specs"] is not None and _row(_decision("makeable_outsource_only", estimates=[]))["specs"] is None
 
 
+@pytest.mark.parametrize("quantity, unit, source, stale", [
+    (100_000, 0.004, "parts_list", False),
+    (100_000, 0.0049, "parts_list", True),
+    (100_000, 0.05, "parts_list", True),
+    (100_000, 0.004, "you", True),
+    (200_000, 0.004, "parts_list", True),
+    (100_000, None, None, True),
+])
+def test_a_supplier_signoff_applies_only_to_the_price_source_and_quantity_signed(quantity, unit, source, stale):
+    d = _decision("makeable_in_house", estimates=[
+        _est("cnc_3axis", q, 0.0149, owned=True) for q in (100_000, 200_000)
+    ], resource={"machine": "Haas VF-2", "process": "cnc_3axis"})
+    gov = {"user_disposition": "supplier", "approval_status": "approved", "approved_by_user_id": 7,
+           "signers": {7: "Ada"}, "approved_at": "2026-10-22T10:00:00+00:00",
+           "disposition_basis": {"supplier": True, "quantity": 100_000, "usd_each": 0.004, "price_source": "parts_list"}}
+    row = cr.derive_part_row(item=ITEM, analysis=None, decision=d, meta=None, machines=MACHINES,
+                             default_quantity=quantity, governance=gov, buy_price={"source": source, "usd_each": unit})
+    assert row["outcome"] == "supplier" and row["signoff"]["by"] == "Ada"
+    assert row["signoff"]["stale"] is stale
+    assert row["signoff"]["stale_reason"] == ("supplier_basis_changed" if stale else None)
+    assert not row["record_out_of_date"] and "is_stale" not in gov
+    csv_row = next(csv.DictReader(cr.board_csv_rows({"rows": [row]})))
+    assert csv_row["signed_off_by"] == "Ada" and csv_row["signed_off_at"] == gov["approved_at"]
+    assert csv_row["signoff_out_of_date"] == ("yes" if stale else "no")
+    answer = cr.make_or_buy_answer([row])
+    assert answer["decided_buy"] == 1 and answer["saving_usd"] is None
+
+
+def test_signoff_checks_the_total_quantity_of_repeated_bodies_without_losing_earlier_reasons():
+    d = _decision("makeable_in_house", estimates=[_est("cnc_3axis", 20, 0.0149, owned=True)])
+    gov = {"user_disposition": "supplier", "approval_status": "approved",
+           "disposition_basis": {"supplier": True, "quantity": 10, "usd_each": 0.004, "price_source": "parts_list"}}
+    entry = {"kind": "assembly", "body_count": 2, "designs": [
+        {"design": 0, "bodies": [1, 2], "copies": 2, "filename": "part.stl", "decision_ulid": d["ulid"]}]}
+
+    def signed(**fields):
+        (row,) = cr.body_rows(item=ITEM, entry=entry, parent_meta=None, analyses={},
+                              decisions={d["ulid"]: d}, machines=MACHINES, default_quantity=10,
+                              buy_prices={d["mesh_hash"]: {"source": "parts_list", "usd_each": 0.004}},
+                              governance_of=lambda _: {**gov, **fields})
+        assert row["quantity"] == 20
+        return row["signoff"]
+
+    assert signed()["stale"]
+    assert not signed(disposition_basis={**gov["disposition_basis"], "quantity": 20})["stale"]
+    assert signed(approval_status="pending") is None
+    assert signed(is_stale=True, stale_reason="machine_inventory_changed")["stale_reason"] == "machine_inventory_changed"
+
+
+def test_an_explicitly_unpriced_supplier_choice_is_distinct_from_missing_evidence():
+    from src.services.signoff_service import stale_words, supplier_basis_matches
+
+    basis = {"supplier": True, "quantity": 1, "usd_each": None, "price_source": None}
+    assert supplier_basis_matches(basis, 1, None)
+    current = {"usd_each": 1, "source": "you"}
+    assert not supplier_basis_matches(basis, 1, current)
+    for invalid in (None, {}, {"supplier": True, "quantity": 1}, {**basis, "quantity": True}, {**basis, "supplier": 1}):
+        assert not supplier_basis_matches(invalid, 1, None)
+    for invalid_price in (None, False, True, "1", 0, -1, float("inf")):
+        assert not supplier_basis_matches({**basis, "usd_each": invalid_price, "price_source": "you"},
+                                          1, {**current, "usd_each": invalid_price})
+    assert "supplier price, source or quantity" in stale_words("supplier_basis_changed")
+
+
 def test_csv_adds_specs_outcome_and_signoff_columns():
     row = {"filename": "a.stl", "bucket": "outside", "quantity": 10, "material": {},
            "specs": {"summary": ["Finish: Anodize, Type II", "Inspection: Standard inspection"],
@@ -466,6 +530,100 @@ def test_listed_materials_keep_their_grade_and_unpriced_ones_say_so():
     assert cr.read_material("Brass C360")["note"] == "Brass C360 isn't priced in ScaleCAD yet"
 
 
+@pytest.mark.parametrize("price,unit", [
+    ("12,40", 12.4), ("1.234,56", 1234.56), ("0,025", 0.025), ("0.025 USD", 0.025),
+    ("$1,234.50", 1234.5), ("1,250 / 100", 12.5), ("US$ 4.20", 4.2), ("1 250,00 per C", 12.5),
+])
+def test_list_price_separators_do_not_change_the_order_of_magnitude(price, unit):
+    text = f"CAD;qty;current price\na.step;1,200;{price}\n"
+    row, = cr.read_parts_list(text)
+    assert (row["quantity"], row["current_price_usd"]) == (1200, unit)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("price", "1$2"), ("price", "1USD2"), ("price", "1 2"), ("price", "1,,2"), ("price", "1_2"),
+    ("qty", "1,5"), ("qty", "1_2"), ("qty", "1.0000000000000001"), ("qty", "1,0,00"),
+    ("per", "1,5"), ("per", "/"), ("per", "per"), ("per", "1,,2"),
+])
+def test_list_rejects_broken_number_groups_instead_of_joining_digits(field, value):
+    cells = {"qty": "10", "price": "20", "per": "each", field: value}
+    text = "file;qty;price;per\na.step;" + ";".join(cells.values()) + "\n"
+    with pytest.raises(cr.PartsListError) as err:
+        cr.read_parts_list(text)
+    error, = err.value.problems
+    assert error["column"] == {"qty": "quantity", "price": "current price", "per": "per"}[field]
+    assert error["value"] == value
+
+
+def test_unquoted_price_groups_are_not_dropped_off_a_short_header():
+    with pytest.raises(cr.PartsListError) as err:
+        cr.read_parts_list("file,qty,price\na.step,100,$1,250.00\nb.step,100,1,250\n")
+    assert [e["row"] for e in err.value.problems] == [2, 3]
+    assert all("header" in e["why"] and "quote" in e["accepted"] for e in err.value.problems)
+    row, = cr.read_parts_list('file,qty,price\na.step,100,"$1,250.00",,\n')
+    assert row["current_price_usd"] == 1250
+
+
+@pytest.mark.parametrize("headers,cells,column", [
+    ("qty;price;per", "100;1250 / 100;1000", "per"),
+    ("qty;price;per", "100;1250 per C;each", "per"),
+    ("qty;price;per;price unit", "100;1250;100;10", "per"),
+    ("qty;price;current price", "100;8;20", "current price"),
+    ("qty;price;price", "100;8;20", "current price"),
+    ("qty;price each;per", "100;1250;100", "per"),
+    ("qty;unit price;per", "100;1250;C", "per"),
+    ("qty;current_price_usd_each", "100;1250 / 100", "per"),
+    ("qty;price per 100;per", "100;1250;each", "per"),
+    ("qty;quantity;price", "1;100;12", "quantity"),
+])
+def test_conflicting_price_and_quantity_declarations_never_pick_a_winner(headers, cells, column):
+    with pytest.raises(cr.PartsListError) as err:
+        cr.read_parts_list(f"file;{headers}\na.step;{cells}\n")
+    error, = err.value.problems
+    assert (error["row"], error["column"]) == (2, column)
+    assert "disagree" in error["why"]
+
+
+@pytest.mark.parametrize("headers,cells", [
+    ("qty;price;per", "100;1250 / 100;C"),
+    ("qty;price;per;price unit", "100;1250;100;per C"),
+    ("qty;price;current price", "100;12.50;$12.50"),
+    ("qty;price;price", "100;;12.50"),
+    ("qty;quantity;price", "100;100.0;12.50"),
+    ("qty;units;price", "100;EA;12.50"),
+    ("qty;price per 100", "100;1250"),
+    ("qty;current price per 100;per", "100;1250;100"),
+])
+def test_repeated_declarations_are_fine_when_they_agree(headers, cells):
+    row, = cr.read_parts_list(f"file;{headers}\na.step;{cells}\n")
+    assert (row["quantity"], row["current_price_usd"]) == (100, 12.5)
+
+
+@pytest.mark.parametrize("header,declared", [
+    ("currency", "CAD"), ("Invoice_CCY", "SAR"), ("Price Currency", "EUR"), ("ccy", ""),
+    ("vendor currency", "AED"), ("ccy", "USD or CAD"),
+])
+def test_every_currency_column_must_confirm_usd_for_a_price(header, declared):
+    raw = f"CAD;qty;price;Currency code;{header}\na.step;100;12;USD;{declared}\n"
+    with pytest.raises(cr.PartsListError) as err:
+        cr.read_parts_list(raw)
+    error, = err.value.problems
+    assert (error["row"], error["column"], error["value"]) == (2, header, declared)
+    assert "US dollars" in error["accepted"]
+    unpriced, = cr.read_parts_list(raw.replace(";12;", ";RFQ;"))
+    assert unpriced["current_price_usd"] is None
+    priced, = cr.read_parts_list(raw.splitlines()[0] + "\na.step;100;$12;usd;US Dollars\n")
+    assert priced["file"] == "a.step" and priced["current_price_usd"] == 12
+
+
+def test_listed_prices_keep_their_basis_and_cannot_disappear_on_save():
+    rows = cr.parse_parts_list("file,quantity,current price,per\na.step,50,0.025,1\nb.step,50,2.5,100\n")
+    assert [(r["current_price_usd"], r["current_price"]) for r in rows] == [
+        (0.025, "$0.025 each"), (0.025, "$2.50 per 100")]
+    with pytest.raises(ValueError, match="0.000001"):
+        cr.parse_parts_list("file,quantity,current price,per\na.step,50,0.00001,100\n")
+
+
 def test_a_current_price_column_is_read_per_part_in_dollars():
     rows = cr.parse_parts_list('file,qty,current price,per\na.step,10,"$1,250.00",100\nb.step,5,12.4 / 10,\nc.step,1,$3,\nd.step,1,,\n')
     assert [(r["current_price_usd"], r["current_price"]) for r in rows] == [
@@ -502,6 +660,8 @@ def test_make_in_house_means_cheaper_to_make_not_just_able_to():
     ok = _row(_in_house_decision(_opt(20.0, 16.0, 30.0)))
     assert ok["bucket"] == "in_house" and ok["make"]["unit_cost_usd"] == 20.0 and ok["buy"]["unit_cost_usd"] == 30.0
     assert ok["saving"] is None  # no current price: no saving claimed against a model price
+    export, = csv.DictReader(cr.board_csv_rows({"rows": [ok]}))
+    assert "outside estimate" in export["buy_from"] and not export["saving_usd_total"]
 
 
 def test_a_current_price_decides_and_gives_the_saving_the_typed_one_wins():
@@ -514,6 +674,209 @@ def test_a_current_price_decides_and_gives_the_saving_the_typed_one_wins():
                                buy_price={"usd_each": 4.0, "per": 1, "price_usd": 4.0, "source": "you"})
     assert typed["current_price"] == {"usd_each": 4.0, "source": "you", "text": "$4.00 each"}
     assert typed["bucket"] == "outside" and typed["could_make"]["times"] == 5.0
+
+
+@pytest.mark.parametrize("cell", ["", "unknown", "N/A", "-", None])
+def test_list_without_a_price_never_borrows_a_price_from_a_different_list(cell):
+    from types import SimpleNamespace
+
+    raw = "file,qty\nbracket.step,10\n" if cell is None else f"file,qty,current_price,per\nbracket.step,10,{cell},100\n"
+    parts = cr.read_parts_list(raw)
+    batch = SimpleNamespace(manifest_json={})
+    cr.apply_catalog_meta(batch, [ITEM.copy()], free=False, material_class=None, quantity=10,
+                          parts_list=parts, list_name="new.csv")
+    meta = batch.manifest_json["catalog"]["items"]["bracket.step"]
+    assert meta["row"] == 2
+    decision = _in_house_decision(_opt(20, 16, 30))
+    for value in (4, 40):
+        prior = {"source": "parts_list", "usd_each": value, "run_id": "other"}
+        row = cr.derive_part_row(item=ITEM, analysis=None, decision=decision, meta=meta, machines=MACHINES,
+                                 default_quantity=10, buy_price=prior)
+        assert row["current_price"] is None and row["saving"] is None
+        assert row["saved_list_price_differs"] is True
+        assert row["bucket"] == "in_house"
+        answer = cr.make_or_buy_answer([row])
+        assert answer["with_price"] == 0 and answer["saving_usd"] is None
+        line, = csv.DictReader(cr.board_csv_rows({"rows": [row]}))
+        assert not any(line[k] for k in ("current_price_usd_each", "current_price_from", "saving_usd_total"))
+        assert cr.current_price(parts[0], prior) is None
+        assert cr.current_price(meta, {**prior, "source": "you"})["usd_each"] == value
+        assert cr.current_price(None, prior)["usd_each"] == value
+        assert cr.current_price({**meta, "current_price_usd": 36}, prior)["usd_each"] == 36
+        assert cr.current_price(meta, {"source": "parts_list", "usd_each": value}) is None
+
+
+def test_buy_price_needs_a_real_source_and_positive_amount():
+    for amount in (-1, 0, float("inf"), float("nan"), False, "12"):
+        assert cr.current_price({"current_price_usd": amount}, None) is None
+        assert cr.current_price(None, {"source": "you", "usd_each": amount}) is None
+    for source in (None, "model", "import"):
+        assert cr.current_price(None, {"source": source, "usd_each": 40}) is None
+
+
+def test_run_flags_a_different_saved_list_price_without_exposing_unrelated_amounts():
+    decision = _in_house_decision(_opt(20, 16, 30))
+    for stored, listed, warn in [
+        (None, None, False), (None, 34, False), ({"source": "you", "usd_each": 24}, None, False),
+        ({"source": "parts_list", "usd_each": 34}, 34, False),
+        ({"source": "parts_list", "usd_each": 24}, 34, True),
+        ({"source": "parts_list", "usd_each": 0}, 34, False),
+    ]:
+        row = cr.derive_part_row(item=ITEM, analysis=None, decision=decision,
+                                 machines=MACHINES, default_quantity=10,
+                                 meta={"row": 3, "current_price_usd": listed}, buy_price=stored)
+        assert row.get("saved_list_price_differs", False) is warn
+        if warn:
+            assert row["current_price"]["usd_each"] == 34
+            assert row["saving"] == {"each": 14, "total": 140, "vs": "parts_list"}
+
+
+def test_a_parent_lot_is_never_a_unit_price_for_each_body():
+    decisions = {
+        key: {**_in_house_decision(_opt(usd, usd * 0.8, 50), qty), "ulid": key, "mesh_hash": key}
+        for key, qty, usd in [("a", 20, 10), ("b", 10, 25)]
+    }
+    entry = {"body_count": 3, "kind": "assembly", "parent_mesh_hash": "file", "designs": [
+        {"design": 0, "bodies": [1, 2], "copies": 2, "filename": "a.stl", "decision_ulid": "a"},
+        {"design": 1, "bodies": [3], "copies": 1, "filename": "b.stl", "decision_ulid": "b"},
+    ]}
+    parent, = cr.read_parts_list("file,qty,price,per\nbracket.step,10,1000,10\n")
+    lot = {"source": "parts_list", "price_usd": 1000, "per": 10, "usd_each": 100}
+
+    def split(prices, approval=None):
+        return cr.body_rows(item=ITEM, entry=entry, parent_meta=parent, analyses={}, decisions=decisions,
+                            machines=MACHINES, default_quantity=30, buy_prices={"file": lot, **prices},
+                            governance_of=lambda _: approval)
+
+    rows = split({})
+    assert [(r["quantity"], r["listed"], r["quantity_source"]) for r in rows] == [(20, True, "list"), (10, True, "list")]
+    answer = cr.make_or_buy_answer(rows)
+    assert answer["make_cost_usd"] == 450
+    assert answer["saving_usd"] is None
+    assert all(r["current_price"] is None and r["saving"] is None for r in rows)
+    for row in csv.DictReader(cr.board_csv_rows({"rows": rows})):
+        assert row["current_price_usd_each"] == row["current_price_from"] == row["saving_usd_total"] == ""
+        assert row["current_price_lot"] == ""
+
+    for source in ("parts_list", "you"):
+        a, b = split({"a": {"source": source, "usd_each": 17}})
+        assert a["current_price"] == {"usd_each": 17, "source": source, "text": "$17.00 each"}
+        assert b["current_price"] is None
+        assert cr.make_or_buy_answer([a, b])["saving_usd"] == 140
+
+    gov = {"user_disposition": "supplier", "approval_status": "approved",
+           "disposition_basis": {"supplier": True, "quantity": 20, "usd_each": 100, "price_source": "parts_list"}}
+    assert split({}, gov)[0]["signoff"]["stale"]
+    assert split({"a": {**lot, "source": "you"}}, gov)[0]["signoff"]["stale"]
+    assert not split({"a": lot}, gov)[0]["signoff"]["stale"]
+    entry["parent_mesh_hash"] = "a"
+    assert split({"a": lot})[0]["current_price"] is None
+    assert parent["current_price_usd"] == 100 and parent["current_price"] == "$1,000.00 per 10"
+    assert parent["current_price_lot"] == {"price_usd": 1000, "per": 10}
+
+
+@pytest.mark.parametrize("unit,price,qty,each,total", [
+    (0.004, 0.025, 100000, 0.021, 2100.0),
+    (1.001, 1.115, 500, 0.114, 57.0),
+    (0.004, 0.019, 3, 0.015, 0.05),
+    (2.500001, 12.765432, 10001, 10.265431, 102664.58),
+])
+def test_order_saving_rounds_once_and_matches_the_export(unit, price, qty, each, total):
+    decision = _in_house_decision(_opt(unit, unit * 0.8, price), qty=qty)
+    row = _row(decision, meta={"row": 2, "quantity": qty, "current_price_usd": price})
+    assert row["bucket"] == "in_house"
+    assert row["saving"] == {"each": each, "total": total, "vs": "parts_list"}
+    assert cr.make_or_buy_answer([row])["saving_usd"] == total
+    line, = csv.DictReader(cr.board_csv_rows({"rows": [row]}))
+    assert float(line["make_usd_each"]) == unit
+    assert float(line["buy_usd_each"]) == float(line["current_price_usd_each"]) == price
+    assert float(line["saving_usd_each"]) == each and float(line["saving_usd_total"]) == total
+
+
+@pytest.mark.parametrize("lot,per,qty,total", [
+    (1.005, 7, 7, 0.94), (1.005, 7, 23331, 3116.36), (15.675, 700, 700, 8.68), (1, 3, 3000000, 970000.00),
+])
+def test_order_uses_the_declared_lot_even_when_the_quotient_repeats(lot, per, qty, total):
+    from types import SimpleNamespace
+    from src.services import part_context_service as pcs, pilot_report_service as pr
+
+    parts = cr.read_parts_list(f"file,qty,price,per\nbracket.step,{qty},{lot},{per}\n")
+    batch = SimpleNamespace(manifest_json={})
+    cr.apply_catalog_meta(batch, [ITEM.copy()], free=False, material_class=None, quantity=10,
+                          parts_list=parts, list_name="prices.csv")
+    meta = batch.manifest_json["catalog"]["items"]["bracket.step"]
+    decision = _in_house_decision(_opt(0.01, 0.008, 8), qty=qty)
+    listed = _row(decision, meta=meta)
+    assert listed["saving"]["total"] == total
+    restored, = cr.read_parts_list("".join(cr.board_csv_rows({"rows": [listed]})))
+    typed = pcs.normalize_buy_price({"price_usd": lot, "per": per}, source="you")
+    entered = cr.derive_part_row(item=ITEM, analysis=None, decision=decision, meta={"quantity": qty},
+                                 machines=MACHINES, default_quantity=10, buy_price=typed)
+    for row in (listed, _row(decision, meta=restored), entered):
+        assert row["saving"]["total"] == cr.make_or_buy_answer([row])["saving_usd"] == total
+        assert pr.wins([row], {})[0]["saving_total"] == total
+        assert row["current_price"]["lot"] == {"price_usd": lot, "per": per}
+
+
+def test_cheaper_lot_uses_the_original_total_and_old_rounded_prices_stay_as_saved():
+    entered = {"source": "you", "usd_each": 0.14357142857142857, "price_usd": 1.005, "per": 7}
+    decision = _in_house_decision(_opt(5, 4, 10), qty=7)
+    for unit, total in [(entered["usd_each"], 1.01), (0.143571, 1.00)]:
+        row = cr.derive_part_row(item=ITEM, analysis=None, decision=decision, meta={"quantity": 7},
+                                 machines=MACHINES, default_quantity=10, buy_price={**entered, "usd_each": unit})
+        assert row["bucket"] == "outside" and row["total_cost_usd"] == total
+        restored, = cr.read_parts_list("".join(cr.board_csv_rows({"rows": [row]})))
+        assert restored["current_price_usd"] == unit
+        if unit == 0.143571:
+            assert "lot" not in row["current_price"]
+            assert row["current_price"]["text"] == "$0.143571 each"
+
+
+def test_run_notification_agrees_with_the_saving_in_the_report():
+    from src.services.pilot_report_service import answer_words
+
+    for total, shown in [(0.05, "$0.05"), (102.45, "$102.45"), (1234.50, "$1,235")]:
+        answer = {"make": 1, "buy": 0, "saving_usd": total, "saving_parts": 1}
+        assert f"saves {shown} " in cr.run_finished_words(answer)
+        assert f"save {shown} " in answer_words(answer, False)["head"]
+    assert cr.run_finished_words({"buy": 1, "not_checked": 3}) == "0 make in-house · 1 buy · 3 not checked"
+
+
+@pytest.mark.parametrize("price,expected", [(15, 500), (0.025, 2.1), (None, None)])
+def test_reimport_uses_only_the_current_price_on_the_board(price, expected):
+    unit = 0.004 if price == 0.025 else 10
+    decision = _in_house_decision(_opt(unit, unit * 0.8, 21), qty=100)
+    row = _row(decision, meta={"row": 2, "quantity": 100, "current_price_usd": price})
+    restored, = cr.read_parts_list("".join(cr.board_csv_rows({"rows": [row]})))
+    assert restored["current_price_usd"] == price
+    assert restored["quantity"] == 100
+    replayed = _row(decision, meta=restored)
+    assert cr.make_or_buy_answer([replayed])["saving_usd"] == expected
+
+
+@pytest.mark.parametrize("make,paid", [(0.015, 0.025), (0.035, 0.025), (0.49, 0.50), (0.98, 1), (1.02, 1)])
+def test_exact_price_ties_add_no_saving_at_either_boundary(make, paid):
+    from src.costing.decision import prefer_in_house
+
+    decision = _in_house_decision(_opt(make, make * 0.8, paid))
+    bought = _row(decision, meta={"row": 2, "quantity": 10, "current_price_usd": paid})
+    assert bought["tie"] and bought["bucket"] == "outside" and bought["saving"] is None
+    assert ("within one cent" if paid < 0.5 else "within 2%") in bought["reason"]
+    answer = cr.make_or_buy_answer([bought])
+    assert answer["ties"] == 1 and answer["saving_parts"] == 0 and answer["saving_usd"] is None
+    # Without a price the buyer actually pays, the same tie keeps the owned route.
+    assert prefer_in_house({"unit_cost_usd": make}, {"unit_cost_usd": paid}) == ("in_house", "tie")
+
+
+def test_exact_price_tie_does_not_swallow_a_smaller_price_or_a_faster_supplier():
+    from src.costing.decision import prefer_in_house
+
+    for make, paid in [(0.014999, 0.025), (0.979999, 1.0)]:
+        assert cr.make_or_buy_pick({"unit_cost_usd": make}, paid) == ("in_house", "in_house_cheapest")
+    for make, paid in [(0.035001, 0.025), (1.020001, 1.0)]:
+        assert cr.make_or_buy_pick({"unit_cost_usd": make}, paid) == ("outside", "outside_cheaper")
+    assert prefer_in_house({"unit_cost_usd": 1.02, "lead_low_days": 5},
+                           {"unit_cost_usd": 1, "lead_high_days": 4}) == ("outside", "outside_sooner")
 
 
 def test_a_metal_route_priced_in_another_grade_says_so():

@@ -531,11 +531,11 @@ export function ahaModel(input: {
     on: best?.id === v.id,
   }));
 
-  // The foot says exactly what moved the price.
+  // The total price change can include overhead beyond the machine line.
   let foot: string;
   if (input.showBefore) foot = beforeOn ? "The answer before this change, same file and engine. Lead times are a queue model, not a schedule." : "Typical machines and rates, fully loaded. Lead times are a queue model, not a schedule.";
   else if (best && nowE && beforeE) {
-    const delta = Math.round((beforeE.unit_cost_usd - nowE.unit_cost_usd) * 100) / 100;
+    const delta = nowE.unit_cost_usd - beforeE.unit_cost_usd;
     const own = ownedBasis(nowE);
     const yours = own?.yours || driverProv(nowE, "machine_cost") === "USER";
     const band = nowE.est_error_band_pct ? ` ±${trimNum(nowE.est_error_band_pct, 0)}%, not yet checked against your jobs.` : "";
@@ -544,9 +544,13 @@ export function ahaModel(input: {
     const alsoText = also.length ? ` ${also.map((v) => `Your ${v.name} can make it too${v.cost != null ? `, at ${money(v.cost)}` : ""}.`).join(" ")}` : "";
     if (delta === 0 && beforeBest === best.name) foot = `Same machine and price as before.${alsoText} ${rest}${band}`;
     else if (delta === 0) foot = `Where it’s made changed, not the price.${alsoText} ${rest}${band}`;
-    else if (own)
-      foot = `Only the machine line moved, by ${money(Math.abs(delta))}: a machine you own is priced without its paid-off capital share, ${Math.round(own.cap * 100)}% of ${yours ? "your" : "the typical"} ${rateWord(own.rate)} (${rateWord(ownedRate(own.rate, own.cap))} in-house).${yours ? "" : " Add your rate to price it at yours."} ${rest}${band}`;
-    else foot = `Only the machine line is yours, so the price moved ${money(Math.abs(delta))}. ${rest}${band}`;
+    else {
+      const change = `Each part costs ${money(Math.abs(delta))} ${delta > 0 ? "more" : "less"}.`;
+      const basis = own
+        ? ` The in-house rate of ${rateWord(ownedRate(own.rate, own.cap))} excludes ${Math.round(own.cap * 100)}% of ${yours ? "your" : "the typical"} ${rateWord(own.rate)} for the cost of buying the machine.${yours ? "" : " Add your rate for a closer estimate."}`
+        : "";
+      foot = `${change}${basis} ${rest}${band}`;
+    }
   } else if (best) foot = "Fits and clears every check the engine ran.";
   else foot = "The fit checks work area, weight and materials for each machine, from this re-check.";
 
@@ -719,12 +723,14 @@ export function resumeCard(i: {
   if (i.machines == null) return null;
   const methods = cost ? buildMethods({ validation: null, cost, machines: [] }) : [];
   const cheap = q != null ? cheapestAt(methods, q) : null;
-  const cheapText = cheap && q != null ? `cheapest at ${qtyWord(q)} is ${money(priceAt(cheap, q))} by ${cheap.name.toLowerCase()}, outside` : null;
   if (i.machines === 0) {
+    const estimate = cheap && q != null
+      ? `For ${qtyWord(q)} ${q === 1 ? "part" : "parts"}, the lowest estimate from a typical shop is ${money(priceAt(cheap, q))} each with ${cheap.name.toLowerCase()}.`
+      : "This estimate uses typical shop rates.";
     return {
       k: "Next: add your machines",
       title: `${i.file} hasn’t been checked against your machines`,
-      text: `${cheapText ? `It was priced at typical shops: ${cheapText}. ` : "It was priced at typical shops. "}Add what you have and it re-checks.`,
+      text: `${estimate} Add your machines to compare.`,
       meta: "About 2 minutes · re-checking the same file doesn’t use a check",
       go: { label: "Add your machines", href: i.hrefs.addMachines },
       alt: { label: "Open the part", href: i.partHref },

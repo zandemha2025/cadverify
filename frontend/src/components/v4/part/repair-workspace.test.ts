@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import * as binding from "../../../lib/workspace-binding.ts";
+import * as review from "../../../lib/decision-review.ts";
 import * as recovery from "../../../lib/api-recovery.ts";
 import * as outcome from "../fix/repair-outcome.ts";
 import * as jobs from "./kept-job-model.ts";
@@ -43,6 +44,7 @@ function session(reply: (url: string, init: RequestInit) => Response) {
     "@/lib/workspace-binding": { ...binding, browserWorkspace: tab, workspaceFetchRequired: tab.required },
     "@/lib/api-base": { API_BASE: "/api/proxy" },
     "@/lib/api-recovery": recovery,
+    "@/lib/decision-review": review,
     "../fix/repair-outcome": outcome,
     "./kept-job-model": jobs,
     "../work/work-bar": {
@@ -191,7 +193,44 @@ test("Compare refuses records from a changed account and blocks a subsequent app
   await new Promise(resolve => setImmediate(resolve));
   const rows = s.records.useRecords(["one", "two"]);
   assert(rows.every(row => row.detail === null && /workspace/i.test(row.error ?? "")));
-  await assert.rejects(s.records.approve("one", "approve"), { status: 409 });
+  await assert.rejects(s.records.approve("one", "approve", {}), { status: 409 });
   assert.deepEqual(s.calls, ["/api/proxy/cost-decisions/one", "/api/proxy/cost-decisions/two"]);
   s.assertBound();
+});
+
+test("record changes echo the saved revision and reviewed supplier terms", async () => {
+  const writes: unknown[] = [];
+  const s = session((url, init) => {
+    writes.push([url, init.method, JSON.parse(String(init.body ?? "null"))]);
+    return Response.json({});
+  });
+  const stamp = { disposition_updated_at: "2026-11-01T09:00:00.887766Z", approved_at: null };
+  const choice = { disposition: "supplier" as const, quantity: 50, expected_supplier: { usd_each: null, source: null } };
+  await s.records.setOutcome("one", choice, stamp);
+  await s.records.approve("one", "  Review ", stamp);
+  await s.records.reopen("one", stamp);
+  assert.deepEqual(writes, [
+    ["/api/proxy/cost-decisions/one/disposition", "PUT", { ...choice, note: null, expected_review: stamp }],
+    ["/api/proxy/cost-decisions/one/approve", "POST", { note: "Review", expected_review: stamp }],
+    ["/api/proxy/cost-decisions/one/approve", "DELETE", { expected_review: stamp }],
+  ]);
+});
+
+test("a changed supplier price invalidates only the affected cached approvals", async () => {
+  const s = session(url => Response.json({
+    id: url.split("/").at(-1), mesh_hash: url.endsWith("unrelated") ? "other" : "piece",
+    approval_status: "approved", user_disposition: "supplier",
+    disposition_basis: { supplier: true, quantity: 50, usd_each: 0.014513, price_source: "parts_list" },
+  }));
+  const ids = ["one", "two", "unrelated"];
+  s.records.useRecords(ids);
+  await new Promise(resolve => setImmediate(resolve));
+  s.records.rememberSupplierPrice("piece", { usd_each: 0.014513, source: "you" });
+  const rows = s.records.useRecords(ids);
+  assert.deepEqual(Array.from(rows, row => !!row.detail?.supplier_basis_changed), [true, true, false]);
+  assert.equal(rows[0].detail?.disposition_basis?.price_source, "parts_list");
+  s.records.rememberSupplierPrice("piece", { usd_each: 0.014513, source: "parts_list" });
+  assert.equal(s.records.useRecords(ids)[0].detail?.supplier_basis_changed, false);
+  s.records.rememberSupplierPrice("piece", null);
+  assert.equal(s.records.useRecords(ids)[0].detail?.supplier_basis_changed, true);
 });

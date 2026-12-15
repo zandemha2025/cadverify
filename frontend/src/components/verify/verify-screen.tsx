@@ -17,6 +17,8 @@ import {
   partitionDfmByRoute,
   routeScopedDfmVerdict,
 } from "@/lib/dfm-scope";
+import { formatPercentChange } from "@/lib/cost-decision";
+import { unitDollars } from "@/components/v4/measurements";
 import { C, MONO, USD, NUM, procLabel, statusColor, normProv } from "@/lib/verify/tokens";
 import type { VerifyResult } from "@/lib/verify/run";
 import type { ServiceEnvironment } from "@/lib/verify/part-context";
@@ -30,7 +32,9 @@ import {
 } from "@/lib/verify/service-conditions";
 import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
 import { fetchCostDecision, setCostDecisionDisposition } from "@/lib/api";
-import type { CostReport, CostComparison } from "@/lib/api";
+import type { CostDecisionDetail, CostReport, CostComparison } from "@/lib/api";
+import { SupplierReview } from "@/components/cost/SupplierReview";
+import type { SupplierTerms } from "@/lib/decision-review";
 import { decisionNote, toolingCrossover } from "@/components/v4/part/operation-coverage";
 import { pairAt } from "@/components/v4/part/choice";
 import {
@@ -1490,7 +1494,7 @@ function VerdictBanner({
     const m = verdictBannerModel(routeVerification.verdict);
     const color = toneColor(m.tone);
     const pair = selection ? pairAt(cost, selection.computedQuantity) : null;
-    const ownedSub = ownedAlternativeSub(routeVerification.verdict, verification, pair?.basis, pair ? USD(pair.in_house.unit_cost_usd) : null);
+    const ownedSub = ownedAlternativeSub(routeVerification.verdict, verification, pair?.basis, pair ? unitDollars(pair.in_house.unit_cost_usd) : null);
     return (
       <BannerFrame borderColor={color} bg="rgba(23,24,26,0.015)">
         <Kicker color={color}>{m.kicker}</Kicker>
@@ -1500,7 +1504,7 @@ function VerdictBanner({
         <p style={{ margin: "8px 0 0", fontSize: 14, lineHeight: 1.6, color: C.ink60, maxWidth: 560 }}>{ownedSub ?? m.sub}</p>
         {proc && unit != null && (
           <p style={{ margin: "10px 0 0", fontFamily: MONO, fontSize: 11, color: C.ink50, lineHeight: 1.6 }}>
-            should-cost {USD(unit)}/unit on {procLabel(proc)}
+            should-cost {unitDollars(unit)}/unit on {procLabel(proc)}
             {` ${quantityLabel}`}
             {routeVerification.best_machine ? ` · best machine ${routeVerification.best_machine}` : ""}
           </p>
@@ -1592,7 +1596,7 @@ function VerdictBanner({
         <p style={{ margin: "10px 0 0", fontSize: 24, fontWeight: 400, letterSpacing: "-0.015em", lineHeight: 1.25 }}>
           {proc && unit != null ? (
             <>
-              Conditional should-cost {USD(unit)}/unit on {procLabel(proc)}
+              Conditional should-cost {unitDollars(unit)}/unit on {procLabel(proc)}
               <span style={{ fontSize: 14, color: C.ink45 }}> {quantityLabel}</span>
             </>
           ) : (
@@ -1617,7 +1621,7 @@ function VerdictBanner({
       <p style={{ margin: "10px 0 0", fontSize: 24, fontWeight: 400, letterSpacing: "-0.015em", lineHeight: 1.25 }}>
         {proc && unit != null ? (
           <>
-            Should-cost {USD(unit)}/unit on {procLabel(proc)}
+            Should-cost {unitDollars(unit)}/unit on {procLabel(proc)}
             <span style={{ fontSize: 14, color: C.ink45 }}> {quantityLabel}</span>
           </>
         ) : (
@@ -1982,7 +1986,7 @@ function ResourceCost({
             {procLabel(makeProcess)} — {marginal ? "OWNED → MARGINAL" : "MAKE NOW"}
           </p>
           <p style={{ margin: "8px 0 0", fontSize: 26, fontWeight: 300, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" }}>
-            {USD(makeInterp.unit)} <span style={{ fontSize: 13, color: C.ink45 }}>/unit at this qty</span>
+            {unitDollars(makeInterp.unit)} <span style={{ fontSize: 13, color: C.ink45 }}>/unit at this qty</span>
           </p>
           <p style={{ margin: "3px 0 0", fontFamily: MONO, fontSize: 9.5, color: C.ink40 }}>{interpNote(makeInterp)}</p>
           {marginal && (
@@ -2004,7 +2008,7 @@ function ResourceCost({
               {procLabel(toolingProcess)} — TOOLING ALTERNATIVE
             </p>
             <p style={{ margin: "8px 0 0", fontSize: 26, fontWeight: 300, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" }}>
-              {USD(toolInterp?.unit)} <span style={{ fontSize: 13, color: C.ink45 }}>/unit incl. tooling</span>
+              {unitDollars(toolInterp?.unit)} <span style={{ fontSize: 13, color: C.ink45 }}>/unit incl. tooling</span>
             </p>
             {toolInterp && <p style={{ margin: "3px 0 0", fontFamily: MONO, fontSize: 9.5, color: C.ink40 }}>{interpNote(toolInterp)}</p>}
             <p style={{ margin: "6px 0 0", fontFamily: MONO, fontSize: 10, lineHeight: 1.7, color: C.ink45 }}>
@@ -2043,9 +2047,18 @@ function DecideHallmark({
   const saved = result.cost?.saved;
   const est = selection.estimate;
   const inhouseError = inhouseDispositionError(result.cost, est);
-  const [recordedBasis, setRecordedBasis] = useState<CostDispositionBasis | null>(null);
-  const selectedIsRecorded = selection.exact && recordedBasis?.quantity === est?.quantity
-    && recordedBasis?.process === est?.process && recordedBasis?.material === est?.material;
+  const [record, setRecord] = useState<CostDecisionDetail | null>(null);
+  const [localRoute, setLocalRoute] = useState<CostDispositionBasis | null>(null);
+  const [localSupplierQty, setLocalSupplierQty] = useState<number | null>(null);
+  const [localNote, setLocalNote] = useState("");
+  const [reviewQuantity, setReviewQuantity] = useState<number | null>(null);
+  const reviewing = reviewQuantity === selection.quantity && selection.exact;
+  const recordedBasis = saved?.id ? record?.disposition_basis : localRoute;
+  const supplierChanged = saved?.id && decision === "supplier" && !!record?.supplier_basis_changed;
+  const supplierQty = saved?.id ? (recordedBasis?.supplier ? recordedBasis.quantity : null) : localSupplierQty;
+  const selectedIsRecorded = selection.exact && (decision === "supplier"
+    ? !supplierChanged && supplierQty === selection.quantity
+    : recordedBasis?.quantity === selection.quantity && recordedBasis?.process === est?.process && recordedBasis?.material === est?.material);
   const decidedLabel = costDispositionLabel(decision);
   const [loadingSaved, setLoadingSaved] = useState(Boolean(saved?.id));
   const [saving, setSaving] = useState<
@@ -2053,25 +2066,28 @@ function DecideHallmark({
   >(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
-  const [persistedAt, setPersistedAt] = useState<string | null>(null);
   const [dispositionNote, setDispositionNote] = useState("");
-  const [persistedDispositionNote, setPersistedDispositionNote] = useState("");
+  const persistedDispositionNote = saved?.id ? record?.disposition_note ?? "" : localNote;
+  const noteLocked = !decision || !selectedIsRecorded || reviewing || loadingSaved || !!saving || !!saveError
+    || dispositionNote.trim() === persistedDispositionNote.trim();
   // Real, verbatim id of the persisted cost-decision artifact (never the design's
   // fixture "V-0117"). A short handle for the line; the full record opens in Records.
   const shortId = saved?.id ? `#${saved.id.slice(0, 8)}` : null;
-  const recordedDate = new Date(persistedAt ?? Date.now()).toLocaleDateString(
+  const recordedDate = new Date(record?.disposition_updated_at ?? Date.now()).toLocaleDateString(
     "en-US",
     { month: "short", day: "numeric", year: "numeric" }
   );
 
   useEffect(() => {
+    setReviewQuantity(null);
+    setRecord(null);
     if (!saved?.id) {
       setLoadingSaved(false);
       setSaveError(null);
-      setPersistedAt(null);
       setDispositionNote("");
-      setPersistedDispositionNote("");
-      setRecordedBasis(null);
+      setLocalNote("");
+      setLocalRoute(null);
+      setLocalSupplierQty(null);
       return;
     }
 
@@ -2086,10 +2102,8 @@ function DecideHallmark({
           throw new Error("The saved record contains an unsupported outcome");
         }
         setDecision(persisted ?? null);
-        setPersistedAt(record.disposition_updated_at ?? null);
+        setRecord(record);
         setDispositionNote(record.disposition_note ?? "");
-        setPersistedDispositionNote(record.disposition_note ?? "");
-        setRecordedBasis(record.disposition_basis ?? null);
       })
       .catch((error) => {
         if (!alive) return;
@@ -2108,9 +2122,15 @@ function DecideHallmark({
   const choose = async (
     key: CostDisposition,
     label: string,
-    action: "select" | "note" | "withdraw" = "select"
+    action: "select" | "note" | "withdraw" = "select",
+    terms?: SupplierTerms,
   ) => {
-    if (loadingSaved || saving) return;
+    if (loadingSaved || saving || saveError || (action === "note" && noteLocked)) return;
+    if (saved?.id && action === "select" && key === "supplier" && !terms) {
+      setReviewQuantity(selection.quantity);
+      return;
+    }
+    setReviewQuantity(null);
     if (action === "select" && (!selection.exact || (key === "inhouse" && inhouseError))) {
       toast(!selection.exact ? "Select a computed quantity before recording an outcome" : inhouseError!);
       return;
@@ -2122,14 +2142,13 @@ function DecideHallmark({
     // Honest fallback for an explicitly non-persisted engine run.
     if (!saved?.id) {
       setDecision(next);
-      if (withdrawing) setRecordedBasis(null);
-      else if (!noteOnly && est) setRecordedBasis({ process: est.process, material: est.material, quantity: est.quantity });
-      if (withdrawing) {
-        setDispositionNote("");
-        setPersistedDispositionNote("");
-      } else {
-        setPersistedDispositionNote(dispositionNote.trim());
+      if (!noteOnly) {
+        setLocalSupplierQty(next === "supplier" ? selection.quantity : null);
+        setLocalRoute(next && next !== "supplier" && est
+          ? { process: est.process, material: est.material, quantity: est.quantity } : null);
       }
+      if (withdrawing) setDispositionNote("");
+      setLocalNote(withdrawing ? "" : dispositionNote.trim());
       if (withdrawing) toast(`Decision withdrawn — ${label}`);
       else if (noteOnly) toast("Outcome note updated for this verification");
       else toast(`${label} — noted on this verification`);
@@ -2137,20 +2156,19 @@ function DecideHallmark({
       return;
     }
 
+    if (!record || record.id !== saved.id) return;
     setSaving(withdrawing ? "withdraw" : noteOnly ? "note" : key);
     setSaveError(null);
     try {
-      const updated = await setCostDecisionDisposition(
-        saved.id,
-        next,
-        next ? dispositionNote : undefined,
-        !noteOnly && !withdrawing ? selection.quantity : undefined,
-      );
+      const updated = await setCostDecisionDisposition(saved.id, record, {
+        disposition: next,
+        note: dispositionNote,
+        quantity: action === "select" ? selection.quantity : undefined,
+        expected_supplier: terms,
+      });
       setDecision(updated.user_disposition);
-      setPersistedAt(updated.disposition_updated_at ?? new Date().toISOString());
+      setRecord({ ...record, ...updated });
       setDispositionNote(updated.disposition_note ?? "");
-      setPersistedDispositionNote(updated.disposition_note ?? "");
-      setRecordedBasis(updated.disposition_basis ?? null);
       if (withdrawing) {
         toast(`Decision withdrawn — saved to cost-decision ${shortId}`);
       } else if (noteOnly) {
@@ -2230,6 +2248,17 @@ function DecideHallmark({
         )}
       </div>
 
+      {reviewing && record && record.id === saved?.id && (
+        <SupplierReview
+          recordId={record.id}
+          meshHash={record.mesh_hash}
+          quantity={selection.quantity}
+          approved={record.approval_status === "approved"}
+          busy={!!saving}
+          onCancel={() => setReviewQuantity(null)}
+          onConfirm={(terms) => void choose("supplier", "Keep buying from our supplier", "select", terms)}
+        />
+      )}
       {!selection.exact && <p style={{ color: C.cond, fontSize: 12 }}>Select a computed quantity to record an outcome. An interpolated price cannot be saved as an exact decision basis.</p>}
       {inhouseError && (
         <p data-testid="verify-disposition-route-block" style={{ margin: "12px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.fail, lineHeight: 1.6 }}>
@@ -2244,7 +2273,7 @@ function DecideHallmark({
       ) : saveError ? (
         <div data-testid="verify-disposition-error" style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <p style={{ margin: 0, fontFamily: MONO, fontSize: 10.5, color: C.fail, lineHeight: 1.6 }}>
-            Decision controls paused — {saveError}. Nothing was changed.
+            Decision controls paused. {saveError}
           </p>
           <GhostButton onClick={() => setLoadVersion((version) => version + 1)}>
             Retry
@@ -2260,8 +2289,10 @@ function DecideHallmark({
         </p>
       ) : decidedLabel ? (
         <p data-testid="verify-disposition-status" style={{ margin: "12px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.pass, lineHeight: 1.6, animation: "vtraceIn 300ms cubic-bezier(0.2,0,0,1) both" }}>
-          ✓ {decidedLabel} — recorded {recordedDate}
-          {" · "}{costDispositionBasisLabel(recordedBasis)}
+          {supplierChanged ? "Out of date · Review the current supplier terms" : "✓"} {decidedLabel} — recorded {recordedDate}
+          {" · "}{decision === "supplier" && !saved?.id && localSupplierQty != null
+            ? `From your supplier · qty ${NUM(localSupplierQty)} · no price recorded`
+            : costDispositionBasisLabel(recordedBasis)}
           {saved ? (
             <>
               {" "}· saved and auditable on cost-decision <span style={{ color: C.ink }}>{shortId}</span>
@@ -2315,13 +2346,7 @@ function DecideHallmark({
             type="button"
             data-testid="verify-disposition-note-save"
             aria-busy={saving === "note"}
-            disabled={
-              !decision ||
-              loadingSaved ||
-              Boolean(saving) ||
-              Boolean(saveError) ||
-              dispositionNote.trim() === persistedDispositionNote
-            }
+            disabled={noteLocked}
             onClick={() =>
               decision &&
               void choose(
@@ -2330,7 +2355,7 @@ function DecideHallmark({
                 "note"
               )
             }
-            style={{ border: `1px solid ${C.hair}`, borderRadius: 999, padding: "7px 13px", background: "transparent", color: C.ink, fontFamily: "inherit", fontSize: 11.5, cursor: !decision || loadingSaved || saving || saveError || dispositionNote.trim() === persistedDispositionNote ? "not-allowed" : "pointer", opacity: !decision || loadingSaved || saving || saveError || dispositionNote.trim() === persistedDispositionNote ? 0.5 : 1 }}
+            style={{ border: `1px solid ${C.hair}`, borderRadius: 999, padding: "7px 13px", background: "transparent", color: C.ink, fontFamily: "inherit", fontSize: 11.5, cursor: noteLocked ? "not-allowed" : "pointer", opacity: noteLocked ? 0.5 : 1 }}
           >
             Save note
           </button>
@@ -2661,16 +2686,15 @@ function RouteCompareArtifact({ data, onClose }: { data: Extract<RouteCompareRes
     <div style={ARTIFACT_STYLE}>
       <ArtifactHeader kicker={`ENGINE OUTPUT — COMPUTED, NOT GENERATED · route-vs-route · qty ${NUM(data.snappedQty)}`} onClose={onClose} />
       <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-        <MonoRow label={`${procLabel(data.a.process)} · make-now`} value={`${USD(data.a.unit)}/unit`} />
+        <MonoRow label={`${procLabel(data.a.process)} · make-now`} value={`${unitDollars(data.a.unit)}/unit`} />
         <MonoRow
           label={`${procLabel(data.b.process)}`}
           value={
             <>
-              {USD(data.b.unit)}/unit{" "}
+              {unitDollars(data.b.unit)}/unit{" "}
               {data.deltaPct != null && (
                 <span style={{ color: deltaColor }}>
-                  {data.deltaPct >= 0 ? "+" : ""}
-                  {data.deltaPct}%
+                  {formatPercentChange(data.deltaPct)}
                 </span>
               )}
             </>
@@ -2708,11 +2732,11 @@ function CostReadoutArtifact({ data, onClose }: { data: CostAtQtyResult; onClose
       <ArtifactHeader kicker={`ENGINE OUTPUT — COMPUTED, NOT GENERATED · should-cost · qty ${NUM(data.snappedQty)}`} onClose={onClose} />
       <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
         {data.makeNow ? (
-          <MonoRow label={`${procLabel(data.makeNow.process)} · make-now`} value={`${USD(data.makeNow.unit)}/unit`} />
+          <MonoRow label={`${procLabel(data.makeNow.process)} · make-now`} value={`${unitDollars(data.makeNow.unit)}/unit`} />
         ) : (
           <MonoRow label="make-now route" value="withheld — no estimate at this qty" />
         )}
-        {data.tooling && <MonoRow label={`${procLabel(data.tooling.process)} · incl. tooling`} value={`${USD(data.tooling.unit)}/unit`} />}
+        {data.tooling && <MonoRow label={`${procLabel(data.tooling.process)} · incl. tooling`} value={`${unitDollars(data.tooling.unit)}/unit`} />}
         <MonoRow label="make-vs-buy crossover" value={data.crossover ? `${NUM(data.crossover)} units` : "none computed"} />
       </div>
       <p style={{ margin: "8px 0 0", display: "inline-flex", alignItems: "center", gap: 6, fontFamily: MONO, fontSize: 9.5, color: C.ink35 }}>
@@ -2744,12 +2768,11 @@ function SavedCompareArtifact({ data, otherId, onClose, nav }: { data: CostCompa
             label={`qty ${NUM(r.quantity)}`}
             value={
               <>
-                {USD(r.a?.unit_cost_usd)} vs {USD(r.b?.unit_cost_usd)}
+                {unitDollars(r.a?.unit_cost_usd)} vs {unitDollars(r.b?.unit_cost_usd)}
                 {r.delta_pct != null && (
                   <span style={{ color: r.delta_pct < 0 ? C.pass : C.shop }}>
                     {" "}
-                    {r.delta_pct >= 0 ? "+" : ""}
-                    {r.delta_pct}%
+                    {formatPercentChange(r.delta_pct)}
                   </span>
                 )}
               </>
@@ -2824,7 +2847,7 @@ function DriversArtifact({ data, onClose }: { data: DriverReadoutResult; onClose
       <ArtifactHeader kicker={`ENGINE OUTPUT — COST DRIVERS · qty ${NUM(data.snappedQty)}`} onClose={onClose} />
       <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
         <MonoRow label="route" value={data.process ? procLabel(data.process) : "withheld"} />
-        <MonoRow label="unit cost" value={data.unit != null ? `${USD(data.unit)}/unit` : "withheld"} />
+        <MonoRow label="unit cost" value={data.unit != null ? `${unitDollars(data.unit)}/unit` : "withheld"} />
       </div>
       {data.drivers.length === 0 ? (
         <p style={{ margin: "10px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.ink40 }}>

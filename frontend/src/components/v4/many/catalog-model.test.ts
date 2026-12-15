@@ -5,6 +5,9 @@ import {
   answerText,
   bucketBreakdown,
   compareLine,
+  catalogSaving,
+  catalogTotal,
+  listPriceWarning,
   countLine,
   machinesText,
   rowName,
@@ -237,7 +240,7 @@ test("make against buy on a row: both prices, where the buy price comes from, an
     could_make: { process: "cnc_3axis", machine: "Haas VF-2", unit_cost_usd: 38.71, times: 7.5 },
     buy: { unit_cost_usd: 5.13, source: "model", text: null, process: "sheet_metal", same_process: false },
   });
-  assert.equal(compareLine(bought), "Make $38.71 on your Haas VF-2 · Buy $5.13, sheet metal outside");
+  assert.equal(compareLine(bought), "Make $38.71 on your Haas VF-2 · Buy $5.13, outside estimate (sheet metal)");
   assert.equal(partLine(bought).ownership, "Bought · your Haas VF-2 could make it");
   const saved = row({
     make: { process: "cnc_3axis", machine: "Haas VF-2", unit_cost_usd: 20, low_usd: 16, high_usd: 26 },
@@ -246,22 +249,40 @@ test("make against buy on a row: both prices, where the buy price comes from, an
   });
   assert.equal(compareLine(saved), "Make $20.00 on your Haas VF-2 · Buy $50.00, your parts list's price · saves $30.00 each");
   const shop = row({ make: { process: "cnc_3axis", machine: "Haas VF-2", unit_cost_usd: 43.42, low_usd: 35, high_usd: 56 }, buy: { unit_cost_usd: 54.63, source: "model", text: null, process: "cnc_3axis", same_process: true } });
-  assert.equal(compareLine(shop), "Make $43.42 on your Haas VF-2 · Buy $54.63, 3-axis milling outside (a shop running your process)");
+  assert.equal(compareLine(shop), "Make $43.42 on your Haas VF-2 · Buy $54.63, outside estimate (3-axis milling, same process)");
+  assert.equal(compareLine(row({ buy: { ...shop.buy!, process: null } })), "Buy $54.63, outside estimate");
   assert.equal(compareLine(row({})), null);
   assert.equal(rowName(row({ name: "bracket-assembly.step, body 1 of 3" })), "bracket-assembly.step, body 1 of 3");
+});
+
+test("a catalog comparison keeps the fractional prices that explain the line saving", () => {
+  const part = row({
+    quantity: 100000, unit_cost_usd: 0.004, total_cost_usd: 400,
+    make: { process: "cnc_3axis", machine: "Mill", unit_cost_usd: 0.004, low_usd: 0.003, high_usd: 0.007 },
+    buy: { unit_cost_usd: 0.025, source: "you", text: "$0.025 each", process: null, same_process: false },
+    saving: { each: 0.021, total: 2100, vs: "you" },
+  });
+  assert.equal(compareLine(part), "Make $0.004 on your Mill · Buy $0.025, your price · saves $0.021 each");
+  assert.equal(partLine(part).price, "$0.004 each · $400 for 100,000");
 });
 
 test("the run's answer leads with the saving against what you pay today, or says what's missing", () => {
   const answer = { parts: 54, make: 12, buy: 20, new_machine: 3, cant_make: 10, not_checked: 9, not_sorted: 0, checking: 0, undecided: 19, with_price: 12, saving_usd: 41200.4, saving_parts: 12, make_without_price: 0, make_cost_usd: 1000 };
   const board = { rows: [], has_list: true, answer } as never;
   const t = answerText(board)!;
+  const single = answerText({ has_list: true, answer: { ...answer, make: 1, saving_parts: 1 } } as never)!;
+  assert.match(single.head, /^Make this part in-house: save /);
+  for (const [amount, shown] of [[0.05, "$0.05"], [12.52, "$12.52"], [1234.50, "$1,235"]]) {
+    const line = answerText({ rows: [], has_list: true, answer: { ...answer, saving_usd: amount } } as never)!;
+    assert.ok(line.head.includes(`save ${shown} `));
+  }
   assert.equal(t.head, "Make these 12 parts in-house: save $41,200 a year against what you pay today");
   // A part that can't be made as drawn is answered, never "can't be decided yet" (op-28).
   assert.equal(t.sub, "Buy 20 · 3 need a new machine · 10 can’t be made as drawn · 9 not checked · parts on your list, at their listed quantities");
   assert.equal(t.missing, null);
   // op-07: ties are said apart, with the tolerance, and add nothing to the saving.
   const tied = answerText({ rows: [], has_list: true, answer: { ...answer, ties: 2 } } as never)!;
-  assert.equal(tied.sub, "Buy 20 · 2 either way: no saving, within 2% of what you pay · 3 need a new machine · 10 can’t be made as drawn · 9 not checked · parts on your list, at their listed quantities");
+  assert.equal(tied.sub, "Buy 20 · 2 ties with no saving (within 2% or one cent of your price) · 3 need a new machine · 10 can’t be made as drawn · 9 not checked · parts on your list, at their listed quantities");
   const none = answerText({ rows: [], has_list: true, answer: { ...answer, saving_usd: null, saving_parts: 0, with_price: 0, make_without_price: 12 } } as never)!;
   assert.equal(none.head, "Make 12 parts in-house, buy 20");
   assert.equal(none.sub, "3 need a new machine · 10 can’t be made as drawn · 9 not checked · parts on your list, at their listed quantities");
@@ -373,4 +394,36 @@ test("while a run goes, rows waiting their turn say Queued and only rows being c
   const brass = row({ bucket: "checking", status: "pending", material: { declared: "C360 brass", class: null, note: "C360 brass isn't priced in ScaleCAD yet", name: null, mass_kg_each: null, mass_basis: null } });
   assert.equal(rowNotPricedLine(brass), "Not priced yet: C360 brass. Checking finds problems; it won’t give a price.");
   assert.equal(rowNotPricedLine(going), null);
+});
+
+test("zero, negative, missing and withheld prices cannot advertise a saving", () => {
+  const make = { process: "cnc_3axis", machine: "Mill", unit_cost_usd: 0.01, low_usd: null, high_usd: null };
+  const buy = { unit_cost_usd: 1.005 / 7, source: "parts_list" as const, text: "$1.005 per 7", process: null, same_process: false };
+  const saving = { each: (1.005 - 0.07) / 7, total: 0.94, vs: "parts_list" as const };
+  const part = row({ make, buy, saving, quantity: 7, unit_cost_usd: 0.01, total_cost_usd: 0.07 });
+  assert.equal(partLine(part).price, "$0.01 each · $0.07 for 7");
+  assert.equal(catalogSaving(part)?.total, 0.94);
+  assert.equal(catalogTotal(0.94), "$0.94");
+  assert.equal(catalogSaving({ ...part, bucket: "outside" }), null);
+  assert.equal(catalogSaving({ ...part, make: { ...make, unit_cost_usd: 0.50 } }), null);
+  assert.equal(compareLine(part), "Make $0.01 on your Mill · Buy $0.143571, your parts list's price · saves $0.133571 each");
+  for (const price of [0, -2, NaN, Infinity]) {
+    assert.equal(partLine(row({ unit_cost_usd: price })).price, "—");
+    assert.equal(compareLine({ ...part, buy: { ...buy, unit_cost_usd: price } }), "Make $0.01 on your Mill");
+    assert.equal(compareLine({ ...part, make: { ...make, unit_cost_usd: price } }), "Buy $0.143571, your parts list's price");
+    assert.doesNotMatch(compareLine({ ...part, saving: { ...saving, each: price } })!, /saves/);
+  }
+  assert.equal(compareLine({ ...part, price_withheld: "Finish incomplete" }), null);
+  assert.equal(partLine({ ...part, price_withheld: "Finish incomplete" }).price, "Withheld: Finish incomplete");
+  assert.doesNotMatch(compareLine({ ...part, tie: true })!, /saves/);
+  assert.doesNotMatch(compareLine({ ...part, buy: null })!, /saves/);
+  assert.doesNotMatch(compareLine({ ...part, buy: { ...buy, source: "model" } })!, /saves/);
+});
+
+test("a matched list row explains why the previous list price was excluded", () => {
+  const current = { usd_each: 0.025, source: "parts_list" as const, text: "$2.50 per 100", lot: { price_usd: 2.5, per: 100 } };
+  assert.equal(listPriceWarning(row({ current_price: current })), null);
+  const different = row({ current_price: current, saved_list_price_differs: true });
+  assert.match(listPriceWarning(different)!, /differs from this list.*excludes the saved list price/);
+  assert.match(listPriceWarning({ ...different, current_price: null })!, /no current price.*excludes the saved list price/);
 });

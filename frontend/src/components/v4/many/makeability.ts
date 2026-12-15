@@ -5,6 +5,7 @@
  * `node --test`. Unknown bucket keys and verdict strings get a neutral bucket
  * of their own instead of being folded into a known one.
  */
+import { unitDollars } from "../measurements.ts";
 import { PROCESS_NAME, processLabel } from "../process-names.ts";
 import { wallWords } from "../home/words.ts";
 
@@ -237,16 +238,15 @@ export function cheaperToBuyText(row: MakeRow): string {
 /** "$19.54 at 10", "Withheld", or "—". At the part's own quantity when the row carries it. Never invents a figure. */
 export function costLabel(row: MakeRow): string {
   const a = row.at_quantity;
-  const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   if (a) {
     const inside = (row.makeability?.verdict === "makeable_in_house" || row.makeability?.verdict === "makeable_with_secondary_op") && a.owned?.usd != null;
     const usd = inside ? a.owned!.usd : a.dfm_ready === false ? null : a.usd;
-    if (typeof usd === "number" && Number.isFinite(usd)) return `${money(usd)} at ${a.qty.toLocaleString("en-US")}`;
+    if (typeof usd === "number" && Number.isFinite(usd)) return `${unitDollars(usd)} at ${a.qty.toLocaleString("en-US")}`;
   }
   const c = unitCost(row);
   if (!c) return "—";
   if (c.withheld || c.usd == null) return c.withheld ? "Withheld" : "—";
-  const usd = `$${c.usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const usd = unitDollars(c.usd);
   return c.qty != null && c.qty > 1 ? `${usd} at ${c.qty.toLocaleString("en-US")}` : usd;
 }
 

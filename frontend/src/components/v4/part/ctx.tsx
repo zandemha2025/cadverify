@@ -38,6 +38,7 @@ export interface PartData {
   costError: string | null;
   machines: OwnedMachine[];
   context: PartContext | null;
+  contextError?: string | null;
   /** The conditions the shown prices were computed under. */
   runEnvironment: ServiceEnvironment | null;
   decisionId: string | null;
@@ -53,6 +54,19 @@ export interface PartData {
 export interface Toast {
   text: string;
   link?: { label: string; href: string };
+}
+
+export interface ShopUpdate {
+  before: CostReport;
+  machines: OwnedMachine[];
+  file?: File;
+}
+
+export interface RecheckOptions {
+  materialClass?: string;
+  orientation?: string | null;
+  qty?: number;
+  shop?: ShopUpdate;
 }
 
 export interface PartCtxValue {
@@ -87,7 +101,7 @@ export interface PartCtxValue {
   patchData: (p: Partial<PartData>) => void;
   /** Run the check again: from the file in memory, or ask for it. */
   /** Price it again from the kept file: in another material, or at a quantity the user typed (computed, not interpolated). */
-  recheck: (opts?: { materialClass?: string; qty?: number }) => void;
+  recheck: (opts?: RecheckOptions) => void;
   canRecheck: boolean;
   retryPrices: () => void;
   pickFile: () => void;

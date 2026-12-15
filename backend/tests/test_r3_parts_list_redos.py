@@ -106,7 +106,8 @@ def test_the_price_split_is_linear(hostile):
     ("12.40 per C", 0.124, "$12.40 per 100"), ("USD 5 /each", 5.0, "$5.00 each"), ("n/a", None, None),
 ])
 def test_price_cells_still_read_the_same(cell, usd, shown):
-    got_usd, got_shown = catalog_run_service._parse_price(cell, "", 2)
+    row, = catalog_run_service.parse_parts_list(_list("current price", cell))
+    got_usd, got_shown = row["current_price_usd"], row["current_price"]
     assert got_shown == shown
     assert got_usd == (pytest.approx(usd) if usd is not None else None)
 

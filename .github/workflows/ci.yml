@@ -460,6 +460,13 @@ jobs:
             ${{ runner.temp }}/release-model/*.log
             ${{ runner.temp }}/supplier-proof/control.log
             ${{ runner.temp }}/supplier-proof/base.txt
+            ${{ runner.temp }}/supplier-proof/stored.json
+            ${{ runner.temp }}/supplier-proof/checks.json
+            ${{ runner.temp }}/supplier-proof/quote-*.png
+            ${{ runner.temp }}/supplier-proof/receipt-*.png
+            ${{ runner.temp }}/supplier-proof/consent-*.png
+            ${{ runner.temp }}/supplier-proof/failure.png
+            ${{ runner.temp }}/supplier-proof/*.webm
           if-no-files-found: warn
 
       - name: Create a temporary email-link secret for the disposable app

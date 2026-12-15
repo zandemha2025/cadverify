@@ -1,5 +1,6 @@
 """Internal RFQ drafts cannot leave on a link or a ZIP. Run only on test Postgres."""
 import os
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
@@ -99,5 +100,82 @@ async def test_release_hold_survives_scheduled_marker_and_remains_revocable(kept
             row = (await client.get("/api/v1/share-links")).json()["links"][0]
             assert row["release_ready"] is False and row["can_switch_off"]
             assert (await client.delete(path + "/share")).status_code == 200
+    finally:
+        await _cleanup(w)
+
+
+async def test_only_the_signed_supplier_order_can_leave_the_workspace(kept, monkeypatch):  # noqa: F811
+    from src.services import rfq_package_service as rfq
+
+    w = await _seed()
+    base = "/api/v1/rfq-packages"
+    key = w["single"]
+
+    async def change_price(price, source):
+        async with eng.get_session_factory()() as db:
+            await db.execute(text(
+                "UPDATE part_contexts SET buy_price=jsonb_build_object("
+                "'usd_each', CAST(:price AS numeric), 'source', CAST(:source AS text)) WHERE org_id=:org"
+            ), {"price": Decimal(str(price)), "source": source, "org": w["org"]})
+            await db.commit()
+
+    try:
+        async with eng.get_session_factory()() as db:
+            await db.execute(text(
+                "UPDATE cost_decisions SET user_disposition='supplier', disposition_basis="
+                "jsonb_build_object('supplier',true,'quantity',100,'price_source','you','usd_each',0.004) "
+                "WHERE ulid=:key"
+            ), {"key": key})
+            await db.commit()
+        await change_price(.004, "you")
+        async with await _client(w) as client:
+            async def package(order, quantity=None):
+                body = {"decision_ids": [order], "include_raw_cad": True}
+                if quantity is not None:
+                    body["quantities"] = {order: quantity}
+                made = await client.post(base, json=body)
+                assert made.status_code == 201, made.text
+                return f'{base}/{made.json()["package"]["id"]}'
+
+            preview = await client.post(base + "/preview", json={"decision_ids": [key]})
+            assert preview.status_code == 200
+            line = preview.json()["items"][0]
+            assert (line["quantity"], line["quantity_source"]) == (100, "supplier_order")
+            ready = await package(key)
+            other = await package(w["rechecked"], 250)
+            wrong = await package(key, 500)
+            assert (await client.post(wrong + "/share", json={})).status_code == 409
+            link = (await client.post(ready + "/share", json={})).json()["share_url"]
+            unrelated = (await client.post(other + "/share", json={})).json()["share_url"]
+            assert (await client.get(link)).status_code == 200
+            assert (await client.get(link + "/cad/1")).status_code == 200
+
+            for amount, source in ((.004, "parts_list"), (.0049, "you")):
+                await change_price(amount, source)
+                for suffix in ("", "/download.zip", "/cad/1"):
+                    assert (await client.get(link + suffix)).status_code == 404
+                assert (await client.get(unrelated)).status_code == 200
+                assert (await client.get(ready + "/download.zip")).status_code == 409
+                assert (await client.post(ready + "/share", json={})).status_code == 409
+                assert (await client.get(ready)).json()["package"]["release_ready"] is False
+
+            draft = await package(key, 100)
+            await change_price(.004, "you")
+            assert (await client.post(draft + "/share", json={})).status_code == 409
+            assert (await client.get(link)).status_code == 200
+
+            async def change_during_render(*args, **kwargs):
+                await change_price(.005, "you")
+                return b"archive-content"
+
+            monkeypatch.setattr(rfq, "build_zip", change_during_render)
+            for path, status in ((link, 404), (ready, 409)):
+                await change_price(.004, "you")
+                result = await client.get(path + "/download.zip")
+                assert result.status_code == status and b"archive-content" not in result.content
+            assert (await client.delete(ready + "/share")).status_code == 200
+            await change_price(.004, "you")
+            assert (await client.get(link)).status_code == 410
+            assert (await client.get(unrelated)).status_code == 200
     finally:
         await _cleanup(w)

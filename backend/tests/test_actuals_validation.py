@@ -125,6 +125,30 @@ def test_totals_minutes_and_currency():
     assert rows[0].values["hours_each"] == 1.5 and rows[0].values["process"] == "cnc_turning"
 
 
+@pytest.mark.parametrize("column,value,quantity,expected", [
+    ("Unit cost", "0.00004", 100000, 0.00004),
+    ("Unit cost", "0.000125", 100000, 0.000125),
+    ("Total cost", "4.00", 100000, 0.00004),
+    ("Total cost", "1.00", 3, 1 / 3),
+    ("Total cost", "0.30", 3, 0.1),
+    ("Total cost", "1.00", 2_147_483_647, 1 / 2_147_483_647),
+])
+def test_invoice_preview_payload_and_comparison_keep_the_unit_price(column, value, quantity, expected):
+    _, _, (row,) = _rows(f"file,qty,{column},process,kind\nhousing.step,{quantity},{value},cnc mill,invoice\n")
+    assert row.status == "matched"
+    assert row.public(_parts())["values"]["cost_each"] == expected
+    payload = svc.to_payload(row)
+    assert payload["actual_unit_cost_usd"] == expected
+    result = acc.compare(payload, _record(_est("cnc_3axis", quantity, expected, 0.25)))
+    assert result["kind"] == "bought" and result["cost"]["error_pct"] == 0
+
+
+@pytest.mark.parametrize("quantity,total", [(10, "5e-324"), (1, "1e309"), (1, "0"), (2_147_483_648, "1")])
+def test_invoice_import_rejects_unstorable_unit_prices_and_invalid_quantities(quantity, total):
+    _, _, (row,) = _rows(f"file,qty,total cost,process,kind\nhousing.step,{quantity},{total},fdm,invoice\n")
+    assert row.status == "error" and row.values["cost_each"] is None
+
+
 def test_unknown_process_and_rows_without_one_are_asked():
     text = "file,qty,hours,process\nhousing.step,1,2,glorp\nhousing.step,2,2,\n"
     t, m, rows = _rows(text)
@@ -251,6 +275,51 @@ def _record(*ests, key="k"):
 def _actual(key, process="cnc_3axis", q=100, hours=None, cost=None, test=False):
     return {"id": f"gt-{key}-{q}", "evidence_sha256": key, "part_id": f"{key}.step", "process": process, "quantity": q,
             "actual_machine_hours": hours, "actual_unit_cost_usd": cost, "stand_in": test}
+
+
+@pytest.mark.parametrize("estimate,actual,formula", [
+    (0.014, 0.006, "$0.014 ÷ $0.006 − 1 = +133.3%"),
+    (0.004, 0.002, "$0.004 ÷ $0.002 − 1 = +100.0%"),
+    (0.00004, 0.00008, "$0.00004 ÷ $0.00008 − 1 = −50.0%"),
+    (0.0000015, 0.000001, "$0.0000015 ÷ $0.000001 − 1 = +50.0%"),
+    (0.0000145, 0.0000065, "$0.0000145 ÷ $0.0000065 − 1 = +123.1%"),
+    (0.1256755, 0.1256, "$0.125676 ÷ $0.1256 − 1 = +0.1%"),
+    (1.4e-12, 1.2e-12, "$1.4e-12 ÷ $1.2e-12 − 1 = +16.7%"),
+    (0.00000004, 0.00000006, "$0.00000004 ÷ $0.00000006 − 1 = −33.3%"),
+    (0.2355, 0.2225, "$0.2355 ÷ $0.2225 − 1 = +5.8%"),
+    (10.006, 10.004, "$10.006 ÷ $10.004 − 1 = +0.02%"),
+])
+def test_fractional_cent_comparison_survives_display_and_adjustment(estimate, actual, formula):
+    rec = _record(_est("cnc_3axis", 100, estimate, 0.25))
+    row = acc.compare(_actual("k", cost=actual), rec)
+    cost = row["cost"]
+    assert cost["actual"] == actual and cost["estimate"] == estimate
+    assert cost["low"] == estimate * 0.5 and cost["high"] == estimate * 1.5
+    assert cost["error_pct"] == round((estimate / actual - 1) * 100, 2)
+    assert cost["shown"]["formula"] == formula
+    entry = acc.proposal([row])["processes"][0]["cost"]
+    assert entry["factor"] == round(actual / estimate, 4) and entry["offer"] is False
+
+
+def test_unrepresentable_price_ratio_stays_out_of_the_adjustment():
+    row = acc.compare(_actual("k", cost=1e-310, hours=0.25), _record(_est("cnc_3axis", 100, 1, 0.25)))
+    assert row["hours"] is not None and row["cost"] is None
+    assert acc.proposal([row])["processes"][0]["cost"]["n"] == 0
+
+
+@pytest.mark.parametrize("estimate_s,actual_s,formula", [
+    (1, 2, "1.00 s ÷ 2.00 s − 1 = −50.0%"),
+    (0.25, 0.1, "0.25 s ÷ 0.10 s − 1 = +150.0%"),
+    (0.001, 0.002, "0.001 s ÷ 0.002 s − 1 = −50.0%"),
+])
+def test_short_cycles_never_round_to_zero_before_calibration(estimate_s, actual_s, formula):
+    rec = _record(_est("cnc_3axis", 100, 1.5, estimate_s / 3600))
+    row = acc.compare(_actual("k", hours=actual_s / 3600), rec)
+    entry = acc.proposal([row])["processes"][0]["hours"]
+    assert entry["factor"] == round(actual_s / estimate_s, 4) and entry["offer"] is False
+    assert row["hours"]["actual"] == actual_s / 3600
+    assert row["hours"]["estimate"] == estimate_s / 3600
+    assert row["hours"]["shown"]["formula"] == formula
 
 
 def test_error_is_estimate_over_actual_with_range_coverage():
@@ -398,3 +467,100 @@ async def test_served_hook_is_a_no_op_without_a_real_session():
     result = {"estimates": [_est("fdm", 100, 5.0, 1.0)]}
     assert await cal.apply_org_calibration(None, "org", result) is result
     assert await cal.apply_org_calibration(AsyncMock(), "org", result) is result
+
+
+def test_calibration_updates_the_right_grade_and_lot_even_when_prices_start_equal():
+    from copy import deepcopy
+
+    first = _est("fdm", 10, 10.0, 1.0, machine=2.0)
+    second = _est("fdm", 10, 10.0, 1.0, machine=6.0)
+    first["material"], second["material"] = "PLA", "PEEK"
+    other = dict(second, quantity=20, material="PLA")  # Same driver objects before serialization.
+    choice = {"process": "fdm", "unit_cost_usd": 10.0, "material": "PLA"}
+    decision = {
+        "recommendation": {"10": dict(choice), "20": dict(choice)},
+        "options": {10: {"in_house": dict(choice), "outside": None}},
+        "if_redesigned": {"10": dict(choice, material="PEEK")},
+    }
+    for estimates in ([first, second, other], [second, first, other], [other, second, first]):
+        source = {"estimates": estimates, "decision": decision}
+        before = deepcopy(source)
+        out = cal.overlay(source, {"fdm": {"hours": 1.5, "hours_parts": 8}}, calibration_id="C", applied_at=None)
+        d = out["decision"]
+        assert d["recommendation"]["10"]["unit_cost_usd"] == d["options"][10]["in_house"]["unit_cost_usd"] == 11
+        assert d["recommendation"]["20"]["unit_cost_usd"] == d["if_redesigned"]["10"]["unit_cost_usd"] == 13
+        assert source == before
+
+
+@pytest.mark.parametrize(("original", "factor", "adjusted"), [
+    (.0149, 1.2, .0179),
+    (.0149, 1.5, .0224),
+    (.0001, .25, .000025),
+    (.0001, 1.05, .000105),
+    (.004, 1.5, .006),
+    (26.17, 1.2, 31.404),
+])
+def test_adjusted_cost_price_lines_range_and_original_agree(original, factor, adjusted):
+    from decimal import Decimal
+    from src.costing.footing import printed_items
+
+    e = _est("cnc_3axis", 100, original, 1, machine=original)
+    side = {"process": "cnc_3axis", "unit_cost_usd": original, "low_usd": original * .5,
+            "high_usd": original * 1.5}
+    report = {"estimates": [e], "decision": {"recommendation": {100: dict(side)},
+                                             "options": {"100": {"in_house": dict(side)}}}}
+    out = cal.overlay(report, {"cnc_3axis": {"cost": factor, "cost_parts": 8}}, calibration_id="C", applied_at=None)
+    row, = out["estimates"]
+    assert row["unit_cost_usd"] == row["confidence"]["point_usd"] == adjusted
+    assert row["calibration"]["before"]["unit_cost_usd"] == e["unit_cost_usd"] == original
+    for pick in (out["decision"]["options"]["100"]["in_house"], out["decision"]["recommendation"][100]):
+        assert pick["unit_cost_usd"] == adjusted
+        assert pick["low_usd"] == row["confidence"]["low_usd"] > 0
+        assert pick["high_usd"] == row["confidence"]["high_usd"] > adjusted
+    amounts = printed_items(row["line_items"], adjusted)
+    assert sum(amounts.values()) == Decimal(str(adjusted))
+    assert set(amounts) == {"machine", "your_actuals"}
+    assert acc.raw_view(row)["cost"] == original
+
+
+def test_machine_adjustment_replays_small_original_variable_and_machine_costs():
+    from src.services.outbound import cost_record
+
+    e = _est("fdm", 100, .0001, 1.0, machine=.0001)
+    e["variable_cost_usd"] = .0001
+    out = cal.overlay({"estimates": [e]}, {"fdm": {"hours": .25, "hours_parts": 8, "cost": 2, "cost_parts": 8}},
+                      calibration_id="C", applied_at=None)
+    row, = out["estimates"]
+    assert row["unit_cost_usd"] == .00005
+    assert row["variable_cost_usd"] == .000025
+    assert row["line_items"] == {"machine": .000025, "your_actuals": .000025}
+    restored, = cost_record(out)["estimates"]
+    assert restored["variable_cost_usd"] == restored["unit_cost_usd"] == .0001
+    assert restored["line_items"] == {"machine": .0001}
+
+
+def test_moving_the_price_after_measurement_cannot_keep_the_measured_claim():
+    from src.services.calibration_service import overlay
+
+    row = dict(process="sls", quantity=12, unit_cost_usd=10, est_error_band_pct=35, confidence={
+        "validated": True, "method": "measured-residual", "n_samples": 4, "point_usd": 10.0,
+        "level": 0.80, "low_usd": 9.9, "high_usd": 10.1})
+    option = {"process": "sls", "unit_cost_usd": 10.0, "low_usd": 9.9, "high_usd": 10.1}
+    decision = {"options": {"12": {"outside": option}}}
+    result = overlay({"estimates": [row], "decision": decision}, {"sls": {"cost": 1.5, "cost_parts": 8}},
+                     calibration_id="shop-local", applied_at=None)
+    changed = result["estimates"][0]
+    assert changed["unit_cost_usd"] == 15 and row["confidence"]["validated"]
+    assert not changed["confidence"]["validated"]
+    assert changed["confidence"]["method"] == "assumption-band"
+    assert changed["confidence"]["low_usd"] == 9.75 and changed["confidence"]["high_usd"] == 20.25
+    moved = result["decision"]["options"]["12"]["outside"]
+    assert (moved["low_usd"], moved["high_usd"]) == (9.75, 20.25)
+
+
+def test_a_missing_before_value_cannot_calibrate_the_same_output_twice():
+    for marker in ({"id": "C"}, {"before": {}}, {"before": {"low_usd": 9}}, True):
+        rec = _record(_est("cnc_3axis", 100, 44.0, 3.9, calibration=marker))
+        row = acc.compare(_actual("k", hours=4.1, cost=40.0), rec)
+        assert row["hours"] is row["cost"] is None
+        assert "before calibration" in row["note"]
