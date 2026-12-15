@@ -144,6 +144,22 @@ async def test_explicit_currency_and_duplicate_labels_cannot_be_ignored(records)
     assert {row.source_type for row in await stored(w)} == {"demo", "actual"}
 
 
+async def test_qualified_invoice_currency_survives_preview_and_import(records):  # noqa: F811
+    client, w = records
+    labels = "Kind,Invoice Currency,PO CCY"
+    rows = [("foreign", 500, "invoice,SAR,SAR"), ("conflict", 300, "invoice,USD,AED"),
+            ("missing", 99, "invoice,,USD"), ("paid", 12.34, "invoice,USD,USD")]
+    preview = (await send(client, rows, labels=labels, route="/preview")).json()
+    assert [r["status"] for r in preview["rows"]] == ["error", "error", "error", "matched"]
+    assert not await stored(w)
+    result = (await send(client, rows, labels=labels, mapping=preview["mapping"],
+                         expected=preview["preview_sha256"])).json()
+    assert result["imported"] == result["bought"] == 1
+    assert len(result["not_imported"]) == 3
+    record, = await stored(w)
+    assert (record.source_type, record.actual_unit_cost_usd) == ("invoice", 12.34)
+
+
 async def test_changed_file_or_target_requires_fresh_preview(records):  # noqa: F811
     client, w = records
     original = [("incoming", 35, "actual")]

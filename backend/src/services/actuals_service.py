@@ -442,7 +442,7 @@ def _read_xlsx(data: bytes) -> list[tuple[int, list[str]]]:
 # Values
 # ---------------------------------------------------------------------------
 
-_OTHER_CURRENCY = re.compile(r"€|£|¥|₹|\b(EUR|GBP|JPY|CNY|INR|CAD|AUD|CHF|SEK|MXN|SAR|AED)\b", re.I)
+_OTHER_CURRENCY = re.compile(r"[€£¥₹]|(?:\b|_)(EUR|GBP|JPY|CNY|INR|CAD|AUD|CHF|SEK|MXN|SAR|AED)(?:\b|_)", re.I)
 
 
 def parse_number(raw: str) -> Optional[float]:
@@ -901,8 +901,7 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
         kinds.add(m.columns["kind"])
     test_flags = [i for i, key in enumerate(headers) if key in ("stand in", "synthetic", "training", "test only")]
     practice = m.test or _norm_header(MARKER) in headers
-    currencies = [i for i, key in enumerate(headers) if key in ("currency", "currency code", "cost currency",
-                                                               "price currency", "iso currency", "ccy")]
+    currencies = [i for i, key in enumerate(headers) if re.search(r"\b(currency|ccy)\b", key)]
     out: list[RowResult] = []
     for row, line in zip(table.rows, table.lines):
         errors: list[str] = []

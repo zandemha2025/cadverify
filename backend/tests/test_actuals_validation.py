@@ -125,6 +125,27 @@ def test_totals_minutes_and_currency():
     assert rows[0].values["hours_each"] == 1.5 and rows[0].values["process"] == "cnc_turning"
 
 
+@pytest.mark.parametrize("header,value", [
+    ("Invoice Currency", "SAR"), ("PO CCY", "AED"), ("Transaction currency code", ""),
+    ("Invoice_currency", "CAD"), ("Settlement Currency", "GBP"),
+])
+def test_declared_invoice_currency_is_checked_even_after_remapping(header, value):
+    text = (f"file,qty,process,kind,cost each,Currency,{header}\n"
+            f"housing.step,50,turning,invoice,500,USD,{value}\n"
+            "housing.step,50,turning,invoice,12.34,USD,usd\n")
+    for mapping in (None, {"columns": {"file_name": 0, "quantity": 1, "process": 2, "kind": 3, "cost_each": 4}}):
+        _, _, (blocked, usd) = _rows(text, mapping)
+        assert blocked.status == "error" and blocked.values["cost_each"] is None
+        assert "US dollars" in blocked.errors[0]
+        assert usd.status == "matched" and svc.to_payload(usd)["actual_unit_cost_usd"] == 12.34
+
+
+def test_currency_in_the_cost_header_survives_common_export_separators():
+    _, _, (row,) = _rows("file,qty,process,unit_cost_JPY\nhousing.step,50,turning,500\n")
+    assert row.status == "error" and row.values["cost_each"] is None
+    assert "US dollars" in row.errors[0]
+
+
 def test_unknown_process_and_rows_without_one_are_asked():
     text = "file,qty,hours,process\nhousing.step,1,2,glorp\nhousing.step,2,2,\n"
     t, m, rows = _rows(text)

@@ -8,6 +8,10 @@ Use the hosted **Backend Tests** and **Signed enterprise decisions** jobs on the
 2. In the [reconciliation tests](../../../../backend/tests/test_import_reconciliation.py), change one material, drawing configuration or annual volume. Repeat with the value missing on one side. Both offers remain available, but the comparison is withheld. A recorded award with different terms must fail. A withdrawal may identify just its original offer.
 3. Check that a price comparison for an earlier rules version stays in history and requires a new preview.
 
+## Invoice amounts
+
+In the [actuals import test](../../../../backend/tests/test_actuals_legacy_import.py), preview four invoice rows with **Invoice Currency** and **PO CCY**. Check the database before and after submitting the preview. Only the $12.34 row with two USD labels should appear. The row in SAR, conflicting labels and missing currency should each show an error. The importer does no currency conversion.
+
 ## Inspection reviews
 
 1. Check the failed lot in [imports-linked](../../../../scripts/enterprise/imports-linked-browser.mjs). A second authorized reviewer can lift the import hold. That action alone does not approve a part or release an order.

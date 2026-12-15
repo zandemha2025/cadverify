@@ -762,7 +762,8 @@
       }
     ],
     "tests": [
-      "backend/tests/test_actuals_history_pg.py::test_run_stays_bound_to_original_decision_and_outcome"
+      "backend/tests/test_actuals_history_pg.py::test_run_stays_bound_to_original_decision_and_outcome",
+      "backend/tests/test_actuals_legacy_import.py::test_qualified_invoice_currency_survives_preview_and_import"
     ],
     "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
   },
