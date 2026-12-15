@@ -807,23 +807,20 @@ def _chosen_route_error(disposition: str, estimate: dict) -> str | None:
     return None
 
 
-async def _supplier_basis(session: AsyncSession, d: CostDecision, quantity: int | None,
-                          prior: Any) -> dict:
+async def _supplier_basis(session: AsyncSession, d: CostDecision, quantity: int | None) -> dict:
     """What "Keep buying from our supplier" records: the quantity and today's price.
 
     ``{"supplier": True, "quantity", "usd_each", "price_source"}``. The price is
     the part's current price (typed on its Decision view, or from a catalog
     run's parts list), or None when none is known: the outcome stands without
-    one, it just has no figure. The quantity is the one decided at, else the
-    one recorded before, else the part's yearly quantity.
+    one, it just has no figure. For a first decision without an explicit
+    quantity, use the part's yearly quantity.
     """
     from src.services import part_context_service as pcs
 
     ctx = await pcs.get_context(session, d.org_id, d.mesh_hash) if d.mesh_hash else None
     price = getattr(ctx, "buy_price", None) if ctx is not None else None
     usd = price.get("usd_each") if isinstance(price, dict) else None
-    if quantity is None and isinstance(prior, dict):
-        quantity = prior.get("quantity")
     if quantity is None and ctx is not None:
         quantity = getattr(ctx, "annual_volume", None)
     return {"supplier": True, "quantity": int(quantity) if quantity else None,
@@ -879,7 +876,9 @@ async def set_disposition_owned(
     if disposition == "supplier":
         if process is not None:
             raise HTTPException(status_code=400, detail="Keep buying from our supplier names no process of ScaleCAD's")
-        basis = await _supplier_basis(session, d, quantity, previous_basis if previous == "supplier" else None)
+        # A note or retry must not silently replace a signed price with today’s price.
+        if previous != "supplier" or quantity is not None:
+            basis = await _supplier_basis(session, d, quantity)
     elif disposition is not None:
         if quantity is not None or process is not None or previous is None or previous_basis:
             prior = previous_basis if isinstance(previous_basis, dict) else {}
