@@ -19,7 +19,7 @@ import { unitDollars } from "../measurements";
 import { days, methodName, qtyWord, shortId, type DecideOption } from "./model";
 import { putDisposition, reloadDecision } from "./api";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
-import { enginePick, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice";
+import { decisionBody, enginePick, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice";
 import { SignOff } from "./signoff";
 import { mustHold, normalizeSpecs } from "./specs";
 import { hoursText, massText, routeResources, runLine } from "./resources";
@@ -191,7 +191,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     setErr(null);
     try {
       const wasSaved = isSaved;
-      const res = await putDisposition(id, { disposition: chosen.kind, note, quantity: p.q, process: chosen.route?.process, material: chosen.route?.material });
+      const res = await putDisposition(id, decisionBody(gov, chosen, p.q, note));
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
       if (!wasSaved) p.setCostPick(null);
       onNoteSaved(note);

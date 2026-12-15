@@ -8,6 +8,7 @@
  * under `node --test` (choice.test.ts). Every number is the engine's.
  */
 import type { CostDecisionGovernance, CostDecisionSummary, CostEstimate, CostOptionPair, CostOptionSide, CostPickBasis, CostReport } from "@/lib/api";
+import { supplierBasisMatches } from "../records/standing.ts";
 import { unitDollars } from "../measurements.ts";
 import { days, methodName, qtyWord, type DecideOption } from "./model.ts";
 import { isTie, tieMargin } from "./buy-price.ts";
@@ -68,11 +69,17 @@ export function isRecordedOption(gov: CostDecisionGovernance | null | undefined,
   const b = gov?.disposition_basis;
   if (!option || option.kind !== gov?.user_disposition || !b || !Number.isInteger(b.quantity) || b.quantity <= 0 || b.quantity !== q) return false;
   if (option.kind === "supplier") {
-    return b.supplier === true && (b.usd_each ?? null) === option.cost
-      && (b.price_source ?? null) === (option.priceSource ?? null);
+    return !gov?.supplier_basis_changed && supplierBasisMatches(b, option.cost, option.priceSource);
   }
   const r = option.route;
   return !!r && !!b.process && !!b.material && !b.supplier && r.process === b.process && r.material === b.material && r.quantity === b.quantity;
+}
+
+/** A note edit must not re-record a newer price while the part is open. */
+export function decisionBody(gov: CostDecisionGovernance | null | undefined, option: DecideOption, q: number, note: string) {
+  const outcome = { disposition: option.kind, note };
+  if (isRecordedOption(gov, option, q)) return outcome;
+  return { ...outcome, quantity: q, ...(option.route && { process: option.route.process, material: option.route.material }) };
 }
 
 /** The process the page follows at q: yours when you chose one, else ScaleCAD's pick. */

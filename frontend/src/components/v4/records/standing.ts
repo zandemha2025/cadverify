@@ -1,3 +1,5 @@
+import type { CostDispositionBasis } from "../../../lib/cost-disposition";
+
 /** A prior approval remains in the audit record after the price stops being current. */
 export type Standing = {
   is_stale?: boolean;
@@ -22,4 +24,16 @@ export function approvalWarning(record: Standing) {
 
 export function currentlyApproved(record: Standing): boolean {
   return record.approval_status === "approved" && !approvalWarning(record);
+}
+
+/** No recorded price is different from a record that never stored the price fields. */
+export function supplierBasisMatches(
+  basis: CostDispositionBasis | null | undefined,
+  amount: number | null,
+  source: CostDispositionBasis["price_source"],
+): boolean {
+  if (basis?.supplier !== true || !Number.isSafeInteger(basis.quantity) || basis.quantity <= 0) return false;
+  if (amount == null) return source == null && basis.usd_each === null && basis.price_source === null;
+  return Number.isFinite(amount) && amount > 0 && (source === "you" || source === "parts_list")
+    && basis.usd_each === amount && basis.price_source === source;
 }

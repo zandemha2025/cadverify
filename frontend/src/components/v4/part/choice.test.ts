@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseBody, earlierChoiceFrom, enginePick, followed, isChosen, isRecordedOption, pairAt, pickWhy, recordedChoice, sideLine } from "./choice.ts";
+import { chooseBody, decisionBody, earlierChoiceFrom, enginePick, followed, isChosen, isRecordedOption, pairAt, pickWhy, recordedChoice, sideLine } from "./choice.ts";
 import type { CostDecisionGovernance } from "@/lib/api";
 import type { DecideOption } from "./model.ts";
 
@@ -169,8 +169,8 @@ test("recorded state requires the exact outcome, process, material and quantity"
 });
 
 test("a supplier outcome must match its saved quantity and current entered price", () => {
-  const option: DecideOption = { id: "supplier", kind: "supplier", label: "Keep buying", sub: "", cost: 20, off: false, route: null };
-  const gov = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100, usd_each: 20 } } as CostDecisionGovernance;
+  const option: DecideOption = { id: "supplier", kind: "supplier", label: "Keep buying", sub: "", cost: 20, priceSource: "you", off: false, route: null };
+  const gov = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100, usd_each: 20, price_source: "you" } } as CostDecisionGovernance;
   assert.equal(isRecordedOption(gov, option, 100), true);
   assert.equal(isRecordedOption(gov, option, 1000), false);
   assert.equal(isRecordedOption(gov, { ...option, cost: 25 }, 100), false);
@@ -183,10 +183,10 @@ test("the saved supplier decision belongs to the recorded source, even when the 
     const gov = { user_disposition: "supplier", approval_status: "approved",
       disposition_basis: { supplier: true, quantity: 100000, usd_each: 0.025, price_source: from } } as CostDecisionGovernance;
     for (const source of ["parts_list", "you", null] as const) {
-      assert.equal(isRecordedOption(gov, { ...option, priceSource: source }, 100000), from === source);
+      assert.equal(isRecordedOption(gov, { ...option, priceSource: source }, 100000), from != null && from === source);
     }
   }
-  const unpriced = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100, usd_each: null } } as CostDecisionGovernance;
+  const unpriced = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100, usd_each: null, price_source: null } } as CostDecisionGovernance;
   assert.equal(isRecordedOption(unpriced, { ...option, cost: null }, 100), true);
   assert.equal(isRecordedOption(unpriced, option, 100), false);
 });
@@ -200,4 +200,22 @@ test("a choice on an earlier check of the part is offered on the new record", ()
   assert.deepEqual(earlierChoiceFrom(recs, "NEW"), { process: "fdm", material: "PLA", quantity: 100, kind: "inhouse", at: "2026-10-20T10:00:00Z", recordId: "OLD" });
   assert.equal(earlierChoiceFrom(recs, "OLD"), null, "the record on screen is not an earlier one");
   assert.equal(earlierChoiceFrom([], null), null);
+});
+
+test("an outdated supplier choice cannot sign the current terms or overwrite a note's price", () => {
+  const option: DecideOption = { id: "supplier", kind: "supplier", label: "Keep buying", sub: "", cost: 0.004, priceSource: "you", off: false, route: null };
+  const saved = { user_disposition: "supplier", approval_status: "approved",
+    disposition_basis: { supplier: true, quantity: 100, usd_each: 0.004, price_source: "you" } } as CostDecisionGovernance;
+  assert.deepEqual(decisionBody(saved, option, 100, "Check"), { disposition: "supplier", note: "Check" });
+  for (const changed of [{ ...saved, supplier_basis_changed: true }, { ...saved, disposition_basis: null }]) {
+    assert.equal(isRecordedOption(changed, option, 100), false);
+    assert.deepEqual(decisionBody(changed, option, 100, "Check"), { disposition: "supplier", note: "Check", quantity: 100 });
+  }
+  assert.deepEqual(decisionBody(saved, option, 200, "Check"), { disposition: "supplier", note: "Check", quantity: 200 });
+  const blank = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100 } } as CostDecisionGovernance;
+  assert.equal(isRecordedOption(blank, { ...option, cost: null, priceSource: null }, 100), false);
+  for (const cost of [0, NaN, -1, Infinity]) {
+    const bad = { ...saved, disposition_basis: { ...saved.disposition_basis!, usd_each: cost } };
+    assert.equal(isRecordedOption(bad, { ...option, cost }, 100), false);
+  }
 });
