@@ -420,11 +420,17 @@
   "S11": {
     "title": "Service levels and release recovery",
     "source": "docs/enterprise/trust.md#L94",
-    "shows": "A stale worker stops the simulated rollout. The old API serves a held link in the rollback drill. Replay fails if the old API takes traffic or the hold disappears. The downgrade tests simulate occupied tables for migrations 0066 through 0076.",
+    "shows": "A stale worker blocks admission. Only the isolated legacy service reads the held link. A separate compatible build preserves later writes on the primary. After restore it serves the checkpoint, keeps the hold and handles a new upload on the second cluster.",
     "browser": [],
     "tests": [
       "scripts/enterprise/test_rollout_sequence.py::SequenceTests.test_partial_resume_requires_independent_migration_and_worker_evidence",
       "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_legacy_hold_survives_restart_but_old_api_is_diagnostic_only",
+      "scripts/enterprise/test_release_checkpoint.py::DrainTests.test_each_busy_source_and_queue_change_stops_checkpoint",
+      "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_restore_rejects_changed_marker_and_schema",
+      "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_missing_source_for_one_of_two_records_stops_the_drill",
+      "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_distinguish_in_place_fallback_and_fresh_restore",
+      "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_distinct_executable_sources_same_dependencies_and_migrations",
+      "scripts/enterprise/test_recovery_receipt.py::CaptureTests.test_rehashed_release_needs_a_complete_and_independent_restore",
       "scripts/enterprise/test_release_migrations.py::Guards.test_assert_empty_under_exclusive_lock_before_first_drop"
     ],
     "gap": "Rehearse provider rollback under load and collect 30 days of service measurements."

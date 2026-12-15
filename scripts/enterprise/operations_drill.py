@@ -13,10 +13,13 @@ from tempfile import TemporaryDirectory, mkdtemp
 
 import incident_review
 import recovery_receipt
+import release_checkpoint
 import release_shares
 from incident_review import encode, recovery_checks
 from release_identity import (
     INTERMEDIATE_SCHEMA,
+    MIGRATIONS,
+    RECOVERY,
     PRIOR,
     PRIOR_SCHEMA,
     WORKER_SCHEMA,
@@ -38,6 +41,8 @@ PHASES = {
     "drained": ("candidate", "candidate", "candidate", "candidate"),
     "rollback": ("prior", "prior", "prior", "candidate"),
     "recovered": ("candidate", "candidate", "candidate", "candidate"),
+    "fallback": ("recovery", "recovery", "recovery", "recovery"),
+    "restored": ("recovery", "recovery", "recovery", "recovery"),
 }
 FILES = ("recovery-*.json", "postgres-restore-drill-*.json", "incident.json", "release-*.json")
 ERRORS = (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError, RecursionError, OverflowError)
@@ -60,6 +65,51 @@ def _worker_observed(probe, manifest, seen):
             and _hash(probe.get("source_sha256")) and probe["source_sha256"] == manifest.get("worker_source_sha256"))
 
 
+def compatible_builds(receipt):
+    """Only accept three distinct builds, with the recovery build on the reviewed migration tree."""
+    builds = [receipt.get(k) for k in ("prior", "candidate", "recovery")]
+    if not all(isinstance(m, dict) for m in builds):
+        return False
+    _, candidate, recovery = builds
+    if (recovery.get("release") != RECOVERY or recovery.get("schema") != WORKER_SCHEMA
+            or recovery.get("migrations") != MIGRATIONS or candidate.get("migrations") != MIGRATIONS):
+        return False
+    for key in ("requirements_lock", "frontend_lock"):
+        if not _hash(candidate.get(key)) or candidate[key] != recovery.get(key):
+            return False
+    for key in ("release", "api_source_tree", "web_source_tree", "web_app_tree",
+                "worker_source_sha256", "web_build_sha256"):
+        values = [m.get(key) for m in builds]
+        size = 64 if key.endswith("sha256") else 40
+        if (not all(isinstance(v, str) and re.fullmatch(f"[a-f0-9]{{{size}}}", v) for v in values)
+                or len(set(values)) != len(values)):
+            return False
+    return True
+
+
+def _sweeps_observed(sweeps):
+    return (isinstance(sweeps, dict) and sweep_ok(sweeps.get("startup"), 1)
+            and sweep_ok(sweeps.get("direct"), 0) and sweeps.get("advanced_once") is True)
+
+
+def _result_matches(receipt):
+    pairs = {"rollback_result": "candidate_result", "expanded_read": "prior_result",
+             "fallback_result": "candidate_result", "fallback_later": "rollback_write",
+             "restored_result": "candidate_result", "restored_prior": "prior_result"}
+    if any(encode(receipt.get(a)) != encode(receipt.get(b)) for a, b in pairs.items()):
+        return False
+    results = [receipt.get(k) for k in ("prior_result", "compatible_result", "expanded_write",
+                                        "candidate_result", "rollback_write", "restored_write")]
+    if not all(isinstance(r, dict) and type(r.get("analysis_id")) is int and r["analysis_id"] > 0
+               and type(r.get("persisted_rows")) is int and r["persisted_rows"] == 1
+               and _hash(r.get("csv_sha256")) and _hash(r.get("mesh_sha256")) for r in results):
+        return False
+    # The two clusters can allocate the same next ID to two different uploads.
+    ids = [r["analysis_id"] for r in results]
+    return (len(set(ids[:-1])) == 5 and ids[-1] not in ids[:-2]
+            and len({r["mesh_sha256"] for r in results}) == 6)
+
+
 def release_checks(receipt, sha):
     issues = []
     if (
@@ -80,15 +130,23 @@ def release_checks(receipt, sha):
         issues.append("scope_or_outstanding_approval")
     if not release_shares.verified(receipt.get("legacy_shares")):
         issues.append("legacy_shares")
-    sweeps = receipt.get("sweeps")
-    if (
-        not isinstance(sweeps, dict)
-        or not sweep_ok(sweeps.get("startup"), 1)
-        or not sweep_ok(sweeps.get("direct"), 0)
-        or sweeps.get("advanced_once") is not True
-    ):
+    if not _sweeps_observed(receipt.get("sweeps")):
         issues.append("release_sweep")
-    for key in ("prior", "candidate"):
+    if not _sweeps_observed(receipt.get("restored_sweeps")):
+        issues.append("restored_sweeps")
+    if (not release_checkpoint.verified(receipt.get("checkpoint"))
+            or receipt["checkpoint"]["sources"] != 4
+            or not release_checkpoint.confirmed_drained(receipt.get("source_drain"))
+            or not release_checkpoint.confirmed_drained(receipt.get("restored_drain"))):
+        issues.append("checkpoint")
+    if encode(receipt.get("isolation")) != encode({"later_on_primary": 1, "later_on_restore": 0,
+                                                   "fresh_on_primary": 0, "fresh_on_restore": 1}):
+        issues.append("isolation")
+    if not compatible_builds(receipt):
+        issues.append("recovery_build")
+        if not isinstance(receipt.get("recovery"), dict):
+            return issues
+    for key in ("prior", "candidate", "recovery"):
         manifest = receipt[key]
         web = manifest.get("web_probe") or {}
         if (
@@ -115,9 +173,9 @@ def release_checks(receipt, sha):
         obs = observations[phase]
         expected_http = 503 if not worker else 200
         expected_workers = receipt[worker]["release"] if worker else None
-        expected_admission = phase in ("prior", "aligned", "drained", "recovered")
+        expected_admission = phase in ("prior", "aligned", "drained", "recovered", "fallback", "restored")
         head = receipt[schema]["schema"]
-        target = PRIOR if api == worker == "prior" else sha
+        target = receipt[api]["release"] if api == worker else sha
         admitted = release_ready(obs, target, head, rehearsal=True)
         if target == PRIOR and head != PRIOR_SCHEMA:
             if not admitted:
@@ -128,9 +186,9 @@ def release_checks(receipt, sha):
             issues.append("web_identity:" + phase)
         if "worker_probe" not in obs or not _worker_observed(obs["worker_probe"], receipt.get(worker), seen):
             issues.append("worker_identity:" + phase)
-        if api == "candidate" and (
+        if api != "prior" and (
             obs.get("reported_schema") != head or "heartbeat_release" not in obs
-            or obs["heartbeat_release"] != (sha if worker == "candidate" else None)
+            or obs["heartbeat_release"] != (receipt[api]["release"] if worker == api else None)
         ):
             issues.append("health_identity:" + phase)
         if (
@@ -152,7 +210,7 @@ def release_checks(receipt, sha):
     rollback = observations["rollback"]
     recovered = observations["recovered"]
     if (observations["stopped"]["depth"] != 0 or observations["backlog"]["depth"] < 1
-            or recovered["depth"] != 0
+            or any(observations[phase]["depth"] != 0 for phase in ("recovered", "fallback", "restored"))
             or observations["drained"]["depth"] != 0 or rollback["depth"] != 0):
         issues.append("queue")
     startup = receipt.get("rollback_startup")
@@ -167,25 +225,17 @@ def release_checks(receipt, sha):
                 < utc(recovered["web_started_at"]) <= utc(recovered["observed_at"]))
     ):
         issues.append("rollback_startup")
-    for phase in ("prior", "candidate", "rollback"):
+    for earlier, later in (("recovered", "fallback"), ("fallback", "restored")):
+        start = observations[later].get("web_started_at")
+        if not start or not (utc(observations[earlier]["observed_at"]) < utc(start)
+                             <= utc(observations[later]["observed_at"])):
+            issues.append("restore_sequence")
+    for phase in ("prior", "candidate", "rollback", "fallback", "restored"):
         if receipt.get("proxy", {}).get(phase) != {
             "anonymous_http": 401, "session_http": 200, "csv_sha256": receipt[phase + "_result"]["csv_sha256"]
         }:
             issues.append("proxy:" + phase)
-    results = [
-        receipt[key] for key in ("prior_result", "compatible_result", "expanded_write", "candidate_result", "rollback_write")
-    ]
-    if (
-        receipt["rollback_result"] != receipt["candidate_result"]
-        or receipt["expanded_read"] != receipt["prior_result"]
-        or len({r["analysis_id"] for r in results}) != 5
-        or any(
-            type(r["analysis_id"]) is not int
-            or r["persisted_rows"] != 1
-            or not re.fullmatch("[a-f0-9]{64}", r["csv_sha256"])
-            for r in results
-        )
-    ):
+    if not _result_matches(receipt):
         issues.append("result_or_duplicate")
     sample = receipt["diagnostic"]
     end = utc(sample["minute"]) + timedelta(minutes=1)
@@ -225,7 +275,19 @@ def _incident_controls(recovery, side, incident):
     return len(controls)
 
 
-def recovery_summary(directory, identity):
+def _workflow(identity):
+    return dict(zip(("commit", "tree", "run_id", "run_attempt"), identity, strict=True))
+
+
+def recovery_summary(directory, identity, release_report, release_sha256):
+    if (
+        not isinstance(release_report, dict)
+        or release_report.get("identity") != _workflow(identity)
+        or not _hash(release_sha256)
+        or digest(encode(release_report)) != release_sha256
+        or release_checks(release_report, identity[0])
+    ):
+        raise ValueError("Incomplete release or restore rehearsal")
     files = inventory(directory, bundle=False)
     report, side, incident = read_receipts(directory, FILES[:3])
     run = side["run_id"]
@@ -238,6 +300,7 @@ def recovery_summary(directory, identity):
     ):
         raise ValueError("Incomplete recovery or incident evidence")
     checks = {
+        "S11": recovery_receipt.release_counts(release_report),
         "S09": {
             "Restored tables reconciled": len(incident["comparison"]["consistent"]),
             "Restrictions replayed": sum(report["earlier_restrictions_replayed"].values()),
@@ -253,7 +316,8 @@ def recovery_summary(directory, identity):
     }
     if inventory(directory, bundle=False) != files:
         raise ValueError("Recovery receipts changed during review")
-    return recovery_receipt.summary(*identity, digest(encode(files)), checks)
+    joined = digest(encode({"tenant": files, "release": release_sha256}))
+    return recovery_receipt.summary(*identity, joined, checks)
 
 
 def _identity(expected):
@@ -286,14 +350,54 @@ def _capture(directory):
     )
 
 
+def _rehearse_release(folder, identity):
+    # Keep the database lab, generated files and all subprocess output in one private job.
+    import release_drill
+
+    revision = identity[0]
+    release_drill.run(folder, candidate=revision, identity=_workflow(identity))
+    report = release_drill.verify(folder, revision)
+    with (folder / "verified").open("x", encoding="ascii") as destination:
+        destination.write(digest(encode(report)))
+
+
+def _capture_release(directory, identity):
+    directory.mkdir(mode=0o700)
+    child = subprocess.run(
+        [sys.executable, "-B", "-c",
+         "import sys; from pathlib import Path; from operations_drill import _rehearse_release; "
+         "_rehearse_release(Path(sys.argv[1]), sys.argv[2:])", str(directory), *identity],
+        cwd=Path(__file__).resolve().parent, env={"PATH": os.environ["PATH"]},
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    names = inventory(directory, bundle=False)
+    reports = [name for name in names if re.fullmatch(r"release-[a-f0-9]{12}[.]json", name)]
+    if len(reports) != 1:
+        raise ValueError("Missing or ambiguous release receipt")
+    report = load(directory / reports[0])
+    if child.returncode:
+        # Only a fixed phase name can reach the hosted log, even if the child failed.
+        last = next((label for label in reversed(PHASES) if label in report.get("observations", {})), "setup")
+        print("Release rehearsal stopped after", last, file=sys.stderr)
+        raise ValueError("Private release rehearsal incomplete")
+    if set(names) != {reports[0], "verified"}:
+        raise ValueError("Unexpected private release files")
+    pin = (directory / "verified").read_text(encoding="ascii")
+    if pin != digest(encode(report)) or inventory(directory, bundle=False) != names:
+        raise ValueError("The private report changed after replay")
+    return report, pin
+
+
 def hosted_recovery(output, expected):
     identity = _identity(expected)
     if output.exists() or output.is_symlink():
         raise ValueError("Use a fresh recovery output")
     with TemporaryDirectory(prefix="sc-private-receipts-") as temp:
-        directory = Path(temp)
-        _capture(directory)
-        summary = recovery_summary(directory, identity)
+        tenant = Path(temp) / "tenant"
+        tenant.mkdir(mode=0o700)
+        _capture(tenant)
+        report, pin = _capture_release(Path(temp) / "release", identity)
+        summary = recovery_summary(tenant, identity, report, pin)
     recovery_receipt.verify_summary(summary, *_identity(expected))
     with output.open("xb") as file:
         file.write(encode(summary))
@@ -403,7 +507,7 @@ def main():
     commands = parser.add_subparsers(dest="mode", required=True)
     run = commands.add_parser("run")
     run.add_argument("--output", required=True, type=Path)
-    recovery = commands.add_parser("recovery", help="Check S09/S10 in a disposable hosted job")
+    recovery = commands.add_parser("recovery", help="Check S09 through S11 in a disposable hosted job")
     recovery.add_argument("--output", required=True, type=Path)
     recovery.add_argument("--expect", required=True)
     check = commands.add_parser("verify")

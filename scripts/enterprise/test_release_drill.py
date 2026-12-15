@@ -15,11 +15,15 @@ from unittest.mock import patch
 
 import httpx
 import operations_report
+import release_drill as drill
 import release_shares
+from release_quiescence import COUNTS
 from operations_drill import PHASES, release_checks
 from release_drill import prior_migration_refusal, proxy_result, startup_sweep, verify, verify_sweeps, wait_until_empty, web_environment
 from release_identity import (
     INTERMEDIATE_SCHEMA,
+    MIGRATIONS,
+    RECOVERY,
     PRIOR,
     PRIOR_SCHEMA,
     PRIOR_WEB,
@@ -59,12 +63,12 @@ def example(prior_web=PRIOR_WEB):
         "legacy_shares": {
             phase: {
                 "rows_sha256": "d" * 64,
-                "hold": phase in ("held", "rollback", "recovered"),
+                "hold": phase in ("held", "rollback", "recovered", "fallback", "restored"),
                 "http": [404 if denied else 200, 200],
                 "body_sha256": [None if denied else "e" * 64, "f" * 64],
             }
             for phase, denied in (("prior", False), ("aligned", False), ("held", True),
-                                  ("rollback", False), ("recovered", True))
+                                  ("rollback", False), ("recovered", True), ("fallback", True), ("restored", True))
         },
         "rollback_startup": {
             "exit_code": 255,
@@ -82,7 +86,8 @@ def example(prior_web=PRIOR_WEB):
         "diagnostic": sample,
         "illustrative_window": window([sample], start + timedelta(minutes=1), 60000),
     }
-    for key, commit, schema, sign in [("prior", PRIOR, PRIOR_SCHEMA, "a"), ("candidate", SHA, HEAD, "b")]:
+    for key, commit, schema, sign in (("prior", PRIOR, PRIOR_SCHEMA, "a"), ("candidate", SHA, HEAD, "b"),
+                                       ("recovery", RECOVERY, HEAD, "c")):
         web_commit = prior_web if key == "prior" else commit
         data[key] = {
             "release": commit,
@@ -91,7 +96,10 @@ def example(prior_web=PRIOR_WEB):
             "requirements_lock": "a" * 64,
             "image_digests": None,
             "signed_build_provenance": None,
-            "frontend_lock": sign * 64,
+            "frontend_lock": ("a" if key == "prior" else "b") * 64,
+            "migrations": ("a" * 40 if key == "prior" else MIGRATIONS),
+            "api_source_tree": sign * 40,
+            "web_app_tree": sign * 40,
             "worker_source_sha256": sign * 64,
             "web_build_sha256": sign * 64,
             "web_source_tree": sign * 40,
@@ -111,11 +119,11 @@ def example(prior_web=PRIOR_WEB):
             "web": data[web]["web_release"],
             "api": data[api]["release"],
             "worker": probe["release"] if probe else None,
-            "reported_schema": HEAD if api == "candidate" else None,
-            "heartbeat_release": SHA if api == worker == "candidate" else None,
+            "reported_schema": HEAD if api != "prior" else None,
+            "heartbeat_release": data[api]["release"] if api == worker != "prior" else None,
             "schema": data[schema]["schema"],
-            "observed_at": (start + timedelta(seconds={"rollback": 3, "recovered": 5}.get(phase, 0))).isoformat(),
-            "web_started_at": (start + timedelta(seconds={"rollback": 2, "recovered": 4}.get(phase, 0))).isoformat(),
+            "observed_at": (start + timedelta(seconds={"rollback": 3, "recovered": 5, "fallback": 7, "restored": 9}.get(phase, 0))).isoformat(),
+            "web_started_at": (start + timedelta(seconds={"rollback": 2, "recovered": 4, "fallback": 6, "restored": 8}.get(phase, 0))).isoformat(),
             "depth": int(phase == "backlog"),
             "web_probe": deepcopy(data[web]["web_probe"]),
             "worker_probe": probe,
@@ -124,22 +132,96 @@ def example(prior_web=PRIOR_WEB):
             "health_http": status,
             "deep_http": status,
             "admitted": phase
-            in {"prior", "aligned", "drained", "recovered"},
+            in {"prior", "aligned", "drained", "recovered", "fallback", "restored"},
         }
     for i, key in enumerate(
         ("prior_result", "compatible_result", "expanded_write", "candidate_result", "rollback_write")
     ):
-        data[key] = {"analysis_id": i + 1, "persisted_rows": 1, "csv_sha256": f"{i:064x}"}
+        data[key] = {"analysis_id": i + 1, "persisted_rows": 1, "csv_sha256": f"{i:064x}", "mesh_sha256": f"{i + 20:064x}"}
     data["expanded_read"] = dict(data["prior_result"])
     data["rollback_result"] = dict(data["candidate_result"])
+    data["checkpoint"] = {"files": 6, "sources": 4, "schema": HEAD, "marker_sha256": "e" * 64,
+                          "files_sha256": "c" * 64, "dump_sha256": "a" * 64}
+    data["source_drain"] = dict.fromkeys(COUNTS, 0)
+    data["restored_drain"] = dict.fromkeys(COUNTS, 0)
+    data["restored_sweeps"] = deepcopy(data["sweeps"])
+    data["fallback_result"] = dict(data["candidate_result"])
+    data["fallback_later"] = dict(data["rollback_write"])
+    data["restored_prior"] = dict(data["prior_result"])
+    data["restored_result"] = dict(data["candidate_result"])
+    # A fresh cluster can reuse a later ID. Distinguish the bytes on the two branches of history.
+    data["restored_write"] = {"analysis_id": 5, "persisted_rows": 1,
+                              "mesh_sha256": "a" * 64, "csv_sha256": "b" * 64}
+    data["isolation"] = {"later_on_primary": 1, "later_on_restore": 0,
+                         "fresh_on_primary": 0, "fresh_on_restore": 1}
     data["proxy"] = {
         key: {"anonymous_http": 401, "session_http": 200, "csv_sha256": data[key + "_result"]["csv_sha256"]}
-        for key in ("prior", "candidate", "rollback")
+        for key in ("prior", "candidate", "rollback", "fallback", "restored")
     }
     return data
 
 
 class ReleaseReviewTests(unittest.TestCase):
+    def test_the_previous_rehearsal_is_insufficient_without_recovery(self):
+        data = example()
+        data.pop("recovery", None)
+        self.assertIn("recovery_build", release_checks(data, SHA))
+
+    def test_distinct_executable_sources_same_dependencies_and_migrations(self):
+        for key in ("requirements_lock", "frontend_lock", "migrations", "web_source_tree", "web_app_tree",
+                    "api_source_tree", "worker_source_sha256", "web_build_sha256", "release"):
+            with self.subTest(key=key):
+                data = example()
+                compatible = key in ("requirements_lock", "frontend_lock", "migrations")
+                data["recovery"][key] = "different" if compatible else data["candidate"][key]
+                self.assertIn("recovery_build", release_checks(data, SHA))
+        for key in ("release", "worker_source_sha256", "web_build_sha256"):
+            data = example()
+            data["recovery"][key] = data["prior"][key]
+            self.assertIn("recovery_build", release_checks(data, SHA))
+        data = example()
+        data["candidate"]["migrations"] = data["recovery"]["migrations"] = "a" * 40
+        self.assertIn("recovery_build", release_checks(data, SHA))
+
+    def test_distinguish_in_place_fallback_and_fresh_restore(self):
+        self.assertTrue({"fallback", "restored"} <= PHASES.keys())
+        data = example()
+        self.assertEqual(release_checks(data, SHA), [])
+        for path, bad, code in (
+            (("observations", "restored", "heartbeat_release"), SHA, "health_identity:restored"),
+            (("observations", "restored", "web_started_at"), data["at"], "restore_sequence"),
+            (("observations", "fallback", "admitted"), False, "traffic:fallback"),
+            (("observations", "restored", "depth"), 1, "queue"),
+            (("observations", "restored", "worker_probe"), data["observations"]["fallback"]["worker_probe"],
+             "worker_identity:restored"),
+            (("restored_sweeps", "direct", "checked"), 1, "restored_sweeps"),
+            (("restored_sweeps", "startup", "checked"), True, "restored_sweeps"),
+            (("checkpoint", "files_sha256"), "lost", "checkpoint"),
+            (("checkpoint", "sources"), 3, "checkpoint"),
+            (("restored_drain", "uploads"), 1, "checkpoint"),
+            (("source_drain", "queue_after"), False, "checkpoint"),
+            (("isolation", "later_on_restore"), 1, "isolation"),
+            (("isolation", "later_on_restore"), False, "isolation"),
+            (("isolation", "fresh_on_primary"), 1, "isolation"),
+            (("fallback_result", "persisted_rows"), 2, "result_or_duplicate"),
+            (("fallback_later", "csv_sha256"), "e" * 64, "result_or_duplicate"),
+            (("restored_prior", "analysis_id"), 2, "result_or_duplicate"),
+            (("restored_result", "mesh_sha256"), "f" * 64, "result_or_duplicate"),
+            (("restored_write", "analysis_id"), data["candidate_result"]["analysis_id"], "result_or_duplicate"),
+            (("restored_write", "mesh_sha256"), data["rollback_write"]["mesh_sha256"], "result_or_duplicate"),
+        ):
+            with self.subTest(path=path, bad=bad):
+                broken = deepcopy(data)
+                parent = broken
+                for key in path[:-1]:
+                    parent = parent[key]
+                parent[path[-1]] = bad
+                self.assertIn(code, release_checks(broken, SHA))
+        for key in ("restored_drain", "source_drain", "checkpoint", "restored_sweeps", "isolation", "restored_write"):
+            broken = deepcopy(data)
+            del broken[key]
+            self.assertTrue(release_checks(broken, SHA), key)
+
     def test_legacy_hold_survives_restart_but_old_api_is_diagnostic_only(self):
         data = example()
         self.assertEqual(release_checks(data, SHA), [])
@@ -155,6 +237,10 @@ class ReleaseReviewTests(unittest.TestCase):
             ("rollback", "hold", False),
             ("recovered", "http", [200, 200]),
             ("recovered", "http", [404, 404]),
+            ("fallback", "http", [200, 200]),
+            ("restored", "http", [200, 200]),
+            ("restored", "http", [404, 404]),
+            ("restored", "rows_sha256", "a" * 64),
             ("recovered", "body_sha256", [None, "c" * 64]),
         ):
             with self.subTest(phase=phase, key=key, value=value):
@@ -243,7 +329,7 @@ class ReleaseReviewTests(unittest.TestCase):
         self.assertIn("rollback_startup", release_checks(data, SHA))
 
     def test_each_web_session_download_must_match_the_persisted_batch(self):
-        for phase in ("prior", "candidate", "rollback"):
+        for phase in ("prior", "candidate", "rollback", "fallback", "restored"):
             for key, value in (("anonymous_http", 200), ("session_http", 503), ("csv_sha256", "f" * 64)):
                 with self.subTest(phase=phase, field=key):
                     data = example()
@@ -255,16 +341,29 @@ class ReleaseReviewTests(unittest.TestCase):
 
     def test_report_describes_the_isolated_rollback_only_after_a_proven_restart(self):
         sample = example()
-        summary = operations_report.rollback_summary(sample)
+        summary = operations_report.rollback_summary(sample, SHA)
         self.assertIn("uvicorn", summary)
         self.assertIn("incident hold", summary)
         self.assertIn("kept traffic closed", summary)
         for key in ("rollback_startup", "observations", "proxy", "rollback_result", "legacy_shares"):
             data = deepcopy(sample)
             del data[key]
-            self.assertNotIn("uvicorn", operations_report.rollback_summary(data))
+            self.assertNotIn("uvicorn", operations_report.rollback_summary(data, SHA))
         sample["observations"]["rollback"]["admitted"] = True
-        self.assertNotIn("uvicorn", operations_report.rollback_summary(sample))
+        self.assertNotIn("uvicorn", operations_report.rollback_summary(sample, SHA))
+
+    def test_independent_restore_requires_more_than_a_candidate_restart(self):
+        sample = example()
+        summary = operations_report.rollback_summary(sample, SHA)
+        self.assertIn("second cluster", summary)
+        self.assertNotIn("second cluster", operations_report.rollback_summary(sample, "e" * 40))
+        self.assertIn("later write", summary)
+        for key in ("checkpoint", "fallback_later", "restored_drain", "restored_sweeps", "isolation"):
+            changed = deepcopy(sample)
+            del changed[key]
+            self.assertNotIn("second cluster", operations_report.rollback_summary(changed, SHA))
+        sample["observations"]["restored"]["admitted"] = False
+        self.assertNotIn("second cluster", operations_report.rollback_summary(sample, SHA))
 
     def test_replay_rejects_a_different_revision_or_ambiguous_receipt(self):
         with tempfile.TemporaryDirectory() as root, patch("release_drill.git", return_value="c" * 40):
@@ -383,6 +482,41 @@ class ReleaseReviewTests(unittest.TestCase):
 
 
 class ObservationsTests(unittest.TestCase):
+    def test_recovery_reuses_the_archive_without_reusing_the_primary_store(self):
+        release = object.__new__(drill.Release)
+        release.sha, release.cwd = RECOVERY, Path("/archive/backend")
+        release.manifest = {"release": RECOVERY}
+        primary = {"DATABASE_URL": "primary", "REDIS_URL": "first", "HOME": "/first"}
+        release.env = release.runtime(primary)
+        fresh = {"DATABASE_URL": "second", "REDIS_URL": "empty", "HOME": "/second"}
+        restored = release.rebound(fresh)
+        self.assertEqual(release.env, release.runtime(primary))
+        self.assertEqual(restored.env, release.runtime(fresh))
+        self.assertNotIn("PYTHONPATH", fresh)
+        self.assertEqual(restored.cwd, release.cwd)
+        self.assertEqual(restored.env["PROOFSHAPE_BUILD_ID"], RECOVERY)
+        self.assertEqual(restored.manifest, release.manifest)
+        self.assertIsNot(restored.env, release.env)
+
+    def test_isolation_reads_count_the_mesh_within_the_exercised_organization(self):
+        queries = []
+        mesh = "a" * 64
+        def test_sql(query):
+            queries.append(query)
+            return "1"
+
+        self.assertEqual(drill.analysis_count(test_sql, {"mesh_sha256": mesh}), 1)
+        with self.assertRaises(RuntimeError):
+            drill.analysis_count(test_sql, {"mesh_sha256": "unknown"})
+        self.assertEqual(len(queries), 1)
+        self.assertIn(drill.ORG, queries[0])
+        self.assertIn(mesh, queries[0])
+
+    def test_recovery_rejects_the_candidate_as_its_own_backup(self):
+        with patch.object(drill, "git", side_effect=AssertionError("must fail before git")):
+            with self.assertRaisesRegex(RuntimeError, "separate"):
+                drill.validate_sources(RECOVERY)
+
     def test_proxy_compares_anonymous_and_session_responses_without_retaining_credentials(self):
         def reply(request):
             self.assertEqual(request.url.path, "/api/proxy/batch/one/results/csv")

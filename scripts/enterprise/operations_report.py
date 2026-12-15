@@ -2,7 +2,7 @@
 
 from html import escape
 
-import release_shares
+from operations_drill import ERRORS, release_checks
 from release_policy import LOCAL_REVIEW_HEADER, utc
 
 STYLE = """
@@ -52,22 +52,23 @@ def rows(data):
     return "<ul>" + "".join(f"<li>{text(v)}</li>" for v in data) + "</ul>"
 
 
-def rollback_summary(release):
-    phases = release.get("observations", {})
-    if not (release.get("rollback_startup") and release.get("rollback_result")
-            and phases.get("rollback", {}).get("web_started_at")
-            and phases["rollback"].get("admitted") is False
-            and phases.get("recovered", {}).get("admitted") is True
-            and release_shares.verified(release.get("legacy_shares"))
-            and release.get("proxy", {}).get("rollback")):
-        return "The receipt lacks a complete cold restart."
+def rollback_summary(release, candidate):
+    try:
+        issues = release_checks(release, candidate)
+    except ERRORS:
+        issues = ["incomplete"]
+    if issues:
+        return "The receipt lacks a verified recovery and restore."
     return ("The prior migrator refused the expanded schema. The drill kept traffic closed and started "
             "the old API with uvicorn in isolation. Its authenticated proxy returned the same CSV, "
             "but an anonymous link exposed a record under an incident hold. After restart, the candidate "
-            "blocked that link and still served the other organization's record. Both records stayed intact.")
+            "blocked that link and still served the other organization's record. The compatible build read the saved "
+            "result and the later write on the original cluster. On a second cluster, the restored backup "
+            "excluded that later write, reproduced both saved results and processed a new file. The held "
+            "link stayed closed and the other link still worked in both recovery tests.")
 
 
-def _findings(recovery, incident, release):
+def _findings(recovery, incident, release, candidate):
     old = incident["comparison"]["earlier"]
     current = incident["comparison"]["consistent"]
     expected = sum(t["expected"] for t in current.values())
@@ -148,7 +149,7 @@ Only the intended exercise recipient received the replacement.</p>
 <h3>Exercise roles</h3>{rows(k.replace("_", " ") + " · " + v for k, v in recovery["roles"].items())}
 <h3>Open work</h3>{rows(k.replace("_", " ") + " · " + v for k, v in recovery["follow_up"].items())}
 </details></section>
-<section><small>S11 · Local release</small><h2>Worker outage and rollback</h2>
+<section><small>S11 · Isolated release</small><h2>Worker outage, fallback and restore</h2>
 {
         facts(
             [
@@ -165,12 +166,14 @@ Only the intended exercise recipient received the replacement.</p>
 <p>The prior services still read and wrote results after migration. The candidate worker's scheduled review
 checked one due usage. An immediate replay found no work. The drill checked the served web scripts and
 compared the candidate heartbeat with a separate queue challenge.</p>
-<p>{rollback_summary(release)} No live traffic switched.</p>
+<p>{rollback_summary(release, candidate)} No live traffic switched.</p>
 <details><summary>Inspect traffic decisions and queue depth</summary>
 <p>The 30-day calculation charges all missing minutes to the internal budget of {
         window["budget_minutes"]
     } bad minutes. One experiment cannot establish uptime.</p>
 {traffic}
+<p>Compatible recovery build<br><code>{text(release["recovery"]["release"])}</code></p>
+<p>Verified sources in the checkpoint<br>{text(release["checkpoint"]["sources"])}</p>
 <p>Prior API and worker<br><code>{text(release["prior"]["release"])}</code></p>
 <p>Prior web<br><code>{text(release["prior"].get("web_release", "Unrecorded"))}</code></p>
 <p>Analysis result SHA-256<br><code>{text(release["candidate_result"]["csv_sha256"])}</code></p>
@@ -196,7 +199,7 @@ and the missing records list. Repeat the outage and rollback checks in the isola
             + rows(index["checks_failed"])
             + "</section>"
         )
-    detail = _findings(*receipts) if complete else ""
+    detail = _findings(*receipts, index["candidate"]) if complete else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">

@@ -152,7 +152,23 @@ class ReceiptTests(unittest.TestCase):
         download = self.download()
         output = self.base / "packages.json"
         self.assertEqual(proof.main(["verify", str(download), str(output), "--revision", REV, "--tree", TREE]), 0)
-        self.assertEqual(json.loads(output.read_text()), proof.verify(self.folder, REV, TREE))
+        joined = json.loads(output.read_text())
+        self.assertEqual(joined, proof.verify(self.folder, REV, TREE))
+        self.assertEqual(joined["packages"]["S11"]["recovery"]["Results reproduced after restore"], 2)
+        self.assertEqual(joined["recovery_sha256"], json.loads((self.folder / "recovery.json").read_text())["sha256"])
+
+    def test_rehashed_tenant_recovery_alone_cannot_complete_the_release_rehearsal(self):
+        download = self.download()
+        for root, path in ((self.folder, self.folder / "recovery.json"),
+                           (download, download / "case-893-2-recovery/recovery.json")):
+            data = json.loads(path.read_text())
+            del data["sha256"]
+            tenant = {key: data["checks"][key] for key in ("S09", "S10")}
+            for version in (1, 2):
+                partial = {**data, "version": version, "checks": tenant}
+                path.write_text(json.dumps({**partial, "sha256": proof.digest(partial)}))
+                with self.subTest(version=version, folder=root.name), self.assertRaises(ValueError):
+                    proof.verify(root, REV, TREE)
 
     def test_join_requires_exactly_one_layout_for_the_requested_attempt(self):
         download = self.download()
@@ -222,9 +238,13 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(json.loads(out.read_bytes()), proof.verify(self.folder, REV, TREE))
         with self.assertRaises(ValueError):
             proof.verify(self.folder, REV, "f" * 40)
-        path.write_text(json.dumps(recovery.summary(REV, TREE, "893", "1", "b" * 64, recovery.EXPECTED)))
+        path.write_text(path.read_text().replace('"S11":', '"S11": {}, "S11":'))
         with self.assertRaises(ValueError):
             proof.verify(self.folder, REV, TREE)
+        for run, attempt in (("893", "1"), ("894", "2")):
+            path.write_text(json.dumps(recovery.summary(REV, TREE, run, attempt, "b" * 64, recovery.EXPECTED)))
+            with self.assertRaises(ValueError):
+                proof.verify(self.folder, REV, TREE)
         path.unlink()
         with self.assertRaises(ValueError):
             proof.verify(self.folder, REV, TREE)

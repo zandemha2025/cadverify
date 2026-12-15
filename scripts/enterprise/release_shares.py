@@ -87,9 +87,9 @@ def verified(records):
             or not all(isinstance(h, str) and re.fullmatch("[a-f0-9]{64}", h) for h in [rows, *bodies])):
         return False
     expected = {}
-    for phase in ("prior", "aligned", "held", "rollback", "recovered"):
-        denied = phase in ("held", "recovered")
-        expected[phase] = {"rows_sha256": rows, "hold": phase in ("held", "rollback", "recovered"),
+    for phase in ("prior", "aligned", "held", "rollback", "recovered", "fallback", "restored"):
+        denied = phase in ("held", "recovered", "fallback", "restored")
+        expected[phase] = {"rows_sha256": rows, "hold": denied or phase == "rollback",
                            "http": [404 if denied else 200, 200],
                            "body_sha256": [None if denied else bodies[0], bodies[1]]}
     return json.dumps(records, sort_keys=True) == json.dumps(expected, sort_keys=True)

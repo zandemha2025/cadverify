@@ -13,6 +13,9 @@ from urllib.parse import unquote, urlsplit
 
 PRIOR = "4a9ef22f54f3896e19dbc58ef4d6eb426bfcfab7"
 PRIOR_WEB = "d2ba15496561051f390067171130d95a9e110e5b"
+# Rehearsal only. Neither this pin nor a matching schema authorizes serving traffic.
+RECOVERY = "78d2235c910d85576da65b3930016f536c946e05"
+MIGRATIONS = "407523d2ffd5b2a85b5305c12a790672abc13412"
 PRIOR_SCHEMA = "0065_draft_editor"
 INTERMEDIATE_SCHEMA = "0071_workload"
 WORKER_SCHEMA = "0076_release_monitor"

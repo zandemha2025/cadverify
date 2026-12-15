@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import shutil
+import re
 import signal
 import socket
 import subprocess
@@ -14,6 +15,8 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from copy import copy
+from functools import partial
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -21,10 +24,13 @@ from zipfile import ZipFile
 
 import httpx
 import redis
+import release_checkpoint
 import release_shares
 from operations_drill import release_checks
 from release_identity import (
     INTERMEDIATE_SCHEMA,
+    MIGRATIONS,
+    RECOVERY,
     PRIOR,
     PRIOR_SCHEMA,
     WORKER_SCHEMA,
@@ -164,6 +170,31 @@ def web_environment(env, sha, *, building):
     return clean
 
 
+def source_trees(revision, web):
+    return {
+        "api_source_tree": git("rev-parse", revision + ":backend/src"),
+        "migrations": git("rev-parse", revision + ":backend/alembic/versions"),
+        "web_source_tree": git("rev-parse", web + ":frontend"),
+        "web_app_tree": git("rev-parse", web + ":frontend/src"),
+    }
+
+
+def validate_sources(candidate):
+    pins = (PRIOR, candidate, RECOVERY)
+    check(all(re.fullmatch("[a-f0-9]{40}", pin) for pin in pins) and len(set(pins)) == 3,
+          "Expected separate full release pins")
+    git("merge-base", "--is-ancestor", RECOVERY, candidate)
+    sources = [source_trees(pin, rehearsal_web(pin)) for pin in pins]
+    check(all(t["migrations"] == MIGRATIONS for t in sources[1:]), "Review the migration tree before recovery")
+    for key in ("api_source_tree", "web_app_tree"):
+        check(len({t[key] for t in sources}) == len(pins), "Recovery needs distinct application sources")
+    for path in ("backend/requirements-prod.lock", "frontend/package-lock.json"):
+        check(git("rev-parse", candidate + ":" + path) == git("rev-parse", RECOVERY + ":" + path),
+              "Recovery dependencies differ from the installed build")
+    for revision in pins:
+        git("diff", "--quiet", revision, "--", "backend/requirements-prod.lock")
+
+
 class Release:
     def __init__(self, root, env, sha):
         self.sha = sha
@@ -172,12 +203,21 @@ class Release:
         self.cwd.parent.mkdir()
         self.extract("backend", sha, "backend/src", "backend/main.py", "backend/alembic",
                      "backend/alembic.ini", "backend/requirements-prod.lock", "backend/data")
-        self.env = dict(env, PROOFSHAPE_BUILD_ID=sha,
-                        PYTHONPATH=os.pathsep.join(filter(None, [str(self.cwd), os.getenv("RECOVERY_PYTHON_LIBS")])))
+        self.env = self.runtime(env)
         self.manifest = {"release": sha, "web_release": self.web_sha,
-                         "web_source_tree": git("rev-parse", self.web_sha + ":frontend"),
+                         **source_trees(sha, self.web_sha),
                          "requirements_lock": digest((self.cwd / "requirements-prod.lock").read_bytes()),
                          "image_digests": None, "signed_build_provenance": None}
+
+    def rebound(self, env):
+        """Use the identical archived release with only the second lab's settings."""
+        service = copy(self)
+        service.env = self.runtime(env)
+        return service
+
+    def runtime(self, env):
+        return dict(env, PROOFSHAPE_BUILD_ID=self.sha,
+                    PYTHONPATH=os.pathsep.join(filter(None, [str(self.cwd), os.getenv("RECOVERY_PYTHON_LIBS")])))
 
     def extract(self, name, revision, *paths):
         archive = self.cwd.parent / (name + ".tar")
@@ -197,11 +237,9 @@ class Release:
         dependencies.pop("")
         installed.pop("")
         env = web_environment(self.env, self.web_sha, building=True)
-        if dependencies == installed and (current / "node_modules/next/dist/bin/next").is_file():
-            shutil.copytree(current / "node_modules", frontend / "node_modules", symlinks=True)
-        else:
-            subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], env=env, cwd=frontend,
-                           timeout=600, check=True)
+        check(dependencies == installed and (current / "node_modules/next/dist/bin/next").is_file(),
+              "Install the reviewed frontend lock before starting the isolated exercise")
+        shutil.copytree(current / "node_modules", frontend / "node_modules", symlinks=True)
         subprocess.run(["node", "node_modules/next/dist/bin/next", "build"],
                        env=env, cwd=frontend, timeout=1200, check=True)
         self.manifest.update(frontend_lock=digest(lock.read_bytes()),
@@ -306,7 +344,9 @@ def read_result(client, path, sql):
     count = sql(f"SELECT count(*) FROM analyses WHERE org_id='{ORG}' AND mesh_hash="
                 f"(SELECT mesh_hash FROM analyses WHERE id={analysis})")
     check(count == "1", "Missing or duplicate persisted analysis")
-    return {"analysis_id": analysis, "persisted_rows": int(count), "csv_sha256": digest(result)}
+    mesh = sql(f"SELECT mesh_hash FROM analyses WHERE id={analysis} AND org_id='{ORG}'")
+    check(re.fullmatch("[a-f0-9]{64}", mesh), "Expected one mesh digest in this organization")
+    return {"analysis_id": analysis, "persisted_rows": int(count), "csv_sha256": digest(result), "mesh_sha256": mesh}
 
 
 def proxy_result(web, api, path, result):
@@ -374,20 +414,70 @@ def verify_sweeps(queue, sql, url):
 
 
 def exercise(root, env, queue, report, candidate):
+    validate_sources(candidate)
     before = Release(root, env, PRIOR)
     after = Release(root, env, candidate)
-    report.update(prior=before.manifest, candidate=after.manifest, observations={}, proxy={})
+    fallback = Release(root, env, RECOVERY)
+    report.update(prior=before.manifest, candidate=after.manifest, recovery=fallback.manifest, observations={}, proxy={})
     report["dependencies"] = json.loads(after.python("-c", "import importlib.metadata as m, json; "
         "print(json.dumps(sorted((d.name, d.version) for d in m.distributions())))"))
     before.build_web()
     after.build_web()
-    transitions(root, env, queue, report, before, after)
+    fallback.build_web()
+    transitions(root, env, queue, report, before, after, fallback)
 
 
-def transitions(root, env, queue, report, before, after):
+def sql_for(root, env):
     def sql(statement):
         return subprocess.check_output(["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-h", str(root), "-U",
                                         "drill", "pilot"], env=env, input=statement, text=True).strip()
+    return sql
+
+
+def observe_on(report, sql, label, client, web, worker, desired, revision, *, admit=True):
+    healthy = worker is not None
+
+    def health():
+        response = client.get("/health/deep")
+        public = client.get("/health")
+        if response.status_code != (200 if healthy else 503) or public.status_code != response.status_code:
+            return None
+        checks = response.json()["checks"]
+        if label in ("drained", "rollback", "recovered", "fallback", "restored") and checks["queue"]["depth"] != 0:
+            return None
+        if (desired.sha != PRIOR and worker_probe and worker_probe["release"] == public.json()["build_id"] == desired.sha
+                and checks["worker"].get("build_id") != desired.sha):
+            return None
+        return checks, response.status_code, public
+
+    web_probe, web_started = web()
+    worker_probe = worker() if worker else None
+    checks, deep_status, public = wait(health, "Health did not converge on " + label)
+    observed = {"healthy": public.status_code == 200 and checks["worker"]["state"] == "ok",
+                "api": public.json()["build_id"], "worker": worker_probe["release"] if worker_probe else None,
+                "web": web_probe["release"], "web_probe": web_probe, "web_started_at": web_started,
+                "worker_probe": worker_probe,
+                "reported_schema": checks["postgres"].get("schema_revision"),
+                "heartbeat_release": checks["worker"].get("build_id"),
+                "schema": sql("SELECT version_num FROM alembic_version"), "depth": checks["queue"]["depth"], "state": checks["worker"]["state"],
+                "observed_at": datetime.now(UTC).isoformat(),
+                "health_http": public.status_code, "deep_http": deep_status}
+    allowed = release_ready(observed, desired.sha, revision, rehearsal=True)
+    if desired.sha == PRIOR and revision != PRIOR_SCHEMA:
+        check(allowed, "Prior diagnostic failed its identity checks")
+        allowed = False
+    if observed["api"] != PRIOR:
+        check(observed["reported_schema"] == observed["schema"], "API disagrees with the active schema")
+        if observed["worker"] == observed["api"]:
+            check(observed["heartbeat_release"] == observed["api"], "Worker heartbeat disagrees with the queue probe")
+    report["observations"][label] = dict(observed, admitted=allowed)
+    check(healthy == observed["healthy"] and allowed == admit, "Unexpected traffic decision on " + label)
+    return report["observations"][label]
+
+
+def transitions(root, env, queue, report, before, after, fallback):
+    sql = sql_for(root, env)
+    observe = partial(observe_on, report, sql)
 
     def schema():
         return sql("SELECT version_num FROM alembic_version")
@@ -395,46 +485,6 @@ def transitions(root, env, queue, report, before, after):
     def candidate_worker():
         check(worker_allowed(schema()), "The candidate schedule requires the full release schema")
         return after.worker()
-
-    def observe(label, client, web, worker, desired, revision, *, admit=True):
-        healthy = worker is not None
-
-        def health():
-            response = client.get("/health/deep")
-            public = client.get("/health")
-            if response.status_code != (200 if healthy else 503) or public.status_code != response.status_code:
-                return None
-            checks = response.json()["checks"]
-            if label in ("drained", "rollback", "recovered") and checks["queue"]["depth"] != 0:
-                return None
-            if (worker_probe and worker_probe["release"] == public.json()["build_id"] == after.sha
-                    and checks["worker"].get("build_id") != after.sha):
-                return None
-            return checks, response.status_code, public
-
-        web_probe, web_started = web()
-        worker_probe = worker() if worker else None
-        checks, deep_status, public = wait(health, "Health did not converge on " + label)
-        observed = {"healthy": public.status_code == 200 and checks["worker"]["state"] == "ok",
-                    "api": public.json()["build_id"], "worker": worker_probe["release"] if worker_probe else None,
-                    "web": web_probe["release"], "web_probe": web_probe, "web_started_at": web_started,
-                    "worker_probe": worker_probe,
-                    "reported_schema": checks["postgres"].get("schema_revision"),
-                    "heartbeat_release": checks["worker"].get("build_id"),
-                    "schema": schema(), "depth": checks["queue"]["depth"], "state": checks["worker"]["state"],
-                    "observed_at": datetime.now(UTC).isoformat(),
-                    "health_http": public.status_code, "deep_http": deep_status}
-        allowed = release_ready(observed, desired.sha, revision, rehearsal=True)
-        if desired is before and revision != PRIOR_SCHEMA:
-            check(allowed, "Prior diagnostic failed its identity checks")
-            allowed = False
-        if observed["api"] == after.sha:
-            check(observed["reported_schema"] == observed["schema"], "API disagrees with the active schema")
-            if observed["worker"] == after.sha:
-                check(observed["heartbeat_release"] == after.sha, "Worker heartbeat disagrees with the queue probe")
-        report["observations"][label] = dict(observed, admitted=allowed)
-        check(healthy == observed["healthy"] and allowed == admit, "Unexpected traffic decision on " + label)
-        return report["observations"][label]
 
     previous = before.upgrade()
     check(previous == PRIOR_SCHEMA and schema() == previous, "Unexpected live baseline schema")
@@ -513,6 +563,8 @@ def transitions(root, env, queue, report, before, after):
             wait_until_empty(queue, "the candidate worker stops")
     depth = queue.zcard("arq:queue")
     check(depth == 0, "Candidate work remains queued at rollback")
+    report["source_drain"] = release_checkpoint.assert_drained(sql, queue)
+    point = release_checkpoint.checkpoint(root, env)
     refusal = prior_migration_refusal(before)
     report["rollback_startup"] = dict(refusal, schema_after=schema(), depth=depth,
                                       observed_at=datetime.now(UTC).isoformat())
@@ -521,19 +573,91 @@ def transitions(root, env, queue, report, before, after):
         report["rollback_result"] = read_result(old, path, sql)
         check(report["rollback_result"] == result, "Rollback changed the recorded result")
         report["proxy"]["rollback"] = proxy_result(rollback_proxy, old, path, result)
-        report["rollback_write"] = read_result(old, upload(old, 17), sql)
+        later_path = upload(old, 17)
+        report["rollback_write"] = read_result(old, later_path, sql)
         observe("rollback", old, rollback_web, prior_worker, before, expanded, admit=False)
         shares("rollback", old)
         wait_until_empty(queue, "leaving the isolated legacy control")
     check(after.upgrade() == expanded == schema(), "Candidate restart changed the expanded schema")
     with after.api() as current, candidate_worker() as next_worker, after.web(current) as (web, _):
         shares("recovered", current)
-        check(release_shares.verified(report["legacy_shares"]), "Legacy share access or data changed unexpectedly")
         wait_until_empty(queue, "the candidate recovery check")
         observe("recovered", current, web, next_worker, after, expanded)
+        wait_until_empty(queue, "stopping the restarted candidate")
+
+    # Recover in place first. Keep all writes, even the isolated control created after the backup.
+    check(fallback.upgrade() == expanded == schema(), "Compatible migrator changed the primary schema")
+    with fallback.api() as service, fallback.worker() as worker, fallback.web(service) as (web, proxy):
+        shares("fallback", service)
+        report["fallback_result"] = read_result(service, path, sql)
+        report["fallback_later"] = read_result(service, later_path, sql)
+        report["proxy"]["fallback"] = proxy_result(proxy, service, path, result)
+        wait_until_empty(queue, "the compatible fallback check")
+        observe("fallback", service, web, worker, fallback, expanded)
+        wait_until_empty(queue, "stopping the compatible fallback")
+
+    # Keep the original database open. A fresh lab must recover the earlier state independently.
+    with database_lab(Path(env["E2E_ARTIFACT_DIR"])) as (fresh, settings, _):
+        report["checkpoint"] = release_checkpoint.restore(point, fresh, settings)
+        restored_sql = sql_for(fresh, settings)
+        with private_queue(fresh, settings) as restored_queue:
+            restore_service(fallback.rebound(settings), restored_queue, restored_sql, sql, report,
+                            paths, prior_path, path)
+    check(release_shares.verified(report["legacy_shares"]), "Legacy share access or data changed unexpectedly")
 
 
-def run(output, *, candidate=None):
+def analysis_count(sql, result):
+    mesh = result["mesh_sha256"]
+    check(re.fullmatch("[a-f0-9]{64}", mesh), "Invalid stored file digest")
+    return int(sql(f"SELECT count(*) FROM analyses WHERE org_id='{ORG}' AND mesh_hash='{mesh}'"))
+
+
+def restore_service(service, queue, sql, primary, report, paths, prior_path, path):
+    check(service.upgrade() == WORKER_SCHEMA == sql("SELECT version_num FROM alembic_version"),
+          "Recovery migrator disagrees with the restored schema")
+    # Reschedule the known usage now. The fresh worker must process it exactly once on the fresh queue.
+    due = sql(f"UPDATE usage_release_watch SET due_at=now() - interval '1 minute' "
+              f"WHERE org_id='{ORG}' AND usage_id='use' RETURNING usage_id")
+    check(due == "use" and queue.dbsize() == 0, "Expected a restored watch and an empty recovery queue")
+    later = report["rollback_write"]
+    counts = {"later_on_primary": analysis_count(primary, later), "later_on_restore": analysis_count(sql, later)}
+    check(counts == {"later_on_primary": 1, "later_on_restore": 0}, "Post-checkpoint write crossed clusters")
+    with service.api() as api, service.worker() as worker, service.web(api) as (web, proxy):
+        report["restored_sweeps"] = verify_sweeps(queue, sql, service.env["REDIS_URL"])
+        with httpx.Client(base_url=api.base_url, trust_env=False, timeout=15) as visitor:
+            report["legacy_shares"]["restored"] = release_shares.probe(visitor, paths, sql)
+        report["restored_prior"] = read_result(api, prior_path, sql)
+        report["restored_result"] = read_result(api, path, sql)
+        report["proxy"]["restored"] = proxy_result(proxy, api, path, report["candidate_result"])
+        fresh = report["restored_write"] = read_result(api, upload(api, 19), sql)
+        counts.update(fresh_on_primary=analysis_count(primary, fresh), fresh_on_restore=analysis_count(sql, fresh))
+        report["isolation"] = counts
+        wait_until_empty(queue, "the restored service check")
+        observe_on(report, sql, "restored", api, web, worker, service, WORKER_SCHEMA)
+        wait_until_empty(queue, "stopping the restored services")
+    report["restored_drain"] = release_checkpoint.assert_drained(sql, queue)
+
+
+@contextmanager
+def private_queue(root, env):
+    number = port()
+    env.update(AUTH_MODE="password", SESSION_SECRET=env["DASHBOARD_SESSION_SECRET"],
+               REDIS_URL=f"redis://127.0.0.1:{number}", PARSE_PROCESS_POOL_DISABLED="1",
+               ASYNC_STRICT_HEALTH="1", WORKER_STRICT_HEALTH="1",
+               LANG="en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
+               OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    command = ["redis-server", "--bind", "127.0.0.1", "--port", str(number),
+               "--save", "", "--appendonly", "no", "--dir", str(root)]
+    with process(command, root, env) as proc, redis.from_url(env["REDIS_URL"], decode_responses=True) as queue:
+        def own_server():
+            info = queue.info("server")
+            return isinstance(info, dict) and info.get("process_id") == proc.pid
+
+        wait(own_server, "No private Redis instance", 5)
+        yield queue
+
+
+def run(output, *, candidate=None, identity=None):
     candidate = candidate or git("rev-parse", "HEAD")
     with database_lab(output) as (root, env, _):
         report = {"kind": "simulation", "decision": "hold", "at": datetime.now(UTC).isoformat(),
@@ -542,21 +666,10 @@ def run(output, *, candidate=None):
                   "exceptions": ["isolated Next builds and diagnostic ARQ jobs", "no image or provenance proof",
                                  "isolated prior API ignores an incident hold and cannot take traffic",
                                  "coverage below 30 days", "no buyer terms, funded coverage or reviewer approvals"]}
-        number = port()
-        env.update(AUTH_MODE="password", SESSION_SECRET=env["DASHBOARD_SESSION_SECRET"],
-                   REDIS_URL=f"redis://127.0.0.1:{number}", PARSE_PROCESS_POOL_DISABLED="1",
-                   ASYNC_STRICT_HEALTH="1", WORKER_STRICT_HEALTH="1",
-                   LANG="en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
-                   OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
-        command = ["redis-server", "--bind", "127.0.0.1", "--port", str(number),
-                   "--save", "", "--appendonly", "no", "--dir", str(root)]
+        if identity is not None:
+            report["identity"] = identity
         try:
-            with process(command, root, env) as proc, redis.from_url(env["REDIS_URL"], decode_responses=True) as queue:
-                def own_server():
-                    info = queue.info("server")
-                    return isinstance(info, dict) and info.get("process_id") == proc.pid
-
-                wait(own_server, "No private Redis instance", 5)
+            with private_queue(root, env) as queue:
                 exercise(root, env, queue, report, candidate)
                 problems = release_checks({**report, "completed": True}, candidate)
                 check(not problems, "Invalid release observations: " + ", ".join(problems))
@@ -576,11 +689,13 @@ def verify(output, expected):
     report = load(candidates[0])
     issues = release_checks(report, sha)
     check(not issues, "Invalid release observations: " + ", ".join(issues))
-    for name in ("prior", "candidate"):
+    validate_sources(sha)
+    for name in ("prior", "candidate", "recovery"):
         build = report[name]
         revision = build["release"]
         web = build["web_release"]
-        check(build["web_source_tree"] == git("rev-parse", web + ":frontend"), "Wrong web source tree")
+        for key, tree in source_trees(revision, web).items():
+            check(build.get(key) == tree, "Wrong release source tree for " + key)
         for key, ref, path in (("frontend_lock", web, "frontend/package-lock.json"),
                                ("requirements_lock", revision, "backend/requirements-prod.lock")):
             content = subprocess.check_output(["git", "show", ref + ":" + path], cwd=ROOT)
@@ -592,6 +707,7 @@ def verify(output, expected):
             check(worker_sources(Path(folder) / "backend") == build["worker_source_sha256"],
                   "Reported worker sources differ from Git")
     print(f"Verified isolated upgrade and rollback at {sha}. External release remains on hold.")
+    return report
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Strict, standard-library-only reader for the hosted S09/S10 rehearsal."""
+"""Strict, standard-library-only reader for the hosted S09–S11 rehearsal."""
 
 import json
 import re
@@ -17,11 +17,50 @@ EXPECTED = {
         "Restored transfers authorized": 1,
         "Altered incident records refused": 3,
     },
+    "S11": {
+        "Prior startups refused": 1,
+        "Held links served by the isolated legacy build": 1,
+        "Results read by the fallback build": 2,
+        "Results reproduced after restore": 2,
+        "Held links denied after restore": 1,
+        "Sibling links served after restore": 1,
+        "Writes confined to their own cluster": 2,
+        "Fresh writes persisted after restore": 1,
+    },
 }
 
 
 def _canonical(value):
     return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+
+
+def release_counts(report):
+    """Project the verified private release rehearsal onto the public S11 counts."""
+    rollback = report["legacy_shares"]["rollback"]
+    restored = report["legacy_shares"]["restored"]
+    isolation = report["isolation"]
+    return {
+        "Prior startups refused": int(report["rollback_startup"]["exit_code"] == 255),
+        "Held links served by the isolated legacy build": int(
+            report["observations"]["rollback"]["admitted"] is False
+            and rollback["hold"] is True and rollback["http"][0] == 200
+        ),
+        "Results read by the fallback build": sum((
+            report["fallback_result"] == report["candidate_result"],
+            report["fallback_later"] == report["rollback_write"],
+        )),
+        "Results reproduced after restore": sum((
+            report["restored_result"] == report["candidate_result"],
+            report["restored_prior"] == report["prior_result"],
+        )),
+        "Held links denied after restore": int(restored["hold"] is True and restored["http"][0] == 404),
+        "Sibling links served after restore": int(restored["http"][1] == 200),
+        "Writes confined to their own cluster": sum((
+            isolation["later_on_primary"] == 1 and isolation["later_on_restore"] == 0,
+            isolation["fresh_on_primary"] == 0 and isolation["fresh_on_restore"] == 1,
+        )),
+        "Fresh writes persisted after restore": report["restored_write"]["persisted_rows"],
+    }
 
 
 def summary(revision, tree, run_id, attempt, receipts_sha256, checks):
@@ -33,7 +72,7 @@ def summary(revision, tree, run_id, attempt, receipts_sha256, checks):
             raise ValueError("Invalid recovery rehearsal identity")
     if _canonical(checks) != _canonical(EXPECTED):
         raise ValueError("Incomplete recovery rehearsal")
-    data = dict(version=1, kind="simulation", authority=False, decision="hold", revision=revision,
+    data = dict(version=2, kind="simulation", authority=False, decision="hold", revision=revision,
                 tree=tree, run_id=run_id, attempt=attempt, receipts_sha256=receipts_sha256, checks=checks)
     return {**data, "sha256": sha256(_canonical(data)).hexdigest()}
 

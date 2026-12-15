@@ -12,11 +12,10 @@ import shlex
 import subprocess
 import sys
 
-from release_identity import PRIOR, PRIOR_SCHEMA, WORKER_SCHEMA, worker_allowed
+from release_identity import MIGRATIONS, PRIOR, PRIOR_SCHEMA, WORKER_SCHEMA, worker_allowed
 from release_quiescence import drained
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATIONS = "407523d2ffd5b2a85b5305c12a790672abc13412"  # reviewed 0076 Git tree
 REPOSITORY = "https://github.com/zandemha2025/cadverify"
 WEB = "scalecad.ai"
 API = "cadverify-api.onrender.com"
