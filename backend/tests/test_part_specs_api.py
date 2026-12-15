@@ -27,9 +27,11 @@ pytestmark = pytest.mark.skipif(not _PG, reason="requires local Postgres (set DA
 
 
 def _build_app():
-    from fastapi import FastAPI
+    from fastapi import FastAPI, HTTPException
+    from starlette.exceptions import HTTPException as StarletteHTTPException
 
     from src.api.cost_decisions import router as cost_router
+    from src.api.errors import structured_http_error_handler
     from src.api.org_routes import router as org_router
     from src.api.part_context import router as part_context_router
     from src.api.preferences import router as prefs_router
@@ -37,6 +39,8 @@ def _build_app():
 
     app = FastAPI()
     app.state.limiter = limiter
+    app.add_exception_handler(HTTPException, structured_http_error_handler)
+    app.add_exception_handler(StarletteHTTPException, structured_http_error_handler)
     app.include_router(part_context_router, prefix="/api/v1/part-context")
     app.include_router(cost_router, prefix="/api/v1/cost-decisions")
     app.include_router(org_router, prefix="/api/v1/orgs")
@@ -171,7 +175,7 @@ async def test_specs_signoff_and_staleness_end_to_end():
 
             # an out-of-date record can't be signed off again
             r = await c.post(f"/api/v1/cost-decisions/{d1}/approve", json={})
-            assert r.status_code == 409 and r.json()["detail"]["code"] == "decision_stale"
+            assert r.status_code == 409 and r.json()["code"] == "decision_stale"
 
             # --- conditions change marks a fresh record with its own reason -----
             d2 = await _decision(org, member, mesh, tag)
@@ -199,7 +203,7 @@ async def test_specs_signoff_and_staleness_end_to_end():
             r = await c.get("/api/v1/orgs/signoff")
             assert r.json()["can_sign_off"] is False
             r = await c.post(f"/api/v1/cost-decisions/{d3}/approve", json={})
-            assert r.status_code == 403 and r.json()["detail"]["code"] == "signoff_role_required"
+            assert r.status_code == 403 and r.json()["code"] == "signoff_role_required"
             _act_as(app, viewer)
             r = await c.post(f"/api/v1/cost-decisions/{d3}/approve", json={})
             assert r.status_code == 403
@@ -315,7 +319,7 @@ async def test_supplier_review_follows_the_recorded_price_and_source():
             old_price = {"usd_each": 0.004, "source": "you"}
             moved = await c.put(base + "/disposition", json={**choice, "expected_supplier": old_price,
                                                             "expected_review": stamp})
-            assert moved.status_code == 409 and moved.json()["detail"]["code"] == "supplier_price_changed"
+            assert moved.status_code == 409 and moved.json()["code"] == "supplier_price_changed"
             assert (await c.get(base)).json()["approved_at"] == signed["approved_at"]
             retry = await c.put(base + "/disposition", json={"disposition": "supplier", "note": "Keep"})
             assert retry.json()["disposition_basis"]["usd_each"] == 0.004
@@ -330,7 +334,7 @@ async def test_supplier_review_follows_the_recorded_price_and_source():
 
             _act_as(app, admin)
             rejected = await c.post(base + "/approve", json={})
-            assert rejected.status_code == 409 and rejected.json()["detail"]["code"] == "supplier_basis_changed"
+            assert rejected.status_code == 409 and rejected.json()["code"] == "supplier_basis_changed"
             _act_as(app, member)
             revised = (await c.put(base + "/disposition", json={
                 **choice, "expected_supplier": {"usd_each": 0.05, "source": "you"}, "expected_review": stamp,
@@ -340,12 +344,12 @@ async def test_supplier_review_follows_the_recorded_price_and_source():
             assert revised["signoff"] is None
             _act_as(app, admin)
             wrong = await c.post(base + "/approve", json={"expected_review": stamp})
-            assert wrong.status_code == 409 and wrong.json()["detail"]["code"] == "decision_changed"
+            assert wrong.status_code == 409 and wrong.json()["code"] == "decision_changed"
             current = {k: revised[k] for k in stamp}
             accepted = await c.post(base + "/approve", json={"expected_review": current})
             assert accepted.status_code == 200 and not accepted.json()["signoff"]["stale"]
             stale = await c.request("DELETE", base + "/approve", json={"expected_review": current})
-            assert stale.status_code == 409 and stale.json()["detail"]["code"] == "decision_changed"
+            assert stale.status_code == 409 and stale.json()["code"] == "decision_changed"
             assert (await c.get(base)).json()["approved_at"] == accepted.json()["approved_at"]
             updated = {k: accepted.json()[k] for k in stamp}
             reopened = await c.request("DELETE", base + "/approve", json={"expected_review": updated})
