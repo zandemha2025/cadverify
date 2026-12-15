@@ -14,6 +14,8 @@ In the [actuals import test](../../../../backend/tests/test_actuals_legacy_impor
 
 In [the signed import](../../../../scripts/enterprise/commercial-browser.mjs), check the selected **Per 100** button at 320, 390 and 1280 pixels. A 50-part order priced at $500 per hundred should show $5.00 each. Choose **Per part** and check that the row stops matching. Restore **Per 100** and verify the amount before import. In the database test, only the row with a $250 total should persist. Check that the saved quantity is 50 and the unit price is $5.
 
+On the same sheet, check that a 900-second practice cycle shows **15 min each**. Switching the unit to **Hours** must block the timed row and leave the separate invoice eligible for import. Restore **Seconds**. In the database test, a total of 900 seconds over 50 parts should save 0.005 hours per part. A replay must leave one record. A conflicting label or an unsupported unit must keep the affected row out.
+
 ## Inspection reviews
 
 1. Check the failed lot in [imports-linked](../../../../scripts/enterprise/imports-linked-browser.mjs). A second authorized reviewer can lift the import hold. That action alone does not approve a part or release an order.

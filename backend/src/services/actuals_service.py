@@ -77,6 +77,16 @@ FIELDS: dict[str, str] = {
 
 IDENTITY_FIELDS = ("part", "file_name", "part_number", "file_hash")
 _COST_FIELDS = ("cost_each", "cost_per_100", "cost_total")
+_TIME_FIELDS = ("machine_hours", "machine_hours_total")
+_UNITS_PER_HOUR = {"h": 1, "min": 60, "s": 3600}
+_TIME_UNITS = {
+    **dict.fromkeys(("h", "hr", "hrs", "hour", "hours"), "h"),
+    **dict.fromkeys(("min", "mins", "minute", "minutes"), "min"),
+    **dict.fromkeys(("s", "sec", "secs", "second", "seconds"), "s"),
+}
+_TIME_LABELS = frozenset(
+    "actual machine cycle run runtime time job total whole quantity for the each per part piece pc unit ea".split()
+)
 _CURRENCY_HEADER = re.compile(r"\b(?:currency|ccy)\b")
 
 # Header words per field, most specific first. Compared after lower-casing and
@@ -84,10 +94,13 @@ _CURRENCY_HEADER = re.compile(r"\b(?:currency|ccy)\b")
 _HEADER_ALIASES: list[tuple[str, tuple[str, ...]]] = [
     ("file_hash", ("sha256", "sha 256", "file hash", "file sha256", "evidence sha256", "hash", "checksum")),
     ("machine_hours_total", ("total machine hours", "machine hours total", "total hours", "job hours",
-                             "total run hours", "hours total", "total machine time")),
+                             "total run hours", "hours total", "total machine time", "total cycle time",
+                             "total run time", "total machine seconds", "total machine minutes",
+                             "total seconds", "total minutes")),
     ("machine_hours", ("actual machine hours", "machine hours", "machine hrs", "machine hours each",
                        "hours per part", "hours each", "hrs each", "hrs per part", "machine time",
-                       "run time", "runtime", "cycle time", "actual hours", "hours", "hrs")),
+                       "machine minutes", "machine seconds", "run time", "runtime", "cycle time",
+                       "actual hours", "hours", "hrs")),
     ("cost_each", ("actual cost", "cost")),
     ("file_name", ("file name", "filename", "file", "cad file", "model file", "model", "cad")),
     ("part_number", ("part number", "part no", "part num", "part nr", "pn", "p n", "item number", "item no",
@@ -176,10 +189,30 @@ def guess_mapping(headers: list[str]) -> dict[str, int]:
     return out
 
 
-def hours_unit_of(header: Optional[str]) -> str:
-    """'min' when the hours column's header says minutes, else 'h'."""
-    h = _norm_header(header or "")
-    return "min" if re.search(r"\b(min|mins|minute|minutes)\b", h) else "h"
+def _time_header(header: str) -> tuple[Optional[str], Optional[str]]:
+    """Declared unit and scope. Preserve µs here since ASCII normalization turns it into s."""
+    name = re.sub(r"[\W_]+", " ", header.casefold().replace("/", " per ")).strip()
+    words = set(name.split())
+    units = {_TIME_UNITS[word] for word in words if word in _TIME_UNITS}
+    total = "total" in words or "whole quantity" in name or "job hours" in name
+    each = "each" in words or "per" in words
+    unknown = words.difference(_TIME_UNITS, _TIME_LABELS)
+    if (len(units) > 1 or (total and each) or re.search(r"\d", name)
+            or (unknown and (units or "time" in words or "runtime" in words))
+            or ("per" in words and not re.search(r"\bper (?:part|piece|pc|unit|ea)\b", name))
+            or re.search(r"\b(?:m|[muμn]s(?:ecs?)?|(?:milli|micro|nano)seconds?|ticks?|days?|weeks?)\b", name)):
+        return "unsupported", None
+    scope = "machine_hours_total" if total else "machine_hours" if each else None
+    return next(iter(units), None), scope
+
+
+def _inferred_hours_unit(columns: dict[str, int], headers: list[str]) -> str:
+    for key in _TIME_FIELDS:
+        if key in columns:
+            unit, _ = _time_header(headers[columns[key]])
+            if unit in _UNITS_PER_HOUR:
+                return unit
+    return "h"
 
 
 # ---------------------------------------------------------------------------
@@ -489,7 +522,7 @@ def parse_number(raw: str, *, field: Optional[str] = None) -> Optional[float]:
         return None
     if field in (None, "cost"):
         s = re.sub(r"(?i)\$|\busd\b", "", s)
-    if field in (None, "time"):
+    if field is None:
         s = re.sub(r"(?i)(?:h|hrs?|hours?)$", "", s)
     s = re.sub(r"\s", "", s)
     if re.fullmatch(r"[-+]?\d{1,3}(,\d{3})+(\.\d+)?", s):
@@ -502,6 +535,38 @@ def parse_number(raw: str, *, field: Optional[str] = None) -> Optional[float]:
     if not math.isfinite(v):
         raise ValueError("not a finite number")
     return v
+
+
+def _unit_hours(row: list[str], qty: Optional[int], unit: str,
+                times: list[tuple[str, int, Optional[str], Optional[str]]]) -> Optional[float]:
+    hours = None
+    for key, column, declared, scope in times:
+        raw = row[column].strip()
+        if not raw:
+            continue
+        if (declared and declared != unit) or (scope and scope != key):
+            raise ValueError("Check the machine time label, unit and whether it covers one part or the whole order.")
+        suffix = re.search(r"([^\W\d_]+)\.?$", raw)
+        if suffix and _TIME_UNITS.get(suffix[1].casefold()) != unit:
+            raise ValueError(f"Machine time '{raw}' must use the selected unit ({unit}).")
+        try:
+            value = parse_number(raw[:suffix.start()] if suffix else raw, field="time")
+            if value is None or value <= 0:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"Machine time '{raw}' isn't a number above 0") from None
+        count = qty if key == "machine_hours_total" else 1
+        if count is None:
+            continue
+        each = Decimal(str(value)) / (_UNITS_PER_HOUR[unit] * count)
+        if hours is not None and hours != each:
+            raise ValueError("Selected machine times disagree. Check the time per part and total.")
+        hours = each
+    if hours is None:
+        return None
+    if not float(hours):
+        raise ValueError("Machine time per part is too small to import.")
+    return float(hours)
 
 
 def _unit_cost(row: list[str], headers: list[str], qty: Optional[int],
@@ -842,7 +907,7 @@ async def load_machines(session: AsyncSession, org_id: str) -> list[dict]:
 @dataclass
 class Mapping:
     columns: dict[str, int]
-    hours_unit: str = "h"                  # h | min
+    hours_unit: str = "h"                  # h | min | s
     date_order: str = "mdy"                # mdy | dmy
     process_map: dict[str, str] = field(default_factory=dict)   # raw (lower) -> process | "pick"
     test: bool = False                     # every row is a test number (stand-in)
@@ -859,11 +924,10 @@ class Mapping:
         guessed, why = guess_source(table.headers)
         if not d:
             cols = guess_mapping(table.headers)
-            hcol = cols.get("machine_hours", cols.get("machine_hours_total"))
             dcol = cols.get("date")
             return cls(
                 columns=cols,
-                hours_unit=hours_unit_of(table.headers[hcol]) if hcol is not None else "h",
+                hours_unit=_inferred_hours_unit(cols, table.headers),
                 date_order=date_order_of(r[dcol] for r in table.rows) if dcol is not None else "mdy",
                 source=guessed or "made",
                 source_guess=why,
@@ -879,7 +943,9 @@ class Mapping:
             if not 0 <= i < len(table.headers):
                 raise TableError(f"Column {i + 1} for {FIELDS[k].lower()} isn't in the file.")
             cols[k] = i
-        unit = d.get("hours_unit") or "h"
+        unit = d["hours_unit"] if "hours_unit" in d else _inferred_hours_unit(cols, table.headers)
+        if not isinstance(unit, str) or unit not in _UNITS_PER_HOUR:
+            raise TableError("Choose hours, minutes or seconds for machine time.")
         order = d.get("date_order") or "mdy"
         pm = {}
         for k, v in (d.get("process_map") or {}).items():
@@ -888,7 +954,7 @@ class Mapping:
         source = d.get("source")
         if source is not None and source not in SOURCES:
             raise TableError("Choose a shop job, supplier invoice or supplier quote for rows without a Kind.")
-        return cls(columns=cols, hours_unit=unit if unit in ("h", "min") else "h",
+        return cls(columns=cols, hours_unit=unit,
                    date_order=order if order in ("mdy", "dmy") else "mdy",
                    process_map=pm, test=bool(d.get("test")),
                    source=source if source in SOURCES else (guessed or "made"),
@@ -976,6 +1042,7 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
     practice = m.test or _norm_header(MARKER) in headers
     currencies = [i for i, key in enumerate(headers) if _CURRENCY_HEADER.search(key)]
     costs = [(key, i, _cost_basis(table.headers[i])) for key, i in m.columns.items() if key in _COST_FIELDS]
+    times = [(key, i, *_time_header(table.headers[i])) for key, i in m.columns.items() if key in _TIME_FIELDS]
     out: list[RowResult] = []
     for row, line in zip(table.rows, table.lines):
         errors: list[str] = []
@@ -996,31 +1063,19 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
             except ValueError:
                 errors.append(f"Quantity '{raw_q}' isn't a whole number of 1 or more")
 
-        hours = None
-        hkey = "machine_hours" if "machine_hours" in m.columns else ("machine_hours_total" if "machine_hours_total" in m.columns else None)
-        if hkey:
-            raw_h = _cell(row, m, hkey)
-            try:
-                h = parse_number(raw_h, field="time")
-                if h is not None:
-                    if h <= 0:
-                        raise ValueError
-                    if m.hours_unit == "min":
-                        h = h / 60.0
-                    if hkey == "machine_hours_total":
-                        h = h / qty if qty else None
-                    hours = round(h, 6) if h is not None else None
-            except ValueError:
-                errors.append(f"Machine hours '{raw_h}' isn't a number above 0")
+        try:
+            hours = _unit_hours(row, qty, m.hours_unit, times)
+        except ValueError as exc:
+            errors.append(str(exc))
+            hours = None
 
         try:
             cost = _unit_cost(row, table.headers, qty, costs, currencies)
         except ValueError as exc:
             errors.append(str(exc))
             cost = None
-        else:
-            if hours is None and cost is None and not any(e.startswith("Machine hours") for e in errors):
-                errors.append("No machine hours or cost in this row")
+        if hours is None and cost is None and not errors:
+            errors.append("No machine hours or cost in this row")
 
         machine_raw = _cell(row, m, "machine")
         mach = _machine_of(machine_raw, machines)

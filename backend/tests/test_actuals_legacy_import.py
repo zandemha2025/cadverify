@@ -180,6 +180,26 @@ async def test_per_hundred_invoice_keeps_the_price_and_order_size(records):  # n
     assert (record.quantity, record.actual_unit_cost_usd, record.source_type) == (50, 5, "invoice")
 
 
+async def test_seconds_are_normalized_once_before_saving_and_replaying(records):  # noqa: F811
+    client, w = records
+    rows = [("timed", 900, "actual"), ("wrong-unit", "8 hours", "actual")]
+    sheet = dict(amount="Total machine time (s)", quantity=50)
+    preview = (await send(client, rows, route="/preview", **sheet)).json()
+    assert preview["mapping"]["hours_unit"] == "s"
+    assert [r["status"] for r in preview["rows"]] == ["matched", "error"]
+    assert preview["rows"][0]["values"]["hours_each"] == pytest.approx(0.005)
+    checked = dict(mapping=preview["mapping"], expected=preview["preview_sha256"], **sheet)
+    wrong = {**checked, "mapping": {**preview["mapping"], "hours_unit": "h"}}
+    assert (await send(client, rows, **wrong)).status_code == 409
+    assert not await stored(w)
+    first = (await send(client, rows, **checked)).json()
+    again = (await send(client, rows, **checked)).json()
+    assert first["imported"] == first["made"] == again["replayed"] == 1 and again["imported"] == 0
+    record, = await stored(w)
+    assert record.quantity == 50 and record.actual_unit_cost_usd is None
+    assert record.actual_machine_hours == pytest.approx(0.005)
+
+
 async def test_changed_file_or_target_requires_fresh_preview(records):  # noqa: F811
     client, w = records
     original = [("incoming", 35, "actual")]

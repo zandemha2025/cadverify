@@ -447,13 +447,13 @@ await checkWorkspace(async (workspace) => {
   await noClip(p, 390);
   const entries = [
     ["unknown vendor estimate", "USD", "محاكاة"],
-    ["synthetic quote", "USD", "演習"],
+    ["synthetic quote", "USD", "演習", "900"],
     ["", "USD", "example-quote"],
     ["actual", "SAR", "unconverted"],
     ["invoice", "USD", "example-invoice"],
   ];
-  const sheetBytes = ["File hash,Qty,Cost per 100,Invoice Currency,Process,Reference,Kind", ...entries.map(
-    ([kind, currency, reference], i) => [fx.cad, 50, (i + 1) * 100, currency, "3-axis mill", reference, kind].join(","),
+  const sheetBytes = ["File hash,Qty,Cost per 100,Invoice Currency,Process,Reference,Kind,Cycle time (seconds)", ...entries.map(
+    ([kind, currency, reference, time], i) => [fx.cad, 50, (i + 1) * 100, currency, "3-axis mill", reference, kind, time].join(","),
   )].join("\n");
   const responseFor = (endpoint) => p.waitForResponse(
     (r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/actuals/" + endpoint),
@@ -474,19 +474,40 @@ await checkWorkspace(async (workspace) => {
   await source.waitFor();
   const priceGroup = dialog.getByRole("group", { name: "Cost is" });
   const hundred = priceGroup.getByRole("button", { name: "Per 100", exact: true });
+  const timeGroup = dialog.getByRole("group", { name: "Machine time unit" });
+  const seconds = timeGroup.getByRole("button", { name: "Seconds", exact: true });
+  rec("A 900-second cycle previews as a quarter hour",
+      draft.mapping.hours_unit === "s" && draft.rows[1].values.hours_each === 0.25 &&
+      await seconds.getAttribute("aria-pressed") === "true");
   rec("A price per hundred stays separate from the order quantity",
       draft.mapping.columns.cost_per_100 === 2 && draft.rows[4].values.quantity === 50 &&
       draft.rows[4].values.cost_each === 5 && await hundred.getAttribute("aria-pressed") === "true");
   for (const width of [1280, 320, 390]) {
     await noClip(p, width, width === 320 ? "rtl" : "ltr");
-    await priceGroup.scrollIntoViewIfNeeded();
-    const fits = await priceGroup.evaluate((group) => [...group.querySelectorAll("button")].every((node) => {
-      const rect = node.getBoundingClientRect();
-      return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && node.scrollWidth <= node.clientWidth + 1;
-    }));
-    rec("Invoice price controls fit " + width + "px", fits);
-    await view(p, "invoice-" + width);
+    for (const [name, controls] of [["time", timeGroup], ["price", priceGroup]]) {
+      await controls.scrollIntoViewIfNeeded();
+      const fits = await controls.evaluate((group) => {
+        const buttons = [...group.querySelectorAll("button")];
+        return buttons.length === 3 && buttons.every((node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && node.scrollWidth <= node.clientWidth + 1;
+        });
+      });
+      rec("Invoice " + name + " controls fit " + width + "px", fits);
+      await view(p, "invoice-" + name + "-" + width);
+    }
   }
+  const changedTime = responseFor("preview");
+  await timeGroup.getByRole("button", { name: "Hours", exact: true }).click();
+  const timeConflict = await (await changedTime).json();
+  rec("Choosing hours blocks seconds without dropping an unrelated invoice",
+      timeConflict.rows[1].status === "error" && timeConflict.rows[1].values.hours_each === null &&
+      timeConflict.rows[4].status === "matched" && timeConflict.rows[4].values.cost_each === 5);
+  const restoredTime = responseFor("preview");
+  await seconds.click();
+  const timed = await (await restoredTime).json();
+  rec("Restoring seconds keeps the job marked as practice",
+      timed.rows[1].values.hours_each === 0.25 && timed.rows[1].values.test && timed.rows[1].status === "matched");
   const changedPrice = responseFor("preview");
   await priceGroup.getByRole("button", { name: "Per part", exact: true }).click();
   const wrong = await (await changedPrice).json();
@@ -511,10 +532,12 @@ await checkWorkspace(async (workspace) => {
   rec("File defaults cannot replace explicit practice and invoice labels",
       reviewed.rows[1].values.test && reviewed.rows[2].values.source_type === "quote" &&
       reviewed.rows[4].values.source_type === "invoice" && reviewed.preview_sha256 !== draft.preview_sha256);
-  await reviewRows.press("Enter");
+  await reviewRows.click();
   await dialog.getByText("Supplier quote", { exact: true }).waitFor();
   await dialog.getByText("Source unknown", { exact: true }).waitFor();
   const invoiceRow = dialog.getByRole("listitem").filter({ hasText: "Invoice or PO receipt" });
+  const practiceRow = dialog.getByRole("listitem").filter({ hasText: "Practice" });
+  rec("The reviewed practice job shows fifteen minutes per part", (await practiceRow.innerText()).includes("15 min each"));
   rec("The buyer sees 50 parts at five dollars each before import",
       (await invoiceRow.innerText()).includes("50 parts · $5.00 each"));
   await invoiceRow.scrollIntoViewIfNeeded();

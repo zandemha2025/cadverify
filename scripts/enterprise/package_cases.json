@@ -608,7 +608,7 @@
   },
   "Q01": {
     "title": "Named supplier inbox",
-    "source": "docs/enterprise/quotes.md#L93",
+    "source": "docs/enterprise/quotes.md#L95",
     "shows": "Two invited suppliers submit equal prices and keep distinct bid records.",
     "browser": [
       {
@@ -623,7 +623,7 @@
   },
   "Q02": {
     "title": "Evidence register and permitted uses",
-    "source": "docs/enterprise/quotes.md#L94",
+    "source": "docs/enterprise/quotes.md#L96",
     "shows": "The uploader cannot approve their own price record, but a separate reviewer can accept it.",
     "browser": [
       {
@@ -642,7 +642,7 @@
   },
   "Q03": {
     "title": "Assembly-specific fabrication quotes",
-    "source": "docs/enterprise/quotes.md#L95",
+    "source": "docs/enterprise/quotes.md#L97",
     "shows": "A corrected fabrication bid retires the reviewed price when the operation charges change, even if the total stays the same.",
     "browser": [
       {
@@ -661,7 +661,7 @@
   },
   "Q04": {
     "title": "Private receipt staging and replay",
-    "source": "docs/enterprise/quotes.md#L96",
+    "source": "docs/enterprise/quotes.md#L98",
     "shows": "Replaying a staged import returns the existing source line and leaves only one valid test row.",
     "browser": [
       {
@@ -680,7 +680,7 @@
   },
   "Q05": {
     "title": "Frozen holdout evaluation",
-    "source": "docs/enterprise/quotes.md#L97",
+    "source": "docs/enterprise/quotes.md#L99",
     "shows": "In the synthetic study, coverage falls to 18 of 21 planned parts when one supplier is omitted.",
     "browser": [],
     "tests": [
@@ -771,12 +771,21 @@
       {
         "journey": "commercial",
         "label": "The buyer sees 50 parts at five dollars each before import"
+      },
+      {
+        "journey": "commercial",
+        "label": "Choosing hours blocks seconds without dropping an unrelated invoice"
+      },
+      {
+        "journey": "commercial",
+        "label": "The reviewed practice job shows fifteen minutes per part"
       }
     ],
     "tests": [
       "backend/tests/test_actuals_history_pg.py::test_run_stays_bound_to_original_decision_and_outcome",
       "backend/tests/test_actuals_legacy_import.py::test_qualified_invoice_currency_survives_preview_and_import",
-      "backend/tests/test_actuals_legacy_import.py::test_per_hundred_invoice_keeps_the_price_and_order_size"
+      "backend/tests/test_actuals_legacy_import.py::test_per_hundred_invoice_keeps_the_price_and_order_size",
+      "backend/tests/test_actuals_legacy_import.py::test_seconds_are_normalized_once_before_saving_and_replaying"
     ],
     "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
   },

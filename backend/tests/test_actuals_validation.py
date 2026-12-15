@@ -125,6 +125,62 @@ def test_totals_minutes_and_currency():
     assert rows[0].values["hours_each"] == 1.5 and rows[0].values["process"] == "cnc_turning"
 
 
+@pytest.mark.parametrize("header,raw,expected", [
+    ("Cycle time (seconds)", "900", 0.25),
+    ("Machine time [SEC]", "900 sec", 0.25),
+    ("Machine seconds", "900s", 0.25),
+    ("Run time (secs)", "0.01", 0.01 / 3600),
+    ("Total machine time (s)", "900", 0.005),
+    ("Total cycle time (seconds)", "900 seconds", 0.005),
+])
+def test_seconds_convert_before_preview_and_import(header, raw, expected):
+    text = f"file,qty,process,{header}\nhousing.step,50,turning,{raw}\n"
+    _, mapping, (row,) = _rows(text)
+    assert mapping.hours_unit == "s"
+    for result in (row, _rows(text, mapping.public())[2][0],
+                   _rows(text, {"columns": mapping.columns})[2][0]):
+        assert result.status == "matched"
+        assert svc.to_payload(result)["actual_machine_hours"] == pytest.approx(expected)
+    for unit in ("h", "min"):
+        _, _, (wrong,) = _rows(text, {**mapping.public(), "hours_unit": unit})
+        assert wrong.status == "error" and wrong.values["hours_each"] is None
+
+
+@pytest.mark.parametrize("header,raw", [
+    ("Cycle time (ms)", "900"), ("Cycle time (µs)", "100"), ("Run time (days)", "2"),
+    ("Machine time (m)", "5"), ("Cycle time (usec)", "50000"),
+    ("Machine hours (sec)", "900"), ("Cycle time (min/sec)", "5"), ("Cycle time per 100", "90"),
+    ("Machine time (min)", "5h"), ("Machine time (s)", "100 ms"), ("Machine time (min)", "$15"),
+])
+def test_unresolved_duration_never_becomes_machine_hours(header, raw):
+    text = f"file,qty,process,Cost each,{header}\nhousing.step,50,turning,5,{raw}\n"
+    _, mapping, (row,) = _rows(text)
+    for result in (row, _rows(text, mapping.public())[2][0]):
+        assert result.status == "error" and result.values["hours_each"] is None
+        assert result.values["cost_each"] == 5
+
+
+def test_unlabelled_time_respects_explicit_unit_and_rejects_unknown_units():
+    text = "file,qty,process,Cycle time\nhousing.step,50,turning,900\n"
+    _, mapping, _ = _rows(text)
+    for unit, hours in [("s", 0.25), ("min", 15), ("h", 900)]:
+        _, _, (row,) = _rows(text, {**mapping.public(), "hours_unit": unit})
+        assert svc.to_payload(row)["actual_machine_hours"] == hours
+    for unit in ("ms", "days", "", None):
+        with pytest.raises(svc.TableError):
+            _rows(text, {**mapping.public(), "hours_unit": unit})
+
+
+def test_time_for_the_whole_order_cannot_be_read_as_time_per_part():
+    text = ("file,qty,process,Machine hours,Total machine hours\n"
+            "housing.step,50,turning,1,300\nhousing.step,50,turning,1,50\nhousing.step,50,turning,,50\n")
+    _, _, (disagree, agree, total_only) = _rows(text)
+    assert disagree.status == "error" and disagree.values["hours_each"] is None
+    assert [svc.to_payload(r)["actual_machine_hours"] for r in (agree, total_only)] == [1, 1]
+    _, _, rows = _rows(text, {"columns": {"file_name": 0, "quantity": 1, "process": 2, "machine_hours": 4}})
+    assert all(r.status == "error" for r in rows)
+
+
 @pytest.mark.parametrize("header,value", [
     ("Invoice Currency", "SAR"), ("PO CCY", "AED"), ("Transaction currency code", ""),
     ("Invoice_currency", "CAD"), ("Settlement Currency", "GBP"),

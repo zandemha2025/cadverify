@@ -77,7 +77,7 @@ export type FieldKey =
 
 export type Mapping = {
   columns: Partial<Record<FieldKey, number>>;
-  hours_unit: "h" | "min";
+  hours_unit: "h" | "min" | "s";
   date_order: "mdy" | "dmy";
   process_map: Record<string, string>;
   test: boolean;

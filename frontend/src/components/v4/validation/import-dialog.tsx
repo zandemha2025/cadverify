@@ -13,7 +13,7 @@ import { Dialog } from "../shop/common";
 import { PROCS } from "../shop/shop-derive";
 import { cx } from "../ui";
 import { ActualsApiError, importActuals, previewActuals, type FieldKey, type ImportResult, type Mapping, type PartPick, type Preview, type PreviewRow } from "./api";
-import { costBases, mappedCosts, setCol } from "./import-columns";
+import { bases, mappedColumns, setCol, timeUnits } from "./import-columns";
 import { basisWord, hoursWord, methodWord, moneyWord } from "./words";
 import "./validation.css";
 
@@ -117,12 +117,51 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
     </label>
   );
 
-  const hoursKey: FieldKey | null = m ? (m.columns.machine_hours != null ? "machine_hours" : m.columns.machine_hours_total != null ? "machine_hours_total" : null) : null;
-  const costs = m ? mappedCosts(m) : [];
-  const costKey = costs[0];
-  const moveCol = (from: FieldKey | null, to: FieldKey) => {
-    if (!m || !from || m.columns[from] == null) return;
-    setMapping(setCol(m, to, m.columns[from]));
+  const numberField = (kind: keyof typeof bases) => {
+    if (!m) return null;
+    const options = bases[kind];
+    const [current, ...others] = mappedColumns(m, kind);
+    const id = `${ids}-${kind}`;
+    const name = kind === "time" ? "Machine time" : "Cost";
+    return (
+      <div className="field">
+        <label htmlFor={id}>{kind === "time" ? name : "Cost (US dollars)"}</label>
+        <select id={id} value={current?.column ?? ""} onChange={(e) => setMapping(setCol(m, current?.key ?? options[0].key, e.target.value))}>
+          <option value="">Not in this file</option>
+          {headers.map((h, i) => <option key={i} value={i}>{letter(i)}: {h || "(no name)"}</option>)}
+        </select>
+        {current && (
+          <span className="opts">
+            <span className="seg" role="group" aria-label={`${name} is`}>
+              {options.map(({ key, label }) => (
+                <button key={key} type="button" className={cx(current.key === key && "on")} aria-pressed={current.key === key}
+                  onClick={() => key !== current.key && setMapping(setCol(m, key, current.column))}>
+                  {label}
+                </button>
+              ))}
+            </span>
+            {kind === "time" && (
+              <span className="seg" role="group" aria-label="Machine time unit">
+                {timeUnits.map(({ unit, label }) => (
+                  <button key={unit} type="button" className={cx(m.hours_unit === unit && "on")} aria-pressed={m.hours_unit === unit}
+                    onClick={() => setMapping({ ...m, hours_unit: unit })}>
+                    {label}
+                  </button>
+                ))}
+              </span>
+            )}
+          </span>
+        )}
+        {current && others.length > 0 && (
+          <div className="fh val-column-check">
+            Checking this {kind} against {others.map(({ column }) => `${letter(column)} (${headers[column]})`).join(" and ")}.
+            <button type="button" className="btn sm" onClick={() => setMapping(setCol(m, current.key, current.column))}>
+              Use only column {letter(current.column)}
+            </button>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const rows = (preview?.rows ?? []).filter((r) => filter === "all" || r.status === filter);
@@ -254,67 +293,8 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
               {IDENTITY.map((f) => colSelect(f.key, f.label))}
               <p className="val-grp">Numbers</p>
               {colSelect("quantity", "Quantity")}
-              <div className="field">
-                <label htmlFor={`${ids}-h`}>Machine hours</label>
-                <select id={`${ids}-h`} value={hoursKey ? m.columns[hoursKey] ?? "" : ""} onChange={(e) => setMapping(setCol(m, hoursKey ?? "machine_hours", e.target.value))}>
-                  <option value="">Not in this file</option>
-                  {headers.map((h, i) => (
-                    <option key={i} value={i}>
-                      {letter(i)}: {h || "(no name)"}
-                    </option>
-                  ))}
-                </select>
-                {hoursKey ? (
-                  <span className="opts">
-                    <span className="seg" role="group" aria-label="Machine hours are">
-                      <button type="button" className={cx(hoursKey === "machine_hours" && "on")} aria-pressed={hoursKey === "machine_hours"} onClick={() => moveCol(hoursKey, "machine_hours")}>
-                        Per part
-                      </button>
-                      <button type="button" className={cx(hoursKey === "machine_hours_total" && "on")} aria-pressed={hoursKey === "machine_hours_total"} onClick={() => moveCol(hoursKey, "machine_hours_total")}>
-                        Whole quantity
-                      </button>
-                    </span>
-                    <span className="seg" role="group" aria-label="Machine time unit">
-                      <button type="button" className={cx(m.hours_unit === "h" && "on")} aria-pressed={m.hours_unit === "h"} onClick={() => setMapping({ ...m, hours_unit: "h" })}>
-                        Hours
-                      </button>
-                      <button type="button" className={cx(m.hours_unit === "min" && "on")} aria-pressed={m.hours_unit === "min"} onClick={() => setMapping({ ...m, hours_unit: "min" })}>
-                        Minutes
-                      </button>
-                    </span>
-                  </span>
-                ) : null}
-              </div>
-              <div className="field">
-                <label htmlFor={`${ids}-c`}>Cost (US dollars)</label>
-                <select id={`${ids}-c`} value={costKey ? m.columns[costKey] ?? "" : ""} onChange={(e) => setMapping(setCol(m, costKey ?? "cost_each", e.target.value))}>
-                  <option value="">Not in this file</option>
-                  {headers.map((h, i) => (
-                    <option key={i} value={i}>
-                      {letter(i)}: {h || "(no name)"}
-                    </option>
-                  ))}
-                </select>
-                {costKey ? (
-                  <span className="opts">
-                    <span className="seg" role="group" aria-label="Cost is">
-                      {costBases.map(({ key, label }) => (
-                        <button key={key} type="button" className={cx(costKey === key && "on")} aria-pressed={costKey === key} onClick={() => key !== costKey && moveCol(costKey, key)}>
-                          {label}
-                        </button>
-                      ))}
-                    </span>
-                  </span>
-                ) : null}
-                {costs.length > 1 && (
-                  <div className="fh val-cost-check">
-                    Checking this price against {costs.slice(1).map((key) => headers[m.columns[key]!]).join(" and ")}.
-                    <button type="button" className="btn sm" onClick={() => moveCol(costKey, costKey)}>
-                      Use only column {letter(m.columns[costKey]!)}
-                    </button>
-                  </div>
-                )}
-              </div>
+              {numberField("time")}
+              {numberField("cost")}
               <p className="val-grp">Details</p>
               {DETAILS.map((f) => colSelect(f.key, f.label))}
             </div>
