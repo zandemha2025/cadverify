@@ -58,6 +58,42 @@ export function checkRetainedPrice({ report, record, hash, writes }) {
   assert.deepEqual(record.result.estimates, expected);
 }
 
+export function checkDecisionLayout({ tabs, selected, bottom, top, height }) {
+  assert.deepEqual(tabs.map(t => t.label), ["Process", "Cost", "Specs", "In-house", "Decision"]);
+  assert.equal(selected, "Decision");
+  assert(bottom + 4 <= top, "Part navigation overlaps the saved decision");
+  assert(top < height - 100 && top > 0, "The decision stays below the screen");
+  for (const tab of tabs) {
+    assert(tab.gutter >= 2 && tab.height >= 44 && tab.lines === 1 && tab.reachable, tab.label);
+  }
+}
+
+async function checkDecision(page, frame, width) {
+  await page.setViewportSize({ width, height: 780 });
+  const answer = page.getByRole("complementary", { name: "The answer" });
+  await answer.getByRole("radiogroup", { name: "Outcome" }).waitFor();
+  const layout = await answer.evaluate(async sheet => {
+    await document.fonts.ready;
+    sheet.scrollIntoView({ block: "start", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const nav = sheet.parentElement.querySelector("nav.dial");
+    const tabs = [...nav.querySelectorAll("button")].map(button => {
+      const box = button.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(button.firstChild);
+      const text = range.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return { label: button.firstChild.textContent, lines: range.getClientRects().length, height: box.height,
+        gutter: Math.min(text.left - box.left, box.right - text.right), reachable: button.contains(hit) };
+    });
+    return { width: innerWidth, height: innerHeight, tabs, bottom: nav.getBoundingClientRect().bottom,
+      top: sheet.getBoundingClientRect().top, selected: nav.querySelector('[aria-pressed="true"]')?.firstChild.textContent };
+  });
+  await frame("machine-decision-" + width);
+  checkDecisionLayout(layout);
+  return layout;
+}
+
 export function checkOrderControls(layout, showingMachine = false) {
   const { width, height, left, right, choices, overflow, navOverlap, ticketOverlap, ticketWidth } = layout;
   assert.deepEqual(layout.toggleLines, [["Before", 1], ["Now", 1]]);
@@ -163,15 +199,16 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   const recheck = base + "/api/proxy/parts/" + metal.hash + "/recheck";
   const starting = new URLSearchParams({ record: metal.id, lens: "make", qty: "100", shop: "add" });
   await page.setViewportSize({ width: 1280, height: 900 });
-  // Stress the name through the catalog fixture. Save and price the machine on the real disposable API.
-  const label = "Haas VF-2 · 台中 · ورشة ٤ · CNCMILL2026LINE03STATION027";
+  // Stress a long label on pull requests. After merge, verify the untouched catalog and capture ordinary use.
+  const stress = process.env.GITHUB_EVENT_NAME !== "push";
+  const label = stress ? "Haas VF-2 · 台中 · ورشة ٤ · CNCMILL2026LINE03STATION027" : mill;
   const catalog = base + "/api/proxy/machine-inventory/catalog";
   const tagMill = async route => {
     const response = await route.fetch();
     assert.equal(response.status(), 200);
     await route.fulfill({ response, json: labelMachine(await response.json(), label) });
   };
-  await page.route(catalog, tagMill);
+  if (stress) await page.route(catalog, tagMill);
   const response = await page.goto(base + part + "?" + starting, { waitUntil: "domcontentloaded" });
   assert.equal(response.status(), 200);
   await page.locator(".src.s-file").filter({ hasText: "Source file kept with the record" }).waitFor({ state: "attached" });
@@ -180,7 +217,7 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   await find.fill(mill);
   const choice = dialog.locator("button.co").filter({ has: page.getByText(label, { exact: true }) });
   await choice.click();
-  await page.unroute(catalog, tagMill);
+  if (stress) await page.unroute(catalog, tagMill);
   const materials = dialog.getByRole("group", { name: "Materials the " + label + " cuts" });
   await materials.getByRole("button", { name: "Aluminum", pressed: true }).waitFor();
   await fits();
@@ -301,8 +338,9 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   page.off("request", trackWrite);
   assert.deepEqual(writes, ["add", "recheck", "recheck"]);
   await fits();
-  await frame("machine-decision-390");
-  proof.checks.push({ name: proof.current, machineComparisons: evidence, desktopCards, catalogLabel: label, missingReceiptKeptOriginal: true,
+  const decisions = [];
+  for (const width of [320, 390]) decisions.push(await checkDecision(page, frame, width));
+  proof.checks.push({ name: proof.current, machineComparisons: evidence, desktopCards, decisions, catalogLabel: label, missingReceiptKeptOriginal: true,
     checksUsed: report.recheck.checks_used, savedMachines: writes.filter(w => w === "add").length,
     uploads: writes.filter(w => w === "upload").length, samePart: true, reopened: true });
 }

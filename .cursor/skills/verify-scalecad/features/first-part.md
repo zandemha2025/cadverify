@@ -100,9 +100,11 @@ Repeat the comparison in the Node tests with equal prices, a missing operation a
 
 ### Recheck a saved machine and approve an order
 
-In the hosted conversion job, add a machine with a long multilingual label. Use the retained aluminum file. Try a missing file, then retry with the original bytes. Match the returned file hash and saved result. At 320, 390 and 1280 pixels, compare the same quantity before and after. Inspect `machine-before-*`, `machine-now-*` and `machine-lines-*`. At 1181 and 1440 pixels check the price, all three dimensions and the complete quantity picker in `machine-card-*`.
+In the hosted conversion job, add a machine with a long multilingual label on the pull request. On the main push, use the unchanged catalog name. Use the retained aluminum file. Simulate a missing save receipt. Retry without uploading or using another check. Match the returned file hash and saved result. At 320, 390 and 1280 pixels, compare the same quantity before and after. Inspect `machine-before-*`, `machine-now-*` and `machine-lines-*`. At 1181 and 1440 pixels check the price, all three dimensions and the complete quantity picker in `machine-card-*`.
 
-At 320 and 1280 pixels review a supplier price, save the order for 100 parts and change quantities before signing. Expect approval and note saving to stay disabled. Restore the order and compare the multilingual note, quantity, source and exact price with the saved record. Approve it. Check `approval-guard-*`, `approval-restored-*` and `approval-signed-1280.png`. The Classic browser job should also verify cancellation and quantity changes without a write.
+Follow **Decide** and reload the saved result. At 320 and 390 pixels the five controls must sit above the decision with room for each label. Inspect both `machine-decision-*` frames.
+
+At 320 pixels review a supplier price and save the order for 100 parts. At 320 and 1280 pixels change quantities before signing. Expect approval and note saving to stay disabled. Restore the order and compare the multilingual note, quantity, source and exact price with the saved record. Approve it at 1280 pixels. Check `approval-guard-*`, `approval-restored-*` and `approval-signed-1280.png`. The Classic browser job should also verify cancellation and quantity changes without a write.
 
 In `catalog-pricing.mjs` the board uses synthetic rows linked to the disposable decision. Compare the line amounts, totals and approval warnings at both widths. Open the saved decision on mobile and the print summary on desktop. Inspect the `catalog-*` frames. Check the database-backed catalog tests separately for imported prices and parent lots.
 

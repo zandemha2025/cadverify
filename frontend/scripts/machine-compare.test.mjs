@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkComparison, checkOrderControls, checkRetainedPrice, labelMachine } from "./machine-compare.mjs";
+import { checkDecisionLayout, checkComparison, checkOrderControls, checkRetainedPrice, labelMachine } from "./machine-compare.mjs";
 
 const rate = (unit, machine, owned) => ({
   quantity: 100, process: "cnc_3axis", material: "6061-T6 Aluminum", unit_cost_usd: unit, owned_in_house: owned,
@@ -146,4 +146,22 @@ test("a saved machine retry reuses the same part without another upload, charge 
     corrupt(changed);
     assert.throws(() => checkRetainedPrice(changed));
   }
+});
+
+test("after opening the saved decision on a phone, all five tabs clear the answer", () => {
+  const view = {
+    tabs: ["Process", "Cost", "Specs", "In-house", "Decision"].map(label =>
+      ({ label, gutter: 4, height: 44, lines: 1, reachable: true })),
+    selected: "Decision", bottom: 100, top: 112, height: 780,
+  };
+  checkDecisionLayout(view);
+  // 390px phone. A fixed bar from 714 to 768 covered the start of the sheet.
+  assert.throws(() => checkDecisionLayout({ ...view, bottom: 768, top: 665 }), /overlap/);
+  for (const change of [{ gutter: 0.6 }, { height: 41 }, { reachable: false }, { lines: 2 }]) {
+    const broken = structuredClone(view);
+    Object.assign(broken.tabs[3], change);
+    assert.throws(() => checkDecisionLayout(broken));
+  }
+  assert.throws(() => checkDecisionLayout({ ...view, selected: "In-house" }));
+  assert.throws(() => checkDecisionLayout({ ...view, top: 900 }));
 });
