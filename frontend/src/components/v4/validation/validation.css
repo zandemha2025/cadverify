@@ -110,7 +110,7 @@
   .ob .val-map .opts .seg button{min-height:44px}
   .ob .val-row{grid-template-columns:36px minmax(0,1fr)}
   .ob .val-row > :nth-child(n+3){grid-column:2}
-  .ob .val-pv{grid-template-columns:1fr}
+  .ob .val-pv{grid-template-columns:minmax(0,1fr)}
   .ob .val-rep .rbk{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ob .val-paper{padding:16px}
   .ob .val-wide{overflow-x:auto;-webkit-overflow-scrolling:touch}

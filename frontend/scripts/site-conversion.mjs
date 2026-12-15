@@ -10,6 +10,7 @@ import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicF
 import { checkWorkerAnswer, checkWorkerReturn } from "./first-worker.mjs";
 import { checkMachineChange } from "./machine-compare.mjs";
 import { checkCatalogPricing } from "./catalog-pricing.mjs";
+import { checkInvoicePreview } from "./invoice-preview.mjs";
 import { checkRecordedOrder } from "../../scripts/e2e/cost-governance-draft-validation.mjs";
 import { checkDirectReturn } from "./direct-return.mjs";
 import { checkFinishedPrice, expectedUnit, finishedEstimate, readSavedDecision } from "./first-cost.mjs";
@@ -1676,12 +1677,13 @@ try {
       await checkMachineChange({ page, base, metal, proof, frame, fits });
       await checkRecordedOrder({ page, base, metal, proof, frame, fits });
       await checkCatalogPricing({ page, base, metal, proof, frame, fits });
+      await checkInvoicePreview({ page, base, metal, proof, frame, select, center, unobstructed });
       assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost, validate, cost]);
       assert.deepEqual(errors, []);
       proof.passed = true;
     } catch (error) {
-      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker|direct-return|machine-compare|cost-governance-draft-validation|catalog-pricing)\.mjs:\d+:\d+/g) };
-      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/(?:compare$|records\/)|\/many\/|\/records)/.test(new URL(page.url()).pathname)) {
+      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker|direct-return|machine-compare|cost-governance-draft-validation|catalog-pricing|invoice-preview)\.mjs:\d+:\d+/g) };
+      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/(?:compare$|records\/)|\/many\/|\/records|\/shop\/actuals$)/.test(new URL(page.url()).pathname)) {
         await frame("finished-failure").catch(() => {});
       }
       console.error(proof.current, proof.failed);
