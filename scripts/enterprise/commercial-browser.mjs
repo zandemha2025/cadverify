@@ -738,8 +738,46 @@ async function supplierReview(workspace, fx) {
   await supplier.click();
   await prior.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await view(p, "supplier-reprice-320");
+  // A second writer changes the price after this buyer has seen the offer.
+  const moved = await price(0.06);
+  const refused = await clickFor(p, "Record decision", "/" + record + "/disposition", 409, "PUT");
+  const warning = sheet.getByRole("alert").filter({ hasText: "Refresh the part and review the current price" });
+  await warning.waitFor();
+  const kept = await req(p, record);
+  rec(
+    "A different price between review and save leaves the old decision intact",
+    moved.status === 200 && refused.detail?.code === "supplier_price_changed" &&
+      kept.data?.disposition_basis?.usd_each === 0.004 && kept.data.approved_at === signed.data.approved_at &&
+      kept.data.signoff?.stale && kept.data.disposition_updated_at === signed.data.disposition_updated_at &&
+      await warning.isVisible(),
+  );
+  await warning.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await view(p, "supplier-conflict-320");
+  // Restore the displayed offer. A matching submission should still succeed.
+  const restored = await price(0.05);
+  rec("The reviewed offer is available again", restored.status === 200);
   const revised = await clickFor(p, "Record decision", "/" + record + "/disposition", 200, "PUT");
   await button(sheet, "Sign off").waitFor();
+  const replacement = "Keep the supplier for the first 50 parts";
+  const changedNote = await write({ quantity: 50, note: replacement });
+  const rejected = await clickFor(p, "Sign off", "/" + record + "/approve", 409);
+  const outdated = sheet.getByRole("alert").filter({ hasText: "Refresh the record and review the latest version" });
+  await outdated.waitFor();
+  const unsigned = await req(p, record);
+  const wasWarned = await outdated.isVisible();
+  await outdated.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await view(p, "signoff-conflict-320");
+  await p.reload();
+  await button(sheet, "Sign off").waitFor();
+  const note = sheet.getByLabel(/Why, and what would change it/);
+  rec(
+    "A change to the rationale blocks approval until the buyer reads it again",
+    changedNote.status === 200 && rejected.detail?.code === "decision_changed" && wasWarned &&
+      unsigned.data?.signoff === null && unsigned.data.approval_status === "unreviewed" &&
+      unsigned.data.disposition_updated_at !== revised.disposition_updated_at &&
+      unsigned.data.disposition_updated_at === changedNote.data.disposition_updated_at &&
+      unsigned.data.disposition_note === replacement && (await note.inputValue()) === replacement,
+  );
   const reviewNote = "50 parts at $0.05 each";
   await sheet.getByLabel("Note with the sign-off, optional", { exact: true }).fill(reviewNote);
   const approved = await clickFor(p, "Sign off", "/" + record + "/approve");

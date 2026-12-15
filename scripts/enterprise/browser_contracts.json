@@ -395,7 +395,9 @@
       "The pilot flags the old approval and opens its recorded quantity",
       "A missing supplier read disables buying until a successful retry",
       "The new supplier price needs its own decision and signature",
-      "The refreshed report retains the newly signed supplier decision"
+      "The refreshed report retains the newly signed supplier decision",
+      "A different price between review and save leaves the old decision intact",
+      "A change to the rationale blocks approval until the buyer reads it again"
     ],
     "artifact": "history-320.png"
   },

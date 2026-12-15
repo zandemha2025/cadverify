@@ -855,6 +855,14 @@
       {
         "journey": "commercial",
         "label": "The refreshed report retains the newly signed supplier decision"
+      },
+      {
+        "journey": "commercial",
+        "label": "A different price between review and save leaves the old decision intact"
+      },
+      {
+        "journey": "commercial",
+        "label": "A change to the rationale blocks approval until the buyer reads it again"
       }
     ],
     "tests": [
@@ -866,7 +874,12 @@
       "backend/tests/test_supplier_decision_basis.py::test_private_pdf_cache_follows_supplier_review_and_recovers_the_original_after_restore",
       "backend/tests/test_supplier_decision_basis.py::test_supplier_history_checks_each_price_on_a_page_with_one_context_read",
       "backend/tests/test_actuals_history_pg.py::test_all_parts_excludes_an_older_signature_but_the_selected_run_retains_it",
-      "backend/tests/test_actuals_history_pg.py::test_an_older_supplier_signature_survives_the_fifty_row_report_limit"
+      "backend/tests/test_actuals_history_pg.py::test_an_older_supplier_signature_survives_the_fifty_row_report_limit",
+      "frontend/src/lib/api-retry.test.ts::classic decision actions use the reviewed versions and never retry stale terms",
+      "frontend/src/lib/decision-review.test.ts::approval and disposition timestamps survive a round trip to the microsecond",
+      "frontend/src/lib/decision-review.test.ts::every explicit supplier decision echoes the amount and source shown, including a known empty price",
+      "backend/tests/test_supplier_decision_basis.py::test_a_signer_must_review_a_replacement_decision_even_at_the_same_price",
+      "backend/tests/test_supplier_decision_basis.py::test_recording_requires_the_supplier_terms_the_buyer_reviewed"
     ],
     "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
   },
