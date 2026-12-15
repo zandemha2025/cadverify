@@ -361,3 +361,40 @@ async def test_reopening_saved_prices_checks_all_copies_without_rewriting_the_ar
     assert detail["decision"]["recommendation"]["20"] == pick(small)
     assert detail["estimates"][-1] == small
     assert detail["decision"]["crossover_qty"] is None and reply["crossover_qty"] is None
+
+
+@pytest.mark.parametrize(("first", "second", "difference", "percent"), [
+    (.004, .003, -.001, -25),
+    (.003, .004, .001, 33.3),
+    (4.51, 21.11, 16.60, 368.1),
+    (100, 100.0001, .0001, .0001),
+    (100, 99.9999, -.0001, -.0001),
+    (.0149, .0149, 0, 0),
+])
+def test_comparison_keeps_the_signed_change_per_part(first, second, difference, percent):
+    from src.services.cost_decision_service import build_comparison
+
+    a, b = report(), report()
+    for source, price in ((a, first), (b, second)):
+        source["decision"]["recommendation"]["10000"]["unit_cost_usd"] = price
+        source["estimates"][0]["unit_cost_usd"] = price
+    before = deepcopy([a, b])
+    result = build_comparison(record(a), record(b))
+    change, = result["unit_cost_by_qty"]
+    assert change["delta_usd"] == difference
+    assert change["delta_pct"] == pytest.approx(percent)
+    assert [a, b] == before
+
+
+@pytest.mark.parametrize("price", [None, 0, -1, True, "0.01", float("nan"), float("inf")])
+def test_comparison_withholds_an_unusable_price_on_both_surfaces(price):
+    from src.services.cost_decision_service import build_comparison
+
+    b = report()
+    b["decision"]["recommendation"]["10000"]["unit_cost_usd"] = price
+    b["estimates"][0]["unit_cost_usd"] = price
+    result = build_comparison(record(report()), record(b))
+    change, = result["unit_cost_by_qty"]
+    assert change["b"]["unit_cost_usd"] is None
+    assert result["unit_costs_by_process"]["b"]["cnc_3axis"]["10000"] is None
+    assert change["delta_usd"] is change["delta_pct"] is None

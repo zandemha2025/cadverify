@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -35,6 +36,7 @@ from src.costing.price_scope import (
     display_decision, eligible, excluded_from_price, omissions, priced_result, scoped_estimates,
 )
 from src.db.models import CostDecision, UsageEvent
+from src.money import positive_price, price_difference
 from src.services import share_links
 from src.services.share_service import generate_short_id
 
@@ -1443,7 +1445,8 @@ def _unit_costs_by_qty(result_json: dict) -> dict:
         proc = e.get("process")
         if proc is None:
             continue
-        out.setdefault(proc, {})[str(e.get("quantity"))] = e.get("unit_cost_usd")
+        price = e.get("unit_cost_usd")
+        out.setdefault(proc, {})[str(e.get("quantity"))] = price if positive_price(price) else None
     return out
 
 
@@ -1454,9 +1457,10 @@ def _recommended_unit_by_qty(result_json: dict) -> dict:
     out = {}
     for q, r in rec.items():
         if r:
+            price = r.get("unit_cost_usd")
             out[str(q)] = {
                 "process": r.get("process"),
-                "unit_cost_usd": r.get("unit_cost_usd"),
+                "unit_cost_usd": price if positive_price(price) else None,
             }
     return out
 
@@ -1484,9 +1488,11 @@ def build_comparison(a: CostDecision, b: CostDecision) -> dict:
         delta = None
         pct = None
         if ua is not None and ub is not None:
-            delta = round(ub - ua, 2)
-            if ua:
-                pct = round(100.0 * (ub - ua) / ua, 1)
+            delta = price_difference(ub, ua)
+            change = delta / ua * 100
+            # Keep the sign when a real change would round to zero at one decimal.
+            if math.isfinite(change):
+                pct = round(change, 1) or change
         unit_cost_by_qty.append(
             {
                 "quantity": q,
