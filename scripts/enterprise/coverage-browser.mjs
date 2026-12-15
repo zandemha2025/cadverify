@@ -2,6 +2,7 @@
 // and saved-quantity workflow as the Cost sheet. The workspace is loopback-only.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { verifyProgramEconomics } from "../e2e/program-economics.mjs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 
 await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
@@ -105,6 +106,45 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
         !posts.some(s => /^\/api\/proxy\/(validate|uploads|checks)\b/.test(s)));
     } catch (error) {
       await view(tab, "material-failure").catch(() => {});
+      throw error;
+    } finally {
+      await tab.close();
+    }
+  }
+
+  async function checkProgram(record) {
+    const name = "Desk rail — الجزء العلوي";
+    const { status, data } = await req(p, "part-context/" + hash, "PUT", { program: name, annual_volume: 25 });
+    const row = data?.portfolio_delta?.row;
+    rec("Programs uses the same saved mill price at 25", status === 200 && row?.cost_decision?.id === record &&
+      row.annualized_unit_cost?.qty === 25 && row.annualized_unit_cost?.usd === 51.4365 && row.annualized_cost_usd === 1285.91);
+    const tab = await p.context().newPage();
+    try {
+      for (const width of [1440, 320]) {
+        await tab.setViewportSize({ width, height: width === 320 ? 780 : 960 });
+        const response = await tab.goto("/app/parts/programs");
+        if (!response?.ok()) throw Error("Programs did not open: " + response?.status());
+        const list = tab.getByRole("region", { name: "Programs", exact: true });
+        const card = list.getByRole("button").filter({ hasText: name });
+        await card.click();
+        const sheet = tab.getByRole("complementary", { name: "Program", exact: true });
+        await sheet.getByRole("heading", { name, exact: true }).waitFor();
+        const part = sheet.locator(".mp").filter({ hasText: "Desk organizer" });
+        verifyProgramEconomics({
+          card: await card.locator(".c").innerText(),
+          yearly: await sheet.locator(".fig").filter({ hasText: "Yearly cost" }).locator("b").innerText(),
+          member: await part.locator(".yr").innerText(),
+          basis: await part.locator("small").first().innerText(),
+        });
+        await part.scrollIntoViewIfNeeded();
+        if (!await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)) {
+          throw Error("Programs overflowed at " + width);
+        }
+        await view(tab, "programs-v4-" + width);
+      }
+      rec("Programs keeps the price and yearly total at 320 and 1440");
+    } catch (error) {
+      await view(tab, "programs-failure").catch(() => {});
       throw error;
     } finally {
       await tab.close();
@@ -238,6 +278,7 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
     !!id && id !== metal.saved.id && id !== upload.saved.id && report.recheck?.source === "kept" &&
     report.recheck.mesh_hash === hash && !(await button(quantity, "2,000").count()));
   await view(p, "repriced");
+  await checkProgram(id);
   try {
     await p.locator(".hud").getByRole("link", { name: /^History/ }).click();
     await p.waitForURL(url => url.pathname === path + "/history");

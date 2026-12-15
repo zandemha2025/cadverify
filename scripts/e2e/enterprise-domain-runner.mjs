@@ -1,7 +1,7 @@
 import { firstVerifyCheck, withStepPreview } from "./verify-ready.mjs";
 import { grantLocalPaidAccess } from "./local-admin-api-key.mjs";
 import { postCalibrationCost } from "./calibration-cost.mjs";
-import { showsRoutePrice, usdDisplay, verifyProgramEconomics, verifySavedPrices } from "./program-economics.mjs";
+import { showsRoutePrice, usdDisplay, verifySavedPrices } from "./program-economics.mjs";
 import { createRequire } from "node:module";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -1648,35 +1648,6 @@ class EnterpriseDomainQA {
         exact_url: programsUrl,
         exact_visible_text: programsText,
       };
-
-      const viewport = this.page.viewportSize();
-      const programsV4 = [];
-      try {
-        for (const width of [1440, 320]) {
-          await this.page.setViewportSize({ width, height: width === 320 ? 780 : 960 });
-          await this.goto("/app/parts/programs", `programs-v4-${width}`);
-          const list = this.page.getByRole("region", { name: "Programs", exact: true });
-          const card = list.getByRole("button").filter({ hasText: programName });
-          await card.click({ timeout: 20_000 });
-          const sheet = this.page.getByRole("complementary", { name: "Program", exact: true });
-          await sheet.getByRole("heading", { name: programName, exact: true }).waitFor();
-          const cube = sheet.locator(".mp").filter({ hasText: "cube.step" });
-          const view = {
-            card: await card.locator(".c").innerText(),
-            yearly: await sheet.locator(".fig").filter({ hasText: "Yearly cost" }).locator("b").innerText(),
-            member: await cube.locator(".yr").innerText(),
-            basis: await cube.locator("small").first().innerText(),
-          };
-          verifyProgramEconomics(view);
-          const fits = await this.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
-          assert(fits, `Programs overflow at ${width}px`);
-          await cube.scrollIntoViewIfNeeded();
-          programsV4.push({ width, ...view, screenshot: await this.shot(`programs-v4-${width}`, true) });
-        }
-      } finally {
-        await this.page.setViewportSize(viewport);
-      }
-      this.evidence.portfolio.programs_v4 = programsV4;
 
       await this.goto("/cost-decisions", "cost-history", 1000);
       text = await this.scanVisibleText("cost-history");

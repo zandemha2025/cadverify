@@ -195,19 +195,19 @@ test("severe-service and program rollup are checked across visible and persisted
 
 test("Programs must show the price and quantity behind the yearly total in both places", () => {
   const view = {
-    card: "$85,963.20 a year",
-    yearly: "$85,963.20",
-    member: "$85,963.20 a year",
-    basis: "Binder jetting · $7.1636 each at 12,000",
+    card: "$1,285.91 a year",
+    yearly: "$1,285.91",
+    member: "$1,285.91 a year",
+    basis: "3-axis milling · $51.4365 each at 25",
   };
   verifyProgramEconomics(view);
   for (const wrong of [
-    { card: "$85,963 a year" },
-    { yearly: "$85,920" },
-    { member: "$85,920.00 a year" },
-    { basis: "Binder jetting · $7.16 each at 12,000" },
-    { basis: "Binder jetting · $7.1636 each at 12,000,000" },
-    { basis: "Binder jetting · $7.2657 each at 100" },
+    { card: "$1,286 a year" },
+    { yearly: "$1,285" },
+    { member: "$1,286.00 a year" },
+    { basis: "3-axis milling · $51.44 each at 25" },
+    { basis: "3-axis milling · $51.4365 each at 25,000" },
+    { basis: "3-axis milling · $37.4319 each at 10,000" },
   ]) {
     assert.throws(() => verifyProgramEconomics({ ...view, ...wrong }), assert.AssertionError);
   }

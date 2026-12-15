@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 
-// Independent oracle for the runner's cube.step at 12,000 units per year.
+// Independent oracle for the slotted desk block. One order at $51.4365 × 25.
 export function verifyProgramEconomics({ card, yearly, member, basis }) {
-  assert.equal(card, "$85,963.20 a year");
-  assert.equal(yearly, "$85,963.20");
+  assert.equal(card, "$1,285.91 a year");
+  assert.equal(yearly, "$1,285.91");
   assert.equal(member, card);
-  assert.match(basis, /· \$7\.1636 each at 12,000$/);
+  assert.equal(basis, "3-axis milling · $51.4365 each at 25");
 }
 
 // The synthetic part was saved in steel and polymer. The two outer lots exist on only one record.

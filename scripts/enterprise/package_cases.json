@@ -748,11 +748,20 @@
       {
         "journey": "coverage",
         "label": "Cost breakdown opens the mill and omits the unfinished casting"
+      },
+      {
+        "journey": "coverage",
+        "label": "Programs uses the same saved mill price at 25"
+      },
+      {
+        "journey": "coverage",
+        "label": "Programs keeps the price and yearly total at 320 and 1440"
       }
     ],
     "tests": [
       "frontend/src/components/v4/part/operation-coverage.test.ts::a stale flag cannot price a missing operation or erase the valid lot",
-      "backend/tests/test_usage_price_scope.py::test_three_approvals_cannot_override_a_declared_environment_exclusion"
+      "backend/tests/test_usage_price_scope.py::test_three_approvals_cannot_override_a_declared_environment_exclusion",
+      "frontend/src/lib/verify/program-rollup.test.ts::annual cost and the program total retain cents"
     ],
     "gap": "Have a manufacturing specialist confirm the required operations and rates for each supported route."
   },
