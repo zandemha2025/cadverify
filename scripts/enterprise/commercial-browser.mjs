@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { assertApprovalQuantity } from "../e2e/cost-governance-draft-validation.mjs";
 // Fusion pins literal loopback addresses. Sign in at the same origin as the tested handoff.
 if (/^http:\/\/localhost:\d+$/.test(process.env.APP_URL ?? "")) {
   process.env.APP_URL = process.env.APP_URL.replace("localhost", "127.0.0.1");
@@ -658,6 +659,24 @@ async function supplierReview(workspace, fx) {
   const approve = () => req(p, record + "/approve", "POST", {});
   const first = await price(0.004);
   const original = await write({ quantity: 50 });
+  await p.goto("/app/parts/records/" + fx.micro_id);
+  const panel = p.getByRole("complementary", { name: "The selected record" });
+  const selected = panel.getByRole("radio", { name: "Keep buying from our supplier", checked: true });
+  await selected.waitFor();
+  for (const width of [1280, 320]) {
+    await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    await assertApprovalQuantity(panel, 50, 100, () => view(p, "supplier-quantity-" + width));
+    await selected.waitFor();
+  }
+  const restoredOrder = await req(p, record);
+  rec(
+    "Viewing 100 parts blocks approval until the buyer restores the 50-part supplier order",
+    original.status === 200 && restoredOrder.status === 200 &&
+      restoredOrder.data.disposition_updated_at === original.data.disposition_updated_at &&
+      restoredOrder.data.approval_status === "unreviewed" && restoredOrder.data.disposition_basis?.quantity === 50 &&
+      restoredOrder.data.disposition_note === "Keep" && (await panel.getByLabel("Outcome note", { exact: true }).inputValue()) === "Keep",
+  );
+  await noClip(p, 390);
   const signed = await approve();
   const changed = await price(0.05);
   const retry = await write({});

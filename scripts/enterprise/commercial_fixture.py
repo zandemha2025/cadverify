@@ -23,10 +23,10 @@ from sqlalchemy import select, text
 PRACTICE_RESULT = {
     "status": "OK", "material_class": "aluminum",
     "estimates": [{
-        "process": "cnc_3axis", "material": "Aluminum 6061", "quantity": 50, "unit_cost_usd": 0.014,
+        "process": "cnc_3axis", "material": "Aluminum 6061", "quantity": quantity, "unit_cost_usd": price,
         "drivers": [{"name": "cycle_time", "value": 0.25, "unit": "hr", "error_band_pct": 20}],
-        "confidence": {"low_usd": 0.007, "high_usd": 0.021, "point_usd": 0.014, "validated": False},
-    }],
+        "confidence": {"low_usd": 0.007, "high_usd": 0.021, "point_usd": price, "validated": False},
+    } for quantity, price in ((50, 0.014), (100, 0.012))],
 }
 
 
@@ -67,7 +67,8 @@ async def prepare():
                     micro = CostDecision(
                         user_id=uid, org_id=org, mesh_hash=micro_hash, params_hash="practice-fractional",
                         engine_version="fixture", filename="Micro.step", file_type="step",
-                        quantities=[50], make_now_process="cnc_3axis", result_json=PRACTICE_RESULT,
+                        quantities=[row["quantity"] for row in PRACTICE_RESULT["estimates"]],
+                        make_now_process="cnc_3axis", result_json=PRACTICE_RESULT,
                     )
                     db.add(micro)
                     await db.flush()

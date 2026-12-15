@@ -876,6 +876,10 @@
       {
         "journey": "commercial",
         "label": "The retry shows the recorded 50 parts and separates the prior signer from the next action"
+      },
+      {
+        "journey": "commercial",
+        "label": "Viewing 100 parts blocks approval until the buyer restores the 50-part supplier order"
       }
     ],
     "tests": [

@@ -1048,21 +1048,6 @@ asyncio.run(main())
       const alternate = Math.max(...this.evidence.governanceFixture.quantities);
       assert(savedOutcome.disposition_basis?.quantity === quantity, "saved outcome quantity changed");
       await assertApprovalQuantity(page, quantity, alternate, () => this.shot("classic quantity guard", false, page));
-      const records = await this.primary.context.newPage();
-      try {
-        await records.goto(`${baseUrl}/app/parts/records/${id}`);
-        const panel = records.getByRole("complementary", { name: "The selected record" });
-        await panel.getByRole("radio", { name: "Make outside", checked: true }).waitFor();
-        for (const width of [1280, 320]) {
-          await records.setViewportSize({ width, height: 850 });
-          await assertApprovalQuantity(panel, quantity, alternate, () => this.shot("record quantity guard " + width, false, records));
-          await panel.getByRole("radio", { name: "Make outside", checked: true }).waitFor();
-          assert((await panel.getByLabel("Outcome note", { exact: true }).inputValue()) === savedOutcome.disposition_note,
-            "restoring the quantity must preserve the saved outcome note");
-        }
-      } finally {
-        await records.close();
-      }
       const restored = await this.fetchGovernanceDecision(id);
       assert(restored.disposition_updated_at === savedOutcome.disposition_updated_at &&
         restored.approval_status === "unreviewed", "changing the view must leave the saved decision untouched");

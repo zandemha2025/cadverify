@@ -400,7 +400,8 @@
       "A change to the rationale blocks approval until the buyer reads it again",
       "A failed review in Records cannot record an empty supplier price",
       "Canceling a supplier review leaves the draft and the signed record intact",
-      "The retry shows the recorded 50 parts and separates the prior signer from the next action"
+      "The retry shows the recorded 50 parts and separates the prior signer from the next action",
+      "Viewing 100 parts blocks approval until the buyer restores the 50-part supplier order"
     ],
     "artifact": "history-320.png"
   },
