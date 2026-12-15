@@ -11,10 +11,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-PRIOR = "4a9ef22f54f3896e19dbc58ef4d6eb426bfcfab7"
-PRIOR_WEB = "d2ba15496561051f390067171130d95a9e110e5b"
+PRIOR = "2141dbc5e61c2863a39c66ecd3f35e85a7075214"
+PRIOR_WEB = PRIOR
 # Rehearsal only. Neither this pin nor a matching schema authorizes serving traffic.
-RECOVERY = "78d2235c910d85576da65b3930016f536c946e05"
+RECOVERY = "6341b55737391950f2485f3974393b7ebac1954a"
 MIGRATIONS = "407523d2ffd5b2a85b5305c12a790672abc13412"
 PRIOR_SCHEMA = "0065_draft_editor"
 INTERMEDIATE_SCHEMA = "0071_workload"
