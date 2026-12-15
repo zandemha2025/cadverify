@@ -419,9 +419,9 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
                 </div>
               ) : null}
               {!askW && !loadErr && gov?.supplier_basis_changed ? (
-                <div className="stale" role="note">
+                <div className="supplier-warning" role="note" dir="auto">
                   <b>{gov.approval_status === "approved" ? "Prior approval" : "Supplier decision out of date"}</b>
-                  {gov.signoff?.by ? <span>Signed by {gov.signoff.by}</span> : null}
+                  {gov.signoff?.by ? <span>Signed by <bdi>{gov.signoff.by}</bdi></span> : null}
                   <span>Review the supplier price and quantity. Record the current decision before signing off.</span>
                 </div>
               ) : null}

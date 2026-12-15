@@ -21,5 +21,6 @@
 .ob .spec-sum li{padding:2px 0}
 .ob .signoff{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:rgba(20,24,31,.04);font-size:13px}
 .ob .signoff .who{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ob .supplier-warning{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere;background:var(--warn-bg);color:#5C3800;padding:10px 12px;border-radius:12px;font-size:13px}
 .ob .signoff .stale{color:var(--ink);background:#FBF3DC;border-radius:10px;padding:8px 10px}
 @media (prefers-reduced-motion:reduce){.ob .pickset button{transition:none}}
