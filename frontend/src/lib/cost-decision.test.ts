@@ -21,6 +21,8 @@ import {
   redesignedForQty,
   recommendedQuantities,
   formatUnitCostDelta,
+  priceChangePct,
+  formatPercentChange,
   cheaperSide,
   costPersistUiEnabled,
   crossoverSummary,
@@ -158,6 +160,20 @@ test("formatUnitCostDelta omits the pct clause when delta_pct is null", () => {
   const r = formatUnitCostDelta(5, null);
   assert.equal(r.text, "+$5.00");
   assert.equal(r.direction, "pricier");
+});
+
+test("route comparisons retain small changes until the percentage is displayed", () => {
+  for (const [a, b, expected] of [
+    [100, 100.0001, "+0.0001%"], [100, 99.9999, "-0.0001%"],
+    [.004, .003, "-25%"], [.003, .004, "+33.3%"], [7.1636, 7.1636, "0%"],
+  ] as const) {
+    const pct = priceChangePct(a, b);
+    assert.ok(pct != null);
+    assert.equal(formatPercentChange(pct), expected);
+  }
+  assert.equal(priceChangePct(null, 5), null);
+  assert.equal(priceChangePct(0, .003), null);
+  assert.equal(priceChangePct(10, Infinity), null);
 });
 
 test("the cheaper estimate and the signed delta agree below one cent", () => {

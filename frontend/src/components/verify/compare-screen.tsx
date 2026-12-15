@@ -16,7 +16,7 @@ import {
   type CostComparison,
   type CostEstimate,
 } from "@/lib/api";
-import { formatPercentChange, formatUnitCostDelta } from "@/lib/cost-decision";
+import { formatPercentChange, formatUnitCostDelta, priceChangePct } from "@/lib/cost-decision";
 import { unitDollars } from "@/components/v4/measurements";
 import { C, MONO, NUM, procLabel, normProv } from "@/lib/verify/tokens";
 import { fractionToQty, qtyToFraction, nearestQty, makeNowEstimate } from "@/lib/verify/derive";
@@ -331,7 +331,7 @@ function CalibrationPanel({
     .map((p) => {
       const a = qs ? cmp.unit_costs_by_process.a[p]?.[qs] ?? null : null;
       const b = qs ? cmp.unit_costs_by_process.b[p]?.[qs] ?? null : null;
-      const delta = a != null && b != null && a !== 0 ? ((b - a) / a) * 100 : null;
+      const delta = priceChangePct(a, b);
       const bandA = q == null ? null : matchingPrice(detA.result.estimates, p, q, a);
       const bandB = q == null ? null : matchingPrice(detB.result.estimates, p, q, b);
       return { p, a, b, delta, bandA, bandB };

@@ -1486,7 +1486,7 @@ function VerdictBanner({
     const m = verdictBannerModel(routeVerification.verdict);
     const color = toneColor(m.tone);
     const pair = selection ? pairAt(cost, selection.computedQuantity) : null;
-    const ownedSub = ownedAlternativeSub(routeVerification.verdict, verification, pair?.basis, pair ? USD(pair.in_house.unit_cost_usd) : null);
+    const ownedSub = ownedAlternativeSub(routeVerification.verdict, verification, pair?.basis, pair ? unitDollars(pair.in_house.unit_cost_usd) : null);
     return (
       <BannerFrame borderColor={color} bg="rgba(23,24,26,0.015)">
         <Kicker color={color}>{m.kicker}</Kicker>
@@ -1496,7 +1496,7 @@ function VerdictBanner({
         <p style={{ margin: "8px 0 0", fontSize: 14, lineHeight: 1.6, color: C.ink60, maxWidth: 560 }}>{ownedSub ?? m.sub}</p>
         {proc && unit != null && (
           <p style={{ margin: "10px 0 0", fontFamily: MONO, fontSize: 11, color: C.ink50, lineHeight: 1.6 }}>
-            should-cost {USD(unit)}/unit on {procLabel(proc)}
+            should-cost {unitDollars(unit)}/unit on {procLabel(proc)}
             {` ${quantityLabel}`}
             {routeVerification.best_machine ? ` · best machine ${routeVerification.best_machine}` : ""}
           </p>
@@ -1588,7 +1588,7 @@ function VerdictBanner({
         <p style={{ margin: "10px 0 0", fontSize: 24, fontWeight: 400, letterSpacing: "-0.015em", lineHeight: 1.25 }}>
           {proc && unit != null ? (
             <>
-              Conditional should-cost {USD(unit)}/unit on {procLabel(proc)}
+              Conditional should-cost {unitDollars(unit)}/unit on {procLabel(proc)}
               <span style={{ fontSize: 14, color: C.ink45 }}> {quantityLabel}</span>
             </>
           ) : (
@@ -1613,7 +1613,7 @@ function VerdictBanner({
       <p style={{ margin: "10px 0 0", fontSize: 24, fontWeight: 400, letterSpacing: "-0.015em", lineHeight: 1.25 }}>
         {proc && unit != null ? (
           <>
-            Should-cost {USD(unit)}/unit on {procLabel(proc)}
+            Should-cost {unitDollars(unit)}/unit on {procLabel(proc)}
             <span style={{ fontSize: 14, color: C.ink45 }}> {quantityLabel}</span>
           </>
         ) : (
@@ -1978,7 +1978,7 @@ function ResourceCost({
             {procLabel(makeProcess)} — {marginal ? "OWNED → MARGINAL" : "MAKE NOW"}
           </p>
           <p style={{ margin: "8px 0 0", fontSize: 26, fontWeight: 300, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" }}>
-            {USD(makeInterp.unit)} <span style={{ fontSize: 13, color: C.ink45 }}>/unit at this qty</span>
+            {unitDollars(makeInterp.unit)} <span style={{ fontSize: 13, color: C.ink45 }}>/unit at this qty</span>
           </p>
           <p style={{ margin: "3px 0 0", fontFamily: MONO, fontSize: 9.5, color: C.ink40 }}>{interpNote(makeInterp)}</p>
           {marginal && (
@@ -2000,7 +2000,7 @@ function ResourceCost({
               {procLabel(toolingProcess)} — TOOLING ALTERNATIVE
             </p>
             <p style={{ margin: "8px 0 0", fontSize: 26, fontWeight: 300, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" }}>
-              {USD(toolInterp?.unit)} <span style={{ fontSize: 13, color: C.ink45 }}>/unit incl. tooling</span>
+              {unitDollars(toolInterp?.unit)} <span style={{ fontSize: 13, color: C.ink45 }}>/unit incl. tooling</span>
             </p>
             {toolInterp && <p style={{ margin: "3px 0 0", fontFamily: MONO, fontSize: 9.5, color: C.ink40 }}>{interpNote(toolInterp)}</p>}
             <p style={{ margin: "6px 0 0", fontFamily: MONO, fontSize: 10, lineHeight: 1.7, color: C.ink45 }}>
@@ -2657,16 +2657,15 @@ function RouteCompareArtifact({ data, onClose }: { data: Extract<RouteCompareRes
     <div style={ARTIFACT_STYLE}>
       <ArtifactHeader kicker={`ENGINE OUTPUT — COMPUTED, NOT GENERATED · route-vs-route · qty ${NUM(data.snappedQty)}`} onClose={onClose} />
       <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-        <MonoRow label={`${procLabel(data.a.process)} · make-now`} value={`${USD(data.a.unit)}/unit`} />
+        <MonoRow label={`${procLabel(data.a.process)} · make-now`} value={`${unitDollars(data.a.unit)}/unit`} />
         <MonoRow
           label={`${procLabel(data.b.process)}`}
           value={
             <>
-              {USD(data.b.unit)}/unit{" "}
+              {unitDollars(data.b.unit)}/unit{" "}
               {data.deltaPct != null && (
                 <span style={{ color: deltaColor }}>
-                  {data.deltaPct >= 0 ? "+" : ""}
-                  {data.deltaPct}%
+                  {formatPercentChange(data.deltaPct)}
                 </span>
               )}
             </>
@@ -2704,11 +2703,11 @@ function CostReadoutArtifact({ data, onClose }: { data: CostAtQtyResult; onClose
       <ArtifactHeader kicker={`ENGINE OUTPUT — COMPUTED, NOT GENERATED · should-cost · qty ${NUM(data.snappedQty)}`} onClose={onClose} />
       <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
         {data.makeNow ? (
-          <MonoRow label={`${procLabel(data.makeNow.process)} · make-now`} value={`${USD(data.makeNow.unit)}/unit`} />
+          <MonoRow label={`${procLabel(data.makeNow.process)} · make-now`} value={`${unitDollars(data.makeNow.unit)}/unit`} />
         ) : (
           <MonoRow label="make-now route" value="withheld — no estimate at this qty" />
         )}
-        {data.tooling && <MonoRow label={`${procLabel(data.tooling.process)} · incl. tooling`} value={`${USD(data.tooling.unit)}/unit`} />}
+        {data.tooling && <MonoRow label={`${procLabel(data.tooling.process)} · incl. tooling`} value={`${unitDollars(data.tooling.unit)}/unit`} />}
         <MonoRow label="make-vs-buy crossover" value={data.crossover ? `${NUM(data.crossover)} units` : "none computed"} />
       </div>
       <p style={{ margin: "8px 0 0", display: "inline-flex", alignItems: "center", gap: 6, fontFamily: MONO, fontSize: 9.5, color: C.ink35 }}>
@@ -2819,7 +2818,7 @@ function DriversArtifact({ data, onClose }: { data: DriverReadoutResult; onClose
       <ArtifactHeader kicker={`ENGINE OUTPUT — COST DRIVERS · qty ${NUM(data.snappedQty)}`} onClose={onClose} />
       <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
         <MonoRow label="route" value={data.process ? procLabel(data.process) : "withheld"} />
-        <MonoRow label="unit cost" value={data.unit != null ? `${USD(data.unit)}/unit` : "withheld"} />
+        <MonoRow label="unit cost" value={data.unit != null ? `${unitDollars(data.unit)}/unit` : "withheld"} />
       </div>
       {data.drivers.length === 0 ? (
         <p style={{ margin: "10px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.ink40 }}>

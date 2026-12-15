@@ -121,6 +121,12 @@ export interface FormattedDelta {
   direction: DeltaDirection;
 }
 
+export function priceChangePct(a: number | null, b: number | null): number | null {
+  if (a == null || b == null || a <= 0 || b <= 0) return null;
+  const percent = ((b - a) / a) * 100;
+  return Number.isFinite(percent) ? percent : null;
+}
+
 export function formatPercentChange(pct: number): string {
   if (!Number.isFinite(pct)) return "—";
   if (pct === 0) return "0%";
