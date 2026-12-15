@@ -131,7 +131,7 @@ async def test_transition_reconciles_old_references_requires_adjudication_and_re
     a = await post(owner, API, scoped(mesh, "A", annual_volume=10, buy_price={"usd_each": 12.5}))
     b = await post(owner, API, scoped(mesh, "B"))
     report = await inspect(owner)
-    assert report["legacy"]["declared_flat_usd"] == "125.0"
+    assert report["legacy"]["declared_flat_usd"] == "125.00"
     request = act(report, "capture")
     reports = await asyncio.gather(*(post(owner, ADMIN, request, 200) for _ in range(2)))
     report = reports[0]
@@ -270,6 +270,40 @@ async def test_first_calculation_of_next_requirements_version_keeps_superseded_r
     assert next_run["snapshot"]["inputs"]["quantity"] == 8
     history = (await owner.get(path + "/history")).json()["decisions"]
     assert len(history) == 2 and history[1]["snapshot_hash"] == first["snapshot_hash"]
+
+
+async def test_source_review_acknowledges_a_cent_difference_at_equal_volume(plant):
+    _, _, clients, mesh, _ = plant
+    owner = clients["owner"]
+    update = await owner.put("/api/v1/part-context/" + mesh, json={
+        "annual_volume": 1, "buy_price": {"usd_each": 0.025},
+    })
+    assert update.status_code == 200
+    site = await post(owner, API, scoped(mesh, "A", annual_volume=1, buy_price={"usd_each": 0.015}))
+    report = await post(owner, ADMIN, act(await inspect(owner), "capture"), 200)
+    line = next(row for row in report["rows"] if row["mesh_hash"] == mesh)
+    assert line["usd"] == "0.03"
+    assert line["choices"][0]["demand"]["usd"] == "0.02"
+    mapping = {"mesh_hash": mesh, "usage_id": site["id"]}
+    await post(owner, ADMIN, act(report, "review", **mapping), 409)
+    assert await inspect(owner) == report
+    command = act(report, "review", **mapping, acknowledge_difference=True)
+    accepted = await post(owner, ADMIN, command, 200)
+    assert accepted["mapped"] == {"hashes": 1, "units": 1, "usd": "0.02"}
+    assert accepted["journal_valid"] and accepted["journal"] == report["legacy"]
+    assert await post(owner, ADMIN, command, 200) == accepted
+
+
+async def test_two_independent_lots_survive_the_portfolio_download(plant):
+    _, _, clients, mesh, _ = plant
+    owner = clients["owner"]
+    for site in ("A", "B"):
+        await post(owner, API, scoped(mesh, site, annual_volume=7, buy_price={"price_usd": 1.005, "per": 7}))
+    response = await owner.get(API + "/portfolio?year=2031&download=true")
+    assert response.status_code == 200
+    data = response.json()
+    assert [row["usd"] for row in data["rows"]] == ["1.01", "1.01"]
+    assert data["totals"]["build"] == {"units": 14, "priced_units": 14, "usd": "2.02"}
 
 
 async def test_largest_assembly_occurrence_roundtrips_exact_units_and_cents(plant):

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.db.models import Organization
 from src.db.usages import PartUsage
 from src.services.audit_service import append_audit_entry
+from src.services.measurements import annual_spend
 from src.services.usage_access import lock_key
 from src.services.usage_portfolio import exact_units
 from src.services.usage_service import digest
@@ -65,13 +66,13 @@ def reconcile(org_id: str, records: dict) -> dict:
             if quantity is None:
                 continue
             volume += quantity
-            price = (source.get("buy_price") or {}).get("usd_each")
-            if price is not None:
-                total += Decimal(str(price)) * quantity
+            cost = annual_spend(source.get("buy_price"), quantity)
+            if cost is not None:
+                total += cost
                 priced += 1
     return {"digest": digest({"org_id": org_id, "sources": records}), "source_counts": counts,
             "hashes": len(records), "declared_flat_units": exact_units(volume), "priced_contexts": priced,
-            "declared_flat_usd": str(total)}
+            "declared_flat_usd": format(total, ".2f")}
 
 
 async def backfill(session: AsyncSession, org_id: str, *, apply_digest: str | None = None) -> dict:

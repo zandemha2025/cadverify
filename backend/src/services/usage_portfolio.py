@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.rbac import OrgAuthContext
 from src.db.usages import PartUsage
+from src.services.measurements import annual_spend
 from src.services.usage_access import permitted, usage_data, usage_rows
 
 
@@ -23,6 +24,12 @@ def _occurrence(item):
             _stream(item["requirements"].get("demand_basis")))
 
 
+def annual_units(req: dict) -> int | None:
+    if req.get("demand_basis") == "bom":
+        return (req.get("units_per_parent") or 0) * (req.get("bom_roots_per_year") or 0)
+    return req.get("annual_volume")
+
+
 def summarize(items: list[dict], year: int) -> dict:
     selected = [item for item in items if item["requirements"].get("demand_year") in (None, year)]
     occurrences = Counter(_occurrence(item) for item in selected if item["active"])
@@ -33,10 +40,7 @@ def summarize(items: list[dict], year: int) -> dict:
         req = item["requirements"]
         basis = req.get("demand_basis")
         stream = _stream(basis)
-        if basis == "bom":
-            quantity = (req.get("units_per_parent") or 0) * (req.get("bom_roots_per_year") or 0)
-        else:
-            quantity = req.get("annual_volume")
+        quantity = annual_units(req)
         reason = None
         if not item["active"]:
             reason = "inactive"
@@ -48,15 +52,15 @@ def summarize(items: list[dict], year: int) -> dict:
             reason = "missing_volume"
         elif occurrences[_occurrence(item)] > 1:
             reason = "duplicate_occurrence"
-        unit = (req.get("buy_price") or {}).get("usd_each")
+        price = req.get("buy_price")
         usd = None
         if not reason:
             total = totals[stream]
             total["units"] += quantity
-            if unit is not None:
+            cost = annual_spend(price, quantity)
+            if cost is not None:
                 with localcontext() as precision:
                     precision.prec = 60
-                    cost = Decimal(str(unit)) * quantity
                     total["usd"] += cost
                 total["priced_units"] += quantity
                 usd = format(cost, ".2f")
@@ -68,7 +72,7 @@ def summarize(items: list[dict], year: int) -> dict:
             "year": req.get("demand_year"), "basis": basis, "units": exact_units(quantity) if quantity else None,
             "reason": reason, "usd": usd,
             "parent": req.get("parent_assembly"), "units_per_parent": req.get("units_per_parent"),
-            "roots": req.get("bom_roots_per_year"), "usd_each": unit,
+            "roots": req.get("bom_roots_per_year"), "usd_each": (price or {}).get("usd_each"),
         })
     return {"year": year, "rows": rows, "held": sum(bool(row["reason"]) for row in rows),
             "totals": {key: {"units": exact_units(total["units"]), "priced_units": exact_units(total["priced_units"]),

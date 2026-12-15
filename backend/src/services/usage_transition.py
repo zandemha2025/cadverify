@@ -1,6 +1,6 @@
 """Review a tenant's old source keys, reconcile the journal and change write policy atomically."""
 from collections import defaultdict
-from decimal import Decimal, localcontext
+from decimal import Decimal, ROUND_HALF_EVEN, localcontext
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -11,9 +11,10 @@ from src.db.usages import (
     DecisionUsage, PartUsage, UsageCommand, UsageGrant, UsageRequirements, UsageReview, UsageTransition,
 )
 from src.services.audit_service import append_audit_entry
+from src.services.measurements import annual_spend
 from src.services.usage_access import lock_key, permitted, usage_data, usage_rows
 from src.services.usage_backfill import backfill, reconcile, sources
-from src.services.usage_portfolio import exact_units, summarize
+from src.services.usage_portfolio import annual_units, exact_units, summarize
 from src.services.usage_service import _mapping_owner, digest
 
 _ALLOWED = {
@@ -77,15 +78,32 @@ def _candidate(item: dict) -> dict:
             **{k: item[k] for k in ("program", "site", "occurrence", "variant", "duty")}}
 
 
-def _row(mesh, records, choices, event, demand):
+def _changed_review_amount(req: dict) -> bool:
+    """Only reopen a prior source review when the earlier unit-based comparison showed different cents."""
+    quantity = annual_units(req)
+    price = req.get("buy_price")
+    current = annual_spend(price, quantity)
+    if current is None:
+        return False
+    with localcontext() as ctx:
+        ctx.prec = 60
+        prior = Decimal(str(price["usd_each"])) * quantity
+        return prior.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN) != current
+
+
+def _row(mesh, records, items, event, demand):
+    context = (records["context"] or [{}])[0]
+    choices = [_candidate(item) for item in items]
     usage_ids = {i["usage_id"] for i in choices}
-    identity = digest({"mesh": mesh, "legacy": records, "candidates": choices})
+    basis = {"mesh": mesh, "legacy": records, "candidates": choices}
+    if _changed_review_amount(context) or any(_changed_review_amount(item["requirements"]) for item in items):
+        basis["spend_rule"] = "per-use-cent-half-up-v1"
+    identity = digest(basis)
     current = bool(event and event.proof["identity"] == identity and
                    (event.usage_id in usage_ids if usage_ids else event.usage_id is None))
-    context = (records["context"] or [{}])[0]
     quantity = context.get("annual_volume")
-    price = (context.get("buy_price") or {}).get("usd_each")
-    old_cost = format(Decimal(str(price)) * quantity, ".2f") if price is not None and quantity else None
+    amount = annual_spend(context.get("buy_price"), quantity)
+    old_cost = format(amount, ".2f") if amount is not None else None
     return {
         "mesh_hash": mesh, "identity": identity, "reviewed": current,
         "usage_id": event.usage_id if current else None, "reason": event.reason if current else None,
@@ -122,7 +140,7 @@ async def _state(db: AsyncSession, ctx: OrgAuthContext, events: list[UsageTransi
     choices = defaultdict(list)
     years = set()
     for item in items:
-        choices[item["mesh_hash"]].append(_candidate(item))
+        choices[item["mesh_hash"]].append(item)
         if year := item["requirements"].get("demand_year"):
             years.add(year)
     demand = {row["usage_id"]: row for year in years for row in summarize(items, year)["rows"] if row["year"]}
@@ -251,7 +269,7 @@ async def require_source_mapping(db: AsyncSession, ctx: OrgAuthContext, item: di
     if len(entries) == 1 and not events and ctx.user_id == item["owner"] and not ctx.api_key_id:
         return
     live, _ = await sources(db, org)
-    candidates = [_candidate(usage_data(row, {})) for row in entries]
+    candidates = [usage_data(row, {}) for row in entries]
     chosen = _row(mesh, live[mesh], candidates, events[0] if events else None, {}) if mesh in live else {}
     if chosen.get("usage_id") != item["id"] or source not in chosen["legacy_ids"]["decision"]:
         raise HTTPException(409, "The original decision needs a current source review for this usage")
