@@ -14,8 +14,8 @@ engine serializes it, in the live check and in batch / catalog runs:
   part moves by the machine line's change);
 * a "Your actuals" line carries the cost factor's change, so the lines still add
   up to the cost per part;
-* the range moves with the cost per part, and the decision's per-quantity costs
-  for that method move with it;
+* assumption ranges move with the cost. A measured range reverts to the
+  declared uncertainty because the study did not test the additional change,
 * the engine's own numbers are kept on the estimate (``calibration.before``), so
   accuracy is always measured against them and never against the calibration
   fitted on the same actuals.
@@ -27,12 +27,16 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.costing.confidence import band_price, confidence_interval
+from src.costing.price_scope import is_outside_twin
 from src.db.models import OrgCalibration
 
 logger = logging.getLogger("cadverify.calibration")
@@ -182,11 +186,13 @@ async def undo(session: AsyncSession, org_id: str, user_id: Optional[int]) -> Op
 
 
 def _num(v) -> Optional[float]:
+    if isinstance(v, bool):
+        return None
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    return f
+    return f if math.isfinite(f) else None
 
 
 def _pct(f: float) -> str:
@@ -194,13 +200,24 @@ def _pct(f: float) -> str:
     return f"{'+' if d > 0 else ''}{d}%"
 
 
+def _price(value: Decimal) -> Decimal:
+    # Persist the same four places as the engine. A reduction below a tenth
+    # of a cent can need extra places to keep the unit price above zero.
+    step = Decimal("0.000001") if abs(value) < Decimal("0.001") else Decimal("0.0001")
+    return value.quantize(step, rounding=ROUND_HALF_UP)
+
+
 def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Optional[str]) -> dict:
     """Apply per-method factors to a serialized decision report. Pure; returns a new dict."""
     if not factors or not isinstance(result, dict) or not result.get("estimates"):
         return result
-    out = copy.deepcopy(result)
-    ratio_by: dict[tuple[str, object], float] = {}
+    # Two lots can share a driver list until the report is serialized.
+    out = copy.deepcopy({k: v for k, v in result.items() if k != "estimates"})
+    out["estimates"] = [copy.deepcopy(row) for row in result["estimates"]]
+    adjusted: dict[tuple[str, str, float], list[dict]] = {}
     for est in out.get("estimates") or []:
+        if is_outside_twin(est):
+            continue
         f = factors.get(est.get("process"))
         if not f:
             continue
@@ -209,62 +226,80 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
         if (h is None or h <= 0) and (c is None or c <= 0):
             continue
         unit0 = _num(est.get("unit_cost_usd"))
-        if unit0 is None:
+        if unit0 is None or unit0 <= 0:
             continue
         drivers = est.get("drivers") or []
         cycle = next((d for d in drivers if d.get("name") == "cycle_time"), None)
         machine = next((d for d in drivers if d.get("name") == "machine_cost"), None)
         conf = est.get("confidence") or {}
+        measured = conf.get("validated") or conf.get("method") == "measured-residual"
+        band = _num(est.get("est_error_band_pct"))
+        if measured and (band is None or band <= 0):
+            continue
+        items = est.get("line_items")
+        raw_machine = _num((machine or {}).get("value"))
+        machine_line = _num(items.get("machine")) if isinstance(items, dict) else None
+        variable = _num(est.get("variable_cost_usd"))
         before = {
             "unit_cost_usd": unit0,
+            "variable_cost_usd": variable,
             "cycle_time_hr": _num((cycle or {}).get("value")),
-            "machine_cost_usd": _num((machine or {}).get("value")),
+            "machine_cost_usd": raw_machine,
+            "machine_line_usd": machine_line,
             "low_usd": _num(conf.get("low_usd")),
             "high_usd": _num(conf.get("high_usd")),
             "point_usd": _num(conf.get("point_usd")),
         }
-        unit = unit0
-        n_h = f.get("hours_parts") or f.get("hours_n")
-        n_c = f.get("cost_parts") or f.get("cost_n")
-        if h and h > 0 and cycle is not None and _num(cycle.get("value")) is not None:
-            note = f" × {h:g} from your actuals on {n_h} parts ({_pct(h)} machine time)"
-            cycle["value"] = round(cycle["value"] * h, 6)
+        base = Decimal(str(unit0))
+        hours = h if h and h > 0 and before["cycle_time_hr"] is not None else None
+        moved = base
+        if hours and raw_machine is not None:
+            # The price moves by the change in the actual cost line. Driver
+            # values may have been printed at a different precision.
+            original = Decimal(str(machine_line if machine_line is not None else raw_machine))
+            moved += _price(original * Decimal(str(hours))) - original
+        unit = _price(moved * Decimal(str(c))) if c and c > 0 else _price(moved)
+        if unit <= 0:
+            continue
+        if hours and cycle is not None:
+            n_h = f.get("hours_parts") or f.get("hours_n")
+            note = f" × {hours:g} from your actuals on {n_h} parts ({_pct(hours)} machine time)"
+            cycle["value"] = round(cycle["value"] * hours, 6)
             cycle["source"] = f"{cycle.get('source') or ''}{note}"
             cycle["provenance"] = "SHOP"
-            if machine is not None and _num(machine.get("value")) is not None:
-                delta = machine["value"] * (h - 1.0)
-                machine["value"] = round(machine["value"] * h, 4)
+            if machine is not None and raw_machine is not None:
+                machine["value"] = float(_price(Decimal(str(raw_machine)) * Decimal(str(hours))))
                 machine["source"] = f"{machine.get('source') or ''}{note}"
                 machine["provenance"] = "SHOP"
-                unit += delta
-                items = est.get("line_items")
-                if isinstance(items, dict) and _num(items.get("machine")) is not None:
-                    items["machine"] = round(items["machine"] * h, 4)
-                if _num(est.get("variable_cost_usd")) is not None:
-                    est["variable_cost_usd"] = round(est["variable_cost_usd"] + delta, 4)
+                if isinstance(items, dict) and machine_line is not None:
+                    items["machine"] = float(Decimal(str(machine_line)) + moved - base)
+                if variable is not None:
+                    est["variable_cost_usd"] = float(Decimal(str(variable)) + moved - base)
         if c and c > 0:
-            delta = unit * (c - 1.0)
+            n_c = f.get("cost_parts") or f.get("cost_n")
+            delta = float(unit - moved)
             drivers.append({
                 "name": CAL_DRIVER,
-                "value": round(delta, 4),
+                "value": delta,
                 "unit": "$",
                 "provenance": "SHOP",
                 "source": f"cost per part × {c:g} from your actuals on {n_c} parts ({_pct(c)})",
                 "error_band_pct": None,
             })
             est["drivers"] = drivers
-            items = est.get("line_items")
             if isinstance(items, dict):
-                items["your_actuals"] = round(delta, 4)
-            unit *= c
-        if unit <= 0:
-            continue
-        est["unit_cost_usd"] = round(unit, 2)
-        r = unit / unit0 if unit0 else 1.0
-        if conf:
+                items["your_actuals"] = delta
+        est["unit_cost_usd"] = float(unit)
+        r = float(unit / base)
+        if measured and band is not None:
+            # The original holdout did not test this second adjustment.
+            revised = confidence_interval(est["unit_cost_usd"], assumption_band_pct=band).to_dict()
+            revised["basis"] = f"Declared ±{band:g}% range. The shop adjustment has no held-out measurement."
+            est["confidence"] = revised
+        elif conf:
             for k in ("low_usd", "high_usd", "point_usd"):
                 if _num(conf.get(k)) is not None:
-                    conf[k] = round(conf[k] * r, 2)
+                    conf[k] = band_price(conf[k] * r)
             conf["basis"] = f"{conf.get('basis') or ''}; moved with your calibration ({_pct(r)})"
         est["calibration"] = {
             "id": calibration_id,
@@ -273,44 +308,43 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
             "cost_factor": c,
             "before": before,
         }
-        ratio_by[(est.get("process"), est.get("quantity"))] = r
+        adjusted.setdefault((est["process"], str(est.get("quantity")), unit0), []).append(est)
 
     decision = out.get("decision")
-    if isinstance(decision, dict) and ratio_by:
-        for q, rec in (decision.get("recommendation") or {}).items():
-            r = _ratio(ratio_by, rec, q)
-            if r is not None and _num(rec.get("unit_cost_usd")) is not None:
-                rec["unit_cost_usd"] = round(rec["unit_cost_usd"] * r, 2)
-        for q, opt in (decision.get("options") or {}).items():
+    if isinstance(decision, dict) and adjusted:
+        for field in ("recommendation", "if_redesigned"):
+            for q, pick in (decision.get(field) or {}).items():
+                _copy_adjustment(adjusted, pick, q)
+        for q, pair in (decision.get("options") or {}).items():
             for side in ("in_house", "outside"):
-                s = (opt or {}).get(side)
-                r = _ratio(ratio_by, s or {}, q)
-                if s and r is not None:
-                    for k in ("unit_cost_usd", "low_usd", "high_usd"):
-                        if _num(s.get(k)) is not None:
-                            s[k] = round(s[k] * r, 2)
+                _copy_adjustment(adjusted, (pair or {}).get(side), q)
         decision["calibration_note"] = (
             "Costs and machine time for calibrated methods include your calibration. "
             "The pick per quantity is the engine's, made before calibration."
         )
     out["calibration"] = {"id": calibration_id, "applied_at": applied_at,
-                          "processes": sorted({p for p, _ in ratio_by})}
+                          "processes": sorted({p for p, _, _ in adjusted}), "outside_twins_unchanged": True}
     return out
 
 
-def _ratio(ratio_by: dict, rec: dict, q) -> Optional[float]:
-    proc = (rec or {}).get("process")
-    for key in ((proc, q), (proc, _int(q))):
-        if key in ratio_by:
-            return ratio_by[key]
-    return None
-
-
-def _int(q):
-    try:
-        return int(q)
-    except (TypeError, ValueError):
-        return q
+def _copy_adjustment(adjusted: dict, pick: dict | None, quantity: object) -> None:
+    """Project one adjusted estimate onto its original selection. Never borrow another grade."""
+    if not pick or is_outside_twin(pick):
+        return
+    prior = _num(pick.get("unit_cost_usd"))
+    if prior is None or prior <= 0:
+        return
+    matches = adjusted.get((pick.get("process"), str(quantity), prior), [])
+    if grade := pick.get("material"):
+        matches = [row for row in matches if row.get("material") == grade]
+    if len(matches) != 1:
+        return
+    row = matches[0]
+    pick["unit_cost_usd"] = row["unit_cost_usd"]
+    for field in ("low_usd", "high_usd"):
+        if (old := _num(pick.get(field))) is not None:
+            bound = _num((row.get("confidence") or {}).get(field))
+            pick[field] = bound if bound is not None else band_price(old * row["unit_cost_usd"] / prior)
 
 
 async def apply_org_calibration(session: Optional[AsyncSession], org_id: Optional[str], result: dict) -> dict:

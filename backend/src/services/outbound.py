@@ -439,19 +439,23 @@ def _uncalibrate(est: dict) -> Optional[dict]:
         return None
     out = copy.deepcopy(est)
     out.pop("calibration", None)
-    out["unit_cost_usd"] = round(unit, 2)
+    out["unit_cost_usd"] = unit
     drivers = [d for d in out.get("drivers") or [] if isinstance(d, dict)]
     machine = next((d for d in drivers if d.get("name") == "machine_cost"), None)
     cycle = next((d for d in drivers if d.get("name") == "cycle_time"), None)
     m_before = _num(before.get("machine_cost_usd"))
     if machine is not None and m_before is not None:
         m_after = _num(machine.get("value"))
-        if m_after is not None and _num(out.get("variable_cost_usd")) is not None:
-            out["variable_cost_usd"] = round(out["variable_cost_usd"] - (m_after - m_before), 2)
+        prior_variable = _num(before.get("variable_cost_usd"))
+        if prior_variable is not None:
+            out["variable_cost_usd"] = prior_variable
+        elif m_after is not None and _num(out.get("variable_cost_usd")) is not None:
+            out["variable_cost_usd"] = round(out["variable_cost_usd"] - (m_after - m_before), 4)
         machine["value"] = m_before
         items = out.get("line_items")
         if isinstance(items, dict) and "machine" in items:
-            items["machine"] = m_before
+            prior_line = _num(before.get("machine_line_usd"))
+            items["machine"] = prior_line if prior_line is not None else m_before
     if cycle is not None and _num(before.get("cycle_time_hr")) is not None:
         cycle["value"] = before["cycle_time_hr"]
     conf = out.get("confidence")

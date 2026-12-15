@@ -398,3 +398,92 @@ async def test_served_hook_is_a_no_op_without_a_real_session():
     result = {"estimates": [_est("fdm", 100, 5.0, 1.0)]}
     assert await cal.apply_org_calibration(None, "org", result) is result
     assert await cal.apply_org_calibration(AsyncMock(), "org", result) is result
+
+
+def test_calibration_updates_the_right_grade_and_lot_even_when_prices_start_equal():
+    from copy import deepcopy
+
+    first = _est("fdm", 10, 10.0, 1.0, machine=2.0)
+    second = _est("fdm", 10, 10.0, 1.0, machine=6.0)
+    first["material"], second["material"] = "PLA", "PEEK"
+    other = dict(second, quantity=20, material="PLA")  # Same driver objects before serialization.
+    choice = {"process": "fdm", "unit_cost_usd": 10.0, "material": "PLA"}
+    decision = {
+        "recommendation": {"10": dict(choice), "20": dict(choice)},
+        "options": {10: {"in_house": dict(choice), "outside": None}},
+        "if_redesigned": {"10": dict(choice, material="PEEK")},
+    }
+    for estimates in ([first, second, other], [second, first, other], [other, second, first]):
+        source = {"estimates": estimates, "decision": decision}
+        before = deepcopy(source)
+        out = cal.overlay(source, {"fdm": {"hours": 1.5, "hours_parts": 8}}, calibration_id="C", applied_at=None)
+        d = out["decision"]
+        assert d["recommendation"]["10"]["unit_cost_usd"] == d["options"][10]["in_house"]["unit_cost_usd"] == 11
+        assert d["recommendation"]["20"]["unit_cost_usd"] == d["if_redesigned"]["10"]["unit_cost_usd"] == 13
+        assert source == before
+
+
+@pytest.mark.parametrize(("original", "factor", "adjusted"), [
+    (.0149, 1.2, .0179),
+    (.0149, 1.5, .0224),
+    (.0001, .25, .000025),
+    (.0001, 1.05, .000105),
+    (.004, 1.5, .006),
+    (26.17, 1.2, 31.404),
+])
+def test_adjusted_cost_price_lines_range_and_original_agree(original, factor, adjusted):
+    from decimal import Decimal
+    from src.costing.footing import printed_items
+
+    e = _est("cnc_3axis", 100, original, 1, machine=original)
+    side = {"process": "cnc_3axis", "unit_cost_usd": original, "low_usd": original * .5,
+            "high_usd": original * 1.5}
+    report = {"estimates": [e], "decision": {"recommendation": {100: dict(side)},
+                                             "options": {"100": {"in_house": dict(side)}}}}
+    out = cal.overlay(report, {"cnc_3axis": {"cost": factor, "cost_parts": 8}}, calibration_id="C", applied_at=None)
+    row, = out["estimates"]
+    assert row["unit_cost_usd"] == row["confidence"]["point_usd"] == adjusted
+    assert row["calibration"]["before"]["unit_cost_usd"] == e["unit_cost_usd"] == original
+    for pick in (out["decision"]["options"]["100"]["in_house"], out["decision"]["recommendation"][100]):
+        assert pick["unit_cost_usd"] == adjusted
+        assert pick["low_usd"] == row["confidence"]["low_usd"] > 0
+        assert pick["high_usd"] == row["confidence"]["high_usd"] > adjusted
+    amounts = printed_items(row["line_items"], adjusted)
+    assert sum(amounts.values()) == Decimal(str(adjusted))
+    assert set(amounts) == {"machine", "your_actuals"}
+    assert acc.raw_view(row)["cost"] == original
+
+
+def test_machine_adjustment_replays_small_original_variable_and_machine_costs():
+    from src.services.outbound import cost_record
+
+    e = _est("fdm", 100, .0001, 1.0, machine=.0001)
+    e["variable_cost_usd"] = .0001
+    out = cal.overlay({"estimates": [e]}, {"fdm": {"hours": .25, "hours_parts": 8, "cost": 2, "cost_parts": 8}},
+                      calibration_id="C", applied_at=None)
+    row, = out["estimates"]
+    assert row["unit_cost_usd"] == .00005
+    assert row["variable_cost_usd"] == .000025
+    assert row["line_items"] == {"machine": .000025, "your_actuals": .000025}
+    restored, = cost_record(out)["estimates"]
+    assert restored["variable_cost_usd"] == restored["unit_cost_usd"] == .0001
+    assert restored["line_items"] == {"machine": .0001}
+
+
+def test_moving_the_price_after_measurement_cannot_keep_the_measured_claim():
+    from src.services.calibration_service import overlay
+
+    row = dict(process="sls", quantity=12, unit_cost_usd=10, est_error_band_pct=35, confidence={
+        "validated": True, "method": "measured-residual", "n_samples": 4, "point_usd": 10.0,
+        "level": 0.80, "low_usd": 9.9, "high_usd": 10.1})
+    option = {"process": "sls", "unit_cost_usd": 10.0, "low_usd": 9.9, "high_usd": 10.1}
+    decision = {"options": {"12": {"outside": option}}}
+    result = overlay({"estimates": [row], "decision": decision}, {"sls": {"cost": 1.5, "cost_parts": 8}},
+                     calibration_id="shop-local", applied_at=None)
+    changed = result["estimates"][0]
+    assert changed["unit_cost_usd"] == 15 and row["confidence"]["validated"]
+    assert not changed["confidence"]["validated"]
+    assert changed["confidence"]["method"] == "assumption-band"
+    assert changed["confidence"]["low_usd"] == 9.75 and changed["confidence"]["high_usd"] == 20.25
+    moved = result["decision"]["options"]["12"]["outside"]
+    assert (moved["low_usd"], moved["high_usd"]) == (9.75, 20.25)
