@@ -83,6 +83,7 @@ _MATERIAL_WORDS = {
 QUANTITY_SOURCES = {
     "package": "set in this package",
     "outside_route": "the route marked to buy outside",
+    "supplier_order": "the signed supplier order",
     "yearly_volume": "the part's yearly volume",
     "run": "the run it was checked in",
     "record": "the record's quantity",
@@ -149,9 +150,16 @@ def _day(value: Any) -> str | None:
 
 def _decision_status(decision: CostDecision) -> dict[str, Any]:
     gov = cost_decision_service.governance_fields(decision)
+    approved = gov["approval_status"] == cost_decision_service.APPROVAL_APPROVED
+    basis = gov["disposition_basis"]
+    signed_supplier = (
+        approved and gov["approved_at"] and not gov["is_stale"] and gov["user_disposition"] == "supplier"
+        and isinstance(basis, dict) and basis.get("supplier") is True
+    )
     return {
         **gov,
-        "approved": gov["approval_status"] == cost_decision_service.APPROVAL_APPROVED,
+        "approved": approved,
+        "supplier_order": basis.get("quantity") if signed_supplier else None,
         "stale": bool(gov["is_stale"]),
     }
 
@@ -303,6 +311,8 @@ def _request(
     context: dict[str, Any] | None,
     run: dict[str, Any],
     override: int | None,
+    *,
+    supplier_order: int | None = None,
 ) -> dict[str, Any]:
     """The part as a supplier is asked to quote it (see the module doc)."""
     part = (manifest or {}).get("part") or {}
@@ -312,6 +322,7 @@ def _request(
     for value, why in (
         (override, "package"),
         ((requested or {}).get("quantity"), "outside_route"),
+        (supplier_order, "supplier_order"),
         (yearly, "yearly_volume"),
         (run.get("quantity"), "run"),
         (_declared_quantity(decision.quantities or (decision.result_json or {}).get("quantities")), "record"),
@@ -774,6 +785,12 @@ def _manifest(view: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _terms_match(outcome: str | None, basis: object, quantity: int | None, price: dict | None) -> bool:
+    from src.services.signoff_service import supplier_basis_matches
+
+    return outcome != "supplier" or supplier_basis_matches(basis, quantity, price)
+
+
 async def _decision_item(
     session: AsyncSession,
     decision: CostDecision,
@@ -782,6 +799,7 @@ async def _decision_item(
     include_cost: bool = False,
     quantity: int | None = None,
     quantity_set: bool = False,
+    current_price: dict | None = None,
     terms: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], list[dict[str, Any]], tuple[str | None, bytes | None]]:
     status = _decision_status(decision)
@@ -792,11 +810,14 @@ async def _decision_item(
     manifest = await _manifest_match(session, decision)
     context = await _part_context(session, decision)
     run = await _run_facts(session, decision)
-    request = _request(decision, requested, manifest, context, run, quantity)
+    request = _request(decision, requested, manifest, context, run, quantity, supplier_order=status["supplier_order"])
     if quantity_set:
         request["yearly_volume"] = None
         if quantity is None:
             request["quantity"] = request["quantity_source"] = None
+    terms_changed = not _terms_match(
+        status["user_disposition"], status["disposition_basis"], request["quantity"], current_price,
+    )
     item = outbound.rfq_item(
         {
             "decision": {
@@ -808,7 +829,7 @@ async def _decision_item(
                 "created_at": decision.created_at.isoformat() if decision.created_at else None,
                 "quantities": decision.quantities or [],
                 "approval_status": status["approval_status"],
-                "is_stale": status["is_stale"],
+                "is_stale": status["is_stale"] or terms_changed,
                 # "Make outside" on a route: what the supplier is asked to quote.
                 "requested": requested,
             },
@@ -826,6 +847,10 @@ async def _decision_item(
     if not status["approved"]:
         warnings.append({"code": "decision_unapproved", "decision_id": decision.ulid,
                          "message": f"{name} needs approval. Rebuild after approval to share or download."})
+    if terms_changed:
+        warnings.append({"code": "supplier_basis_changed", "decision_id": decision.ulid,
+                         "message": f"{name} needs a review. Check the supplier price and source on the part, "
+                                    "then use the signed quantity and rebuild the package."})
     if status["stale"]:
         warnings.append({"code": "decision_stale", "decision_id": decision.ulid,
                          "message": f"{name} is out of date: its rates or specs changed after it was checked."})
@@ -888,6 +913,9 @@ async def create_package(
     if missing:
         raise HTTPException(status_code=404, detail="One or more cost decisions were not found.")
 
+    from src.services.part_context_service import buy_prices_for
+
+    prices = await buy_prices_for(session, org_id, (d.mesh_hash for d in rows if d.user_disposition == "supplier"))
     items: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
     cad_count = 0
@@ -898,7 +926,7 @@ async def create_package(
         item, item_warnings, _raw = await _decision_item(
             session, by_id[did], include_raw_cad=options.include_raw_cad,
             include_cost=options.include_cost_estimate, quantity=overrides.get(did),
-            quantity_set=did in overrides, terms=terms,
+            quantity_set=did in overrides, terms=terms, current_price=prices.get(by_id[did].mesh_hash),
         )
         items.append(item)
         warnings.extend(item_warnings)
@@ -1021,7 +1049,8 @@ async def preview_items(
         requested = outbound.requested_route(status["user_disposition"], status["disposition_basis"])
         manifest = await _manifest_match(session, d)
         context = await _part_context(session, d)
-        req = _request(d, requested, manifest, context, await _run_facts(session, d), None)
+        req = _request(d, requested, manifest, context, await _run_facts(session, d), None,
+                       supplier_order=status["supplier_order"])
         kept = (await _raw_cad_payload(session, d, True, read=False))[2] if cad else {}
         specs = outbound.part_specs((context or {}).get("part_specs"))
         from src.costing.part_specs import spec_summary
@@ -1102,7 +1131,7 @@ async def get_package(
     return package
 
 
-def _reviewed_lines(package: RfqPackage) -> dict[str, dict | None]:
+def _reviewed_lines(package: RfqPackage) -> dict[str, tuple[dict | None, int | None]]:
     items = package.items_json or []
     if len(items) != package.item_count:
         return {}
@@ -1116,7 +1145,10 @@ def _reviewed_lines(package: RfqPackage) -> dict[str, dict | None]:
         context = item.get("part_context") or {}
         if not isinstance(context, dict):
             return {}
-        lines[meta["id"]] = outbound.part_specs(context.get("part_specs"))
+        request = item.get("request") or {}
+        if not isinstance(request, dict):
+            return {}
+        lines[meta["id"]] = outbound.part_specs(context.get("part_specs")), request.get("quantity")
     return lines if len(lines) == len(items) else {}
 
 
@@ -1130,7 +1162,8 @@ async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[s
     if not ids:
         return set()
     rows = await session.execute(
-        select(CostDecision.ulid, CostDecision.approved_at, PartContext.part_specs)
+        select(CostDecision.ulid, CostDecision.approved_at, PartContext.part_specs,
+               CostDecision.user_disposition, CostDecision.disposition_basis, PartContext.buy_price)
         .outerjoin(PartContext, (PartContext.org_id == CostDecision.org_id)
                    & (PartContext.mesh_hash == CostDecision.mesh_hash))
         .where(CostDecision.org_id == org, CostDecision.ulid.in_(ids),
@@ -1139,11 +1172,19 @@ async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[s
                CostDecision.stale_at.is_(None) | (CostDecision.stale_at > _now()))
     )
     # A general tolerance changes the supplier's instructions without changing the cost.
-    live = {did: (approved_at, outbound.part_specs(specs)) for did, approved_at, specs in rows}
+    live = {did: (approved_at, outbound.part_specs(specs), outcome, basis, price)
+            for did, approved_at, specs, outcome, basis, price in rows}
+
+    def covered(did: str, specs: dict | None, quantity: int | None, created_at: datetime) -> bool:
+        if did not in live:
+            return False
+        at, current_specs, choice, basis, price = live[did]
+        return at <= created_at and current_specs == specs and _terms_match(choice, basis, quantity, price)
+
     return {
         p.ulid for p in packages if p.org_id == org and lines[p.ulid] and p.created_at and all(
-            did in live and live[did][0] <= p.created_at and live[did][1] == specs
-            for did, specs in lines[p.ulid].items()
+            covered(did, specs, quantity, p.created_at)
+            for did, (specs, quantity) in lines[p.ulid].items()
         )
     }
 

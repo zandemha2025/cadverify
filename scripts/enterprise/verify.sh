@@ -31,6 +31,7 @@ cd backend
 run -m alembic upgrade head >"$out/migrate.log" 2>&1
 run -B ../scripts/enterprise/check_release_guard.py "$scratch" | tee "$out/control.log"
 run -m pytest -q tests/test_rfq_cad_limits.py tests/test_rfq_package_service.py \
+    tests/test_part_specs_api.py tests/test_rfq_packages_api.py tests/test_supplier_decision_basis.py \
     tests/test_rfq_release_pg.py tests/test_rfq_supplier_copy_pg.py tests/test_supplier_links_pg.py \
     tests/test_share_replace_pg.py tests/test_quote_back.py tests/test_part_context_api.py tests/test_outbound_copies_pg.py | tee "$out/api.log"
 grep -Eq '^[0-9]+ passed in' "$out/api.log"

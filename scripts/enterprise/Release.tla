@@ -1,27 +1,37 @@
 ---------------------------- MODULE Release ----------------------------
-CONSTANT EnforceReview
-VARIABLES ready, current, link, unsafe
-vars == <<ready, current, link, unsafe>>
+CONSTANT EnforceReview, CheckTerms, CheckArchive
+VARIABLES ready, current, terms, link, pending, unsafe
+vars == <<ready, current, terms, link, pending, unsafe>>
 Init == /\ ready \in BOOLEAN
         /\ current = ready
+        /\ terms = TRUE
         /\ link = FALSE
+        /\ pending = FALSE
         /\ unsafe = FALSE
 
-Allowed == ~EnforceReview \/ (ready /\ current)
+Reviewed == ready /\ current /\ terms
+Allowed == (~EnforceReview \/ (ready /\ current)) /\ (~CheckTerms \/ terms)
 ReviewChanges == /\ current' = ~current
-                 /\ UNCHANGED <<ready, link, unsafe>>
-Share == /\ ~link /\ Allowed
+                 /\ UNCHANGED <<ready, terms, link, pending, unsafe>>
+TermsChange == /\ terms' = ~terms
+               /\ UNCHANGED <<ready, current, link, pending, unsafe>>
+Share == /\ ~pending /\ ~link /\ Allowed
          /\ link' = TRUE
-         /\ unsafe' = ~(ready /\ current)
-         /\ UNCHANGED <<ready, current>>
-Revoke == /\ link /\ link' = FALSE
-          /\ UNCHANGED <<ready, current, unsafe>>
-ReadLink == /\ link /\ Allowed
-            /\ unsafe' = ~(ready /\ current)
-            /\ UNCHANGED <<ready, current, link>>
-Download == /\ Allowed
-            /\ unsafe' = ~(ready /\ current)
-            /\ UNCHANGED <<ready, current, link>>
-Next == ReviewChanges \/ Share \/ Revoke \/ ReadLink \/ Download
+         /\ unsafe' = ~Reviewed
+         /\ UNCHANGED <<ready, current, terms, pending>>
+Revoke == /\ ~pending /\ link /\ link' = FALSE
+          /\ UNCHANGED <<ready, current, terms, pending, unsafe>>
+ReadLink == /\ ~pending /\ link /\ Allowed
+            /\ unsafe' = ~Reviewed
+            /\ UNCHANGED <<ready, current, terms, link, pending>>
+StartArchive == /\ ~pending /\ Allowed /\ pending' = TRUE
+                /\ UNCHANGED <<ready, current, terms, link, unsafe>>
+FinishArchive == /\ pending /\ (Allowed \/ ~CheckArchive) /\ pending' = FALSE
+                 /\ unsafe' = ~Reviewed
+                 /\ UNCHANGED <<ready, current, terms, link>>
+WithholdArchive == /\ pending /\ ~Allowed /\ CheckArchive /\ pending' = FALSE
+                   /\ UNCHANGED <<ready, current, terms, link, unsafe>>
+Next == ReviewChanges \/ TermsChange \/ Share \/ Revoke \/ ReadLink
+        \/ StartArchive \/ FinishArchive \/ WithholdArchive
 NoReleaseWithoutReview == ~unsafe
 =======================================================================

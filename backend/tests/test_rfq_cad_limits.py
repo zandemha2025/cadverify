@@ -253,7 +253,8 @@ async def test_shared_package_refreshes_metadata_without_changing_consent_or_ski
     with pytest.raises(HTTPException) as blocked:
         await supplier_links.package_cad(session, "package", 1)
     assert blocked.value.status_code == 404
-    assert gate.await_count == 4 and raw["included"] is True
+    # Two page reads, two checks around the successful read and one before the blocked read.
+    assert gate.await_count == 5 and raw["included"] is True
     kept.size = len(CAD)
     pkg.metadata_json = {"raw_cad_requested": False}
     assert await rfq.part_cad(session, pkg, item) is None
