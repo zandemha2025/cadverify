@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { unitDollars } from "../measurements";
 import { useState, type FormEvent } from "react";
 import { R } from "../routes";
 import { Back, Badge, Problem, Save, ScreenTitle, Waiting } from "./components";
 import { RequestProblem, useOperation, useRead } from "./data";
 import { useUsageRefresh } from "./use-usage-refresh";
 import { activeDecision, batchLine, batchMatches, currentSelection, type BatchResult } from "./batch";
-import { exactMoney, requiredInputs, stamp, type Queue, type Usage } from "./domain";
+import { requiredInputs, stamp, type Queue, type Usage } from "./domain";
 
 function unavailable(row: Usage) {
   if (!row.active) return "Outside effective dates";
@@ -92,7 +93,7 @@ function Receipt({ rows, result, back }: { rows: Usage[]; result: BatchResult; b
               </span>
               <span className="desk-amount">
                 <b>
-                  {current && live.estimate ? exactMoney(live.estimate.unit_cost_usd, "USD") : "No current price"}
+                  {current && live.estimate ? unitDollars(live.estimate.unit_cost_usd) : "No current price"}
                 </b>
                 <small>
                   {current && live.estimate ? "USD each · " : ""}

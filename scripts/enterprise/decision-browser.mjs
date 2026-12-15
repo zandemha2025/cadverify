@@ -82,7 +82,9 @@ await checkWorkspace(async (workspace) => {
     await view(p, "history");
     const hist = await req(p, "usages/" + cid + "/history");
     const old = hist.data.decisions[0];
-    const unitPrice = a.estimate.unit_cost_usd.toLocaleString("en-US", { style: "currency", currency: "USD" });
+    const unitPrice = a.estimate.unit_cost_usd.toLocaleString("en-US", {
+      style: "currency", currency: "USD", maximumFractionDigits: 6,
+    });
     rec(
       "old snapshot and all four signatures remain",
       hist.data.requirements.length === 2 &&

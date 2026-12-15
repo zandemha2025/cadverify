@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { unitDollars } from "../measurements";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Bookmark, ChevronRight, Filter, MapPin, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -15,7 +16,6 @@ import {
   actions,
   age,
   dueLabel,
-  exactMoney,
   queueQuery,
   reasons,
   safeId,
@@ -199,7 +199,7 @@ function Row({ row, url, showAction }: { row: Usage; url: string; showAction: bo
         </small>
       </span>
       <span className="desk-amount">
-        <b>{exactMoney(price, "USD")}</b>
+        <b>{unitDollars(price)}</b>
         <small>
           {price == null
             ? row.price_reason || "No current estimate"

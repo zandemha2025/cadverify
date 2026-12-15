@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { unitDollars } from "../measurements";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { RefreshCw } from "lucide-react";
@@ -14,7 +15,6 @@ import { useUsageRefresh } from "./use-usage-refresh";
 import {
   age,
   dueLabel,
-  exactMoney,
   requiredInputs,
   routeDiagnostics,
   stamp,
@@ -73,7 +73,7 @@ function HistoricalDecision({ decision }: { decision: History["decisions"][numbe
       {estimate && (
         <div className="desk-note">
           Historical output · {processName(estimate.process)} · {estimate.quantity} units ·{" "}
-          {exactMoney(estimate.unit_cost_usd, "USD")} each
+          {unitDollars(estimate.unit_cost_usd)} each
         </div>
       )}
       {decision.blockers.length > 0 && <p>{decision.blockers.join(" · ")}</p>}
@@ -130,7 +130,7 @@ function Overview({ row, done }: { row: Usage; done: (s: string) => void }) {
         <span>{req.quantity ? req.quantity.toLocaleString() + " units" : "Lot size unknown"}</span>
       </div>
       <div className="desk-cost">
-        <strong>{exactMoney(price?.unit_cost_usd, "USD")}</strong>
+        <strong>{unitDollars(price?.unit_cost_usd)}</strong>
         <span>{price ? "Estimated USD each" : row.price_reason || "No current estimate"}</span>
       </div>
       {decision && (

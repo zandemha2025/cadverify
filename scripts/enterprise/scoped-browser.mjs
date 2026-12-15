@@ -434,7 +434,7 @@ await checkWorkspace(async (workspace) => {
     const next = repeated.decisions.find((item) => item.snapshot.usage_id === row.id);
     const item = received.getByRole("listitem").filter({ hasText: row.site });
     const amount = next.estimate.unit_cost_usd;
-    const display = "$" + (Math.round(amount * 100) / 100).toFixed(2);
+    const display = amount.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
     rec(
       row.site + " shows " + display + " each for " + next.estimate.quantity + " units",
       (await item.getByText(display, { exact: true }).isVisible()) &&
