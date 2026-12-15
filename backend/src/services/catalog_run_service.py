@@ -344,6 +344,8 @@ def parse_parts_list(text: str) -> list[dict]:
         raise _whole_list_problem("The parts list is empty")
     except csv.Error:
         raise _whole_list_problem(f"The parts list's header row has a cell longer than {MAX_CELL_CHARS:,} characters")
+    while headers and not headers[-1].strip():
+        headers.pop()
     fi = _header_index(headers, _FILE_HEADERS)
     pi = _header_index(headers, _PART_HEADERS)
     if fi is None and pi is None:
@@ -384,6 +386,12 @@ def parse_parts_list(text: str) -> list[dict]:
             continue
         if len(rows) >= MAX_PARTS_LIST_ROWS:
             raise _whole_list_problem(f"The parts list has more than {MAX_PARTS_LIST_ROWS:,} rows")
+        if any(c.strip() for c in row[len(headers):]):
+            why = "more values than the header has columns"
+            accepted = "name each column and quote amounts with commas"
+            problems.append({"row": row_num, "column": None, "value": None, "why": why,
+                             "accepted": accepted, "message": f"Row {row_num} has {why}. Name each column and quote amounts with commas."})
+            continue
         too_long = [CellError(row_num, column, value[:40] + "…", f"is longer than {MAX_CELL_CHARS:,} characters",
                               f"at most {MAX_CELL_CHARS:,} characters").problem()
                     for column, i in read_columns if len(value := cell(row, i)) > MAX_CELL_CHARS]

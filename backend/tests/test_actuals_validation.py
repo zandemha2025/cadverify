@@ -328,6 +328,27 @@ def _xlsx(rows):
     return buf.getvalue()
 
 
+@pytest.mark.parametrize("kind", ["csv", "xlsx"])
+def test_extra_values_cannot_be_lost_past_the_header(kind):
+    headers = ["file", "qty", "process", "cost", ""]
+    row = ["housing.step", "100", "turning", "$1", "250.00"]
+    data = _xlsx([headers, row]) if kind == "xlsx" else (",".join(headers) + "\n" + ",".join(row)).encode()
+    with pytest.raises(svc.TableError, match="2.*header"):
+        svc.read_table("jobs." + kind, data)
+    t = svc.read_table("jobs.csv", b'file,qty,process,cost\nhousing.step,100,turning,"$1,250.00",,\n')
+    assert t.rows[0][-1] == "$1,250.00"
+
+
+@pytest.mark.parametrize("kind", ["csv", "xlsx"])
+def test_currency_outside_the_column_limit_cannot_disappear(kind, monkeypatch):
+    monkeypatch.setattr(svc, "MAX_COLUMNS", 4)
+    headers = ["file", "qty", "process", "cost", "currency"]
+    row = ["housing.step", "100", "turning", "12", "SAR"]
+    data = _xlsx([headers, row]) if kind == "xlsx" else (",".join(headers) + "\n" + ",".join(row)).encode()
+    with pytest.raises(svc.TableError, match="4 columns"):
+        svc.read_table("jobs." + kind, data)
+
+
 def test_xlsx_first_sheet_with_dates_and_numbers():
     data = _xlsx([["Part number", "Quantity", "Machine hours", "Date"], ["HSG-7", 12, 3.25, (46095, "date")]])
     t = svc.read_table("jobs.xlsx", data)

@@ -491,6 +491,15 @@ def test_list_rejects_broken_number_groups_instead_of_joining_digits(field, valu
     assert error["value"] == value
 
 
+def test_unquoted_price_groups_are_not_dropped_off_a_short_header():
+    with pytest.raises(cr.PartsListError) as err:
+        cr.read_parts_list("file,qty,price\na.step,100,$1,250.00\nb.step,100,1,250\n")
+    assert [e["row"] for e in err.value.problems] == [2, 3]
+    assert all("header" in e["why"] and "quote" in e["accepted"] for e in err.value.problems)
+    row, = cr.read_parts_list('file,qty,price\na.step,100,"$1,250.00",,\n')
+    assert row["current_price_usd"] == 1250
+
+
 def test_a_current_price_column_is_read_per_part_in_dollars():
     rows = cr.parse_parts_list('file,qty,current price,per\na.step,10,"$1,250.00",100\nb.step,5,12.4 / 10,\nc.step,1,$3,\nd.step,1,,\n')
     assert [(r["current_price_usd"], r["current_price"]) for r in rows] == [

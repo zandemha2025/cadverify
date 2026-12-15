@@ -307,14 +307,18 @@ def read_table(filename: str, data: bytes) -> Table:
     if start is None:
         raise TableError("No header row found: the first row with column names needs at least two columns.")
     header_line, headers = grid[start]
-    headers = [h.strip() for h in headers][:MAX_COLUMNS]
+    headers = [h.strip() for h in headers]
     while headers and not headers[-1]:
         headers.pop()
+    if len(headers) > MAX_COLUMNS:
+        raise TableError(f"Keep the import to {MAX_COLUMNS} columns. Remove unused columns first.")
     if len(headers) < 2:
         raise TableError("The header row needs at least two named columns.")
     rows: list[list[str]] = []
     lines: list[int] = []
     for line, row in grid[start + 1:]:
+        if any(c.strip() for c in row[len(headers):]):
+            raise TableError(f"Row {line} has values past the header. Name each column and quote amounts with commas in CSV.")
         cells = [(c or "").strip() for c in row[: len(headers)]]
         if not any(cells):
             continue
@@ -474,8 +478,6 @@ def _read_xlsx(data: bytes) -> list[tuple[int, list[str]]]:
             col = _col_index(c.get("r") or "")
             if col < 0:
                 col = len(cells)
-            if col >= MAX_COLUMNS:
-                continue
             t = c.get("t")
             v = c.find(f"{_NS}v")
             text = _cell_text(v.text) if v is not None and v.text is not None else ""
@@ -500,6 +502,10 @@ def _read_xlsx(data: bytes) -> list[tuple[int, list[str]]]:
                         pass
                 else:
                     text = _num_text(text)
+            if col >= MAX_COLUMNS:
+                if text.strip():
+                    raise TableError(f"Keep the import to {MAX_COLUMNS} columns. Remove unused columns first.")
+                continue
             cells[col] = text
         width = (max(cells) + 1) if cells else 0
         out.append((line, [cells.get(i, "") for i in range(width)]))
