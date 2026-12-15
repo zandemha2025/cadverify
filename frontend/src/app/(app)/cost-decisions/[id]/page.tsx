@@ -43,6 +43,8 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
+import { approvalWarning } from "@/components/v4/records/standing";
+import { staleText } from "@/components/v4/records/words";
 import { makeNowEstimate } from "@/lib/verify/derive";
 
 function BackLink({ onClick }: { onClick: () => void }) {
@@ -76,6 +78,7 @@ function GovernancePanel({
     CostDisposition | "withdraw" | "note" | null
   >(null);
   const approved = decision.approval_status === "approved";
+  const warning = approvalWarning(decision);
   const quantities = decision.result.quantities;
   const [outcomeQty, setOutcomeQty] = useState(decision.disposition_basis?.quantity ?? Math.min(...(quantities.length ? quantities : [1])));
   const outcomeEstimate = makeNowEstimate(decision.result, outcomeQty);
@@ -130,7 +133,7 @@ function GovernancePanel({
   }
 
   async function approve() {
-    if (!canMutate || dispositionNoteDirty) return;
+    if (!canMutate || dispositionNoteDirty || warning) return;
     setSaving("approve");
     try {
       const patch = await approveCostDecision(decision.id, note);
@@ -159,7 +162,7 @@ function GovernancePanel({
   }
 
   return (
-    <Card tone={decision.is_stale ? "warn" : approved ? "pass" : "neutral"}>
+    <Card tone={warning ? "warn" : approved ? "pass" : "neutral"}>
       <CardContent compact className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-2">
@@ -167,8 +170,8 @@ function GovernancePanel({
               <h2 className="text-sm font-semibold text-foreground">
                 Decision governance
               </h2>
-              {decision.is_stale ? (
-                <StatusBadge tone="warn" label="Stale" size="sm" />
+              {warning ? (
+                <StatusBadge tone="warn" label={warning} size="sm" />
               ) : approved ? (
                 <StatusBadge tone="pass" label="Approved" size="sm" />
               ) : (
@@ -177,7 +180,7 @@ function GovernancePanel({
             </div>
             {approved ? (
               <p className="text-sm text-muted-foreground">
-                Signed off by user {decision.approved_by_user_id ?? "—"} on{" "}
+                {warning ? "Prior approval" : "Signed off"} by user {decision.approved_by_user_id ?? "—"} on{" "}
                 {formatDate(decision.approved_at)}.
               </p>
             ) : (
@@ -188,7 +191,7 @@ function GovernancePanel({
             )}
           </div>
 
-          {canMutate &&
+          {canMutate && (approved || !warning) &&
             (approved ? (
               <Button
                 variant="secondary"
@@ -251,7 +254,8 @@ function GovernancePanel({
               )}
               <div className="flex flex-wrap gap-2">
               {COST_DISPOSITIONS.map((option) => {
-                const selected = decision.user_disposition === option.key && decision.disposition_basis?.quantity === outcomeQty;
+                const selected = decision.user_disposition === option.key && decision.disposition_basis?.quantity === outcomeQty &&
+                  !(option.key === "supplier" && decision.supplier_basis_changed);
                 const blockedOption = !outcomeEstimate || (!!inhouseError && option.key === "inhouse");
                 return (
                   <Button
@@ -351,7 +355,7 @@ function GovernancePanel({
                     className="text-xs text-warn"
                   >
                     Unsaved outcome note. Save this note before approving.
-                    {approved && " The current approval applies to the saved note."}
+                    {approved && !warning && " The current approval applies to the saved note."}
                   </p>
                 )}
                 {!decision.user_disposition && dispositionNote.length > 0 && (
@@ -388,6 +392,12 @@ function GovernancePanel({
           )}
         </div>
 
+        {decision.supplier_basis_changed && (
+          <p role="note" className="rounded-[var(--radius-sm)] border border-warn-border bg-warn-bg p-3 text-sm text-warn">
+            {staleText("supplier_basis_changed")}. Review the current terms and record the decision again before signing off.
+          </p>
+        )}
+
         {decision.is_stale && (
           <div className="flex gap-2 rounded-[var(--radius-sm)] border border-warn-border bg-warn-bg p-3 text-sm text-warn">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -415,7 +425,7 @@ function GovernancePanel({
           </div>
         )}
 
-        {!approved && canMutate && (
+        {!approved && !warning && canMutate && (
           <Textarea
             value={note}
             onChange={(e) => setNote(e.target.value)}

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { approvalWarning } from "@/components/v4/records/standing";
 import { Calculator } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import type {
@@ -23,7 +24,8 @@ const MAX_LOADED_ITEMS = 500;
 function governanceLabel(
   row: CostDecisionSummary
 ): { label: string; tone: "pass" | "warn" | "neutral" } {
-  if (row.is_stale) return { label: "Stale", tone: "warn" };
+  const warning = approvalWarning(row);
+  if (warning) return { label: warning, tone: "warn" };
   if (row.approval_status === "approved") {
     return { label: "Approved", tone: "pass" };
   }
