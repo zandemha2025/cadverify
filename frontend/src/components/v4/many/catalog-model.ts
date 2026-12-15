@@ -69,6 +69,7 @@ export interface BoardRow {
   /** On the parts list (its quantity, material and price are the list's). */
   listed?: boolean;
   /** What you pay today for one, and where the price came from. */
+  saved_list_price_differs?: boolean;
   current_price?: { usd_each: number; source: "you" | "parts_list"; text: string } | null;
   /** The cheapest route on a machine of yours at the part's quantity. */
   make?: { process: string | null; machine: string | null; material?: string | null; unit_cost_usd: number; low_usd: number | null; high_usd: number | null } | null;

@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 import { cancelBatch, getBatchProgress, type BatchProgress } from "@/lib/api/batch";
 import { unitDollars } from "../measurements";
 import { R } from "../routes";
+import { partViewHref } from "../part/url-state";
 import { Content, Empty, Fig, Figs, Loading, PageHead, Panel, Sheet, cx } from "../ui";
 import { markWorkSeen, registerWork, runKey } from "../work/work-bar";
 import { ConfirmDialog, ManyWorld, Thumb, errorText, saveBlob, useManyTabs, useToast, whenLabel } from "./common";
@@ -572,6 +573,8 @@ function PartRow({ r, machines, onRecheck, rechecking, readOnly }: { r: BoardRow
   // The engine's words (reason, body, spec line, withheld price, note) in the person's unit.
   const words = rowWords(r, unit, rowSpecLine(r));
   const href = r.part_key ? R.part(r.part_key) : null;
+  const priceReview = r.saved_list_price_differs && r.part_key && r.cost_decision_id && r.quantity > 0
+    ? partViewHref(r.part_key, r.cost_decision_id, "decide", r.quantity, null) : null;
   const sub = (s: string) => {
     const i = s.indexOf(" · ");
     return i > 0 ? [s.slice(0, i), s.slice(i + 3)] : [s, ""];
@@ -626,6 +629,13 @@ function PartRow({ r, machines, onRecheck, rechecking, readOnly }: { r: BoardRow
           {rowMustHold(r) ? <small className="cr-spec">{rowMustHold(r)}</small> : null}
           {sign ? <small className={cx("cr-sign", sign.tone)}>{sign.text}</small> : null}
           {compare ? <small className="cr-cmp num">{compare}</small> : null}
+          {r.saved_list_price_differs ? (
+            <small className="cr-warn">
+              {r.current_price ? "The price saved on this part differs from this list." : "This list has no current price."}{" "}
+              This run excludes the saved list price.{" "}
+              {priceReview ? <Link prefetch={false} href={priceReview}>Review saved price</Link> : null}
+            </small>
+          ) : null}
           {words.note && !notPriced ? <small className="cr-warn">{words.note}</small> : null}
           {r.bucket === "not_checked" && onRecheck ? (
             <span className="cr-again-row">

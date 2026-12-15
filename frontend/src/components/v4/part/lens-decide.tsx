@@ -11,6 +11,7 @@ import { partFacts, rememberSupplierPrice, shareRecord } from "../records/api";
 import { cadNotice, draftNext, isDraft, offerPackageDownload, singlePartPackage } from "../records/package-cad";
 import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
+import { stampUtc } from "../records/words";
 import { cx } from "../ui";
 import { usePart } from "./ctx";
 import { toolingCrossover } from "./operation-coverage";
@@ -74,7 +75,7 @@ function useOptions() {
       id: "supplier",
       kind: "supplier",
       label: "Keep buying from our supplier",
-      sub: unavailable ? "Current price unavailable" : price ? `What you pay today · ${buyPriceText(price)}` : "At what you pay today · no price entered yet",
+      sub: unavailable ? "Current price unavailable" : price ? `${price.source === "parts_list" ? "Saved price" : "What you pay today"} · ${buyPriceText(price)}` : "At what you pay today · no price entered yet",
       cost: price?.usd_each ?? null,
       priceSource: price?.source ?? null,
       off: unavailable,
@@ -282,7 +283,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     figs.push({
       k: "Supplier price each",
       v: unitDollars(chosen.cost),
-      s: p.data.context?.buy_price?.source === "you" ? "You entered it" : "From your parts list",
+      s: p.data.context?.buy_price?.source === "you" ? "You entered it" : "Saved from a parts list",
     });
   }
   const owner = user?.email ?? "you";
@@ -601,6 +602,7 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
   }
   const compare = buyCompareText(stored, make, yearlyOf(p.data.context), p.q);
   const basis = stored ? purchaseBasis(stored) : null;
+  const savedAt = stampUtc(stored?.updated_at);
   const edit = () => {
     setPrice(basis ? String(basis.price) : "");
     setPer(basis ? String(basis.per) : "");
@@ -642,8 +644,14 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
     <div className="bp">
       <div className="bp-head">
         <span>
-          <b>What you pay today</b>
+          <b>{stored?.source === "parts_list" ? "Price saved on this part" : "What you pay today"}</b>
           <small>{buyPriceText(stored) ?? "No price yet. With one, make or buy and the saving use it instead of an outside model price."}</small>
+          {stored?.source === "parts_list" && (stored.run_id || savedAt !== "—") ? (
+            <small>
+              {savedAt !== "—" ? <>Saved {savedAt} </> : null}
+              {stored.run_id ? <Link href={R.batch(stored.run_id)}>View original run</Link> : null}
+            </small>
+          ) : null}
         </span>
         {key && !editing && !viewer ? (
           <button className="btn sm" type="button" onClick={edit}>
