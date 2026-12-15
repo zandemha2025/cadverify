@@ -9,10 +9,11 @@
  * and the screen says so. Pure, so it runs under `node --test` (facts.test.ts).
  */
 import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostRecommendation, CostReport } from "@/lib/api";
+import { recordedSupplierPrice } from "../../../lib/cost-disposition.ts";
 import { jobShopComparison, machinePrice, type CostRoute } from "../part/cost-selection.ts";
 import { hasFinishedPrice, isOutsideTwin, makeForComparison, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
 import { approvalWarning, currentlyApproved, priceHeld, type Standing } from "./standing.ts";
-import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
+import { OUTCOMES, VERDICT, materialClass, money, num, parts, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { estimateInterval } from "../../../lib/cost-range.ts";
 
@@ -246,17 +247,25 @@ export function keepRecord(r: RecordStanding, f: RecordFilter): boolean {
   return true;
 }
 
+export function supplierTerms(basis: CostDecisionSummary["disposition_basis"]): string {
+  if (!basis?.supplier) return "terms not recorded";
+  const qty = basis.quantity > 0 ? parts(basis.quantity) : "quantity not recorded";
+  return `${qty} · ${recordedSupplierPrice(basis)}`;
+}
+
 /** A list row's two lines from the summary alone (the list endpoint carries no material or verdict). */
 export function summaryLines(r: CostDecisionSummary): { what: string; answer: string } {
   if (priceHeld(r)) return { what: "Historical result only", answer: "Recheck this part before using the price." };
   const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
   const qText = qs.length ? (qs.length === 1 ? `priced at ${num(qs[0])}` : `priced at ${num(qs[0])} to ${num(qs[qs.length - 1])}`) : "no priced quantity";
   const basis = r.disposition_basis;
-  const what = r.user_disposition_label
-    ? `${r.user_disposition_label}${basis ? ` · ${wayLower(basis.process)} at ${num(basis.quantity)}` : ""}`
-    : r.make_now_process
-      ? `ScaleCAD’s pick: ${wayLower(r.make_now_process)}`
-      : "No process priced";
+  let what = r.make_now_process ? `ScaleCAD’s pick: ${wayLower(r.make_now_process)}` : "No process priced";
+  if (r.user_disposition === "supplier") {
+    const label = r.user_disposition_label ?? "Keep buying from our supplier";
+    what = `${r.supplier_basis_changed ? "Out of date · " : ""}${label} · ${supplierTerms(basis)}`;
+  } else if (r.user_disposition_label) {
+    what = `${r.user_disposition_label}${basis ? ` · ${wayLower(basis.process)} at ${num(basis.quantity)}` : ""}`;
+  }
   const cross = r.crossover_qty != null ? ` · tooling pays off near ${num(Math.round(r.crossover_qty))}` : "";
   return { what, answer: `${qText}${cross} · #${r.id.slice(-6)}` };
 }

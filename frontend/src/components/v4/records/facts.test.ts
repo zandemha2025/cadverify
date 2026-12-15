@@ -6,6 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { staleText } from "./words.ts";
 import type { CostEstimate, CostReport, CostDecisionSummary } from "@/lib/api";
 import {
   answerLine,
@@ -464,4 +465,20 @@ test("ce-20: compare keeps a decimal at the edge of 100%", async () => {
   assert.equal(changePct(100, 105), 5);
   assert.equal(changePct(100, 0), -100);
   assert.equal(changePct(15002.03, 3.53), -99.98);
+});
+
+test("a supplier record names its saved price and source instead of a process", () => {
+  const r = {
+    id: "DECIDE123", quantities: [50], user_disposition: "supplier",
+    user_disposition_label: "Keep buying from our supplier", approval_status: "approved",
+    disposition_basis: { supplier: true, quantity: 50, usd_each: 0.004, price_source: "you" },
+  } as CostDecisionSummary;
+  const what = "Keep buying from our supplier · 50 parts · $0.004 each · entered manually";
+  assert.equal(summaryLines(r).what, what);
+  const prior = { ...r, supplier_basis_changed: true };
+  assert.equal(summaryLines(prior).what, "Out of date · " + what);
+  assert.equal(staleText("supplier_basis_changed"), "The supplier price, source or quantity changed");
+  const single = { ...r, disposition_basis: { ...r.disposition_basis!, quantity: 1, price_source: "parts_list" as const } };
+  assert.equal(summaryLines(single).what, "Keep buying from our supplier · 1 part · $0.004 each · parts list");
+  assert.equal(summaryLines({ ...r, disposition_basis: null }).what, "Keep buying from our supplier · terms not recorded");
 });
