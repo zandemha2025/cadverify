@@ -1,6 +1,6 @@
 # Rehearse an enterprise release and review its scope
 
-Keep the [production acceptance contract](../PRODUCTION_ACCEPTANCE_CONTRACT.md) in force. Run this exercise on a trusted local checkout with synthetic files. Keep customer data and private signing keys out of the checkout.
+Keep the [production acceptance contract](../PRODUCTION_ACCEPTANCE_CONTRACT.md) in force. Run this exercise on a disposable GitHub runner with synthetic files. Keep customer data and private signing keys out of the checkout.
 
 ## Check what a receipt establishes
 
@@ -10,7 +10,7 @@ The intake and final assessment reject the repository’s rehearsal markers, inc
 
 ## Verify tenant recovery and incident response in hosted CI
 
-The rollback runner checks S09 and S10 separately from the [S11 upgrade and rollback](../enterprise/release-verification.md). It needs a clean checkout at the workflow commit, the backend test environment, Git, PostgreSQL 16 server and client tools, and `shasum`. Use a non-root runner. The database accepts connections on a private socket. The exercise uses generated files and identities and sends no notices.
+The rollback runner verifies S09 through S11 together. It runs tenant recovery, incident review and the [service restore](../enterprise/release-verification.md) on separate disposable data. Use the full workflow checkout, installed Python and Node dependencies, Git, PostgreSQL 16 server and client tools, Redis, tar and `shasum`. Run as a non-root user. PostgreSQL accepts only private socket connections. The exercise uses generated files, sends no notices and keeps all customer connections closed.
 
 ```sh
 backend/.venv/bin/python scripts/enterprise/operations_drill.py recovery \
@@ -19,13 +19,15 @@ backend/.venv/bin/python scripts/enterprise/operations_drill.py recovery \
 
 The [runner](../../scripts/enterprise/operations_drill.py) restores the files and database, replays nine restrictions and reconciles 13 tables. It checks that seven deliberate changes fail verification. It traces two transfers to one recipient, checks four blocked access paths and verifies one authorized download after recovery. Changing the recipient count, marking the notice as sent or removing authorization from the restored download must each fail the review.
 
-Retain only `recovery.json` from this command. The runner discards temporary records, suppresses subprocess output and emits counts, source and run identifiers and digests. A failed command or missing summary leaves the exercise incomplete. Use the private exercise below to investigate. Keep the independent S11 replay check in place.
+S11 must reject the prior startup on the expanded schema. The old process serves a held link only in the isolated negative control. The compatible build must keep it closed while serving the other link, both before and after restore. The original cluster must keep its later write. Only the restored cluster may contain the new upload. The runner must also replay the release observations against the exact checkout.
 
-The [summary verifier](../../scripts/enterprise/recovery_receipt.py) accepts `verify_summary(data, revision, tree, run_id, attempt)`. Read the summary with duplicate JSON keys rejected. Supply the expected full commit and tree from Git and the run ID and attempt as decimal strings from the same workflow. The verifier returns the exact S09 and S10 counts or raises `ValueError`. Anyone who can replace the report can recompute its digest. This synthetic exercise leaves customer admission on hold.
+Retain only `recovery.json` from this command. Version 2 binds the checks to the workflow revision, tree, run and attempt. The runner discards private records and suppresses raw tool output. A failed command or missing summary leaves the exercise incomplete.
 
-## Run and verify the complete local exercise
+The [summary verifier](../../scripts/enterprise/recovery_receipt.py) accepts `verify_summary(data, revision, tree, run_id, attempt)`. Read the summary with duplicate JSON keys rejected. Supply the expected full commit and tree from Git and the run ID and attempt as decimal strings from the same workflow. The verifier returns the exact S09, S10 and S11 counts or raises `ValueError`. Anyone who can replace the report can recompute its digest. This synthetic exercise leaves customer admission on hold.
 
-Use the backend Python environment with test dependencies, Node 22, the locked frontend dependencies, PostgreSQL tools, Redis, Git and tar. The checkout must include the baseline `03a881b8` and the proposed release at `HEAD`. Run as a user who can start a private PostgreSQL cluster. The [S11 guide](../enterprise/release-verification.md) covers the two web builds and the order of migrations.
+## Diagnose a failed exercise on an isolated runner
+
+Use the same disposable environment and a full checkout containing each [pinned revision](../../scripts/enterprise/release_identity.py) and the proposed release at `HEAD`. The [S11 guide](../enterprise/release-verification.md) covers the three web builds and the migration sequence.
 
 ```sh
 umask 077
@@ -104,7 +106,8 @@ Review `release-*.json` in the output directory. Keep failed receipts alongside 
 4. Check both HTTP health codes during the outage. Expect 503 and a queue depth of at least one after the diagnostic upload. Only the synthetic probe may cross the closed gate in this exercise.
 5. Inspect `stale_worker` and `stale_web` separately. Each must block traffic with both health checks returning 200. Compare `aligned.reported_schema` and `aligned.heartbeat_release` under `observations` with the candidate schema and commit. Verify the queue reaches zero.
 6. Compare `candidate_result` and `rollback_result`. Require one stored analysis, the same analysis ID and identical CSV hashes. Check that the prior release also completes a fresh upload against the expanded schema.
-7. For an incompatible migration, stop the rollout. Keep the prior schema until you test a compatible expansion. Defer destructive changes to a separate release after the rollback window.
+7. Check `fallback_later` and `restored_result`. The compatible build must preserve both links' restrictions. Inspect `isolation` to confirm the writes stayed on their own clusters. A candidate restart alone cannot pass.
+8. For an incompatible migration, stop the rollout. Keep the prior schema until you test a compatible expansion. Defer destructive changes to a separate release after the rollback window.
 
 The drill uses a socket-only database, loopback Redis, signed HTTP requests and real ARQ workers. It preserves the worker schedule and shortens heartbeat expiry only for the outage. The collector compares the served login scripts with the archived build and sends a fresh challenge through the worker queue. Check routing, browser behavior and service identities again in the target environment. The rehearsal never switches live traffic.
 

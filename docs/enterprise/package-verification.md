@@ -21,7 +21,7 @@ For each backend test in the map, the collector checks the exact parameter IDs. 
 
 The browser collector checks the full [journey list](../../scripts/enterprise/browser_contracts.json), result digests, minimum counts and named assertions after the browser harness verifies the bundle. It rejects a partial run even if every requested action in one package succeeded.
 
-For S09 and S10, the recovery job restores an isolated tenant and reconciles the incident record. The join also requires [the exact recovery checks](../../scripts/enterprise/recovery_receipt.py) for this run and tree. It retains counts and digests. The exercise grants no recovery or release authority.
+For S09 through S11 the recovery job restores a tenant, reconciles the incident record and exercises a distinct compatible release on both the primary and a fresh cluster. The join requires [all three sets of counts](../../scripts/enterprise/recovery_receipt.py) from the same workflow revision, tree, run and attempt. The counts and digests cannot authorize a production recovery or release.
 
 For E02, the Linux image runs [all 12 reference cases](evidence.md#e01-and-e02) with network access disabled. The worker checks its installed source against the revision. The [reader](../../scripts/enterprise/reference_receipt.py) checks the archive and test hashes, all native exits, two AP242 comparisons and five recovery trials. A missing archive or failed case leaves E02 open. These public drawings cannot establish performance on a customer's files.
 

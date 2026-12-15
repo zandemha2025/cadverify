@@ -1,8 +1,8 @@
 # S11 upgrade and rollback rehearsal
 
-The [release drill](../../scripts/enterprise/release_drill.py) uses archived source, two Next.js builds, private PostgreSQL and Redis services, and synthetic STL uploads. Its traffic decisions apply only to the rehearsal. The receipt always says `simulation` and `hold`.
+The [release drill](../../scripts/enterprise/release_drill.py) runs on a disposable GitHub runner. Three archived builds process generated STL files. Two private PostgreSQL clusters and two Redis instances let the drill distinguish a fallback on the current data from a restore of an earlier checkpoint. Traffic decisions apply only to this simulation. Customer access stays on hold.
 
-The [baseline pins](../../scripts/enterprise/release_identity.py) set the starting versions for this simulation. The API and worker use `PRIOR` from the [supplier reply release](https://github.com/zandemha2025/cadverify/commit/4a9ef22f54f3896e19dbc58ef4d6eb426bfcfab7) in PR 164. The web service uses `PRIOR_WEB` from the [order history fix](https://github.com/zandemha2025/cadverify/commit/d2ba15496561051f390067171130d95a9e110e5b) in PR 168. This includes the earlier saved price and first visit changes. The drill starts on schema `0065_draft_editor`. Compare each running service with its pin before using the exercise to plan a real recovery. The [worker challenge](../../scripts/enterprise/release_identity.py) checks the running process and source archive separately from the API health response.
+The [release pins](../../scripts/enterprise/release_identity.py) identify the prior API and worker (`PRIOR`), prior web build (`PRIOR_WEB`) and a separate compatible build (`RECOVERY`). Compare the running services with the prior pins before using this evidence to plan a rollout. The prior release starts on `0065_draft_editor`. The candidate and recovery build must have identical migration trees and dependency locks. The recovery build must be an ancestor of the candidate with different API and web application source trees. A different Git ID on the same application code fails.
 
 ## Migration order
 
@@ -21,6 +21,16 @@ Keep the prior worker running until PostgreSQL reports `0076_release_monitor` in
 | Migration refusal | After the candidate stops, the queue stays empty. The prior migrator rejects 0076 and leaves the schema unchanged. |
 | Isolated legacy restart | The old process reads the candidate result and can serve a CSV. It also serves a public link despite the new incident hold. Traffic stays closed. |
 | Candidate restart | The same candidate starts on 0076, leaves the held link inaccessible and serves the other organization's link. The queue drains. |
+| In-place fallback | Start the recovery build on 0076. Check the candidate CSV and a later write on the primary. Require a 404 for the held link and a 200 for the sibling. |
+| Independent restore | Start the same recovery build on the second cluster and fresh queue. Check both earlier results, both links, the scheduled review and a new upload. |
+
+## Check the backup boundary
+
+Stop the intake and all writers before the [checkpoint](../../scripts/enterprise/release_checkpoint.py). Read the private queue before and after the database query. Both readings and the six durable work counts must be zero. Verify four original file hashes against the analysis records. The checkpoint includes a database marker, a dump and copies of the source and object stores. Compare paths and hashes again before and after restore.
+
+Keep the first cluster open. The second must be empty and have a different PostgreSQL system identifier. Require the checkpoint marker and the expected database revision. Compare the primary and restored analyses by file hash, since each cluster can allocate the same next record ID. The later write must appear only on the primary. The new upload must appear only on the restored copy. Drain the restored service before reporting success.
+
+The absence of the later write demonstrates the recovery point. A real restore still needs a plan to reconcile every later write and replay restrictions before reopening access.
 
 ## What the rollback proves
 
@@ -42,11 +52,11 @@ The tests cannot establish that maintenance mode, service bindings, SSH access o
 
 Each archived web build receives `RENDER_GIT_COMMIT`. The running process receives conflicting revision values in its environment. The `X-ProofShape-Build` header on `/login` must still match the archived web commit. Each observation compares the served scripts byte for byte with the expected build. The receipt records the file count and a digest of paths and contents.
 
-The prior, candidate and rollback web servers each connect to the matching private API. A request to `/api/proxy/batch/{id}/results/csv` without a session must return 401. With the synthetic session it must return 200 and match the API download byte for byte. The `proxy` observations retain only the status codes and CSV digest.
+The prior, candidate, rollback, fallback and restored web servers each connect to the matching private API. A request to `/api/proxy/batch/{id}/results/csv` without a session must return 401. With the synthetic session it must return 200 and match the API download byte for byte. The `proxy` observations retain only the status codes and CSV digest.
 
 Each running worker answers a fresh job on the same ARQ queue as the STL analysis. The [probe](../../scripts/enterprise/release_identity.py) uses the imported worker's source location, reads the Git archive commit and hashes the Python sources. The collector checks the challenge and process ID. The receipt retains a challenge digest and the outcome of the process check. This diagnostic job exists only in the isolated worker.
 
-The API provides its build ID through `/health`. The candidate API also reports `checks.postgres.schema_revision` on `/health/deep`. That value must match the database query. With the candidate worker running, `checks.worker.build_id` must identify the same commit as the queue probe. A legacy worker can remain healthy without a build ID.
+The API provides its build ID through `/health`. The candidate and compatible APIs also report `checks.postgres.schema_revision` on `/health/deep`. That value must match the database query. With the matching worker running, `checks.worker.build_id` must identify the same commit as the queue probe. A legacy worker can remain healthy without a build ID.
 
 ## What proves the scheduled review ran
 
@@ -56,7 +66,7 @@ Expect `sweeps.startup.checked` to equal 1, `sweeps.direct.checked` to equal 0 a
 
 ## Run on an isolated CI runner
 
-Use a full Git checkout with both pins, a non-root user, the backend environment, Node 22, locked frontend dependencies, PostgreSQL 16 tools, Redis and `shasum`. Run from the repository root.
+Use a full Git checkout with all pinned commits, a non-root user, the backend environment, Node 22, locked frontend dependencies, PostgreSQL 16 tools, Redis and `shasum`. Run from the repository root. The [hosted job](../../.github/workflows/ci.yml) captures and replays the raw evidence privately. Use these diagnostic commands only inside a disposable runner.
 
 ```sh
 python=backend/.venv/bin/python
@@ -69,6 +79,8 @@ proof=$(mktemp -d)
 "$python" scripts/enterprise/release_drill.py --output "$proof" --verify --expect "$(git rev-parse HEAD)"
 ```
 
-Retain only `release-*.json` from that directory. Verification requires exactly one receipt. It checks each frontend tree and npm lock against `web_release`. It checks the Python lock and worker sources against `release`. Replay checks the recorded observations without rebuilding Next.js. Missing observations, reused challenges, revision mismatches and changed persisted results fail verification.
+Keep `release-*.json` on the runner. Verification requires exactly one receipt. It compares the frontend tree and npm lock with `web_release`, then checks the backend tree, migrations, Python lock and worker sources against Git. Replay checks the recorded observations without rebuilding Next.js. Missing results, reused challenges and mismatched revisions fail verification.
+
+The [combined recovery command](../operations/enterprise-rehearsal.md#verify-tenant-recovery-and-incident-response-in-hosted-ci) exports only the v2 summary for S09 through S11. An earlier summary cannot pass. Confirm the workflow commit, tree, run and attempt before using the counts.
 
 The receipt covers one service path on an isolated runner. It cannot establish provider deployment identity, signed image provenance, compatibility of every queue task, a safe database downgrade or 30 days of availability. The [external acceptance requirements](acceptance.md) remain open.
