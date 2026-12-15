@@ -117,6 +117,16 @@ The same browser job compares a saved row against what a person reads. Keep the 
 4. Open the older method link without a grade at 99. Require an unavailable message with no amount. Choose the offered 100-part price and verify the same saved record. Inspect `finished-unpriced-order-1440.png`.
 5. In **Decision**, repeat the two milling choices at 100 parts and 320 pixels. The headline and open evidence must use the same method, material and price. Inspect `finished-decision-evidence-320.png`. Choose **Keep buying from our supplier**. The headline must show the $6.20 entered earlier, with its source and no modeled range. Inspect `finished-supplier-price-320.png`. Changing selections must leave the write count at one.
 
+### Add a machine to the same part
+
+In the hosted [machine comparison](../../../../frontend/scripts/machine-compare.mjs), start with the saved aluminum part and no machines. The catalog fixture adds Chinese and Arabic text and a long asset number to one mill’s name. Its capabilities and rates stay unchanged. Save the mill once. If the first response has no saved result, keep the old record and offer a retry. The retry uses the stored file and no additional check.
+
+Open `finished-price.json`. Under `machineComparisons`, check the button positions before selecting a quantity and again in **Before** and **Now**. All six order sizes must fit inside the panel. Each button must be at least 44 pixels high and receive a click at its center. A page that fits the window can still hide the last quantity inside a panel.
+
+* At 320 pixels, select 10,000. In `machine-now-320.png`, read the entire quantity and the machine name. In `machine-lines-320.png`, compare $37.4319 outside with $28.716 in-house. The navigation must leave the figures clear.
+* At 390 and 1280 pixels, select 100. The same rates give $46.7115 outside and $37.9956 in-house. Compare `machine-before-1280.png` with `machine-now-1280.png`. The panel must leave the price card visible.
+* Open **Next steps**, go back and choose **Decide**. Refresh. Verify that the decision belongs to the same part and the new saved record. The [control tests](../../../../frontend/scripts/machine-compare.test.mjs) reject clipped or blocked controls and a different machine name.
+
 ### Compare your machine with a job shop
 
 Use the browser’s disposable response for the same 3-axis operation, material and 100 parts. The job shop should show $19.73 each and 7 to 10 days. Switch to the existing supplier and back. The job shop must keep its own amount and dates. Its card must leave out machine time, confidence and cost lines from the in-house estimate for that record. Check `finished-job-shop-320.png` and `finished-job-shop-1440.png`. Reopen Make with the practice response set to an outside decision at $19.7301. The summary and 3-axis row must agree. Expand the row and check for the job shop’s 7 to 10 days. Remove just the outside offer from the response and reload. Both amounts should say “Not priced” and the choice should still say “outside”. Inspect `finished-job-saved-*.png` and `finished-job-withdrawn-*.png`, including the row captures at 320 and 1440. Confirm zero writes to the decision, then compare the saved recommendation and estimates with the originals.
