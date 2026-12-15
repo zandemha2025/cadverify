@@ -1,3 +1,4 @@
+import { assemblyPrice } from "./assembly-price.mjs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -93,17 +94,10 @@ await checkWorkspace(
     const picker = by(sheet, name);
     const list = sheet.getByRole("list", { name: "Measured pairs" });
     const flagged = sheet.getByRole("region", { name: "Positioned contacts and overlaps" });
-    const total = analysis.per_part.reduce(
-      (t, x) =>
-        t +
-        (x.cots?.buy_price_usd ??
-          x.should_cost.estimates.find((e) => e.process === x.should_cost.make_now_process)?.unit_cost_usd ??
-          NaN),
-      0,
-    );
-    const expectedPrice = "$" + total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    await txt(sheet, expectedPrice).first().waitFor();
-    rec("The displayed total uses exactly one estimate per occurrence", expectedPrice !== "$NaN");
+    const expectedPrice = assemblyPrice(analysis);
+    const sum = txt(sheet, expectedPrice).first();
+    await sum.waitFor();
+    rec("The displayed total uses exactly one estimate per occurrence", (await sum.innerText()) === expectedPrice);
     rec("Every occurrence can be selected", (await picker.locator("option").count()) === 18);
     await sheet.getByText(/44 of 44 candidate pairs measured/).waitFor();
     rec(

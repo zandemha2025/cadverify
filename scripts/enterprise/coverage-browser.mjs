@@ -125,12 +125,12 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
       rec("Compare ranks the finished mill route at 10,000",
         aluminum !== plastic && await tab.getByLabel("Record A", { exact: true }).inputValue() === aluminum &&
         await tab.getByLabel("Record B", { exact: true }).inputValue() === plastic &&
-        await first.locator(".price").innerText() === "$37.43" &&
+        await first.locator(".price").innerText() === "$37.4319" &&
         (await first.locator(".by").innerText()).includes("3-axis milling") &&
-        (await table.locator(".tr.pick").filter({ hasText: "3-axis milling" }).innerText()).includes("$37.43"));
+        (await table.locator(".tr.pick").filter({ hasText: "3-axis milling" }).innerText()).includes("$37.4319"));
       rec("Compare withholds the blank and its percentage change",
         await withheld.locator("b").innerText() === "No finished price" &&
-        await casting.locator(".d").innerText() === "—" && !(await table.innerText()).includes("$15.86"));
+        await casting.locator(".d").innerText() === "—" && !/\$15\.(8579|86)/.test(await table.innerText()));
       await casting.scrollIntoViewIfNeeded();
       await view(tab, "compare-finished");
       await tab.setViewportSize({ width: 320, height: 770 });
@@ -147,9 +147,9 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
       const detail = tab.getByRole("complementary", { name: "This cell, line by line" });
       await detail.getByRole("heading", { name: "3-axis milling at 10,000" }).waitFor();
       rec("Cost breakdown opens the mill and omits the unfinished casting",
-        (await mill.innerText()).includes("$37.43") &&
-        await detail.locator(".fig").first().locator("b").innerText() === "$37.43" &&
-        !/Investment casting|\$15\.86/.test(await tab.locator("table.ct").innerText()));
+        (await mill.innerText()).includes("$37.4319") &&
+        await detail.locator(".fig").first().locator("b").innerText() === "$37.4319" &&
+        !/Investment casting|\$15\.(8579|86)/.test(await tab.locator("table.ct").innerText()));
       await view(tab, "breakdown-finished");
     } catch (error) {
       await view(tab, "compare-failure").catch(() => {});
@@ -178,20 +178,20 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
   const blank = rows.find((e) => e.process === "investment_casting");
   rec("Measured slot leads to two modeled setups", mill.operation_scope?.setup?.count === 2 &&
     mill.operation_scope.sources.setup_count === "inferred" && mill.qty_model.once_usd === 157.5);
-  rec("The cheaper casting needs machining", blank.unit_cost_usd < mill.unit_cost_usd &&
+  rec("The cheaper casting needs machining", blank.unit_cost_usd === 15.8579 && mill.unit_cost_usd === 37.4319 && blank.unit_cost_usd < mill.unit_cost_usd &&
     !blank.route_complete && blank.missing_operations.includes("finish_machining"));
   const prices = await rank.innerText();
   const summary = sheet.locator(".kv").filter({ hasText: "Cheapest at 10,000" });
   rec("Incomplete routes stay outside finished prices",
     !/Investment casting|Sand casting|Forging/.test(prices) &&
     await summary.locator(":scope > span").first().locator("small").innerText() === "3-axis milling · " + mill.material &&
-    await summary.locator(":scope > b").first().innerText() === "$37.43" &&
+    await summary.locator(":scope > b").first().innerText() === "$37.4319" &&
     (await p.locator(".cost-plot polyline").count()) === rows.filter((e) => e.route_complete).length);
   await omissions.focus();
   await p.keyboard.press("Enter");
   rec("Missing work is named without pricing the blank",
     (await coverage.innerText()).includes("Investment casting · A356 Aluminum · missing finish machining") &&
-    !(await coverage.innerText()).includes("$15.86"));
+    !/\$15\.(8579|86)/.test(await coverage.innerText()));
   await view(p, "unfinished");
   await compareSaved(metal.saved.id, upload.saved.id);
   await omissions.click();
@@ -230,10 +230,10 @@ await checkWorkspace(async ({ p, by, button, rec, req, view }) => {
       target.origin === url.origin && target.pathname === path + "/cost" && target.searchParams.get("decision") === id &&
       target.searchParams.get("proc") === mill25.process && target.searchParams.get("material") === mill25.material &&
       target.searchParams.get("q") === "25" && await selected.getAttribute("aria-pressed") === "true" &&
-      (await caption.innerText()).includes("3-axis milling · " + mill25.material + " · $51.44 each");
+      (await caption.innerText()).includes("3-axis milling · " + mill25.material + " · $51.4365 each");
   }
   rec("Setup and inspection survive a quantity change",
-    mill25?.unit_cost_usd === 51.44 && mill25.operation_scope?.setup?.count === 2 && await showsReprice());
+    mill25?.unit_cost_usd === 51.4365 && mill25.operation_scope?.setup?.count === 2 && await showsReprice());
   rec("The stored recheck supersedes the upload",
     !!id && id !== metal.saved.id && id !== upload.saved.id && report.recheck?.source === "kept" &&
     report.recheck.mesh_hash === hash && !(await button(quantity, "2,000").count()));

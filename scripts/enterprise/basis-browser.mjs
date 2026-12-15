@@ -1,3 +1,4 @@
+import { assemblyPrice } from "./assembly-price.mjs";
 import { checkWorkspace } from "./workspace-browser.mjs";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -78,17 +79,6 @@ await checkWorkspace(
     const submit = button(form, "Recalculate assembly");
     const picker = by(sheet, "Positioned part");
     const last = initial.per_part.filter((r) => r.name === "nut").at(-1);
-    const price = (a) =>
-      "$" +
-      a.per_part
-        .reduce(
-          (total, row) =>
-            total +
-            (row.cots?.buy_price_usd ??
-              row.should_cost.estimates.find((e) => e.process === row.should_cost.make_now_process).unit_cost_usd),
-          0,
-        )
-        .toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const rod = initial.per_part.find((r) => r.name === "rod");
     await picker.selectOption(rod.id);
     const review = sheet.getByRole("region", { name: "Process review" });
@@ -194,7 +184,7 @@ await checkWorkspace(
     const withheld = await sheet.innerText();
     rec(
       "A response for the old lot cannot masquerade as a new estimate",
-      !withheld.includes(price(initial)) &&
+      !withheld.includes(assemblyPrice(initial)) &&
         !withheld.includes("Catalog purchase estimate") &&
         !withheld.includes("18 of 18 priced"),
     );
@@ -233,9 +223,9 @@ await checkWorkspace(
     );
     rec(
       "A yearly lot changes the rates while the total is still per assembly",
-      price(adjusted) !== price(initial) &&
-        after.includes(price(adjusted)) &&
-        !after.includes(price(initial)) &&
+      assemblyPrice(adjusted) !== assemblyPrice(initial) &&
+        after.includes(assemblyPrice(adjusted)) &&
+        !after.includes(assemblyPrice(initial)) &&
         after.includes("per assembly"),
     );
     await sheet.evaluate((el) => el.querySelector(".scroll").scrollTo(0, 0));
@@ -257,7 +247,7 @@ await checkWorkspace(
     );
     rec(
       "Per-build prices replace annual lot prices after reset",
-      (await sheet.innerText()).includes(price(unit)) && !(await sheet.innerText()).includes("72 per year"),
+      (await sheet.innerText()).includes(assemblyPrice(unit)) && !(await sheet.innerText()).includes("72 per year"),
     );
     await view(p, "reset");
     writeFileSync(
@@ -267,7 +257,7 @@ await checkWorkspace(
           calls,
           results: [initial, adjusted, unit].map((a) => ({
             context: a.cost_context,
-            perBuild: price(a),
+            perBuild: assemblyPrice(a),
             lots: a.per_part.map((r) => [r.id, r.design_id, r.quantity, r.should_cost?.cost_quantity]),
           })),
         },
