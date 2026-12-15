@@ -7,6 +7,8 @@ headers, and a row's own Kind cell wins.
 """
 from __future__ import annotations
 
+from copy import deepcopy
+
 from src.services import accuracy_service as acc
 from src.services.actuals_service import Mapping, Table, guess_source, kind_of
 
@@ -46,6 +48,17 @@ def test_an_invoice_is_graded_against_the_buy_price_never_the_in_house_estimate(
     # A quantity the record didn't price isn't compared (never drawn between two priced quantities).
     other = acc.compare(_actual("invoice", 33.05, qty=250), RECORD)
     assert other["cost"] is None and "wasn't priced at 250" in other["note"]
+
+
+def test_an_invoice_with_fractional_cents_stays_outside_the_shop_adjustment():
+    record = deepcopy(RECORD)
+    record["result_json"]["decision"]["options"]["500"]["outside"].update(
+        unit_cost_usd=0.014, low_usd=0.007, high_usd=0.021)
+    row = acc.compare(_actual("invoice", 0.006), record)
+    assert row["cost"]["basis"] == "buy" and row["cost"]["inside"] is False
+    assert row["cost"]["error_pct"] == 133.33
+    assert row["cost"]["shown"]["formula"] == "$0.014 ÷ $0.006 − 1 = +133.3%"
+    assert acc.proposal([row])["processes"] == []
 
 
 def test_a_job_we_ran_ourselves_is_still_graded_against_the_estimate():

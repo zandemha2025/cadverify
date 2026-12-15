@@ -2,13 +2,33 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { Comparison, FactorEntry, Stats, Summary } from "./api.ts";
-import { absPct, factorWord, actualLine, changeWord, contextLine, effectWord, hoursWord, partLines, pctWord, rangeWord, summaryLine, whyNot } from "./words.ts";
+import { absPct, factorWord, actualLine, changeWord, contextLine, effectWord, hoursWord, moneyWord, partLines, pctWord, rangeWord, summaryLine, whyNot } from "./words.ts";
 
 test("the part page line reads like the brief", () => {
   assert.equal(actualLine("hours", { actual: 4.1, estimate: 4.4, low: 2.2, high: 6.6, error_pct: 7.32, inside: true }), "Your actual: 4.1 h, ScaleCAD 4.4 h (+7%)");
   assert.equal(actualLine("cost", { actual: 36, estimate: 40, low: 20, high: 60, error_pct: 11.1, inside: true }), "Your actual: $36.00 each, ScaleCAD $40.00 (+11%)");
   assert.equal(rangeWord("hours", { actual: 8, estimate: 4.4, low: 2.2, high: 6.6, error_pct: -45, inside: false }), "Outside ScaleCAD’s range, 2.2 h–6.6 h");
   assert.equal(rangeWord("hours", { actual: 8, estimate: 4.4, low: null, high: null, error_pct: -45, inside: null }), null);
+});
+
+test("the import preview and comparison range keep fractional cents", () => {
+  const invoice = { estimate: 0.014, actual: 0.006, low: 0.007, high: 0.021, error_pct: 133.33, inside: false };
+  assert.equal(moneyWord(invoice.actual), "$0.006");
+  assert.equal(rangeWord("cost", invoice), "Outside ScaleCAD’s range, $0.007–$0.021");
+  assert.equal(actualLine("cost", invoice), "Your actual: $0.006 each, ScaleCAD $0.014 (+133%)");
+  assert.equal(moneyWord(0.0000015), "$0.0000015");
+  assert.equal(moneyWord(0.00000004), "$0.00000004");
+  assert.equal(moneyWord(0.1256755), "$0.125676");
+  assert.equal(moneyWord(1000.01), "$1,000.01");
+  assert.equal(moneyWord(-0.0025), "−$0.0025");
+  assert.equal(moneyWord(0), "$0.00");
+  assert.equal(moneyWord(NaN), "—");
+});
+
+test("small cycle times stay below one second and zero stays zero", () => {
+  assert.equal(hoursWord(0.001 / 3600), "0.001 s");
+  assert.equal(hoursWord(0.25 / 3600), "0.25 s");
+  assert.equal(hoursWord(0), "0 s");
 });
 
 test("numbers", () => {

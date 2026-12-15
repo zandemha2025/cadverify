@@ -9,6 +9,10 @@ const rec = (process: string, stand_in = false): GtRecord => ({ part_id: "a.stl"
 test("logged unit prices preserve supplier precision, currency and missing amounts", () => {
   const show = (actual_unit_cost_usd: number | null, currency?: string) => loggedUnitCost({ actual_unit_cost_usd, currency });
   assert.equal(show(0.0001, "USD"), "$0.0001");
+  assert.equal(show(0.0000015), "$0.0000015");
+  assert.equal(show(4e-8), "$0.00000004");
+  assert.equal(show(1.4e-12), "$1.4e-12");
+  assert.equal(show(4e-8, "EUR"), "EUR 0.00000004");
   assert.equal(show(0.004), "$0.004");
   assert.equal(show(0.1256755), "$0.125676");
   assert.equal(show(12.75), "$12.75");

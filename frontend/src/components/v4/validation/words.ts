@@ -4,6 +4,7 @@
  * Pure (type imports only), so it runs under `node --test`.
  */
 import { MIN_REAL_RECORDS as MIN_PARTS, MIN_HELD_OUT as MIN_PER_METHOD } from "../calibration-limits.ts";
+import { measuredNumber } from "../measurements.ts";
 import { processLabel, processName } from "../process-names.ts";
 import type { Comparison, FactorEntry, HourLine, Metric, Proposal, Stats, Summary } from "./api.ts";
 
@@ -17,7 +18,8 @@ export function trim(n: number, digits = 1): string {
 /** 0.0015 → "5 s", 0.42 → "25 min", 4.1 → "4.1 h", 1234 → "1,234 h". */
 export function hoursWord(h: number | null | undefined): string {
   if (h == null || !Number.isFinite(h)) return "—";
-  if (h * 60 < 1) return `${Math.max(1, Math.round(h * 3600))} s`;
+  if (h * 3600 < 1) return `${measuredNumber(h * 3600)} s`;
+  if (h * 60 < 1) return `${Math.round(h * 3600)} s`;
   if (h < 1) return `${trim(h * 60, h * 60 < 10 ? 1 : 0)} min`;
   if (h < 100) return `${trim(h, 1)} h`;
   return `${Math.round(h).toLocaleString("en-US")} h`;
@@ -25,9 +27,7 @@ export function hoursWord(h: number | null | undefined): string {
 
 export function moneyWord(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
-  const abs = Math.abs(v);
-  const s = abs >= 1000 ? Math.round(abs).toLocaleString("en-US") : abs.toFixed(2);
-  return `${v < 0 ? MINUS : ""}$${s}`;
+  return `${v < 0 ? MINUS : ""}$${measuredNumber(Math.abs(v), 2)}`;
 }
 
 /** +7.3 → "+7%", -12.4 → "−12%", 0.2 → "0%". */

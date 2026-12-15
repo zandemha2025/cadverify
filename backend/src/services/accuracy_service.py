@@ -51,6 +51,7 @@ from __future__ import annotations
 import math
 import statistics
 from dataclasses import dataclass, field
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 from typing import Iterable, Optional
 
 from sqlalchemy import select
@@ -109,28 +110,45 @@ def raw_view(est: dict) -> dict:
     }
 
 
+def _amount(x: float, *, detailed: bool = False) -> str:
+    """Match the import preview's six decimals, extending to six significant digits for small values."""
+    if not detailed:
+        return f"{x:,.2f}"
+    if 0 < abs(x) < 1e-9:
+        return f"{x:.6g}".replace("e-0", "e-")
+    value = Decimal(str(x))
+    places = max(6, 5 - value.adjusted())
+    with localcontext() as ctx:
+        ctx.rounding = ROUND_HALF_UP
+        whole, fraction = f"{value:,.{places}f}".split(".")
+    return whole + "." + fraction[:2] + fraction[2:].rstrip("0")
+
+
 def _money(x: float) -> str:
-    return f"${x:,.2f}"
+    return "$" + _amount(x, detailed=abs(x) < 1)
 
 
 def _pct(x: float) -> str:
-    return f"{'−' if x < 0 else '+'}{abs(x):.1f}%"
+    magnitude = f"{abs(x):.2g}" if 0 < abs(x) < 0.05 else f"{abs(x):.1f}"
+    return f"{'−' if x < 0 else '+'}{magnitude}%"
 
 
 def shown(est: float, actual: float, unit: str) -> dict:
-    """What a row prints and its arithmetic on exactly those printed numbers (ce-12):
-    cost in cents, hours in minutes to 2 decimals (hours from 2 h up, in hours to
-    2 decimals). The % is computed from the printed numbers, so a calculator
-    gives the same."""
+    """Compute the row's percentage from the two numbers a reader can see (ce-12)."""
     if unit == "usd":
-        e, a = round(est, 2), round(actual, 2)
-        fe, fa = _money(e), _money(a)
+        # Preserve fractional cents on the invoice. Use cents for an ordinary model
+        # estimate only if that leaves the visible percentage unchanged.
+        detailed = (min(est, actual) < 1 or actual != round(actual, 2)
+                    or _pct((round(est, 2) / actual - 1) * 100) != _pct((est / actual - 1) * 100))
+        scale, prefix, suffix = 1, "$", ""
+    elif min(est, actual) * 60 < 1:
+        scale, prefix, suffix, detailed = 3600, "", " s", True
     else:
-        big = max(est, actual) >= 2.0
-        k = 1.0 if big else 60.0
-        e, a = round(est * k, 2), round(actual * k, 2)
-        u = "h" if big else "min"
-        fe, fa = f"{e:,.2f} {u}", f"{a:,.2f} {u}"
+        scale, suffix = (1, " h") if max(est, actual) >= 2 else (60, " min")
+        prefix, detailed = "", False
+    left, right = (_amount(v * scale, detailed=detailed) for v in (est, actual))
+    fe, fa = prefix + left + suffix, prefix + right + suffix
+    e, a = (float(v.replace(",", "")) for v in (left, right))
     err = (e / a - 1.0) * 100.0 if a > 0 else None
     return {
         "estimate": fe,
@@ -252,13 +270,17 @@ def _metric(actual: Optional[float], est: Optional[float], low: Optional[float],
             unit: str = "usd") -> Optional[dict]:
     if actual is None or est is None or actual <= 0 or est <= 0:
         return None
+    # Error and calibration use opposite ratios. Neither can carry infinity into JSON.
+    if not math.isfinite(100 * max(est / actual, actual / est)):
+        return None
     err = est / actual - 1.0
     inside = None if low is None or high is None else bool(low <= actual <= high)
     return {
-        "actual": round(actual, 6),
-        "estimate": round(est, 6),
-        "low": round(low, 6) if low is not None else None,
-        "high": round(high, 6) if high is not None else None,
+        # These are also the operands for the held-out adjustment in proposal().
+        "actual": actual,
+        "estimate": est,
+        "low": low,
+        "high": high,
         "error_pct": round(err * 100.0, 2),
         "inside": inside,
         "shown": shown(est, actual, unit),

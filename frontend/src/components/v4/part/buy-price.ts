@@ -10,6 +10,7 @@
  */
 import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "../../../lib/api-base.ts";
+import { measuredNumber } from "../measurements.ts";
 
 export interface BuyPrice {
   usd_each: number;
@@ -20,9 +21,9 @@ export interface BuyPrice {
   updated_at?: string | null;
 }
 
-/** Display the six decimals that part context can store, including imported prices. */
+/** A logged unit price can carry more digits than a price entered on the part. */
 export function supplierDollars(n: number): string {
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
+  return `$${measuredNumber(n, 2)}`;
 }
 
 /** "$1,250.00 per 100 · from your parts list" / "$12.40 each · you entered it". */

@@ -4,6 +4,7 @@
  * one part.
  */
 import { supplierDollars } from "../part/buy-price.ts";
+import { measuredNumber } from "../measurements.ts";
 import { rangeBasis, symmetricPercent, usableInterval } from "../../../lib/cost-range.ts";
 import type { EstimateRow, GroundTruthIn } from "./shop-api";
 
@@ -68,7 +69,7 @@ export function loggedUnitCost({
   actual_unit_cost_usd: cost, currency,
 }: Pick<GtRecord, "actual_unit_cost_usd" | "currency">): string {
   if (cost == null || !Number.isFinite(cost)) return "—";
-  if (currency && currency !== "USD") return currency + " " + cost.toLocaleString("en-US", { maximumFractionDigits: 6 });
+  if (currency && currency !== "USD") return currency + " " + measuredNumber(cost);
   return supplierDollars(cost);
 }
 
