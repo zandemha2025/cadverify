@@ -208,11 +208,18 @@ test("an outdated supplier choice cannot sign the current terms or overwrite a n
   const saved = { user_disposition: "supplier", approval_status: "approved",
     disposition_basis: { supplier: true, quantity: 100, usd_each: 0.004, price_source: "you" } } as CostDecisionGovernance;
   assert.deepEqual(decisionBody(saved, option, 100, "Check"), { disposition: "supplier", note: "Check" });
+  const expected_supplier = { usd_each: 0.004, source: "you" };
   for (const changed of [{ ...saved, supplier_basis_changed: true }, { ...saved, disposition_basis: null }]) {
     assert.equal(isRecordedOption(changed, option, 100), false);
-    assert.deepEqual(decisionBody(changed, option, 100, "Check"), { disposition: "supplier", note: "Check", quantity: 100 });
+    assert.deepEqual(decisionBody(changed, option, 100, "Check"), { disposition: "supplier", note: "Check", quantity: 100, expected_supplier });
   }
-  assert.deepEqual(decisionBody(saved, option, 200, "Check"), { disposition: "supplier", note: "Check", quantity: 200 });
+  assert.deepEqual(decisionBody(saved, option, 200, "Check"), { disposition: "supplier", note: "Check", quantity: 200, expected_supplier });
+  for (const price of [{ cost: null, priceSource: null }, { cost: 0.0049, priceSource: "parts_list" }] as const) {
+    assert.deepEqual(decisionBody(null, { ...option, ...price }, 100, "Check"), {
+      disposition: "supplier", note: "Check", quantity: 100,
+      expected_supplier: { usd_each: price.cost, source: price.priceSource },
+    });
+  }
   const blank = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100 } } as CostDecisionGovernance;
   assert.equal(isRecordedOption(blank, { ...option, cost: null, priceSource: null }, 100), false);
   for (const cost of [0, NaN, -1, Infinity]) {

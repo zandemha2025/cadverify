@@ -17,6 +17,7 @@ import {
   fetchCostDecisions,
   type CatalogRowApi,
   type CostDecisionDetail,
+  type CostDecisionGovernance,
   type CostDecisionSummary,
   type CostDispositionResult,
   type CostReport,
@@ -30,7 +31,7 @@ import { KNOWN_ENGINE_PROCESSES } from "@/lib/verify/run";
 import { busySignal, type BusySignal } from "@/lib/verify/busy";
 import { assemblyAnalysis, assemblyGlb, assemblyQuery, paidGate, type AssemblyAnalysisOut, type AssemblyGlbOut, type AssemblyPricing, type AssemblyWaitOptions } from "./assembly-calls";
 import type { AssemblyModel } from "@/lib/verify/assembly";
-import type { Disposition } from "./model";
+import { dispositionRequest, type DispositionInput } from "../../../lib/decision-review.ts";
 import { loadStoredPreview, type MeshResult } from "./mesh-cache";
 import { plainError } from "./plain-errors";
 import { beginLocalWork } from "./store-activity";
@@ -79,14 +80,10 @@ export async function reloadDecision(id: string): Promise<CostDecisionDetail> {
 
 export async function putDisposition(
   id: string,
-  body: { disposition: Disposition | null; note?: string | null; quantity?: number; process?: string; material?: string },
+  body: DispositionInput,
+  reviewed: CostDecisionGovernance | null,
 ): Promise<CostDispositionResult> {
-  const payload: Record<string, unknown> = { disposition: body.disposition, note: body.disposition ? body.note?.trim() || null : null };
-  if (body.disposition && body.quantity != null) payload.quantity = body.quantity;
-  if (body.disposition && body.process) {
-    payload.process = body.process;
-    if (body.material) payload.material = body.material;
-  }
+  const payload = dispositionRequest(reviewed, body);
   const res = await workspaceFetch(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/disposition`, {
     method: "PUT",
     headers: { "content-type": "application/json" },

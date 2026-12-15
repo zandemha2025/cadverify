@@ -39,7 +39,7 @@ export function useChoice() {
     try {
       const body = chooseBody(e, !!m.inHouse);
       // Keep the note already on the record; only the way to make it changes.
-      const res = await putDisposition(id, { ...body, note: gov?.disposition_note ?? null });
+      const res = await putDisposition(id, { ...body, note: gov?.disposition_note ?? null }, gov);
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
       p.setSel(m.code);
       p.setCostPick({ process: e.process, material: e.material });
@@ -57,7 +57,7 @@ export function useChoice() {
     setBusy("back");
     setErr(null);
     try {
-      const res = await putDisposition(id, { disposition: null });
+      const res = await putDisposition(id, { disposition: null }, gov);
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
       p.setCostPick(null);
       p.setDecidePick(null);

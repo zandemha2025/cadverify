@@ -8,6 +8,7 @@
  * under `node --test` (choice.test.ts). Every number is the engine's.
  */
 import type { CostDecisionGovernance, CostDecisionSummary, CostEstimate, CostOptionPair, CostOptionSide, CostPickBasis, CostReport } from "@/lib/api";
+import { supplierTermsSeen, type DispositionInput } from "../../../lib/decision-review.ts";
 import { supplierBasisMatches } from "../records/standing.ts";
 import { unitDollars } from "../measurements.ts";
 import { days, methodName, qtyWord, type DecideOption } from "./model.ts";
@@ -76,9 +77,13 @@ export function isRecordedOption(gov: CostDecisionGovernance | null | undefined,
 }
 
 /** A note edit must not re-record a newer price while the part is open. */
-export function decisionBody(gov: CostDecisionGovernance | null | undefined, option: DecideOption, q: number, note: string) {
+export function decisionBody(gov: CostDecisionGovernance | null | undefined, option: DecideOption, q: number, note: string): DispositionInput {
   const outcome = { disposition: option.kind, note };
   if (isRecordedOption(gov, option, q)) return outcome;
+  if (option.kind === "supplier") {
+    const price = option.cost == null && option.priceSource == null ? null : { usd_each: option.cost, source: option.priceSource ?? null };
+    return { ...outcome, quantity: q, expected_supplier: supplierTermsSeen(price) };
+  }
   return { ...outcome, quantity: q, ...(option.route && { process: option.route.process, material: option.route.material }) };
 }
 

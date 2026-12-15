@@ -194,7 +194,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     setErr(null);
     try {
       const wasSaved = isSaved;
-      const res = await putDisposition(id, decisionBody(gov, chosen, p.q, note));
+      const res = await putDisposition(id, decisionBody(gov, chosen, p.q, note), gov);
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
       if (!wasSaved) p.setCostPick(null);
       onNoteSaved(note);
@@ -210,7 +210,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     setBusy("withdraw");
     setErr(null);
     try {
-      const res = await putDisposition(id, { disposition: null });
+      const res = await putDisposition(id, { disposition: null }, gov);
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
       onNoteSaved(note);
       setPick(null);

@@ -9,6 +9,7 @@
 import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import type { CostDecisionDetail } from "@/lib/api";
+import { reviewStamp } from "../../../lib/decision-review.ts";
 import { API_BASE } from "@/lib/api-base";
 import { ConfirmButton } from "../ui";
 import { rememberGovernance } from "../records/api";
@@ -61,11 +62,11 @@ function when(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-async function call(id: string, method: "POST" | "DELETE", note?: string): Promise<Partial<CostDecisionDetail>> {
+async function call(id: string, method: "POST" | "DELETE", note: string, reviewed: CostDecisionDetail | null): Promise<Partial<CostDecisionDetail>> {
   const res = await workspaceFetchRequired(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/approve`, {
     method,
-    headers: method === "POST" ? { "content-type": "application/json" } : undefined,
-    body: method === "POST" ? JSON.stringify({ note: note?.trim() || null }) : undefined,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ expected_review: reviewStamp(reviewed), ...(method === "POST" && { note: note.trim() || null }) }),
     cache: "no-store",
   });
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
@@ -95,7 +96,7 @@ export function SignOff({ id, gov, onChange }: { id: string | null; gov: CostDec
     setBusy(true);
     setErr(null);
     try {
-      const res = await call(id, method, note);
+      const res = await call(id, method, note, gov);
       onChange(res);
       if (method === "POST") setNote("");
     } catch (e) {
