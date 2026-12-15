@@ -12,6 +12,28 @@ function money(value) {
 }
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 
+// Only the read may retry a connection reset. A redirect or an HTTP error
+// still fails the capture, and the original upload and price stay untouched.
+export async function readSavedDecision(request, base, id) {
+  assert.match(id, /^[0-9A-HJKMNP-TV-Z]{26}$/);
+  let response;
+  try {
+    response = await request.get(base + "/api/proxy/cost-decisions/" + id, { maxRedirects: 0, maxRetries: 1 });
+  } catch (cause) {
+    // The full Playwright log can include request headers. Retain only a known category.
+    const first = String(cause?.message ?? "").split("\n", 1)[0];
+    const code = first.match(/\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE)\b/)?.[1];
+    const error = new Error("Could not read the saved decision");
+    error.name = "SavedDecision" + (code ?? (/socket hang up/i.test(first) ? "Reset" : "TransportError"));
+    throw error;
+  }
+  assert.equal(response.status(), 200);
+  const record = await response.json();
+  assert.equal(record.id, id);
+  assert.equal(record.is_public, false);
+  return record;
+}
+
 function slottedBlock() {
   const buffer = execFileSync(".venv/bin/python", ["-c", [
     "import sys",
@@ -1113,10 +1135,7 @@ async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit })
   }
 
   proof.current = "Verify that price edits kept the recorded estimates and decision unchanged";
-  const original = await page.context().request.get(base + "/api/proxy/cost-decisions/" + metal.id, { maxRedirects: 0 });
-  assert.equal(original.status(), 200);
-  const record = await original.json();
-  assert.equal(record.id, metal.id);
+  const record = await readSavedDecision(page.context().request, base, metal.id);
   assert.deepEqual(record.result.estimates, metal.stored.estimates);
   assert.deepEqual(record.result.decision, metal.stored.decision);
   proof.checks.push({ name: proof.current, unchangedEstimates: true });

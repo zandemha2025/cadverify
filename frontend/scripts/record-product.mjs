@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { disposable } from "./workspace-privacy.mjs";
 import { checkWorkshop } from "./check-workshop.mjs";
-import { expectedUnit, finishedEstimate } from "./first-cost.mjs";
+import { expectedUnit, finishedEstimate, readSavedDecision } from "./first-cost.mjs";
 import { printingCosts, quantityViews } from "../src/lib/site/product-demo.ts";
 
 const base = "http://localhost:3000";
@@ -82,11 +82,7 @@ async function record() {
   assert(geometry.is_watertight && geometry.volume_mm3 > 0);
   const { saved, estimates, quantities, decision, material_class, assumptions } = await priced.json();
   assert(saved?.id && estimates.length && quantities.length > 2);
-  const read = await context.request.get("/api/proxy/cost-decisions/" + encodeURIComponent(saved.id));
-  assert.equal(read.status(), 200);
-  const record = await read.json();
-  assert.equal(record.id, saved.id);
-  assert.equal(record.is_public, false);
+  const record = await readSavedDecision(context.request, base, saved.id);
   assert.equal(material_class, "polymer");
   assert.equal(record.result.material_class, material_class);
   assert.equal(assumptions.find(item => item.name === "material_class")?.provenance, "DEFAULT");

@@ -10,7 +10,7 @@ import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicF
 import { checkWorkerAnswer, checkWorkerReturn } from "./first-worker.mjs";
 import { checkMachineChange } from "./machine-compare.mjs";
 import { checkDirectReturn } from "./direct-return.mjs";
-import { checkFinishedPrice, expectedUnit, finishedEstimate } from "./first-cost.mjs";
+import { checkFinishedPrice, expectedUnit, finishedEstimate, readSavedDecision } from "./first-cost.mjs";
 import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
 
 const base = "http://localhost:3000";
@@ -1071,14 +1071,9 @@ async function savedPrice(file, priced) {
   assert.equal(priced.status(), 200);
   const { saved, estimates, material_class, assumptions } = await priced.json();
   assert(saved?.id, "Expected a saved decision");
-  assert.match(saved.id, /^[0-9A-HJKMNP-TV-Z]{26}$/);
-  const stored = await context.request.get(base + "/api/proxy/cost-decisions/" + encodeURIComponent(saved.id));
-  assert.equal(stored.status(), 200);
-  const record = await stored.json();
-  assert.equal(record.id, saved.id);
+  const record = await readSavedDecision(context.request, base, saved.id);
   assert.equal(record.mesh_hash, hash);
   assert.equal(record.filename, file.name);
-  assert.equal(record.is_public, false);
   assert.equal(record.result.material_class, material_class);
   assert.deepEqual(record.result.assumptions.find(item => item.name === "material_class"),
     assumptions.find(item => item.name === "material_class"));

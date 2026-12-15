@@ -1,6 +1,49 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertReviewedShop, assertSavedShop, gapResponse, assertSearchTarget, assertTransfer, checkUnitColumn, expectedPrices, expectedUnit } from "./first-cost.mjs";
+import { readSavedDecision, assertReviewedShop, assertSavedShop, gapResponse, assertSearchTarget, assertTransfer, checkUnitColumn, expectedPrices, expectedUnit } from "./first-cost.mjs";
+
+const savedId = "01J6ZWSAPKM847SJKV9CYJ2G5M";
+const site = "http://localhost:3000";
+const reply = (value, status = 200) => ({ status: () => status, json: async () => value });
+
+test("the runner reopens the exact private record and never follows a redirect", async () => {
+  const record = { id: savedId, is_public: false };
+  const paths = [];
+  const request = { get: async (url, options) => {
+    paths.push([url, options]);
+    return reply(record);
+  } };
+  assert.deepEqual(await readSavedDecision(request, site, savedId), record);
+  await assert.rejects(readSavedDecision(request, site, "wrong-id"));
+  assert.deepEqual(paths, [[site + "/api/proxy/cost-decisions/" + savedId, { maxRedirects: 0, maxRetries: 1 }]]);
+});
+
+test("the saved check fails on HTTP errors, mismatches, public records and unreadable results", async () => {
+  const record = { id: savedId, is_public: false };
+  for (const result of [
+    ...[301, 401, 404, 429, 503].map(status => reply(record, status)),
+    reply({ ...record, id: savedId.slice(0, -1) + "A" }),
+    reply({ ...record, is_public: true }), reply({ id: savedId }),
+    { status: () => 200, json: async () => { throw new SyntaxError(); } },
+  ]) {
+    let reads = 0;
+    const request = { get: async () => { reads++; return result; } };
+    await assert.rejects(readSavedDecision(request, site, savedId));
+    assert.equal(reads, 1);
+  }
+});
+
+test("a failed read reports only the connection category in the capture", async () => {
+  for (const [message, name] of [
+    ["apiRequestContext.get: read ECONNRESET", "SavedDecisionECONNRESET"],
+    ["apiRequestContext.get: socket hang up", "SavedDecisionReset"],
+    ["apiRequestContext.get: unexpected", "SavedDecisionTransportError"],
+  ]) {
+    const request = { get: async () => { throw new Error(message + "\nUnrelated details ECONNREFUSED"); } };
+    await assert.rejects(readSavedDecision(request, site, savedId), error =>
+      error.name === name && !error.message.includes("Unrelated"));
+  }
+});
 
 const blank = { quantity: 10000, process: "investment_casting", unit_cost_usd: 1.75,
   finish_machining_excluded: { per_part_usd: 0.4, once_usd: 21 } };
