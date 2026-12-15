@@ -586,10 +586,13 @@ export default function CostDecisionDetailPage({
           <>
             {canMutate && (
               <ShareButton
+                key={id}
                 analysisId={id}
                 kind="cost"
-                initialShared={decision.is_public}
-                initialShareUrl={decision.share_url}
+                shareUrl={decision.is_public ? decision.share_url : null}
+                onShareChange={(url) => setDecision((current) =>
+                  current?.id === id ? { ...current, is_public: !!url, share_url: url } : current
+                )}
               />
             )}
             <PdfDownloadButton
@@ -636,7 +639,7 @@ export default function CostDecisionDetailPage({
         decision={decision}
         canMutate={canMutate}
         onUpdate={(patch) =>
-          setDecision((current) => (current ? { ...current, ...patch } : current))
+          setDecision((current) => (current?.id === id ? { ...current, ...patch } : current))
         }
       />
 

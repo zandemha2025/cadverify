@@ -152,11 +152,14 @@ const recordList = store<ListState<CostDecisionSummary>>(emptyList());
 async function loadRecords(): Promise<void> {
   if (recordList.get().loading) return;
   recordList.set((s) => ({ ...s, loading: true, error: null }));
+  const writes = pendingRecordWrites();
   try {
     const p = await json<{ cost_decisions: CostDecisionSummary[]; next_cursor: string | null; has_more: boolean }>(`/cost-decisions?limit=${RECORD_PAGE}`);
-    recordList.set({ ...emptyList(), rows: p.cost_decisions, cursor: p.next_cursor, more: p.has_more });
+    recordList.set({ ...emptyList(), rows: p.cost_decisions.map(writes.apply), cursor: p.next_cursor, more: p.has_more });
   } catch (e) {
     recordList.set((s) => ({ ...s, loading: false, error: errorText(e, "Records didn't load.") }));
+  } finally {
+    writes.stop();
   }
 }
 
@@ -164,14 +167,18 @@ async function moreRecords(): Promise<void> {
   const s = recordList.get();
   if (!s.cursor || s.loadingMore) return;
   recordList.set({ ...s, loadingMore: true, moreError: null });
+  const writes = pendingRecordWrites();
   try {
     const p = await json<{ cost_decisions: CostDecisionSummary[]; next_cursor: string | null; has_more: boolean }>(`/cost-decisions?limit=${RECORD_PAGE}&cursor=${encodeURIComponent(s.cursor)}`);
     recordList.set((x) => {
       const seen = new Set((x.rows ?? []).map((r) => r.id));
-      return { ...x, rows: [...(x.rows ?? []), ...p.cost_decisions.filter((r) => !seen.has(r.id))], cursor: p.next_cursor, more: p.has_more, loadingMore: false };
+      const added = p.cost_decisions.filter((r) => !seen.has(r.id)).map(writes.apply);
+      return { ...x, rows: [...(x.rows ?? []), ...added], cursor: p.next_cursor, more: p.has_more, loadingMore: false };
     });
   } catch (e) {
     recordList.set((x) => ({ ...x, loadingMore: false, moreError: errorText(e, "More records didn't load.") }));
+  } finally {
+    writes.stop();
   }
 }
 
@@ -195,12 +202,15 @@ const details = store<Record<string, DetailState>>({});
 
 async function loadDetail(id: string): Promise<void> {
   details.set((m) => ({ ...m, [id]: { detail: m[id]?.detail ?? null, error: null, status: 0, loading: true } }));
+  const writes = pendingRecordWrites();
   try {
     const d = await json<CostDecisionDetail>(`/cost-decisions/${encodeURIComponent(id)}`);
-    details.set((m) => ({ ...m, [id]: { detail: d, error: null, status: 200, loading: false } }));
+    details.set((m) => ({ ...m, [id]: { detail: writes.apply(d), error: null, status: 200, loading: false } }));
   } catch (e) {
     const status = e instanceof ApiError ? e.status : 0;
     details.set((m) => ({ ...m, [id]: { detail: null, error: errorText(e, "The record didn't load."), status, loading: false } }));
+  } finally {
+    writes.stop();
   }
 }
 
@@ -235,12 +245,36 @@ export function useRecords(ids: (string | null)[]) {
 
 type LinkPatch = Partial<ShareLinkFields>;
 
-function applyGovernance(id: string, patch: Partial<CostDecisionGovernance> & LinkPatch): void {
+type RecordChange = (id: string, patch: CostDecisionGovernance) => void;
+const recordListeners = new Set<RecordChange>();
+
+export function onRecordChange(listener: RecordChange) {
+  recordListeners.add(listener);
+  return () => { recordListeners.delete(listener); };
+}
+
+/** Replay only this tab's successful edits that arrived during an outstanding read. */
+export function pendingRecordWrites() {
+  const changes = new Map<string, CostDecisionGovernance>();
+  const stop = onRecordChange((id, patch) => {
+    changes.set(id, { ...changes.get(id), ...patch });
+  });
+  return {
+    stop,
+    apply<T extends { id: string }>(row: T): T {
+      const patch = changes.get(row.id);
+      return patch ? { ...row, ...patch } : row;
+    },
+  };
+}
+
+function applyGovernance(id: string, patch: CostDecisionGovernance): void {
   details.set((m) => {
     const cur = m[id];
     return cur?.detail ? { ...m, [id]: { ...cur, detail: { ...cur.detail, ...patch } } } : m;
   });
-  patchRecordRow(id, patch as Partial<CostDecisionSummary>);
+  patchRecordRow(id, patch);
+  for (const listener of recordListeners) listener(id, patch);
 }
 
 /** Apply one server reply to both the open detail and any loaded list row. */
@@ -283,6 +317,13 @@ export async function reopen(id: string, reviewed: CostDecisionGovernance): Prom
 }
 
 const GOV_KEYS: (keyof CostDecisionGovernance)[] = [
+  "is_public",
+  "share_url",
+  "share_status",
+  "share_created_at",
+  "share_expires_at",
+  "share_ended_at",
+  "share_end_date_added",
   "approval_status",
   "supplier_basis_changed",
   "signoff",

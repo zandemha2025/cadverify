@@ -11,6 +11,7 @@ import {
 import { API_BASE, browserOrBackendUrl } from "./api-base";
 import { busySignal } from "./verify/busy.ts";
 import type { AnalysisListRow } from "./recent-parts";
+import type { ShareLinkFields } from "../components/v4/datacontrol/api";
 import { dispositionRequest, reviewStamp, type DispositionInput } from "./decision-review.ts";
 import type { CostDisposition, CostDispositionBasis } from "./cost-disposition";
 import type { PartType } from "./verify/bodies";
@@ -1392,8 +1393,8 @@ export function costEstimate(
 /*  read them via lib/cost-decision helpers, never as numeric keys.         */
 /* ------------------------------------------------------------------ */
 
-/** One row of the cost-decision history list (denormalized for listing). */
-export interface CostDecisionGovernance {
+/** Private review replies include the link state after the write. Older replies may omit it. */
+export interface CostDecisionGovernance extends Partial<ShareLinkFields> {
   /** The original supplier choice no longer matches this part’s current price or source. */
   supplier_basis_changed?: boolean;
   approval_status?: "unreviewed" | "approved" | string;

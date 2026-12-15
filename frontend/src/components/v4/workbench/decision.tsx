@@ -42,7 +42,7 @@ import {
   scaleMax,
   type FormDraft,
 } from "./derive";
-import { findPackage, markShared, recost, retryCost, setPackage, useShops, useWb, type WbState } from "./session";
+import { findPackage, recost, retryCost, setPackage, useShops, useWb, type WbState } from "./session";
 import { RangeTrack } from "./range-track";
 import { Dialog, WbHead, WbLink, useNeedFile, useToast, useWbNav, wbHref } from "./chrome";
 import { problemHref, selectedGrade, wbRecord, wbTabHref } from "./cost-url";
@@ -138,13 +138,14 @@ function SavedCard({ filename }: { filename: string }) {
     }
   };
   // A link that is on opens as it is; otherwise the Share dialog asks how long and what the supplier sees.
+  const link = s.decision?.is_public ? s.decision.share_url : null;
+  const url = link && !/^https?:/.test(link) && typeof window !== "undefined" ? window.location.origin + link : link;
   const openShare = () => {
-    const on = s.decision?.share_url;
-    if (on) setShare({ url: /^https?:/.test(on) ? on : `${window.location.origin}${on}`, msg: "", bad: false, copied: false });
+    if (url) setShare({ url, msg: "", bad: false, copied: false });
     else setDialog(true);
   };
   const copy = async () => {
-    if (!share) return;
+    if (!share || share.url !== url) return;
     try {
       await navigator.clipboard.writeText(share.url);
       setShare({ ...share, copied: true, msg: "Link copied.", bad: false });
@@ -198,15 +199,11 @@ function SavedCard({ filename }: { filename: string }) {
         <ShareDialog
           target={{ kind: "record", id, name: filename }}
           loadPart={() => partFacts(id)}
-          create={async (link) => {
-            const r = await shareRecord(id, link);
-            markShared(r.share_url);
-            return r;
-          }}
+          create={(link) => shareRecord(id, link)}
           onClose={() => setDialog(false)}
         />
       ) : null}
-      {share ? (
+      {share && share.url === url ? (
         <Dialog labelledBy="sh-t" onClose={() => setShare(null)}>
           <div className="dh">
             <h2 id="sh-t">Share this decision</h2>

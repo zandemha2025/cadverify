@@ -37,6 +37,7 @@ import { API_BASE } from "@/lib/api-base";
 import { DEFAULT_COST_OPTIONS } from "@/lib/cost-options";
 import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { fetchSourceKept, recheckStored } from "../part/api";
+import { onRecordChange, pendingRecordWrites } from "../records/api";
 import { readPartPrice } from "../part/checked-record";
 import { partCheckHeaders } from "@/lib/verify/check-id";
 import { computeMeshHash } from "@/lib/verify/part-context";
@@ -197,13 +198,16 @@ export function useShops(): { shops: ShopProfileInfo[]; error: string | null } {
 }
 
 async function refreshDecisions(key: string, g: number) {
+  const writes = pendingRecordWrites();
   try {
     const page = await fetchCostDecisions({ meshHash: key, limit: 50 });
     if (g !== gen) return;
-    set({ decisions: page.cost_decisions ?? [], decisionsError: null });
+    set({ decisions: (page.cost_decisions ?? []).map(writes.apply), decisionsError: null });
   } catch (e) {
     if (g !== gen) return;
     set({ decisionsError: message(e, "Saved decisions didn’t load.") });
+  } finally {
+    writes.stop();
   }
 }
 
@@ -348,23 +352,25 @@ export async function loadSaved(key: string, decisionId: string | null): Promise
   void fetchSourceKept(key).then((kept) => {
     if (g === gen) set({ kept });
   });
+  const writes = pendingRecordWrites();
   try {
     const [page, catalog] = await Promise.all([
       fetchCostDecisions({ meshHash: key, limit: 50 }),
       fetchCatalog({ partKey: key, pageSize: 5 }).catch(() => null),
     ]);
     if (g !== gen) return;
-    const list = page.cost_decisions ?? [];
+    const list = (page.cost_decisions ?? []).map(writes.apply);
     const row = catalog?.rows?.find((r) => r.part_key === key) ?? null;
     set({ decisions: list });
     const analysisId = row?.analysis?.id ?? null;
-    const [{ latest: detail, latestError }, analysis, shops] = await Promise.all([
+    const [{ latest, latestError }, analysis, shops] = await Promise.all([
       readPartPrice(key, decisionId, list, fetchCostDecision),
       analysisId ? fetchAnalysis(analysisId).catch(() => null) : Promise.resolve(null),
       loadShops().catch(() => [] as ShopProfileInfo[]),
     ]);
     if (g !== gen) return;
     if (latestError) throw new Error(latestError);
+    const detail = latest && writes.apply(latest);
     if (!detail && !analysis && !row) throw new Error("No saved part has this key in your organization.");
     const report = detail?.result ?? null;
     const validation = (analysis?.result_json ?? (analysis as unknown as { result?: ValidationResult } | null)?.result) ?? null;
@@ -383,6 +389,8 @@ export async function loadSaved(key: string, decisionId: string | null): Promise
   } catch (e) {
     if (g !== gen) return;
     set({ load: { phase: "error", error: message(e, "This part’s records didn’t load."), requested: decisionId } });
+  } finally {
+    writes.stop();
   }
 }
 
@@ -455,9 +463,15 @@ export async function findPackage(decisionId: string): Promise<string | null> {
   return hit?.id ?? null;
 }
 
-export function markShared(url: string): void {
-  set((s) => ({ decision: s.decision ? { ...s.decision, is_public: true, share_url: url } : s.decision }));
-}
+// The tab keeps these records even while the user edits a signed decision elsewhere.
+onRecordChange((id, patch) => {
+  const { decision, decisions } = state;
+  if (decision?.id !== id && !decisions?.some(row => row.id === id)) return;
+  set({
+    decision: decision?.id === id ? { ...decision, ...patch } : decision,
+    decisions: decisions?.map(row => row.id === id ? { ...row, ...patch } : row) ?? null,
+  });
+});
 
 /**
  * "Use this as the part's price": the what-if on screen becomes the part's current price, as a new

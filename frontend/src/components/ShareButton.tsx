@@ -13,27 +13,28 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import ShareModal from "./ShareModal";
 
-interface ShareButtonProps {
-  /** analysis ulid (analysis) or cost-decision ulid (cost). */
-  analysisId: string;
-  initialShared?: boolean;
-  initialShareUrl?: string | null;
-  /** which resource to share. "analysis" (default) or "cost". */
-  kind?: "analysis" | "cost";
-}
+type ShareButtonProps = { analysisId: string } & (
+  | { kind?: "analysis"; initialShared?: boolean; initialShareUrl?: string | null }
+  | { kind: "cost"; shareUrl: string | null; onShareChange: (url: string | null) => void }
+);
 
-export default function ShareButton({
-  analysisId,
-  initialShared = false,
-  initialShareUrl = null,
-  kind = "analysis",
-}: ShareButtonProps) {
-  const [isShared, setIsShared] = useState(initialShared);
-  const [shareUrl, setShareUrl] = useState<string | null>(initialShareUrl);
+export default function ShareButton(props: ShareButtonProps) {
+  const { analysisId, kind = "analysis" } = props;
+  const isCost = props.kind === "cost";
+  const [analysis, setAnalysis] = useState({
+    shared: !isCost && !!props.initialShared,
+    url: isCost ? null : props.initialShareUrl ?? null,
+  });
+  const shareUrl = isCost ? props.shareUrl : analysis.url;
+  const isShared = isCost ? !!shareUrl : analysis.shared;
   const [loading, setLoading] = useState(false);
-  const [showModal, setShowModal] = useState(false);
+  const [modalUrl, setModalUrl] = useState<string | null>(null);
 
-  const isCost = kind === "cost";
+  function update(url: string | null) {
+    if (isCost) props.onShareChange(url);
+    else setAnalysis({ shared: !!url, url });
+    setModalUrl(url);
+  }
 
   async function handleShare() {
     setLoading(true);
@@ -41,9 +42,7 @@ export default function ShareButton({
       const result = isCost
         ? await shareCostDecision(analysisId)
         : await shareAnalysis(analysisId);
-      setIsShared(true);
-      setShareUrl(result.share_url);
-      setShowModal(true);
+      update(result.share_url);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to share");
     } finally {
@@ -56,8 +55,7 @@ export default function ShareButton({
     try {
       if (isCost) await unshareCostDecision(analysisId);
       else await unshareAnalysis(analysisId);
-      setIsShared(false);
-      setShareUrl(null);
+      update(null);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to revoke share");
     } finally {
@@ -83,7 +81,7 @@ export default function ShareButton({
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => setShowModal(true)}
+            onClick={() => setModalUrl(shareUrl)}
           >
             Copy link
           </Button>
@@ -99,10 +97,10 @@ export default function ShareButton({
         </div>
       )}
 
-      {showModal && shareUrl && (
+      {shareUrl && modalUrl === shareUrl && (
         <ShareModal
           shareUrl={shareUrl}
-          onClose={() => setShowModal(false)}
+          onClose={() => setModalUrl(null)}
           kind={kind}
         />
       )}

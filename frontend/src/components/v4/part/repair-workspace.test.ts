@@ -28,7 +28,7 @@ const queued = { check_id: "test", source: "kept", action: "repair", stage: "que
 
 // Exercise the actual Part and Records request paths without mounting React or starting a worker.
 const compiled = new Map<string, string>();
-function session(reply: (url: string, init: RequestInit) => Response) {
+function session(reply: (url: string, init: RequestInit) => Response | Promise<Response>) {
   const calls: string[] = [];
   const headers: string[][] = [];
   const work: string[] = [];
@@ -238,4 +238,75 @@ test("a changed supplier price invalidates only the affected cached approvals", 
   assert.equal(s.records.useRecords(ids)[0].detail?.supplier_basis_changed, false);
   s.records.rememberSupplierPrice("piece", null);
   assert.equal(s.records.useRecords(ids)[0].detail?.supplier_basis_changed, true);
+});
+
+test("an approval edit updates only the chosen record's link in both the sheet and the shared count", async () => {
+  const active = {
+    is_public: true, share_url: "/synthetic", share_status: "active",
+    share_created_at: "2026-01-01T12:00:00Z", share_expires_at: "2026-02-01T12:00:00Z",
+    share_ended_at: null, share_end_date_added: true,
+  };
+  const ended = {
+    ...active, is_public: false, share_url: null, share_status: "off",
+    share_ended_at: "2026-01-12T11:22:33.000456Z", share_end_date_added: false,
+  };
+  const never = {
+    is_public: false, share_url: null, share_status: null, share_created_at: null, share_expires_at: null,
+    share_ended_at: null, share_end_date_added: false,
+  };
+  const sibling = { id: "two", approval_status: "approved", ...active, share_url: "/sibling" };
+  for (const action of ["withdraw", "edit", "reopen", "approve", "unchanged", "never"]) {
+    const first = { id: "one", approval_status: action === "approve" ? "unreviewed" : "approved",
+      ...(action === "never" ? never : active) };
+    const expected = action === "unchanged" ? active : action === "never" ? never : ended;
+    const approval = action === "approve" || action === "unchanged" ? "approved" : "unreviewed";
+    const s = session((url, init) => {
+      if (url.endsWith("limit=50")) return Response.json({ cost_decisions: [first, sibling] });
+      if (url.endsWith("/one")) return Response.json(first);
+      assert.equal(init.method, action === "reopen" ? "DELETE" : action === "approve" ? "POST" : "PUT");
+      return Response.json({ id: first.id, approval_status: approval, ...expected });
+    });
+    s.records.useRecordList();
+    s.records.useRecord("one");
+    await new Promise(resolve => setImmediate(resolve));
+    const before = s.records.useRecord("one").detail!;
+    assert.equal(before.share_url, first.share_url);
+    if (action === "reopen") await s.records.reopen("one", before);
+    else if (action === "approve") await s.records.approve("one", "", before);
+    else await s.records.setOutcome("one", {
+      disposition: action === "withdraw" ? null : "supplier", note: action === "edit" ? "確認" : "same",
+    }, before);
+    s.records.rememberGovernance("one", { approval_note: null });
+    const rows = s.records.useRecordList().rows!;
+    assert.equal(rows.filter(r => r.is_public).length, action === "unchanged" ? 2 : 1, action);
+    assert.deepEqual(rows[1], sibling);
+    for (const row of [s.records.useRecord("one").detail!, rows[0]]) {
+      assert.equal(row.approval_status, approval);
+      for (const [k, v] of Object.entries(expected)) assert.equal(Reflect.get(row, k), v, action + " " + k);
+    }
+    assert.equal(s.calls.length, 3);
+  }
+});
+
+test("slow record reads cannot restore a link switched off from Part while they were in flight", async () => {
+  const original = { id: "one", is_public: true, share_url: "/synthetic", approval_status: "approved" };
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  const s = session(async url => {
+    await waiting;
+    return Response.json(url.endsWith("limit=50") ? { cost_decisions: [original] } : original);
+  });
+  s.records.useRecordList();
+  s.records.useRecord("one");
+  await new Promise(resolve => setImmediate(resolve));
+  s.records.rememberGovernance("one", { is_public: false, share_url: null, share_status: "off" });
+  s.records.rememberGovernance("one", { approval_status: "unreviewed" });
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  for (const loaded of [s.records.useRecord("one").detail!, s.records.useRecordList().rows![0]]) {
+    assert.equal(loaded.share_url, null);
+    assert.equal(loaded.share_status, "off");
+    assert.equal(loaded.is_public, false);
+    assert.equal(loaded.approval_status, "unreviewed");
+  }
 });
