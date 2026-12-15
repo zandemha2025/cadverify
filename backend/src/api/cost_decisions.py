@@ -67,8 +67,17 @@ class ReviewStamp(BaseModel, extra="forbid"):
 class ReviewBody(BaseModel):
     expected_review: ReviewStamp | None = None
 
-    def reviewed(self) -> dict | None:
-        return self.expected_review.model_dump() if self.expected_review is not None else None
+
+def _review_stamp(request: Request, user: AuthedUser, body: ReviewBody | None) -> dict | None:
+    """An open workspace tab can predate review stamps. Never sign what it didn't display."""
+    if body is not None and body.expected_review is not None:
+        return body.expected_review.model_dump()
+    if user.key_prefix == "session" and "x-scalecad-workspace-id" in request.headers:
+        raise HTTPException(status_code=409, detail={
+            "code": "decision_review_required",
+            "message": "Refresh this page and review the decision again. Nothing was saved.",
+        })
+    return None
 
 
 class ApprovalBody(ReviewBody):
@@ -299,7 +308,7 @@ async def set_cost_decision_disposition(
         quantity=body.quantity,
         process=body.process,
         material=body.material,
-        expected_review=body.reviewed(),
+        expected_review=_review_stamp(request, user, body),
         expected_supplier=body.expected_supplier.model_dump() if body.expected_supplier is not None else None,
     )
     return {"id": d.ulid, **(await _signoff_fields(session, d))}
@@ -322,7 +331,9 @@ async def approve_cost_decision(
     """
     d = await svc.get_owned(session, decision_id, user.user_id)
     await _require_signoff_role(session, d, user)
-    d = await svc.approve_owned(session, decision_id, user.user_id, note=body.note, expected_review=body.reviewed())
+    d = await svc.approve_owned(
+        session, decision_id, user.user_id, note=body.note, expected_review=_review_stamp(request, user, body)
+    )
     return {
         "id": d.ulid,
         **(await _signoff_fields(session, d)),
@@ -342,7 +353,7 @@ async def reopen_cost_decision_approval(
     """Reopen approval/signoff while keeping the saved decision immutable."""
     d = await svc.get_owned(session, decision_id, user.user_id)
     await _require_signoff_role(session, d, user)
-    d = await svc.reopen_owned(session, decision_id, user.user_id, expected_review=body.reviewed() if body else None)
+    d = await svc.reopen_owned(session, decision_id, user.user_id, expected_review=_review_stamp(request, user, body))
     return {
         "id": d.ulid,
         **(await _signoff_fields(session, d)),

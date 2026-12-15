@@ -139,6 +139,25 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
     await frame("approval-restored-" + width);
     proof.checks.push({ name: proof.current, saved: 100, other, restored: true });
   }
+  // A tab opened before deployment knows its workspace but cannot identify the review it displayed.
+  const account = await saved.request().headerValue("x-scalecad-account-id");
+  const workspace = await saved.request().headerValue("x-scalecad-workspace-id");
+  assert(account && workspace);
+  const oldTab = async (method, path, data) => {
+    const response = await page.context().request.fetch(api + path, {
+      method, data, maxRedirects: 0,
+      headers: { origin: base, "x-scalecad-account-id": account, "x-scalecad-workspace-id": workspace },
+    });
+    assert.equal(response.status(), 409);
+    const problem = await response.json();
+    const error = problem.detail ?? problem;
+    assert.equal(error.code, "decision_review_required");
+    assert.match(error.message, /Refresh/);
+  };
+  proof.current = "An older tab must reload before signing the current order";
+  await oldTab("POST", "/approve", { note: "Approved" });
+  assert.equal((await read()).approval_status, "unreviewed");
+
   proof.current = "Approve the restored supplier order and read it back";
   const [approval] = await Promise.all([
     page.waitForResponse(r => r.request().method() === "POST" && r.url() === api + "/approve"),
@@ -152,6 +171,14 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
   assert.equal(signed.approval_status, "approved");
   assert.deepEqual(signed.disposition_basis, terms);
   assert.equal(signed.disposition_note, rationale);
+  proof.current = "An older tab cannot reopen or withdraw a signed order";
+  await oldTab("DELETE", "/approve");
+  await oldTab("PUT", "/disposition", { disposition: null });
+  const kept = await read();
+  assert(kept.approved_at && kept.approved_at === signed.approved_at);
+  assert.equal(kept.disposition_updated_at, signed.disposition_updated_at);
+  assert.deepEqual(kept.disposition_basis, terms);
+  proof.checks.push({ name: proof.current, oldTabRefusals: 3, signedOrderPreserved: true });
   await checkSupplierTerms(panel, true);
   const milling = signed.result.estimates.filter(e => e.quantity === 100 && e.process === "cnc_3axis" && e.owned_in_house);
   assert.equal(milling.length, 1);

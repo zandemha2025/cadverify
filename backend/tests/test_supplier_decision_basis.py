@@ -302,6 +302,82 @@ def _review(decision):
     return {key: fields[key] for key in ("disposition_updated_at", "approved_at")}
 
 
+@pytest.fixture
+def reviewer(saved, monkeypatch):
+    from inspect import unwrap
+
+    from fastapi import Request
+
+    from src.api import cost_decisions as routes
+    from src.services import signoff_service
+
+    decision, ctx, db = saved
+    ctx.buy_price = {"usd_each": 0.004, "source": "you"}
+    monkeypatch.setattr(routes, "_require_signoff_role", AsyncMock())
+    monkeypatch.setattr(signoff_service, "names_for", AsyncMock(return_value={9: "Buyer"}))
+
+    async def write(action, body, *, headers=("account", "workspace"), prefix="session"):
+        request = Request({"type": "http", "headers": [
+            (f"x-scalecad-{name}-id".encode(), b"shop" if name == "workspace" else b"9") for name in headers
+        ]})
+        user = SimpleNamespace(user_id=9, key_prefix=prefix)
+        handler, model = {
+            "approve": (routes.approve_cost_decision, routes.ApprovalBody),
+            "reopen": (routes.reopen_cost_decision_approval, routes.ReviewBody),
+            "record": (routes.set_cost_decision_disposition, routes.DispositionBody),
+        }[action]
+        return await unwrap(handler)(decision_id=decision.ulid, body=model(**body) if body is not None else None,
+                                     request=request, response=None, session=db, user=user)
+
+    return write
+
+
+async def test_tab_open_before_update_cannot_approve_a_different_quantity(saved, reviewer):
+    decision, _, db = saved
+    assert decision.disposition_basis["quantity"] == 100
+    viewed = _review(decision)
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=200, note="Keep")
+    assert decision.disposition_basis["quantity"] == 200 and decision.approved_at is None
+    db.commit.reset_mock()
+
+    for body, reason in [({"note": "Approved"}, "decision_review_required"),
+                         ({"expected_review": viewed}, "decision_changed")]:
+        with pytest.raises(HTTPException) as exc:
+            await reviewer("approve", body)
+        assert exc.value.status_code == 409 and exc.value.detail["code"] == reason
+        assert decision.approved_at is None
+        db.commit.assert_not_awaited()
+
+    refreshed = await reviewer("approve", {"expected_review": _review(decision)})
+    assert refreshed["disposition_basis"]["quantity"] == 200 and refreshed["approved_at"]
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("action,body", [
+    ("record", {"disposition": None}),
+    ("record", {"disposition": "supplier", "quantity": 200}),
+    ("reopen", None),
+    ("reopen", {"expected_review": None}),
+])
+async def test_old_tab_cannot_change_a_reviewed_order(saved, reviewer, action, body):
+    decision, _, db = saved
+    before = cd.governance_fields(decision)
+    with pytest.raises(HTTPException) as exc:
+        await reviewer(action, body)
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "decision_review_required"
+    assert "Refresh" in exc.value.detail["message"]
+    assert cd.governance_fields(decision) == before
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("prefix,headers", [("integration", ("workspace",)), ("session", ())])
+async def test_other_clients_can_still_use_the_original_review_contract(reviewer, prefix, headers):
+    reopened = await reviewer("reopen", None, prefix=prefix, headers=headers)
+    assert reopened["approved_at"] is None
+    approved = await reviewer("approve", {"note": "Checked"}, prefix=prefix, headers=headers)
+    assert approved["approval_status"] == "approved" and approved["approval_note"] == "Checked"
+
+
 @pytest.mark.parametrize("change", ["price", "source", "quantity", "note", "withdraw"])
 async def test_a_signer_must_review_a_replacement_decision_even_at_the_same_price(saved, change):
     decision, ctx, db = saved
