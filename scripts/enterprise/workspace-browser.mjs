@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { grantLocalPaidAccess, isLoopbackOrigin } from "../e2e/local-admin-api-key.mjs";
+import { recordCheck } from "./browser-check.mjs";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { chromium } = createRequire(new URL("../../frontend/package.json", import.meta.url))("playwright-core");
 const { APP_URL: base, API_URL: api, DATABASE_URL: db, E2E_ARTIFACT_DIR: dir } = process.env;
@@ -39,10 +40,7 @@ export async function checkWorkspace(
   const tube = createHash("sha256").update(tubeBytes).digest("hex");
   const checks = [],
     errors = [],
-    rec = (name, b = true) => {
-      checks.push([name, !!b]);
-      if (!b) throw Error(name);
-    },
+    rec = (name, result) => recordCheck(checks, name, result),
     save = () => fs.writeFileSync(dir + "/results.json", JSON.stringify({ checks, errors }, null, 2));
 
   const browser = await chromium.launch({ headless: !headed });
