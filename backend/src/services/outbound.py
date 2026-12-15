@@ -434,8 +434,10 @@ def _uncalibrate(est: dict) -> Optional[dict]:
     if cal is None:
         return est
     before = cal.get("before") if isinstance(cal, dict) else None
-    unit = _num((before or {}).get("unit_cost_usd"))
-    if unit is None or before is None:  # (a None ``before`` has no unit either)
+    if not isinstance(before, dict):
+        return None
+    unit = _num(before.get("unit_cost_usd"))
+    if unit is None:
         return None
     out = copy.deepcopy(est)
     out.pop("calibration", None)
@@ -460,9 +462,9 @@ def _uncalibrate(est: dict) -> Optional[dict]:
         cycle["value"] = before["cycle_time_hr"]
     conf = out.get("confidence")
     if isinstance(conf, dict):
-        for k in ("low_usd", "high_usd", "point_usd"):
-            if _num(before.get(k)) is not None:
-                conf[k] = before[k]
+        # The saved bounds may be private measurements even when the adjusted
+        # price now says "assumption-band". Rebuild around the original unit.
+        out["confidence"] = _pick(conf, ("level",))
     out["drivers"] = drivers
     return out
 
