@@ -606,3 +606,26 @@ async def test_served_hook_is_a_no_op_without_a_real_session():
     result = {"estimates": [_est("fdm", 100, 5.0, 1.0)]}
     assert await cal.apply_org_calibration(None, "org", result) is result
     assert await cal.apply_org_calibration(AsyncMock(), "org", result) is result
+
+
+def test_calibration_updates_the_right_grade_and_lot_even_when_prices_start_equal():
+    from copy import deepcopy
+
+    first = _est("fdm", 10, 10.0, 1.0, machine=2.0)
+    second = _est("fdm", 10, 10.0, 1.0, machine=6.0)
+    first["material"], second["material"] = "PLA", "PEEK"
+    other = dict(second, quantity=20, material="PLA")  # Same driver objects before serialization.
+    choice = {"process": "fdm", "unit_cost_usd": 10.0, "material": "PLA"}
+    decision = {
+        "recommendation": {"10": dict(choice), "20": dict(choice)},
+        "options": {10: {"in_house": dict(choice), "outside": None}},
+        "if_redesigned": {"10": dict(choice, material="PEEK")},
+    }
+    for estimates in ([first, second, other], [second, first, other], [other, second, first]):
+        source = {"estimates": estimates, "decision": decision}
+        before = deepcopy(source)
+        out = cal.overlay(source, {"fdm": {"hours": 1.5, "hours_parts": 8}}, calibration_id="C", applied_at=None)
+        d = out["decision"]
+        assert d["recommendation"]["10"]["unit_cost_usd"] == d["options"][10]["in_house"]["unit_cost_usd"] == 11
+        assert d["recommendation"]["20"]["unit_cost_usd"] == d["if_redesigned"]["10"]["unit_cost_usd"] == 13
+        assert source == before

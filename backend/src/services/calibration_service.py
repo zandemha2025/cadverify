@@ -335,9 +335,10 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
     """Apply per-method factors to a serialized decision report. Pure; returns a new dict."""
     if not factors or not isinstance(result, dict) or not result.get("estimates"):
         return result
-    out = copy.deepcopy(result)
-    ratio_by: dict[tuple[str, object], float] = {}
-    revised_bands = {}
+    # Two lots can share a driver list until the report is serialized.
+    out = copy.deepcopy({k: v for k, v in result.items() if k != "estimates"})
+    out["estimates"] = [copy.deepcopy(row) for row in result["estimates"]]
+    adjusted: dict[tuple[str, str, float], list[dict]] = {}
     for est in out.get("estimates") or []:
         if is_outside_twin(est):
             continue
@@ -410,7 +411,6 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
             revised = confidence_interval(est["unit_cost_usd"], assumption_band_pct=band).to_dict()
             revised["basis"] = f"Declared ±{band:g}% range. The shop adjustment has no held-out measurement."
             est["confidence"] = revised
-            revised_bands[(est.get("process"), est.get("quantity"))] = revised
         elif conf:
             for k in ("low_usd", "high_usd", "point_usd"):
                 if _num(conf.get(k)) is not None:
@@ -423,49 +423,43 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
             "cost_factor": c,
             "before": before,
         }
-        ratio_by[(est.get("process"), est.get("quantity"))] = r
+        adjusted.setdefault((est["process"], str(est.get("quantity")), unit0), []).append(est)
 
     decision = out.get("decision")
-    if isinstance(decision, dict) and ratio_by:
-        for q, rec in (decision.get("recommendation") or {}).items():
-            r = _ratio(ratio_by, rec, q)
-            if r is not None and _num(rec.get("unit_cost_usd")) is not None:
-                rec["unit_cost_usd"] = round(rec["unit_cost_usd"] * r, 2)
-        for q, opt in (decision.get("options") or {}).items():
+    if isinstance(decision, dict) and adjusted:
+        for field in ("recommendation", "if_redesigned"):
+            for q, pick in (decision.get(field) or {}).items():
+                _copy_adjustment(adjusted, pick, q)
+        for q, pair in (decision.get("options") or {}).items():
             for side in ("in_house", "outside"):
-                s = (opt or {}).get(side)
-                r = _ratio(ratio_by, s or {}, q)
-                if s and r is not None:
-                    for k in ("unit_cost_usd", "low_usd", "high_usd"):
-                        if _num(s.get(k)) is not None:
-                            s[k] = round(s[k] * r, 2)
-                    revised = revised_bands.get((s.get("process"), _int(q)))
-                    if revised:
-                        s.update(low_usd=revised["low_usd"], high_usd=revised["high_usd"])
+                _copy_adjustment(adjusted, (pair or {}).get(side), q)
         decision["calibration_note"] = (
             "Costs and machine time for calibrated methods include your calibration. "
             "The pick per quantity is the engine's, made before calibration."
         )
     out["calibration"] = {"id": calibration_id, "applied_at": applied_at,
-                          "processes": sorted({p for p, _ in ratio_by}), "outside_twins_unchanged": True}
+                          "processes": sorted({p for p, _, _ in adjusted}), "outside_twins_unchanged": True}
     return out
 
 
-def _ratio(ratio_by: dict, rec: dict, q) -> Optional[float]:
-    if not rec or is_outside_twin(rec):
-        return None
-    proc = rec.get("process")
-    for key in ((proc, q), (proc, _int(q))):
-        if key in ratio_by:
-            return ratio_by[key]
-    return None
-
-
-def _int(q):
-    try:
-        return int(q)
-    except (TypeError, ValueError):
-        return q
+def _copy_adjustment(adjusted: dict, pick: dict | None, quantity: object) -> None:
+    """Project one adjusted estimate onto its original selection. Never borrow another grade."""
+    if not pick or is_outside_twin(pick):
+        return
+    prior = _num(pick.get("unit_cost_usd"))
+    if prior is None or prior <= 0:
+        return
+    matches = adjusted.get((pick.get("process"), str(quantity), prior), [])
+    if grade := pick.get("material"):
+        matches = [row for row in matches if row.get("material") == grade]
+    if len(matches) != 1:
+        return
+    row = matches[0]
+    pick["unit_cost_usd"] = row["unit_cost_usd"]
+    for field in ("low_usd", "high_usd"):
+        if (old := _num(pick.get(field))) is not None:
+            bound = _num((row.get("confidence") or {}).get(field))
+            pick[field] = bound if bound is not None else round(old * row["unit_cost_usd"] / prior, 2)
 
 
 async def apply_org_calibration(session: Optional[AsyncSession], org_id: Optional[str], result: dict) -> dict:
