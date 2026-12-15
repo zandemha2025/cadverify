@@ -26,12 +26,33 @@ EXPECTED = {
         "Sibling links served after restore": 1,
         "Writes confined to their own cluster": 2,
         "Fresh writes persisted after restore": 1,
+        "Distinct originals opened in 3D": 6,
     },
 }
 
 
 def _canonical(value):
     return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+
+
+def reopened_originals(report):
+    """Require four matching previews and one distinct later upload on each service."""
+    histories = report.get("reopened")
+    if not isinstance(histories, dict) or histories.keys() != {"primary", "restored"}:
+        return 0
+    common = {report[key]["mesh_sha256"] for key in ("prior_result", "compatible_result",
+                                                     "expanded_write", "candidate_result")}
+    for name, extra in (("primary", "rollback_write"), ("restored", "restored_write")):
+        views = histories[name]
+        if not isinstance(views, dict) or views.keys() != common | {report[extra]["mesh_sha256"]}:
+            return 0
+        if not all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for v in views.values()):
+            return 0
+    primary, restored = histories["primary"], histories["restored"]
+    if any(primary[key] != restored[key] for key in common):
+        return 0
+    combined = primary | restored
+    return len(combined) if len(set(combined.values())) == 6 else 0
 
 
 def release_counts(report):
@@ -60,6 +81,7 @@ def release_counts(report):
             isolation["fresh_on_primary"] == 0 and isolation["fresh_on_restore"] == 1,
         )),
         "Fresh writes persisted after restore": report["restored_write"]["persisted_rows"],
+        "Distinct originals opened in 3D": reopened_originals(report),
     }
 
 

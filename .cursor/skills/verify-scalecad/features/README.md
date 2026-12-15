@@ -9,7 +9,7 @@ Use the [71-package verification map](../../../../docs/enterprise/package-verifi
 * [Assemblies](assembly.md) covers positioned bodies, material sources and the cost breakdown.
 * [Offers and inspections](imports.md) covers comparable offers, invoice units, changed supplier prices, approval after another editor changes the decision, separate reviewers and earlier receipts.
 * [Stock and pairs](quantities.md) covers member calculations, worksheet imports and the boundary around training records.
-* [Service recovery](../../../../docs/enterprise/release-verification.md) covers migration refusal, admission, the primary fallback, a fresh restore and held links. Require S11 alongside S09 and S10 in the same v2 recovery artifact.
+* [Service recovery](../../../../docs/enterprise/release-verification.md) covers migration refusal, admission, the primary fallback, a fresh restore and held links. Require S11 alongside S09 and S10 in the same v2 recovery artifact. Expect six distinct originals. Each service must open five in 3D, including the four saved at the checkpoint.
 * [First part](first-part.md) checks the public tour, account entry, a private upload, the first saved answer, the machine comparison and workspace access.
 
 The automatic browser loop covers sharing and supplier quotes. HTTP tests cover RFQ release. The separate [signed-in browser run](../SKILL.md#signed-in-browser) checks release and engineering decisions. CI runs the first part journey on a disposable app. Add an entry point whenever another screen calls the same action.

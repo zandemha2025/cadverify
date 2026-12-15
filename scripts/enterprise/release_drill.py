@@ -48,6 +48,8 @@ from release_policy import REQUIRED, ROLES, digest, load, release_ready, window
 from tenant_recovery import ROOT, database_lab
 
 BATCH = "/api/v1/batch"
+CHECKPOINT_BOXES = {"prior_result": 14, "expanded_write": 18, "compatible_result": 15, "candidate_result": 16}
+BOX_WIDTH = {**CHECKPOINT_BOXES, "rollback_write": 17, "restored_write": 19}
 ORG = "01J00000000000000000000001"
 # Keep the real startup hook and job handlers. Add a probe on this private queue only.
 WORKER = """
@@ -372,6 +374,35 @@ def read_result(client, submission: Submission, sql):
     return {**record, "persisted_rows": count}
 
 
+def read_view(client, mesh):
+    path = f"/api/v1/parts/{mesh}"
+    status = client.get(path + "/source-status").raise_for_status().json()
+    check(status == {"mesh_hash": mesh, "format": "stl", "kept": True}, "Missing retained source")
+    preview = client.get(path + "/preview.glb").raise_for_status()
+    data = preview.content
+    check(preview.headers.get("content-type") == "model/gltf-binary"
+          and preview.headers.get("x-mesh-source") == "stl"
+          and preview.headers.get("x-mesh-face-space") == "analysis"
+          and preview.headers.get("x-mesh-original-faces") == preview.headers.get("x-mesh-preview-faces") == "12"
+          and data[:8] == b"glTF\x02\0\0\0" and int.from_bytes(data[8:12], "little") == len(data),
+          "Invalid 3D view of a retained box")
+    return data
+
+
+def reopen(client, report, latest):
+    import trimesh
+
+    views = {}
+    for key in (*CHECKPOINT_BOXES, latest):
+        mesh = report[key]["mesh_sha256"]
+        data = read_view(client, mesh)
+        shape = trimesh.load(BytesIO(data), file_type="glb").to_mesh()
+        check(len(shape.faces) == 12 and tuple(shape.extents) == (BOX_WIDTH[key], 10, 12),
+              "3D view differs from the uploaded box")
+        views[mesh] = digest(data)
+    return views
+
+
 def proxy_result(web, api, path, result):
     endpoint = "/api/proxy" + path.removeprefix("/api/v1") + "/results/csv"
     anonymous = web.get(endpoint)
@@ -529,7 +560,7 @@ def transitions(root, env, queue, report, before, after, fallback):
         with before.worker() as prior_worker:
             observe("prior", old, previous_web, prior_worker, before, previous)
             shares("prior", old)
-            prior_upload = upload(old, 14)
+            prior_upload = upload(old, BOX_WIDTH["prior_result"])
             report["prior_result"] = read_result(old, prior_upload, sql)
             report["proxy"]["prior"] = proxy_result(previous_proxy, old, prior_upload.path, report["prior_result"])
             after.upgrade(INTERMEDIATE_SCHEMA)
@@ -543,13 +574,13 @@ def transitions(root, env, queue, report, before, after, fallback):
             observe("prior_expanded", old, previous_web, prior_worker, before, expanded, admit=False)
             report["expanded_read"] = read_result(old, prior_upload, sql)
             check(report["expanded_read"] == report["prior_result"], "Migration changed an earlier result")
-            report["expanded_write"] = read_result(old, upload(old, 18), sql)
+            report["expanded_write"] = read_result(old, upload(old, BOX_WIDTH["expanded_write"]), sql)
             wait_until_empty(queue, "the first candidate worker")
         seed_watch(sql)
         with candidate_worker() as next_worker:
             observe("new_worker_prior_api", old, previous_web, next_worker, after, expanded, admit=False)
             report["sweeps"] = verify_sweeps(queue, sql, env["REDIS_URL"])
-            report["compatible_result"] = read_result(old, upload(old, 15), sql)
+            report["compatible_result"] = read_result(old, upload(old, BOX_WIDTH["compatible_result"]), sql)
             wait_until_empty(queue, "the previous worker starts again")
     with after.api() as current, after.web(current) as (candidate_web, candidate_proxy):
         with before.worker(simulate_outage=True) as prior_worker:
@@ -559,7 +590,7 @@ def transitions(root, env, queue, report, before, after, fallback):
         check(stopped["depth"] == 0 and queue.zcard("arq:queue") == 0, "Outage inherited work from an earlier phase")
         minute = datetime.now(UTC).replace(second=0, microsecond=0)
         start = time.monotonic()
-        candidate_upload = upload(current, 16)
+        candidate_upload = upload(current, BOX_WIDTH["candidate_result"])
         blocked = observe("backlog", current, candidate_web, None, after, expanded, admit=False)
         check(blocked["depth"] >= 1, "Stopped worker did not leave a queued job")
         with candidate_worker() as next_worker:
@@ -596,7 +627,7 @@ def transitions(root, env, queue, report, before, after, fallback):
         report["rollback_result"] = read_result(old, candidate_upload, sql)
         check(report["rollback_result"] == result, "Rollback changed the recorded result")
         report["proxy"]["rollback"] = proxy_result(rollback_proxy, old, candidate_upload.path, result)
-        later_upload = upload(old, 17)
+        later_upload = upload(old, BOX_WIDTH["rollback_write"])
         report["rollback_write"] = read_result(old, later_upload, sql)
         observe("rollback", old, rollback_web, prior_worker, before, expanded, admit=False)
         shares("rollback", old)
@@ -614,6 +645,7 @@ def transitions(root, env, queue, report, before, after, fallback):
         shares("fallback", service)
         report["fallback_result"] = read_result(service, candidate_upload, sql)
         report["fallback_later"] = read_result(service, later_upload, sql)
+        report["reopened"] = {"primary": reopen(service, report, "rollback_write")}
         report["proxy"]["fallback"] = proxy_result(proxy, service, candidate_upload.path, result)
         wait_until_empty(queue, "the compatible fallback check")
         observe("fallback", service, web, worker, fallback, expanded)
@@ -626,6 +658,8 @@ def transitions(root, env, queue, report, before, after, fallback):
         with private_queue(fresh, settings) as restored_queue:
             restore_service(fallback.rebound(settings), restored_queue, restored_sql, sql, report,
                             paths, prior_upload, candidate_upload)
+        for name, lab in (("primary", root), ("restored", fresh)):
+            release_checkpoint.require_originals(lab, ORG, report["reopened"][name])
     check(release_shares.verified(report["legacy_shares"]), "Legacy share access or data changed unexpectedly")
 
 
@@ -652,9 +686,10 @@ def restore_service(service, queue, sql, primary, report, paths, prior_upload, c
         report["restored_prior"] = read_result(api, prior_upload, sql)
         report["restored_result"] = read_result(api, candidate_upload, sql)
         report["proxy"]["restored"] = proxy_result(proxy, api, candidate_upload.path, report["candidate_result"])
-        fresh = report["restored_write"] = read_result(api, upload(api, 19), sql)
+        fresh = report["restored_write"] = read_result(api, upload(api, BOX_WIDTH["restored_write"]), sql)
         counts.update(fresh_on_primary=analysis_count(primary, fresh), fresh_on_restore=analysis_count(sql, fresh))
         report["isolation"] = counts
+        report["reopened"]["restored"] = reopen(api, report, "restored_write")
         wait_until_empty(queue, "the restored service check")
         observe_on(report, sql, "restored", api, web, worker, service, WORKER_SCHEMA)
         wait_until_empty(queue, "stopping the restored services")

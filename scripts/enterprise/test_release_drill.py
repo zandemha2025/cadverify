@@ -152,6 +152,12 @@ def example(prior_web=PRIOR_WEB):
     # A fresh cluster can reuse a later ID. Distinguish the bytes on the two branches of history.
     data["restored_write"] = {"analysis_id": 5, "persisted_rows": 1,
                               "mesh_sha256": "a" * 64, "csv_sha256": "b" * 64}
+    common = {data[k]["mesh_sha256"]: digest(k.encode()) for k in
+              ("prior_result", "compatible_result", "expanded_write", "candidate_result")}
+    data["reopened"] = {
+        "primary": {**common, data["rollback_write"]["mesh_sha256"]: digest(b"later")},
+        "restored": {**common, data["restored_write"]["mesh_sha256"]: digest(b"fresh")},
+    }
     data["isolation"] = {"later_on_primary": 1, "later_on_restore": 0,
                          "fresh_on_primary": 0, "fresh_on_restore": 1}
     data["proxy"] = {
@@ -543,6 +549,45 @@ class ResultTests(unittest.TestCase):
 
 
 class ObservationsTests(unittest.TestCase):
+    def test_reopening_requires_the_original_and_its_3d_view(self):
+        mesh = "a" * 64
+        status = {"mesh_hash": mesh, "format": "stl", "kept": True}
+        headers = {"content-type": "model/gltf-binary", "x-mesh-source": "stl", "x-mesh-face-space": "analysis",
+                   "x-mesh-original-faces": "12", "x-mesh-preview-faces": "12"}
+        view = b"glTF" + (2).to_bytes(4, "little") + (24).to_bytes(4, "little") + b"0123456789ab"
+
+        def read(source=status, body=view, response_headers=headers, code=200):
+            def reply(request):
+                if request.url.path == f"/api/v1/parts/{mesh}/source-status":
+                    return httpx.Response(200, json=source)
+                self.assertEqual(request.url.path, f"/api/v1/parts/{mesh}/preview.glb")
+                return httpx.Response(code, content=body, headers=response_headers)
+            with httpx.Client(base_url="http://test.invalid", transport=httpx.MockTransport(reply)) as client:
+                return drill.read_view(client, mesh)
+
+        self.assertEqual(read(), view)
+        for kwargs in (dict(source={**status, "kept": False}), dict(source={**status, "mesh_hash": "b" * 64}),
+                       dict(body=view[:-1]), dict(body=b"not a preview"), dict(code=404),
+                       dict(response_headers={**headers, "x-mesh-preview-faces": "0"})):
+            with self.subTest(kwargs=kwargs), self.assertRaises((RuntimeError, httpx.HTTPStatusError)):
+                read(**kwargs)
+
+    def test_reopened_files_and_previews_must_match_the_two_histories(self):
+        data = example()
+        primary = data["reopened"]["primary"]
+        restored = data["reopened"]["restored"]
+        prior = data["prior_result"]["mesh_sha256"]
+        new = data["restored_write"]["mesh_sha256"]
+        self.assertEqual(release_checks(data, SHA), [])
+        for bad in (None, {}, {"primary": restored, "restored": primary},
+                    {"primary": primary, "restored": primary},
+                    {"primary": primary, "restored": {**restored, prior: "1" * 64}},
+                    {"primary": primary, "restored": {**restored, new: restored[prior]}},
+                    {"primary": {**primary, new: restored[new]}, "restored": restored},
+                    {"primary": primary, "restored": {key: val for key, val in restored.items() if key != new}}):
+            with self.subTest(reopened=bad):
+                self.assertIn("originals", release_checks({**data, "reopened": bad}, SHA))
+
     def test_recovery_reuses_the_archive_without_reusing_the_primary_store(self):
         release = object.__new__(drill.Release)
         release.sha, release.cwd = RECOVERY, Path("/archive/backend")

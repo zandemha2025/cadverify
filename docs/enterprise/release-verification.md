@@ -32,9 +32,11 @@ All six uploads use the filename `box.stl`. Each contains different bytes. [The 
 
 ## Check the backup boundary
 
-Stop the intake and all writers before the [checkpoint](../../scripts/enterprise/release_checkpoint.py). Read the private queue before and after the database query. Both readings and the six durable work counts must be zero. Verify four original file hashes against the analysis records. The checkpoint includes a database marker, a dump and copies of the source and object stores. Compare paths and hashes again before and after restore.
+Stop the intake and all writers before the [checkpoint](../../scripts/enterprise/release_checkpoint.py). Read the private queue before and after the database query. Both readings and the six durable work counts must be zero. Verify four original file hashes against the analysis records. The checkpoint includes a database marker, a dump and copies of the source and object stores. Compare paths and hashes again before and after restore. Count originals only under `objects/source-artifacts`, the store the running services use. Preserve other files in the backup.
 
 Keep the first cluster open. The second must be empty and have a different PostgreSQL system identifier. Require the checkpoint marker and the expected database revision. Compare the primary and restored analyses by file hash, since each cluster can allocate the same next record ID. The later write must appear only on the primary. The new upload must appear only on the restored copy. Drain the restored service before reporting success.
+
+Open all five parts on each service. The primary has the first four uploads and the later write. The restored service has those first four uploads and the new write. Check the file status through each API, decode each 3D preview and compare its dimensions with the submitted box. The four shared previews must match across services. When both services stop, hash every original in both stores and match each set to the parts that opened.
 
 The absence of the later write demonstrates the recovery point. A real restore still needs a plan to reconcile every later write and replay restrictions before reopening access.
 

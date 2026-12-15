@@ -226,6 +226,25 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual((summary["files"], summary["sources"]), (4, 1))
         self.assertEqual((self.target / fallback.relative_to(self.base)).read_bytes(), self.data)
 
+    def test_late_files_are_bound_to_one_store_and_their_actual_bytes(self):
+        shared = {sha256(self.data).hexdigest()}
+        (self.target / self.source).parent.mkdir(parents=True)
+        (self.target / self.source).write_bytes(self.data)
+        added = b"new in restored store"
+        restored = shared | {sha256(added).hexdigest()}
+        relative = self.source.parent.parent / sha256(added).hexdigest() / "source.stl"
+        (self.target / relative).parent.mkdir()
+        (self.target / relative).write_bytes(added)
+        cp.require_originals(self.base, "pilot", shared)
+        cp.require_originals(self.target, "pilot", restored)
+        for root, owner, expected in ((self.base, "pilot", restored), (self.target, "pilot", shared),
+                                      (self.target, "other", restored)):
+            with self.subTest(expected=expected), self.assertRaises(ValueError):
+                cp.require_originals(root, owner, expected)
+        (self.target / relative).write_bytes(self.data)
+        with self.assertRaises(ValueError):
+            cp.require_originals(self.target, "pilot", restored)
+
     def test_ambiguous_marker_stops_before_dump(self):
         self.marker_count = 2
         with self.assertRaises(ValueError):

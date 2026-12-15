@@ -126,6 +126,13 @@ def _inventory(root):
     return files, frozenset(sources), digest.hexdigest()
 
 
+def require_originals(root: Path, org: str, reopened):
+    """Rehash both stores after the writers stop. Only the configured store supplies originals."""
+    _, sources, _ = _inventory(root)
+    if sources != {f"{org}|{mesh}|.stl" for mesh in reopened}:
+        raise ValueError("Stored originals differ from the reopened files")
+
+
 def _copy(source, destination, expected):
     for name in _TREES:
         if (source / name).exists():

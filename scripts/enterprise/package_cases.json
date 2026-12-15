@@ -420,7 +420,7 @@
   "S11": {
     "title": "Service levels and release recovery",
     "source": "docs/enterprise/trust.md#L94",
-    "shows": "A stale worker blocks admission. Only the isolated legacy service reads the held link. A separate compatible build preserves later writes on the primary. After restore it serves the checkpoint, keeps the hold and handles a new upload on the second cluster.",
+    "shows": "A stale worker blocks admission. Only the isolated legacy service reads the held link. A separate compatible build preserves later writes on the primary. Both services reopen the four saved parts in 3D. The restored service keeps the hold and stores a new upload only on its own cluster.",
     "browser": [],
     "tests": [
       "scripts/enterprise/test_rollout_sequence.py::SequenceTests.test_partial_resume_requires_independent_migration_and_worker_evidence",
@@ -431,6 +431,9 @@
       "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_default_path_cannot_replace_the_configured_store",
       "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_unused_copy_is_restored_but_cannot_supply_a_second_record",
       "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_distinguish_in_place_fallback_and_fresh_restore",
+      "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_late_files_are_bound_to_one_store_and_their_actual_bytes",
+      "scripts/enterprise/test_release_drill.py::ObservationsTests.test_reopening_requires_the_original_and_its_3d_view",
+      "scripts/enterprise/test_release_drill.py::ObservationsTests.test_reopened_files_and_previews_must_match_the_two_histories",
       "scripts/enterprise/test_release_drill.py::ResultTests.test_one_completed_export_matches_the_item_and_original_file",
       "scripts/enterprise/test_release_drill.py::ResultTests.test_a_filename_alone_does_not_identify_the_result",
       "scripts/enterprise/test_release_drill.py::ResultTests.test_a_consistent_row_and_item_cannot_substitute_for_the_original_analysis",

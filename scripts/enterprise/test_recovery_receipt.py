@@ -67,6 +67,8 @@ class SummaryTests(unittest.TestCase):
             (("legacy_shares", "restored", "http"), [404, 404]),
             (("isolation", "later_on_restore"), 1),
             (("isolation", "fresh_on_primary"), 1),
+            (("reopened", "restored"), {}),
+            (("reopened", "primary"), {}),
             (("restored_write", "persisted_rows"), 0),
         ):
             changed = deepcopy(report)

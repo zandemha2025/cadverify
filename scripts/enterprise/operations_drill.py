@@ -238,6 +238,8 @@ def release_checks(receipt, sha):
             issues.append("proxy:" + phase)
     if not _result_matches(receipt):
         issues.append("result_or_duplicate")
+    elif recovery_receipt.reopened_originals(receipt) != 6:
+        issues.append("originals")
     sample = receipt["diagnostic"]
     end = utc(sample["minute"]) + timedelta(minutes=1)
     scored = window([sample], end, 60000)
