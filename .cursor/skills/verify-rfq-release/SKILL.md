@@ -33,10 +33,10 @@ done
 
 ## Source map and limits
 
-Last reviewed source is `17a91772d6628e991f24720025b53401a4fd1602`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
+Last reviewed source is `4b9677b7b6d28859dd9c393524ae7a177b515bb5`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
 
 ```sh
-git diff 17a91772d6628e991f24720025b53401a4fd1602 -- \
+git diff 4b9677b7b6d28859dd9c393524ae7a177b515bb5 -- \
   backend/src/api/{cost_decisions,rfq_packages,supplier_evidence,tenant_controls,usages}.py \
   backend/src/imports/{contracts,parse,practice,samples,service,quality,reconcile}.py backend/src/config/production.py \
   backend/src/costing/{price_scope,route_scope}.py \
