@@ -36,6 +36,7 @@ from sqlalchemy import Text, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.confidence import confidence_interval
+from src.costing.price_scope import is_outside_twin
 from src.db.models import (
     CostDecision,
     GroundTruthRecordRow,
@@ -338,6 +339,8 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
     ratio_by: dict[tuple[str, object], float] = {}
     revised_bands = {}
     for est in out.get("estimates") or []:
+        if is_outside_twin(est):
+            continue
         f = factors.get(est.get("process"))
         if not f:
             continue
@@ -444,12 +447,14 @@ def overlay(result: dict, factors: dict, *, calibration_id: str, applied_at: Opt
             "The pick per quantity is the engine's, made before calibration."
         )
     out["calibration"] = {"id": calibration_id, "applied_at": applied_at,
-                          "processes": sorted({p for p, _ in ratio_by})}
+                          "processes": sorted({p for p, _ in ratio_by}), "outside_twins_unchanged": True}
     return out
 
 
 def _ratio(ratio_by: dict, rec: dict, q) -> Optional[float]:
-    proc = (rec or {}).get("process")
+    if not rec or is_outside_twin(rec):
+        return None
+    proc = rec.get("process")
     for key in ((proc, q), (proc, _int(q))):
         if key in ratio_by:
             return ratio_by[key]

@@ -123,3 +123,32 @@ def test_her_po_receipts_import_as_supplier_invoices_and_a_kind_cell_still_wins(
     rows = svc.evaluate_rows(table, m, index, [])
     assert [r.values["source_type"] for r in rows] == ["invoice", "actual"]
     assert svc.to_payload(rows[0])["source_type"] == "invoice"
+
+
+def test_shop_adjustment_cannot_change_a_job_shops_price_range_or_delivery():
+    from src.services.calibration_service import overlay
+
+    for tag in ("same_process", "same_process_outside"):
+        for price in (38.55, .004):
+            original = deepcopy(RECORD["result_json"])
+            decision = original["decision"]
+            offer = decision["options"]["500"]["outside"]
+            offer.pop("same_process")
+            offer.update({tag: True, "unit_cost_usd": price, "low_usd": price * .6,
+                          "high_usd": price * 1.4, "lead_high_days": 9})
+            decision["recommendation"] = {"500": {**offer, "in_house": False}}
+            before = deepcopy(original)
+            out = overlay(original, {"cnc_3axis": {"cost": 1.2, "cost_parts": 10}},
+                          calibration_id="C", applied_at=None)
+            current = out["decision"]
+            sides = current["options"]["500"]
+            assert sides["in_house"]["unit_cost_usd"] > 26.17
+            assert sides["outside"] == offer
+            assert current["recommendation"] == decision["recommendation"]
+            assert original == before
+            row = acc.compare(_actual("invoice", price), {**RECORD, "result_json": out})
+            assert row["cost"]["estimate"] == price
+            assert row["cost"]["error_pct"] == 0
+            assert row["cost"]["inside"] is True
+            assert "at a job shop" in row["compared_with"]
+            assert acc.proposal([row])["processes"] == []

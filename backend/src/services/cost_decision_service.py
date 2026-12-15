@@ -33,7 +33,7 @@ from src.auth.org_context import caller_org_subquery
 from src.auth.require_api_key import AuthedUser
 from src.costing.footing import printed_items
 from src.costing.price_scope import (
-    display_decision, eligible, excluded_from_price, omissions, priced_result, scoped_estimates,
+    display_decision, eligible, excluded_from_price, is_outside_twin, omissions, priced_result, scoped_estimates,
 )
 from src.db.models import CostDecision, UsageEvent
 from src.money import positive_price, price_difference
@@ -1463,7 +1463,7 @@ def _recommended_unit_by_qty(result_json: dict) -> dict:
                 "material": r.get("material"),
                 "unit_cost_usd": price if positive_price(price) else None,
             }
-            if r.get("same_process_outside") is True or r.get("same_process") is True:
+            if is_outside_twin(r):
                 out[str(q)]["same_process_outside"] = True
             elif r.get("in_house") is True:
                 out[str(q)]["in_house"] = True

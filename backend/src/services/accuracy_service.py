@@ -57,7 +57,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.groundtruth import MIN_RESIDUALS
-from src.costing.price_scope import eligible, eligible_pick, scoped_estimates
+from src.costing.price_scope import eligible, eligible_pick, is_outside_twin, scoped_estimates
 from src.money import amount_text
 from src.services.groundtruth_service import MIN_REAL_RECORDS
 
@@ -402,7 +402,7 @@ def buy_price_at(result_json: dict, quantity: int) -> Optional[dict]:
         if cost is None or cost <= 0:
             return None
         return {"cost": cost, "low": _num(side.get("low_usd")), "high": _num(side.get("high_usd")),
-                "process": side.get("process"), "job_shop": bool(side.get("same_process")), "quantity": q}
+                "process": side.get("process"), "job_shop": is_outside_twin(side), "quantity": q}
     best = None
     for e in scoped_estimates(result_json or {}):
         if e.get("quantity") != q or e.get("dfm_ready") is False or not eligible(e):
