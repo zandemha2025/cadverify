@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseBody, earlierChoiceFrom, enginePick, followed, isChosen, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice.ts";
+import { chooseBody, earlierChoiceFrom, enginePick, followed, isChosen, isRecordedOption, pairAt, pickWhy, recordedChoice, sideLine } from "./choice.ts";
 import type { CostDecisionGovernance } from "@/lib/api";
 import type { DecideOption } from "./model.ts";
 
@@ -37,6 +37,15 @@ function report(extra: AnyObj = {}, estimates: AnyObj[] = []): never {
     },
   } as never;
 }
+
+test("the quoted sides and the reason use the same unit prices as the catalog", () => {
+  const inside = { ...inside100, unit_cost_usd: 0.004, low_usd: 0.003, high_usd: 0.005 };
+  const outside = { ...outside100, unit_cost_usd: 0.025 };
+  assert.match(sideLine(inside), /\$0\.004 each/);
+  assert.match(sideLine(outside), /\$0\.025 each/);
+  const why = pickWhy({ in_house: inside, outside, pick: "in_house", basis: "in_house_cheapest" } as never, 100000);
+  assert.match(why, /\$0\.004 each, \$0\.021 less/);
+});
 
 test("ScaleCAD's pick follows the engine's in-house rule, with both sides kept", () => {
   const r = report();

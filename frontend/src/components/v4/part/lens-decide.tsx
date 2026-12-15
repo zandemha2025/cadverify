@@ -14,7 +14,8 @@ import { usePart } from "./ctx";
 import { toolingCrossover } from "./operation-coverage";
 import { estimateFor } from "./cost-selection";
 import { decisionEstimate, matchDecision, pricedDecisions } from "./decision-selection";
-import { days, methodName, money, qtyWord, shortId, type DecideOption } from "./model";
+import { unitDollars } from "../measurements";
+import { days, methodName, qtyWord, shortId, type DecideOption } from "./model";
 import { putDisposition, reloadDecision } from "./api";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
 import { enginePick, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice";
@@ -24,16 +25,12 @@ import { hoursText, massText, routeResources, runLine } from "./resources";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
 import { ReadOnlyLine, useReadOnly } from "../read-only";
-import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice, supplierDollars } from "./buy-price";
+import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price";
 
 const LABEL: Record<string, string> = { inhouse: "Make in-house", outside: "Make outside", acquire: "Acquire capability", redesign: "Redesign", supplier: "Keep buying from our supplier" };
 
 /** An outcome on the list: the engine's routes, plus "Keep buying from our supplier", which names none of ScaleCAD's. */
 type Option = DecideOption;
-
-function optionPrice(option: Option) {
-  return option.kind === "supplier" && option.cost != null ? supplierDollars(option.cost) : money(option.cost);
-}
 
 /** The part's yearly quantity (its parts list, or set on the part). */
 function yearlyOf(ctx: { resolved_annual_volume?: number | null; annual_volume?: number | null } | null | undefined): number | null {
@@ -145,7 +142,7 @@ export function DecideTicket() {
   const facts = [p.q === 1 ? "1 part" : `${qtyWord(p.q)} parts`];
   if (hoursFirst && r && chosen) {
     if (r.kgRun != null) facts.push(`${massText(r.kgRun)} ${r.grade}`);
-    facts.push(`${money(chosen.cost)} each`);
+    facts.push(`${unitDollars(chosen.cost)} each`);
   } else if (r) {
     if (r.hoursRun != null) facts.push(`${hoursText(r.hoursRun)} machine time`);
     if (r.kgRun != null) facts.push(`${massText(r.kgRun)} ${r.grade}`);
@@ -153,7 +150,7 @@ export function DecideTicket() {
   return (
     <div className="ticket">
       <span style={{ color: "var(--ink3)", fontSize: 13 }}>{chosen ? `${lead}${chosen.label} · ${chosen.sub.split(" · ").slice(0, 2).join(" · ")}` : "Nothing chosen yet"}</span>
-      <span className="big num">{hoursFirst && r ? `${hoursText(r.hoursRun)} machine time` : chosen?.cost != null ? `${optionPrice(chosen)} each` : "—"}</span>
+      <span className="big num">{hoursFirst && r ? `${hoursText(r.hoursRun)} machine time` : chosen?.cost != null ? `${unitDollars(chosen.cost)} each` : "—"}</span>
       <span style={{ color: "var(--ink2)", fontSize: 13.5 }}>
         {inText(facts.join(" · "), unit)}{env && (env.sour_service || env.corrosive || env.max_temp_c != null) ? " · for the declared service conditions" : ""}
       </span>
@@ -262,7 +259,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   if (estimate && chosen) {
     figs.push({
       k: `Estimate per part at ${qtyWord(p.q)}`,
-      v: optionPrice(chosen),
+      v: unitDollars(chosen.cost),
       s: `${methodName(estimate.process)} · ${estimate.material}`,
     });
     const run = chosen.kind === "inhouse" ? resOf(chosen.route) : null;
@@ -273,13 +270,13 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
       figs.push({ k: "Estimated lead time", v: lead });
     }
   } else if (!offAt && chosen?.jobShop && chosen.route) {
-    figs.push({ k: "Job shop estimate each", v: optionPrice(chosen), s: `${methodName(chosen.route.process)} · ${chosen.route.material}` });
+    figs.push({ k: "Job shop estimate each", v: unitDollars(chosen.cost), s: `${methodName(chosen.route.process)} · ${chosen.route.material}` });
     const lead = days(chosen.jobShop.lead_low_days, chosen.jobShop.lead_high_days);
     if (lead !== "—") figs.push({ k: "Estimated lead time", v: lead });
   } else if (!offAt && chosen?.kind === "supplier" && chosen.cost != null) {
     figs.push({
       k: "Supplier price each",
-      v: optionPrice(chosen),
+      v: unitDollars(chosen.cost),
       s: p.data.context?.buy_price?.source === "you" ? "You entered it" : "From your parts list",
     });
   }
@@ -316,7 +313,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const yearlyPriced = yearly != null && p.qs.includes(yearly);
   const specsMust = mustHold(normalizeSpecs(p.data.context?.part_specs ?? null));
   const recText = gov?.user_disposition
-    ? `Recorded: ${LABEL[gov.user_disposition] ?? gov.user_disposition}${basis && !basis.supplier ? `, ${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : ""} · ${gov.disposition_updated_at ? new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : ""} · ${basis?.quantity ? `${qtyWord(basis.quantity)} parts · ` : "quantity not recorded · "}${basis?.supplier && basis.usd_each != null ? `${supplierDollars(basis.usd_each)} each · ` : ""}${shortId(id)}`
+    ? `Recorded: ${LABEL[gov.user_disposition] ?? gov.user_disposition}${basis && !basis.supplier ? `, ${methodName(basis.process).toLowerCase()} · ${basis.material || "material not recorded"}` : ""} · ${gov.disposition_updated_at ? new Date(gov.disposition_updated_at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : ""} · ${basis?.quantity ? `${qtyWord(basis.quantity)} parts · ` : "quantity not recorded · "}${basis?.supplier && basis.usd_each != null ? `${unitDollars(basis.usd_each)} each · ` : ""}${shortId(id)}`
     : "";
   return (
     <>
@@ -391,7 +388,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
                       {takes ? <small className="num">{`${takes} for ${qtyWord(o.route?.quantity ?? p.q)}`}</small> : null}
                     </span>
                     <span />
-                    <span className="c num">{p.costOff || o.cost == null ? "" : optionPrice(o)}</span>
+                    <span className="c num">{p.costOff || o.cost == null ? "" : unitDollars(o.cost)}</span>
                   </button>
                 );
               })}
@@ -554,8 +551,7 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
   const perId = React.useId();
   const hintId = React.useId();
   const key = p.data.key;
-  const yearly = p.data.context?.resolved_annual_volume ?? p.data.context?.annual_volume ?? null;
-  const compare = buyCompareText(stored, make, yearly);
+  const compare = buyCompareText(stored, make, yearlyOf(p.data.context), p.q);
   const save = async (clear: boolean) => {
     if (!key || busy) return;
     const value = clear ? null : readTypedPrice(price, per);

@@ -31,17 +31,28 @@ export function buyPriceText(b: BuyPrice | null | undefined): string | null {
   return `${supplierDollars(price)}${per > 1 ? ` per ${per.toLocaleString("en-US")} (${supplierDollars(b.usd_each)} each)` : " each"} · ${b.source === "you" ? "you entered it" : "from your parts list"}`;
 }
 
+/** Price storage allows six decimals. Keep them through the order, then round half a cent up. */
+function annualSaving(buy: number, make: number, volume: number): string {
+  const micros = (value: number) => BigInt(Math.round(value * 1_000_000));
+  const difference = (micros(buy) - micros(make)) * BigInt(volume);
+  const cents = (difference + BigInt(5000)) / BigInt(10000);
+  const dollars = (cents / BigInt(100)).toLocaleString("en-US");
+  return `$${dollars}.${String(cents % BigInt(100)).padStart(2, "0")}`;
+}
+
 /**
  * Making it against what you pay: "Making it on your Haas VF-2 at $38.71 each costs 7.5× what you pay" or
  * "saves $11.29 each, $1,354.80 a year at 120 a year". The pick already explains ties.
  */
-export function buyCompareText(b: BuyPrice | null | undefined, make: { usd: number; machine: string } | null, yearly: number | null): string | null {
+export function buyCompareText(b: BuyPrice | null | undefined, make: { usd: number; machine: string } | null, yearly: number | null, pricedQuantity: number): string | null {
   if (!b || !make || !Number.isFinite(b.usd_each) || !Number.isFinite(make.usd) || b.usd_each <= 0) return null;
   if (isTie(make.usd, b.usd_each)) return null;
   const diff = b.usd_each - make.usd;
   const lead = `Making it on your ${make.machine} at ${supplierDollars(make.usd)} each`;
   if (diff >= 0) {
-    const year = yearly && yearly > 0 ? `, ${supplierDollars(diff * yearly)} a year at ${yearly.toLocaleString("en-US")} a year` : "";
+    const year = yearly === pricedQuantity && yearly > 0 && Number.isSafeInteger(yearly)
+      ? `, ${annualSaving(b.usd_each, make.usd, yearly)} a year at ${yearly.toLocaleString("en-US")} a year`
+      : "";
     return `${lead} saves ${supplierDollars(diff)} each against what you pay${year}.`;
   }
   const times = make.usd / b.usd_each;

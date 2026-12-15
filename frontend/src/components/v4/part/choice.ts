@@ -8,8 +8,9 @@
  * under `node --test` (choice.test.ts). Every number is the engine's.
  */
 import type { CostDecisionGovernance, CostDecisionSummary, CostEstimate, CostOptionPair, CostOptionSide, CostPickBasis, CostReport } from "@/lib/api";
-import { days, methodName, money, qtyWord, type DecideOption } from "./model.ts";
-import { supplierDollars, tieMargin } from "./buy-price.ts";
+import { unitDollars } from "../measurements.ts";
+import { days, methodName, qtyWord, type DecideOption } from "./model.ts";
+import { tieMargin } from "./buy-price.ts";
 import { isOutsideTwin, supportsPick, supportsProcessLabel } from "./operation-coverage.ts";
 
 /** In-house and the cheapest outside route at one quantity, when a machine you own clears a route. */
@@ -85,7 +86,7 @@ function leadText(s: CostOptionSide): string {
 /** "Bambu Lab X1C · $15.66 each · 5–9 days" */
 export function sideLine(s: CostOptionSide): string {
   const who = s.machine ? `${s.machine}` : methodName(s.process);
-  return `${who} · ${money(s.unit_cost_usd)} each · ${leadText(s)}`;
+  return `${who} · ${unitDollars(s.unit_cost_usd)} each · ${leadText(s)}`;
 }
 
 /**
@@ -96,22 +97,22 @@ export function pickWhy(pair: CostOptionPair, q: number): string {
   const i = pair.in_house;
   const o = pair.outside;
   const mine = `your ${i.machine ?? methodName(i.process)}`;
-  const range = `${money(i.low_usd)}–${money(i.high_usd)}`;
+  const range = `${unitDollars(i.low_usd)}–${unitDollars(i.high_usd)}`;
   if (!o) return `Made on ${mine}. No outside process is priced for it.`;
   const oName = methodName(o.process);
   const diff = Math.abs(i.unit_cost_usd - o.unit_cost_usd);
   const pct = i.unit_cost_usd > 0 ? Math.round((diff / i.unit_cost_usd) * 100) : 0;
   switch (pair.basis) {
     case "in_house_cheapest":
-      return `Made on ${mine}: ${money(i.unit_cost_usd)} each, ${money(diff)} less than ${oName.toLowerCase()} outside.${
+      return `Made on ${mine}: ${unitDollars(i.unit_cost_usd)} each, ${unitDollars(diff)} less than ${oName.toLowerCase()} outside.${
         o.lead_high_days != null && i.lead_low_days != null && o.lead_high_days < i.lead_low_days ? ` Outside arrives sooner: ${leadText(o)} against ${leadText(i)}.` : ""
       }`;
     case "tie":
-      return `Either: no saving. Made on ${mine} at ${supplierDollars(i.unit_cost_usd)} each, within ${tieMargin(o.unit_cost_usd)} of ${oName.toLowerCase()} outside at ${supplierDollars(o.unit_cost_usd)}; your machine stays the pick.`;
+      return `Either: no saving. Made on ${mine} at ${unitDollars(i.unit_cost_usd)} each, within ${tieMargin(o.unit_cost_usd)} of ${oName.toLowerCase()} outside at ${unitDollars(o.unit_cost_usd)}; your machine stays the pick.`;
     case "outside_cheaper":
-      return `${oName} outside, at ${money(o.unit_cost_usd)} each, costs ${money(diff)} less (${pct}%) than ${mine} at ${money(i.unit_cost_usd)} (${range}).`;
+      return `${oName} outside, at ${unitDollars(o.unit_cost_usd)} each, costs ${unitDollars(diff)} less (${pct}%) than ${mine} at ${unitDollars(i.unit_cost_usd)} (${range}).`;
     case "outside_sooner":
-      return `${oName} outside is cheaper (${money(o.unit_cost_usd)} against ${money(i.unit_cost_usd)}) and sooner: ${leadText(o)} against ${leadText(i)} for ${qtyWord(q)} on ${i.machine_count && i.machine_count > 1 ? `your ${i.machine_count} × ${i.machine}` : mine}.`;
+      return `${oName} outside is cheaper (${unitDollars(o.unit_cost_usd)} against ${unitDollars(i.unit_cost_usd)}) and sooner: ${leadText(o)} against ${leadText(i)} for ${qtyWord(q)} on ${i.machine_count && i.machine_count > 1 ? `your ${i.machine_count} × ${i.machine}` : mine}.`;
     default:
       return `Made on ${mine}.`;
   }
