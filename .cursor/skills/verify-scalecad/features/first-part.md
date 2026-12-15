@@ -125,6 +125,15 @@ In a separate response keep the price of 10,000 pieces and reduce its input tota
 
 Repeat the comparison in the Node tests with equal prices, a missing operation and a duplicate row. Opening History, copying the decision or inspecting saved costs must preserve which side supplied the figure.
 
+In the adjusted case, the saved manufacturing recommendation costs more than the shop offer. Check **Review the saved pick** in `finished-job-review-320.png` and `finished-job-review-1440.png`. The test verifies the wording without writing a new decision.
+
+### Match saved prices and annual spend
+
+Use the same revision in both hosted jobs. The classic runner serves the earlier Programs page. The signed [coverage journey](../../../../scripts/enterprise/coverage-browser.mjs) serves the current one.
+
+* In the classic runner, open the saved steel and polymer estimates at 100 pieces. Check $7.2657 against $5.193 and a difference of −$2.0727. At 5,000 and 12,000, only one side has a price. Look for the missing comparisons in `saved-prices-320.png` and `saved-prices-1440.png`. Check $85,963.20 a year for 12,000 steel parts at $7.1636.
+* In the signed journey, open the program after rechecking the desk organizer. Compare the program card, total and member row in `programs-v4-320.png` and `programs-v4-1440.png`. At 25 parts and $51.4365 each, all three should say $1,285.91 a year.
+
 ### Check an uneven range
 
 Inspect `finished-preview-320.png`, `finished-preview-390.png` and `finished-preview-1024.png`. Check that the saved part fits inside its column and you can reach the order controls below it. At 320 pixels the column has 16 pixels of space on each side, leaving 288 for the viewer.

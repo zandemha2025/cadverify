@@ -18,6 +18,15 @@ On the same sheet, check that a 900-second practice cycle shows **15 min each**.
 
 Use the [signed import](../../../../scripts/enterprise/commercial-browser.mjs) to check a price of **$0.60 per hundred** against a **$0.014** estimate. The review should say **$0.006 each**. Retry after losing the first reply. In **Checked against your real numbers**, find one **Micro.step** row marked **Excluded**. Its calculation should read **$0.014 ÷ $0.006 − 1 = +133.3%**. Check the order of the numbers at 320 pixels with a right-to-left page and at 390 and 1280 pixels with a left-to-right page. At 320 pixels, inspect the first digit in **3 matched** and **3-axis milling**. It must appear before the word in both labels.
 
+## Review a supplier price change
+
+Use the same generated Micro.step file in the [signed import](../../../../scripts/enterprise/commercial-browser.mjs). These are private decisions. Leave public links off.
+
+1. Record and sign off on 50 parts at $0.004 each. Change the price to $0.05 and retry the original note. Check that the approval still names the first amount, the private CSV and JSON call for review and a second approval attempt returns 409. A change to supplier terms leaves the manufacturing estimate intact.
+2. Open **Pilot report**. Compare `supplier-report-1280.png` and `supplier-report-320.png`. Follow the outdated decision to **Decide** on that record at 50. The test interrupts the price read once. Check the disabled supplier option in `supplier-retry-320.png`. Choose **Retry supplier price**.
+3. Select the supplier. Compare the old and new amounts in `supplier-reprice-320.png`. Choose **Record decision** and check that the original signature is gone. Choose **Sign off**, inspect `supplier-signed-1280.png` and reopen the report. Only the new amount should carry a current approval.
+4. Run the [51-decision case](../../../../backend/tests/test_actuals_history_pg.py). The oldest approval needs review. It should lead the 50 visible rows and count toward the totals for all 51. In the [PDF cache test](../../../../backend/tests/test_supplier_decision_basis.py), verify that a changed price produces a warning and restoring the exact terms recovers the original document.
+
 ## Inspection reviews
 
 1. Check the failed lot in [imports-linked](../../../../scripts/enterprise/imports-linked-browser.mjs). A second authorized reviewer can lift the import hold. That action alone does not approve a part or release an order.
