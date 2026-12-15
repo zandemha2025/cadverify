@@ -852,13 +852,79 @@ async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit })
     page.off("request", count);
   }
 
-  proof.current = "Reopen the supplier amount and verify the original estimate is unchanged";
+  proof.current = "Reopen the saved price per two parts";
   await page.setViewportSize({ width: 1440, height: 900 });
   await visit(path);
   await shown.waitFor();
   await shown.evaluate(el => el.scrollIntoView({ block: "center" }));
   await fits();
   await frame("finished-price-saved-1440");
+  proof.checks.push({ name: proof.current, per: 2, priceUsd: 12.4, reopened: true });
+
+  proof.current = "Keep the entered lot through cancel, correction and reload";
+  const change = button(page.locator(".bp-head"), "Change");
+  const openAmount = async (amount, count) => {
+    await change.click();
+    assert.equal(await price.inputValue(), String(amount));
+    assert.equal(await per.inputValue(), String(count));
+    assert.equal(await form.getByRole("alert").count(), 0);
+  };
+  let savedAmount = 12.4;
+  let savedCount = 2;
+  const corrections = [];
+  writes = 0;
+  page.on("request", count);
+  try {
+    await openAmount(savedAmount, savedCount);
+    await price.fill("18,50");
+    await per.fill("10");
+    await save.click();
+    await form.getByRole("alert").waitFor();
+    await button(form, "Cancel").click();
+    await openAmount(savedAmount, savedCount);
+    await price.fill("12.40");
+    await save.click();
+    await form.waitFor({ state: "hidden" });
+    assert.equal(writes, 0);
+    for (const [width, amount, parts, each, label] of [
+      [1440, 1.005, 7, 0.14357142857142857, "$1.005 per 7 ($0.143571 each)"],
+      [320, 0.004, 1, 0.004, "$0.004 each"],
+    ]) {
+      await page.setViewportSize({ width, height: width === 320 ? 765 : 900 });
+      await openAmount(savedAmount, savedCount);
+      await price.fill(String(amount));
+      await per.fill(String(parts));
+      const [updated] = await Promise.all([page.waitForResponse(r => isSave(r.request())), save.click()]);
+      assert.equal(updated.status(), 200);
+      assert.deepEqual(updated.request().postDataJSON(), { buy_price: { price_usd: amount, per: parts } });
+      const receipt = await updated.json();
+      assert.equal(receipt.buy_price.usd_each, each);
+      assert.equal(receipt.buy_price.price_usd, amount);
+      assert.equal(receipt.buy_price.per, parts);
+      assert.equal(receipt.buy_price.source, "you");
+      assert.equal(receipt.decisions_marked_stale ?? 0, 0);
+      const current = page.locator(".bp-head").getByText(label + " · you entered it", { exact: true });
+      await current.waitFor();
+      const response = await page.reload({ waitUntil: "domcontentloaded" });
+      assert.equal(response.status(), 200);
+      await current.waitFor();
+      await current.evaluate(el => el.scrollIntoView({ block: "center" }));
+      await fits();
+      await frame("finished-corrected-price-" + width);
+      await openAmount(amount, parts);
+      await button(form, "Cancel").click();
+      savedAmount = amount;
+      savedCount = parts;
+      corrections.push({ width, priceUsd: amount, per: parts, eachUsd: each, reopened: true });
+      assert.equal(writes, corrections.length);
+    }
+    proof.checks.push({ name: proof.current, corrections, writes, unchangedWrites: 0 });
+  } finally {
+    page.off("request", count);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+
+  proof.current = "Verify that price edits kept the recorded estimates and decision unchanged";
   const original = await page.context().request.get(base + "/api/proxy/cost-decisions/" + metal.id, { maxRedirects: 0 });
   assert.equal(original.status(), 200);
   const record = await original.json();
