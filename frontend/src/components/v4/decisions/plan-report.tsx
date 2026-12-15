@@ -446,10 +446,13 @@ function Tools({ plan, invoice, edit }: {
             ) : (
               <p>No dated shift calendar. Delivery remains unknown.</p>
             )}
-            <p>
-              {row.required_min} min required · {row.short_min} min short
+            <p dir="ltr">
+              {row.required_min} min required
+              {row.shift_needed_min != null && row.shift_needed_min > row.required_min &&
+                ` for this order plus ${row.shift_needed_min - row.required_min} min already committed. ${row.shift_needed_min} min in total`}
+              {" · "}{row.short_min} min short
             </p>
-            <p>{row.cycles_short} cycles short</p>
+            <p dir="ltr">{row.cycles_short} cycles short</p>
             {row.cycle_limit && (
               <p className="desk-warning">
                 Other orders reserve {row.cycle_limit.reserved} of {row.cycle_limit.rated} rated cycles.
@@ -550,8 +553,8 @@ function Schedule({
         <div className="desk-warning">
           <b>{result.unbooked.length} operations could not be scheduled</b>
           {result.unbooked.map((u, i) => (
-            <p key={i}>
-              {u.id} · {u.reason}
+            <p key={i} dir="ltr">
+              <bdi>{u.id}</bdi> · {u.reason}
               {u.alternative_minute != null &&
                 " · Earliest alternative " + shiftCalendar(u.alternative_minute)}
             </p>
@@ -559,7 +562,7 @@ function Schedule({
         </div>
       )}
       <h3>Scheduled operations</h3>
-      {!rows.length && <p>No jobs fit this week.</p>}
+      {!rows.length && <p dir="ltr">No operations scheduled this week.</p>}
       <ul className="desk-list">
         {rows.map((row) => {
           const pos = Math.max(0, row.start - start);
@@ -589,7 +592,7 @@ function Schedule({
                       : shiftCalendar(Number(jobs.get(row.id)?.material_ready))}
                 </p>
               )}
-              <small>
+              <small dir="ltr">
                 {row.batch && row.batch + " · "}{row.resources.join(" · ")} · {row.end - row.start} min
                 {row.setup_min ? " including " + row.setup_min + " min setup" : ""}
               </small>

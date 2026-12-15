@@ -129,3 +129,23 @@ test("confirmed zeroes keep the option fee, allocation, pair cost and exact targ
   assert.match(card, /Order cost matches the target/);
   assert.doesNotMatch(card, /Cost unknown|No target entered/);
 });
+
+test("the shift card accounts for earlier work and shows setup only on the first transfer batch", () => {
+  const held = optionCard({ shift_needed_min: 642, short_min: 582,
+    calendar: { arrival_min: null, assignments: [], unbooked: [{ id: "M", reason: "not enough shift time" }] },
+  });
+  assert.match(held, /552 min required for this order/);
+  assert.match(held, /90 min already committed/);
+  assert.match(held, /642 min in total · 582 min short/);
+  assert.doesNotMatch(held, /No jobs fit|Modeled arrival/);
+  const split = optionCard({ shift_needed_min: 642, short_min: 0, calendar: {
+    arrival_min: 582, assignments: [{
+      id: "M", resources: ["tool"], setup_min: 135, start: 0, end: 403, batches: [
+        { start: 0, end: 235 }, { start: 235, end: 335 }, { start: 335, end: 403 },
+      ],
+    }], unbooked: [],
+  } });
+  assert.equal(split.match(/including 135 min setup/g)?.length, 1);
+  assert.match(split, /Batch 3 of 3 · tool · 68 min/);
+  assert.doesNotMatch(split, /68 min including/);
+});
