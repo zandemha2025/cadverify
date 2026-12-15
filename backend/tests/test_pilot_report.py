@@ -274,3 +274,40 @@ def test_report_counts_every_signature_before_limiting_the_visible_rows():
             assert displayed[:stale] == choices[-stale:][:50]
             assert displayed[stale:] == choices[:max(0, 50 - stale)]
         assert len({d["file_name"] for d in displayed}) == len(displayed)
+
+def test_all_parts_requires_priced_annual_quantities_before_reporting_yearly_savings(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from src.services import calibration_service, machine_load_service, rate_card_basis
+    from src.services import catalog_run_service as catalog
+    from tests.test_catalog_run_service import MACHINES, _in_house_decision, _opt
+
+    records = {
+        name: {"id": name, "filename": name + ".step", "user_disposition": None,
+               "result_json": _in_house_decision(_opt(20, 16, 30), qty=qty)["result_json"]}
+        for name, qty in (("plate", 10), ("housing", 100))
+    }
+    monkeypatch.setattr(pr.acc, "latest_records", AsyncMock(return_value=records))
+    monkeypatch.setattr(catalog, "_org_machines", AsyncMock(return_value=MACHINES))
+    monkeypatch.setattr(calibration_service, "active_calibration", AsyncMock(return_value=None))
+    monkeypatch.setattr(rate_card_basis, "org_rate_rows", AsyncMock(return_value=[]))
+    monkeypatch.setattr(machine_load_service, "org_capacity", AsyncMock(return_value={}))
+    monkeypatch.setattr(pr, "_decisions", AsyncMock(return_value=[]))
+    monkeypatch.setattr(pr.acc, "accuracy", AsyncMock(return_value={"rows": [], "summary": {"parts": 0}}))
+
+    for plate, housing, annual in [(10, None, False), (None, None, False), (10, 250, False), (10, 100, True)]:
+        organization, contexts = Mock(), Mock()
+        organization.scalar_one_or_none.return_value = "Workshop"
+        contexts.all.return_value = [("plate", plate, None), ("housing", housing, {"usd_each": 40, "source": "you"})]
+        session = Mock(execute=AsyncMock(side_effect=[organization, contexts]))
+        report = asyncio.run(pr.build_report(session, "shop"))
+        headline = report["headline"]
+        assert report["answer"]["saving_usd"] == 2_000
+        assert report["answer"]["saving_parts"] == 1
+        assert ("$2,000 a year" in headline["head"]) is annual
+        assert "parts on your list" not in headline["sub"]
+        assert ("annual quantities" if annual else "checked quantities") in headline["sub"]
+        html = pr.render_html(report)
+        assert ("$2,000 a year" in html) is annual
+        assert "parts on your list" not in html

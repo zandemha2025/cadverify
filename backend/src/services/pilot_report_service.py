@@ -333,7 +333,7 @@ def not_priced_text(groups: Optional[list], show: int = 3) -> Optional[str]:
     return f"Not priced yet: {'; '.join(said)}. {tail} priced as anything else."
 
 
-def answer_words(a: Optional[dict], has_list: bool) -> Optional[dict]:
+def answer_words(a: Optional[dict], has_list: bool, *, all_parts: Optional[list[dict]] = None) -> Optional[dict]:
     """The run's answer as the run page says it (frontend many/catalog-model.ts ``answerText``):
     ``{head, sub, missing}``, e.g. "Make 20 parts in-house: save $398,445 a year against what
     you pay today (on the 17 with a current price)". Same counts, same money, same words."""
@@ -343,7 +343,11 @@ def answer_words(a: Optional[dict], has_list: bool) -> Optional[dict]:
     def n(k: int, one: str, many: Optional[str] = None) -> str:
         return f"{k:,} {one if k == 1 else (many or one + 's')}"
 
-    year = " a year" if has_list else ""
+    # All-parts rows use the list quantity only when this record priced the declared annual volume.
+    annual = has_list if all_parts is None else bool(all_parts) and all(
+        r.get("quantity_source") == "list" for r in all_parts
+    )
+    year = " a year" if annual else ""
     make, buy, saving, saved = a.get("make", 0), a.get("buy", 0), a.get("saving_usd"), a.get("saving_parts", 0)
     without = a.get("make_without_price", 0)
     if saving is not None and saved:
@@ -380,7 +384,10 @@ def answer_words(a: Optional[dict], has_list: bool) -> Optional[dict]:
             f"{unsorted} not sorted" if unsorted else None,
             f"{a['checking']} to go" if a.get("checking") else None) if w]
         rest.append(why[0] if len(why) == 1 else f"{undecided} can’t be decided yet ({', '.join(why)})")
-    if has_list:
+    if all_parts:
+        rest.append("at the annual quantities for all parts" if annual else
+                    "at the checked quantities, which may cover different periods")
+    elif has_list:
         rest.append("parts on your list, at their listed quantities")
     if saving is None:
         missing = ("No saving yet: it needs what you pay today. Add a Current price column to the parts list, "
@@ -486,8 +493,8 @@ def caveats(summary: dict, scope_kind: str, calibration: Optional[dict]) -> list
         out.append("The current shop adjustment applies to new estimates. "
                    "The comparison uses the original estimate for each job.")
     if scope_kind == "all":
-        out.append("Hours, material and cost for all parts are at each part's yearly quantity where it has one "
-                   "its record priced, else at the quantity its page opens at.")
+        out.append("For each part, we use the annual volume if the record priced it. Otherwise we use a checked "
+                   "quantity. The total is annual only when every part has an estimate at its annual volume.")
     if scope_kind == "run":
         out.append("This report compares current observations with the estimates saved for this run. "
                    "Later estimates for the same file stay separate.")
@@ -540,7 +547,7 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
         breakdown = bucket_breakdown(rows)
         scoped = rows
         answer = make_or_buy_answer(rows)
-        has_list = any(r.get("quantity_source") == "list" for r in rows)
+        has_list = False
         unlisted_files = 0
         machines = await _org_machines(session, org_id)
     rates_version = rate_card_basis.in_effect(await rate_card_basis.org_rate_rows(session, org_id),
@@ -567,7 +574,7 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
         "scope": scope,
         # Page one: the run's answer as its page says it, what it covers, and what the prices assume.
         "answer": answer,
-        "headline": answer_words(answer, has_list),
+        "headline": answer_words(answer, has_list, all_parts=None if run_id else scoped),
         "coverage": coverage(scoped, unlisted=unlisted_files),
         "basis": basis_lines(machines, rates_version=rates_version, answer=answer, parts=len(scoped)),
         "overloaded": overloaded_words(hours_by_machine),
