@@ -257,7 +257,7 @@ test("make against buy on a row: both prices, where the buy price comes from, an
     could_make: { process: "cnc_3axis", machine: "Haas VF-2", unit_cost_usd: 38.71, times: 7.5 },
     buy: { unit_cost_usd: 5.13, source: "model", text: null, process: "sheet_metal", same_process: false },
   });
-  assert.equal(compareLine(bought), "Make $38.71 on your Haas VF-2 · Buy $5.13, sheet metal outside");
+  assert.equal(compareLine(bought), "Make $38.71 on your Haas VF-2 · Buy $5.13, outside estimate (sheet metal)");
   assert.equal(partLine(bought).ownership, "Bought · your Haas VF-2 could make it");
   const saved = row({
     make: { process: "cnc_3axis", machine: "Haas VF-2", unit_cost_usd: 20, low_usd: 16, high_usd: 26 },
@@ -266,7 +266,8 @@ test("make against buy on a row: both prices, where the buy price comes from, an
   });
   assert.equal(compareLine(saved), "Make $20.00 on your Haas VF-2 · Buy $50.00, your parts list's price · saves $30.00 each");
   const shop = row({ make: { process: "cnc_3axis", machine: "Haas VF-2", unit_cost_usd: 43.42, low_usd: 35, high_usd: 56 }, buy: { unit_cost_usd: 54.63, source: "model", text: null, process: "cnc_3axis", same_process: true } });
-  assert.equal(compareLine(shop), "Make $43.42 on your Haas VF-2 · Buy $54.63, 3-axis milling outside (a shop running your process)");
+  assert.equal(compareLine(shop), "Make $43.42 on your Haas VF-2 · Buy $54.63, outside estimate (3-axis milling, same process)");
+  assert.equal(compareLine(row({ buy: { ...shop.buy!, process: null } })), "Buy $54.63, outside estimate");
   assert.equal(compareLine(row({})), null);
   assert.equal(rowName(row({ name: "bracket-assembly.step, body 1 of 3" })), "bracket-assembly.step, body 1 of 3");
 });

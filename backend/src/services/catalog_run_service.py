@@ -2054,8 +2054,9 @@ def _buy_from(buy: Optional[dict]) -> Optional[str]:
         return _PRICE_FROM.get(buy.get("source"))
     proc = buy.get("process")
     if not proc:
-        return "model price"
-    return f"{process_words(proc)} outside" + (" (a shop running your process)" if buy.get("same_process") else "")
+        return "outside estimate"
+    same = ", same process" if buy.get("same_process") else ""
+    return f"outside estimate ({process_words(proc)}{same})"
 
 
 def board_csv_rows(board: dict) -> Iterable[str]:

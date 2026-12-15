@@ -635,6 +635,8 @@ def test_make_in_house_means_cheaper_to_make_not_just_able_to():
     ok = _row(_in_house_decision(_opt(20.0, 16.0, 30.0)))
     assert ok["bucket"] == "in_house" and ok["make"]["unit_cost_usd"] == 20.0 and ok["buy"]["unit_cost_usd"] == 30.0
     assert ok["saving"] is None  # no current price: no saving claimed against a model price
+    export, = csv.DictReader(cr.board_csv_rows({"rows": [ok]}))
+    assert "outside estimate" in export["buy_from"] and not export["saving_usd_total"]
 
 
 def test_a_current_price_decides_and_gives_the_saving_the_typed_one_wins():

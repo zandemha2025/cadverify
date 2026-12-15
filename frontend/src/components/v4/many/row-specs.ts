@@ -51,7 +51,10 @@ export function rowSignoffLine(r: RowGov): { text: string; tone: "ok" | "warn" |
   const so = r.signoff;
   if (so) {
     const day = so.at ? new Date(so.at).toLocaleDateString("en-US", { day: "numeric", month: "short" }) : "";
-    if (so.stale) return { text: `${what} · signed off${so.by ? ` by ${so.by}` : ""}, now out of date`, tone: "warn" };
+    if (so.stale) {
+      const issue = so.stale_reason === "supplier_basis_changed" ? " · Approval doesn’t cover this run’s price or quantity" : ", now out of date";
+      return { text: `${what} · signed off${so.by ? ` by ${so.by}` : ""}${issue}`, tone: "warn" };
+    }
     return { text: `${what} · signed off${so.by ? ` by ${so.by}` : ""}${day ? ` ${day}` : ""}`, tone: "ok" };
   }
   return { text: `${what} · not signed off${r.record_out_of_date ? " · record out of date" : ""}`, tone: r.record_out_of_date ? "warn" : "unk" };

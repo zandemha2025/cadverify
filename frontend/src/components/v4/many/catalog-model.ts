@@ -416,7 +416,7 @@ function priceFrom(source: string | null | undefined): string {
 }
 
 /**
- * Make against buy on one row: "Make $38.71 on your Haas VF-2 · Buy $5.13, sheet metal outside",
+ * Make against buy on one row: "Make $38.71 on your Haas VF-2 · Buy $5.13, outside estimate (sheet metal)",
  * "Buy $4.00, your price", with the saving when it's against what you pay today. Null when neither side is priced.
  */
 export function compareLine(r: BoardRow): string | null {
@@ -426,7 +426,8 @@ export function compareLine(r: BoardRow): string | null {
   const bits: string[] = [];
   if (make) bits.push(`Make ${unitDollars(make.unit_cost_usd)} on your ${make.machine ?? procName(make.process)}`);
   if (buy) {
-    const from = buy.source === "model" ? (buy.process ? `${procName(buy.process).toLowerCase()} outside${buy.same_process ? " (a shop running your process)" : ""}` : "outside") : priceFrom(buy.source);
+    const method = buy.process ? ` (${procName(buy.process).toLowerCase()}${buy.same_process ? ", same process" : ""})` : "";
+    const from = buy.source === "model" ? `outside estimate${method}` : priceFrom(buy.source);
     bits.push(`Buy ${unitDollars(buy.unit_cost_usd)}${from ? `, ${from}` : ""}`);
   }
   if (r.saving) bits.push(r.saving.each >= 0 ? `saves ${unitDollars(r.saving.each)} each` : `costs ${unitDollars(-r.saving.each)} more each, inside the estimate's range`);
